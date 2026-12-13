@@ -5247,6 +5247,163 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/passkey/register/options:
+    post:
+      operationId: beginPasskeyRegistration
+      tags: [Second factor]
+      summary: Begin adding a passkey
+      description: >
+        Answers the WebAuthn creation options for `navigator.credentials.create()` (or `startRegistration` of
+        `@simplewebauthn/browser`), with a new single-use challenge bound to THIS session that expires after 5 minutes.
+        The same rules as an authenticator app: the very first credential needs only the signed-in session; when one is
+        already active (of either kind), this session must have verified within the last 10 minutes (403
+        `second_factor_required`); at most 2 active credentials across kinds, so a third answers 400 `bad_request` with
+        errors[] field `kind` code `too_many_credentials`. The relying party is the platform's one configured site.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The creation options.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyRegistrationOptions' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/passkey/register/verify:
+    post:
+      operationId: finishPasskeyRegistration
+      tags: [Second factor]
+      summary: Finish adding a passkey
+      description: >
+        Takes the browser's answer as `startRegistration` returns it. The challenge it signed must be one this session
+        opened with `.../register/options`, unused and not expired; it is used up by this call whatever the outcome. The
+        attestation must be for the platform's site and origin. The passkey is active at once (the attestation is the
+        proof); registering is not a verification, so the session is not stamped. A refused answer (wrong site, origin,
+        challenge, a credential already registered) answers 400 `bad_request` with errors[] field `response` code
+        `not_accepted`; the freshness and cap rules of the options call are checked again. The person is e-mailed a notice.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasskeyRegistrationResponse' }
+      responses:
+        '201':
+          description: The passkey is active.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyRegistered' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/passkey/authenticate/options:
+    post:
+      operationId: beginPasskeyAuthentication
+      tags: [Second factor]
+      summary: Begin verifying with a passkey
+      description: >
+        Answers the WebAuthn request options for `navigator.credentials.get()` (or `startAuthentication`), listing the
+        person's active passkeys, with a new single-use challenge bound to THIS session that expires after 5 minutes. A
+        person with no active passkey answers 400 `bad_request` with errors[] field `kind` code `no_passkey`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The request options.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyAuthenticationOptions' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/passkey/authenticate/verify:
+    post:
+      operationId: verifyPasskey
+      tags: [Second factor]
+      summary: Verify your second factor on this session with a passkey
+      description: >
+        Takes the browser's answer as `startAuthentication` returns it and, when it is accepted, stamps THIS session as
+        verified now with kind `passkey` (no other session and no other tenant), exactly like `POST
+        /v1/me/second-factor/verify` does for a code. The challenge must be one this session opened with
+        `.../authenticate/options`, unused and not expired (each challenge is accepted once); the signature must come from
+        one of the person's active passkeys, for the platform's site and origin; its signature counter may stay equal but
+        never go down. A refused answer is 400 `bad_request` with errors[] field `response` code `not_accepted` and counts
+        as a failed attempt (shared with codes); after 10 in 15 minutes every attempt answers 429 `rate_limited`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasskeyAuthenticationResponse' }
+      responses:
+        '200':
+          description: Verified; the session is stamped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyVerified' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/passkey/{id}:
+    delete:
+      operationId: removePasskey
+      tags: [Second factor]
+      summary: Remove one of your passkeys
+      description: >
+        Revokes the passkey (it is kept, marked revoked). Always needs a verification (of either kind) on this session
+        within the last 10 minutes, even for the only credential (403 `second_factor_required`). Another person's passkey,
+        an unknown and a malformed id answer the same 404. The person is e-mailed a notice.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Removed.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/operator-access-locations:
     get:
       operationId: listOperatorAccessLocations
@@ -5353,8 +5510,8 @@ paths:
       summary: Change the tenant's sign-in policy
       description: >
         Needs `sign_in_policy.manage` and a signed-in Membership: a service client answers 403 even with the
-        permission. Replaces the list. Accepted today: `["email_otp"]` or `["totp"]`. Any list naming `passkey` is
-        refused until passkey enrolment exists (it would hold every admin with no way to satisfy it). Any other value,
+        permission. Replaces the list. Accepted: `["email_otp"]`, `["totp"]`, `["passkey"]` or `["totp","passkey"]`
+        (a session satisfies the policy with any one of the listed methods). Any other value,
         a duplicate, an empty list or a list mixing `email_otp` with a stronger method answers 400 `bad_request` with
         errors[] field `required_methods` and nothing is stored. Every accepted change is audited (codes only). Tightening it holds
         the caller's own session too, unless that session has already verified a matching second factor.
@@ -10424,6 +10581,104 @@ components:
       required: [kind, verified_at]
       properties:
         kind: { type: string, enum: [totp] }
+        verified_at: { type: string, format: date-time }
+    PasskeyRegistrationOptions:
+      type: object
+      description: WebAuthn PublicKeyCredentialCreationOptionsJSON (W3C WebAuthn level 3), as @simplewebauthn produces it.
+      required: [challenge, rp, user, pubKeyCredParams]
+      properties:
+        challenge: { type: string, description: base64url }
+        rp:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: string }
+            name: { type: string }
+        user:
+          type: object
+          required: [id, name, displayName]
+          properties:
+            id: { type: string, description: base64url user handle (opaque) }
+            name: { type: string }
+            displayName: { type: string }
+        pubKeyCredParams:
+          type: array
+          items:
+            type: object
+            properties:
+              type: { type: string }
+              alg: { type: integer }
+        timeout: { type: integer }
+        attestation: { type: string }
+        excludeCredentials:
+          type: array
+          items: { $ref: '#/components/schemas/PasskeyDescriptor' }
+        authenticatorSelection: { type: object }
+    PasskeyAuthenticationOptions:
+      type: object
+      description: WebAuthn PublicKeyCredentialRequestOptionsJSON, as @simplewebauthn produces it.
+      required: [challenge, rpId]
+      properties:
+        challenge: { type: string, description: base64url }
+        rpId: { type: string }
+        timeout: { type: integer }
+        userVerification: { type: string }
+        allowCredentials:
+          type: array
+          items: { $ref: '#/components/schemas/PasskeyDescriptor' }
+    PasskeyDescriptor:
+      type: object
+      required: [id, type]
+      properties:
+        id: { type: string, description: base64url credential id }
+        type: { type: string, enum: [public-key] }
+        transports: { type: array, items: { type: string } }
+    PasskeyRegistrationResponse:
+      type: object
+      description: WebAuthn RegistrationResponseJSON, as startRegistration of @simplewebauthn/browser returns it.
+      required: [id, rawId, type, response]
+      properties:
+        id: { type: string }
+        rawId: { type: string }
+        type: { type: string, enum: [public-key] }
+        authenticatorAttachment: { type: string }
+        clientExtensionResults: { type: object }
+        response:
+          type: object
+          required: [clientDataJSON, attestationObject]
+          properties:
+            clientDataJSON: { type: string }
+            attestationObject: { type: string }
+            transports: { type: array, items: { type: string } }
+    PasskeyAuthenticationResponse:
+      type: object
+      description: WebAuthn AuthenticationResponseJSON, as startAuthentication of @simplewebauthn/browser returns it.
+      required: [id, rawId, type, response]
+      properties:
+        id: { type: string }
+        rawId: { type: string }
+        type: { type: string, enum: [public-key] }
+        authenticatorAttachment: { type: string }
+        clientExtensionResults: { type: object }
+        response:
+          type: object
+          required: [clientDataJSON, authenticatorData, signature]
+          properties:
+            clientDataJSON: { type: string }
+            authenticatorData: { type: string }
+            signature: { type: string }
+            userHandle: { type: string }
+    PasskeyRegistered:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [active] }
+    PasskeyVerified:
+      type: object
+      required: [kind, verified_at]
+      properties:
+        kind: { type: string, enum: [passkey] }
         verified_at: { type: string, format: date-time }
     SignInPolicy:
       type: object

@@ -2506,6 +2506,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/second-factor/passkey/register/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin adding a passkey
+         * @description Answers the WebAuthn creation options for `navigator.credentials.create()` (or `startRegistration` of `@simplewebauthn/browser`), with a new single-use challenge bound to THIS session that expires after 5 minutes. The same rules as an authenticator app: the very first credential needs only the signed-in session; when one is already active (of either kind), this session must have verified within the last 10 minutes (403 `second_factor_required`); at most 2 active credentials across kinds, so a third answers 400 `bad_request` with errors[] field `kind` code `too_many_credentials`. The relying party is the platform's one configured site.
+         */
+        post: operations["beginPasskeyRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/second-factor/passkey/register/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish adding a passkey
+         * @description Takes the browser's answer as `startRegistration` returns it. The challenge it signed must be one this session opened with `.../register/options`, unused and not expired; it is used up by this call whatever the outcome. The attestation must be for the platform's site and origin. The passkey is active at once (the attestation is the proof); registering is not a verification, so the session is not stamped. A refused answer (wrong site, origin, challenge, a credential already registered) answers 400 `bad_request` with errors[] field `response` code `not_accepted`; the freshness and cap rules of the options call are checked again. The person is e-mailed a notice.
+         */
+        post: operations["finishPasskeyRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/second-factor/passkey/authenticate/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin verifying with a passkey
+         * @description Answers the WebAuthn request options for `navigator.credentials.get()` (or `startAuthentication`), listing the person's active passkeys, with a new single-use challenge bound to THIS session that expires after 5 minutes. A person with no active passkey answers 400 `bad_request` with errors[] field `kind` code `no_passkey`.
+         */
+        post: operations["beginPasskeyAuthentication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/second-factor/passkey/authenticate/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify your second factor on this session with a passkey
+         * @description Takes the browser's answer as `startAuthentication` returns it and, when it is accepted, stamps THIS session as verified now with kind `passkey` (no other session and no other tenant), exactly like `POST /v1/me/second-factor/verify` does for a code. The challenge must be one this session opened with `.../authenticate/options`, unused and not expired (each challenge is accepted once); the signature must come from one of the person's active passkeys, for the platform's site and origin; its signature counter may stay equal but never go down. A refused answer is 400 `bad_request` with errors[] field `response` code `not_accepted` and counts as a failed attempt (shared with codes); after 10 in 15 minutes every attempt answers 429 `rate_limited`.
+         */
+        post: operations["verifyPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/second-factor/passkey/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove one of your passkeys
+         * @description Revokes the passkey (it is kept, marked revoked). Always needs a verification (of either kind) on this session within the last 10 minutes, even for the only credential (403 `second_factor_required`). Another person's passkey, an unknown and a malformed id answer the same 404. The person is e-mailed a notice.
+         */
+        delete: operations["removePasskey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/operator-access-locations": {
         parameters: {
             query?: never;
@@ -2564,7 +2664,7 @@ export interface paths {
         get: operations["getSignInPolicy"];
         /**
          * Change the tenant's sign-in policy
-         * @description Needs `sign_in_policy.manage` and a signed-in Membership: a service client answers 403 even with the permission. Replaces the list. Accepted today: `["email_otp"]` or `["totp"]`. Any list naming `passkey` is refused until passkey enrolment exists (it would hold every admin with no way to satisfy it). Any other value, a duplicate, an empty list or a list mixing `email_otp` with a stronger method answers 400 `bad_request` with errors[] field `required_methods` and nothing is stored. Every accepted change is audited (codes only). Tightening it holds the caller's own session too, unless that session has already verified a matching second factor.
+         * @description Needs `sign_in_policy.manage` and a signed-in Membership: a service client answers 403 even with the permission. Replaces the list. Accepted: `["email_otp"]`, `["totp"]`, `["passkey"]` or `["totp","passkey"]` (a session satisfies the policy with any one of the listed methods). Any other value, a duplicate, an empty list or a list mixing `email_otp` with a stronger method answers 400 `bad_request` with errors[] field `required_methods` and nothing is stored. Every accepted change is audited (codes only). Tightening it holds the caller's own session too, unless that session has already verified a matching second factor.
          */
         put: operations["setSignInPolicy"];
         post?: never;
@@ -5282,6 +5382,86 @@ export interface components {
         SecondFactorVerified: {
             /** @enum {string} */
             kind: "totp";
+            /** Format: date-time */
+            verified_at: string;
+        };
+        /** @description WebAuthn PublicKeyCredentialCreationOptionsJSON (W3C WebAuthn level 3), as @simplewebauthn produces it. */
+        PasskeyRegistrationOptions: {
+            /** @description base64url */
+            challenge: string;
+            rp: {
+                id: string;
+                name: string;
+            };
+            user: {
+                /** @description base64url user handle (opaque) */
+                id: string;
+                name: string;
+                displayName: string;
+            };
+            pubKeyCredParams: {
+                type?: string;
+                alg?: number;
+            }[];
+            timeout?: number;
+            attestation?: string;
+            excludeCredentials?: components["schemas"]["PasskeyDescriptor"][];
+            authenticatorSelection?: Record<string, never>;
+        };
+        /** @description WebAuthn PublicKeyCredentialRequestOptionsJSON, as @simplewebauthn produces it. */
+        PasskeyAuthenticationOptions: {
+            /** @description base64url */
+            challenge: string;
+            rpId: string;
+            timeout?: number;
+            userVerification?: string;
+            allowCredentials?: components["schemas"]["PasskeyDescriptor"][];
+        };
+        PasskeyDescriptor: {
+            /** @description base64url credential id */
+            id: string;
+            /** @enum {string} */
+            type: "public-key";
+            transports?: string[];
+        };
+        /** @description WebAuthn RegistrationResponseJSON, as startRegistration of @simplewebauthn/browser returns it. */
+        PasskeyRegistrationResponse: {
+            id: string;
+            rawId: string;
+            /** @enum {string} */
+            type: "public-key";
+            authenticatorAttachment?: string;
+            clientExtensionResults?: Record<string, never>;
+            response: {
+                clientDataJSON: string;
+                attestationObject: string;
+                transports?: string[];
+            };
+        };
+        /** @description WebAuthn AuthenticationResponseJSON, as startAuthentication of @simplewebauthn/browser returns it. */
+        PasskeyAuthenticationResponse: {
+            id: string;
+            rawId: string;
+            /** @enum {string} */
+            type: "public-key";
+            authenticatorAttachment?: string;
+            clientExtensionResults?: Record<string, never>;
+            response: {
+                clientDataJSON: string;
+                authenticatorData: string;
+                signature: string;
+                userHandle?: string;
+            };
+        };
+        PasskeyRegistered: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            status: "active";
+        };
+        PasskeyVerified: {
+            /** @enum {string} */
+            kind: "passkey";
             /** Format: date-time */
             verified_at: string;
         };
@@ -13140,6 +13320,183 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    beginPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The creation options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRegistrationOptions"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    finishPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRegistrationResponse"];
+            };
+        };
+        responses: {
+            /** @description The passkey is active. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRegistered"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    beginPasskeyAuthentication: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The request options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyAuthenticationOptions"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    verifyPasskey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyAuthenticationResponse"];
+            };
+        };
+        responses: {
+            /** @description Verified; the session is stamped. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyVerified"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    removePasskey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
