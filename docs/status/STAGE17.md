@@ -801,3 +801,18 @@ Owner decisions recorded:
     and M10 is actually ready for a release decision. `/stage-close M10` is reserved for the owner's own
     invocation and was not run by this session. Full detail: `docs/build/TASKS-M10.md` M10-08,
     `docs/status/M10-CLOSE.md`.
+57. **M10-09 built, 2026-12-13 (`/orchestrate`, branch `m10-09-operator-access-ui`, not yet merged).** Fixes
+    M10-08's exit gap 2 (support-access sign-off, step 20) only — gap 1 (role templates, step 10) stays open.
+    Two new screens (`apps/web/src/screens/settings/operator-access.tsx`, `second-factor.tsx`) so a tenant
+    admin can approve/deny/revoke operator access and enroll/confirm/remove a TOTP credential without a direct
+    API call; a missing backend endpoint found by test-writer (`GET /v1/me/second-factor/totp`, to list a
+    person's own active credentials) was added contract-first and confirmed additive by `oasdiff breaking`.
+    Plan `.orchestration/M10-04b-04c-ui/03-plan.md` went through 3 plan-approver rounds before build (narrowed
+    the still-unbuilt M10-04b's enforcement scope to tenant-admin + operator identities, fixed a
+    nested-transaction risk in M10-04c's challenge table, fixed the build order so this UI ships before
+    sign-in enforcement). ui-reviewer and independent-reviewer both ran; all 5 medium findings fixed (per-row
+    mutation state dropped under concurrency, hardcoded UTC instead of workspace timezone, truncated
+    `decided_by` id, a test locator loose enough to risk a false pass, no per-route axe check). `npm run ci`
+    green except the 6 pre-existing browser-gate flakes in files this branch never touched (documented pattern,
+    not a regression). Full detail and acceptance evidence: `docs/build/TASKS-M10.md` M10-09. Not yet merged to
+    `main` or released; M10-04b and M10-04c still have zero implementation, only an approved plan.

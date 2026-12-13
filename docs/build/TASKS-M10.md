@@ -336,7 +336,8 @@ strictly against the schema (not "additive"), though our own regenerated web cli
 by a local `docker oasdiff breaking` run matching the ignore line word for word, exit 0 with it applied.
 
 ## M10-09 Tenant-admin UI: operator access and second-factor enrollment
-Status: todo · Depends on: M10-02, M10-03, M10-04 · Migration: no · Decisions: PADR-023, 091
+Status: done (Claude Code), branch `m10-09-operator-access-ui`, not yet merged · Depends on: M10-02, M10-03, M10-04
+· Migration: no · Decisions: PADR-023, 091
 Added 2026-12-13: M10-08's exit review found this gap (section 4, gap 2) — no tenant-admin screen exists anywhere
 under `apps/web` for approving, denying or revoking an operator access request, or for TOTP enrollment, so the
 M10-02/M10-04 flows need direct API calls, which needs an engineer. This is the fix. Built FIRST, before M10-04b/
@@ -351,6 +352,40 @@ passkey UI yet), following the `field-visibility.tsx`/`ip-restrictions.tsx` scre
 Note for M10-08: this task closes exit gap 2 (support-access sign-off, step 20) only. Gap 1 (role templates,
 step 10) is explicitly out of scope here — do not re-mark M10-08 done on this task's evidence alone.
 Reviewers: ui-reviewer, independent-reviewer.
+
+Acceptance:
+- [x] A tenant admin can list, approve, deny and revoke operator access requests from a screen, with no direct
+  API call needed. Evidence: `apps/web/src/screens/settings/operator-access.tsx`;
+  `apps/web/tests/settings-operator-access.spec.ts` (10 browser tests) covers enroll-then-approve end to end,
+  the 403 `second_factor_required` redirect to the second-factor screen, the plain-403 negative case, revoke
+  ending access with a second revoke returning 409, one light/ltr theme+RTL sample, and 2 axe checks.
+- [x] A person can enroll, confirm, list and remove their own TOTP credential, and step up with "verify now",
+  without a direct API call. Evidence: `apps/web/src/screens/settings/second-factor.tsx`; same spec file above
+  (enroll/confirm/active-listing/remove flow exercised against a real server read, not optimistic state —
+  confirmed by reloading the page after confirm and polling the new `GET /v1/me/second-factor/totp` mock).
+- [x] Listing a person's own active TOTP credentials has a backend endpoint and contract entry (this was
+  missing before this task — found by test-writer). Evidence: `api/openapi.yaml` (`GET /v1/me/second-factor/totp`,
+  additive-only, confirmed by `oasdiff breaking` → "No breaking changes"); `src/platform/identity/second-factor.ts`
+  (`listActiveCredentials`); `src/platform/http/routes/second-factor.ts`; `test/http-second-factor-list.test.ts`
+  (7 tests: contract shape, auth/service-client refusal, empty list, active-only filtering, cross-identity and
+  cross-tenant isolation, no secret material leaked) plus the pre-existing 29-test regression suite, 36/36 green.
+- [x] No tenant/identity cross-leak on the new read or write paths. Evidence: isolation cases in
+  `test/http-second-factor-list.test.ts` (cross-identity, cross-tenant) and the existing operator-access and
+  second-factor isolation tests, unchanged and still green.
+- [x] Reviewed by ui-reviewer and independent-reviewer, with every medium finding fixed. Evidence: round 1 found
+  5 medium items (per-row mutation state dropped under concurrency, hardcoded `'UTC'` instead of workspace
+  timezone, truncated `decided_by` id, loose test locator risking an accidental nav-label match, missing per-route
+  axe check) — all fixed in commits `669cf7a2` and `b0ab61d`; independent-reviewer's code-level checks (secret
+  leakage, additive API, scope boundary) passed directly.
+- [x] `npm run ci` green, or only reds already named in `docs/status/STAGE17.md`. Evidence: full run after fixing
+  a stopped Colima/Postgres — `PASS` on lint, types, boundaries, repo rules, knowledge index, dependency audit,
+  web build, web bundle budget (548.64/550 kB, tight but passing), OpenAPI lint, migrations+catalog, isolation
+  suite, telemetry privacy scan; browser gate 2221 passed / 6 failed, all 6 in files this branch never touched
+  (`calendar-people`, `forms-contacts`, `forms-deals`, `forms-leads`, `inbox-a11y`, `records-activities` specs) —
+  the project's documented full-run load flakiness, not a regression.
+
+Known deviation (not re-split): commit `781b42fd` touched 6 files instead of the usual 2-3, because the two
+screens, their routes and their nav entries only make sense reviewed together.
 
 ## M10-08 Exit: verify, close
 Status: closed with named gaps 2026-12-13 (Claude Code) · Depends on: M10-02 to M10-07 · Migration: no ·
