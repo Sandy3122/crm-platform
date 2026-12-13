@@ -1,8 +1,11 @@
 // Role administration with the escalation rule (PADR-040): nobody can give out more than they hold. Blocked on
 // every route: granting a permission you lack, adding one to a role you hold yourself, creating a role with
 // more than you hold, assigning a role to yourself. Its mirror (UI1-13): nobody can take away what they could not
-// give (removing a Membership or replacing its roles needs the right to grant every assignment that goes). A
-// denied attempt is written to the audit log; the caller must RETURN the denial (not throw), or the transaction
+// give (removing a Membership or replacing its roles needs the right to grant every assignment that goes). Since
+// M10-07 the mirror also covers a role's permissions: removing a permission from a role needs the same right as
+// adding it (`roles.manage`, the permission itself, and not a role you hold). The tenant's system role (Tenant
+// admin, `is_system`) is locked for everyone: no permission is added to or removed from it here. A lawful change of
+// a role's permissions is audited (`role_permission.changed`, ids and codes only). A denied attempt is written to the audit log; the caller must RETURN the denial (not throw), or the transaction
 // rolls the audit entry back. Telling the other admins is a follow-up (needs messaging).
 //
 // The last-admin guard lives here too: a tenant always keeps one active staff Membership that holds both
@@ -39,8 +42,8 @@ async function deny(
   reason: 'escalation' | 'self_assign' | 'not_allowed',
   action: string,
   permissions: string[],
-  /** the Membership or service client the attempt was about (ids only) */
-  target?: Actor,
+  /** the Membership, service client or role the attempt was about (ids only) */
+  target?: Actor | { kind: 'role'; id: string },
 ) {
   await audit(c.tx, {
     actorType: c.actor.kind,
@@ -94,23 +97,84 @@ export async function addPermissionToRole(
   permission: string,
 ): Promise<RoleDecision> {
   if (!c.catalogue.has(permission)) throw new Error(`unknown permission "${permission}"`);
-  if (!c.actorGrants.has('roles.manage')) return deny(c, 'not_allowed', 'add_permission', [permission]);
-  if (!c.actorGrants.has(permission)) return deny(c, 'escalation', 'add_permission', [permission]);
+  const role = { kind: 'role', id: roleId } as const;
+  if (!c.actorGrants.has('roles.manage')) return deny(c, 'not_allowed', 'add_permission', [permission], role);
+  if (await isSystemRole(c.tx, roleId)) return deny(c, 'not_allowed', 'edit_system_role', [permission], role);
+  if (!c.actorGrants.has(permission)) return deny(c, 'escalation', 'add_permission', [permission], role);
   // a role you hold yourself would raise your own access
+  if (await holdsRole(c, roleId)) return deny(c, 'self_assign', 'add_permission', [permission], role);
+  const added = await c.tx.db
+    .insertInto('iam.role_permission')
+    .values({ role_id: roleId, permission })
+    .onConflict((oc) => oc.doNothing())
+    .returning('permission')
+    .executeTakeFirst();
+  // a permission the role already holds is a success, but nothing changed, so nothing is audited
+  if (added) await auditPermissionChange(c, roleId, permission, true);
+  return { ok: true };
+}
+
+/**
+ * The mirror of addPermissionToRole (M10-07, PADR-040): nobody takes away what they could not give. The caller
+ * must check first that the role belongs to the tenant (404 otherwise); this function only reads its `is_system`.
+ */
+export async function removePermissionFromRole(
+  c: RoleCtx,
+  roleId: string,
+  permission: string,
+): Promise<RoleDecision> {
+  if (!c.catalogue.has(permission)) throw new Error(`unknown permission "${permission}"`);
+  const role = { kind: 'role', id: roleId } as const;
+  if (!c.actorGrants.has('roles.manage'))
+    return deny(c, 'not_allowed', 'remove_permission', [permission], role);
+  if (await isSystemRole(c.tx, roleId)) return deny(c, 'not_allowed', 'edit_system_role', [permission], role);
+  if (!c.actorGrants.has(permission)) return deny(c, 'escalation', 'remove_permission', [permission], role);
+  // taking a permission from a role you hold yourself changes your own access
+  if (await holdsRole(c, roleId)) return deny(c, 'self_assign', 'remove_permission', [permission], role);
+  const removed = await c.tx.db
+    .deleteFrom('iam.role_permission')
+    .where('role_id', '=', roleId)
+    .where('permission', '=', permission)
+    .returning('permission')
+    .executeTakeFirst();
+  // a permission the role does not hold is a success, but nothing changed, so nothing is audited
+  if (removed) await auditPermissionChange(c, roleId, permission, false);
+  return { ok: true };
+}
+
+/**
+ * The tenant's system role (Tenant admin) is locked for everyone. The role must exist in the tenant (the caller
+ * checked it): a row deleted in between surfaces as a real error, never as a wrong refusal.
+ */
+async function isSystemRole(tx: TenantTx, roleId: string): Promise<boolean> {
+  const role = await tx.db
+    .selectFrom('iam.role')
+    .select('is_system')
+    .where('id', '=', roleId)
+    .executeTakeFirstOrThrow();
+  return role.is_system;
+}
+
+async function holdsRole(c: RoleCtx, roleId: string): Promise<boolean> {
   const mine = await c.tx.db
     .selectFrom('iam.role_assignment')
     .select('id')
     .where('role_id', '=', roleId)
     .where(c.actor.kind === 'membership' ? 'membership_id' : 'service_client_id', '=', c.actor.id)
     .executeTakeFirst();
-  if (mine) return deny(c, 'self_assign', 'add_permission', [permission]);
-  await c.tx.db
-    .insertInto('iam.role_permission')
-    .values({ role_id: roleId, permission })
-    .onConflict((oc) => oc.doNothing())
-    .execute();
-  return { ok: true };
+  return mine !== undefined;
 }
+
+const auditPermissionChange = (c: RoleCtx, roleId: string, permission: string, granted: boolean) =>
+  audit(c.tx, {
+    actorType: c.actor.kind,
+    actorId: c.actor.id,
+    action: 'role_permission.changed',
+    entityType: 'role',
+    entityId: roleId,
+    correlationId: c.correlationId,
+    data: { permission, granted },
+  });
 
 /** The escalation rule for one assignment (PADR-040): null when allowed, else the reason. Writes nothing. */
 async function assignDenial(

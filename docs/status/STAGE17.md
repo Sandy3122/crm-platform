@@ -677,6 +677,27 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     throwaway servers, which now get their own `Database` instance instead of sharing the one `makeTenant`'s
     fix now opens a pool on). Full suite: 320 files / 5356 tests green after the migration commit. Full detail:
     `docs/build/TASKS-M10.md` M10-06.
+55. **M10-07 done 2026-12-13 (`/orchestrate`, branch `m10-07-field-visibility-screen`).** New
+    `POST /v1/roles/{id}/field-visibility` route and a new `src/platform/policy/roles.ts` function
+    (`removePermissionFromRole`) let a Tenant admin grant or remove exactly the 3 field-visibility tier
+    permissions (`sensitive_data.view`, `health_data.view`, `clinical_record.view`, now a dedicated
+    `FIELD_VISIBILITY_PERMISSIONS` export) per role; `GET /v1/roles` now also returns `is_system`. The Tenant
+    admin system role is locked from this route for every caller, for both grant and remove (taken as
+    recommended by plan-approver, owner to confirm). Every successful change is audited; a no-op grant/revoke
+    writes no audit row; a denial records the role id. New screen `apps/web/src/screens/settings/
+    field-visibility.tsx`, a sibling of the existing read-only `roles.tsx`, with a nav entry. No migration.
+    Criterion met: `test/role-field-visibility-api.test.ts` 6/6 (contract, grant+revoke with audit assertions
+    including the no-op case, refusals including the locked-system-role audit check and the closed-enum 400,
+    cross-tenant 404 isolation, idempotency replay); `apps/web/tests/settings-field-visibility.spec.ts` 9/9
+    (keyboard-driven toggle, rollback, locked row, 403 state, light/dark/RTL with axe). Two fix rounds: backend
+    (isolation-auditor's one medium — audit-on-no-op — and two low findings) and frontend (ui-reviewer's one
+    high — a keyboard-focus bug dropping focus to `<body>` during the pending state — two medium findings, and a
+    real correctness bug independent-reviewer caught, the locked row always showing every box ticked regardless
+    of actual data); both confirmed fixed on re-review. `api/oasdiff-ignore.txt` got one new line for the added
+    `is_system` property, added under the same 2026-12-13 authority as the system-role lock. Full suite clean
+    (5361/5362, one load-flake re-confirmed non-regression). Several cosmetic/low items left for the owner
+    (locked-row wording, icon alignment, `onMutate` cancelQueries, checkbox size, pre-existing plural bug). Full
+    detail: `docs/build/TASKS-M10.md` M10-07.
 
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first

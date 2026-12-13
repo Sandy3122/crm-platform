@@ -200,6 +200,12 @@ export const NAV: NavItem[] = [
           page('locations', 'locations', m('nav.locations', 'Locations'), 'locations.view'),
           page('team', 'team', m('nav.team', 'Team'), 'members.manage'),
           page('roles', 'roles', m('nav.roles', 'Roles'), 'roles.manage'),
+          page(
+            'field-visibility',
+            'field-visibility',
+            m('nav.fieldVisibility', 'Field visibility'),
+            'roles.manage',
+          ),
         ],
       },
       {

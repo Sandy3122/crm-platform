@@ -4594,7 +4594,8 @@ paths:
       description: >
         Needs `roles.manage`. Every role of the tenant with its permissions (key, owning module and description from
         the code catalogue) and the number of ACTIVE staff members holding it, plus the whole catalogue so a client
-        can show what a role does not hold. Read only: changing what a role holds is a later task.
+        can show what a role does not hold. `is_system` marks the Tenant admin system role, which nobody can change.
+        Changing the three field-visibility permissions of a role is `POST /v1/roles/{id}/field-visibility`.
       responses:
         '200':
           description: The roles and the catalogue.
@@ -4603,6 +4604,44 @@ paths:
               schema: { $ref: '#/components/schemas/RoleList' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/roles/{id}/field-visibility:
+    post:
+      operationId: setRoleFieldVisibility
+      tags: [Memberships]
+      summary: Switch one field-visibility permission on or off for one role
+      description: >
+        Needs `roles.manage`. Only the three field-visibility (tier) permissions can be set here. The escalation rule
+        and its mirror (PADR-040): the caller must hold the permission to give it or to take it away, and may not
+        change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. Every
+        refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited
+        (`role_permission.changed`, ids and codes only). Another tenant's role, an unknown id and a malformed id
+        answer the same 404. Setting a permission the role already has (or lacks) changes nothing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleFieldVisibilityChange' }
+      responses:
+        '200':
+          description: The role after the change, as `GET /v1/roles` shows it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/members:
@@ -9886,7 +9925,7 @@ components:
         description: { type: string }
     Role:
       type: object
-      required: [id, name, permissions, member_count]
+      required: [id, name, permissions, member_count, is_system]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -9898,6 +9937,20 @@ components:
           type: integer
           minimum: 0
           description: Active staff members holding the role (at any scope), each counted once.
+        is_system:
+          type: boolean
+          description: The Tenant admin system role. Nobody can change what it holds.
+    RoleFieldVisibilityChange:
+      type: object
+      required: [permission, granted]
+      additionalProperties: false
+      properties:
+        permission:
+          type: string
+          enum: [sensitive_data.view, health_data.view, clinical_record.view]
+        granted:
+          type: boolean
+          description: true gives the permission to the role, false takes it away.
     RoleList:
       type: object
       required: [data, catalogue]

@@ -1,5 +1,7 @@
 // Team, roles and permissions (UI1-13; PADR-007, 013, 039, 040, 074): GET /v1/roles (roles.manage), GET /v1/members
-// and PATCH /v1/members/{id} (members.manage; a role change also needs roles.manage). No version column: the ETag of
+// and PATCH /v1/members/{id} (members.manage; a role change also needs roles.manage). M10-07: POST
+// /v1/roles/{id}/field-visibility switches one of the three tier permissions on or off for one role (roles.manage,
+// the escalation rule and its mirror, the Tenant admin system role locked for everyone; any refusal is 403, audited). No version column: the ETag of
 // a Membership is a hash of its status and its role assignments, so it moves whatever route changed them. A write
 // takes the Membership's row lock before it compares, so two changes with the same If-Match give one 200 and one 412.
 //
@@ -20,10 +22,13 @@ import { joinTenant, removeMembership } from '../../identity/index.ts';
 import type { InviteService } from '../../identity/invite.ts';
 import { isUuid } from '../../ids.ts';
 import {
+  addPermissionToRole,
+  FIELD_VISIBILITY_PERMISSIONS,
   type GrantScope,
   lockTenantAdmins,
   type PermissionCatalogue,
   platformPermissions,
+  removePermissionFromRole,
   replaceAssignments,
   takeAwayDecision,
   wouldRemoveLastAdmin,
@@ -47,23 +52,23 @@ const permissionSchema = {
   properties: { key: { type: 'string' }, module: { type: 'string' }, description: { type: 'string' } },
 } as const;
 
+const roleSchema = {
+  type: 'object',
+  required: ['id', 'name', 'permissions', 'member_count', 'is_system'],
+  properties: {
+    id: { type: 'string' },
+    name: { type: 'string' },
+    permissions: { type: 'array', items: permissionSchema },
+    member_count: { type: 'integer' },
+    is_system: { type: 'boolean' },
+  },
+} as const;
+
 const roleListSchema = {
   type: 'object',
   required: ['data', 'catalogue'],
   properties: {
-    data: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['id', 'name', 'permissions', 'member_count'],
-        properties: {
-          id: { type: 'string' },
-          name: { type: 'string' },
-          permissions: { type: 'array', items: permissionSchema },
-          member_count: { type: 'integer' },
-        },
-      },
-    },
+    data: { type: 'array', items: roleSchema },
     catalogue: { type: 'array', items: permissionSchema },
   },
 } as const;
@@ -225,40 +230,47 @@ export function registerMemberRoutes(
     return def ? { key: def.key, module: def.module, description: def.description } : undefined;
   };
 
+  /** The roles as GET /v1/roles shows them (all of the tenant's, or the one given); the list and the toggle share it. */
+  async function rolesOf(tx: TenantTx, roleId?: string) {
+    let roleQuery = tx.db.selectFrom('iam.role').select(['id', 'name', 'is_system']);
+    let heldQuery = tx.db.selectFrom('iam.role_permission').select(['role_id', 'permission']);
+    if (roleId !== undefined) {
+      roleQuery = roleQuery.where('id', '=', roleId);
+      heldQuery = heldQuery.where('role_id', '=', roleId);
+    }
+    const roles = await roleQuery.orderBy('name').orderBy('id').execute();
+    const held = await heldQuery.execute();
+    let countQuery = tx.db
+      .selectFrom('iam.role_assignment as a')
+      .innerJoin('iam.membership as m', (j) =>
+        j.onRef('m.id', '=', 'a.membership_id').onRef('m.tenant_id', '=', 'a.tenant_id'),
+      )
+      .select((eb) => ['a.role_id', eb.fn.count<string>('a.membership_id').distinct().as('n')])
+      .where('m.status', '=', 'active')
+      .where('m.removed_at', 'is', null)
+      .where('m.kind', '=', 'staff');
+    if (roleId !== undefined) countQuery = countQuery.where('a.role_id', '=', roleId);
+    const counts = await countQuery.groupBy('a.role_id').execute();
+    const countOf = new Map(counts.map((c) => [c.role_id, Number(c.n)]));
+    return roles.map((r) => ({
+      id: r.id,
+      name: r.name,
+      // a permission no longer in the catalogue grants nothing, so it is not shown
+      permissions: held
+        .filter((h) => h.role_id === r.id)
+        .map((h) => describe(h.permission))
+        .filter((d) => d !== undefined)
+        .sort((a, b) => a.key.localeCompare(b.key)),
+      member_count: countOf.get(r.id) ?? 0,
+      is_system: r.is_system,
+    }));
+  }
+
   app.get('/v1/roles', { schema: { response: { 200: roleListSchema } } }, async (req, reply) => {
     const body = await pipeline.run(req, async ({ tx, access }) => {
       await access.require('roles.manage');
-      const roles = await tx.db
-        .selectFrom('iam.role')
-        .select(['id', 'name'])
-        .orderBy('name')
-        .orderBy('id')
-        .execute();
-      const held = await tx.db.selectFrom('iam.role_permission').select(['role_id', 'permission']).execute();
-      const counts = await tx.db
-        .selectFrom('iam.role_assignment as a')
-        .innerJoin('iam.membership as m', (j) =>
-          j.onRef('m.id', '=', 'a.membership_id').onRef('m.tenant_id', '=', 'a.tenant_id'),
-        )
-        .select((eb) => ['a.role_id', eb.fn.count<string>('a.membership_id').distinct().as('n')])
-        .where('m.status', '=', 'active')
-        .where('m.removed_at', 'is', null)
-        .where('m.kind', '=', 'staff')
-        .groupBy('a.role_id')
-        .execute();
-      const countOf = new Map(counts.map((c) => [c.role_id, Number(c.n)]));
       return {
-        data: roles.map((r) => ({
-          id: r.id,
-          name: r.name,
-          // a permission no longer in the catalogue grants nothing, so it is not shown
-          permissions: held
-            .filter((h) => h.role_id === r.id)
-            .map((h) => describe(h.permission))
-            .filter((d) => d !== undefined)
-            .sort((a, b) => a.key.localeCompare(b.key)),
-          member_count: countOf.get(r.id) ?? 0,
-        })),
+        data: await rolesOf(tx),
         catalogue: catalogue
           .list()
           .map((d) => ({ key: d.key, module: d.module, description: d.description }))
@@ -267,6 +279,62 @@ export function registerMemberRoutes(
     });
     return reply.header('cache-control', 'no-store').send(body);
   });
+
+  interface FieldVisibilityBody {
+    permission: (typeof FIELD_VISIBILITY_PERMISSIONS)[number];
+    granted: boolean;
+  }
+  app.post<{ Params: { id: string }; Body: FieldVisibilityBody }>(
+    '/v1/roles/:id/field-visibility',
+    {
+      // checked inside the pipeline, AFTER the session and its CSRF token (see PATCH /v1/members/{id})
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['permission', 'granted'],
+          additionalProperties: NOTHING,
+          // deliberately narrower than the catalogue: only the three tier permissions, so roles.manage and
+          // members.manage (and the last-admin guard) are never reached from here
+          properties: {
+            permission: { type: 'string', enum: [...FIELD_VISIBILITY_PERMISSIONS] },
+            granted: { type: 'boolean' },
+          },
+        },
+        response: { 200: roleSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async ({ tx, access, principal }) => {
+        if (req.validationError) throw invalid(req.validationError);
+        await access.require('roles.manage');
+        // an unknown, malformed or other-tenant role id is one 404, before anything is written
+        const id = req.params.id;
+        if (!isUuid(id)) throw new ProblemError('not_found');
+        await mustExist(tx, 'iam.role', [id]);
+        const ctx = {
+          tx,
+          catalogue,
+          actor: { kind: principal.kind, id: principal.id },
+          actorGrants: await access.grants(),
+          correlationId: String(req.id),
+        };
+        const { permission, granted } = req.body;
+        const decision = granted
+          ? await addPermissionToRole(ctx, id, permission)
+          : await removePermissionFromRole(ctx, id, permission);
+        // returned, not thrown: the denial's audit row must commit (nothing else was written)
+        if (!decision.ok) return { status: 403, body: problemBody('forbidden') as never };
+        const [role] = await rolesOf(tx, id);
+        if (!role) throw new ProblemError('not_found');
+        return { status: 200, body: role };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      reply.header('cache-control', 'no-store');
+      if (r.status !== 200) return reply.code(r.status).type(PROBLEM_CONTENT_TYPE).send(r.body);
+      return reply.code(200).send(r.body);
+    },
+  );
 
   app.get<{ Querystring: { limit?: number; cursor?: string; status?: Status } }>(
     '/v1/members',

@@ -2143,11 +2143,31 @@ export interface paths {
         };
         /**
          * List the tenant's roles with what each holds, and the permission catalogue
-         * @description Needs `roles.manage`. Every role of the tenant with its permissions (key, owning module and description from the code catalogue) and the number of ACTIVE staff members holding it, plus the whole catalogue so a client can show what a role does not hold. Read only: changing what a role holds is a later task.
+         * @description Needs `roles.manage`. Every role of the tenant with its permissions (key, owning module and description from the code catalogue) and the number of ACTIVE staff members holding it, plus the whole catalogue so a client can show what a role does not hold. `is_system` marks the Tenant admin system role, which nobody can change. Changing the three field-visibility permissions of a role is `POST /v1/roles/{id}/field-visibility`.
          */
         get: operations["listRoles"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/roles/{id}/field-visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch one field-visibility permission on or off for one role
+         * @description Needs `roles.manage`. Only the three field-visibility (tier) permissions can be set here. The escalation rule and its mirror (PADR-040): the caller must hold the permission to give it or to take it away, and may not change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. Every refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited (`role_permission.changed`, ids and codes only). Another tenant's role, an unknown id and a malformed id answer the same 404. Setting a permission the role already has (or lacks) changes nothing.
+         */
+        post: operations["setRoleFieldVisibility"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4876,6 +4896,14 @@ export interface components {
             permissions: components["schemas"]["Permission"][];
             /** @description Active staff members holding the role (at any scope), each counted once. */
             member_count: number;
+            /** @description The Tenant admin system role. Nobody can change what it holds. */
+            is_system: boolean;
+        };
+        RoleFieldVisibilityChange: {
+            /** @enum {string} */
+            permission: "sensitive_data.view" | "health_data.view" | "clinical_record.view";
+            /** @description true gives the permission to the role, false takes it away. */
+            granted: boolean;
         };
         RoleList: {
             data: components["schemas"]["Role"][];
@@ -12373,6 +12401,45 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setRoleFieldVisibility: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleFieldVisibilityChange"];
+            };
+        };
+        responses: {
+            /** @description The role after the change, as `GET /v1/roles` shows it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

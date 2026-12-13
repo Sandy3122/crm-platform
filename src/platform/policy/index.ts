@@ -19,6 +19,7 @@ export {
   scrubBreakGlassGrantsOfContacts,
 } from './break-glass.ts';
 export {
+  FIELD_VISIBILITY_PERMISSIONS,
   PermissionCatalogue,
   type PermissionDef,
   platformPermissions,
@@ -43,6 +44,7 @@ export {
   operatorApprovalDecision,
   type RoleCtx,
   type RoleDecision,
+  removePermissionFromRole,
   replaceAssignments,
   takeAwayDecision,
   wouldRemoveLastAdmin,
