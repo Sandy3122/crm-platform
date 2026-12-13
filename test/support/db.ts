@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import type { Config } from '../../src/platform/config/index.ts';
-import { Database } from '../../src/platform/db/index.ts';
+import { Database, sql } from '../../src/platform/db/index.ts';
 import { provisionTenant } from '../../src/platform/tenancy/index.ts';
 import { DB_HOST, DB_PASSWORD, DB_PORT, ROOT_DATABASE_URL, TEMPLATE_DB, urlFor } from './env.ts';
 
@@ -73,10 +73,20 @@ export const INDIA_LOCATION = { countryCode: 'IN', timeZone: 'Asia/Kolkata', pho
 
 export async function makeTenant(db: Database, name: string, country: 'AE' | 'IN' = 'AE') {
   const loc = country === 'AE' ? UAE_LOCATION : INDIA_LOCATION;
-  return provisionTenant(db, {
+  const tenant = await provisionTenant(db, {
     name,
     countryCode: country,
     locations: [{ name: `${name} main`, ...loc }],
     firstAdmin: { issuer: 'https://id.test.invalid/realms/crm', subject: `admin-of-${name}` },
   });
+  // M10-06 (PADR-093): provisioning writes platform.field_settings.free_text_default = 'health' for every new tenant.
+  // The ~220 files that build their tenant here were written when a new text field was always 'normal' (and many pass
+  // `permission: null`, which a health field refuses), so a test tenant keeps today's behaviour: the row provisioning
+  // already wrote is UPDATED (never inserted: its primary key exists) to 'normal'. A test that wants the health default
+  // sets it itself; the provisioning default is proven separately with provisionTenant called directly
+  // (test/field-settings-migration.test.ts). The version stays at 1, as after provisioning.
+  await db.withTenant(tenant.tenantId, async ({ db: tx }) => {
+    await sql`update platform.field_settings set free_text_default = 'normal'`.execute(tx);
+  });
+  return tenant;
 }

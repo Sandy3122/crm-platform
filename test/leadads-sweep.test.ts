@@ -5,6 +5,7 @@ import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
+import { Database } from '../src/platform/db/index.ts';
 import { META_WEBHOOK_PATH, verifyTokenMatches } from '../src/platform/http/routes/webhooks.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute, disconnectRoute } from '../src/platform/inbound/index.ts';
@@ -131,7 +132,12 @@ describe('the subscription handshake (GET /webhooks/meta)', () => {
   });
 
   it('is not served without a verify token', async () => {
-    const other = await startApi(t.db, clock, { webhooks: { appSecret: APP_SECRET }, registry });
+    // its own Database on the same test database (as test/http-health.test.ts does): stopping a server closes its
+    // Database, and closing the shared one would end every later query of this file
+    const other = await startApi(new Database(t.config), clock, {
+      webhooks: { appSecret: APP_SECRET },
+      registry,
+    });
     try {
       const res = await fetch(`${other.base}${META_WEBHOOK_PATH}?hub.mode=subscribe&hub.challenge=1`);
       expect(res.status).toBe(404);
@@ -377,7 +383,9 @@ describe('the hourly sweep with the real lister (A10 d, e)', () => {
 
 describe('the handshake is rate limited per address', () => {
   it('after the pre-sign-in limit a caller gets 429 and nothing more is checked', async () => {
-    const limited = await startApi(t.db, clock, {
+    // its own Database on the same test database (as test/http-health.test.ts does): stopping a server closes its
+    // Database, and closing the shared one would end every later query of this file
+    const limited = await startApi(new Database(t.config), clock, {
       webhooks: { appSecret: APP_SECRET, verifyToken: VERIFY },
       registry,
       rateLimit: { preAuthPerMinute: 2 },
