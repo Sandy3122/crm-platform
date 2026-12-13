@@ -56,6 +56,8 @@ export function operatorRequest(n: number, status: OperatorRequest['status'], ov
   };
 }
 
+export const PASSKEY_ID = '01900000-0000-7000-8000-a5000000000e';
+
 export interface AccessWorld {
   requests: OperatorRequest[];
   /** every write of every route, in the order the browser sent it: "METHOD path" */
@@ -70,6 +72,11 @@ export interface AccessWorld {
   state: { verified: boolean; active: boolean };
   /** what GET /v1/me/second-factor/totp answers: the credentials confirmed so far (seeded when `active`) */
   credentials: { id: string; kind: 'totp'; status: 'active'; created_at: string; confirmed_at: string }[];
+  /** what GET /v1/me/second-factor/passkey answers: the passkeys registered so far */
+  passkeys: { id: string; kind: 'passkey'; status: 'active'; created_at: string; confirmed_at: string }[];
+  passkeyRegister: Answer & { sent: Sent[] };
+  passkeyOptions: Answer & { sent: Sent[] };
+  passkeyVerify: Answer & { sent: Sent[] };
   /** how many times the list was read, so a test can prove the screen draws from it */
   listReads: () => number;
   routes: Record<string, Answer>;
@@ -91,6 +98,7 @@ export function accessWorld(
   const credentials: AccessWorld['credentials'] = state.active
     ? [{ id: '01900000-0000-7000-8000-a4000000000d', kind: 'totp', status: 'active', created_at: '2030-01-01T08:00:00.000Z', confirmed_at: '2030-01-01T08:01:00.000Z' }]
     : [];
+  const passkeys: AccessWorld['passkeys'] = [];
   let pendingId = '';
   const find = (route: Parameters<Answer>[0]) => {
     const id = new URL(route.request().url()).pathname.split('/').slice(-2)[0];
@@ -162,9 +170,51 @@ export function accessWorld(
     }),
   );
 
+  // passkeys: the challenges and answers are synthetic strings; the server's own checks are tested in the backend
+  const optionsFor = (kind: 'register' | 'authenticate') =>
+    tracked(
+      byMethod({
+        POST: (route) =>
+          json(
+            kind === 'register'
+              ? {
+                  challenge: 'Y2hhbGxlbmdlLXJlZw',
+                  rp: { id: 'localhost', name: 'Example clinic CRM' },
+                  user: { id: 'dXNlci1oYW5kbGU', name: 'admin@example.invalid', displayName: 'Admin' },
+                  pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+                  timeout: 300000,
+                  attestation: 'none',
+                }
+              : { challenge: 'Y2hhbGxlbmdlLWF1dGg', rpId: 'localhost', timeout: 300000, userVerification: 'preferred' },
+          )(route),
+      }),
+    );
+  const passkeyOptionsRegister = optionsFor('register');
+  const passkeyOptionsAuth = optionsFor('authenticate');
+  const passkeyRegister = tracked(
+    byMethod({
+      POST: (route) => {
+        passkeys.push({ id: PASSKEY_ID, kind: 'passkey', status: 'active', created_at: '2030-01-01T09:30:00.000Z', confirmed_at: '2030-01-01T09:30:00.000Z' });
+        return json({ id: PASSKEY_ID, status: 'active' }, 201)(route);
+      },
+    }),
+  );
+  const passkeyVerify = tracked(
+    byMethod({
+      POST: (route) => {
+        state.verified = true;
+        return json({ kind: 'passkey', verified_at: '2030-01-01T10:05:00.000Z' })(route);
+      },
+    }),
+  );
+
   return {
     requests,
     log,
+    passkeys,
+    passkeyRegister,
+    passkeyOptions: passkeyOptionsRegister,
+    passkeyVerify,
     approve,
     deny,
     revoke,
@@ -184,6 +234,11 @@ export function accessWorld(
         reads += 1;
         return json({ data: credentials })(route);
       },
+      '/v1/me/second-factor/passkey': (route) => json({ data: passkeys })(route),
+      '/v1/me/second-factor/passkey/register/options': passkeyOptionsRegister,
+      '/v1/me/second-factor/passkey/register/verify': passkeyRegister,
+      '/v1/me/second-factor/passkey/authenticate/options': passkeyOptionsAuth,
+      '/v1/me/second-factor/passkey/authenticate/verify': passkeyVerify,
       '/v1/me/second-factor/totp/enroll': enroll,
       '/v1/me/second-factor/totp/confirm': confirm,
       '/v1/me/second-factor/verify': verify,
