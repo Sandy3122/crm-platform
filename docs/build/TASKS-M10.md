@@ -278,7 +278,7 @@ Note for M10-04c: this task's gate reads `required_methods` and refuses any list
 verification exists, and should add a test that a tenant can then set `['passkey']` or `['totp','passkey']`.
 
 ## M10-04c Passkeys (follow-up, before go-live)
-Status: todo · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-071, 091
+Status: in progress (Claude Code) · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-071, 091
 Steps: passkey (WebAuthn) as an additional second-factor method alongside TOTP, via a maintained WebAuthn
 library (PADR-071 Decision 5), with relying-party ID/origin from config and the server-held challenge table
 needed for replay-safe verification. Adds the "Add a passkey" button to M10-09's second-factor screen. Plan:
