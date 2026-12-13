@@ -224,18 +224,24 @@ This is a further, direct instruction (not a subagent claim) and supersedes the 
 `npm run db:commit` for this migration is run without a separate stop-and-ask, for the rest of M10.
 
 ## M10-04b Second factor at sign-in (follow-up, before go-live)
-Status: todo · Depends on: M10-04 · Migration: maybe · Decisions: PADR-091
-Steps: enforce the second factor at Tenant-admin and operator sign-in (not only at approval), via the already
--decided `sign_in.required_methods` tenant setting (PADR-071 Decisions 5/6) as the rollout switch. Needs the
-enrolment screen in `apps/web` and the tested recovery path from M10-04 to exist first.
-Reviewers: isolation-auditor, independent-reviewer.
+Status: todo · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-091
+Steps: enforce the second factor at Tenant-admin sign-in (not only at approval), via the already-decided
+`sign_in.required_methods` tenant setting (PADR-071 Decisions 5/6) as the rollout switch; scoped to tenant-admin
+identities (any Membership holding one of a named admin-tier permission set, not just the bootstrap system role)
+only, not every staff session (recommended option taken per the owner's standing M10 "proceed without asking"
+instruction — this follows PADR-091's own Future Migration Path and §7.2 directly, so it needs no new PADR).
+Operator Memberships are gated unconditionally by a separate check, regardless of the tenant's setting (§7.2
+requires this; plan-approver round 2). Depends on M10-09 so the enrolment screen exists before enforcement can
+ship (PADR-091 Risks). Plan: `.orchestration/M10-04b-04c-ui/03-plan.md` (v3, plan-approver APPROVE pending).
+Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
 
 ## M10-04c Passkeys (follow-up, before go-live)
-Status: todo · Depends on: M10-04 · Migration: yes · Decisions: PADR-071, 091
-Steps: passkey (WebAuthn) as the preferred second-factor method, TOTP remaining the fallback, via a maintained
-WebAuthn library (PADR-071 Decision 5). Needs relying-party ID/origin configuration and browser-side
-enrolment/challenge UI in `apps/web`.
-Reviewers: isolation-auditor, independent-reviewer, ui-reviewer.
+Status: todo · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-071, 091
+Steps: passkey (WebAuthn) as an additional second-factor method alongside TOTP, via a maintained WebAuthn
+library (PADR-071 Decision 5), with relying-party ID/origin from config and the server-held challenge table
+needed for replay-safe verification. Adds the "Add a passkey" button to M10-09's second-factor screen. Plan:
+`.orchestration/M10-04b-04c-ui/03-plan.md` (v2).
+Reviewers: isolation-auditor, migration-reviewer, independent-reviewer, ui-reviewer.
 
 ## M10-05 Service-client admin: create, rotate, disable, grants
 Status: done (Claude Code) · Depends on: M10-01 · Migration: yes (PADR-092, migration 000059) · Decisions: PADR-044, 071, 091, 092
@@ -328,6 +334,58 @@ approvals on M10" authority, since it is not a change to `tools/checks/`, `.gith
 Independent-reviewer corrected the wording here: this is breaking for an external client that validates
 strictly against the schema (not "additive"), though our own regenerated web client is unaffected — confirmed
 by a local `docker oasdiff breaking` run matching the ignore line word for word, exit 0 with it applied.
+
+## M10-09 Tenant-admin UI: operator access and second-factor enrollment
+Status: done (Claude Code), branch `m10-09-operator-access-ui`, not yet merged · Depends on: M10-02, M10-03, M10-04
+· Migration: no · Decisions: PADR-023, 091
+Added 2026-12-13: M10-08's exit review found this gap (section 4, gap 2) — no tenant-admin screen exists anywhere
+under `apps/web` for approving, denying or revoking an operator access request, or for TOTP enrollment, so the
+M10-02/M10-04 flows need direct API calls, which needs an engineer. This is the fix. Built FIRST, before M10-04b/
+M10-04c (plan-approver round 1: the enrollment screen must exist before sign-in enforcement ships, PADR-091
+Risks), using only what M10-02/03/04 already built. M10-04c later extends this screen's second-factor file with
+an "Add a passkey" button — a forward reference, not a dependency of this task.
+Steps: `apps/web/src/screens/settings/operator-access.tsx` (request list, approve/deny/revoke, surfaces
+`second_factor_required` by routing to the second-factor screen rather than a dead end) and
+`apps/web/src/screens/settings/second-factor.tsx` (TOTP enroll/confirm/remove, a "verify now" step-up action; no
+passkey UI yet), following the `field-visibility.tsx`/`ip-restrictions.tsx` screen pattern. Plan:
+`.orchestration/M10-04b-04c-ui/03-plan.md` (v2, after plan-approver CHANGES round 1).
+Note for M10-08: this task closes exit gap 2 (support-access sign-off, step 20) only. Gap 1 (role templates,
+step 10) is explicitly out of scope here — do not re-mark M10-08 done on this task's evidence alone.
+Reviewers: ui-reviewer, independent-reviewer.
+
+Acceptance:
+- [x] A tenant admin can list, approve, deny and revoke operator access requests from a screen, with no direct
+  API call needed. Evidence: `apps/web/src/screens/settings/operator-access.tsx`;
+  `apps/web/tests/settings-operator-access.spec.ts` (10 browser tests) covers enroll-then-approve end to end,
+  the 403 `second_factor_required` redirect to the second-factor screen, the plain-403 negative case, revoke
+  ending access with a second revoke returning 409, one light/ltr theme+RTL sample, and 2 axe checks.
+- [x] A person can enroll, confirm, list and remove their own TOTP credential, and step up with "verify now",
+  without a direct API call. Evidence: `apps/web/src/screens/settings/second-factor.tsx`; same spec file above
+  (enroll/confirm/active-listing/remove flow exercised against a real server read, not optimistic state —
+  confirmed by reloading the page after confirm and polling the new `GET /v1/me/second-factor/totp` mock).
+- [x] Listing a person's own active TOTP credentials has a backend endpoint and contract entry (this was
+  missing before this task — found by test-writer). Evidence: `api/openapi.yaml` (`GET /v1/me/second-factor/totp`,
+  additive-only, confirmed by `oasdiff breaking` → "No breaking changes"); `src/platform/identity/second-factor.ts`
+  (`listActiveCredentials`); `src/platform/http/routes/second-factor.ts`; `test/http-second-factor-list.test.ts`
+  (7 tests: contract shape, auth/service-client refusal, empty list, active-only filtering, cross-identity and
+  cross-tenant isolation, no secret material leaked) plus the pre-existing 29-test regression suite, 36/36 green.
+- [x] No tenant/identity cross-leak on the new read or write paths. Evidence: isolation cases in
+  `test/http-second-factor-list.test.ts` (cross-identity, cross-tenant) and the existing operator-access and
+  second-factor isolation tests, unchanged and still green.
+- [x] Reviewed by ui-reviewer and independent-reviewer, with every medium finding fixed. Evidence: round 1 found
+  5 medium items (per-row mutation state dropped under concurrency, hardcoded `'UTC'` instead of workspace
+  timezone, truncated `decided_by` id, loose test locator risking an accidental nav-label match, missing per-route
+  axe check) — all fixed in commits `669cf7a2` and `b0ab61d`; independent-reviewer's code-level checks (secret
+  leakage, additive API, scope boundary) passed directly.
+- [x] `npm run ci` green, or only reds already named in `docs/status/STAGE17.md`. Evidence: full run after fixing
+  a stopped Colima/Postgres — `PASS` on lint, types, boundaries, repo rules, knowledge index, dependency audit,
+  web build, web bundle budget (548.64/550 kB, tight but passing), OpenAPI lint, migrations+catalog, isolation
+  suite, telemetry privacy scan; browser gate 2221 passed / 6 failed, all 6 in files this branch never touched
+  (`calendar-people`, `forms-contacts`, `forms-deals`, `forms-leads`, `inbox-a11y`, `records-activities` specs) —
+  the project's documented full-run load flakiness, not a regression.
+
+Known deviation (not re-split): commit `781b42fd` touched 6 files instead of the usual 2-3, because the two
+screens, their routes and their nav entries only make sense reviewed together.
 
 ## M10-08 Exit: verify, close
 Status: closed with named gaps 2026-12-13 (Claude Code) · Depends on: M10-02 to M10-07 · Migration: no ·

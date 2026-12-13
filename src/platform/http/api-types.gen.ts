@@ -2406,6 +2406,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/second-factor/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your authenticator apps
+         * @description Your own active authenticator apps, oldest first. Needs only a signed-in person (no fresh second factor). Revoked and unconfirmed credentials are not listed. Never returns a secret. Never cached (`Cache-Control: no-store`).
+         */
+        get: operations["listTotpCredentials"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/second-factor/totp/enroll": {
         parameters: {
             query?: never;
@@ -5193,6 +5213,21 @@ export interface components {
         };
         ServiceClientGrantList: {
             data: components["schemas"]["ServiceClientGrant"][];
+        };
+        TotpCredentialSummary: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "totp";
+            /** @enum {string} */
+            status: "active";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            confirmed_at: string;
+        };
+        TotpCredentialList: {
+            data: components["schemas"]["TotpCredentialSummary"][];
         };
         TotpEnrollment: {
             /** Format: uuid */
@@ -12913,6 +12948,30 @@ export interface operations {
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTotpCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The credentials (an empty `data` when none). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpCredentialList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

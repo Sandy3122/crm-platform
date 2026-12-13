@@ -5103,6 +5103,24 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/totp:
+    get:
+      operationId: listTotpCredentials
+      tags: [Second factor]
+      summary: List your authenticator apps
+      description: >
+        Your own active authenticator apps, oldest first. Needs only a signed-in person (no fresh second factor).
+        Revoked and unconfirmed credentials are not listed. Never returns a secret. Never cached (`Cache-Control: no-store`).
+      responses:
+        '200':
+          description: The credentials (an empty `data` when none).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpCredentialList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/me/second-factor/totp/enroll:
     post:
       operationId: beginTotpEnrollment
@@ -10297,6 +10315,22 @@ components:
       additionalProperties: false
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/ServiceClientGrant' } }
+    TotpCredentialSummary:
+      type: object
+      required: [id, kind, status, created_at, confirmed_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [totp] }
+        status: { type: string, enum: [active] }
+        created_at: { type: string, format: date-time }
+        confirmed_at: { type: string, format: date-time }
+    TotpCredentialList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TotpCredentialSummary' } }
     TotpEnrollment:
       type: object
       required: [id, expires_at]
