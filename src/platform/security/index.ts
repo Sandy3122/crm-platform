@@ -39,3 +39,14 @@ export {
   type ClearIpAllowlistResult,
   clearIpAllowlistAsOperator,
 } from './recovery.ts';
+// The tenant's sign-in policy (M10-04b): which methods a tenant-admin identity must have verified on its session.
+export {
+  DEFAULT_REQUIRED_METHODS,
+  policySatisfied,
+  readRequiredMethods,
+  SIGN_IN_METHODS,
+  type SignInMethod,
+  SignInPolicyValidationError,
+  validateRequiredMethods,
+  writeRequiredMethods,
+} from './sign-in-policy.ts';
