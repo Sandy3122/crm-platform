@@ -5247,6 +5247,25 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/passkey:
+    get:
+      operationId: listPasskeys
+      tags: [Second factor]
+      summary: List your passkeys
+      description: >
+        Your own active passkeys, oldest first. Needs only a signed-in person (no fresh second factor). Revoked passkeys
+        are not listed. Never returns key material (no credential id, public key, counter, transports or authenticator
+        model). Never cached (`Cache-Control: no-store`). Authenticator apps are listed by `GET /v1/me/second-factor/totp`.
+      responses:
+        '200':
+          description: The passkeys (an empty `data` when none).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyCredentialList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/me/second-factor/passkey/register/options:
     post:
       operationId: beginPasskeyRegistration
@@ -10582,6 +10601,22 @@ components:
       properties:
         kind: { type: string, enum: [totp] }
         verified_at: { type: string, format: date-time }
+    PasskeyCredentialSummary:
+      type: object
+      required: [id, kind, status, created_at, confirmed_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [passkey] }
+        status: { type: string, enum: [active] }
+        created_at: { type: string, format: date-time }
+        confirmed_at: { type: string, format: date-time }
+    PasskeyCredentialList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/PasskeyCredentialSummary' } }
     PasskeyRegistrationOptions:
       type: object
       description: WebAuthn PublicKeyCredentialCreationOptionsJSON (W3C WebAuthn level 3), as @simplewebauthn produces it.

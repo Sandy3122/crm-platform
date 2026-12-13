@@ -2506,6 +2506,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/second-factor/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your passkeys
+         * @description Your own active passkeys, oldest first. Needs only a signed-in person (no fresh second factor). Revoked passkeys are not listed. Never returns key material (no credential id, public key, counter, transports or authenticator model). Never cached (`Cache-Control: no-store`). Authenticator apps are listed by `GET /v1/me/second-factor/totp`.
+         */
+        get: operations["listPasskeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/second-factor/passkey/register/options": {
         parameters: {
             query?: never;
@@ -5384,6 +5404,21 @@ export interface components {
             kind: "totp";
             /** Format: date-time */
             verified_at: string;
+        };
+        PasskeyCredentialSummary: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "passkey";
+            /** @enum {string} */
+            status: "active";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            confirmed_at: string;
+        };
+        PasskeyCredentialList: {
+            data: components["schemas"]["PasskeyCredentialSummary"][];
         };
         /** @description WebAuthn PublicKeyCredentialCreationOptionsJSON (W3C WebAuthn level 3), as @simplewebauthn produces it. */
         PasskeyRegistrationOptions: {
@@ -13322,6 +13357,30 @@ export interface operations {
             403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listPasskeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The passkeys (an empty `data` when none). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCredentialList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
