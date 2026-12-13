@@ -648,6 +648,36 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     Owner note: the real AWS Secrets Manager secret for the signing key is NOT created by this task — it is the
     owner's go-live action. Full detail: `docs/build/TASKS-M10.md` M10-05.
 
+53. **PADR-093 accepted 2026-12-13 (M10-06 planning).** M10-06's task text cited PADR-042 ("Retention and erasure
+    roles"), which has nothing to do with data classification. The real prior reference was a single unactioned
+    line at `05e:104` under PADR-024 (itself superseded by PADR-060 for hosting). PADR-093 supplies the missing
+    mechanism: a new `platform.field_settings` tenant table holding one `free_text_default` value
+    ('normal'|'health'), applied only to new free-text custom fields created without an explicit classification,
+    via one resolver called before the existing tier-permission check in both the create route and
+    `createFieldDefinition`. An explicit classification always wins; code-defined catalogue fields are unaffected;
+    nothing existing is reclassified. Drafted PROPOSED by `decision-recorder`; accepted by this session under the
+    owner's 2026-12-13 "don't stop for any kind of approvals for M10" instruction, the same basis as PADR-091 and
+    PADR-092. The owner question it raised ("turn health-by-default on now for existing dental tenants?") was
+    resolved the same way: yes, as a recorded tenant-admin `PATCH` once M10-06 merges, not a migration backfill.
+    Full text: `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` §27; task scope corrected in `docs/build/TASKS-M10.md`
+    M10-06.
+
+54. **M10-06 done 2026-12-13 (`/orchestrate`, branch `m10-06-tenant-data-classification`).** Built PADR-093's
+    mechanism: `platform.field_settings` (migration 000060), `resolveNewFieldClassification` wired into both the
+    create route (before the tier-permission check) and `createFieldDefinition`, and a new `GET`/`PATCH
+    /v1/custom-field-settings` route (race-safe, If-Match always required, audited). Provisioning now starts new
+    tenants at `'health'`. Criterion met with passing tests (34/34 `field-settings-api`, 15/15
+    `field-settings-migration`, 5/5 new A1 proof `a1-m10-field-settings`). migration-reviewer: COMMIT, no
+    high/medium findings; migration 000060 committed. isolation-auditor: safe, one non-blocking follow-up (the
+    existing custom-fields UI always sends an explicit classification, so it never benefits from the tenant
+    default — noted in `docs/build/TASKS-M10.md` M10-06 for a later small UI fix, not part of M10-07's scope).
+    Required ripple fix: `test/support/db.ts`'s `makeTenant` (used by ~220 test files) now resets each test
+    tenant to `'normal'` after provisioning, so existing tests keep today's behaviour; two further ripples fixed
+    (`test/m5-simulated-day.test.ts`'s direct `provisionTenant` call, and `test/leadads-sweep.test.ts`'s two
+    throwaway servers, which now get their own `Database` instance instead of sharing the one `makeTenant`'s
+    fix now opens a pool on). Full suite: 320 files / 5356 tests green after the migration commit. Full detail:
+    `docs/build/TASKS-M10.md` M10-06.
+
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
     tasks of M1 planning, no AWS needed. If no: say which PARTIAL proofs must close before the stage is called closed.

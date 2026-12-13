@@ -4811,6 +4811,71 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/custom-field-settings:
+    get:
+      operationId: getCustomFieldSettings
+      tags: [Custom fields]
+      summary: Read the tenant's custom-field settings
+      description: >
+        Needs `custom_fields.manage`. `free_text_default` is the classification a new `text` custom field gets
+        when it is created without an explicit one (PADR-093). A tenant that never wrote a setting reads `normal`,
+        version 0, ETag `"0"`. Never cached (`Cache-Control: no-store`).
+      responses:
+        '200':
+          description: The settings; the ETag is in the header.
+          headers:
+            ETag:
+              description: The settings' version, quoted (`"0"` before the first write).
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomFieldSettings' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateCustomFieldSettings
+      tags: [Custom fields]
+      summary: Change the default classification of new free-text custom fields (JSON Merge Patch)
+      description: >
+        Needs `custom_fields.manage` (no other permission). Changes `free_text_default` (`normal` or `health`);
+        it applies only to fields created afterwards: no existing field is reclassified. `If-Match` is required,
+        also for the first write (`"0"`): 428 without, 412 when stale, with the current ETag. If-Match is compared
+        before anything else, so a stale one is 412 even when the body repeats the current value. An empty patch
+        or the current value changes nothing (200, same version). A body that is not an object, an unknown member
+        or another value answers 400 `bad_request`. Each real change is audited (old and new value, as codes).
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomFieldSettingsPatch' }
+      responses:
+        '200':
+          description: Changed (or nothing to change); the ETag is in the header.
+          headers:
+            ETag:
+              description: The settings' new version, quoted.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomFieldSettings' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/security/ip-allowlist:
     get:
       operationId: listIpAllowlist
@@ -9993,7 +10058,31 @@ components:
           description: Required (1 to 100) for a choice field; not allowed for any other type.
           items: { $ref: '#/components/schemas/CustomFieldOptionNew' }
         filterable: { type: boolean, default: false }
-        classification: { type: string, enum: [normal, sensitive, health], default: normal }
+        classification:
+          type: string
+          enum: [normal, sensitive, health]
+          description: >
+            An explicit value always wins. Left out, a `text` field takes the tenant's `free_text_default`
+            (`GET /v1/custom-field-settings`; `normal` for a tenant that never set it) and every other type is
+            `normal`. The tier permission is checked on that resolved value.
+    CustomFieldSettings:
+      type: object
+      required: [free_text_default, version]
+      properties:
+        free_text_default:
+          type: string
+          enum: [normal, health]
+          description: The classification a new `text` custom field gets when it is created without one.
+        version:
+          type: integer
+          description: 0 while the tenant has never written a setting; the ETag is this number, quoted.
+    CustomFieldSettingsPatch:
+      type: object
+      additionalProperties: false
+      description: >
+        JSON Merge Patch. An empty object, or the current value, changes nothing (200, same version, no audit row).
+      properties:
+        free_text_default: { type: string, enum: [normal, health] }
     CustomFieldDefinitionPatch:
       type: object
       additionalProperties: false

@@ -488,6 +488,14 @@ export interface FeedStateTable {
   purged_through_seq: ColumnType<string, number | string | bigint | undefined, number | string | bigint>;
 }
 
+/** M10-06 (PADR-093): the default classification of a new free-text custom field; one row per tenant, no row = normal */
+export interface FieldSettingsTable {
+  tenant_id: TenantId;
+  free_text_default: ColumnType<'normal' | 'health', 'normal' | 'health' | undefined, 'normal' | 'health'>;
+  version: Generated<number>;
+  updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
+}
+
 export interface AuditLogTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -2046,6 +2054,7 @@ export interface DB {
   'platform.erasure_ledger': ErasureLedgerTable;
   'platform.erasure_fingerprint': ErasureFingerprintTable;
   'platform.feed_state': FeedStateTable;
+  'platform.field_settings': FieldSettingsTable;
   'platform.audit_log': AuditLogTable;
   'platform.idempotency_record': IdempotencyRecordTable;
   'inbound.route': InboundRouteTable;

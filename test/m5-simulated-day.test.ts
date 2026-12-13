@@ -462,6 +462,12 @@ beforeAll(async () => {
     ],
     firstAdmin: { issuer: 'https://id.test.invalid/realms/crm', subject: 'admin-of-day-clinic-a' },
   });
+  // PADR-093: provisioning starts a tenant on the health free-text default. This file provisions directly (not through
+  // makeTenant, which does the same override) and its fields are normal text fields created without a classification,
+  // so the row provisioning wrote is UPDATED to 'normal' (as test/support/db.ts does).
+  await t.db.withTenant(A.tenantId, async ({ db: tx }) => {
+    await sql`update platform.field_settings set free_text_default = 'normal'`.execute(tx);
+  });
   // the tenant's "first" Location is the oldest, then the lowest id (as lead intake reads it): the Page's default is the OTHER one
   const ordered = await t.db.withTenant(A.tenantId, (tx) =>
     tx.db.selectFrom('platform.location').select('id').orderBy('created_at').orderBy('id').execute(),

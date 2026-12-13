@@ -25,7 +25,9 @@
 // iam.identity_credential (PADR-091), which schema 57 does not have, so this build would fail (42703 / 42P01) on 57.
 // M10-05: both move to 59. The bearer check and the token endpoint read iam.service_client's key columns (PADR-092),
 // which schema 58 does not have, so this build would fail (42703) on 58.
-export const SUPPORTED_SCHEMA = { min: 59, latest: 59 } as const;
+// M10-06: both move to 60. Provisioning and the create-field route read and write platform.field_settings (PADR-093),
+// which schema 59 does not have, so this build would fail (42P01) on 59.
+export const SUPPORTED_SCHEMA = { min: 60, latest: 60 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

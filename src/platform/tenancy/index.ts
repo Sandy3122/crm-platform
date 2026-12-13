@@ -61,6 +61,12 @@ export async function provisionTenant(
       if (id && l.pack) await insertSeededLocale(tx, id, l.pack, clock);
     }
     await tx.insertInto('platform.feed_state').defaultValues().execute();
+    // PADR-093 decision 3: a new tenant starts with new free-text custom fields defaulting to health (the only vertical
+    // today is dental and healthcare). The tenant changes it through PATCH /v1/custom-field-settings.
+    await tx
+      .insertInto('platform.field_settings')
+      .values({ free_text_default: 'health', updated_at: clock.now() })
+      .execute();
 
     if (input.firstAdmin) {
       const { issuer, subject } = input.firstAdmin;
