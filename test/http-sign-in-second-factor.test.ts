@@ -467,6 +467,33 @@ describe('GET and PUT /v1/sign-in-policy', () => {
     expect((await sfCall(api, holder, 'GET', POLICY)).status).toBe(200);
   });
 
+  it('a service client holding sign_in_policy.manage can read the policy but not change it: PUT is 403 forbidden, the row is untouched and no audit row is written', async () => {
+    const tenant = await newTenant();
+    await setPolicy(tenant, ['totp']);
+    const clientId = `svc-${crypto.randomUUID()}`;
+    await makeServiceClient(t.db, tenant.tenantId, clientId, ADMIN_TIER); // includes sign_in_policy.manage
+    const token = await api.token({ tenantId: tenant.tenantId, clientId });
+    const bearer = (method: string, body?: unknown) =>
+      fetch(`${api.base}${POLICY}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(method === 'GET' ? {} : { 'idempotency-key': crypto.randomUUID() }),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const get = await bearer('GET');
+    expect(get.status).toBe(200);
+    expect(((await get.json()) as Json).required_methods).toEqual(['totp']);
+    const before = await auditCount(tenant);
+    const put = await bearer('PUT', { required_methods: ['email_otp'] });
+    expect(put.status).toBe(403);
+    expect((await problem(put)).code).toBe('forbidden');
+    expect((await policyRows(tenant))[0]?.required_methods).toEqual(['totp']);
+    expect(await auditCount(tenant)).toBe(before);
+  });
+
   it('an unauthenticated call is the plain 401', async () => {
     for (const method of ['GET', 'PUT']) {
       const res = await fetch(`${api.base}${POLICY}`, {
@@ -483,6 +510,10 @@ describe('GET and PUT /v1/sign-in-policy', () => {
     ['email_otp mixed with totp', { required_methods: ['email_otp', 'totp'] }],
     ['email_otp mixed with passkey', { required_methods: ['email_otp', 'passkey'] }],
     ['email_otp mixed with both', { required_methods: ['email_otp', 'totp', 'passkey'] }],
+    // passkey enrolment does not exist until M10-04c: a policy that only a passkey satisfies would lock every admin out
+    ['passkey alone (no passkey enrolment yet)', { required_methods: ['passkey'] }],
+    ['totp with passkey (no passkey enrolment yet)', { required_methods: ['totp', 'passkey'] }],
+    ['a duplicated value', { required_methods: ['totp', 'totp'] }],
     ['a string instead of a list', { required_methods: 'totp' }],
     ['no required_methods at all', {}],
   ])('refuses %s with 400 and writes nothing (row and audit log unchanged)', async (_name, body) => {
@@ -497,8 +528,8 @@ describe('GET and PUT /v1/sign-in-policy', () => {
     expect(await auditCount(tenant)).toBe(before);
   });
 
-  it.each([[['email_otp']], [['totp']], [['passkey']], [['totp', 'passkey']]])(
-    'accepts %j (email_otp alone, or a stronger-only list), one audit row each',
+  it.each([[['email_otp']], [['totp']]])(
+    'accepts %j (email_otp alone, or totp), one audit row each',
     async (methods) => {
       const tenant = await newTenant();
       const cookie = await adminSession(tenant);
