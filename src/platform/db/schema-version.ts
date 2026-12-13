@@ -29,7 +29,9 @@
 // which schema 59 does not have, so this build would fail (42P01) on 59.
 // M10-04b: both move to 61. The sign-in second-factor gate reads platform.tenant_sign_in_policy on every gated request
 // (PADR-091, PADR-071 D5/D6), which schema 60 does not have, so this build would fail (42P01) on 60.
-export const SUPPORTED_SCHEMA = { min: 61, latest: 61 } as const;
+// M10-04c: both move to 62. The passkey routes read and write iam.webauthn_challenge and the passkey columns of
+// iam.identity_credential (PADR-091), which schema 61 does not have, so this build would fail (42P01 / 42703) on 61.
+export const SUPPORTED_SCHEMA = { min: 62, latest: 62 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
