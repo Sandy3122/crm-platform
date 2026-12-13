@@ -1,11 +1,12 @@
 // The tenant's sign-in policy (M10-04b; PADR-091 Future Migration Path 1, PADR-071 Decisions 5/6): GET and PUT
 // /v1/sign-in-policy, both behind `sign_in_policy.manage` (Tenant admin only), checked BEFORE the body, so a caller without
-// it learns nothing from it. The model is `src/platform/security/sign-in-policy.ts`; enforcement is the pipeline's
+// it learns nothing from it. PUT is for a signed-in Membership only: a service client (never held by the sign-in gate)
+// answers 403 even with the permission. The model is `src/platform/security/sign-in-policy.ts`; enforcement is the pipeline's
 // sign-in second-factor gate (auth.ts), which these routes are NOT exempt from: a tightened tenant is loosened only by a
 // session that satisfies its policy.
 // A tenant with no row reads ['email_otp']. PUT replaces the whole list; a value outside ('email_otp','totp','passkey'),
-// a duplicate, an empty list or a list mixing email_otp with a stronger method is 400 `bad_request` with field codes and
-// nothing is written. Every accepted PUT writes the row and exactly one audit row (codes only), also when the list is
+// a duplicate, an empty list, a list mixing email_otp with a stronger method, or (until M10-04c) any list naming passkey
+// is 400 `bad_request` with field codes and nothing is written. Every accepted PUT writes the row and exactly one audit row (codes only), also when the list is
 // unchanged: the configuration history records every decision (PADR-071 D6). Row level security keeps each tenant to its
 // own row.
 import type { FastifyInstance } from 'fastify';
@@ -76,6 +77,9 @@ export function registerSignInPolicyRoutes(
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         await p.access.require(MANAGE);
+        // a service client is never held by the sign-in gate, so it must not be the one to loosen (or set) the policy
+        // that holds the tenant's admins: only a signed-in Membership changes it
+        if (p.principal.kind !== 'membership') throw new ProblemError('forbidden');
         if (req.validationError) throw invalid(req.validationError);
         let next: ReturnType<typeof validateRequiredMethods>;
         try {
@@ -86,8 +90,7 @@ export function registerSignInPolicyRoutes(
           throw e;
         }
         const previous = await readRequiredMethods(p.tx.db);
-        const membershipId = p.principal.kind === 'membership' ? p.principal.id : null;
-        await writeRequiredMethods(p.tx.db, next, membershipId, clock);
+        await writeRequiredMethods(p.tx.db, next, p.principal.id, clock);
         await audit(p.tx, {
           actorType: p.principal.kind,
           actorId: p.principal.id,
