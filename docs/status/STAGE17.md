@@ -814,8 +814,8 @@ Owner decisions recorded:
     mutation state dropped under concurrency, hardcoded UTC instead of workspace timezone, truncated
     `decided_by` id, a test locator loose enough to risk a false pass, no per-route axe check). `npm run ci`
     green except the 6 pre-existing browser-gate flakes in files this branch never touched (documented pattern,
-    not a regression). Full detail and acceptance evidence: `docs/build/TASKS-M10.md` M10-09. Not yet merged to
-    `main` or released; M10-04b and M10-04c still have zero implementation, only an approved plan.
+    not a regression). Full detail and acceptance evidence: `docs/build/TASKS-M10.md` M10-09. Merged to `main`
+    via PR #197, 2026-12-13.
 58. **M10-04b built, 2026-12-13 (`/orchestrate`, branch `m10-04b-sign-in-second-factor`, not yet merged).**
     Enforces a second factor at sign-in for tenant-admin identities (via the new tenant setting
     `required_methods`, migration 000061, committed) and unconditionally for operator Memberships, per PADR-091.
@@ -830,5 +830,28 @@ Owner decisions recorded:
     round: passkey and duplicate values now refused with 400 until M10-04c ships, service-client PUT refused,
     new `test/proofs/a1-m10-sign-in-policy.test.ts` added. `npm run ci` green except one browser-gate flake
     (`nav.spec.ts` command palette), confirmed to pass standalone — the same documented load-flakiness pattern
-    as M10-09. Full detail and acceptance evidence: `docs/build/TASKS-M10.md` M10-04b. Not yet merged; M10-04c
-    still has zero implementation, only the approved plan.
+    as M10-09. Full detail and acceptance evidence: `docs/build/TASKS-M10.md` M10-04b. Merged to `main` via
+    PR #198, 2026-12-13.
+59. **M10-04c built, 2026-12-13 (`/orchestrate`, branch `m10-04c-passkeys`, not yet merged).** Adds passkeys
+    (WebAuthn) as a second second-factor method alongside TOTP, via `@simplewebauthn/server`/`browser` 14.2.0:
+    a new `iam.webauthn_challenge` table (migration 000062, committed) for single-use, replay-safe verification,
+    widened `iam.identity_credential` (nullable `secret_ciphertext`, new passkey columns, per-kind CHECK), 5 new
+    routes under `/v1/me/second-factor/passkey/*`, and a platform-wide RP ID/origin setting
+    (`CRM_WEBAUTHN_ORIGIN`/`CRM_WEBAUTHN_RP_ID`; production refuses to start without it). The 2-credential cap,
+    replay protection and sign-count checks all cover both kinds together, proven with real concurrent tests
+    (not timing-based luck). A gap ui-reviewer found mid-round — no way to list a person's existing passkeys —
+    was closed with a parallel `GET /v1/me/second-factor/passkey` route (not a widened TOTP list, to keep the
+    OpenAPI change additive). The UI round added "Add a passkey" and "Verify with a passkey" to M10-09's
+    `second-factor.tsx`, using the real `@simplewebauthn/browser` functions (confirmed by independent-reviewer
+    reading the code, not the build report), in one new browser test (11 total on that screen, same 10-test
+    budget as M10-09 plus this one). Four reviewers ran: isolation-auditor PASS (4 low follow-ups: TOTP alone
+    can add a first passkey under a `['passkey']` policy — by design, it's the only way in; a stamp-replacement
+    usability note; no rate limit on the options routes; one missing two-tenant test case); migration-reviewer
+    COMMIT AFTER FIXES (SQL itself had no high/medium issues; the `tools/checks/db-catalog.ts` entry needed the
+    owner's standing M10 approval, already covered); independent-reviewer PASS on the backend round, then PASS
+    on the whole task after the UI landed; ui-reviewer SHIP AFTER FIXES on the UI round (5 real bugs: a cancelled
+    passkey prompt was wiping the "Verified at" confirmation, an unsupported-browser passkey-only state showed
+    an empty box, a refused removal's error and focus landed in the wrong place, three wording inaccuracies now
+    that passkeys exist, and a missing COMPONENTS.md entry for the new browser library) — all 5 fixed in one
+    round and re-verified (dark and right-to-left already held up before the fixes). Full detail and acceptance
+    evidence: `docs/build/TASKS-M10.md` M10-04c. Not yet merged.
