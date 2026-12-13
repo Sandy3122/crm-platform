@@ -206,6 +206,12 @@ export const NAV: NavItem[] = [
             m('nav.fieldVisibility', 'Field visibility'),
             'roles.manage',
           ),
+          page(
+            'operator-access',
+            'operator-access',
+            m('nav.operatorAccess', 'Operator access'),
+            'operator_access.manage',
+          ),
         ],
       },
       {
@@ -264,6 +270,7 @@ export const NAV: NavItem[] = [
         path: 'account',
         children: [
           page('profile', 'profile', m('nav.profile', 'Profile')),
+          page('second-factor', 'second-factor', m('nav.secondFactor', 'Authenticator app')),
           page(
             'ip-restrictions',
             'ip-restrictions',
