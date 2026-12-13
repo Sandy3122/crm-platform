@@ -5,6 +5,15 @@
 //   POST   /v1/me/second-factor/totp/confirm  { id, code }  200 { id, status: 'active' }
 //   DELETE /v1/me/second-factor/totp/{id}                   204
 //   POST   /v1/me/second-factor/verify        { code }      200 { kind, verified_at }: stamps THIS session
+// Passkeys (M10-04c); the verify bodies are exactly what @simplewebauthn/browser's startRegistration / startAuthentication
+// return, and the challenge is found from their clientDataJSON:
+//   GET    /v1/me/second-factor/passkey                                                  200 { data: [{ id, kind, status, created_at, confirmed_at }] }
+//          (your own active passkeys, oldest first; no fresh factor needed, no key material)
+//   POST   /v1/me/second-factor/passkey/register/options       {}                         200 creation options
+//   POST   /v1/me/second-factor/passkey/register/verify        RegistrationResponseJSON   201 { id, status: 'active' }
+//   POST   /v1/me/second-factor/passkey/authenticate/options   {}                         200 request options
+//   POST   /v1/me/second-factor/passkey/authenticate/verify    AuthenticationResponseJSON 200 { kind, verified_at }
+//   DELETE /v1/me/second-factor/passkey/{id}                                              204
 // Any signed-in Membership (no permission code: it is the person's own factor); a service client is refused (403), as it
 // has no person to attach a factor to. Writes take CSRF and an Idempotency-Key. The enrolment secret never enters the
 // idempotency record: the stored answer is the id only, and the secret is added to the live answer alone (a replay of
@@ -16,16 +25,22 @@ import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
 import { type IdentityKeys, staffSignInEmails } from '../../identity/index.ts';
 import {
+  beginPasskeyAuthentication,
+  beginPasskeyRegistration,
   beginTotpEnrollment,
   confirmTotpEnrollment,
+  finishPasskeyRegistration,
   identityOfMembership,
   listActiveCredentials,
+  removeCredential,
   removeTotpCredential,
   type SecondFactorKeys,
+  type SecondFactorKind,
   verifySecondFactor,
 } from '../../identity/second-factor.ts';
 import type { BoundLogger } from '../../log/index.ts';
 import type { Mailer, SecondFactorChangedMail } from '../../mail/index.ts';
+import type { WebAuthnSite } from '../../security/webauthn.ts';
 import type { Pipeline, PipelineContext } from '../auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
 
@@ -35,6 +50,21 @@ const BASE = '/v1/me/second-factor';
 // nothing matches refuses an unknown field with 400 instead
 const NOTHING = { not: {} } as const;
 const CODE = { type: 'string', pattern: '^[0-9]{6}$' } as const;
+const B64U = { type: 'string', minLength: 1, maxLength: 8192, pattern: '^[A-Za-z0-9_-]+$' } as const;
+/** the outer shape of a browser's WebAuthn answer; the library checks the inside (unknown members are ignored) */
+const credentialBody = (inner: Record<string, unknown>, required: string[]) =>
+  ({
+    type: 'object',
+    required: ['id', 'rawId', 'type', 'response'],
+    properties: {
+      id: B64U,
+      rawId: B64U,
+      type: { const: 'public-key' },
+      response: { type: 'object', required, properties: inner },
+    },
+  }) as const;
+/** a passkey answer (attestation with its certificates) can exceed the 4 KiB of a code body */
+const PASSKEY_BODY_LIMIT = 32 * 1024;
 
 /** Where the e-mail notice of a change goes (absent: no notice; the audit row is still written). */
 export interface SecondFactorNotices {
@@ -97,6 +127,8 @@ export function registerSecondFactorRoutes(
     clock: Clock;
     db: Database;
     keys: SecondFactorKeys;
+    /** M10-04c: the one platform-wide WebAuthn site (relying-party id and origin) */
+    site: WebAuthnSite;
     log: BoundLogger;
     notices?: SecondFactorNotices;
   },
@@ -112,13 +144,41 @@ export function registerSecondFactorRoutes(
     );
     routes(scope, deps);
   });
+  // the passkey routes: the same parser rule with a larger limit
+  void app.register(async (scope) => {
+    const json = scope.getDefaultJsonParser('error', 'error');
+    scope.addContentTypeParser(
+      'application/json',
+      { parseAs: 'string', bodyLimit: PASSKEY_BODY_LIMIT },
+      (req, body, done) => (body === '' ? done(null, undefined) : json(req, body as string, done)),
+    );
+    passkeyRoutes(scope, deps);
+  });
 }
 
-function routes(app: FastifyInstance, deps: Parameters<typeof registerSecondFactorRoutes>[1]): void {
-  const { pipeline, clock, keys, log } = deps;
+type Deps = Parameters<typeof registerSecondFactorRoutes>[1];
 
-  /** After the change committed: the person's own address, through the one reviewed reader, never logged. */
-  const notify = (tenantId: string, membershipId: string, change: SecondFactorChangedMail['change']) => {
+/** GET /totp and GET /passkey: the person's own active credentials of one kind (ids and dates only), never cached */
+async function listOwn(deps: Deps, kind: SecondFactorKind, req: FastifyRequest, reply: FastifyReply) {
+  const data = await deps.pipeline.run(req, async (p) => {
+    const who = await person(p);
+    return listActiveCredentials(p.tx, who.identityId, kind);
+  });
+  const body = {
+    data: data.map((c) => ({
+      id: c.id,
+      kind: c.kind,
+      status: c.status,
+      created_at: c.createdAt.toISOString(),
+      confirmed_at: c.confirmedAt.toISOString(),
+    })),
+  };
+  return send(deps.log, req, reply, { status: 200, body, replayed: false });
+}
+
+/** After the change committed: the person's own address, through the one reviewed reader, never logged. */
+function notifier(deps: Deps) {
+  return (tenantId: string, membershipId: string, change: SecondFactorChangedMail['change']) => {
     const n = deps.notices;
     if (!n) return;
     const failed = () => n.onMailFailure?.();
@@ -130,29 +190,19 @@ function routes(app: FastifyInstance, deps: Parameters<typeof registerSecondFact
       })
       .catch(failed);
   };
+}
 
-  const actor = (req: FastifyRequest, membershipId: string) => ({
-    membershipId,
-    correlationId: String(req.id),
-  });
+const actor = (req: FastifyRequest, membershipId: string) => ({
+  membershipId,
+  correlationId: String(req.id),
+});
+
+function routes(app: FastifyInstance, deps: Deps): void {
+  const { pipeline, clock, keys, log } = deps;
+  const notify = notifier(deps);
 
   // reading your own metadata: a signed-in person, no permission code and no fresh second factor; no secret is read
-  app.get(`${BASE}/totp`, async (req, reply) => {
-    const data = await pipeline.run(req, async (p) => {
-      const who = await person(p);
-      return listActiveCredentials(p.tx, who.identityId);
-    });
-    const body = {
-      data: data.map((c) => ({
-        id: c.id,
-        kind: c.kind,
-        status: c.status,
-        created_at: c.createdAt.toISOString(),
-        confirmed_at: c.confirmedAt.toISOString(),
-      })),
-    };
-    return send(log, req, reply, { status: 200, body, replayed: false });
-  });
+  app.get(`${BASE}/totp`, (req, reply) => listOwn(deps, 'totp', req, reply));
 
   app.post(
     `${BASE}/totp/enroll`,
@@ -289,4 +339,139 @@ function routes(app: FastifyInstance, deps: Parameters<typeof registerSecondFact
       return send(log, req, reply, r);
     },
   );
+}
+
+function passkeyRoutes(app: FastifyInstance, deps: Deps): void {
+  const { pipeline, clock, keys, log, site } = deps;
+  const notify = notifier(deps);
+  const PK = `${BASE}/passkey`;
+  const EMPTY = { body: { type: 'object', additionalProperties: NOTHING, properties: {} } } as const;
+
+  // reading your own passkeys: the same low-risk read as GET /totp (no fresh factor, no key material)
+  app.get(PK, (req, reply) => listOwn(deps, 'passkey', req, reply));
+
+  app.post(`${PK}/register/options`, { attachValidation: true, schema: EMPTY }, async (req, reply) => {
+    const r = await pipeline.runWrite(req, async (p) => {
+      const who = await person(p);
+      if (req.validationError && req.body !== undefined) throw invalid(req.validationError);
+      const out = await beginPasskeyRegistration(p.tx, site, {
+        identityId: who.identityId,
+        sessionId: who.sessionId,
+        now: clock.now(),
+      });
+      if (out.status === 'second_factor_required') throw new ProblemError('second_factor_required');
+      if (out.status !== 'options') return refused('kind', 'too_many_credentials');
+      return { status: 200, body: out.options as never };
+    });
+    return send(log, req, reply, r);
+  });
+
+  app.post(
+    `${PK}/register/verify`,
+    {
+      attachValidation: true,
+      schema: {
+        body: credentialBody({ clientDataJSON: B64U, attestationObject: B64U }, [
+          'clientDataJSON',
+          'attestationObject',
+        ]),
+      },
+    },
+    async (req, reply) => {
+      let changed: { tenantId: string; membershipId: string } | undefined;
+      const r = await pipeline.runWrite(req, async (p) => {
+        const who = await person(p);
+        if (req.validationError) throw invalid(req.validationError);
+        const out = await finishPasskeyRegistration(p.tx, site, {
+          identityId: who.identityId,
+          sessionId: who.sessionId,
+          response: req.body,
+          now: clock.now(),
+          actor: actor(req, who.membershipId),
+        });
+        switch (out.status) {
+          case 'second_factor_required':
+            throw new ProblemError('second_factor_required');
+          case 'limit_reached':
+            return refused('kind', 'too_many_credentials');
+          case 'refused':
+            return refused('response', 'not_accepted'); // returned: the consumed challenge stays consumed
+          case 'registered':
+            changed = { tenantId: p.tx.tenantId, membershipId: who.membershipId };
+            return { status: 201, body: { id: out.id, status: 'active' } as never };
+        }
+      });
+      if (changed && !r.replayed) notify(changed.tenantId, changed.membershipId, 'enrolled');
+      return send(log, req, reply, r);
+    },
+  );
+
+  app.post(`${PK}/authenticate/options`, { attachValidation: true, schema: EMPTY }, async (req, reply) => {
+    const r = await pipeline.runWrite(req, async (p) => {
+      const who = await person(p);
+      if (req.validationError && req.body !== undefined) throw invalid(req.validationError);
+      const out = await beginPasskeyAuthentication(p.tx, site, {
+        identityId: who.identityId,
+        sessionId: who.sessionId,
+        now: clock.now(),
+      });
+      if (out.status !== 'options') return refused('kind', 'no_passkey');
+      return { status: 200, body: out.options as never };
+    });
+    return send(log, req, reply, r);
+  });
+
+  app.post(
+    `${PK}/authenticate/verify`,
+    {
+      attachValidation: true,
+      schema: {
+        body: credentialBody({ clientDataJSON: B64U, authenticatorData: B64U, signature: B64U }, [
+          'clientDataJSON',
+          'authenticatorData',
+          'signature',
+        ]),
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        const who = await person(p);
+        if (req.validationError) throw invalid(req.validationError);
+        const now = clock.now();
+        const out = await verifySecondFactor(p.tx, keys, {
+          identityId: who.identityId,
+          sessionId: who.sessionId,
+          passkey: { response: req.body, site },
+          now,
+          actor: actor(req, who.membershipId),
+        });
+        if (out.status === 'rate_limited')
+          throw new ProblemError('rate_limited', undefined, out.retryAfterSeconds);
+        if (out.status === 'refused') return refused('response', 'not_accepted'); // returned: the count commits
+        return { status: 200, body: { kind: 'passkey', verified_at: now.toISOString() } as never };
+      });
+      return send(log, req, reply, r);
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(`${PK}/:id`, async (req, reply) => {
+    let changed: { tenantId: string; membershipId: string } | undefined;
+    const r = await pipeline.runWrite(req, async (p) => {
+      const who = await person(p);
+      const out = await removeCredential(p.tx, {
+        identityId: who.identityId,
+        sessionId: who.sessionId,
+        credentialId: req.params.id,
+        kind: 'passkey',
+        now: clock.now(),
+        actor: actor(req, who.membershipId),
+      });
+      if (out.status === 'not_found') throw new ProblemError('not_found');
+      if (out.status === 'second_factor_required') throw new ProblemError('second_factor_required');
+      changed = { tenantId: p.tx.tenantId, membershipId: who.membershipId };
+      return { status: 204, body: null };
+    });
+    if (changed && !r.replayed) notify(changed.tenantId, changed.membershipId, 'removed');
+    return send(log, req, reply, r);
+  });
 }

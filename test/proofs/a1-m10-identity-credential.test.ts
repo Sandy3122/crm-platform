@@ -103,9 +103,18 @@ describe('A1 coverage: iam.identity_credential (platform-scoped, per identity)',
       'confirmed_at',
       'revoked_at',
       'revoked_reason',
+      // M10-04c: the passkey columns, all nullable (a TOTP row has none of them)
+      'credential_id',
+      'public_key',
+      'sign_count',
+      'transports',
+      'aaguid',
     ])
       expect(cols.has(name), name).toBe(true);
-    expect(cols.get('secret_ciphertext')).toMatchObject({ data_type: 'bytea', is_nullable: 'NO' });
+    // M10-04c: nullable now (a passkey has no sealed secret); the per-kind CHECK below keeps a TOTP row's secret mandatory
+    expect(cols.get('secret_ciphertext')).toMatchObject({ data_type: 'bytea', is_nullable: 'YES' });
+    for (const name of ['credential_id', 'public_key', 'sign_count', 'transports', 'aaguid'])
+      expect(cols.get(name)?.is_nullable, name).toBe('YES');
     expect(cols.get('last_accepted_step')?.data_type).toBe('bigint');
   });
 
@@ -125,14 +134,52 @@ describe('A1 coverage: iam.identity_credential (platform-scoped, per identity)',
     ).rejects.toThrow(/permission denied/);
   });
 
-  it('only the kind totp and the states pending, active, revoked are accepted; a credential needs a real identity (mutation: the good one is accepted)', async () => {
+  it('only the kinds totp and passkey and the states pending, active, revoked are accepted; a credential needs a real identity (mutation: the good one is accepted)', async () => {
     await expect(insertCredential()).resolves.toBeDefined(); // control
-    await expect(insertCredential({ kind: 'passkey' })).rejects.toThrow(/check constraint|violates/);
     await expect(insertCredential({ kind: 'sms' })).rejects.toThrow(/check constraint|violates/);
     await expect(insertCredential({ status: 'bogus' })).rejects.toThrow(/check constraint|violates/);
     for (const status of ['active', 'revoked'])
       await expect(insertCredential({ status })).resolves.toBeDefined();
     await expect(insertCredential({ identity_id: randomUUID() })).rejects.toThrow(/foreign key|violates/);
+  });
+
+  it('each kind carries its own material: a TOTP row needs its secret, a passkey row needs credential_id, public_key and sign_count and no secret; a credential id is unique (M10-04c)', async () => {
+    const insertRaw = (
+      kind: string,
+      cols: { secret?: Buffer | null; cid?: Buffer | null; key?: Buffer | null; count?: number | null },
+    ) =>
+      t.db.withPlatform((tx) =>
+        sql`insert into iam.identity_credential
+              (id, identity_id, kind, status, secret_ciphertext, credential_id, public_key, sign_count, created_at)
+            values (${uuidv7()}::uuid, ${identityId}::uuid, ${kind}, 'active', ${cols.secret ?? null}, ${cols.cid ?? null},
+                    ${cols.key ?? null}, ${cols.count ?? null}, now())`.execute(tx.db),
+      );
+    const cid = randomBytes(32);
+    // controls: the right material for each kind is accepted (a passkey with NO secret, a TOTP with no passkey columns)
+    await expect(insertRaw('passkey', { cid, key: randomBytes(77), count: 0 })).resolves.toBeDefined();
+    await expect(insertRaw('totp', { secret: randomBytes(48) })).resolves.toBeDefined();
+    // mutations: the same rows with the material removed
+    await expect(insertRaw('totp', { secret: null })).rejects.toThrow(/check constraint|violates/);
+    await expect(insertRaw('passkey', { cid: null, key: randomBytes(77), count: 0 })).rejects.toThrow(
+      /check constraint|violates/,
+    );
+    await expect(insertRaw('passkey', { cid: randomBytes(32), key: null, count: 0 })).rejects.toThrow(
+      /check constraint|violates/,
+    );
+    await expect(
+      insertRaw('passkey', { cid: randomBytes(32), key: randomBytes(77), count: null }),
+    ).rejects.toThrow(/check constraint|violates/);
+    // a passkey row cannot pass as a TOTP row either way round: a secret alone is not a passkey
+    await expect(insertRaw('passkey', { secret: randomBytes(48) })).rejects.toThrow(
+      /check constraint|violates/,
+    );
+    // one credential id, one row (a replayed registration cannot add a second)
+    await expect(insertRaw('passkey', { cid, key: randomBytes(77), count: 0 })).rejects.toThrow(
+      /duplicate key|unique/,
+    );
+    await expect(
+      insertRaw('passkey', { cid: randomBytes(32), key: randomBytes(77), count: -1 }),
+    ).rejects.toThrow(/check constraint|violates/);
   });
 
   it('the application can mark a credential revoked (update) and the row stays', async () => {
@@ -147,6 +194,110 @@ describe('A1 coverage: iam.identity_credential (platform-scoped, per identity)',
       id,
     ]);
     expect(r.rows).toEqual([{ status: 'revoked', revoked_reason: 'removed_by_user' }]);
+  });
+});
+
+// M10-04c (PADR-091): iam.webauthn_challenge, platform-scoped like iam.identity_credential (no tenant_id, no row level
+// security). Its access control is the identity_id AND session_id every query filters on; the route-level isolation
+// (tenant B cannot finish tenant A's challenge, one identity's second session cannot) is proved through HTTP in
+// test/http-second-factor-passkey.test.ts. Here: the shape, the grants and the one-guarded-update consume.
+describe('A1 coverage: iam.webauthn_challenge (platform-scoped, per identity and session)', () => {
+  const sessionA = uuidv7();
+  const insertChallenge = (over: Record<string, unknown> = {}) => {
+    const v = {
+      id: uuidv7(),
+      identity_id: identityId,
+      session_id: sessionA,
+      challenge: randomBytes(32),
+      purpose: 'authenticate',
+      created_at: new Date('2026-12-14T08:00:00Z'),
+      expires_at: new Date('2026-12-14T08:05:00Z'),
+      ...over,
+    };
+    return t.db.withPlatform(async (tx) => {
+      await sql`insert into iam.webauthn_challenge (id, identity_id, session_id, challenge, purpose, created_at, expires_at)
+        values (${v.id}::uuid, ${v.identity_id}::uuid, ${v.session_id}::uuid, ${v.challenge}, ${v.purpose},
+                ${v.created_at}, ${v.expires_at})`.execute(tx.db);
+      return v.id as string;
+    });
+  };
+  /** the route's one guarded update: true when this call took the challenge */
+  const consume = (id: string, now: Date) =>
+    t.db.withPlatform(async (tx) => {
+      const r = await sql`update iam.webauthn_challenge set used_at = ${now}
+        where id = ${id}::uuid and used_at is null and expires_at > ${now}`.execute(tx.db);
+      return Number(r.numAffectedRows ?? 0) === 1;
+    });
+
+  it('exists without a tenant_id column; the application may select, insert and update but never delete or truncate', async () => {
+    const root = await t.raw('postgres');
+    const cols = (
+      await root.query(
+        `select column_name from information_schema.columns where table_schema = 'iam' and table_name = 'webauthn_challenge'`,
+      )
+    ).rows.map((c) => c.column_name as string);
+    expect(cols).not.toContain('tenant_id');
+    for (const name of [
+      'id',
+      'identity_id',
+      'session_id',
+      'challenge',
+      'purpose',
+      'created_at',
+      'expires_at',
+      'used_at',
+    ])
+      expect(cols, name).toContain(name);
+    const r = await root.query(
+      `select has_table_privilege('crm_app', 'iam.webauthn_challenge', 'SELECT') as sel,
+              has_table_privilege('crm_app', 'iam.webauthn_challenge', 'INSERT') as ins,
+              has_table_privilege('crm_app', 'iam.webauthn_challenge', 'UPDATE') as upd,
+              has_table_privilege('crm_app', 'iam.webauthn_challenge', 'DELETE') as del,
+              has_table_privilege('crm_app', 'iam.webauthn_challenge', 'TRUNCATE') as trunc`,
+    );
+    expect(r.rows[0]).toEqual({ sel: true, ins: true, upd: true, del: false, trunc: false });
+    await insertChallenge(); // control: the application can write it
+    await expect(
+      t.db.withPlatform((tx) => sql`delete from iam.webauthn_challenge`.execute(tx.db)),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it('only the purposes register and authenticate, a 16-64 byte challenge, a lifetime of at most 10 minutes and a real identity are accepted (mutation: the good row is accepted)', async () => {
+    await expect(insertChallenge()).resolves.toBeDefined(); // control
+    await expect(insertChallenge({ purpose: 'login' })).rejects.toThrow(/check constraint|violates/);
+    await expect(insertChallenge({ challenge: randomBytes(8) })).rejects.toThrow(/check constraint|violates/);
+    await expect(insertChallenge({ challenge: randomBytes(65) })).rejects.toThrow(
+      /check constraint|violates/,
+    );
+    await expect(insertChallenge({ expires_at: new Date('2026-12-14T08:11:00Z') })).rejects.toThrow(
+      /check constraint|violates/,
+    );
+    await expect(insertChallenge({ expires_at: new Date('2026-12-14T08:00:00Z') })).rejects.toThrow(
+      /check constraint|violates/,
+    );
+    await expect(insertChallenge({ identity_id: randomUUID() })).rejects.toThrow(/foreign key|violates/);
+  });
+
+  it('one guarded update consumes a challenge exactly once, never an expired one (not even at expires_at), and two concurrent consumers have one winner', async () => {
+    const live = await insertChallenge();
+    expect(await consume(live, new Date('2026-12-14T08:04:59.999Z'))).toBe(true);
+    expect(await consume(live, new Date('2026-12-14T08:04:59.999Z'))).toBe(false); // used
+
+    const edge = await insertChallenge();
+    expect(await consume(edge, new Date('2026-12-14T08:05:00Z'))).toBe(false); // exactly expires_at
+    expect(await consume(edge, new Date('2026-12-14T09:00:00Z'))).toBe(false); // long after
+    const root = await t.raw('postgres');
+    expect(
+      (await root.query('select used_at from iam.webauthn_challenge where id = $1', [edge])).rows[0].used_at,
+    ).toBeNull();
+
+    for (let round = 0; round < 5; round++) {
+      const id = await insertChallenge();
+      const wins = (
+        await Promise.all([1, 2, 3].map(() => consume(id, new Date('2026-12-14T08:01:00Z'))))
+      ).filter(Boolean);
+      expect(wins, `round ${round}`).toHaveLength(1);
+    }
   });
 });
 

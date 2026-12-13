@@ -273,17 +273,74 @@ Acceptance (plan lines 88-101):
   regression.
 - [x] Migration 000061 committed (`npm run db:commit`) after migration-reviewer's fixes landed.
 
-Note for M10-04c: this task's gate reads `required_methods` and refuses any list naming `'passkey'` with 400
-`method_not_available`, since nothing can verify one yet — M10-04c must remove that refusal once passkey
-verification exists, and should add a test that a tenant can then set `['passkey']` or `['totp','passkey']`.
+(Note: this task's gate originally refused any `required_methods` list naming `'passkey'` with 400
+`method_not_available`, since nothing could verify one yet. M10-04c removed that refusal once passkey verification
+shipped, and added the test that a tenant can set `['passkey']` or `['totp','passkey']` — see
+`test/http-sign-in-second-factor.test.ts`.)
 
 ## M10-04c Passkeys (follow-up, before go-live)
-Status: todo · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-071, 091
+Status: done (Claude Code), branch `m10-04c-passkeys` · Depends on: M10-04, M10-09 · Migration: yes
+(000062) · Decisions: PADR-071, 091
 Steps: passkey (WebAuthn) as an additional second-factor method alongside TOTP, via a maintained WebAuthn
-library (PADR-071 Decision 5), with relying-party ID/origin from config and the server-held challenge table
-needed for replay-safe verification. Adds the "Add a passkey" button to M10-09's second-factor screen. Plan:
-`.orchestration/M10-04b-04c-ui/03-plan.md` (v2).
-Reviewers: isolation-auditor, migration-reviewer, independent-reviewer, ui-reviewer.
+library (`@simplewebauthn/server`/`browser` 14.2.0, PADR-071 Decision 5), with relying-party ID/origin from config
+(`CRM_WEBAUTHN_ORIGIN`/`CRM_WEBAUTHN_RP_ID`, production refuses to start without it) and the server-held
+`iam.webauthn_challenge` table for replay-safe, single-use verification. Adds the "Add a passkey" button and
+"Verify with a passkey" option to M10-09's second-factor screen, plus `GET /v1/me/second-factor/passkey` to list
+existing passkeys. Plan: `.orchestration/M10-04b-04c-ui/03-plan.md` (v2).
+
+- [x] Passkey step-up stamps `second_factor_kind:'passkey'`; the 2-credential cap counts both kinds together, in
+  either enrollment order, including a race for the last place. Evidence: `test/http-second-factor-passkey.test.ts`
+  (33 tests).
+- [x] Replay refused: single-use challenge consumed atomically (`used_at IS NULL AND expires_at > $now ...
+  RETURNING`), proven with real concurrent verifies (4 rounds of 2) and registrations (3 rounds of 2), exactly one
+  winner each round. Evidence: same file; `test/proofs/a1-m10-identity-credential.test.ts` (11 tests, 3 for
+  `iam.webauthn_challenge` including a 5-round concurrent-consumer case).
+- [x] Sign-count regression refused (`0→0` and increases accepted, any decrease refused). Evidence: same file.
+- [x] Removing the only credential needs a fresh verification, for a lone passkey and for TOTP removed with a
+  passkey stamp. Evidence: same file; `test/http-second-factor.test.ts` (29 tests).
+- [x] Expired challenge never consumed (exactly at `expires_at`, 1ms before/after). Evidence: same file.
+- [x] Isolation: cross-tenant and cross-session challenges refused (challenge stays unburned), cross-purpose
+  refused, cross-identity DELETE 404 (byte-identical to unknown id), bearer/anonymous refused on every POST route.
+  Evidence: same file; isolation-auditor (PASS, 4 low follow-ups, no blockers).
+- [x] `GET /v1/me/second-factor/passkey` lists active passkeys (id, kind, status, created_at, confirmed_at only —
+  no credential material), additive to the OpenAPI contract (`oasdiff breaking`: no breaking changes). Evidence:
+  `test/http-second-factor-passkey-list.test.ts` (8 tests).
+- [x] E-mail notice on passkey enroll/remove, same pattern as TOTP; refused changes send nothing; no address on
+  file sends nothing and still succeeds; mailer failure reported as an event, request still succeeds. Evidence:
+  `test/http-second-factor-passkey.test.ts` (3-test block).
+- [x] "Add a passkey" button and "Verify with a passkey" option on `second-factor.tsx`, using
+  `@simplewebauthn/browser`'s real `startRegistration`/`startAuthentication` (confirmed by independent-reviewer
+  reading the code, not the build report); same confirm-once discipline as TOTP; calm handling of a cancelled
+  browser prompt and of a browser without WebAuthn support. One browser test, within the existing 10-test screen
+  budget (11 total, unchanged from M10-09's 10 + this 1). Evidence: `apps/web/tests/settings-operator-access.spec.ts`
+  (11/11); ui-reviewer (SHIP AFTER FIXES → all 5 findings fixed, re-verified).
+- [x] One platform-wide RP ID/origin, not per tenant; production refuses to start without `CRM_WEBAUTHN_ORIGIN`.
+  No scope creep beyond the plan. Evidence: independent-reviewer, isolation-auditor.
+
+Low follow-ups recorded, none blocking (per isolation-auditor and independent-reviewer, both PASS/SHIP verdicts):
+- The register/authenticate options routes add a challenge row on every call with no rate limit of their own and
+  no cleanup (no DELETE grant on the table). Follow-up: put them under the shared 10-per-15-minutes limiter, or
+  cap open challenges per session.
+- No test for one person with sessions in two different tenants opening a challenge in one and finishing it from
+  the other (the code already blocks this through the session id; only the cross-tenant *different-identity* case
+  is tested). Follow-up: add that one case.
+- Under a `['passkey']` sign-in policy, a fresh TOTP check is still enough to add a *first* passkey (by design —
+  it's the only way in before one exists) and a TOTP check for another reason (e.g. removing a credential) drops
+  the passkey stamp and re-gates an admin who still has an open session. Both fail closed (no security hole); note
+  for the owner's sign-in-policy documentation, not a code change.
+
+`@simplewebauthn/browser` is dynamically imported (loads only when a passkey step actually starts), but still
+pushed the "all JavaScript chunks" bundle budget 3.11 kB over 550 kB. Owner approved raising it to 560 kB
+(2026-12-14), same move as M3's earlier raise to 420 kB for a similar reason — dropping the library or trimming
+elsewhere were the alternatives offered; the owner chose the smallest change.
+
+Full set (9 files): 199/199 passing (`http-second-factor-passkey[-list]`, `http-sign-in-second-factor`,
+`http-second-factor[-list]`, `a1-m10-identity-credential`, `a1-pending-tables`, `operator-access`, `a2-identity`).
+Browser: `settings-operator-access.spec.ts` 11/11. `npm run typecheck`/`lint`: clean (same 51 pre-existing
+warnings, 0 errors). Migration 000062 committed (`iam.webauthn_challenge`, widened `iam.identity_credential`,
+schema version 62) — migration-reviewer: COMMIT AFTER FIXES, no high/medium findings in the SQL itself.
+Reviewers: isolation-auditor (PASS), migration-reviewer (COMMIT AFTER FIXES), independent-reviewer (PASS, all
+plan criteria proven), ui-reviewer (SHIP AFTER FIXES, fixes applied and re-verified).
 
 ## M10-05 Service-client admin: create, rotate, disable, grants
 Status: done (Claude Code) · Depends on: M10-01 · Migration: yes (PADR-092, migration 000059) · Decisions: PADR-044, 071, 091, 092

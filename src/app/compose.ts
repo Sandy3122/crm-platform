@@ -425,6 +425,8 @@ export function composeApi(deps: {
           }
         : {}),
     },
+    // M10-04c (PADR-091): the one platform-wide passkey site; absent outside production = the development one
+    ...(config.webauthn ? { webauthn: config.webauthn } : {}),
     // the Meta lead ads receiver (M5-03) exists only when the platform's Meta app is configured
     ...(config.meta
       ? { webhooks: { appSecret: config.meta.appSecret, verifyToken: config.meta.verifyToken } }

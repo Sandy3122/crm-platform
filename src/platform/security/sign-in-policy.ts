@@ -4,10 +4,9 @@
 // tenant's policy never touches another's requests.
 //
 // Allowed lists: ['email_otp'] alone ("no extra factor"), or a stronger-only list. A list mixing email_otp with a stronger
-// method is refused: the e-mail code alone would satisfy it, so it would silently mean less than it says. Until passkeys
-// exist (M10-04c), any list naming 'passkey' is refused too: nothing can verify a passkey yet, so ['passkey'] would lock
-// every tenant admin out (the table's CHECK already allows 'passkey', for when M10-04c lands). So today only ['email_otp']
-// and ['totp'] are accepted. Error codes carry field codes only, never the sent value.
+// method is refused: the e-mail code alone would satisfy it, so it would silently mean less than it says. So the accepted
+// lists are ['email_otp'], ['totp'], ['passkey'] and ['totp','passkey'] (passkeys can be added and verified since
+// M10-04c, which lifted M10-04b's refusal of 'passkey'). Error codes carry field codes only, never the sent value.
 import type { Clock } from '../clock/index.ts';
 import type { Tx } from '../db/index.ts';
 import type { FieldError } from './ip-allowlist.ts';
@@ -15,8 +14,6 @@ import type { FieldError } from './ip-allowlist.ts';
 export const SIGN_IN_METHODS = ['email_otp', 'totp', 'passkey'] as const;
 export type SignInMethod = (typeof SIGN_IN_METHODS)[number];
 export const DEFAULT_REQUIRED_METHODS: readonly SignInMethod[] = Object.freeze(['email_otp']);
-/** Methods a tenant may not require yet because nothing can verify them (passkeys arrive with M10-04c). */
-const NOT_YET_VERIFIABLE: readonly SignInMethod[] = Object.freeze(['passkey']);
 
 export class SignInPolicyValidationError extends Error {
   readonly errors: FieldError[];
@@ -39,8 +36,6 @@ export function validateRequiredMethods(value: unknown): SignInMethod[] {
     throw new SignInPolicyValidationError([{ field, code: 'duplicate' }]);
   if (value.includes('email_otp') && value.length > 1)
     throw new SignInPolicyValidationError([{ field, code: 'email_otp_mixed' }]);
-  if (value.some((m) => NOT_YET_VERIFIABLE.includes(m)))
-    throw new SignInPolicyValidationError([{ field, code: 'method_not_available' }]);
   return [...value];
 }
 

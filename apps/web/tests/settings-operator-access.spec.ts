@@ -17,7 +17,7 @@
 //  * No list-credentials endpoint exists in the contract yet: what the screen shows as active comes from the confirm
 //    answer, and nothing here pins a GET.
 // Not covered here (no test): removing a credential (DELETE totp/{id}), the deny path, the 10-minute window expiring,
-// wording, and the passkey button (M10-04c).
+// and wording. The passkey button (M10-04c) has the one test below.
 import type { Page } from '@playwright/test';
 import { expect, expectWrite, test } from './fixtures';
 import { DIRS, expectNoSeriousViolations, SCHEMES, shot, storageText, themedPage } from './support/forms';
@@ -27,6 +27,7 @@ import {
   CONFIRM_CODE,
   FACTOR_PAGE,
   operatorRequest,
+  PASSKEY_ID,
   requestId,
   SECRET,
   VERIFY_CODE,
@@ -159,6 +160,90 @@ test.describe('operator access and second factor', () => {
     await expect(rowOf(page, 'OPS-1002')).toContainText(/revoked/i); // the list was refreshed
     await expect(act(page, 'OPS-1002', 'Revoke')).toHaveCount(0);
     expect(w.revoke.sent).toHaveLength(2); // no automatic retry
+  });
+});
+
+// M10-04c: the passkey button. A real authenticator cannot run in Playwright, so the browser's own
+// navigator.credentials.create/get are replaced with a stand-in (the real @simplewebauthn/browser still runs on top of
+// it and turns the answer into JSON). The first prompt is closed by the person (a cancel, not an error), the second works.
+test.describe('passkeys', () => {
+  test('add a passkey (a closed prompt is not an error), see it listed, then verify with it', async ({ page }) => {
+    const w = accessWorld([], { active: true });
+    await mockApi(page, w.routes);
+    await page.addInitScript(() => {
+      const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+      const state = { cancelNext: true };
+      Object.defineProperty(navigator, 'credentials', {
+        configurable: true,
+        value: {
+          create: async () => {
+            (window as unknown as { prompts?: number }).prompts = ((window as unknown as { prompts?: number }).prompts ?? 0) + 1;
+            if (state.cancelNext) {
+              state.cancelNext = false;
+              throw new DOMException('The prompt was closed.', 'NotAllowedError');
+            }
+            return {
+              id: 'cHJvb2YtaWQ',
+              rawId: bytes('proof-id'),
+              type: 'public-key',
+              authenticatorAttachment: 'platform',
+              getClientExtensionResults: () => ({}),
+              response: { clientDataJSON: bytes('{}'), attestationObject: bytes('attestation'), getTransports: () => ['internal'] },
+            };
+          },
+          get: async () => ({
+            id: 'cHJvb2YtaWQ',
+            rawId: bytes('proof-id'),
+            type: 'public-key',
+            authenticatorAttachment: 'platform',
+            getClientExtensionResults: () => ({}),
+            response: { clientDataJSON: bytes('{}'), authenticatorData: bytes('data'), signature: bytes('sig'), userHandle: null },
+          }),
+        },
+      });
+    });
+
+    await page.goto(FACTOR_PAGE);
+    await expect(page.getByRole('heading', { name: 'Second factor', level: 1 })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Verify with a passkey' })).toHaveCount(0); // none yet
+
+    // the person closes the browser's prompt: nothing is sent to be verified, nothing alarming is shown
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect.poll(() => w.passkeyOptions.sent.length).toBe(1);
+    // the prompt was shown and closed, and the button has stopped working on it (a press during that would be ignored)
+    await page.waitForFunction(() => (window as unknown as { prompts?: number }).prompts === 1);
+    await expect(page.getByRole('button', { name: 'Add a passkey' }).getByRole('img')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(w.passkeyRegister.sent).toHaveLength(0);
+
+    // the second try works: the answer is sent once, and the passkey is listed (also after the list is read again)
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await expect(page.getByRole('button', { name: 'Remove passkey 1' })).toBeVisible();
+    expect(w.passkeyRegister.sent).toHaveLength(1);
+    expectWrite(w.passkeyRegister.sent[0], {
+      method: 'POST',
+      path: '/v1/me/second-factor/passkey/register/verify',
+      body: expect.objectContaining({
+        id: 'cHJvb2YtaWQ',
+        type: 'public-key',
+        response: expect.objectContaining({ attestationObject: expect.any(String), transports: ['internal'] }),
+      }),
+    });
+    expect(w.passkeys.map((p) => p.id)).toEqual([PASSKEY_ID]);
+
+    // verify now offers the passkey next to the code from an app
+    await expect(page.getByLabel('Verification code')).toBeVisible();
+    await page.getByRole('button', { name: 'Verify with a passkey' }).click();
+    await expect(page.getByText(/^Verified at/)).toBeVisible();
+    expect(w.passkeyVerify.sent).toHaveLength(1);
+    expectWrite(w.passkeyVerify.sent[0], {
+      method: 'POST',
+      path: '/v1/me/second-factor/passkey/authenticate/verify',
+      body: expect.objectContaining({ id: 'cHJvb2YtaWQ', response: expect.objectContaining({ signature: expect.any(String) }) }),
+    });
+    // nothing of the ceremony stays in the browser or the address
+    expect(await storageText(page)).not.toContain('Y2hhbGxlbmdl');
+    expect(new URL(page.url()).search).toBe('');
   });
 });
 

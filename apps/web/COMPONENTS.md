@@ -452,6 +452,16 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Config: `vite.config.ts` — precache the build output, no runtime caching, `/v1` and health routes never served
   from the cache, update offered with a Reload notice (`src/sw-update.ts`)
 
+### Passkeys in the browser (M10-04c)
+- Source: npm · Date pulled: 2026-12-13
+- Licence: MIT (@simplewebauthn/browser 14.2.0; checked in the package's own `package.json` and LICENSE.md)
+- Dependencies added: @simplewebauthn/browser 14.2.0 (exact, no sub-dependencies; the server half is the separate
+  `@simplewebauthn/server` already in the API) · Bundle cost: the app's main chunk is 141.4 kB gzip after the change
+  (limit 170 kB)
+- Use: `src/records/second-factor.ts` only (`startRegistration`, `startAuthentication`, `browserSupportsWebAuthn`);
+  it talks to the browser's own `navigator.credentials`, makes no network request of its own, and keeps nothing in
+  storage
+
 ## Unite page: When to sync (M3-19)
 
 - `src/screens/settings/unite-schedule.tsx` (the "When to sync" section of one Unite connection: three modes as a `RadioGroup` with a one-line explanation each, up to eight times as plain 24 hour text fields with Add and Remove, seven weekday `Checkbox`es in a React Aria `CheckboxGroup` (Monday first, as the calendar), Save, the last and next sync, and Sync now; `syncLine` is also the one-line "how it syncs" on the list card). Pure rules (parse and sort times, checks, request body, summary shape, refusal codes) are in `unite-rules.ts`, unit tested in `unite-rules.test.ts`; the two calls are in `unite-data.ts`.

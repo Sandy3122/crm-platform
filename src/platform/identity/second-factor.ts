@@ -12,6 +12,13 @@
 // accepted risk). A code is accepted once (the stored step must be lower) and wrong codes count in iam.login_attempt (the
 // e-mail code's table and window, its own HMAC domain); a refusal is RETURNED, never thrown, so the count commits. Audit
 // rows carry ids and codes only.
+//
+// Passkeys (M10-04c): a WebAuthn credential is one more kind in the same table, under the same rules (the 2-active cap
+// across kinds, a fresh factor to add a second or to remove any, the same wrong-attempt counter). A registration is active
+// at once (the attestation is the proof). The challenge between `options` and `verify` lives in iam.webauthn_challenge,
+// bound to the identity and THIS session, and is consumed by one guarded update at the platform clock, so it is used at
+// most once and never after it expired. A signature counter may stay equal (synced passkeys report 0) but never go down.
+// No challenge, key, signature or credential id bytes go into an audit row (the row's own uuid names the credential).
 import { audit } from '../audit/index.ts';
 import { operatorIssuers } from '../config/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
@@ -25,6 +32,17 @@ import {
   type TotpAlgorithm,
   verifyCode,
 } from '../security/totp.ts';
+import {
+  authenticationOptions,
+  challengeOf,
+  credentialIdOf,
+  newChallenge,
+  registrationOptions,
+  verifyAssertion,
+  verifyRegistration,
+  WEBAUTHN_TIMEOUT_MS,
+  type WebAuthnSite,
+} from '../security/webauthn.ts';
 import { existingTenantIds } from '../tenancy/index.ts';
 import { endIdentitySessions, LIMIT_WINDOW_MS, LIMITS, secondFactorAttemptKey } from './index.ts';
 
@@ -58,7 +76,7 @@ type Tx = TenantTx['db'];
 type Credential = {
   id: string;
   status: 'pending' | 'active' | 'revoked';
-  secret_ciphertext: Buffer;
+  secret_ciphertext: Buffer | null;
   algorithm: TotpAlgorithm;
   digits: number;
   period_seconds: number;
@@ -101,22 +119,27 @@ export function isFreshStamp(
 /** What the person may see of their own credential: never the secret or its internals. */
 export interface CredentialSummary {
   id: string;
-  kind: 'totp';
+  kind: SecondFactorKind;
   status: 'active';
   createdAt: Date;
   confirmedAt: Date;
 }
 
 /**
- * The identity's own active (confirmed) credentials, oldest first (id breaks a tie: uuidv7 is time-ordered). Pending and
- * revoked rows are left out; only the listed columns are read, so no secret material ever leaves this function.
+ * The identity's own active (confirmed) credentials of one kind (the authenticator apps by default; M10-04c: the
+ * passkeys), oldest first (id breaks a tie: uuidv7 is time-ordered). Pending and revoked rows are left out; only the
+ * listed columns are read, so no secret or key material (credential id, public key, counter) ever leaves this function.
  */
-export async function listActiveCredentials(tx: TenantTx, identityId: string): Promise<CredentialSummary[]> {
+export async function listActiveCredentials(
+  tx: TenantTx,
+  identityId: string,
+  kind: SecondFactorKind = 'totp',
+): Promise<CredentialSummary[]> {
   const rows = await tx.db
     .selectFrom('iam.identity_credential')
     .select(['id', 'created_at', 'confirmed_at'])
     .where('identity_id', '=', identityId)
-    .where('kind', '=', 'totp')
+    .where('kind', '=', kind)
     .where('status', '=', 'active')
     .where('confirmed_at', 'is not', null)
     .orderBy('created_at', 'asc')
@@ -124,7 +147,7 @@ export async function listActiveCredentials(tx: TenantTx, identityId: string): P
     .execute();
   return rows.map((r) => ({
     id: r.id,
-    kind: 'totp' as const,
+    kind,
     status: 'active' as const,
     createdAt: new Date(r.created_at),
     confirmedAt: new Date(r.confirmed_at as Date),
@@ -186,6 +209,7 @@ const countFailure = (db: Tx, key: Buffer, now: Date) =>
 
 /** Opens a credential's secret; null when it does not open (another row's bytes, a changed byte, another key). */
 function secretOf(keys: SecondFactorKeys, c: Pick<Credential, 'id' | 'secret_ciphertext'>): Buffer | null {
+  if (!c.secret_ciphertext) return null; // a passkey row has no secret
   try {
     return open(keys.sealKey, c.secret_ciphertext, c.id);
   } catch {
@@ -352,7 +376,9 @@ export async function confirmTotpEnrollment(
   if (blocked !== null) return { status: 'rate_limited', retryAfterSeconds: blocked };
   if (new Date(target.created_at).getTime() + PENDING_CREDENTIAL_TTL_MS <= now.getTime())
     return { status: 'expired' };
-  const active = rows.filter((r) => r.status === 'active').length;
+  // counted by a NEW statement after the lock: a passkey registration (M10-04c) adds an active row by INSERT, which the
+  // locking read above (its snapshot taken before it waited) cannot see; this read can
+  const active = await activeCount(tx.db, identityId);
   if (active > 0 && !(await requireFreshSecondFactor(tx, { identityId, sessionId: input.sessionId, now })))
     return { status: 'second_factor_required' };
   if (active >= MAX_ACTIVE_CREDENTIALS) return { status: 'limit_reached' };
@@ -385,13 +411,23 @@ export type RemoveResult =
   | { status: 'not_found' }
   | { status: 'second_factor_required' };
 
+export type SecondFactorKind = 'totp' | 'passkey';
+
 /**
- * Revokes one of the person's own credentials (never deleted). ALWAYS needs a fresh verification on this session, even
- * for the only credential: removing it and enrolling again would otherwise bypass the first-enrolment rule.
+ * Revokes one of the person's own credentials of `kind` (never deleted). ALWAYS needs a fresh verification (of either
+ * kind) on this session, even for the only credential: removing it and enrolling again would otherwise bypass the
+ * first-enrolment rule. A credential of the other kind, of another person or unknown answers `not_found`.
  */
-export async function removeTotpCredential(
+export async function removeCredential(
   tx: TenantTx,
-  input: { identityId: string; sessionId: string; credentialId: string; now: Date; actor: SecondFactorActor },
+  input: {
+    identityId: string;
+    sessionId: string;
+    credentialId: string;
+    kind: SecondFactorKind;
+    now: Date;
+    actor: SecondFactorActor;
+  },
 ): Promise<RemoveResult> {
   const { identityId, credentialId, now } = input;
   if (!isUuid(credentialId)) return { status: 'not_found' };
@@ -400,6 +436,7 @@ export async function removeTotpCredential(
     .select('id')
     .where('id', '=', credentialId)
     .where('identity_id', '=', identityId)
+    .where('kind', '=', input.kind)
     .where('status', 'in', ['pending', 'active'])
     .forUpdate()
     .executeTakeFirst();
@@ -412,9 +449,21 @@ export async function removeTotpCredential(
     .where('id', '=', credentialId)
     .where('identity_id', '=', identityId)
     .execute();
-  await auditMfa(tx, input.actor, 'second_factor.removed', { type: 'identity_credential', id: credentialId });
+  await auditMfa(
+    tx,
+    input.actor,
+    'second_factor.removed',
+    { type: 'identity_credential', id: credentialId },
+    { kind: input.kind },
+  );
   return { status: 'removed' };
 }
+
+/** The authenticator-app credential of the person (the M10-04 route); see removeCredential. */
+export const removeTotpCredential = (
+  tx: TenantTx,
+  input: { identityId: string; sessionId: string; credentialId: string; now: Date; actor: SecondFactorActor },
+): Promise<RemoveResult> => removeCredential(tx, { ...input, kind: 'totp' });
 
 // ---------- verification ----------
 
@@ -423,21 +472,49 @@ export type VerifyResult =
   | { status: 'refused' }
   | { status: 'rate_limited'; retryAfterSeconds: number };
 
+/** What a verification proves: a six-digit code, or a passkey assertion (the browser's answer, as sent) at this site. */
+export type VerifyProof = { code: string } | { passkey: { response: unknown; site: WebAuthnSite } };
+
 /**
- * The one verification path (PADR-091; later also sign-in, M10-04b, and the other step-up actions): checks the code
- * against the person's ACTIVE credentials, takes its step once (a guarded update, so of two requests with one code
- * exactly one wins) and stamps THIS session. It does not know why the caller asks. Blocked after 10 wrong codes in 15
- * minutes, before the code is even looked at. A wrong code is counted and audited and RETURNED as `refused`.
+ * The one verification path (PADR-091; also sign-in, M10-04b, and the other step-up actions): checks a code against the
+ * person's ACTIVE authenticator apps, or a passkey assertion against the challenge THIS session opened and the person's
+ * ACTIVE passkey (M10-04c); accepts it once (a guarded update: of two requests with one code or one challenge exactly
+ * one wins) and stamps THIS session with the kind. It does not know why the caller asks. Blocked after 10 wrong attempts
+ * in 15 minutes (codes and passkeys share the counter), before the proof is even looked at. A wrong proof is counted and
+ * audited and RETURNED as `refused`.
  */
 export async function verifySecondFactor(
   tx: TenantTx,
   keys: SecondFactorKeys,
-  input: { identityId: string; sessionId: string; code: string; now: Date; actor: SecondFactorActor },
+  input: { identityId: string; sessionId: string; now: Date; actor: SecondFactorActor } & VerifyProof,
 ): Promise<VerifyResult> {
   const { identityId, now } = input;
   const attemptKey = secondFactorAttemptKey(keys.attemptKey, identityId);
   const blocked = await blockedFor(tx.db, attemptKey, now);
   if (blocked !== null) return { status: 'rate_limited', retryAfterSeconds: blocked };
+  if ('passkey' in input) {
+    const credentialId = await acceptPasskey(tx, input.passkey.site, input.passkey.response, input);
+    if (credentialId !== null) {
+      await stamp(tx, input.sessionId, now, 'passkey');
+      await auditMfa(
+        tx,
+        input.actor,
+        'second_factor.verified',
+        { type: 'identity_credential', id: credentialId },
+        { kind: 'passkey' },
+      );
+      return { status: 'verified' };
+    }
+    await countFailure(tx.db, attemptKey, now);
+    await auditMfa(
+      tx,
+      input.actor,
+      'second_factor.verify_failed',
+      { type: 'identity', id: identityId },
+      { kind: 'passkey' },
+    );
+    return { status: 'refused' };
+  }
 
   const active = (await tx.db
     .selectFrom('iam.identity_credential')
@@ -450,18 +527,242 @@ export async function verifySecondFactor(
     const step = matchStep(keys, c, input.code, now);
     if (step === null) continue;
     if (!(await acceptStep(tx.db, identityId, c.id, step))) break; // the step was taken: a replay
-    await tx.db
-      .updateTable('iam.session')
-      .set({ second_factor_verified_at: now, second_factor_kind: 'totp' })
-      .where('id', '=', input.sessionId)
-      .where('ended_at', 'is', null)
-      .execute();
+    await stamp(tx, input.sessionId, now, 'totp');
     await auditMfa(tx, input.actor, 'second_factor.verified', { type: 'identity_credential', id: c.id });
     return { status: 'verified' };
   }
   await countFailure(tx.db, attemptKey, now);
   await auditMfa(tx, input.actor, 'second_factor.verify_failed', { type: 'identity', id: identityId });
   return { status: 'refused' };
+}
+
+/** Stamps THIS session as verified now, with the kind (read under the tenant's row level security). */
+const stamp = (tx: TenantTx, sessionId: string, now: Date, kind: SecondFactorKind) =>
+  tx.db
+    .updateTable('iam.session')
+    .set({ second_factor_verified_at: now, second_factor_kind: kind })
+    .where('id', '=', sessionId)
+    .where('ended_at', 'is', null)
+    .execute();
+
+// ---------- passkeys (M10-04c) ----------
+
+/** How long a passkey challenge can be answered (the migration's CHECK caps it at 10 minutes). */
+export const WEBAUTHN_CHALLENGE_TTL_MS = WEBAUTHN_TIMEOUT_MS;
+
+type Purpose = 'register' | 'authenticate';
+
+/** the uuid of an identity as the 16 bytes a WebAuthn user handle carries (opaque; never a name or an address) */
+const userHandle = (identityId: string): Buffer => Buffer.from(identityId.replace(/-/g, ''), 'hex');
+
+async function storeChallenge(
+  tx: TenantTx,
+  input: { identityId: string; sessionId: string; purpose: Purpose; now: Date },
+): Promise<Buffer> {
+  const challenge = newChallenge();
+  await tx.db
+    .insertInto('iam.webauthn_challenge')
+    .values({
+      id: uuidv7(),
+      identity_id: input.identityId,
+      session_id: input.sessionId,
+      challenge,
+      purpose: input.purpose,
+      created_at: input.now,
+      expires_at: new Date(input.now.getTime() + WEBAUTHN_CHALLENGE_TTL_MS),
+    })
+    .execute();
+  return challenge;
+}
+
+/**
+ * Consumes the challenge the browser signed, if it is THIS identity's and THIS session's, of this purpose, unused and
+ * not expired at the platform clock: ONE guarded update, so of two concurrent verifies exactly one gets it (the other
+ * waits on the row lock, then finds used_at set). Answers the challenge bytes, or null. An expired row is left unused.
+ */
+async function consumeChallenge(
+  tx: TenantTx,
+  input: { identityId: string; sessionId: string; purpose: Purpose; response: unknown; now: Date },
+): Promise<Buffer | null> {
+  const challenge = challengeOf(input.response);
+  if (!challenge) return null;
+  const row = await tx.db
+    .updateTable('iam.webauthn_challenge')
+    .set({ used_at: input.now })
+    .where('identity_id', '=', input.identityId)
+    .where('session_id', '=', input.sessionId)
+    .where('purpose', '=', input.purpose)
+    .where('challenge', '=', challenge)
+    .where('used_at', 'is', null)
+    .where('expires_at', '>', input.now)
+    .returning('challenge')
+    .executeTakeFirst();
+  return row ? row.challenge : null;
+}
+
+const activePasskeys = (db: Tx, identityId: string) =>
+  db
+    .selectFrom('iam.identity_credential')
+    .select(['id', 'credential_id', 'public_key', 'sign_count', 'transports'])
+    .where('identity_id', '=', identityId)
+    .where('kind', '=', 'passkey')
+    .where('status', '=', 'active')
+    .orderBy('id')
+    .execute();
+
+const descriptors = (rows: { credential_id: Buffer | null; transports: string[] | null }[]) =>
+  rows
+    .filter((r): r is typeof r & { credential_id: Buffer } => r.credential_id !== null)
+    .map((r) => ({ id: r.credential_id, transports: r.transports ?? [] }));
+
+export type PasskeyOptionsResult<T> =
+  | { status: 'options'; options: T }
+  | { status: 'second_factor_required' }
+  | { status: 'limit_reached' }
+  | { status: 'no_passkey' };
+
+/**
+ * The options for adding a passkey, with a new challenge bound to this session. The same gate as a TOTP enrolment: with
+ * an active credential already (of either kind) this session needs a fresh verification; at the cap it is refused. The
+ * verify step checks both again under a lock.
+ */
+export async function beginPasskeyRegistration(
+  tx: TenantTx,
+  site: WebAuthnSite,
+  input: { identityId: string; sessionId: string; now: Date },
+): Promise<PasskeyOptionsResult<Awaited<ReturnType<typeof registrationOptions>>>> {
+  const { identityId, now } = input;
+  const active = await activeCount(tx.db, identityId);
+  if (active > 0 && !(await requireFreshSecondFactor(tx, { identityId, sessionId: input.sessionId, now })))
+    return { status: 'second_factor_required' };
+  if (active >= MAX_ACTIVE_CREDENTIALS) return { status: 'limit_reached' };
+  const challenge = await storeChallenge(tx, { ...input, purpose: 'register' });
+  const options = await registrationOptions(site, {
+    challenge,
+    userId: userHandle(identityId),
+    exclude: descriptors(await activePasskeys(tx.db, identityId)),
+  });
+  return { status: 'options', options };
+}
+
+export type PasskeyRegisterResult =
+  | { status: 'registered'; id: string }
+  | { status: 'refused' }
+  | { status: 'second_factor_required' }
+  | { status: 'limit_reached' };
+
+/**
+ * Finishes adding a passkey: consumes this session's register challenge (once, unexpired), verifies the attestation at
+ * this site, then, holding the person's active credentials locked and counting again with a new statement (so two
+ * registrations racing for the last place take turns and the second sees the first), applies the freshness and cap
+ * rules and stores the passkey ACTIVE. A credential id already on file (this person's or anyone's) is refused, never
+ * moved. A refusal is RETURNED, so the consumed challenge stays consumed. Not counted as a wrong attempt: an attestation
+ * proves no secret, so there is nothing to guess.
+ */
+export async function finishPasskeyRegistration(
+  tx: TenantTx,
+  site: WebAuthnSite,
+  input: { identityId: string; sessionId: string; response: unknown; now: Date; actor: SecondFactorActor },
+): Promise<PasskeyRegisterResult> {
+  const { identityId, now } = input;
+  const challenge = await consumeChallenge(tx, { ...input, purpose: 'register' });
+  if (!challenge) return { status: 'refused' };
+  const passkey = await verifyRegistration(site, input.response, challenge);
+  if (!passkey) return { status: 'refused' };
+
+  await tx.db
+    .selectFrom('iam.identity_credential')
+    .select('id')
+    .where('identity_id', '=', identityId)
+    .where('status', 'in', ['pending', 'active'])
+    .orderBy('id')
+    .forUpdate()
+    .execute();
+  const active = await activeCount(tx.db, identityId);
+  if (active > 0 && !(await requireFreshSecondFactor(tx, { identityId, sessionId: input.sessionId, now })))
+    return { status: 'second_factor_required' };
+  if (active >= MAX_ACTIVE_CREDENTIALS) return { status: 'limit_reached' };
+
+  const id = uuidv7();
+  const stored = await tx.db
+    .insertInto('iam.identity_credential')
+    .values({
+      id,
+      identity_id: identityId,
+      kind: 'passkey',
+      status: 'active',
+      secret_ciphertext: null,
+      credential_id: passkey.credentialId,
+      public_key: passkey.publicKey,
+      sign_count: passkey.signCount,
+      transports: passkey.transports,
+      aaguid: passkey.aaguid,
+      created_at: now,
+      confirmed_at: now,
+    })
+    .onConflict((oc) => oc.column('credential_id').doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  if (!stored) return { status: 'refused' };
+  await auditMfa(
+    tx,
+    input.actor,
+    'second_factor.enrollment_confirmed',
+    { type: 'identity_credential', id },
+    { kind: 'passkey' },
+  );
+  return { status: 'registered', id };
+}
+
+/** The options for a passkey verification, with a new challenge bound to this session; `no_passkey` without one. */
+export async function beginPasskeyAuthentication(
+  tx: TenantTx,
+  site: WebAuthnSite,
+  input: { identityId: string; sessionId: string; now: Date },
+): Promise<PasskeyOptionsResult<Awaited<ReturnType<typeof authenticationOptions>>>> {
+  const allow = descriptors(await activePasskeys(tx.db, input.identityId));
+  if (allow.length === 0) return { status: 'no_passkey' };
+  const challenge = await storeChallenge(tx, { ...input, purpose: 'authenticate' });
+  return { status: 'options', options: await authenticationOptions(site, { challenge, allow }) };
+}
+
+/**
+ * The passkey half of verifySecondFactor: consumes this session's authenticate challenge, finds the person's ACTIVE
+ * passkey by the answered credential id, checks the signature at this site, and moves the stored counter (refused only
+ * when the new count is LOWER; a guarded update, so a concurrent higher count or a revocation in between refuses). The
+ * credential's row id when accepted, else null.
+ */
+async function acceptPasskey(
+  tx: TenantTx,
+  site: WebAuthnSite,
+  response: unknown,
+  input: { identityId: string; sessionId: string; now: Date },
+): Promise<string | null> {
+  const { identityId } = input;
+  const challenge = await consumeChallenge(tx, { ...input, purpose: 'authenticate', response });
+  if (!challenge) return null;
+  const credentialId = credentialIdOf(response);
+  if (!credentialId) return null;
+  const c = await tx.db
+    .selectFrom('iam.identity_credential')
+    .select(['id', 'public_key', 'sign_count'])
+    .where('identity_id', '=', identityId)
+    .where('kind', '=', 'passkey')
+    .where('status', '=', 'active')
+    .where('credential_id', '=', credentialId)
+    .executeTakeFirst();
+  if (!c?.public_key || c.sign_count === null) return null;
+  const out = await verifyAssertion(site, response, challenge, { id: credentialId, publicKey: c.public_key });
+  if (!out || out.signCount < Number(c.sign_count)) return null;
+  const moved = await tx.db
+    .updateTable('iam.identity_credential')
+    .set({ sign_count: out.signCount })
+    .where('id', '=', c.id)
+    .where('identity_id', '=', identityId)
+    .where('status', '=', 'active')
+    .where('sign_count', '<=', String(out.signCount))
+    .executeTakeFirst();
+  return moved.numUpdatedRows === 1n ? c.id : null;
 }
 
 // ---------- operator reset (PADR-091 point 6) ----------
