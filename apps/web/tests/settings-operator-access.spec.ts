@@ -68,6 +68,14 @@ test.describe('operator access and second factor', () => {
     await expect(page.getByRole('heading', { name: 'Second factor', level: 1 })).toBeVisible();
     await enrollAndVerify(page);
     await expect(page.getByText(/active/i).first()).toBeVisible();
+    // what is active comes from the server's list, not only from this screen's own memory: the list was read, holds
+    // the confirmed credential, and a full reload (no local state) still shows it
+    await expect.poll(() => w.listReads()).toBeGreaterThan(1); // once on load (empty), again after the confirmation
+    expect(w.credentials).toHaveLength(1);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Second factor', level: 1 })).toBeVisible();
+    await expect(page.getByText(/active/i).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Set up an authenticator app' })).toBeVisible();
     // the secret is not kept by the browser, not in the address, and is not asked for twice
     expect(await storageText(page)).not.toContain(SECRET);
     expect(new URL(page.url()).search).toBe('');
@@ -103,7 +111,8 @@ test.describe('operator access and second factor', () => {
     // the request stays open: nothing was decided, and it can be tried again
     await expect(act(page, 'OPS-1001', 'Approve')).toBeVisible();
     expect(w.requests[0]?.status).toBe('pending');
-    const way = page.getByRole('link', { name: /second.factor|verify/i });
+    // the way out is inside the refusal itself (not a nav link that happens to be on the page)
+    const way = page.getByRole('alert').getByRole('link');
     await expect(way).toBeVisible();
     await way.click();
     await expect(page).toHaveURL(new RegExp(`${FACTOR_PAGE}$`));
@@ -125,7 +134,7 @@ test.describe('operator access and second factor', () => {
     const dialog = page.getByRole('alertdialog');
     if (await dialog.isVisible()) await dialog.getByRole('button').last().click();
     await expect(page.getByRole('alert')).toBeVisible();
-    await expect(page.getByRole('link', { name: /second.factor|verify/i })).toHaveCount(0);
+    await expect(page.getByRole('alert').getByRole('link')).toHaveCount(0);
   });
 
   test('revoke ends an approved request; revoking one that already ended is handled cleanly with a refresh, no dead end', async ({ page }) => {
@@ -150,6 +159,26 @@ test.describe('operator access and second factor', () => {
     await expect(rowOf(page, 'OPS-1002')).toContainText(/revoked/i); // the list was refreshed
     await expect(act(page, 'OPS-1002', 'Revoke')).toHaveCount(0);
     expect(w.revoke.sent).toHaveLength(2); // no automatic retry
+  });
+});
+
+// one axe check per route (light, left-to-right); the dark and right-to-left sample is the operator-access one below
+test.describe('accessibility, one per route', () => {
+  test('operator access has no serious violation', async ({ page }) => {
+    const w = accessWorld([operatorRequest(1, 'pending'), operatorRequest(2, 'approved')], { active: true });
+    await mockApi(page, w.routes);
+    await page.goto(ACCESS_PAGE);
+    await expect(page.getByRole('table')).toBeVisible();
+    await expectNoSeriousViolations(page);
+  });
+
+  test('second factor has no serious violation, with an app enrolled', async ({ page }) => {
+    const w = accessWorld([], { active: true, verified: true });
+    await mockApi(page, w.routes);
+    await page.goto(FACTOR_PAGE);
+    await expect(page.getByRole('heading', { name: 'Second factor', level: 1 })).toBeVisible();
+    await expect(page.getByText(/active/i).first()).toBeVisible();
+    await expectNoSeriousViolations(page);
   });
 });
 

@@ -68,6 +68,10 @@ export interface AccessWorld {
   confirm: Answer & { sent: Sent[] };
   verify: Answer & { sent: Sent[] };
   state: { verified: boolean; active: boolean };
+  /** what GET /v1/me/second-factor/totp answers: the credentials confirmed so far (seeded when `active`) */
+  credentials: { id: string; kind: 'totp'; status: 'active'; created_at: string; confirmed_at: string }[];
+  /** how many times the list was read, so a test can prove the screen draws from it */
+  listReads: () => number;
   routes: Record<string, Answer>;
 }
 
@@ -83,6 +87,10 @@ export function accessWorld(
   const state = { verified: opts.verified ?? false, active: opts.active ?? false };
   const stale = new Set(opts.endedElsewhere ?? []);
   const log: string[] = [];
+  let reads = 0;
+  const credentials: AccessWorld['credentials'] = state.active
+    ? [{ id: '01900000-0000-7000-8000-a4000000000d', kind: 'totp', status: 'active', created_at: '2030-01-01T08:00:00.000Z', confirmed_at: '2030-01-01T08:01:00.000Z' }]
+    : [];
   let pendingId = '';
   const find = (route: Parameters<Answer>[0]) => {
     const id = new URL(route.request().url()).pathname.split('/').slice(-2)[0];
@@ -138,6 +146,7 @@ export function accessWorld(
         const body = route.request().postDataJSON() as { id?: string; code?: string };
         if (body.id !== pendingId || body.code !== CONFIRM_CODE) return fieldProblem(400, [{ field: 'code', code: 'not_accepted' }])(route);
         state.active = true;
+        credentials.push({ id: pendingId, kind: 'totp', status: 'active', created_at: '2030-01-01T09:00:00.000Z', confirmed_at: '2030-01-01T09:01:00.000Z' });
         return json({ id: pendingId, status: 'active' })(route);
       },
     }),
@@ -163,11 +172,18 @@ export function accessWorld(
     confirm,
     verify,
     state,
+    credentials,
+    listReads: () => reads,
     routes: {
       '/v1/operator-access-requests': (route) => json({ data: requests })(route),
       '/v1/operator-access-requests/:id/approve': approve,
       '/v1/operator-access-requests/:id/deny': deny,
       '/v1/operator-access-requests/:id/revoke': revoke,
+      '/v1/me/second-factor/totp': (route) => {
+        if (route.request().method() !== 'GET') return route.fulfill({ status: 405, body: '' });
+        reads += 1;
+        return json({ data: credentials })(route);
+      },
       '/v1/me/second-factor/totp/enroll': enroll,
       '/v1/me/second-factor/totp/confirm': confirm,
       '/v1/me/second-factor/verify': verify,
