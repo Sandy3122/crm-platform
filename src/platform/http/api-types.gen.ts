@@ -2564,7 +2564,7 @@ export interface paths {
         get: operations["getSignInPolicy"];
         /**
          * Change the tenant's sign-in policy
-         * @description Needs `sign_in_policy.manage`. Replaces the list. Accepted: `["email_otp"]` alone, or a list of stronger methods only (`["totp"]`, `["passkey"]`, `["totp","passkey"]`). Any other value, a duplicate, an empty list or a list mixing `email_otp` with a stronger method answers 400 `bad_request` with errors[] field `required_methods` and nothing is stored. Every accepted change is audited (codes only). Tightening it holds the caller's own session too, unless that session has already verified a matching second factor.
+         * @description Needs `sign_in_policy.manage` and a signed-in Membership: a service client answers 403 even with the permission. Replaces the list. Accepted today: `["email_otp"]` or `["totp"]`. Any list naming `passkey` is refused until passkey enrolment exists (it would hold every admin with no way to satisfy it). Any other value, a duplicate, an empty list or a list mixing `email_otp` with a stronger method answers 400 `bad_request` with errors[] field `required_methods` and nothing is stored. Every accepted change is audited (codes only). Tightening it holds the caller's own session too, unless that session has already verified a matching second factor.
          */
         put: operations["setSignInPolicy"];
         post?: never;
