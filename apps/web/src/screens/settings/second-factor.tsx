@@ -22,6 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { formatDateTime } from '@/lib/format';
 import { EmptyPlace } from '@/records/display';
 import { textLink } from '@/records/link-style';
+import { useLocations } from '@/records/lookups';
 import { RecordProblem } from '@/records/record-states';
 import {
   useBeginTotpEnrollment,
@@ -57,7 +58,7 @@ function refusal(error: unknown): string {
   if (error.status === 403 && error.code === 'second_factor_required') {
     return t(
       'settings.secondFactor.needsVerify',
-      'This needs a second-factor check from the last 10 minutes. Enter a code under Verify now, then try again.',
+      'This needs a second factor verified in the last 10 minutes. Verify your second factor under Verify now, then try again.',
     );
   }
   const first = error.fieldErrors[0];
@@ -87,6 +88,7 @@ function refusal(error: unknown): string {
 
 export function Component() {
   const list = useTotpCredentials();
+  const place = useLocations().placeFor(null);
   const begin = useBeginTotpEnrollment();
   const confirm = useConfirmTotp();
   const remove = useRemoveTotp();
@@ -110,7 +112,7 @@ export function Component() {
   const credentials = [...fromServer, ...added.filter((a) => !fromServer.some((c) => c.id === a.id))].filter(
     (c) => !removed.has(c.id),
   );
-  const stamp = (iso: string) => formatDateTime(iso, 'UTC');
+  const stamp = (iso: string) => formatDateTime(iso, place);
 
   const start = () => {
     setStartError(null);
@@ -363,7 +365,7 @@ export function Component() {
               id="sf-verify"
               className="text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]"
             >
-              {t('settings.secondFactor.verify.heading', 'Check it is you')}
+              {t('settings.secondFactor.verify.heading', 'Verify your second factor')}
             </h2>
             <form
               noValidate
@@ -373,7 +375,7 @@ export function Component() {
               <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
                 {t(
                   'settings.secondFactor.verify.help',
-                  'Enter a code from your app. This session then counts as checked for 10 minutes.',
+                  'Enter a code from your app. This session then counts as verified for 10 minutes.',
                 )}
               </p>
               {verifyError ? <Alert>{verifyError}</Alert> : null}
@@ -382,7 +384,7 @@ export function Component() {
                   role="status"
                   className="text-[length:var(--text-sm)] font-medium text-[var(--color-success)]"
                 >
-                  {t('settings.secondFactor.verified', 'Checked at {when}. It counts for 10 minutes.', {
+                  {t('settings.secondFactor.verified', 'Verified at {when}. It counts for 10 minutes.', {
                     when: stamp(verifiedAt),
                   })}
                 </p>

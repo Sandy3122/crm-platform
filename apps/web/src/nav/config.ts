@@ -270,7 +270,7 @@ export const NAV: NavItem[] = [
         path: 'account',
         children: [
           page('profile', 'profile', m('nav.profile', 'Profile')),
-          page('second-factor', 'second-factor', m('nav.secondFactor', 'Authenticator app')),
+          page('second-factor', 'second-factor', m('nav.secondFactor', 'Second factor')),
           page(
             'ip-restrictions',
             'ip-restrictions',

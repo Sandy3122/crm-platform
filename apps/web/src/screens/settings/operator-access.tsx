@@ -20,9 +20,10 @@ import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, type Place } from '@/lib/format';
 import { EmptyPlace } from '@/records/display';
 import { textLink } from '@/records/link-style';
+import { useLocations } from '@/records/lookups';
 import {
   type Decision,
   type OperatorAccessRequest,
@@ -74,7 +75,7 @@ function failureOf(error: unknown, decision: Decision): Failure {
     return {
       message: t(
         'settings.operatorAccess.secondFactorRequired',
-        'Approving needs a second-factor check from the last 10 minutes. Verify your second factor, then approve again.',
+        'Approving needs a second factor verified in the last 10 minutes. Verify your second factor, then approve again.',
       ),
       secondFactor: true,
     };
@@ -117,31 +118,11 @@ function failureOf(error: unknown, decision: Decision): Failure {
 
 export function Component() {
   const query = useOperatorAccessRequests();
-  const decide = useDecideOperatorAccess();
+  const place = useLocations().placeFor(null);
   const requests = query.data?.data ?? [];
-  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [failure, setFailure] = useState<Failure | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const now = Date.now();
-
-  const send = (id: string, decision: Decision) => {
-    if (busy.has(id)) return;
-    setFailure(null);
-    setBusy((all) => new Set(all).add(id));
-    decide.mutate(
-      { id, decision },
-      {
-        onSuccess: () => headingRef.current?.focus(),
-        onError: (error) => setFailure(failureOf(error, decision)),
-        onSettled: () =>
-          setBusy((all) => {
-            const next = new Set(all);
-            next.delete(id);
-            return next;
-          }),
-      },
-    );
-  };
 
   return (
     <SettingsPage
@@ -178,7 +159,7 @@ export function Component() {
             {failure.secondFactor ? (
               <p>
                 <Link to={SECOND_FACTOR_PAGE} className={textLink}>
-                  {t('settings.operatorAccess.verifyLink', 'Go to the second factor screen to verify')}
+                  {t('settings.operatorAccess.verifyLink', 'Verify your second factor')}
                 </Link>
               </p>
             ) : null}
@@ -202,7 +183,15 @@ export function Component() {
             </TableHeader>
             <TableBody>
               {requests.map((r) => (
-                <Row key={r.id} request={r} now={now} busy={busy.has(r.id)} onDecide={send} />
+                <Row
+                  key={r.id}
+                  request={r}
+                  now={now}
+                  place={place}
+                  onStart={() => setFailure(null)}
+                  onDone={() => headingRef.current?.focus()}
+                  onFail={setFailure}
+                />
               ))}
             </TableBody>
           </Table>
@@ -212,19 +201,43 @@ export function Component() {
   );
 }
 
+/**
+ * One row owns its own mutation, so two decisions in flight on different rows each finish on their own (a mutation
+ * instance only reports its latest call, which would drop the first one's answer). `mutateAsync` settles for every call.
+ */
 function Row({
   request: r,
   now,
-  busy,
-  onDecide,
+  place,
+  onStart,
+  onDone,
+  onFail,
 }: {
   request: OperatorAccessRequest;
   now: number;
-  busy: boolean;
-  onDecide: (id: string, decision: Decision) => void;
+  place: Place;
+  onStart: () => void;
+  onDone: () => void;
+  onFail: (failure: Failure) => void;
 }) {
+  const decide = useDecideOperatorAccess();
+  const sending = useRef(false);
+  const busy = decide.isPending;
+  const onDecide = async (decision: Decision) => {
+    if (sending.current) return;
+    sending.current = true;
+    onStart();
+    try {
+      await decide.mutateAsync({ id: r.id, decision });
+      onDone();
+    } catch (error) {
+      onFail(failureOf(error, decision));
+    } finally {
+      sending.current = false;
+    }
+  };
   const state = STATE[shownState(r, now)];
-  const when = (iso: string) => formatDateTime(iso, 'UTC');
+  const when = (iso: string) => formatDateTime(iso, place);
   return (
     <TableRow>
       <TableCell>
@@ -266,8 +279,11 @@ function Row({
           <>
             <span className="block">{when(r.decided_at)}</span>
             {r.decided_by ? (
-              <span className="block text-[length:var(--text-xs)] text-[var(--color-muted)]" dir="ltr">
-                {t('settings.operatorAccess.by', 'By member {id}', { id: r.decided_by.slice(0, 8) })}
+              <span
+                className="block break-all text-[length:var(--text-xs)] text-[var(--color-muted)]"
+                dir="ltr"
+              >
+                {t('settings.operatorAccess.by', 'Decided by member {id}', { id: r.decided_by })}
               </span>
             ) : null}
           </>
@@ -285,7 +301,7 @@ function Row({
                   ticket: r.ticket_code,
                 })}
                 isPending={busy}
-                onPress={() => onDecide(r.id, 'approve')}
+                onPress={() => void onDecide('approve')}
               >
                 <Icon icon={Check} name="Check" className="size-4" />
                 {t('settings.operatorAccess.approve', 'Approve')}
@@ -297,7 +313,7 @@ function Row({
                   ticket: r.ticket_code,
                 })}
                 isPending={busy}
-                onPress={() => onDecide(r.id, 'deny')}
+                onPress={() => void onDecide('deny')}
               >
                 <Icon icon={X} name="X" className="size-4" />
                 {t('settings.operatorAccess.deny', 'Deny')}
@@ -312,7 +328,7 @@ function Row({
                 ticket: r.ticket_code,
               })}
               isPending={busy}
-              onPress={() => onDecide(r.id, 'revoke')}
+              onPress={() => void onDecide('revoke')}
             >
               <Icon icon={ShieldOff} name="ShieldOff" className="size-4" />
               {t('settings.operatorAccess.revoke', 'Revoke')}
