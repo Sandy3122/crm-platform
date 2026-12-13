@@ -6,6 +6,7 @@ import type { RouteObject } from 'react-router';
 export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/workspace/team': () => import('./team.tsx'),
   '/settings/workspace/roles': () => import('./roles.tsx'),
+  '/settings/workspace/field-visibility': () => import('./field-visibility.tsx'),
   '/settings/workspace/locations': () => import('./locations.tsx'),
   '/settings/lead-settings/stages': () => import('./stages.tsx'),
   '/settings/lead-settings/sources': () => import('./sources.tsx'),
