@@ -224,18 +224,24 @@ This is a further, direct instruction (not a subagent claim) and supersedes the 
 `npm run db:commit` for this migration is run without a separate stop-and-ask, for the rest of M10.
 
 ## M10-04b Second factor at sign-in (follow-up, before go-live)
-Status: todo · Depends on: M10-04 · Migration: maybe · Decisions: PADR-091
-Steps: enforce the second factor at Tenant-admin and operator sign-in (not only at approval), via the already
--decided `sign_in.required_methods` tenant setting (PADR-071 Decisions 5/6) as the rollout switch. Needs the
-enrolment screen in `apps/web` and the tested recovery path from M10-04 to exist first.
-Reviewers: isolation-auditor, independent-reviewer.
+Status: todo · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-091
+Steps: enforce the second factor at Tenant-admin sign-in (not only at approval), via the already-decided
+`sign_in.required_methods` tenant setting (PADR-071 Decisions 5/6) as the rollout switch; scoped to tenant-admin
+identities (any Membership holding one of a named admin-tier permission set, not just the bootstrap system role)
+only, not every staff session (recommended option taken per the owner's standing M10 "proceed without asking"
+instruction — this follows PADR-091's own Future Migration Path and §7.2 directly, so it needs no new PADR).
+Operator Memberships are gated unconditionally by a separate check, regardless of the tenant's setting (§7.2
+requires this; plan-approver round 2). Depends on M10-09 so the enrolment screen exists before enforcement can
+ship (PADR-091 Risks). Plan: `.orchestration/M10-04b-04c-ui/03-plan.md` (v3, plan-approver APPROVE pending).
+Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
 
 ## M10-04c Passkeys (follow-up, before go-live)
-Status: todo · Depends on: M10-04 · Migration: yes · Decisions: PADR-071, 091
-Steps: passkey (WebAuthn) as the preferred second-factor method, TOTP remaining the fallback, via a maintained
-WebAuthn library (PADR-071 Decision 5). Needs relying-party ID/origin configuration and browser-side
-enrolment/challenge UI in `apps/web`.
-Reviewers: isolation-auditor, independent-reviewer, ui-reviewer.
+Status: todo · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-071, 091
+Steps: passkey (WebAuthn) as an additional second-factor method alongside TOTP, via a maintained WebAuthn
+library (PADR-071 Decision 5), with relying-party ID/origin from config and the server-held challenge table
+needed for replay-safe verification. Adds the "Add a passkey" button to M10-09's second-factor screen. Plan:
+`.orchestration/M10-04b-04c-ui/03-plan.md` (v2).
+Reviewers: isolation-auditor, migration-reviewer, independent-reviewer, ui-reviewer.
 
 ## M10-05 Service-client admin: create, rotate, disable, grants
 Status: done (Claude Code) · Depends on: M10-01 · Migration: yes (PADR-092, migration 000059) · Decisions: PADR-044, 071, 091, 092
@@ -330,15 +336,20 @@ strictly against the schema (not "additive"), though our own regenerated web cli
 by a local `docker oasdiff breaking` run matching the ignore line word for word, exit 0 with it applied.
 
 ## M10-09 Tenant-admin UI: operator access and second-factor enrollment
-Status: todo · Depends on: M10-02, M10-03, M10-04, M10-04b, M10-04c · Migration: no · Decisions: PADR-023, 091
+Status: todo · Depends on: M10-02, M10-03, M10-04 · Migration: no · Decisions: PADR-023, 091
 Added 2026-12-13: M10-08's exit review found this gap (section 4, gap 2) — no tenant-admin screen exists anywhere
-under `apps/web` for approving, denying or revoking an operator access request, or for TOTP/passkey enrollment,
-so the M10-02/M10-04 flows need direct API calls, which needs an engineer. This is the fix.
+under `apps/web` for approving, denying or revoking an operator access request, or for TOTP enrollment, so the
+M10-02/M10-04 flows need direct API calls, which needs an engineer. This is the fix. Built FIRST, before M10-04b/
+M10-04c (plan-approver round 1: the enrollment screen must exist before sign-in enforcement ships, PADR-091
+Risks), using only what M10-02/03/04 already built. M10-04c later extends this screen's second-factor file with
+an "Add a passkey" button — a forward reference, not a dependency of this task.
 Steps: `apps/web/src/screens/settings/operator-access.tsx` (request list, approve/deny/revoke, surfaces
 `second_factor_required` by routing to the second-factor screen rather than a dead end) and
-`apps/web/src/screens/settings/second-factor.tsx` (TOTP enroll/confirm/remove, passkey add/remove, a "verify now"
-step-up action), following the `field-visibility.tsx`/`ip-restrictions.tsx` screen pattern. Plan:
-`.orchestration/M10-04b-04c-ui/03-plan.md`.
+`apps/web/src/screens/settings/second-factor.tsx` (TOTP enroll/confirm/remove, a "verify now" step-up action; no
+passkey UI yet), following the `field-visibility.tsx`/`ip-restrictions.tsx` screen pattern. Plan:
+`.orchestration/M10-04b-04c-ui/03-plan.md` (v2, after plan-approver CHANGES round 1).
+Note for M10-08: this task closes exit gap 2 (support-access sign-off, step 20) only. Gap 1 (role templates,
+step 10) is explicitly out of scope here — do not re-mark M10-08 done on this task's evidence alone.
 Reviewers: ui-reviewer, independent-reviewer.
 
 ## M10-08 Exit: verify, close
