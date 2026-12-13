@@ -329,6 +329,18 @@ Independent-reviewer corrected the wording here: this is breaking for an externa
 strictly against the schema (not "additive"), though our own regenerated web client is unaffected — confirmed
 by a local `docker oasdiff breaking` run matching the ignore line word for word, exit 0 with it applied.
 
+## M10-09 Tenant-admin UI: operator access and second-factor enrollment
+Status: todo · Depends on: M10-02, M10-03, M10-04, M10-04b, M10-04c · Migration: no · Decisions: PADR-023, 091
+Added 2026-12-13: M10-08's exit review found this gap (section 4, gap 2) — no tenant-admin screen exists anywhere
+under `apps/web` for approving, denying or revoking an operator access request, or for TOTP/passkey enrollment,
+so the M10-02/M10-04 flows need direct API calls, which needs an engineer. This is the fix.
+Steps: `apps/web/src/screens/settings/operator-access.tsx` (request list, approve/deny/revoke, surfaces
+`second_factor_required` by routing to the second-factor screen rather than a dead end) and
+`apps/web/src/screens/settings/second-factor.tsx` (TOTP enroll/confirm/remove, passkey add/remove, a "verify now"
+step-up action), following the `field-visibility.tsx`/`ip-restrictions.tsx` screen pattern. Plan:
+`.orchestration/M10-04b-04c-ui/03-plan.md`.
+Reviewers: ui-reviewer, independent-reviewer.
+
 ## M10-08 Exit: verify, close
 Status: closed with named gaps 2026-12-13 (Claude Code) · Depends on: M10-02 to M10-07 · Migration: no ·
 Decisions: none
