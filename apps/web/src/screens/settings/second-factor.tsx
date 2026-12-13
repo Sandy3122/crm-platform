@@ -69,7 +69,7 @@ function refusal(error: unknown): string {
   if (error.status === 403 && error.code === 'second_factor_required') {
     return t(
       'settings.secondFactor.needsVerify',
-      'This needs a second factor verified in the last 10 minutes. Verify your second factor under Verify now, then try again.',
+      'This needs a second factor verified in the last 10 minutes. Use the Verify your second factor section on this page, then try again.',
     );
   }
   const first = error.fieldErrors[0];
@@ -88,7 +88,7 @@ function refusal(error: unknown): string {
   if (first?.field === 'kind' && first.code === 'too_many_credentials') {
     return t(
       'settings.secondFactor.tooMany',
-      'You already have two second factors (apps or passkeys). Remove one before adding another.',
+      'You already have two second factors (authenticator apps or passkeys). Remove one before adding another.',
     );
   }
   if (error.status === 429) {
@@ -121,7 +121,10 @@ function passkeyRefusal(error: unknown): string | null {
       return t('settings.secondFactor.passkey.none', 'You have no passkey yet. Add one first.');
     }
     if (error.status === 429) {
-      return t('settings.secondFactor.blocked', 'Too many wrong codes. Wait about 15 minutes and try again.');
+      return t(
+        'settings.secondFactor.passkey.blocked',
+        'Too many attempts. Wait about 15 minutes and try again.',
+      );
     }
   }
   return refusal(error);
@@ -152,7 +155,8 @@ export function Component() {
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [passkeyError, setPasskeyError] = useState<string | null>(null);
   const [addedPasskeys, setAddedPasskeys] = useState<Credential[]>([]);
-  const verifyPanelRef = useRef<HTMLDivElement>(null);
+  const [passkeyRemoveError, setPasskeyRemoveError] = useState<string | null>(null);
+  const verifyPasskeyRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
   const verifyRef = useRef<HTMLInputElement>(null);
 
@@ -258,7 +262,7 @@ export function Component() {
       },
       onError: (error) => {
         setRemoveError(refusal(error));
-        (verifyRef.current ?? verifyPanelRef.current)?.focus();
+        verifyRef.current?.focus();
       },
     });
   };
@@ -283,10 +287,14 @@ export function Component() {
       onSuccess: (done) => {
         setVerifiedAt(done.verified_at);
         setRemoveError(null);
+        setPasskeyRemoveError(null);
       },
       onError: (error) => {
+        // a closed prompt is not a refusal: what was verified before stays verified
+        const words = passkeyRefusal(error);
+        if (words === null) return;
         setVerifiedAt(null);
-        setVerifyError(passkeyRefusal(error));
+        setVerifyError(words);
       },
     });
   };
@@ -294,14 +302,16 @@ export function Component() {
   const takeOutPasskey = (id: string) => {
     if (removePasskey.isPending) return;
     setRemoveError(null);
+    setPasskeyRemoveError(null);
     removePasskey.mutate(id, {
       onSuccess: () => {
         setRemoved((all) => new Set(all).add(id));
         setAddedPasskeys((all) => all.filter((a) => a.id !== id));
       },
       onError: (error) => {
-        setRemoveError(refusal(error));
-        (verifyRef.current ?? verifyPanelRef.current)?.focus();
+        setPasskeyRemoveError(refusal(error));
+        // to the way of verifying that exists: the code field, or else the passkey button
+        (verifyRef.current ?? verifyPasskeyRef.current)?.focus();
       },
     });
   };
@@ -377,10 +387,17 @@ export function Component() {
               icon={Smartphone}
               iconName="Smartphone"
               title={t('settings.secondFactor.empty.title', 'No authenticator app yet')}
-              description={t(
-                'settings.secondFactor.empty.description',
-                'Set one up to approve operator access and other protected actions.',
-              )}
+              description={
+                passkeys.length > 0
+                  ? t(
+                      'settings.secondFactor.empty.descriptionWithPasskey',
+                      'Optional. Your passkey already covers protected actions; an app adds a second way.',
+                    )
+                  : t(
+                      'settings.secondFactor.empty.description',
+                      'Set one up to approve operator access and other protected actions.',
+                    )
+              }
             />
           )}
         </section>
@@ -514,13 +531,17 @@ export function Component() {
           ) : passkeyList.status === 'error' ? (
             <RecordProblem error={passkeyList.error} onRetry={() => void passkeyList.refetch()} />
           ) : (
-            <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
-              {t(
+            <EmptyPlace
+              icon={Fingerprint}
+              iconName="Fingerprint"
+              title={t('settings.secondFactor.passkeys.empty.title', 'No passkey yet')}
+              description={t(
                 'settings.secondFactor.passkeys.empty',
-                "No passkey yet. A passkey lets you verify with this device's fingerprint, face or screen lock, or with a security key.",
+                "A passkey lets you verify with this device's fingerprint, face or screen lock, or with a security key.",
               )}
-            </p>
+            />
           )}
+          {passkeyRemoveError ? <Alert>{passkeyRemoveError}</Alert> : null}
           {passkeyError ? <Alert>{passkeyError}</Alert> : null}
           {canPasskey ? (
             <div>
@@ -543,7 +564,7 @@ export function Component() {
           )}
         </section>
 
-        {credentials.length > 0 || passkeys.length > 0 ? (
+        {credentials.length > 0 || (passkeys.length > 0 && canPasskey) ? (
           <section aria-labelledby="sf-verify" className="flex flex-col gap-3">
             <h2
               id="sf-verify"
@@ -551,11 +572,7 @@ export function Component() {
             >
               {t('settings.secondFactor.verify.heading', 'Verify your second factor')}
             </h2>
-            <div
-              ref={verifyPanelRef}
-              tabIndex={-1}
-              className="flex flex-col gap-4 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4 outline-none"
-            >
+            <div className="flex flex-col gap-4 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4">
               {verifyError ? <Alert>{verifyError}</Alert> : null}
               {verifiedAt ? (
                 <p
@@ -612,6 +629,7 @@ export function Component() {
                   </p>
                   <div>
                     <Button
+                      ref={verifyPasskeyRef}
                       variant={credentials.length > 0 ? 'outline' : 'default'}
                       isPending={verifyPasskey.isPending}
                       onPress={verifyWithPasskey}
