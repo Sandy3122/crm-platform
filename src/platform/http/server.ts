@@ -14,6 +14,7 @@ import { type PermissionCatalogue, platformPermissions } from '../policy/index.t
 import type { AdNameLookup, QueueSource } from '../reporting/index.ts';
 import type { MembershipRemovedNotice } from '../runtime/index.ts';
 import { createPlatformSigner } from '../security/jwt.ts';
+import type { WebAuthnSite } from '../security/webauthn.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { createPipeline, type Pipeline, rejectQueryCredentials } from './auth.ts';
 import { checkReadiness } from './health.ts';
@@ -54,6 +55,23 @@ function secondFactorKeys(given: { sealKey?: Buffer; attemptKey?: Buffer } | und
     attemptKey: given?.attemptKey ?? randomBytes(32),
   };
 }
+/** M10-04c: the WebAuthn site the platform's development web app uses (and the tests). Never used in production. */
+export const DEV_WEBAUTHN_SITE: WebAuthnSite = Object.freeze({
+  rpId: 'localhost',
+  origin: 'http://localhost:5173',
+});
+
+/**
+ * The passkey site: the configured one, or (outside production only) the development one. Production refuses to start
+ * without it: a passkey is bound to its relying-party id, so a guessed value would make every passkey unusable later.
+ */
+function passkeySite(given: WebAuthnSite | undefined): WebAuthnSite {
+  if (given) return given;
+  if (isProductionEnv())
+    throw new Error('passkey site required in production: CRM_WEBAUTHN_ORIGIN (and CRM_WEBAUTHN_RP_ID)');
+  return DEV_WEBAUTHN_SITE;
+}
+
 export const READINESS_PATH = '/readyz';
 
 export interface ApiServer {
@@ -110,6 +128,11 @@ export function buildServer(deps: {
    * to start); in development and tests a missing key is a random per-process one, as with the send recipient key.
    */
   secondFactor?: { sealKey?: Buffer; attemptKey?: Buffer; notices?: SecondFactorNotices };
+  /**
+   * M10-04c (PADR-091): the one platform-wide WebAuthn site for passkeys (CRM_WEBAUTHN_ORIGIN / CRM_WEBAUTHN_RP_ID).
+   * Absent: development and tests use DEV_WEBAUTHN_SITE; production refuses to start.
+   */
+  webauthn?: WebAuthnSite;
   /**
    * M10-05 (PADR-092): the platform key that signs service-client access tokens, its issuer and audience, and the
    * configured token-endpoint URL a client assertion must name. Present: `POST /v1/oauth/token` is served (the bearer
@@ -244,6 +267,7 @@ export function buildServer(deps: {
     clock,
     db,
     keys: secondFactorKeys(deps.secondFactor),
+    site: passkeySite(deps.webauthn),
     log,
     ...(deps.secondFactor?.notices ? { notices: deps.secondFactor.notices } : {}),
   });

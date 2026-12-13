@@ -19,6 +19,13 @@ export interface Config {
    */
   secondFactorKey?: Buffer | undefined;
   /**
+   * M10-04c (PADR-091): the one platform-wide WebAuthn site for passkeys: CRM_WEBAUTHN_ORIGIN (the staff web app's
+   * origin, https; http only for localhost) and CRM_WEBAUTHN_RP_ID (the relying-party id; default: the origin's host,
+   * and it must be that host or a parent domain of it). Absent: development and tests use http://localhost:5173 with
+   * relying party `localhost`; production refuses to start the API. A per-tenant relying party is a later migration path.
+   */
+  webauthn?: WebAuthnSiteConfig | undefined;
+  /**
    * M10-05 (PADR-092, 041): the platform key that signs service-client access tokens, and where those tokens come from.
    * Absent: no token endpoint and no bearer verifier (every bearer call is 401); production refuses to start the API
    * (`assertApiProductionConfig`). The real key lives in the secret store; creating it is the owner's go-live action.
@@ -100,6 +107,14 @@ export interface Config {
     /** the connection-setup role (crm_connector): only the connect-WhatsApp command uses it (PADR-081) */
     connector: DbRoleConfig;
   };
+}
+
+/** M10-04c: where passkeys are created and used (one platform-wide value). */
+export interface WebAuthnSiteConfig {
+  /** the relying-party id: a host name, no scheme or port */
+  rpId: string;
+  /** the exact origin the browser reports in clientDataJSON */
+  origin: string;
 }
 
 /** A JSON Web Key as read from configuration (RFC 7517 members; checked again where it is imported). */
@@ -252,6 +267,32 @@ function secondFactorKeyApart(env: NodeJS.ProcessEnv): Buffer | undefined {
   return k;
 }
 
+/** M10-04c: CRM_WEBAUTHN_ORIGIN and CRM_WEBAUTHN_RP_ID, checked; undefined when the origin is not set. */
+function webauthnSite(env: NodeJS.ProcessEnv): WebAuthnSiteConfig | undefined {
+  const raw = env.CRM_WEBAUTHN_ORIGIN;
+  if (raw === undefined || raw.trim() === '') return undefined;
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    throw new Error('CRM_WEBAUTHN_ORIGIN must be an origin such as https://app.example.com');
+  }
+  const local = u.hostname === 'localhost';
+  if (
+    (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) ||
+    u.username !== '' ||
+    u.password !== '' ||
+    u.search !== '' ||
+    u.hash !== '' ||
+    (u.pathname !== '/' && u.pathname !== '')
+  )
+    throw new Error('CRM_WEBAUTHN_ORIGIN must be an https origin (http only for localhost), with no path');
+  const rpId = (env.CRM_WEBAUTHN_RP_ID ?? '').trim() || u.hostname;
+  if (u.hostname !== rpId && !u.hostname.endsWith(`.${rpId}`))
+    throw new Error('CRM_WEBAUTHN_RP_ID must be the host of CRM_WEBAUTHN_ORIGIN or a parent domain of it');
+  return { rpId, origin: u.origin };
+}
+
 function devMailFile(env: NodeJS.ProcessEnv): string | undefined {
   const file = env.CRM_DEV_MAIL_FILE;
   if (file === undefined || file === '') return undefined;
@@ -377,6 +418,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     identity: identityKeys(env),
     secondFactorKey: secondFactorKeyApart(env),
+    webauthn: webauthnSite(env),
     serviceTokens: serviceTokens(env),
     devMailFile: devMailFile(env),
     devSecrets: devSecrets(env),
