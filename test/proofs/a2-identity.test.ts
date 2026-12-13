@@ -25,6 +25,7 @@ import { enqueue, type PermissionAtFence, WorkerPool, WorkRegistry } from '../..
 import { type ApiHarness, grantPermissions, startApi } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { addStaffMember, cookieFrom, OutboxMailer, post, testKeys } from '../support/identity.ts';
+import { setStamp } from '../support/second-factor.ts';
 
 let t: TestDb;
 let api: ApiHarness;
@@ -330,6 +331,8 @@ describe('A2 C1 removed Membership is refused at the next request', () => {
         .where('id', '=', m.membershipId)
         .execute();
     });
+    // M10-04b: an operator session is gated unless it carries a second-factor stamp; this test is about the expiry, so stamp it
+    await setStamp(t, cookie.replace('__Host-crm_session=', ''), clock.now());
     expect(await status(cookie)).toBe(200);
     clock.advance(2 * 3_600_000 + 1000);
     expect(await status(cookie)).toBe(401);

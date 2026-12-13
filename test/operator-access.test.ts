@@ -25,7 +25,7 @@ import { loadGrants, platformPermissions } from '../src/platform/policy/index.ts
 import { type ApiHarness, csrfOf, makeSession, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { addStaffMember, testKeys } from './support/identity.ts';
-import { makeCookieSecondFactorFresh } from './support/second-factor.ts';
+import { makeCookieSecondFactorFresh, setStamp } from './support/second-factor.ts';
 
 declare global {
   interface Response {
@@ -130,8 +130,13 @@ async function ask(
 
 const adminCookie = (tenant: Tenant, perms: string[] = ADMIN_PERMS) =>
   makeSession(t.db, tenant.tenantId, tenant.adminMembershipId as string, clock.now(), perms);
-const operatorCookie = (tenant: Tenant, membershipId: string, extra: string[] = []) =>
-  makeSession(t.db, tenant.tenantId, membershipId, clock.now(), extra);
+// M10-04b: an operator session is gated unconditionally (it needs a second-factor stamp on the session, whatever the tenant's
+// sign-in policy says). These tests are about the Membership's end and its grants, not the gate, so the session is stamped.
+const operatorCookie = async (tenant: Tenant, membershipId: string, extra: string[] = []) => {
+  const cookie = await makeSession(t.db, tenant.tenantId, membershipId, clock.now(), extra);
+  await setStamp(t, cookie, clock.now());
+  return cookie;
+};
 
 const call = (
   cookie: string,
