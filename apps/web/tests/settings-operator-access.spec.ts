@@ -177,6 +177,7 @@ test.describe('passkeys', () => {
         configurable: true,
         value: {
           create: async () => {
+            (window as unknown as { prompts?: number }).prompts = ((window as unknown as { prompts?: number }).prompts ?? 0) + 1;
             if (state.cancelNext) {
               state.cancelNext = false;
               throw new DOMException('The prompt was closed.', 'NotAllowedError');
@@ -209,7 +210,9 @@ test.describe('passkeys', () => {
     // the person closes the browser's prompt: nothing is sent to be verified, nothing alarming is shown
     await page.getByRole('button', { name: 'Add a passkey' }).click();
     await expect.poll(() => w.passkeyOptions.sent.length).toBe(1);
-    await expect(page.getByRole('button', { name: 'Add a passkey' })).toBeEnabled();
+    // the prompt was shown and closed, and the button has stopped working on it (a press during that would be ignored)
+    await page.waitForFunction(() => (window as unknown as { prompts?: number }).prompts === 1);
+    await expect(page.getByRole('button', { name: 'Add a passkey' }).getByRole('img')).toHaveCount(0);
     await expect(page.getByRole('alert')).toHaveCount(0);
     expect(w.passkeyRegister.sent).toHaveLength(0);
 
