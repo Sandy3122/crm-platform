@@ -8,6 +8,7 @@ import { CSRF_HEADER, csrfToken, hashSecret, SESSION_COOKIE } from '../../src/pl
 import { createJoseVerifier } from '../../src/platform/http/identity.ts';
 import { type ApiServer, buildServer } from '../../src/platform/http/index.ts';
 import type { ReferrerNameLookup } from '../../src/platform/http/routes/reports.ts';
+import type { SecondFactorNotices } from '../../src/platform/http/routes/second-factor.ts';
 import type { IdentityProvider } from '../../src/platform/identity/index.ts';
 import type { InviteService } from '../../src/platform/identity/invite.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
@@ -84,6 +85,8 @@ export interface StartOptions {
   configure?: (server: ApiServer) => void;
   /** M6-08: told when a Membership is removed, in the removal's own transaction */
   publisherRemoved?: MembershipRemovedNotice;
+  /** M10-04c: the e-mail notice of a changed second factor (the address keys, a mailer, a failure callback) */
+  secondFactor?: { notices?: SecondFactorNotices };
 }
 
 export async function startApi(
@@ -141,6 +144,7 @@ export async function startApi(
     ...(opts.permissions ? { permissions: opts.permissions } : {}),
     ...(opts.reports ? { reports: opts.reports } : {}),
     ...(opts.publisherRemoved ? { publisherRemoved: opts.publisherRemoved } : {}),
+    ...(opts.secondFactor ? { secondFactor: opts.secondFactor } : {}),
   });
   opts.configure?.(server);
   const port = await server.listen();

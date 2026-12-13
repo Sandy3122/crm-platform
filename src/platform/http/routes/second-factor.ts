@@ -7,6 +7,8 @@
 //   POST   /v1/me/second-factor/verify        { code }      200 { kind, verified_at }: stamps THIS session
 // Passkeys (M10-04c); the verify bodies are exactly what @simplewebauthn/browser's startRegistration / startAuthentication
 // return, and the challenge is found from their clientDataJSON:
+//   GET    /v1/me/second-factor/passkey                                                  200 { data: [{ id, kind, status, created_at, confirmed_at }] }
+//          (your own active passkeys, oldest first; no fresh factor needed, no key material)
 //   POST   /v1/me/second-factor/passkey/register/options       {}                         200 creation options
 //   POST   /v1/me/second-factor/passkey/register/verify        RegistrationResponseJSON   201 { id, status: 'active' }
 //   POST   /v1/me/second-factor/passkey/authenticate/options   {}                         200 request options
@@ -33,6 +35,7 @@ import {
   removeCredential,
   removeTotpCredential,
   type SecondFactorKeys,
+  type SecondFactorKind,
   verifySecondFactor,
 } from '../../identity/second-factor.ts';
 import type { BoundLogger } from '../../log/index.ts';
@@ -155,6 +158,24 @@ export function registerSecondFactorRoutes(
 
 type Deps = Parameters<typeof registerSecondFactorRoutes>[1];
 
+/** GET /totp and GET /passkey: the person's own active credentials of one kind (ids and dates only), never cached */
+async function listOwn(deps: Deps, kind: SecondFactorKind, req: FastifyRequest, reply: FastifyReply) {
+  const data = await deps.pipeline.run(req, async (p) => {
+    const who = await person(p);
+    return listActiveCredentials(p.tx, who.identityId, kind);
+  });
+  const body = {
+    data: data.map((c) => ({
+      id: c.id,
+      kind: c.kind,
+      status: c.status,
+      created_at: c.createdAt.toISOString(),
+      confirmed_at: c.confirmedAt.toISOString(),
+    })),
+  };
+  return send(deps.log, req, reply, { status: 200, body, replayed: false });
+}
+
 /** After the change committed: the person's own address, through the one reviewed reader, never logged. */
 function notifier(deps: Deps) {
   return (tenantId: string, membershipId: string, change: SecondFactorChangedMail['change']) => {
@@ -181,22 +202,7 @@ function routes(app: FastifyInstance, deps: Deps): void {
   const notify = notifier(deps);
 
   // reading your own metadata: a signed-in person, no permission code and no fresh second factor; no secret is read
-  app.get(`${BASE}/totp`, async (req, reply) => {
-    const data = await pipeline.run(req, async (p) => {
-      const who = await person(p);
-      return listActiveCredentials(p.tx, who.identityId);
-    });
-    const body = {
-      data: data.map((c) => ({
-        id: c.id,
-        kind: c.kind,
-        status: c.status,
-        created_at: c.createdAt.toISOString(),
-        confirmed_at: c.confirmedAt.toISOString(),
-      })),
-    };
-    return send(log, req, reply, { status: 200, body, replayed: false });
-  });
+  app.get(`${BASE}/totp`, (req, reply) => listOwn(deps, 'totp', req, reply));
 
   app.post(
     `${BASE}/totp/enroll`,
@@ -340,6 +346,9 @@ function passkeyRoutes(app: FastifyInstance, deps: Deps): void {
   const notify = notifier(deps);
   const PK = `${BASE}/passkey`;
   const EMPTY = { body: { type: 'object', additionalProperties: NOTHING, properties: {} } } as const;
+
+  // reading your own passkeys: the same low-risk read as GET /totp (no fresh factor, no key material)
+  app.get(PK, (req, reply) => listOwn(deps, 'passkey', req, reply));
 
   app.post(`${PK}/register/options`, { attachValidation: true, schema: EMPTY }, async (req, reply) => {
     const r = await pipeline.runWrite(req, async (p) => {

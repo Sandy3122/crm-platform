@@ -119,22 +119,27 @@ export function isFreshStamp(
 /** What the person may see of their own credential: never the secret or its internals. */
 export interface CredentialSummary {
   id: string;
-  kind: 'totp';
+  kind: SecondFactorKind;
   status: 'active';
   createdAt: Date;
   confirmedAt: Date;
 }
 
 /**
- * The identity's own active (confirmed) credentials, oldest first (id breaks a tie: uuidv7 is time-ordered). Pending and
- * revoked rows are left out; only the listed columns are read, so no secret material ever leaves this function.
+ * The identity's own active (confirmed) credentials of one kind (the authenticator apps by default; M10-04c: the
+ * passkeys), oldest first (id breaks a tie: uuidv7 is time-ordered). Pending and revoked rows are left out; only the
+ * listed columns are read, so no secret or key material (credential id, public key, counter) ever leaves this function.
  */
-export async function listActiveCredentials(tx: TenantTx, identityId: string): Promise<CredentialSummary[]> {
+export async function listActiveCredentials(
+  tx: TenantTx,
+  identityId: string,
+  kind: SecondFactorKind = 'totp',
+): Promise<CredentialSummary[]> {
   const rows = await tx.db
     .selectFrom('iam.identity_credential')
     .select(['id', 'created_at', 'confirmed_at'])
     .where('identity_id', '=', identityId)
-    .where('kind', '=', 'totp')
+    .where('kind', '=', kind)
     .where('status', '=', 'active')
     .where('confirmed_at', 'is not', null)
     .orderBy('created_at', 'asc')
@@ -142,7 +147,7 @@ export async function listActiveCredentials(tx: TenantTx, identityId: string): P
     .execute();
   return rows.map((r) => ({
     id: r.id,
-    kind: 'totp' as const,
+    kind,
     status: 'active' as const,
     createdAt: new Date(r.created_at),
     confirmedAt: new Date(r.confirmed_at as Date),
