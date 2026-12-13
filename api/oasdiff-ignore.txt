@@ -48,3 +48,4 @@ GET /v1/operator-access-requests added the optional property `data/items/request
 POST /v1/operator-access-requests/{id}/approve added the optional property `requested_location` to the response with the `200` status
 POST /v1/operator-access-requests/{id}/deny added the optional property `requested_location` to the response with the `200` status
 POST /v1/operator-access-requests/{id}/revoke added the optional property `requested_location` to the response with the `200` status
+GET /v1/roles added the required property `data/items/is_system` to the response with the `200` status
