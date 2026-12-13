@@ -29,6 +29,8 @@ const NON_TENANT_TABLES: Record<string, string> = {
     'sign-in request and failure counters before any tenant is chosen (PADR-071): hashes only',
   'iam.identity_credential':
     'second-factor credentials of a global identity (PADR-091 point 2): one factor works in every tenant the identity belongs to, same reasoning as iam.identity_email; sealed secret',
+  'iam.webauthn_challenge':
+    'single-use WebAuthn challenges of a global identity (PADR-091, M10-04c), bound to the session that opened them; random bytes only',
   'inbound.parked_notification':
     'unroutable notifications stored with identifiers only (PADR-045): no tenant data',
 };
