@@ -1,4 +1,6 @@
 // The signed-in person's second factor (M10-04, PADR-091): an authenticator app (TOTP).
+//   GET    /v1/me/second-factor/totp                        200 { data: [{ id, kind, status, created_at, confirmed_at }] }
+//          (M10-09: your own active apps, oldest first; no fresh factor needed, no secret material)
 //   POST   /v1/me/second-factor/totp/enroll   {}            201 { id, otpauth_uri, secret, expires_at }  (the secret ONCE)
 //   POST   /v1/me/second-factor/totp/confirm  { id, code }  200 { id, status: 'active' }
 //   DELETE /v1/me/second-factor/totp/{id}                   204
@@ -17,6 +19,7 @@ import {
   beginTotpEnrollment,
   confirmTotpEnrollment,
   identityOfMembership,
+  listActiveCredentials,
   removeTotpCredential,
   type SecondFactorKeys,
   verifySecondFactor,
@@ -131,6 +134,24 @@ function routes(app: FastifyInstance, deps: Parameters<typeof registerSecondFact
   const actor = (req: FastifyRequest, membershipId: string) => ({
     membershipId,
     correlationId: String(req.id),
+  });
+
+  // reading your own metadata: a signed-in person, no permission code and no fresh second factor; no secret is read
+  app.get(`${BASE}/totp`, async (req, reply) => {
+    const data = await pipeline.run(req, async (p) => {
+      const who = await person(p);
+      return listActiveCredentials(p.tx, who.identityId);
+    });
+    const body = {
+      data: data.map((c) => ({
+        id: c.id,
+        kind: c.kind,
+        status: c.status,
+        created_at: c.createdAt.toISOString(),
+        confirmed_at: c.confirmedAt.toISOString(),
+      })),
+    };
+    return send(log, req, reply, { status: 200, body, replayed: false });
   });
 
   app.post(

@@ -98,6 +98,39 @@ export function isFreshStamp(
   return age <= maxAgeMinutes * 60_000 && age >= -60_000;
 }
 
+/** What the person may see of their own credential: never the secret or its internals. */
+export interface CredentialSummary {
+  id: string;
+  kind: 'totp';
+  status: 'active';
+  createdAt: Date;
+  confirmedAt: Date;
+}
+
+/**
+ * The identity's own active (confirmed) credentials, oldest first (id breaks a tie: uuidv7 is time-ordered). Pending and
+ * revoked rows are left out; only the listed columns are read, so no secret material ever leaves this function.
+ */
+export async function listActiveCredentials(tx: TenantTx, identityId: string): Promise<CredentialSummary[]> {
+  const rows = await tx.db
+    .selectFrom('iam.identity_credential')
+    .select(['id', 'created_at', 'confirmed_at'])
+    .where('identity_id', '=', identityId)
+    .where('kind', '=', 'totp')
+    .where('status', '=', 'active')
+    .where('confirmed_at', 'is not', null)
+    .orderBy('created_at', 'asc')
+    .orderBy('id', 'asc')
+    .execute();
+  return rows.map((r) => ({
+    id: r.id,
+    kind: 'totp' as const,
+    status: 'active' as const,
+    createdAt: new Date(r.created_at),
+    confirmedAt: new Date(r.confirmed_at as Date),
+  }));
+}
+
 const activeCount = async (db: Tx, identityId: string): Promise<number> => {
   const r = await db
     .selectFrom('iam.identity_credential')
