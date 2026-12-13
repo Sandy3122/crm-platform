@@ -22,9 +22,11 @@ import yaml from 'js-yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { SUPPORTED_SCHEMA } from '../src/platform/db/schema-version.ts';
+import { addStaffMember as addStaff } from '../src/platform/identity/index.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import { type ApiHarness, makeServiceClient, makeSession, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { OutboxMailer, testKeys } from './support/identity.ts';
 import {
   assertion,
   attestation,
@@ -757,5 +759,99 @@ describe("isolation: one person never reaches another person's challenge or cred
     }
     // control: a person's session is let in
     expect((await registerOptions(api, await session(tenant))).ok).toBe(true);
+  });
+});
+
+// ---------- the e-mail notice of a changed second factor (PADR-091 D3/D4) ----------
+// A separate server with a mailer the test can read. The notice goes out after the change committed, to the person's own
+// sign-in address, and says only THAT something changed: `{ to, change }`, never a credential id, a key or a challenge.
+
+describe('the e-mail notice on passkey enrol and remove', () => {
+  const keys = testKeys();
+  const mailer = new OutboxMailer();
+  const failures: string[] = [];
+  let noticeApi: ApiHarness;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const waitForNotices = async (n: number) => {
+    for (let i = 0; i < 100 && mailer.secondFactorNotices.length < n; i++) await sleep(20);
+    return mailer.secondFactorNotices.length;
+  };
+
+  beforeAll(async () => {
+    noticeApi = await startApi(t.db, clock, {
+      secondFactor: { notices: { addressKeys: keys, mailer, onMailFailure: () => failures.push('mail') } },
+    });
+  }, 60_000);
+  afterAll(async () => {
+    await noticeApi?.stop();
+  });
+
+  async function person(tenant: Tenant) {
+    const email = `passkey.notice.${++seq}@example.com`;
+    const m = await addStaff(t.db, keys, { tenantId: tenant.tenantId, email });
+    const cookie = await makeSession(t.db, tenant.tenantId, m.membershipId, clock.now(), ADMIN_PERMS);
+    return { email, cookie };
+  }
+
+  it('registering a passkey sends one notice "enrolled" to the person\'s own address, and removing it sends one "removed"; each carries only the address and the kind of change', async () => {
+    const tenant = await newTenant();
+    const { email, cookie } = await person(tenant);
+    const before = mailer.secondFactorNotices.length;
+    const reg = await registerPasskey(noticeApi, cookie);
+    expect(await waitForNotices(before + 1)).toBe(before + 1);
+    expect(mailer.secondFactorNotices.at(-1)).toEqual({ to: email, change: 'enrolled' });
+
+    expect((await tryAuthenticate(noticeApi, cookie, reg.authenticator, 1)).res.ok).toBe(true);
+    await sleep(100);
+    expect(mailer.secondFactorNotices.length, 'a verification sends no notice').toBe(before + 1);
+
+    expect((await removePasskey(noticeApi, cookie, reg.id)).status).toBe(204);
+    expect(await waitForNotices(before + 2)).toBe(before + 2);
+    expect(mailer.secondFactorNotices.at(-1)).toEqual({ to: email, change: 'removed' });
+    expect(Object.keys(mailer.secondFactorNotices.at(-1) as object).sort()).toEqual(['change', 'to']);
+  });
+
+  it("a refused change sends nothing: a bad attestation, a removal without a fresh factor, and another person's passkey id", async () => {
+    const tenant = await newTenant();
+    const { cookie } = await person(tenant);
+    const other = await person(tenant);
+    const theirs = await registerPasskey(noticeApi, other.cookie);
+    const mine = await registerPasskey(noticeApi, cookie);
+    await waitForNotices(mailer.secondFactorNotices.length); // let the two enrolments' notices arrive first
+    await sleep(150);
+    const settled = mailer.secondFactorNotices.length;
+
+    await tryRegister(noticeApi, cookie, makeAuthenticator(), 0, { origin: 'https://evil.example.invalid' });
+    expect((await removePasskey(noticeApi, cookie, mine.id)).status).toBe(403); // no fresh factor
+    expect((await removePasskey(noticeApi, cookie, theirs.id)).status).toBe(404);
+    await sleep(250);
+    expect(mailer.secondFactorNotices.length).toBe(settled);
+  });
+
+  it('a person with no address on file gets no notice and the change still succeeds; a mailer that fails is reported as an event and never fails the request', async () => {
+    const tenant = await newTenant();
+    const noAddress = await session(tenant); // the tenant admin made by makeTenant has no sign-in address
+    const settled = mailer.secondFactorNotices.length;
+    await registerPasskey(noticeApi, noAddress);
+    await sleep(250);
+    expect(mailer.secondFactorNotices.length).toBe(settled);
+
+    const failing = new OutboxMailer();
+    failing.sendSecondFactorChanged = () => Promise.reject(new Error('smtp down'));
+    const failed: string[] = [];
+    const failApi = await startApi(t.db, clock, {
+      secondFactor: {
+        notices: { addressKeys: keys, mailer: failing, onMailFailure: () => failed.push('x') },
+      },
+    });
+    try {
+      const { cookie } = await person(tenant);
+      const reg = await tryRegister(failApi, cookie);
+      expect(reg.res.ok).toBe(true);
+      for (let i = 0; i < 100 && failed.length === 0; i++) await sleep(20);
+      expect(failed).toEqual(['x']);
+    } finally {
+      await failApi.stop();
+    }
   });
 });
