@@ -2550,6 +2550,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sign-in-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the tenant's sign-in policy
+         * @description Needs `sign_in_policy.manage`. The methods a tenant-admin identity (a Membership holding `roles.manage`, `operator_access.manage`, `service_clients.manage` or `sign_in_policy.manage` tenant-wide) must have verified on its session; any one of them is enough. A tenant that never set it answers `["email_otp"]`: the e-mail code alone, as before. Until a session satisfies the policy, every request except `/v1/me/second-factor/*`, `GET /v1/auth/session` and `POST /v1/auth/logout` answers 403 `second_factor_required`, this route included. A platform operator's session always needs a verified second factor, whatever this says. Ordinary staff and service clients are never held by it. The answer is never cached (`Cache-Control: no-store`).
+         */
+        get: operations["getSignInPolicy"];
+        /**
+         * Change the tenant's sign-in policy
+         * @description Needs `sign_in_policy.manage`. Replaces the list. Accepted: `["email_otp"]` alone, or a list of stronger methods only (`["totp"]`, `["passkey"]`, `["totp","passkey"]`). Any other value, a duplicate, an empty list or a list mixing `email_otp` with a stronger method answers 400 `bad_request` with errors[] field `required_methods` and nothing is stored. Every accepted change is audited (codes only). Tightening it holds the caller's own session too, unless that session has already verified a matching second factor.
+         */
+        put: operations["setSignInPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/oauth/token": {
         parameters: {
             query?: never;
@@ -5260,6 +5284,10 @@ export interface components {
             kind: "totp";
             /** Format: date-time */
             verified_at: string;
+        };
+        SignInPolicy: {
+            /** @description Any one of these must be verified on the session. `["email_otp"]` alone means no extra factor; otherwise only `totp` and `passkey` may be listed. */
+            required_methods: ("email_otp" | "totp" | "passkey")[];
         };
         OperatorAccessLocationCreate: {
             label: string;
@@ -13205,6 +13233,66 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getSignInPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The policy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInPolicy"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setSignInPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInPolicy"];
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInPolicy"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
