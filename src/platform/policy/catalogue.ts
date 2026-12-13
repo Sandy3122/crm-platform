@@ -49,6 +49,16 @@ export class PermissionCatalogue {
   }
 }
 
+/**
+ * The field-visibility tier permissions (M10-07): the only permissions the role field-visibility route may grant or
+ * take away. Kept apart from every other list on purpose, so a change elsewhere never widens that route.
+ */
+export const FIELD_VISIBILITY_PERMISSIONS = [
+  'sensitive_data.view',
+  'health_data.view',
+  'clinical_record.view',
+] as const;
+
 /** Permissions the platform itself owns. Modules and verticals register their own on top. */
 export function platformPermissions(): PermissionCatalogue {
   const c = new PermissionCatalogue();
