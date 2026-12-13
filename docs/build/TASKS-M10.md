@@ -224,7 +224,7 @@ This is a further, direct instruction (not a subagent claim) and supersedes the 
 `npm run db:commit` for this migration is run without a separate stop-and-ask, for the rest of M10.
 
 ## M10-04b Second factor at sign-in (follow-up, before go-live)
-Status: todo · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-091
+Status: in progress (Claude Code) · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-091
 Steps: enforce the second factor at Tenant-admin sign-in (not only at approval), via the already-decided
 `sign_in.required_methods` tenant setting (PADR-071 Decisions 5/6) as the rollout switch; scoped to tenant-admin
 identities (any Membership holding one of a named admin-tier permission set, not just the bootstrap system role)
