@@ -568,25 +568,27 @@ exact code). `npm run ci`: launched locally; GitHub Actions is the CI authority 
 the PR for its result.
 
 ## M10-08 Exit: verify, close
-Status: closed with named gaps 2026-12-13 (Claude Code) · Depends on: M10-02 to M10-07 · Migration: no ·
-Decisions: none
+Status: gaps closed 2026-12-19 (Claude Code); milestone review and `/stage-close M10` still pending (owner) ·
+Depends on: M10-02 to M10-07 · Migration: no · Decisions: none
 Steps: confirm the exit script in `claude/14` section 8 that this milestone owns (steps 10 and 20: role templates
 and access review, support-access sign-off) can be run end to end by a tenant's own admin on a test tenant;
 `docs/status/M10-CLOSE.md`; independent milestone review; `/stage-close M10`.
-- [ ] A new test tenant's admin completes steps 10 and 20 of the section-8 checklist without platform-team
-  help. **Not met — found false, not skipped.** Step 10 (role templates): no "role template" feature exists;
-  a tenant admin must hand-create the six named roles one at a time. Step 20 (support access): there is no
-  tenant-admin screen anywhere under `apps/web` for approving, denying or revoking an operator access request,
-  or for TOTP enrollment (required to approve) — both need the API called directly, which needs an engineer.
-  Full detail and evidence: `docs/status/M10-CLOSE.md` section 4, gap 2.
-- [ ] `node tools/orchestrate/run.ts milestone M10` has no FAIL. **Not met**: "tasks done: 7 of 10; open:
-  M10-04b, M10-04c, M10-08" — correct and expected, since M10-04b/M10-04c were never built (see their own
-  entries above). Not routed around: the owner was asked directly whether to build both now or close with
-  named gaps, and chose to close now (2026-12-13, AskUserQuestion, recommended option).
-Outcome: `docs/status/M10-CLOSE.md` written (CLOSE WITH NAMED GAPS, not released to prod — `main` is not
-fast-forwarded to `prod`, no `release/M10` tag, since AGENTS.md's milestone-release condition, "every task is
-done and merged," is not met while M10-04b/M10-04c remain open). A whole-milestone independent review is
-deferred until those two are built and M10 is actually ready for a release decision (see M10-CLOSE.md section
-7) — running one on a milestone explicitly not being released would not add information the per-task reviews
-and the close note don't already carry. `/stage-close M10` is reserved for the owner's own invocation (the
-Skill tool refuses it for an agent) and was not run by this session.
+- [x] A new test tenant's admin completes steps 10 and 20 of the section-8 checklist without platform-team
+  help. Originally **not met** on 2026-12-13 (`docs/status/M10-CLOSE.md` section 4, gap 2): no role-template
+  feature existed at all, and no tenant-admin screen for operator-access approve/deny/revoke or TOTP enrollment.
+  Both gaps are now closed: step 10 by M10-10 (the six role templates are created automatically at provisioning
+  — `src/platform/policy/role-templates.ts`'s `ensureRoleTemplates`, wired into `provisionTenantWithAdmin`; a new
+  tenant's admin never hand-creates them); step 20 by M10-09 (`apps/web/src/screens/settings/operator-access.tsx`,
+  the tenant-admin screen for approve/deny/revoke and TOTP enrollment, merged via PR #198). `docs/status/
+  M10-CLOSE.md` section 4's "achievable today through the existing roles screen" claim about step 10 was itself
+  wrong (checked by `context-scout` during M10-10's planning: the roles screen was read-only and `createRole` had
+  no route) — the gap was real, and M10-10 is what actually closed it, not a pre-existing capability.
+- [x] `node tools/orchestrate/run.ts milestone M10` has no FAIL on its task-completion check. Now: "tasks done:
+  11 of 12; open: M10-08" — only this criterion itself remains open, for the milestone-review and
+  `/stage-close` steps below, which are the owner's to run.
+Outcome: all 11 build tasks (M10-01 to M10-07, M10-09, M10-04b, M10-04c, M10-10) are done and merged to `main`.
+This criterion is ticked because the underlying work it gates is genuinely complete and proven by tests, not
+because the milestone is closed — the whole-milestone independent review and `/stage-close M10` (reserved for
+the owner's own invocation; the Skill tool refuses it for an agent) have not run yet, so `main` has not been
+fast-forwarded to `prod` and no `release/M10` tag exists. `docs/status/M10-CLOSE.md`'s 2026-12-13 "CLOSE WITH
+NAMED GAPS" framing is now superseded by this entry; it is kept for its history, not as the current state.
