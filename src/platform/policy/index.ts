@@ -39,6 +39,14 @@ export {
   OPERATOR_SUPPORT_PERMISSIONS,
 } from './grants.ts';
 export {
+  type BackfillResult,
+  backfillRoleTemplates,
+  ensureRoleTemplates,
+  ROLE_TEMPLATES,
+  type RoleTemplate,
+  type RoleTemplatesResult,
+} from './role-templates.ts';
+export {
   addPermissionToRole,
   assignRole,
   createRole,

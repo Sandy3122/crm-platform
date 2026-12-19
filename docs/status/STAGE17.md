@@ -853,5 +853,26 @@ Owner decisions recorded:
     passkey prompt was wiping the "Verified at" confirmation, an unsupported-browser passkey-only state showed
     an empty box, a refused removal's error and focus landed in the wrong place, three wording inaccuracies now
     that passkeys exist, and a missing COMPONENTS.md entry for the new browser library) — all 5 fixed in one
-    round and re-verified (dark and right-to-left already held up before the fixes). Full detail and acceptance
-    evidence: `docs/build/TASKS-M10.md` M10-04c. Not yet merged.
+    round and re-verified (dark and right-to-left already held up before the fixes). The JS bundle budget was
+    also raised 550→560 kB for the new library (owner-approved after two cheaper alternatives were offered).
+    Full detail and acceptance evidence: `docs/build/TASKS-M10.md` M10-04c. Merged to `main` via PR #199,
+    2026-12-13.
+60. **M10-10 built, 2026-12-19 (`/orchestrate`, branch `m10-10-role-templates`, not yet merged).** Closes
+    M10-08's remaining exit gap (role templates, step 10) — the last thing blocking M10's milestone close.
+    `context-scout` first found M10-CLOSE.md's claim that an admin could "hand-create the six roles through the
+    existing roles screen" was wrong: no HTTP route or UI could create a role or grant it an arbitrary
+    permission at all, only the locked "Tenant admin" system role existed. Two things no document defined were
+    settled directly with the owner before planning: the scope (provisioning-copy + one-time backfill, matching
+    the already-accepted PADR-007/040 design, no PADR amendment needed — not a new guided "adjust templates" UI,
+    which the owner declined) and the exact permission matrix for the six named roles (front desk, call centre,
+    doctor, manager, clinic admin, marketing — a business judgement call, since nothing in `docs/knowledge`
+    defines it beyond the checklist's negative/partial rules). plan-approver's round 1 found a real
+    privilege-escalation risk in the first design ("top up" an existing same-named role would silently widen a
+    tenant's own differently-meaning role, and could re-grant a permission an admin had deliberately removed
+    via M10-07's field-visibility route) — redesigned to create-only (never touch a pre-existing same-named
+    role) before any code was written. No migration, API route or UI change needed: `GET /v1/roles`,
+    `roles.tsx` and `team.tsx`'s `RolesForm` already handle any role generically. Both reviewers passed (SAFE TO
+    MERGE / PASS) with only low follow-ups (operator/ticket format guard untested directly; case-sensitive role
+    name matching) — both independently ran mutation tests against the create-only guard and the audit-privacy
+    guarantee and confirmed the test suite catches a regression in either. Full detail and acceptance evidence:
+    `docs/build/TASKS-M10.md` M10-10. Not yet merged.
