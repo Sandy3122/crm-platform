@@ -487,7 +487,7 @@ Known deviation (not re-split): commit `781b42fd` touched 6 files instead of the
 screens, their routes and their nav entries only make sense reviewed together.
 
 ## M10-10 Role templates (closes M10-08's gap 1)
-Status: done (Claude Code), branch `m10-10-role-templates`, not yet merged · Depends on: none (reads the live
+Status: done (Claude Code), merged to `main` via PR #200, 2026-12-19 · Depends on: none (reads the live
 permission catalogue only) · Migration: no
 · Decisions: PADR-007, 040 (accepted design: "vertical modules ship default role templates, copied into the
 tenant at provisioning"); no new PADR needed — this is that accepted design, not a departure from it.
