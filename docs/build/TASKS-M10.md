@@ -487,7 +487,8 @@ Known deviation (not re-split): commit `781b42fd` touched 6 files instead of the
 screens, their routes and their nav entries only make sense reviewed together.
 
 ## M10-10 Role templates (closes M10-08's gap 1)
-Status: in progress (Claude Code) · Depends on: none (reads the live permission catalogue only) · Migration: no
+Status: done (Claude Code), branch `m10-10-role-templates`, not yet merged · Depends on: none (reads the live
+permission catalogue only) · Migration: no
 · Decisions: PADR-007, 040 (accepted design: "vertical modules ship default role templates, copied into the
 tenant at provisioning"); no new PADR needed — this is that accepted design, not a departure from it.
 Added 2026-12-19: M10-08's exit review (section 4, gap 1) found no "role template" feature exists anywhere —
@@ -534,15 +535,37 @@ template; the backfill reaches active and suspended tenants (`runnableTenantIds`
 provisioned or offboarded.
 Reviewers: isolation-auditor, independent-reviewer.
 
-- [ ] The six roles are created at provisioning for a brand-new tenant, each with exactly its matrix permissions.
-- [ ] No role, in any tenant, ever holds `scheduling.overbook` or a Tenant-admin-only permission.
-- [ ] A pre-existing same-named role is left completely untouched (reported skipped, no permission added or
-  removed); a permission removed via M10-07's field-visibility route is not put back by a later run.
-- [ ] The backfill reaches every active and suspended tenant one at a time, survives one tenant's call throwing
-  without stopping the rest, and is safe to run twice (true no-op the second time).
-- [ ] No cross-tenant leakage: running for one tenant never creates, reads or touches a row for another.
-- [ ] The audit row (`access.role_templates_ensured`) holds only role names and counts, `actorType` `system`
-  from provisioning vs `operator` (with operator/ticket) from the backfill — no permission text.
+- [x] The six roles are created at provisioning for a brand-new tenant, each with exactly its matrix permissions.
+  Evidence: `src/platform/policy/role-templates.ts:27-116` matches the plan's matrix key for key;
+  `test/role-templates.test.ts` (provisioning-integration and matrix-exactness cases); independent-reviewer
+  confirmed line-for-line.
+- [x] No role, in any tenant, ever holds `scheduling.overbook` or a Tenant-admin-only permission. Evidence:
+  explicit negative test with a mutation control (isolation-auditor re-ran it with `scheduling.overbook` added
+  to Front desk and confirmed 6 tests then fail).
+- [x] A pre-existing same-named role is left completely untouched (reported skipped, no permission added or
+  removed); a permission removed via M10-07's field-visibility route is not put back by a later run. Evidence:
+  `ON CONFLICT (tenant_id, name) DO NOTHING RETURNING` with an unconditional `continue` on no row
+  (`role-templates.ts:151-160`); both reviewers independently mutated this to "top up" and confirmed the tests
+  catch it.
+- [x] The backfill reaches every active and suspended tenant one at a time, survives one tenant's call throwing
+  without stopping the rest, and is safe to run twice (true no-op the second time). Evidence:
+  `test/role-templates.test.ts` and `test/ops-backfill-role-templates.test.ts` (ghost-tenant-id case, two full
+  runs); tenant ids confirmed to come only from `runnableTenantIds`.
+- [x] No cross-tenant leakage: running for one tenant never creates, reads or touches a row for another.
+  Evidence: concurrent two-tenant test, 5 rounds (`test/role-templates.test.ts:362-406`); isolation-auditor
+  confirmed one `withTenant` call per tenant, never a transaction spanning tenants.
+- [x] The audit row (`access.role_templates_ensured`) holds only role codes and counts, `actorType` `system`
+  from provisioning vs `operator` (with operator/ticket) from the backfill — no permission text. Evidence:
+  `role-templates.ts:131-133,170-183`; both reviewers confirmed no catalogue key appears in audit data (one
+  mutated a scratch copy to add permission keys and confirmed tests then fail).
+
+Reviewed: isolation-auditor (SAFE TO MERGE, 2 low follow-ups: the operator/ticket format guard has no direct
+unit test — only exercised via the CLI's missing-flag case; the role-name match is case-sensitive, so
+"doctor" and "Doctor" could both exist — neither blocks merge). independent-reviewer (PASS, all 6 criteria
+proven on the real database, matrix matches the plan exactly, no scope creep; 2 low gaps: the CLI's exit-code-3
+path is checked by reading the code, not a direct test; the CLI test asserts "non-zero exit" rather than the
+exact code). `npm run ci`: launched locally; GitHub Actions is the CI authority per standing instruction — see
+the PR for its result.
 
 ## M10-08 Exit: verify, close
 Status: closed with named gaps 2026-12-13 (Claude Code) · Depends on: M10-02 to M10-07 · Migration: no ·
