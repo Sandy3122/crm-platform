@@ -64,6 +64,13 @@ independent review has run yet for M10 as a set — see section 7.
 
 ## 4. Gaps, critical first
 
+**Superseded 2026-12-19:** every gap this section names is now closed — M10-04b and M10-04c (sign-in second
+factor and passkeys) and M10-09 (operator-access UI) are built and merged; M10-10 (role templates) closed gap 2's
+step 10. See `docs/build/TASKS-M10.md`'s M10-08 entry for the current state. One claim below was itself wrong and
+is kept only for the record: "achievable today through the existing roles screen" (step 10) was checked by
+`context-scout` during M10-10's planning and found false — `roles.tsx` was read-only and `createRole` had no
+HTTP route, so no tenant admin could create a role at all, guided or not.
+
 1. **No critical gap in what was built.** Every merged M10 task (M10-01 to M10-07) has tenant isolation proven
    by test, migrations reviewed and committed cleanly, and no open high/medium finding.
 2. **M10-08's own first criterion does not hold today, and cannot be honestly ticked:** "a new test tenant's
