@@ -874,5 +874,10 @@ Owner decisions recorded:
     `roles.tsx` and `team.tsx`'s `RolesForm` already handle any role generically. Both reviewers passed (SAFE TO
     MERGE / PASS) with only low follow-ups (operator/ticket format guard untested directly; case-sensitive role
     name matching) — both independently ran mutation tests against the create-only guard and the audit-privacy
-    guarantee and confirmed the test suite catches a regression in either. Full detail and acceptance evidence:
-    `docs/build/TASKS-M10.md` M10-10. Not yet merged.
+    guarantee and confirmed the test suite catches a regression in either. Merging also surfaced a newly-published
+    critical Vite dev-server RCE advisory in GitHub CI's audit gate (pre-existing on `main`, unrelated to this
+    task's own code): fixed by bumping `vite` to 8.3.8, a later patch in the pre-Rolldown 8.3.x line that is
+    outside the vulnerable 8.3.0-8.3.6 range — not 8.4.x, which switches Vite's internal bundler and silently
+    drops route-based code-splitting (confirmed: one 706 kB chunk instead of ~340, even though total bytes barely
+    changed). Full detail and acceptance evidence: `docs/build/TASKS-M10.md` M10-10. Merged to `main` via PR #200,
+    2026-12-19.
