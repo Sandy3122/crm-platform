@@ -486,6 +486,64 @@ Acceptance:
 Known deviation (not re-split): commit `781b42fd` touched 6 files instead of the usual 2-3, because the two
 screens, their routes and their nav entries only make sense reviewed together.
 
+## M10-10 Role templates (closes M10-08's gap 1)
+Status: in progress (Claude Code) · Depends on: none (reads the live permission catalogue only) · Migration: no
+· Decisions: PADR-007, 040 (accepted design: "vertical modules ship default role templates, copied into the
+tenant at provisioning"); no new PADR needed — this is that accepted design, not a departure from it.
+Added 2026-12-19: M10-08's exit review (section 4, gap 1) found no "role template" feature exists anywhere —
+not even a way to create a role or grant it a non-field-visibility permission from the UI or API, since only
+the locked "Tenant admin" system role exists today (M10-CLOSE.md's claim that this was "achievable today
+through the existing roles screen" was checked and found wrong by `context-scout`: `roles.tsx` is read-only,
+and no HTTP route creates a role or grants an arbitrary permission). This task closes that gap the way the
+accepted design already specifies — provisioning copy + a one-time backfill for existing tenants — not a new
+guided "adjust templates" UI, which the owner chose not to build (that would need a PADR amendment; this does
+not).
+
+Two things this task needed that no document defined, both settled directly with the owner before planning:
+1. **Scope**: provisioning-copy + backfill only, confirmed to match PADR-007/040 exactly, no PADR amendment.
+2. **The exact permission matrix for the six named roles** (front desk, call centre, doctor, manager, clinic
+   admin, marketing) — nothing in `docs/knowledge` defines this beyond the checklist's negative/partial rules
+   (`scheduling.overbook` granted to no one; `revenue.view`/`retention.manage`/`retention_hold.view`/
+   `referral_report.close` held by named roles only). The matrix below is a business judgement call the owner
+   approved directly (2026-12-19) — record this provenance so a future reader doesn't mistake it for a
+   pre-existing decision.
+
+Permission matrix (owner-approved; catalogue keys, `scheduling.overbook` and every Tenant-admin-only permission
+held by none of the six):
+| Role | Permissions |
+|---|---|
+| Front desk | contacts.manage, inquiries.manage, bookings.manage, scheduling.view, conversations.manage, tasks.manage, companies.view, forms.submit |
+| Call centre | contacts.manage, inquiries.manage, inquiries.bulk, bookings.view, conversations.manage, tasks.manage, deals.view, companies.view, forms.submit |
+| Doctor | contacts.view, bookings.view, scheduling.view, tasks.manage, clinical_record.view, health_data.view, sensitive_data.view |
+| Manager | contacts.manage, companies.manage, inquiries.manage, inquiries.bulk, bookings.manage, scheduling.view, conversations.manage, tasks.manage, deals.manage, reports.view, reports.portfolio, revenue.view, retention.manage, retention_hold.view, referral_report.view, referral_report.close, export.run |
+| Clinic admin | same as Manager, plus members.manage, integrations.view, custom_fields.manage, sensitive_data.view |
+| Marketing | contacts.view, companies.view, inquiries.view, deals.view, conversations.view, reports.view, referral_report.view, forms.submit, integrations.manage, workflows.view, workflows.manage, workflows.publish |
+
+Steps (plan, after a CHANGES round fixing a privilege-escalation risk and a tenant-listing bug — see
+`.orchestration/m10-10-role-templates/03-plan.md`): `src/platform/policy/role-templates.ts`
+(`ROLE_TEMPLATES`, `ensureRoleTemplates` — create-only, never tops up or renames an existing same-named role,
+so a tenant's own differently-meaning role is never silently widened; `backfillRoleTemplates` for the loop
+logic); wired into `src/app/provision.ts` right after `ensureTenantAdminRole`; `tools/ops/backfill-role-templates.ts`
+(dry-run by default, `--yes`/`--operator`/`--ticket`, tenant ids from `runnableTenantIds`). No migration, no
+API route, no UI change needed: `GET /v1/roles`, `roles.tsx` and `team.tsx`'s `RolesForm` already handle any
+role generically, and M10-07's field-visibility route already lets an admin edit the three tier permissions on
+any role, templates included.
+Two implementation defaults were plan-approver's round-1 recommendation, not re-asked of the owner (low-risk
+technical choices, not business facts): skip and report a pre-existing same-named role rather than renaming the
+template; the backfill reaches active and suspended tenants (`runnableTenantIds`), not one still being
+provisioned or offboarded.
+Reviewers: isolation-auditor, independent-reviewer.
+
+- [ ] The six roles are created at provisioning for a brand-new tenant, each with exactly its matrix permissions.
+- [ ] No role, in any tenant, ever holds `scheduling.overbook` or a Tenant-admin-only permission.
+- [ ] A pre-existing same-named role is left completely untouched (reported skipped, no permission added or
+  removed); a permission removed via M10-07's field-visibility route is not put back by a later run.
+- [ ] The backfill reaches every active and suspended tenant one at a time, survives one tenant's call throwing
+  without stopping the rest, and is safe to run twice (true no-op the second time).
+- [ ] No cross-tenant leakage: running for one tenant never creates, reads or touches a row for another.
+- [ ] The audit row (`access.role_templates_ensured`) holds only role names and counts, `actorType` `system`
+  from provisioning vs `operator` (with operator/ticket) from the backfill — no permission text.
+
 ## M10-08 Exit: verify, close
 Status: closed with named gaps 2026-12-13 (Claude Code) · Depends on: M10-02 to M10-07 · Migration: no ·
 Decisions: none
