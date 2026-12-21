@@ -104,7 +104,7 @@ not the role; why operator access is time-boxed and tenant-visible rather than a
   an invisible support account defeats the tenant's trust that only they see their own data.
 
 ## M10-02 Operator access requests: request, approve, revoke
-Status: done 2026-12-12 (Claude Code) · Depends on: M10-01 · Migration: yes (pending db:commit, see below) · Decisions: PADR-023
+Status: done 2026-12-12 (Claude Code) · Depends on: M10-01 · Migration: yes (000056, committed) · Decisions: PADR-023
 Plan and owner decisions: `.orchestration/M10-02/03-plan.md` (approved 2026-12-12 after 2 plan-approver rounds).
 Owner decisions: (a) the request list itself satisfies "visible to the tenant" for this task; a fuller
 operator-activity view is a follow-up, not built here (see follow-up line below). (b) operator read access
@@ -224,7 +224,7 @@ This is a further, direct instruction (not a subagent claim) and supersedes the 
 `npm run db:commit` for this migration is run without a separate stop-and-ask, for the rest of M10.
 
 ## M10-04b Second factor at sign-in (follow-up, before go-live)
-Status: done (Claude Code), branch `m10-04b-sign-in-second-factor`, not yet merged · Depends on: M10-04, M10-09 ·
+Status: done (Claude Code), merged to `main` via PR #198, 2026-12-13 · Depends on: M10-04, M10-09 ·
 Migration: yes (000061) · Decisions: PADR-091
 Steps: enforce the second factor at Tenant-admin sign-in (not only at approval), via the already-decided
 `sign_in.required_methods` tenant setting (PADR-071 Decisions 5/6) as the rollout switch; scoped to tenant-admin
@@ -279,7 +279,7 @@ shipped, and added the test that a tenant can set `['passkey']` or `['totp','pas
 `test/http-sign-in-second-factor.test.ts`.)
 
 ## M10-04c Passkeys (follow-up, before go-live)
-Status: done (Claude Code), branch `m10-04c-passkeys` · Depends on: M10-04, M10-09 · Migration: yes
+Status: done (Claude Code), merged to `main` via PR #199, 2026-12-13 · Depends on: M10-04, M10-09 · Migration: yes
 (000062) · Decisions: PADR-071, 091
 Steps: passkey (WebAuthn) as an additional second-factor method alongside TOTP, via a maintained WebAuthn
 library (`@simplewebauthn/server`/`browser` 14.2.0, PADR-071 Decision 5), with relying-party ID/origin from config
@@ -435,7 +435,7 @@ strictly against the schema (not "additive"), though our own regenerated web cli
 by a local `docker oasdiff breaking` run matching the ignore line word for word, exit 0 with it applied.
 
 ## M10-09 Tenant-admin UI: operator access and second-factor enrollment
-Status: done (Claude Code), branch `m10-09-operator-access-ui`, not yet merged · Depends on: M10-02, M10-03, M10-04
+Status: done (Claude Code), merged to `main` via PR #197, 2026-12-13 · Depends on: M10-02, M10-03, M10-04
 · Migration: no · Decisions: PADR-023, 091
 Added 2026-12-13: M10-08's exit review found this gap (section 4, gap 2) — no tenant-admin screen exists anywhere
 under `apps/web` for approving, denying or revoking an operator access request, or for TOTP enrollment, so the
@@ -568,27 +568,86 @@ exact code). `npm run ci`: launched locally; GitHub Actions is the CI authority 
 the PR for its result.
 
 ## M10-08 Exit: verify, close
-Status: gaps closed 2026-12-19 (Claude Code); milestone review and `/stage-close M10` still pending (owner) ·
-Depends on: M10-02 to M10-07 · Migration: no · Decisions: none
+Status: in progress (Claude Code) — re-opened 2026-12-21 by the whole-milestone independent review (verdict NOT
+READY); closes after M10-11 to M10-15 · Depends on: M10-02 to M10-07, M10-09, M10-10, M10-11 to M10-15 ·
+Migration: no · Decisions: none
 Steps: confirm the exit script in `claude/14` section 8 that this milestone owns (steps 10 and 20: role templates
 and access review, support-access sign-off) can be run end to end by a tenant's own admin on a test tenant;
 `docs/status/M10-CLOSE.md`; independent milestone review; `/stage-close M10`.
-- [x] A new test tenant's admin completes steps 10 and 20 of the section-8 checklist without platform-team
-  help. Originally **not met** on 2026-12-13 (`docs/status/M10-CLOSE.md` section 4, gap 2): no role-template
-  feature existed at all, and no tenant-admin screen for operator-access approve/deny/revoke or TOTP enrollment.
-  Both gaps are now closed: step 10 by M10-10 (the six role templates are created automatically at provisioning
-  — `src/platform/policy/role-templates.ts`'s `ensureRoleTemplates`, wired into `provisionTenantWithAdmin`; a new
-  tenant's admin never hand-creates them); step 20 by M10-09 (`apps/web/src/screens/settings/operator-access.tsx`,
-  the tenant-admin screen for approve/deny/revoke and TOTP enrollment, merged via PR #198). `docs/status/
-  M10-CLOSE.md` section 4's "achievable today through the existing roles screen" claim about step 10 was itself
-  wrong (checked by `context-scout` during M10-10's planning: the roles screen was read-only and `createRole` had
-  no route) — the gap was real, and M10-10 is what actually closed it, not a pre-existing capability.
-- [x] `node tools/orchestrate/run.ts milestone M10` has no FAIL on its task-completion check. Now: "tasks done:
-  11 of 12; open: M10-08" — only this criterion itself remains open, for the milestone-review and
-  `/stage-close` steps below, which are the owner's to run.
-Outcome: all 11 build tasks (M10-01 to M10-07, M10-09, M10-04b, M10-04c, M10-10) are done and merged to `main`.
-This criterion is ticked because the underlying work it gates is genuinely complete and proven by tests, not
-because the milestone is closed — the whole-milestone independent review and `/stage-close M10` (reserved for
-the owner's own invocation; the Skill tool refuses it for an agent) have not run yet, so `main` has not been
-fast-forwarded to `prod` and no `release/M10` tag exists. `docs/status/M10-CLOSE.md`'s 2026-12-13 "CLOSE WITH
-NAMED GAPS" framing is now superseded by this entry; it is kept for its history, not as the current state.
+- [ ] A new test tenant's admin completes steps 10 and 20 of the section-8 checklist without platform-team
+  help. **Not met (re-opened 2026-12-21).** The tick of 2026-12-19 claimed more than the code does. The
+  whole-milestone review (`.orchestration/M10-close/07-review.md`, run on the real API composition, not mocks) found:
+  the invite route is never wired in production (`src/app/compose.ts` gives `buildServer` no `invites`, so
+  `src/platform/http/server.ts:249` never registers `POST /v1/memberships/invites`; the Team screen says "Inviting
+  new staff is not available here yet"), so a new tenant's admin cannot add one staff member and no role template
+  can reach anyone (M10-13). Role templates (M10-10) and the operator-access screen (M10-09) are real and tested, but
+  that alone does not make the walkthrough possible. Known since UI1-13 (`docs/build/TASKS-UI1.md:211`) and never
+  carried into this criterion.
+- [ ] `node tools/orchestrate/run.ts milestone M10` has no FAIL on its task-completion check.
+- [ ] Whole-milestone independent review passes with no high finding open, and the browser gate has a clean,
+  unbroken run on the release commit (locally, and on GitHub once M10-15 lands).
+Owner decision 2026-12-21 (AskUserQuestion, recommended option): fix the four high findings first (M10-11 to
+M10-14, doctor-scope bug first), then review again and close; the release to `prod` is asked only after that.
+Second decision the same day: split the GitHub browser gate into shards (M10-15; a `.github/` change the owner
+approved). The review's medium and low findings are on the owner list in `docs/status/M10-CLOSE.md` section 8.
+
+## M10-11 Team editor keeps a treating-doctor scope (review HIGH-2)
+Status: todo · Depends on: none · Migration: no · Decisions: PADR-007, 040
+Found 2026-12-21 by the milestone review: `apps/web/src/screens/settings/team.tsx:52-58` (`rowsOf`) turns a
+`treating_doctor` assignment into "Whole workspace" and the server accepts the save, so saving any role change for a
+treating-scoped Doctor (clinical, health and sensitive data via the M10-10 template) widens their access to every
+patient without a warning. Patient-privacy bug; first of the four fixes.
+- [ ] Reading a member's assignments keeps every scope as it is (tenant, Location, treating doctor); a save that
+  does not touch a row sends that row back unchanged.
+- [ ] The editor shows a treating-doctor assignment as such and never offers to widen it silently.
+- [ ] One test that a treating-doctor row survives an unrelated edit, one that the API refuses a caller who may not
+  give that scope (existing guard, re-checked).
+Reviewers: ui-reviewer, isolation-auditor.
+
+## M10-12 Tenant admin role kept current on upgrade (review HIGH-4)
+Status: todo · Depends on: none · Migration: no · Decisions: PADR-007, 040
+Nothing re-runs `ensureTenantAdminRole` for tenants that already exist (`admin-role.ts:10` says it is safe at every
+start; nothing calls it there), so after the M9+M10 upgrade an M8-era tenant admin lacks `operator_access.manage`,
+`security.manage`, `sign_in_policy.manage` and `service_clients.manage` and gets 403 on the new screens.
+- [ ] Every runnable tenant's Tenant admin role gains the catalogue permissions it lacks (never removes any), one
+  tenant per transaction, audited, safe to run twice; wired so an upgrade cannot skip it (start-up step or the
+  release runbook's ops command, decided in the plan).
+- [ ] Tests: an M8-shaped admin role is topped up and then reaches the new routes; another tenant is untouched.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M10-13 Staff invites wired in production (review HIGH-1; M10-08's exit criterion)
+Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-039, 071
+The invite service exists and is tested (M1-16, `src/platform/identity/invite.ts`) but production never wires it
+(`src/app/compose.ts`; it needs a mailer, keys and the app origin — `TASKS-UI1.md:211`), and the Team screen has no
+invite form. Also: `provisionTenantWithAdmin` (`src/app/provision.ts:14`) has no caller outside tests and the seed,
+so the walkthrough needs a supported way to create the test tenant (ops tool), or the criterion names the operator
+step explicitly.
+- [ ] `POST /v1/memberships/invites` exists on the real composition, with the e-mail sent through the platform's one
+  mailer; production refuses to start if the invite configuration is missing (no silent 404).
+- [ ] The Team screen invites a person with a role and scope; the invitee signs in and holds exactly that role.
+- [ ] A new test tenant is created with the supported tool (role templates included), and its admin completes steps
+  10 and 20 end to end on the real API (a scripted walkthrough test, not mocks).
+Reviewers: isolation-auditor, ui-reviewer, independent-reviewer.
+
+## M10-14 Second-factor recovery that works in production (review HIGH-3)
+Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-023, 091
+`tools/ops/reset-second-factor.ts` needs an operator identity whose issuer is in `CRM_OPERATOR_ISSUERS`
+(`second-factor.ts:812-818`); nothing creates one, and an unset `CRM_OPERATOR_ISSUERS` in production silently means
+nobody (`config/index.ts:372`). The "second factor lost" runbook PADR-091 requires does not exist.
+- [ ] A supported, audited way to create an operator identity for the configured issuer (ops tool), and a production
+  start-up warning or refusal when `CRM_OPERATOR_ISSUERS` is unset (decided in the plan, recorded as an amendment if
+  it changes PADR-023 behaviour).
+- [ ] `docs/runbooks/` gains "second factor lost": who asks, what is checked, the exact command, what the audit shows.
+- [ ] Test: with the policy at `['totp']` and the factor lost, the documented command restores access, and a staff
+  identity cannot run it.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M10-15 Browser gate on GitHub in shards
+Status: todo · Depends on: none · Migration: no · Decisions: none (owner approved the `.github/` change 2026-12-21)
+The browser gate (`.github/workflows/ci.yml:121-143`) has had no result on `main` since 2026-11-13: GitHub stops the
+runner about five minutes into the Playwright step ("the runner has received a shutdown signal"), and pull requests
+skip it. Split it into parallel shards (`playwright test --shard=i/n`), each well under the limit, on push to `main`,
+nightly and on demand; `release gates` needs every shard.
+- [ ] One green run of every shard on `main`, and the `release gates` job green on that run.
+- [ ] No test removed or weakened; the shard count and the reason are in the workflow comment.
+Reviewers: independent-reviewer (CI change).

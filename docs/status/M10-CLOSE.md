@@ -1,4 +1,8 @@
-# M10 Access control: operator access, second factor, service clients, data classification, field visibility — close note (2026-12-13)
+# M10 Access control: operator access, second factor, service clients, data classification, field visibility — close note (2026-12-13, re-reviewed 2026-12-21)
+
+**Current state (2026-12-21): NOT READY, M10 re-opened.** Sections 1-7 below are the 2026-12-13 note, kept as history
+(their "M10-04b/04c not built" is out of date: both were built and merged on 2026-12-13). The whole-milestone
+independent review of 2026-12-21 is section 8, and it supersedes everything above it.
 
 M10-01 to M10-03 and M10-05 to M10-07 are done and merged into `main` (PRs #189-#195, in order: #189 M10-01,
 #190 M10-02, #191 M10-03, #192 M10-04, #193 M10-05, #194 M10-06, #195 M10-07). M10-04 (TOTP second factor for
@@ -138,3 +142,66 @@ Not yet run for M10 as a whole set (only per-task independent-reviewer passes ex
 independent review is deferred until M10-04b/M10-04c are built and M10 is ready for an actual prod-release
 decision — running one now, on a milestone that is explicitly not being released, would not add information
 the per-task reviews and this note don't already carry.
+
+## 8. Whole-milestone independent review, 2026-12-21 (main `635936af`)
+
+**Verdict: NOT READY.** A fresh `independent-reviewer` tested the claim "M10 is done and may be released". Report:
+`.orchestration/M10-close/07-review.md` (git-ignored). The four high findings below were checked against the code by
+the orchestrator before this note was written.
+
+What holds: 31 M10 test files (479 tests) green; 6 deliberate faults (sign-in gates, approval gate, passkey
+challenge reuse, old service-client key, an extra permission in a template) were each caught by the tests; migrations
+000051-000062 applied cleanly on a populated schema-50 database. The code that was built is sound.
+
+What does not hold: M10-08's exit criterion (ticked 2026-12-19) is false on the real API composition.
+
+### Gates
+- GitHub run 50506928393 on `635936af`: static, database (isolation suite, proofs, privacy scan), contract and
+  security jobs green. The browser job never finished: GitHub stops its runner about five minutes into Playwright
+  (same on every run on `main` since 2026-11-13), and pull requests skip it, so no M10 PR ran the browser gate.
+- Browser gate locally (`--workers=2`): one clean, unbroken run on `635936af` (2026-12-21, 27.5 min, the Mac kept awake): **2,225 passed, 3 failed** — `forms-activities.spec.ts:612` and `forms-company-links.spec.ts:295` (a focus check) and `nav.spec.ts:233` (a timeout). All three then passed 5 times each run alone (15 of 15), so they are load flakes, not M10 defects (none is an M10 screen). Two earlier runs that night are not evidence: the Mac slept during them (148 of 156 failures were timeouts; all 156 passed on re-run).
+- Web build and bundle budget: pass (entry 139.75 / 170 kB; all JavaScript 553.41 / 560 kB, 7 kB of headroom left).
+
+### Findings, highest first (each now a task, or on the owner list below)
+1. HIGH — the exit criterion is false: the invite route is never wired in production (`src/app/compose.ts` gives
+   `buildServer` no `invites`; `src/platform/http/server.ts:249`), so a new tenant's admin cannot add one staff member
+   and no role template can be given to anyone; `provisionTenantWithAdmin` has no caller outside tests. -> M10-13.
+2. HIGH — the Team screen silently widens a treating-scoped Doctor to the whole workspace on any save
+   (`apps/web/src/screens/settings/team.tsx:52-58`). Patient privacy. -> M10-11 (first).
+3. HIGH — a lost second factor has no production recovery: the reset tool needs an operator identity nothing
+   creates, an unset `CRM_OPERATOR_ISSUERS` silently means nobody, and the PADR-091 runbook is missing. -> M10-14.
+4. HIGH — on upgrade, an existing tenant's admin role never gets the new permissions (403 on operator access,
+   service clients, sign-in policy). -> M10-12.
+5. MEDIUM — CI: the browser gate has no GitHub result (above). -> M10-15 (owner approved the `.github/` change).
+6. MEDIUM — A5's restore/move gaps were recorded as "M10 exit" but belong to the renumbered M11; relabelled in
+   `docs/status/PROOFS.md` in this change. Still open, now under the right milestone.
+7. MEDIUM (owner list) — a tenant that turns on the sign-in second factor gets a broken web app (no handling of
+   `second_factor_required` in `apps/web/src/api/errors.ts`), and the policy has no screen.
+8. MEDIUM (owner list) — Clinic admin template has `members.manage` without `roles.manage` (cannot assign roles).
+9. MEDIUM (owner list) — Doctor template has no `break_glass.use`, and no route can grant it.
+10. MEDIUM (owner list) — the custom-fields screen always sends `normal` (`custom-fields.tsx:111`), so the tenant's
+    health-by-default never applies to fields made in the UI.
+11. MEDIUM (owner list) — service clients can be created but no route grants them any permission.
+12. LOW — stale status lines (fixed in this change in `docs/build/TASKS-M10.md`); no rate limit on the passkey
+    options routes; `security.manage` and `members.manage` are not admin-tier (no second factor needed to change the
+    IP allow-list); operator activity view still unscheduled.
+
+### Upgrade notes for the eventual release (ships M9 and M10 over `release/M8`)
+Run migrations before the new API starts (minimum schema 62). New required production settings, or the API refuses
+to start: `CRM_HTTP_TRUST_PROXY_HOPS`, the four `CRM_SERVICE_TOKEN_*` settings, `CRM_SECOND_FACTOR_ENCRYPTION_KEY`
+(different from the address key), `CRM_WEBAUTHN_ORIGIN` and `CRM_WEBAUTHN_RP_ID`. Losing that encryption key or
+changing the relying-party ID later voids every enrolled second factor. Per existing tenant: the admin-role top-up
+(M10-12), `backfill-role-templates --yes`, and a choice on `field_settings` (existing tenants read `normal`).
+
+### Owner decisions taken 2026-12-21 (AskUserQuestion, recommended option each time)
+- Fix the four high findings before closing (M10-11 to M10-14, the doctor-scope bug first), then review again; the
+  `prod` release is asked only after that. No `release/M10` tag, `prod` stays at `release/M8`.
+- Split the GitHub browser gate into shards (M10-15).
+
+### Owner list, still open (recommendation first)
+| # | Item | Recommendation |
+|---|---|---|
+| 1 | Findings 7 and 10 (broken web app under the sign-in policy; health-by-default ignored by the UI) | Add both as M10 tasks now: one is a lock-out, the other exposes patient data, and both are small UI fixes |
+| 2 | Findings 8 and 9 (Clinic admin without `roles.manage`; Doctor without `break_glass.use`) | Change the owner-approved matrix: give Clinic admin `roles.manage`, and Doctor `break_glass.use` (audited emergency access is what PADR-033 intends for treating doctors) |
+| 3 | Finding 11 (service clients have no grant path) | Schedule with M11's partner/webhook work, where the first real service client appears |
+| 4 | `release/M9` was never cut | Release M9 and M10 together once M10 closes; tag both on the same commit |
