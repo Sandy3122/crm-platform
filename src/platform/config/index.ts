@@ -30,6 +30,7 @@ export interface Config {
    * origin, https; http only for localhost) and CRM_WEBAUTHN_RP_ID (the relying-party id; default: the origin's host,
    * and it must be that host or a parent domain of it). Absent: development and tests use http://localhost:5173 with
    * relying party `localhost`; production refuses to start the API. A per-tenant relying party is a later migration path.
+   * M10-13a: CRM_WEBAUTHN_ORIGIN is also the origin of the mailed invite links (`${origin}/invite#...`).
    */
   webauthn?: WebAuthnSiteConfig | undefined;
   /**
@@ -319,6 +320,7 @@ function devMailFile(env: NodeJS.ProcessEnv): string | undefined {
 }
 
 const SMTP_REQUIRED = ['CRM_SMTP_HOST', 'CRM_SMTP_USER', 'CRM_SMTP_PASSWORD', 'CRM_SMTP_FROM'] as const;
+const IDENTITY_REQUIRED = ['CRM_IDENTITY_HMAC_KEY', 'CRM_IDENTITY_ENCRYPTION_KEY'] as const;
 
 /** PADR-094: the SMTP sender's settings, all four or none. Throws naming the settings, never a value. */
 function smtpSender(env: NodeJS.ProcessEnv): SmtpConfig | undefined {
@@ -440,6 +442,7 @@ export function operatorIssuers(env: NodeJS.ProcessEnv = process.env): string[] 
  * Any explicit value, 0 included (no balancer), is accepted: only "never decided" is refused.
  * CRM_OPERATOR_ISSUERS (M10-14): a valid, non-empty list, or no lost second factor can ever be reset.
  * CRM_SMTP_HOST, CRM_SMTP_USER, CRM_SMTP_PASSWORD, CRM_SMTP_FROM (PADR-094): or no sign-in code or invite is delivered.
+ * CRM_IDENTITY_HMAC_KEY, CRM_IDENTITY_ENCRYPTION_KEY (M10-13a): or nobody signs in and the invite route is missing.
  */
 export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env): void {
   if (!isProductionEnv(env)) return;
@@ -463,6 +466,10 @@ export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env):
       'CRM_OPERATOR_ISSUERS must be set in production: the https sign-in issuers of platform operators (comma-separated)',
     );
   assertProductionMailSender(env);
+  // M10-13a (review HIGH-1): without the identity keys there is no sign-in and no invite route (it would answer 404)
+  for (const name of IDENTITY_REQUIRED)
+    if ((env[name] ?? '').trim() === '')
+      throw new Error(`${name} must be set in production: staff sign-in and invites are keyed with it`);
 }
 
 /**

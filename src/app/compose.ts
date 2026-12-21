@@ -79,8 +79,9 @@ import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
-import { type ApiServer, buildServer } from '../platform/http/server.ts';
+import { type ApiServer, buildServer, passkeySite } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
+import { createInviteService } from '../platform/identity/invite.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import {
@@ -90,7 +91,7 @@ import {
   tenantHasActivePage,
 } from '../platform/leadads/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
-import type { Mailer } from '../platform/mail/index.ts';
+import { type Mailer, unconfiguredMailer } from '../platform/mail/index.ts';
 import {
   assertConnectionRequestKindRegistered,
   assertMessagingKindsRegistered,
@@ -339,10 +340,38 @@ export function composeApi(deps: {
    * credential answers 503 (main.ts passes the development file store only outside production)
    */
   secrets?: SecretStore;
-  /** M10-04: the mail sender of the second factor's change notice (the sign-in one); absent = no notice is sent */
+  /**
+   * M10-04: the mail sender of the second factor's change notice (the sign-in one); absent = no notice is sent.
+   * M10-13a: also the invite mail; staff invites are served only with the identity keys and a mailer.
+   */
   mailer?: Mailer;
 }): ComposedApi {
   const { db, config, log, clock } = deps;
+  // M10-13a (review HIGH-1): production refuses to start without staff invites rather than answer 404 to every invite
+  // or swallow every mail; the loud-failing mailer counts as no mailer. Names what is missing, never a value.
+  if (config.production) {
+    if (!config.identity)
+      throw new Error(
+        'CRM_IDENTITY_HMAC_KEY and CRM_IDENTITY_ENCRYPTION_KEY must be set in production: staff sign-in and invites need them',
+      );
+    if (!deps.mailer || deps.mailer === unconfiguredMailer)
+      throw new Error(
+        'a mail sender (CRM_SMTP_*) is required in production: invites and sign-in codes are e-mailed',
+      );
+  }
+  // staff invites (PADR-039): the link's origin is the staff web app's, through the one resolver (passkeySite); a failed
+  // mail is logged as an event code only, never the address
+  const invites =
+    config.identity && deps.mailer
+      ? createInviteService({
+          db,
+          clock,
+          mailer: deps.mailer,
+          keys: config.identity,
+          appOrigin: passkeySite(config.webauthn, config.production).origin,
+          onMailFailure: () => log.error('invite.mail_failed', { error_code: 'mail_failed' }),
+        })
+      : undefined;
   const recipientKey = sendRecipientKey(config.retention.fingerprintRootKey);
   const runtime = composeRuntime(
     db,
@@ -410,6 +439,7 @@ export function composeApi(deps: {
     // administrators so, because the publish escalation rule is checked again at every resume
     publisherRemoved: runtime.notices.publisherRemoved,
     ...(deps.identity ? { identity: deps.identity } : {}),
+    ...(invites ? { invites } : {}),
     // M10-04 (PADR-091): TOTP secrets under their own key; wrong codes counted under the identity HMAC key; the change
     // notice through the sign-in mailer (an event code when it fails, never the address)
     secondFactor: {

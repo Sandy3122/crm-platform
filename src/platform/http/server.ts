@@ -64,10 +64,15 @@ export const DEV_WEBAUTHN_SITE: WebAuthnSite = Object.freeze({
 /**
  * The passkey site: the configured one, or (outside production only) the development one. Production refuses to start
  * without it: a passkey is bound to its relying-party id, so a guessed value would make every passkey unusable later.
+ * M10-13a: also the ONE resolver of the staff web app's origin for invite links (composeApi); never a second one.
  */
-function passkeySite(given: WebAuthnSite | undefined): WebAuthnSite {
+export function passkeySite(
+  given: WebAuthnSite | undefined,
+  /** whether this is production; a caller holding a Config passes `config.production` (default: the process env) */
+  production: boolean = isProductionEnv(),
+): WebAuthnSite {
   if (given) return given;
-  if (isProductionEnv())
+  if (production)
     throw new Error('passkey site required in production: CRM_WEBAUTHN_ORIGIN (and CRM_WEBAUTHN_RP_ID)');
   return DEV_WEBAUTHN_SITE;
 }
