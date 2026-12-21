@@ -7,7 +7,7 @@
 // The sign-in e-mail is shown only here, never in the address, the page title or browser storage. NOT built: inviting new
 // staff (the invite route is not available in this deployment yet).
 import { Plus, Trash2, UserCog, Users } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { toast } from '@/components/ui/toast';
+import { entityLabel } from '@/nav/labels';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { EmptyPlace } from '@/records/display';
 import { SelectField } from '@/records/form-fields';
@@ -27,58 +28,22 @@ import { useRoles } from '@/records/roles';
 import { t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { SettingsPage } from './frame';
+import {
+  type AssignmentRow,
+  type MemberChange,
+  type Place,
+  placeOf,
+  rowsOf,
+  TENANT,
+  TREATING,
+  toAssignments,
+} from './team-rules';
 
 type Member = components['schemas']['Member'];
-/** The body of PATCH /v1/members/{id}: one change per request. */
-type Patch = {
-  status?: 'active' | 'removed';
-  role_assignments?: (
-    | { role_id: string; scope_type: 'tenant' }
-    | { role_id: string; scope_type: 'location'; location_id: string }
-  )[];
-};
 type Written = components['schemas']['MemberWritten'];
 
-const TENANT = 'tenant';
-
-/** One row of the role editor: a role and where it applies ('tenant' = the whole workspace, or a Location id). */
-export interface AssignmentRow {
-  /** only to key the row in the editor; never sent */
-  uid: string;
-  role: string;
-  where: string;
-}
-
-export function rowsOf(member: Pick<Member, 'role_assignments'>): AssignmentRow[] {
-  return member.role_assignments.map((a, i) => ({
-    uid: `saved-${i}`,
-    role: a.role_id,
-    where: a.scope_type === 'tenant' || !a.location_id ? TENANT : a.location_id,
-  }));
-}
-
-/** The API body for the rows, or the first problem in words. A role cannot be listed twice for the same place. */
-export function toAssignments(
-  rows: AssignmentRow[],
-): { body: Patch['role_assignments'] } | { problem: 'pick' | 'twice' } {
-  const seen = new Set<string>();
-  const out: NonNullable<Patch['role_assignments']> = [];
-  for (const r of rows) {
-    if (!r.role) return { problem: 'pick' };
-    const key = `${r.role}|${r.where}`;
-    if (seen.has(key)) return { problem: 'twice' };
-    seen.add(key);
-    out.push(
-      r.where === TENANT
-        ? { role_id: r.role, scope_type: 'tenant' }
-        : { role_id: r.role, scope_type: 'location', location_id: r.where },
-    );
-  }
-  return { body: out };
-}
-
 function useMemberWrite(member: Member) {
-  return useWrite<Patch, Written>({
+  return useWrite<MemberChange, Written>({
     resource: 'members',
     recordId: member.id,
     etag: member.etag,
@@ -98,16 +63,35 @@ function useMemberWrite(member: Member) {
 function RolesForm({ member, onClose }: { member: Member; onClose: () => void }) {
   const roles = useRoles();
   const locations = useLocationsQuery();
-  const [rows, setRows] = useState<AssignmentRow[]>(() => rowsOf(member));
+  // null: an assignment with a scope this screen cannot read; the editor is not offered (M10-11, fail closed)
+  const [readable, setReadable] = useState(() => rowsOf(member));
+  const [rows, setRows] = useState<AssignmentRow[]>(() => readable ?? []);
   const [problem, setProblem] = useState<string | null>(null);
+  const [readAgain, setReadAgain] = useState(false);
   const write = useMemberWrite(member);
+  // After a 412 Reload the list is read again and this member arrives with a new ETag. A save replaces the WHOLE set,
+  // so the rows are read again from the fresh member, and the scope check runs again: the old rows are never sent
+  // under the new ETag, which would silently undo another admin's change (M10-11 isolation audit).
+  const shownEtag = useRef(member.etag);
+  useEffect(() => {
+    if (member.etag === shownEtag.current) return;
+    shownEtag.current = member.etag;
+    const next = rowsOf(member);
+    setReadable(next);
+    setRows(next ?? []);
+    setProblem(null);
+    setReadAgain(true);
+    write.reset();
+  }, [member, write]);
   const roleOptions = (roles.data?.data ?? []).map((r) => ({ id: r.id, label: r.name }));
   const whereOptions = [
     { id: TENANT, label: t('settings.team.where.all', 'Whole workspace') },
+    { id: TREATING, label: treatingLabel() },
     ...(locations.data ?? []).map((l) => ({ id: l.id, label: l.name })),
   ];
   const set = (i: number, next: Partial<AssignmentRow>) => {
     setProblem(null);
+    setReadAgain(false);
     setRows((all) => all.map((r, n) => (n === i ? { ...r, ...next } : r)));
   };
   const submit = async () => {
@@ -126,14 +110,32 @@ function RolesForm({ member, onClose }: { member: Member; onClose: () => void })
       toast(t('settings.team.roles.saved', 'Roles updated'));
     }
   };
-  if (roles.status === 'error') {
-    return (
-      <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
-        {t(
+  // Nothing can be edited: the roles cannot be read, or an assignment has a scope this screen cannot read (M10-11,
+  // fail closed). SheetForm's locked mode shows the message with only a Close button, so mouse and touch can leave.
+  const blocked =
+    roles.status === 'error'
+      ? t(
           'settings.team.roles.cannotRead',
           'The roles could not be read. You need permission to manage roles.',
-        )}
-      </p>
+        )
+      : readable === null
+        ? t(
+            'settings.team.roles.unreadable',
+            'This person has access this screen cannot show, so it cannot be changed here. Deactivate still stops all of their access at once.',
+          )
+        : null;
+  if (blocked) {
+    return (
+      <SheetForm
+        write={{ ...write, message: blocked, locked: true }}
+        submitLabel={t('form.save', 'Save changes')}
+        pendingLabel={t('form.saving', 'Saving…')}
+        onSubmit={() => undefined}
+        onCancel={onClose}
+        onReload={() => undefined}
+      >
+        {null}
+      </SheetForm>
     );
   }
   return (
@@ -143,8 +145,19 @@ function RolesForm({ member, onClose }: { member: Member; onClose: () => void })
       pendingLabel={t('form.saving', 'Saving…')}
       onSubmit={() => void submit()}
       onCancel={onClose}
-      onReload={() => void write.refresh().then(() => write.reload())}
+      onReload={() => void write.refresh()}
     >
+      {readAgain ? (
+        <p
+          role="status"
+          className="rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] p-3 text-[length:var(--text-sm)] text-[var(--color-ink)]"
+        >
+          {t(
+            'settings.team.roles.readAgain',
+            'Someone else changed this person’s roles. These are their roles now. Make your change again, then save.',
+          )}
+        </p>
+      ) : null}
       {rows.length === 0 ? (
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
           {t(
@@ -204,7 +217,29 @@ function RolesForm({ member, onClose }: { member: Member; onClose: () => void })
   );
 }
 
+/** "Patients they treat" with the tenant's own word for Contacts (DESIGN_SYSTEM §6: record words from nav/labels). */
+function treatingLabel(): string {
+  return t('settings.team.where.treating', '{contacts} they treat', {
+    contacts: entityLabel('contact', 'many'),
+  });
+}
+
+/** The words for where a role applies; a scope this screen cannot read is never called the whole workspace. */
+function placeLabel(place: Place, names: Map<string, string>): string {
+  switch (place.kind) {
+    case 'tenant':
+      return t('settings.team.where.all', 'Whole workspace');
+    case 'treating':
+      return treatingLabel();
+    case 'location':
+      return names.get(place.id) ?? t('settings.team.where.other', 'One Location');
+    default:
+      return t('settings.team.where.unknown', 'Other access');
+  }
+}
+
 function RowActions({ member }: { member: Member }) {
+  const editable = useMemo(() => rowsOf(member) !== null, [member]);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const write = useMemberWrite(member);
@@ -250,10 +285,14 @@ function RowActions({ member }: { member: Member }) {
         open={editing}
         onClose={() => setEditing(false)}
         title={t('settings.team.roles.title', 'Roles')}
-        description={t(
-          'settings.team.roles.description',
-          'This replaces all of the roles this person has. You can only give roles that you hold yourself.',
-        )}
+        description={
+          editable
+            ? t(
+                'settings.team.roles.description',
+                'This replaces all of the roles this person has. You can only give roles that you hold yourself.',
+              )
+            : undefined
+        }
       >
         <RolesForm member={member} onClose={() => setEditing(false)} />
       </FormSheet>
@@ -336,13 +375,11 @@ export function Component() {
           ) : (
             <ul className="flex flex-col gap-0.5">
               {row.original.role_assignments.map((a) => (
-                <li key={`${a.role_id}|${a.location_id ?? TENANT}`}>
+                <li key={`${a.role_id}|${a.scope_type}|${a.location_id ?? ''}`}>
                   {a.role_name}
                   <span className="text-[var(--color-muted)]">
                     {' · '}
-                    {a.scope_type === 'tenant' || !a.location_id
-                      ? t('settings.team.where.all', 'Whole workspace')
-                      : (where.get(a.location_id) ?? t('settings.team.where.other', 'One Location'))}
+                    {placeLabel(placeOf(a), where)}
                   </span>
                 </li>
               ))}

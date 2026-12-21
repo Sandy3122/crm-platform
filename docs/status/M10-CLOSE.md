@@ -204,4 +204,5 @@ changing the relying-party ID later voids every enrolled second factor. Per exis
 | 1 | Findings 7 and 10 (broken web app under the sign-in policy; health-by-default ignored by the UI) | Add both as M10 tasks now: one is a lock-out, the other exposes patient data, and both are small UI fixes |
 | 2 | Findings 8 and 9 (Clinic admin without `roles.manage`; Doctor without `break_glass.use`) | Change the owner-approved matrix: give Clinic admin `roles.manage`, and Doctor `break_glass.use` (audited emergency access is what PADR-033 intends for treating doctors) |
 | 3 | Finding 11 (service clients have no grant path) | Schedule with M11's partner/webhook work, where the first real service client appears |
-| 4 | `release/M9` was never cut | Release M9 and M10 together once M10 closes; tag both on the same commit |
+| 4 | A new role row on the Team screen starts as "Whole workspace", the widest scope (M10-11 reviewers, LOW) | Start with no place chosen, so the admin must pick one, as Role already works |
+| 5 | `release/M9` was never cut | Release M9 and M10 together once M10 closes; tag both on the same commit |
