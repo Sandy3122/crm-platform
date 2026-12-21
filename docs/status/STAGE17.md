@@ -893,3 +893,13 @@ Owner decisions recorded:
     had no result on `main` since 2026-11-13 (pull requests skip it). M10-08 un-ticked; the A5 restore/move gaps,
     recorded as "M10 exit", relabelled to M11 in `PROOFS.md`; stale task-file status lines corrected. `prod` stays at
     `release/M8`; no `release/M9` or `release/M10`. Full detail and the owner list: `docs/status/M10-CLOSE.md` section 8.
+62. **M10-11 built, 2026-12-21 (`/orchestrate`, branch `m10-11-team-treating-scope`).** Fixes the milestone review's
+    HIGH-2: the Team screen read a "patients they treat" role as the whole workspace and saved it back that way,
+    giving a Doctor every patient's clinical data. UI only (the API and its guard already handled all three scopes):
+    one shared helper (`apps/web/src/screens/settings/team-rules.ts`) for reading, sending and labelling a scope; a
+    scope the screen cannot read locks the sheet with only Close. The isolation audit also found an older race: after
+    a 412, Reload kept the old rows under the new ETag and could undo another admin's narrowing; fixed by reading the
+    rows again from the fresh member. Tests written first and red on the old code: 5 unit, 2 browser (Team file
+    14 -> 16, both patient-privacy regressions). Owner decisions: "Patients they treat" offered for new rows too; the
+    role-change audit gap and two missing server tests go to new task M10-16. On the owner list: a new row still
+    starts as "Whole workspace". Detail: `docs/build/TASKS-M10.md` M10-11.

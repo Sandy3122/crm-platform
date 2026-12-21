@@ -592,17 +592,39 @@ Second decision the same day: split the GitHub browser gate into shards (M10-15;
 approved). The review's medium and low findings are on the owner list in `docs/status/M10-CLOSE.md` section 8.
 
 ## M10-11 Team editor keeps a treating-doctor scope (review HIGH-2)
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-007, 040
-Found 2026-12-21 by the milestone review: `apps/web/src/screens/settings/team.tsx:52-58` (`rowsOf`) turns a
-`treating_doctor` assignment into "Whole workspace" and the server accepts the save, so saving any role change for a
-treating-scoped Doctor (clinical, health and sensitive data via the M10-10 template) widens their access to every
-patient without a warning. Patient-privacy bug; first of the four fixes.
-- [ ] Reading a member's assignments keeps every scope as it is (tenant, Location, treating doctor); a save that
-  does not touch a row sends that row back unchanged.
-- [ ] The editor shows a treating-doctor assignment as such and never offers to widen it silently.
-- [ ] One test that a treating-doctor row survives an unrelated edit, one that the API refuses a caller who may not
-  give that scope (existing guard, re-checked).
-Reviewers: ui-reviewer, isolation-auditor.
+Status: done (Claude Code), branch `m10-11-team-treating-scope`; plan approved by the owner 2026-12-21 after 2
+plan-approver rounds (`.orchestration/M10-11/03-plan.md`) · Depends on: none · Migration: no · Decisions: PADR-007,
+040
+Found 2026-12-21 by the milestone review: `apps/web/src/screens/settings/team.tsx` (`rowsOf`) turned a
+`treating_doctor` assignment into "Whole workspace" and the server accepted the save, so saving any role change for a
+treating-scoped Doctor (clinical, health and sensitive data via the M10-10 template) widened their access to every
+patient without a warning. Patient-privacy bug; first of the four fixes. UI only: the API and its guard already
+handled all three scopes.
+Owner decisions 2026-12-21: "Patients they treat" is offered for new rows too; the role-change audit gap goes to
+M10-16. The label is built from the tenant's own record word (`{contacts} they treat`: "Patients they treat" for the
+dental tenant, "Contacts they treat" on default words), as DESIGN_SYSTEM §6 requires.
+- [x] Reading a member's assignments keeps every scope as it is (tenant, Location, treating doctor); a save that
+  does not touch a row sends that row back unchanged. Evidence: `apps/web/src/screens/settings/team-rules.ts`
+  (`placeOf`, `rowsOf`, `toAssignments`, one helper for the editor and the list); `team-rules.test.ts` 5 tests, all
+  red on the old code; isolation-auditor mutated the rules 7 ways, every mutation caught.
+- [x] The editor shows a treating-doctor assignment as such and never offers to widen it silently. Evidence:
+  `settings-team.spec.ts` 'a treating-doctor role is shown as such and kept when another role is added' (red on the
+  old code: "Test doctor · Whole workspace"); an unreadable scope locks the sheet with a message and only Close
+  (fail closed; ui-reviewer re-check SHIP).
+- [x] After a 412, Reload reads the roles again from the fresh member, so another admin's narrower scope is never
+  undone by the old rows under the new ETag (isolation-auditor MEDIUM, pre-existing). Evidence: the spec test 'after a
+  412 Reload, the roles are read again...' (red on the old code, then green).
+- [x] One test that the API refuses a caller who may not give that scope (existing guard, re-checked):
+  `test/members-api.test.ts` 840-915 re-run, 31/31 (36/36 with the unit file); `members-lockout.test.ts` 10/10.
+Test budget: `settings-team.spec.ts` grew from 14 to 16 tests; both new tests are regression tests for a
+patient-privacy rule (the "always test" list in AGENTS.md).
+Not done here, on the owner list: a new row still starts as "Whole workspace", the widest scope (ui-reviewer and
+isolation-auditor LOW; recommendation: no default, so the admin must choose).
+Gates: lint (no errors), `npm run typecheck`, apps/web `tsc -b`, web build, bundle budget (553.55 / 560 kB),
+check:repo, boundaries; unit 5/5; Team browser file 16/16, run twice.
+Reviewers: ui-reviewer (SHIP AFTER FIXES, then SHIP on re-check: record word from the tenant's labels, locked sheet
+with Close, description hidden when blocked); isolation-auditor (FIX FIRST on the 412 race, fixed in this task;
+re-check SAFE TO MERGE: unreadable-after-reload locks the sheet, no loop, LOW one-paint window needs no change).
 
 ## M10-12 Tenant admin role kept current on upgrade (review HIGH-4)
 Status: todo · Depends on: none · Migration: no · Decisions: PADR-007, 040
@@ -651,3 +673,17 @@ nightly and on demand; `release gates` needs every shard.
 - [ ] One green run of every shard on `main`, and the `release gates` job green on that run.
 - [ ] No test removed or weakened; the shard count and the reason are in the workflow comment.
 Reviewers: independent-reviewer (CI change).
+
+## M10-16 Role-change audit records each scope (follow-up from M10-11)
+Status: todo · Depends on: M10-11 · Migration: no · Decisions: PADR-007, 040 (audit content only)
+Owner decision 2026-12-21 (AskUserQuestion, recommended option): add as a follow-up. The `membership.roles_changed`
+audit (`src/platform/http/routes/members.ts:532-537`) records only role ids and Location ids, so a widening from
+"patients they treat" to the whole workspace would not show in the audit. Also: `dedupe()` (`members.ts:575-579`)
+falls back to tenant-wide for a Location row without an id; today only the request schema prevents that.
+- [ ] The audit row records the scope type of every assignment before and after (role id, scope type, Location id;
+  no names, no personal data).
+- [ ] `dedupe()` refuses (or never sees) a Location row without an id instead of widening it; one test.
+- [ ] Two server tests the M10-11 audit found missing: an admin who holds a permission only per Location cannot give
+  it as "patients they treat" (`src/platform/policy/roles.ts:34-38`), and moving the last admin to "patients they
+  treat" is refused as `last_admin` (`roles.ts:351`).
+Reviewers: isolation-auditor.
