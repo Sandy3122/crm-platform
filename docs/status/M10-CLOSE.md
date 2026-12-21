@@ -252,3 +252,32 @@ the cause in #213, and a sweep of all 63 specs found no other case.
 
 **Release.** `prod` fast-forwarded from `main` (no force); annotated tags `release/M9` on `659d77bd` (PR #186, the M9
 close) and `release/M10` on the release commit.
+
+## 10. Follow-ups closed, 2026-12-21 (main `4deb4672`, released as `release/M10.1`)
+
+**Readiness: the five named mediums of section 9 are closed.** M10-18 custom-field tier (PR #217), M10-19 sign-in
+policy screen and hold (#218), M10-20 Clinic admin gives roles with `roles.assign`, PADR-096 (#219), M10-21 Doctor
+emergency access (#220), M10-22 service-client grants (#221). Task file: `docs/build/TASKS-M10-FOLLOWUPS.md`.
+
+**Independent review** (fresh `independent-reviewer`, on `4deb4672`): PASS WITH NAMED GAPS, no high, no medium; every
+finding M1-M5 PASS. It ran 156 backend tests and 63 web unit tests green. Its low 1 (contract wording for the client
+grants route) and low 2 (status files said "built" for merged work) are fixed in the close PR.
+
+**Gates.** `npm run ci` green on each task branch (5,613 tests on M10-22). Dispatched run 50854115789 on `4deb4672`:
+every job green, all 4 browser shards included.
+
+**Owner decisions, 2026-12-21 (AskUserQuestion, recommended options):** emergency access counts for any doctor who holds
+it (M10-21); a service client never gets an admin role (M10-22); the follow-ups are released as `release/M10.1`.
+
+**Named gaps (low, not blocking):** a Clinic admin without `health_data.view` on a Health-default workspace who adds a
+text field without picking a tier gets a generic refusal (fails safe; a clearer message or the permission is a later
+choice); the passkey path of the "Confirm it's you" dialog has no browser test (the code path is shared); "uses stay
+audited" for the new any-scope emergency-access holders rests on the existing audit path, with no new test; a client is
+limited only when roles are given (pinned by a test; a future role editor needs the same guard); older workspaces without
+a custom-field setting row default to Normal (none in production); a Clinic admin with a Location-only role cannot
+invite or give roles (as before; PADR-096 future path); reviewer records for M10-18 to M10-22 are in the task file only.
+Owner note: `retention.manage`, `integrations.manage`, `export.run`, `locations.manage` and `workflows.publish` stay
+grantable to a service client.
+
+**Release.** `prod` fast-forwarded from `main` (no force); annotated tag `release/M10.1`. Nothing is deployed to AWS.
+Next: M11 Signup, plans, usage, lifecycle (plan first; the payment provider is the owner's decision).
