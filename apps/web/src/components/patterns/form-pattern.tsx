@@ -107,11 +107,14 @@ export function useFieldError(name: string): { error: string | undefined; clear:
 /* ---- Form-level summary ---- */
 
 export function FormErrorSummary({
+  title,
   message,
   action,
   className,
   ref,
 }: {
+  /** a short heading line above the message (a page that is only this alert, such as the invite link page) */
+  title?: string;
   message: string | null;
   /** e.g. a "Reload" button for version conflicts. */
   action?: ReactNode;
@@ -132,7 +135,10 @@ export function FormErrorSummary({
     >
       <div className="flex items-start gap-2">
         <Icon icon={CircleAlert} name="CircleAlert" className="mt-0.5 size-4 shrink-0" />
-        <span className="min-w-0 flex-1">{message}</span>
+        <span className="min-w-0 flex-1">
+          {title ? <span className="block font-medium">{title}</span> : null}
+          {message}
+        </span>
       </div>
       {/* the action (Reload, a link to the merged record) sits under the message, in line with its text, so a
           narrow sheet never squeezes the sentence into a column */}

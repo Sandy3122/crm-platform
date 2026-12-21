@@ -3,7 +3,18 @@
 // roles), the role editor (the whole new set, Location scope, duplicates caught in the form), the refusals in words
 // (nobody can give more than they hold), the read-only Roles matrix, and axe in light, dark and right-to-left.
 // Every write asserts method, path, If-Match (the member's ETag), Idempotency-Key, CSRF and body. Synthetic data only.
-import { byMethod, expect, expectWrite, recordWrites, test } from './fixtures';
+//
+// M10-13b adds the invite form (the three tests at the end of 'team'). CONTRACT the screen must meet, from the owner-
+// approved plan (.orchestration/M10-13/03-plan.md, "13b"; owner decision Q2: a new role row has NO place):
+//   - the Team page has an "Invite someone" button; it opens a dialog named "Invite someone" with a field labelled
+//     "E-mail", the same role rows as the role editor (buttons "Add a role" / "Remove this role", selects "Role" and
+//     "Applies to", the same row markup) and a submit button "Send invite";
+//   - submit = POST /v1/memberships/invites {email}, then GET /v1/members to find the member by the answer's
+//     membership_id, then PATCH /v1/members/{id} with that member's ETag and the whole role set (the invite itself
+//     grants no role); a refused row stops everything BEFORE the first request;
+//   - a new row (invite form and role editor) shows no place until the admin chooses one; saving with a role chosen but
+//     no place shows "Choose where this role applies." on that row and sends nothing.
+import { byMethod, expect, expectWrite, recordWrites, SESSION, test } from './fixtures';
 import { chooseOption, DIRS, expectNoSeriousViolations, SCHEMES, themedPage } from './support/forms';
 import { forbidden, id, json, mockApi, page1, refuse } from './support/synthetic';
 
@@ -48,7 +59,7 @@ const membersApi = (reply = json({ id: ANA.id, status: 'removed', etag: '"etag-n
   recordWrites(byMethod({ GET: page1([ANA, BEN, OLD, NOMAIL]), PATCH: reply }));
 
 test.describe('team', () => {
-  test('lists staff with e-mail, status and roles with their place; deactivated last; no invite button', async ({ page }) => {
+  test('lists staff with e-mail, status and roles with their place; deactivated last; an Invite button', async ({ page }) => {
     await mockApi(page, { '/v1/members': membersApi() });
     await page.goto(TEAM);
     await expect(page.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
@@ -61,8 +72,9 @@ test.describe('team', () => {
     await expect(rows.nth(2)).toContainText('Test Location Marina');
     await expect(rows.nth(3)).toContainText('Staff member'); // no e-mail on file
     await expect(rows.nth(4)).toContainText('Deactivated');
-    await expect(page.getByText('Inviting new staff is not available here yet.')).toBeVisible();
-    await expect(page.getByRole('button', { name: /invite/i })).toHaveCount(0);
+    // M10-13b: the "not available yet" note is gone; the admin can invite
+    await expect(page.getByText('Inviting new staff is not available here yet.')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Invite someone' })).toBeVisible();
   });
 
   test('Deactivate asks first, says what happens to running work, then sends {status:"removed"} with the member ETag', async ({ page }) => {
@@ -210,6 +222,107 @@ test.describe('team', () => {
         ],
       },
     });
+  });
+
+  // ---- M10-13b: invite a person with a role and a place; a new row has no default place (owner decision Q2) ----
+  const INVITEE = member(6, { email: 'test.invitee@example.test', etag: '"etag-6"' });
+  /** The API as the invite form meets it: the member appears in GET /v1/members only after the invite was posted. */
+  function inviteApi() {
+    const state = { invited: false };
+    const invites = recordWrites(
+      byMethod({
+        POST: (route) => {
+          state.invited = true;
+          return json({ membership_id: INVITEE.id }, 202)(route);
+        },
+      }),
+    );
+    const members = recordWrites(
+      (route) => page1(state.invited ? [ANA, INVITEE] : [ANA])(route),
+      [json({ id: INVITEE.id, status: 'active', etag: '"etag-7"' })],
+    );
+    return { invites, members };
+  }
+  const firstRow = (scope: import('@playwright/test').Locator) =>
+    scope.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(0);
+
+  test('invite: an e-mail and a Location role are sent as invite, then the roles with the new member ETag', async ({ page }) => {
+    const { invites, members } = inviteApi();
+    await mockApi(page, { '/v1/memberships/invites': invites, '/v1/members': members, '/v1/members/:id': members, '/v1/roles': roleList });
+    await page.goto(TEAM);
+    await page.getByRole('button', { name: 'Invite someone' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Invite someone' });
+    await dialog.getByLabel('E-mail').fill(INVITEE.email as string);
+    await dialog.getByRole('button', { name: 'Add a role' }).click();
+    await chooseOption(page, firstRow(dialog), 'Role', 'Test front desk');
+    await chooseOption(page, firstRow(dialog), 'Applies to', 'Test Location Marina');
+    await dialog.getByRole('button', { name: 'Send invite' }).click();
+    await expect.poll(() => members.sent.length).toBe(1);
+    // the invite itself carries only the address; it grants no role
+    expect(invites.sent).toHaveLength(1);
+    expect(invites.sent[0]?.method).toBe('POST');
+    expect(invites.sent[0]?.path).toBe('/v1/memberships/invites');
+    expect(invites.sent[0]?.headers['x-csrf-token']).toBe(SESSION.csrf_token);
+    expect(invites.sent[0]?.body).toEqual({ email: INVITEE.email });
+    expectWrite(members.sent[0], {
+      method: 'PATCH',
+      path: `/v1/members/${INVITEE.id}`,
+      ifMatch: '"etag-6"',
+      body: { role_assignments: [{ role_id: FRONT, scope_type: 'location', location_id: MARINA }] },
+    });
+  });
+
+  test('invite: "patients they treat" sends treating_doctor, never the whole workspace', async ({ page }) => {
+    const { invites, members } = inviteApi();
+    await mockApi(page, { '/v1/memberships/invites': invites, '/v1/members': members, '/v1/members/:id': members, '/v1/roles': roleList });
+    await page.goto(TEAM);
+    await page.getByRole('button', { name: 'Invite someone' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Invite someone' });
+    await dialog.getByLabel('E-mail').fill(INVITEE.email as string);
+    await dialog.getByRole('button', { name: 'Add a role' }).click();
+    await chooseOption(page, firstRow(dialog), 'Role', 'Test front desk');
+    await chooseOption(page, firstRow(dialog), 'Applies to', 'Contacts they treat');
+    await dialog.getByRole('button', { name: 'Send invite' }).click();
+    await expect.poll(() => members.sent.length).toBe(1);
+    expectWrite(members.sent[0], {
+      method: 'PATCH',
+      path: `/v1/members/${INVITEE.id}`,
+      ifMatch: '"etag-6"',
+      body: { role_assignments: [{ role_id: FRONT, scope_type: 'treating_doctor' }] },
+    });
+  });
+
+  test('a new role row has no place: the invite form and the role editor both refuse to save until one is chosen', async ({ page }) => {
+    const { invites, members } = inviteApi();
+    await mockApi(page, { '/v1/memberships/invites': invites, '/v1/members': members, '/v1/members/:id': members, '/v1/roles': roleList });
+    await page.goto(TEAM);
+    // the invite form: a role chosen, no place -> an error on that row, and not even the invite is sent
+    await page.getByRole('button', { name: 'Invite someone' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Invite someone' });
+    await dialog.getByLabel('E-mail').fill(INVITEE.email as string);
+    await dialog.getByRole('button', { name: 'Add a role' }).click();
+    await expect(firstRow(dialog).getByRole('button', { name: /Applies to$/ })).not.toContainText('Whole workspace');
+    await chooseOption(page, firstRow(dialog), 'Role', 'Test front desk');
+    await dialog.getByRole('button', { name: 'Send invite' }).click();
+    await expect(firstRow(dialog).getByText('Choose where this role applies.')).toBeVisible();
+    expect(invites.sent).toHaveLength(0);
+    expect(members.sent).toHaveLength(0);
+    // the negative control: once a place is chosen the same form goes through
+    await chooseOption(page, firstRow(dialog), 'Applies to', 'Whole workspace');
+    await dialog.getByRole('button', { name: 'Send invite' }).click();
+    await expect.poll(() => invites.sent.length).toBe(1);
+    await expect.poll(() => members.sent.length).toBe(1);
+    // the role editor: "Add a role" appends a row with no place; Save is refused on that row and nothing is sent
+    await page.reload();
+    await page.getByRole('row', { name: /test\.staff1@/ }).getByRole('button', { name: 'Roles' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Roles' });
+    await sheet.getByRole('button', { name: 'Add a role' }).click();
+    const added = sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1);
+    await expect(added.getByRole('button', { name: /Applies to$/ })).not.toContainText('Whole workspace');
+    await chooseOption(page, added, 'Role', 'Test front desk');
+    await sheet.getByRole('button', { name: 'Save changes' }).click();
+    await expect(added.getByText('Choose where this role applies.')).toBeVisible();
+    expect(members.sent).toHaveLength(1); // still only the invitee's PATCH from above
   });
 
   test('the same role twice for the same place is caught in the form and nothing is sent', async ({ page }) => {
