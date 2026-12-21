@@ -8,8 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildPermissionCatalogue } from '../src/app/compose.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
-import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { MAX_PINNED_BUCKETS, RateLimiter } from '../src/platform/http/rate-limit.ts';
+import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { createInviteService } from '../src/platform/identity/invite.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { ensureTenantAdminRole } from '../src/platform/policy/index.ts';
@@ -212,6 +212,22 @@ describe('Clinic admin template gives roles to the people it invites (M10-20)', 
 });
 
 describe('roles.assign is not roles.manage (PADR-096)', () => {
+  it('a Tenant admin (the whole catalogue, roles.assign included) can give the Clinic admin role and take it away again', async () => {
+    const c = await clinicWithAdmin('owner-gives');
+    const owner = await addStaffMember(t.db, keys, {
+      tenantId: c.tenantId,
+      email: `owner-${++seq}@example.invalid`,
+    });
+    await ensureTenantAdminRole(t.db, { tenantId: c.tenantId, membershipId: owner.membershipId, catalogue });
+    const ownerCookie = await makeSession(t.db, c.tenantId, owner.membershipId, clock.now(), []);
+    const invitee = (await (await invite(ownerCookie)).json()).membership_id as string;
+    const clinicAdmin = c.roles.get('Clinic admin') as string;
+    expect((await giveRoles(ownerCookie, invitee, [clinicAdmin])).status).toBe(200);
+    expect(await assignmentsOf(c.tenantId, invitee)).toEqual([clinicAdmin]);
+    expect((await giveRoles(ownerCookie, invitee, [])).status).toBe(200);
+    expect(await assignmentsOf(c.tenantId, invitee)).toEqual([]);
+  });
+
   it("a Clinic admin reads the role list, but changing a role's field visibility is refused 403 and changes nothing", async () => {
     const c = await clinicWithAdmin('split');
     const list = await fetch(url('/v1/roles'), withSession(c.cookie));
