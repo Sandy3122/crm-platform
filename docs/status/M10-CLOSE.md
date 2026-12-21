@@ -165,7 +165,7 @@ What does not hold: M10-08's exit criterion (ticked 2026-12-19) is false on the 
 ### Findings, highest first (each now a task, or on the owner list below)
 1. HIGH — the exit criterion is false: the invite route is never wired in production (`src/app/compose.ts` gives
    `buildServer` no `invites`; `src/platform/http/server.ts:249`), so a new tenant's admin cannot add one staff member
-   and no role template can be given to anyone; `provisionTenantWithAdmin` has no caller outside tests. -> M10-13. Server side fixed 2026-12-21 in M10-13a (invites on the real composition, production refuses without them, `npm run ops:create-tenant`, walkthrough); the Team invite form and `/invite` page are M10-13b, so this finding stays open until 13b is merged.
+   and no role template can be given to anyone; `provisionTenantWithAdmin` has no caller outside tests. -> M10-13. Server side fixed 2026-12-21 in M10-13a (invites on the real composition, production refuses without them, `npm run ops:create-tenant`, walkthrough); the Team invite form and `/invite` page followed in M10-13b (2026-12-21), which closes this finding once merged.
 2. HIGH — the Team screen silently widens a treating-scoped Doctor to the whole workspace on any save
    (`apps/web/src/screens/settings/team.tsx:52-58`). Patient privacy. -> M10-11 (first), fixed 2026-12-21 (PR #204).
 3. HIGH — a lost second factor has no production recovery: the reset tool needs an operator identity nothing
