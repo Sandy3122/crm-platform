@@ -8,7 +8,7 @@
 //       something (operator, ticket, role codes and counts)
 //
 // Templates are CREATE ONLY: a role that already has a template's name is not re-shaped (reported as taken). The one
-// exception is a template's later additions (TEMPLATE_TOP_UPS, M10-20: "Clinic admin" gains roles.manage and
+// exception is a template's later additions (TEMPLATE_TOP_UPS, M10-20: "Clinic admin" gains roles.assign and
 // forms.submit): an existing non-system role of that name gains exactly those, nothing else. The dry run lists them per
 // tenant; read it before --yes, because a role a person made with that name would gain them too. Safe to repeat: a
 // second run changes nothing. Tenants are the active and suspended ones (runnableTenantIds); a tenant still being provisioned
@@ -86,7 +86,7 @@ try {
   for (const r of failed) console.error(`NOT DONE: tenant ${r.tenantId} (${r.error})`);
   if (results.some((r) => r.toppedUp.length > 0))
     console.log(
-      'Note: roles.manage makes its holders workspace admins, so a stricter sign-in policy then asks them for a second factor.',
+      'Note: roles.assign makes its holders workspace admins, so a stricter sign-in policy then asks them for a second factor.',
     );
   if (!args.yes) {
     console.log(`Dry run over ${results.length} tenant(s). Nothing changed. Run again with --yes to write.`);

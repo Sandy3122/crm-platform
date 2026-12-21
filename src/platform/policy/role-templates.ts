@@ -8,11 +8,13 @@
 //    reported as skipped. This is the opposite of `ensureTenantAdminRole`'s top-up rule on purpose: these six are
 //    ordinary tenant data a person may already have shaped (or narrowed through the field-visibility route), and
 //    nothing here may widen what someone holds outside the escalation rule in roles.ts.
-//  - No template holds `scheduling.overbook` or anything only the locked "Tenant admin" role holds, with one exception
-//    (M10-20, owner decision 2026-12-21): "Clinic admin" holds `roles.manage` (and `forms.submit`) so it can give the
-//    people it invites a role. The escalation rule (roles.ts) still binds it: it can give Manager, Front desk, Call
-//    centre and Clinic admin, never Doctor (clinical data) or Marketing (integrations, workflows), which it does not
-//    hold. Holding `roles.manage` makes its holders admin-tier, so the tenant's sign-in policy applies to them.
+//  - No template holds `scheduling.overbook` or anything only the locked "Tenant admin" role holds (`roles.manage`
+//    included). M10-20 (owner decisions 2026-12-21, PADR-096): "Clinic admin" holds `roles.assign` (and
+//    `forms.submit`) so it can give the people it invites a role, and take roles away, under the escalation rule
+//    (roles.ts): it can give Manager, Front desk, Call centre and Clinic admin, never Doctor (clinical data),
+//    Marketing (integrations, workflows) or Tenant admin, which it does not hold. It cannot change what a role holds
+//    (field visibility) or revoke break-glass grants: those stay `roles.manage`. `roles.assign` is admin-tier, so the
+//    tenant's sign-in policy applies to its holders.
 //  - TOP-UPS (M10-20, owner decision 2026-12-21): a permission added to a template after tenants already got it reaches
 //    those tenants ONLY through the operator backfill below (dry run first, operator and ticket, audited), never by
 //    itself: provisioning and the worker stay create-only, so a role a person narrowed is never widened behind them.
@@ -119,7 +121,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     permissions: [
       ...MANAGER,
       'members.manage',
-      'roles.manage',
+      'roles.assign',
       'forms.submit',
       'integrations.view',
       'custom_fields.manage',
@@ -151,7 +153,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
  * these, to an existing NON-system role of that name; it never re-adds anything else a person took away.
  */
 export const TEMPLATE_TOP_UPS: readonly RoleTemplate[] = [
-  { name: 'Clinic admin', permissions: ['roles.manage', 'forms.submit'] },
+  { name: 'Clinic admin', permissions: ['roles.assign', 'forms.submit'] },
 ];
 
 /**
