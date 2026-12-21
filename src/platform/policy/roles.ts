@@ -15,7 +15,7 @@
 import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { TENANT_ADMIN_ROLE } from './admin-role.ts';
-import type { PermissionCatalogue } from './catalogue.ts';
+import { type PermissionCatalogue, ROLE_ASSIGN_PERMISSIONS } from './catalogue.ts';
 import type { Actor, GrantScope, Grants } from './grants.ts';
 
 export type RoleDecision = { ok: true } | { ok: false; reason: 'not_allowed' | 'escalation' | 'self_assign' };
@@ -183,7 +183,8 @@ async function assignDenial(
   permissions: string[],
   scope: GrantScope,
 ): Promise<'not_allowed' | 'self_assign' | 'escalation' | null> {
-  if (!c.actorGrants.has('roles.manage')) return 'not_allowed';
+  // roles.manage or, since M10-20 (PADR-096), roles.assign: either may give a role, never more than the caller holds
+  if (!ROLE_ASSIGN_PERMISSIONS.some((p) => c.actorGrants.has(p))) return 'not_allowed';
   if (target.kind === c.actor.kind && target.id === c.actor.id) return 'self_assign';
   if (permissions.some((p) => !covers(c.actorGrants, p, scope))) return 'escalation';
   return null;
@@ -241,7 +242,7 @@ export async function replaceAssignments(
     if (denial) return deny(c, denial, 'assign_role', permissions, target);
     checked.push(a);
   }
-  // an empty new set is still a change of roles: the caller needs roles.manage and may not clear its own
+  // an empty new set is still a change of roles: the caller needs roles.manage or roles.assign and may not clear its own
   const emptyDenial = assignments.length === 0 ? await assignDenial(c, target, [], { type: 'tenant' }) : null;
   if (emptyDenial) return deny(c, emptyDenial, 'assign_role', [], target);
   await c.tx.db

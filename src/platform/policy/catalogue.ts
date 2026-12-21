@@ -66,10 +66,18 @@ export const FIELD_VISIBILITY_PERMISSIONS = [
  */
 export const ADMIN_TIER_PERMISSIONS = [
   'roles.manage',
+  'roles.assign',
   'operator_access.manage',
   'service_clients.manage',
   'sign_in_policy.manage',
 ] as const;
+
+/**
+ * Either permission lets a caller read the tenant's roles and give or take them away (M10-20, PADR-096), always under
+ * the escalation rule. Only `roles.manage` also changes what a role holds (the field-visibility route), revokes
+ * another person's break-glass grant and counts for the last-admin guard; `roles.assign` does none of those.
+ */
+export const ROLE_ASSIGN_PERMISSIONS = ['roles.manage', 'roles.assign'] as const;
 
 /**
  * Whether the caller's resolved grants hold an admin-tier permission tenant-wide (a grant at one Location does not count).
@@ -88,6 +96,7 @@ export function platformPermissions(): PermissionCatalogue {
   const c = new PermissionCatalogue();
   const p = (key: string, description: string) => c.register({ key, module: 'platform', description });
   p('roles.manage', 'Create roles, change what a role holds and assign roles');
+  p('roles.assign', 'See roles and give or take them away, never more than you hold yourself');
   p('members.manage', 'Invite staff and remove Memberships');
   p('locations.view', 'See Locations');
   p('locations.manage', 'Change Locations and their settings');
