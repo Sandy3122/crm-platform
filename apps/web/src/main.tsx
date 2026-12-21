@@ -6,7 +6,8 @@ import { I18nProvider as AriaLocale } from 'react-aria-components';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
 import { clearClientState, listenForClears } from '@/api/clear';
-import { onSessionEnded } from '@/api/client';
+import { onPolicyHold, onSessionEnded } from '@/api/client';
+import { policyHold } from '@/api/hold';
 import { queryClient } from '@/api/query';
 import { signInContext } from '@/api/session';
 import { Toaster } from '@/components/ui/toast';
@@ -27,6 +28,8 @@ onSessionEnded(() => {
   signInContext.set({ reason: 'session_ended', returnTo: window.location.pathname });
   toSignIn();
 });
+// a read refused 403 `second_factor_required`: the sign-in policy holds this session (one dialog asks, see policy-hold-dialog)
+onPolicyHold((held) => (held ? policyHold.raise() : policyHold.clear()));
 // another tab signed out, switched tenant or signed in as someone else
 listenForClears(() => {
   // sign-in and the invite page are where a person is signed out: another tab clearing must not move them
