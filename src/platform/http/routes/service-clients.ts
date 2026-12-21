@@ -7,6 +7,7 @@
 //   POST /v1/service-clients/{id}/previous-key/revoke   end the key overlap now (If-Match)   200 client + ETag
 //   POST /v1/service-clients/{id}/disable               one way (If-Match)                   200 client + ETag
 //   GET  /v1/service-clients/{id}/grants                the client's role assignments        200 { data }
+//   PUT  /v1/service-clients/{id}/grants                replace them (step-up, M10-22)       200 { data }
 // Every admin route needs `service_clients.manage` and a Membership caller: a service client can never manage service
 // clients (403 even when it holds the permission). Both are checked before any lookup, so a caller without them gets the
 // same 403 for a real, foreign or unknown id. Another tenant's client, an unknown and a malformed id answer the same 404.
@@ -18,13 +19,15 @@
 // per client before any database or signature work, and writes no audit row (deliberate: volume cannot flood the log).
 // Every refusal of the client itself is one answer: 401 `invalid_client` with the RFC 6749 section 5.2 `error` member.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { audit } from '../../audit/index.ts';
 import type { Clock } from '../../clock/index.ts';
-import type { Database } from '../../db/index.ts';
+import type { Database, TenantTx } from '../../db/index.ts';
 import {
   type Actor,
   createServiceClient,
   disableServiceClient,
   endKeyOverlap,
+  freshFactor,
   getServiceClient,
   InvalidClientError,
   listServiceClientGrants,
@@ -36,10 +39,19 @@ import {
   type WriteResult,
 } from '../../identity/service-client.ts';
 import type { BoundLogger } from '../../log/index.ts';
+import {
+  CLIENT_FORBIDDEN_PERMISSIONS,
+  type GrantScope,
+  type PermissionCatalogue,
+  platformPermissions,
+  replaceAssignments,
+  takeAwayDecision,
+} from '../../policy/index.ts';
 import type { PlatformSigner } from '../../security/jwt.ts';
 import type { Pipeline, PipelineContext } from '../auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
 import type { RateLimiter } from '../rate-limit.ts';
+import { mustExist, requireRoleAssign } from './members.ts';
 
 const MANAGE = 'service_clients.manage';
 const BASE = '/v1/service-clients';
@@ -189,6 +201,58 @@ export interface ServiceTokenEndpoint {
   endpointUrl: string;
 }
 
+/** The client row, locked for this change; an unknown, malformed or other-tenant id is undefined (one 404). */
+async function lockClient(tx: TenantTx, id: string): Promise<{ status: string } | undefined> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return undefined;
+  return tx.db
+    .selectFrom('iam.service_client')
+    .select('status')
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+/** The asked-for assignments, ids lower-cased and duplicates dropped; only the tenant and Location scopes exist here. */
+function dedupeClientAssignments(
+  items: { role_id: string; scope_type: 'tenant' | 'location'; location_id?: string | null }[],
+): { roleId: string; scope: GrantScope }[] {
+  const seen = new Set<string>();
+  const out: { roleId: string; scope: GrantScope }[] = [];
+  for (const a of items) {
+    const roleId = a.role_id.toLowerCase();
+    // each scope named on purpose: an unknown one or a Location without an id is a 400, never tenant-wide
+    let scope: GrantScope;
+    if (a.scope_type === 'tenant') scope = { type: 'tenant' };
+    else if (a.scope_type === 'location' && a.location_id)
+      scope = { type: 'location', locationId: a.location_id.toLowerCase() };
+    else throw bad('role_assignments', 'invalid');
+    const key = `${roleId}@${scope.type === 'location' ? scope.locationId : '*'}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ roleId, scope });
+  }
+  return out;
+}
+
+/** Is any of these roles the locked Tenant admin role, or one holding a permission a client may never hold? */
+async function anyAdminRole(tx: TenantTx, roleIds: string[]): Promise<boolean> {
+  if (roleIds.length === 0) return false;
+  const system = await tx.db
+    .selectFrom('iam.role')
+    .select('id')
+    .where('id', 'in', roleIds)
+    .where('is_system', '=', true)
+    .executeTakeFirst();
+  if (system) return true;
+  const admin = await tx.db
+    .selectFrom('iam.role_permission')
+    .select('role_id')
+    .where('role_id', 'in', roleIds)
+    .where('permission', 'in', [...CLIENT_FORBIDDEN_PERMISSIONS])
+    .executeTakeFirst();
+  return admin !== undefined;
+}
+
 export function registerServiceClientRoutes(
   app: FastifyInstance,
   deps: {
@@ -199,6 +263,8 @@ export function registerServiceClientRoutes(
     log: BoundLogger;
     /** the token endpoint is served only when the platform signing key is configured */
     tokens?: Promise<ServiceTokenEndpoint> | undefined;
+    /** the permission catalogue (default: the platform's), for the escalation rule on role changes */
+    catalogue?: PermissionCatalogue;
   },
 ): void {
   void app.register(async (scope) => {
@@ -276,6 +342,7 @@ function tokenRoute(
 
 function adminRoutes(app: FastifyInstance, deps: Parameters<typeof registerServiceClientRoutes>[1]): void {
   const { pipeline, clock } = deps;
+  const catalogue = deps.catalogue ?? platformPermissions();
 
   app.get(
     BASE,
@@ -334,6 +401,122 @@ function adminRoutes(app: FastifyInstance, deps: Parameters<typeof registerServi
         return { data: grants };
       });
       return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  interface GrantsBody {
+    role_assignments: { role_id: string; scope_type: 'tenant' | 'location'; location_id?: string | null }[];
+  }
+  // M10-22 (review 3 M5; PADR-044, 040, 092): replace a client's role assignments. service_clients.manage AND roles.manage
+  // or roles.assign, a Membership caller and a fresh second factor (a key's powers change, as when a key is added); then
+  // the escalation rule and its mirror (roles.ts, audited denials). A client is a key, not a person: only the tenant and
+  // Location scopes (it treats nobody), and never the locked Tenant admin role or a role holding a permission in
+  // CLIENT_FORBIDDEN_PERMISSIONS (owner decision 2026-12-21; 400 `admin_role`). A disabled client may only lose roles.
+  app.put<{ Params: { id: string }; Body: GrantsBody }>(
+    `${BASE}/:id/grants`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['role_assignments'],
+          additionalProperties: NOTHING,
+          properties: {
+            role_assignments: {
+              type: 'array',
+              maxItems: 50,
+              items: {
+                oneOf: [
+                  {
+                    type: 'object',
+                    required: ['role_id', 'scope_type'],
+                    additionalProperties: NOTHING,
+                    properties: {
+                      role_id: UUID,
+                      scope_type: { const: 'tenant' },
+                      location_id: { type: 'null' },
+                    },
+                  },
+                  {
+                    type: 'object',
+                    required: ['role_id', 'scope_type', 'location_id'],
+                    additionalProperties: NOTHING,
+                    properties: { role_id: UUID, scope_type: { const: 'location' }, location_id: UUID },
+                  },
+                ],
+              },
+            },
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['data'],
+            properties: { data: { type: 'array', items: grantSchema } },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        // the rights first, the same 403 whatever the id or the body
+        const actor = await manager(p, req);
+        await requireRoleAssign(p.access);
+        if (req.validationError) throw invalid(req.validationError);
+        if (!(await freshFactor(p.tx, actor, clock.now()))) throw new ProblemError('second_factor_required');
+        const id = req.params.id;
+        const client = await lockClient(p.tx, id);
+        if (!client) throw new ProblemError('not_found');
+        const wanted = dedupeClientAssignments(req.body.role_assignments);
+        await mustExist(p.tx, 'iam.role', [...new Set(wanted.map((a) => a.roleId))]);
+        await mustExist(p.tx, 'platform.location', [
+          ...new Set(wanted.flatMap((a) => (a.scope.type === 'location' ? [a.scope.locationId] : []))),
+        ]);
+        if (client.status !== 'active' && wanted.length > 0) throw bad('role_assignments', 'client_disabled');
+        if (
+          await anyAdminRole(
+            p.tx,
+            wanted.map((a) => a.roleId),
+          )
+        )
+          throw bad('role_assignments', 'admin_role');
+
+        const before = await listServiceClientGrants(p.tx, id);
+        const target = { kind: 'service_client' as const, id };
+        const ctx = {
+          tx: p.tx,
+          catalogue,
+          actor: { kind: p.principal.kind, id: p.principal.id },
+          actorGrants: await p.access.grants(),
+          correlationId: actor.correlationId,
+        };
+        // returned, not thrown: a denial's audit row must commit (nothing else was written)
+        const away = await takeAwayDecision(ctx, target, wanted, clock.now());
+        if (!away.ok) return { status: 403, body: problemBody('forbidden') as never };
+        const decision = await replaceAssignments(ctx, target, wanted);
+        if (!decision.ok) return { status: 403, body: problemBody('forbidden') as never };
+        await audit(p.tx, {
+          actorType: 'membership',
+          actorId: actor.membershipId,
+          action: 'service_client.roles_changed',
+          entityType: 'service_client',
+          entityId: id,
+          correlationId: actor.correlationId,
+          data: {
+            before_role_ids: (before ?? []).map((g) => g.role_id),
+            before_scope_types: (before ?? []).map((g) => g.scope_type),
+            before_location_ids: (before ?? []).map((g) => g.location_id),
+            after_role_ids: wanted.map((a) => a.roleId),
+            after_scope_types: wanted.map((a) => a.scope.type),
+            after_location_ids: wanted.map((a) => (a.scope.type === 'location' ? a.scope.locationId : null)),
+          },
+        });
+        return { status: 200, body: { data: (await listServiceClientGrants(p.tx, id)) ?? [] } };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      reply.header('cache-control', 'no-store');
+      if (r.status !== 200) return reply.code(r.status).type(PROBLEM_CONTENT_TYPE).send(r.body);
+      return reply.code(200).send(r.body);
     },
   );
 

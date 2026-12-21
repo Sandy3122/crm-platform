@@ -207,7 +207,9 @@ function ifMatch(req: FastifyRequest): string {
 }
 
 /** roles.manage or roles.assign (M10-20, PADR-096): to read the roles and to change who holds them */
-async function requireRoleAssign(access: { can(permission: string): Promise<boolean> }): Promise<void> {
+export async function requireRoleAssign(access: {
+  can(permission: string): Promise<boolean>;
+}): Promise<void> {
   for (const p of ROLE_ASSIGN_PERMISSIONS) if (await access.can(p)) return;
   throw new ProblemError('forbidden');
 }
@@ -634,7 +636,7 @@ export function dedupe(
 }
 
 /** Every id must name a row of the tenant (row level security hides another tenant's): otherwise 404. */
-async function mustExist(
+export async function mustExist(
   tx: TenantTx,
   table: 'iam.role' | 'platform.location',
   ids: string[],

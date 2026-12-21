@@ -2827,10 +2827,14 @@ export interface paths {
         };
         /**
          * The role assignments of a service client
-         * @description Needs `service_clients.manage` and a signed-in staff member. Grants are changed through the role-assignment routes. Another tenant's client, an unknown and a malformed id all answer the same 404.
+         * @description Needs `service_clients.manage` and a signed-in staff member. Grants are changed with `PUT` on this path. Another tenant's client, an unknown and a malformed id all answer the same 404.
          */
         get: operations["listServiceClientGrants"];
-        put?: never;
+        /**
+         * Replace the role assignments of a service client
+         * @description M10-22. Needs `service_clients.manage`, `roles.manage` or `roles.assign`, a signed-in staff member (a service client is refused) and a second factor within the last 10 minutes (403 `second_factor_required`). The escalation rule and its mirror apply as for a person (PADR-040): the caller must hold what it gives and what it takes away; a refusal is 403 `forbidden` and is audited (`access.escalation_denied`). A client is a key, not a person: only the `tenant` and `location` scopes, and never the locked Tenant admin role or a role holding an admin-tier permission, `members.manage` or `security.manage` (400, error code `admin_role`). A disabled client may only lose roles (400 `client_disabled`). A change is audited (`service_client.roles_changed`, ids and codes only). Another tenant's client, an unknown or malformed id, an unknown role and an unknown Location answer the same 404. The new set takes effect at the client's next request.
+         */
+        put: operations["replaceServiceClientGrants"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5357,6 +5361,23 @@ export interface components {
             location_id: string | null;
             /** Format: date-time */
             expires_at: string | null;
+        };
+        ServiceClientGrantsChange: {
+            /** @description The complete new set; an empty list takes every role away. */
+            role_assignments: ({
+                /** Format: uuid */
+                role_id: string;
+                /** @enum {string} */
+                scope_type: "tenant";
+                location_id?: null;
+            } | {
+                /** Format: uuid */
+                role_id: string;
+                /** @enum {string} */
+                scope_type: "location";
+                /** Format: uuid */
+                location_id: string;
+            })[];
         };
         ServiceClientGrantList: {
             data: components["schemas"]["ServiceClientGrant"][];
@@ -13982,6 +14003,45 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    replaceServiceClientGrants: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceClientGrantsChange"];
+            };
+        };
+        responses: {
+            /** @description The client's role assignments after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceClientGrantList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

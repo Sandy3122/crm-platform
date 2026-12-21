@@ -285,7 +285,15 @@ export function buildServer(deps: {
       }))
     : undefined;
   tokens?.catch(() => undefined); // surfaced by listen() below, never as an unhandled rejection
-  registerServiceClientRoutes(app, { pipeline, clock, db, limiter, log, tokens });
+  registerServiceClientRoutes(app, {
+    pipeline,
+    clock,
+    db,
+    limiter,
+    log,
+    tokens,
+    catalogue: deps.permissions ?? platformPermissions(),
+  });
   // The tenant's allowed operator access locations (M10-03): self-declared labels the request step checks
   registerOperatorAccessLocationRoutes(app, { pipeline, clock });
   // The tenant's sign-in policy (M10-04b); the pipeline's sign-in second-factor gate enforces it on every request

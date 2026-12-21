@@ -151,7 +151,8 @@ export interface Actor {
   correlationId: string;
 }
 
-async function freshFactor(tx: TenantTx, actor: Actor, now: Date): Promise<boolean> {
+/** Whether the calling Membership's session has a fresh second factor (the step-up of PADR-092; M10-22 uses it too). */
+export async function freshFactor(tx: TenantTx, actor: Actor, now: Date): Promise<boolean> {
   const identityId = await identityOfMembership(tx, actor.membershipId);
   return (
     identityId !== null &&
