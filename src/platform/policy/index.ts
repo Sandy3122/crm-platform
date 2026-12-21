@@ -20,6 +20,7 @@ export {
   claimUseAlert,
   createBreakGlassGrant,
   getBreakGlassGrant,
+  holdsBreakGlass,
   listActiveBreakGlassGrants,
   revokeBreakGlassGrant,
   scrubBreakGlassGrantsOfContacts,
@@ -32,6 +33,7 @@ export {
   type PermissionDef,
   platformPermissions,
   ROLE_ASSIGN_PERMISSIONS,
+  ROLE_SWITCH_PERMISSIONS,
   SCOPE_TYPES,
   type ScopeType,
 } from './catalogue.ts';
