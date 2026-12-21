@@ -5,7 +5,8 @@
 // (the API says so with `is_system`), so its boxes are read-only (still reachable by keyboard, announced as read-only
 // and tied to the note that says why); they show what the role really holds. A box with a change on its way ignores
 // further clicks but stays focusable, so a keyboard user never loses their place. Changing any other permission of
-// a role is a later task: this screen only handles these three, and the platform decides what each one means.
+// a role is a later task: this screen only handles these three and, since M10-21, emergency access (`break_glass.use`);
+// the platform decides what each one means.
 import { Lock, ShieldCheck } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ApiError, isForbidden, problemMessage } from '@/api/errors';
@@ -22,6 +23,8 @@ const COLUMNS: { key: FieldVisibilityPermission; label: () => string }[] = [
   { key: 'sensitive_data.view', label: () => t('settings.fieldVisibility.col.sensitive', 'Sensitive data') },
   { key: 'health_data.view', label: () => t('settings.fieldVisibility.col.health', 'Health data') },
   { key: 'clinical_record.view', label: () => t('settings.fieldVisibility.col.clinical', 'Clinical record') },
+  // M10-21 (PADR-033): open one patient the role does not otherwise see, for a short time, with a reason; audited
+  { key: 'break_glass.use', label: () => t('settings.fieldVisibility.col.breakGlass', 'Emergency access') },
 ];
 
 const cellKey = (roleId: string, permission: string) => `${roleId}:${permission}`;
@@ -86,7 +89,7 @@ export function Component() {
       title={t('settings.fieldVisibility.title', 'Field visibility')}
       description={t(
         'settings.fieldVisibility.description',
-        'Which roles can see sensitive data, health data and the clinical record. Changes apply as soon as they are saved.',
+        'Which roles can see sensitive data, health data and the clinical record, and which can use emergency access. Changes apply as soon as they are saved; taking emergency access away also ends access already in use.',
       )}
       {...(query.status === 'success' ? { count: roles.length } : {})}
     >
@@ -114,7 +117,13 @@ export function Component() {
             {failure}
           </p>
         ) : null}
-        <div className="overflow-auto rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)]">
+        {/* a scroll area a keyboard can reach: four columns may not fit a narrow screen (as TableRegion in reports) */}
+        <section
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable (WCAG 2.1.1)
+          tabIndex={0}
+          aria-label={t('settings.fieldVisibility.title', 'Field visibility')}
+          className="overflow-auto rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+        >
           <table
             aria-label={t('settings.fieldVisibility.title', 'Field visibility')}
             className="w-full border-separate border-spacing-0 text-[length:var(--text-sm)]"
@@ -195,7 +204,7 @@ export function Component() {
               ))}
             </tbody>
           </table>
-        </div>
+        </section>
       </RecordList>
     </SettingsPage>
   );

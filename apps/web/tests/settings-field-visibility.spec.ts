@@ -16,7 +16,8 @@ const perm = (key: string, module: string, description: string) => ({ key, modul
 const SENSITIVE = perm('sensitive_data.view', 'platform', 'See sensitive details');
 const HEALTH = perm('health_data.view', 'platform', 'See health details');
 const CLINICAL = perm('clinical_record.view', 'platform', 'See the clinical record');
-const CATALOGUE = [perm('inquiries.view', 'inquiries', 'See leads'), SENSITIVE, HEALTH, CLINICAL];
+const BREAK_GLASS = perm('break_glass.use', 'platform', 'Open one Contact you do not treat, briefly, with a reason (audited)');
+const CATALOGUE = [perm('inquiries.view', 'inquiries', 'See leads'), SENSITIVE, HEALTH, CLINICAL, BREAK_GLASS];
 
 const role = (roleId: string, name: string, permissions: unknown[], over: Record<string, unknown> = {}) => ({
   id: roleId,
@@ -28,7 +29,7 @@ const role = (roleId: string, name: string, permissions: unknown[], over: Record
 });
 const ADMIN_ROLE = role(ADMIN, 'Tenant admin', CATALOGUE, { is_system: true });
 const FRONT_ROLE = role(FRONT, 'Test front desk', [CATALOGUE[0], SENSITIVE]);
-const DOCTOR_ROLE = role(DOCTOR, 'Test doctor', [CATALOGUE[0], SENSITIVE, HEALTH, CLINICAL]);
+const DOCTOR_ROLE = role(DOCTOR, 'Test doctor', [CATALOGUE[0], SENSITIVE, HEALTH, CLINICAL, BREAK_GLASS]);
 const rolesList = json({ data: [ADMIN_ROLE, FRONT_ROLE, DOCTOR_ROLE], catalogue: CATALOGUE });
 
 const box = (page: import('@playwright/test').Page, roleName: string, column: string) =>
@@ -54,7 +55,7 @@ test.describe('field visibility', () => {
     await page.goto(PATH);
     await expect(page.getByRole('heading', { name: 'Field visibility', level: 1 })).toBeVisible();
     const table = page.getByRole('table', { name: 'Field visibility' });
-    for (const name of ['Sensitive data', 'Health data', 'Clinical record']) {
+    for (const name of ['Sensitive data', 'Health data', 'Clinical record', 'Emergency access']) {
       await expect(table.getByRole('columnheader', { name })).toBeVisible();
     }
     await expect(table.getByRole('row')).toHaveCount(4); // header + 3 roles
