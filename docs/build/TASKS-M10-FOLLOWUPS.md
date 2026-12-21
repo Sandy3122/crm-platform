@@ -125,8 +125,32 @@ that role (PADR-040 self-change rule, the screen says so); L3 giving the permiss
 most four hours) makes that grant work again; the screen's "1 people" badge has no plural (older, both role screens).
 
 ## M10-22 Grant permissions to a service client (review 3, M5)
-Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-044, 092
-- [ ] A tenant admin grants and removes permissions on a service client; a client without a grant gets 403.
+Status: done (Claude Code, 2026-12-21) · Depends on: none · Migration: no · Decisions: PADR-044, 092, 040
+- [x] A tenant admin grants and removes permissions on a service client; a client without a grant gets 403.
+  Evidence: `PUT /v1/service-clients/{id}/grants` (`src/platform/http/routes/service-clients.ts`; contract in
+  `api/openapi.yaml`): the complete new set of roles, tenant or Location scope; `service_clients.manage` and
+  `roles.manage` or `roles.assign`, a Membership caller and a fresh second factor; the escalation rule and its mirror
+  (audited denials); audited `service_client.roles_changed` (ids and codes only). Tests: `test/service-client-grants.test.ts`
+  (a client without a role gets 403 on `GET /v1/locations`, 200 after the grant at its next request, 403 again after an
+  empty set; Location scope; each refused caller; escalation and mirror; admin roles refused; treating scope refused; a
+  disabled client only loses roles; another tenant's client, role and Location are the same 404).
+
+Owner decision (2026-12-21): a service client never gets the locked Tenant admin role or a role holding an admin-tier
+permission, `members.manage` or `security.manage` (`CLIENT_FORBIDDEN_PERMISSIONS`; 400 `admin_role`): a client is a key,
+not a person, it cannot answer the sign-in policy's second factor, and a leaked key must not carry admin powers. The
+guard is at assignment; permissions are not filtered when a client's grants load (an existing test lets a client read
+the sign-in policy). Optional hardening for later: also drop those permissions at load time for service clients.
+
+Mutation checks (each broke a named test, code restored): no admin-role check; no step-up; no mirror check; no
+disabled check. The route's own roles.manage/roles.assign check is backed by the same check in `replaceAssignments`
+(two layers), so removing only the route's check is not visible from outside.
+
+Review: isolation-auditor SAFE TO MERGE (no high or medium). Lows done in this task: LOW-1 a test pins that neither
+the role switch nor a template top-up can add a forbidden permission to a role a client may hold (mutation-checked);
+LOW-2 the scope is switched explicitly, never tenant-wide by default; LOW-3 the Location test shows the client sees
+only its Location, a `roles.assign`-only admin succeeds, and the 404s are compared whole. Owner note from the review:
+`retention.manage`, `integrations.manage`, `export.run`, `locations.manage` and `workflows.publish` stay grantable to a
+client; add any of them to `CLIENT_FORBIDDEN_PERMISSIONS` if the owner counts them as admin.
 
 Low, named: sending invites had no rate limit (`src/platform/http/routes/invites.ts`). Folded into M10-20 (owner
 2026-12-21).

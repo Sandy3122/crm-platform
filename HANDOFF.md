@@ -9,8 +9,10 @@ M11 (Signup, plans, usage; plan first, payment provider is the owner's MCQ).
 - M10-18 merged (PR #217). M10-19 merged (PR #218).
 - M10-20 merged (PR #219): new permission `roles.assign` (PADR-096), Clinic admin template gives roles, one-time
   top-up through `tools/ops/backfill-role-templates.ts`, invite rate limit.
-- M10-21 built on `m10-21-doctor-break-glass` (see its PR): Doctor template holds `break_glass.use`; the Field
-  visibility switch ("Emergency access") turns it on or off per role; it counts in any scope (`holdsBreakGlass`).
+- M10-21 merged (PR #220): Doctor template holds `break_glass.use`; the Field visibility switch ("Emergency access")
+  turns it on or off per role; it counts in any scope (`holdsBreakGlass`).
+- M10-22 built on `m10-22-service-client-grants` (see its PR): `PUT /v1/service-clients/{id}/grants`; no admin roles for
+  service clients. Every M10 follow-up is built.
 
 ## Key decisions (owner, 2026-12-21)
 - Browser tests: only the specs for what changed; one full run per milestone close.
@@ -18,10 +20,11 @@ M11 (Signup, plans, usage; plan first, payment provider is the owner's MCQ).
   command, and only when the role still has the template's earlier shape. PADR-096 accepted. Next number PADR-097.
 - M10-21: emergency access counts for any doctor who holds it, at any scope (carries out PADR-033, no new PADR). The
   backfill never re-adds a permission someone switched by hand (an audited `role_permission.changed` row).
+- M10-22: a service client never gets the Tenant admin role or a role with an admin-tier permission, `members.manage`
+  or `security.manage`.
 
 ## Next steps
-1. M10-22: a route to give service clients roles (`iam.role_assignment.service_client_id` exists; no migration).
-2. M11 plan.
+1. M11 (Signup, plans, usage): plan first in plan mode; the payment provider is the owner's MCQ.
 
 ## Owner items still open
 Bundle at ~557.7 of 560 kB; go-live settings (SMTP, identity keys, `CRM_OPERATOR_ISSUERS`) at deployment; run the
