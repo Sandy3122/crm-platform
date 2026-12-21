@@ -2,6 +2,7 @@ import { Outlet } from 'react-router';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { t } from '@/records/t';
 import { CommandPalette, useCommandPalette } from './command-palette';
+import { PolicyHoldDialog } from './policy-hold-dialog';
 import { BottomBar, Sidebar } from './sidebar';
 import { TopBar } from './top-bar';
 
@@ -38,6 +39,7 @@ export function AppShell() {
       </div>
       <BottomBar />
       <CommandPalette open={open} onOpenChange={setOpen} />
+      <PolicyHoldDialog />
     </div>
   );
 }
