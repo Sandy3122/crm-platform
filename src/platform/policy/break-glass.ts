@@ -6,6 +6,7 @@
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import type { Logger, MetricsRegistry } from '../log/index.ts';
+import type { Grants } from './grants.ts';
 
 export const BREAK_GLASS_REASONS = ['emergency', 'covering_colleague', 'referral', 'other'] as const;
 export type BreakGlassReason = (typeof BREAK_GLASS_REASONS)[number];
@@ -14,6 +15,16 @@ export const BREAK_GLASS_MAX_MINUTES = 240;
 /** One alert per grant per this long for reads through it; every read is still audited. */
 export const BREAK_GLASS_ALERT_INTERVAL_MS = 10 * 60_000;
 export const BREAK_GLASS_NOTE_MAX = 300;
+
+/**
+ * May this person use break-glass at all? `break_glass.use` counts in ANY scope (owner decision 2026-12-21, M10-21):
+ * the Doctor role is usually given at the treating-doctor or a Location scope (PADR-033), and the grant it allows is
+ * already narrow (one named Contact, at most four hours, a reason, an alert, every read audited). Checked at access
+ * time on every read too, so taking the permission away closes every open grant.
+ */
+export function holdsBreakGlass(grants: Grants): boolean {
+  return grants.hasInAnyScope('break_glass.use');
+}
 
 export interface BreakGlassGrantRow {
   id: string;

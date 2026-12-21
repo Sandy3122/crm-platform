@@ -6,7 +6,7 @@
 //    Contact), then the retention-hold rule the caller names (see HeldRule in retention.ts).
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
-import { activeBreakGlassGrant, type Grants } from '../../platform/policy/index.ts';
+import { activeBreakGlassGrant, type Grants, holdsBreakGlass } from '../../platform/policy/index.ts';
 import { treatingScopeOf, treats } from '../../platform/relationship/index.ts';
 import type { ContactRecord } from './commands.ts';
 import { type HeldRule, passesHold } from './retention.ts';
@@ -72,7 +72,7 @@ async function doorFor(
   // an unexpired, unrevoked break-glass grant for exactly this Contact. Its fields are read with the caller's treating
   // grants lifted, as for a patient they treat; the retention-hold check uses the plain grants. The permission itself
   // is checked at access time too: taking `break_glass.use` away closes every open grant.
-  if (!breakGlass || principal.kind !== 'membership' || !grants.has('break_glass.use')) return undefined;
+  if (!breakGlass || principal.kind !== 'membership' || !holdsBreakGlass(grants)) return undefined;
   const grant = await activeBreakGlassGrant(tx, principal.id, rec.id, clock.now());
   if (!grant) return undefined;
   return { treated: false, breakGlassGrantId: grant.id, grants: grants.asTreating(), heldGrants: grants };
