@@ -7,8 +7,11 @@
 //       creates the missing templates, one transaction per tenant, and writes one audit row in each tenant that got
 //       something (operator, ticket, role codes and counts)
 //
-// CREATE ONLY: a role that already has a template's name is never touched (reported as taken). Safe to repeat: a second
-// run changes nothing. Tenants are the active and suspended ones (runnableTenantIds); a tenant still being provisioned
+// Templates are CREATE ONLY: a role that already has a template's name is not re-shaped (reported as taken). The one
+// exception is a template's later additions (TEMPLATE_TOP_UPS, M10-20: "Clinic admin" gains roles.manage and
+// forms.submit): an existing non-system role of that name gains exactly those, nothing else. The dry run lists them per
+// tenant; read it before --yes, because a role a person made with that name would gain them too. Safe to repeat: a
+// second run changes nothing. Tenants are the active and suspended ones (runnableTenantIds); a tenant still being provisioned
 // or offboarded is left alone. Handle and ticket are short codes (letters, digits, . _ : -), never a name or an e-mail
 // address: they are stored in each tenant's audit log.
 // Exit codes: 0 done; 2 refused (nothing changed); 3 INCOMPLETE (some tenants failed: their ids are printed; run the
@@ -70,6 +73,8 @@ try {
     console.log(
       `tenant ${r.tenantId}: ${verb} ${r.created.length} (${r.created.join(', ') || 'none'}); name already taken ${r.skippedNameTaken.length} (${r.skippedNameTaken.join(', ') || 'none'})`,
     );
+    for (const u of r.toppedUp)
+      console.log(`tenant ${r.tenantId}: role "${u.name}" ${args.yes ? 'gained' : 'would gain'} ${u.added.join(', ')}`);
   }
   const failed = results.filter((r) => r.error);
   for (const r of failed) console.error(`NOT DONE: tenant ${r.tenantId} (${r.error})`);

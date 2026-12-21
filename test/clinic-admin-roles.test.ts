@@ -1,0 +1,335 @@
+// M10-20 (review 3 M3 and L1; owner decisions 2026-12-21): the Clinic admin template carries roles.manage and
+// forms.submit, so a clinic admin can give the people it invites Manager, Front desk, Call centre or Clinic admin, and
+// never Doctor or Marketing (the escalation rule: nobody gives more than they hold). Existing tenants gain the two
+// permissions only through the operator backfill (dry run first, audited), never by themselves. Invites are limited
+// per hour per admin and per tenant. Real PostgreSQL, real HTTP; synthetic data only.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildPermissionCatalogue } from '../src/app/compose.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
+import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
+import { createInviteService } from '../src/platform/identity/invite.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import {
+  backfillRoleTemplates,
+  ensureRoleTemplates,
+  ROLE_TEMPLATES,
+} from '../src/platform/policy/role-templates.ts';
+import { type ApiHarness, makeSession, startApi, withSession } from './support/api.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { OutboxMailer, testKeys } from './support/identity.ts';
+
+declare global {
+  interface Response {
+    // biome-ignore lint/suspicious/noExplicitAny: test responses are read as loose JSON
+    json(): Promise<any>;
+  }
+}
+
+const catalogue = buildPermissionCatalogue();
+const clock = new TestClock('2026-12-21T08:00:00Z');
+let t: TestDb;
+let api: ApiHarness;
+let keys: IdentityKeys;
+let seq = 0;
+
+beforeAll(async () => {
+  t = await createTestDb();
+  keys = testKeys();
+  const mail = new OutboxMailer();
+  api = await startApi(t.db, clock, {
+    permissions: catalogue,
+    // small limits so the test reaches them; production defaults are 30 per admin and 100 per tenant per hour
+    rateLimit: { invitesPerInviterPerHour: 2, invitesPerTenantPerHour: 3 },
+    invites: createInviteService({
+      db: t.db,
+      clock,
+      mailer: mail,
+      keys,
+      appOrigin: 'https://app.example.invalid',
+    }),
+  });
+}, 60_000);
+afterAll(async () => {
+  await api?.stop();
+  await t?.dispose();
+});
+
+const url = (path: string) => `${api.base}${path}`;
+const send = (
+  method: string,
+  cookie: string,
+  path: string,
+  body?: unknown,
+  extra: Record<string, string> = {},
+) =>
+  fetch(url(path), {
+    method,
+    ...withSession(cookie, {
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      'idempotency-key': uuidv7(),
+      ...extra,
+    }),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    redirect: 'manual',
+  });
+const invite = (cookie: string) =>
+  send('POST', cookie, '/v1/memberships/invites', { email: `invitee-${++seq}@example.invalid` });
+
+/** role name -> id for the tenant's roles */
+const roleIds = (tenantId: string) =>
+  t.db.withTenant(tenantId, async (tx) => {
+    const rows = await tx.db.selectFrom('iam.role').select(['id', 'name']).execute();
+    return new Map(rows.map((r) => [r.name, r.id]));
+  });
+const permissionsOf = (tenantId: string, roleId: string) =>
+  t.db.withTenant(tenantId, async (tx) =>
+    (
+      await tx.db
+        .selectFrom('iam.role_permission')
+        .select('permission')
+        .where('role_id', '=', roleId)
+        .execute()
+    )
+      .map((r) => r.permission)
+      .sort(),
+  );
+const assignmentsOf = (tenantId: string, membershipId: string) =>
+  t.db.withTenant(tenantId, async (tx) =>
+    (
+      await sql<{
+        role_id: string;
+      }>`select role_id from iam.role_assignment where membership_id = ${membershipId}`.execute(tx.db)
+    ).rows.map((r) => r.role_id),
+  );
+
+/** a tenant with the six templates and a person holding only the "Clinic admin" template role, tenant-wide */
+async function clinicWithAdmin(label: string) {
+  const tenant = await makeTenant(t.db, `M10-20 ${label} ${++seq}`);
+  await ensureRoleTemplates(t.db, { tenantId: tenant.tenantId, catalogue });
+  const roles = await roleIds(tenant.tenantId);
+  const m = await addStaffMember(t.db, keys, {
+    tenantId: tenant.tenantId,
+    email: `clinic-admin-${++seq}@example.invalid`,
+  });
+  await t.db.withTenant(tenant.tenantId, (tx) =>
+    tx.db
+      .insertInto('iam.role_assignment')
+      .values({
+        role_id: roles.get('Clinic admin') as string,
+        membership_id: m.membershipId,
+        scope_type: 'tenant',
+        location_id: null,
+      })
+      .execute(),
+  );
+  // no extra grants: the session holds exactly what the Clinic admin template gives
+  const cookie = await makeSession(t.db, tenant.tenantId, m.membershipId, clock.now(), []);
+  return { tenantId: tenant.tenantId, roles, adminId: m.membershipId, cookie };
+}
+
+async function etagOf(cookie: string, memberId: string): Promise<string> {
+  const res = await fetch(url('/v1/members?limit=100'), withSession(cookie));
+  expect(res.status).toBe(200);
+  const found = (await res.json()).data.find((m: { id: string }) => m.id === memberId);
+  expect(found, 'the invitee is listed').toBeDefined();
+  return found.etag.startsWith('"') ? found.etag : `"${found.etag}"`;
+}
+const giveRoles = async (cookie: string, memberId: string, roleIdsToGive: string[]) =>
+  send(
+    'PATCH',
+    cookie,
+    `/v1/members/${memberId}`,
+    { role_assignments: roleIdsToGive.map((role_id) => ({ role_id, scope_type: 'tenant' })) },
+    { 'if-match': await etagOf(cookie, memberId) },
+  );
+
+describe('Clinic admin template gives roles to the people it invites (M10-20)', () => {
+  it('a Clinic admin invites a person and gives them Front desk, Call centre and Manager; the roles are stored', async () => {
+    const c = await clinicWithAdmin('gives');
+    const res = await invite(c.cookie);
+    expect(res.status).toBe(202);
+    const invitee = (await res.json()).membership_id as string;
+    expect(await assignmentsOf(c.tenantId, invitee)).toEqual([]); // an invite grants no role
+
+    for (const name of ['Front desk', 'Call centre', 'Manager']) {
+      const r = await giveRoles(c.cookie, invitee, [c.roles.get(name) as string]);
+      expect(r.status, name).toBe(200);
+      expect(await assignmentsOf(c.tenantId, invitee), name).toEqual([c.roles.get(name)]);
+    }
+  });
+
+  it('the escalation rule still binds it: Doctor and Marketing are refused 403, nothing changes, and it cannot change its own roles', async () => {
+    const c = await clinicWithAdmin('refused');
+    const invitee = (await (await invite(c.cookie)).json()).membership_id as string;
+    const frontDesk = c.roles.get('Front desk') as string;
+    expect((await giveRoles(c.cookie, invitee, [frontDesk])).status).toBe(200);
+
+    for (const name of ['Doctor', 'Marketing']) {
+      const r = await giveRoles(c.cookie, invitee, [c.roles.get(name) as string]);
+      expect(r.status, name).toBe(403);
+      expect((await r.json()).code).toBe('forbidden');
+      expect(await assignmentsOf(c.tenantId, invitee), name).toEqual([frontDesk]); // unchanged
+    }
+    // nor may it give itself (or anyone) the locked Tenant admin role
+    const self = await send(
+      'PATCH',
+      c.cookie,
+      `/v1/members/${c.adminId}`,
+      { role_assignments: [{ role_id: c.roles.get('Manager'), scope_type: 'tenant' }] },
+      { 'if-match': await etagOf(c.cookie, c.adminId) },
+    );
+    expect(self.status).toBe(403);
+    expect(await assignmentsOf(c.tenantId, c.adminId)).toEqual([c.roles.get('Clinic admin')]);
+  });
+});
+
+describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20)', () => {
+  /** a tenant shaped like one provisioned before M10-20: its Clinic admin lacks roles.manage and forms.submit */
+  async function oldShapeTenant(label: string) {
+    const tenant = await makeTenant(t.db, `M10-20 old ${label} ${++seq}`);
+    await ensureRoleTemplates(t.db, { tenantId: tenant.tenantId, catalogue });
+    const roles = await roleIds(tenant.tenantId);
+    const clinicAdmin = roles.get('Clinic admin') as string;
+    await t.db.withTenant(tenant.tenantId, (tx) =>
+      tx.db
+        .deleteFrom('iam.role_permission')
+        .where('role_id', '=', clinicAdmin)
+        // the two M10-20 additions, plus one the clinic itself took away
+        .where('permission', 'in', ['roles.manage', 'forms.submit', 'export.run'])
+        .execute(),
+    );
+    return { tenantId: tenant.tenantId, roles, clinicAdmin };
+  }
+  const audits = (tenantId: string) =>
+    t.db.withTenant(tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.audit_log')
+        .select(['actor_type', 'data'])
+        .where('action', '=', 'access.role_templates_ensured')
+        .where('actor_type', '=', 'operator')
+        .execute(),
+    );
+
+  it('dry run changes nothing; the real run adds exactly roles.manage and forms.submit (never what the clinic took away), audited; a second run is a no-op; other roles and other tenants are untouched', async () => {
+    const A = await oldShapeTenant('a');
+    const B = await oldShapeTenant('b'); // not listed: must stay as it is
+    const before = await permissionsOf(A.tenantId, A.clinicAdmin);
+    const others = async (x: typeof A) =>
+      Promise.all(
+        [...x.roles.entries()]
+          .filter(([name]) => name !== 'Clinic admin')
+          .map(async ([name, id]) => [name, await permissionsOf(x.tenantId, id)]),
+      );
+    const othersBefore = await others(A);
+    const bBefore = await permissionsOf(B.tenantId, B.clinicAdmin);
+
+    const dry = await backfillRoleTemplates(t.db, {
+      tenantIds: [A.tenantId],
+      operator: 'ops.handle',
+      ticket: 'OPS-1020',
+      catalogue,
+      dryRun: true,
+    });
+    expect(dry[0]?.toppedUp).toEqual([{ name: 'Clinic admin', added: ['roles.manage', 'forms.submit'] }]);
+    expect(await permissionsOf(A.tenantId, A.clinicAdmin)).toEqual(before);
+    expect(await audits(A.tenantId)).toHaveLength(0);
+
+    const run = await backfillRoleTemplates(t.db, {
+      tenantIds: [A.tenantId],
+      operator: 'ops.handle',
+      ticket: 'OPS-1020',
+      catalogue,
+    });
+    expect(run[0]?.error).toBeUndefined();
+    expect(run[0]?.created).toEqual([]);
+    expect(run[0]?.toppedUp).toEqual([{ name: 'Clinic admin', added: ['roles.manage', 'forms.submit'] }]);
+    const after = await permissionsOf(A.tenantId, A.clinicAdmin);
+    expect(after).toEqual([...before, 'forms.submit', 'roles.manage'].sort());
+    expect(after).not.toContain('export.run'); // what the clinic took away stays away
+    expect(await others(A)).toEqual(othersBefore);
+    expect(await permissionsOf(B.tenantId, B.clinicAdmin)).toEqual(bBefore);
+
+    const rows = await audits(A.tenantId);
+    expect(rows).toHaveLength(1);
+    const text = JSON.stringify(rows[0]?.data);
+    expect(text).toContain('clinic_admin');
+    expect(text).toContain('OPS-1020');
+    for (const p of catalogue.list()) expect(text, p.key).not.toContain(p.key); // codes and counts only
+
+    const again = await backfillRoleTemplates(t.db, {
+      tenantIds: [A.tenantId],
+      operator: 'ops.handle',
+      ticket: 'OPS-1020',
+      catalogue,
+    });
+    expect(again[0]?.toppedUp).toEqual([]);
+    expect(await audits(A.tenantId)).toHaveLength(1);
+  });
+
+  it('provisioning never tops up: ensureRoleTemplates leaves an existing old-shape Clinic admin as it is', async () => {
+    const A = await oldShapeTenant('prov');
+    const before = await permissionsOf(A.tenantId, A.clinicAdmin);
+    await ensureRoleTemplates(t.db, { tenantId: A.tenantId, catalogue });
+    expect(await permissionsOf(A.tenantId, A.clinicAdmin)).toEqual(before);
+    expect(before).not.toContain('roles.manage');
+    // and a fresh tenant gets the new shape straight away
+    const fresh = await makeTenant(t.db, `M10-20 fresh ${++seq}`);
+    await ensureRoleTemplates(t.db, { tenantId: fresh.tenantId, catalogue });
+    const freshAdmin = (await roleIds(fresh.tenantId)).get('Clinic admin') as string;
+    const tpl = ROLE_TEMPLATES.find((r) => r.name === 'Clinic admin');
+    expect(await permissionsOf(fresh.tenantId, freshAdmin)).toEqual([...(tpl?.permissions ?? [])].sort());
+  });
+});
+
+describe('invites are rate limited per admin and per tenant (M10-20, review 3 L1)', () => {
+  it('an admin over its hourly limit gets 429 with Retry-After; the tenant limit holds across admins; another tenant is not affected; an hour later it works again', async () => {
+    const c = await clinicWithAdmin('limit');
+    const second = await addStaffMember(t.db, keys, {
+      tenantId: c.tenantId,
+      email: `second-admin-${++seq}@example.invalid`,
+    });
+    await t.db.withTenant(c.tenantId, (tx) =>
+      tx.db
+        .insertInto('iam.role_assignment')
+        .values({
+          role_id: c.roles.get('Clinic admin') as string,
+          membership_id: second.membershipId,
+          scope_type: 'tenant',
+          location_id: null,
+        })
+        .execute(),
+    );
+    const secondCookie = await makeSession(t.db, c.tenantId, second.membershipId, clock.now(), []);
+    const other = await clinicWithAdmin('limit-other');
+
+    expect((await invite(c.cookie)).status).toBe(202);
+    expect((await invite(c.cookie)).status).toBe(202);
+    const over = await invite(c.cookie); // 3rd from the same admin: per-admin limit is 2
+    expect(over.status).toBe(429);
+    expect((await over.json()).code).toBe('rate_limited');
+    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0);
+
+    expect((await invite(secondCookie)).status).toBe(202); // 3rd for the tenant: tenant limit is 3
+    expect((await invite(secondCookie)).status).toBe(429); // 4th for the tenant, though this admin sent only one
+
+    expect((await invite(other.cookie)).status).toBe(202); // another tenant has its own buckets
+
+    clock.advance(60 * 60 * 1000);
+    expect((await invite(c.cookie)).status).toBe(202);
+  });
+
+  it('a caller without members.manage gets 403 and spends nothing from the tenant limit', async () => {
+    const c = await clinicWithAdmin('limit-403');
+    const front = await addStaffMember(t.db, keys, {
+      tenantId: c.tenantId,
+      email: `front-${++seq}@example.invalid`,
+    });
+    const frontCookie = await makeSession(t.db, c.tenantId, front.membershipId, clock.now(), [
+      'contacts.view',
+    ]);
+    for (let i = 0; i < 5; i++) expect((await invite(frontCookie)).status).toBe(403);
+    expect((await invite(c.cookie)).status).toBe(202);
+    expect((await invite(c.cookie)).status).toBe(202);
+  });
+});
