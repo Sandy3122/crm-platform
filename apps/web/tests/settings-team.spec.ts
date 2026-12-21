@@ -116,6 +116,102 @@ test.describe('team', () => {
     });
   });
 
+  // M10-11 (milestone review HIGH-2): a treating-doctor scope used to be read as "Whole workspace" and saved back
+  // tenant-wide, so any edit gave a Doctor every patient's clinical data. The one added test of this file (15th): it is
+  // the regression test for that patient-privacy bug.
+  test('a treating-doctor role is shown as such and kept when another role is added', async ({ page }) => {
+    const DOCTOR = id('stage', 42);
+    const DORA = member(5, {
+      role_assignments: [{ role_id: DOCTOR, role_name: 'Test doctor', scope_type: 'treating_doctor', location_id: null }],
+    });
+    const api = recordWrites(
+      byMethod({ GET: page1([DORA]), PATCH: json({ id: DORA.id, status: 'active', etag: '"etag-z"' }) }),
+    );
+    const roles = json({
+      data: [
+        { id: DOCTOR, name: 'Test doctor', permissions: [CATALOGUE[0]], member_count: 1 },
+        { id: FRONT, name: 'Test front desk', permissions: [CATALOGUE[0]], member_count: 1 },
+      ],
+      catalogue: CATALOGUE,
+    });
+    await mockApi(page, { '/v1/members': api, '/v1/members/:id': api, '/v1/roles': roles });
+    await page.goto(TEAM);
+    const row = page.getByRole('row', { name: /test\.staff5@/ });
+    await expect(row).toContainText('Contacts they treat');
+    await expect(row).not.toContainText('Whole workspace');
+    await row.getByRole('button', { name: 'Roles' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Roles' });
+    await expect(sheet.getByRole('button', { name: /Applies to$/ }).first()).toContainText('Contacts they treat');
+    await sheet.getByRole('button', { name: 'Add a role' }).click();
+    await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Role', 'Test front desk');
+    await sheet.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Roles updated')).toBeVisible();
+    expectWrite(api.sent[0], {
+      method: 'PATCH',
+      path: `/v1/members/${DORA.id}`,
+      ifMatch: '"etag-5"',
+      body: {
+        role_assignments: [
+          { role_id: DOCTOR, scope_type: 'treating_doctor' },
+          { role_id: FRONT, scope_type: 'tenant' },
+        ],
+      },
+    });
+  });
+
+  // M10-11 isolation audit (MEDIUM): after a 412 the sheet kept the rows it opened with and sent them under the new
+  // ETag, so another admin's narrowing (whole workspace -> patients they treat) was silently undone. The 16th test of
+  // this file: it guards the same patient-privacy rule as the one above, on the concurrent path.
+  test('after a 412 Reload, the roles are read again: another admin’s narrower scope is kept', async ({ page }) => {
+    const DOCTOR = id('stage', 42);
+    const doctorAt = (scope_type: string, etag: string) =>
+      member(5, {
+        etag,
+        role_assignments: [{ role_id: DOCTOR, role_name: 'Test doctor', scope_type, location_id: null }],
+      });
+    let narrowed = false; // another admin narrows Dora while this one is editing
+    const list = (route: Parameters<ReturnType<typeof page1>>[0]) =>
+      page1([narrowed ? doctorAt('treating_doctor', '"etag-9"') : doctorAt('tenant', '"etag-5"')])(route);
+    const api = recordWrites(list, [
+      (route) => {
+        narrowed = true;
+        return refuse(412, 'precondition_failed', 'Changed by someone else')(route);
+      },
+      json({ id: id('contact', 45), status: 'active', etag: '"etag-10"' }),
+    ]);
+    const roles = json({
+      data: [
+        { id: DOCTOR, name: 'Test doctor', permissions: [CATALOGUE[0]], member_count: 1 },
+        { id: FRONT, name: 'Test front desk', permissions: [CATALOGUE[0]], member_count: 1 },
+      ],
+      catalogue: CATALOGUE,
+    });
+    await mockApi(page, { '/v1/members': api, '/v1/members/:id': api, '/v1/roles': roles });
+    await page.goto(TEAM);
+    await page.getByRole('row', { name: /test\.staff5@/ }).getByRole('button', { name: 'Roles' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Roles' });
+    await sheet.getByRole('button', { name: 'Add a role' }).click();
+    await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Role', 'Test front desk');
+    await sheet.getByRole('button', { name: 'Save changes' }).click();
+    await sheet.getByRole('button', { name: 'Reload' }).click();
+    await expect(sheet.getByRole('button', { name: /Applies to$/ }).first()).toContainText('Contacts they treat');
+    await sheet.getByRole('button', { name: 'Add a role' }).click();
+    await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Role', 'Test front desk');
+    await sheet.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Roles updated')).toBeVisible();
+    expectWrite(api.sent[1], {
+      method: 'PATCH',
+      path: `/v1/members/${id('contact', 45)}`,
+      ifMatch: '"etag-9"',
+      body: {
+        role_assignments: [
+          { role_id: DOCTOR, scope_type: 'treating_doctor' },
+          { role_id: FRONT, scope_type: 'tenant' },
+        ],
+      },
+    });
+  });
+
   test('the same role twice for the same place is caught in the form and nothing is sent', async ({ page }) => {
     const api = membersApi();
     await mockApi(page, { '/v1/members': api, '/v1/members/:id': api, '/v1/roles': roleList });
