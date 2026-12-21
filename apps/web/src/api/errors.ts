@@ -229,7 +229,7 @@ export function problemMessage(e: ApiError): string {
     case 'second_factor_required':
       return t(
         'api.problem.secondFactorRequired',
-        'Your workspace asks for a second factor before you can go on. Confirm it is you, then try again.',
+        'Your workspace asks for a second factor before you can go on. Confirm it’s you, then try again.',
       );
     case 'tenant_suspended':
       return t('api.problem.suspended', 'This organisation’s account is suspended.');

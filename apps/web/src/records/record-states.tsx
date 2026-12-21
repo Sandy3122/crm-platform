@@ -43,7 +43,7 @@ export function RecordProblem({ error, onRetry }: { error: unknown; onRetry?: ()
       // the sign-in policy holds the session: the one "Confirm it's you" dialog asks, this only says what is waiting
       return (
         <ErrorState
-          title={msg({ id: 'record.secondFactor.title', message: 'Confirm it is you to see this' })}
+          title={msg({ id: 'record.secondFactor.title', message: 'Confirm it’s you to see this' })}
           description={error instanceof ApiError ? problemMessage(error) : undefined}
           correlationId={error instanceof ApiError ? (error.correlationId ?? undefined) : undefined}
           onRetry={onRetry}

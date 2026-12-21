@@ -152,7 +152,7 @@ function Body({
         <DialogDescription>
           {t(
             'policyHold.description',
-            'Your workspace asks admins for a second factor before they go on. Confirm it once and this page loads.',
+            'This account needs a second factor before you go on. Confirm it once and this page loads.',
           )}
         </DialogDescription>
       </DialogHeader>
