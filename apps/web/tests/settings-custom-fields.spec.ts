@@ -92,10 +92,27 @@ test.describe('custom fields', () => {
         field_type: 'choice',
         required: true,
         filterable: false,
-        classification: 'normal',
         options: [{ label: 'Red' }, { label: 'Green' }],
       },
     });
+  });
+
+  test('Add: an untouched tier is left to the server, and a text field shows the workspace default (M10-18)', async ({ page }) => {
+    const api = listApi();
+    await mockApi(page, {
+      '/v1/custom-field-definitions': api,
+      '/v1/custom-field-settings': json({ free_text_default: 'health', version: 1 }),
+    });
+    await page.goto(PAGE);
+    await page.getByRole('button', { name: 'Add field' }).first().click();
+    const sheet = page.getByRole('dialog', { name: 'Add a custom field' });
+    await sheet.getByLabel('Name').fill('Allergies');
+    // a text field on a health-default workspace shows Health before anyone touches the choice
+    await expect(sheet.getByRole('button', { name: /Who can see the values/ })).toContainText('Health');
+    await sheet.getByRole('button', { name: 'Add field' }).click();
+    await expect(page.getByText('Field added')).toBeVisible();
+    expect(api.sent[0]?.body).not.toHaveProperty('classification');
+    expect(api.sent[0]?.body).toMatchObject({ key: 'allergies', field_type: 'text' });
   });
 
   test('Add: a bad code, no choices and a repeated choice are caught in the form and nothing is sent', async ({ page }) => {

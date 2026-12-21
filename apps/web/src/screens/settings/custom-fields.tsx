@@ -79,6 +79,16 @@ const classWord = (c: Classification): string => {
   }
 };
 
+// The tier a new text field gets when the admin does not choose one (PADR-093, M10-06). Only shown here: the form leaves
+// `classification` out unless the admin picks one, so the server's one rule decides (M10-18).
+function useFreeTextDefault() {
+  return useQuery({
+    queryKey: ['custom-field-settings'],
+    retry: false,
+    queryFn: async () => (await unwrap(await api().GET('/v1/custom-field-settings'))).free_text_default,
+  });
+}
+
 function useDefinitions(entity: Entity) {
   return useQuery({
     queryKey: [RESOURCE, entity],
@@ -108,7 +118,10 @@ function CreateForm({ entity, onClose }: { entity: Entity; onClose: () => void }
   const [options, setOptions] = useState('');
   const [required, setRequired] = useState(false);
   const [filterable, setFilterable] = useState(false);
-  const [cls, setCls] = useState<Classification>('normal');
+  // null until the admin picks a tier: then nothing is sent and the server applies the tenant's default (M10-18)
+  const [cls, setCls] = useState<Classification | null>(null);
+  const freeTextDefault = useFreeTextDefault();
+  const shownCls: Classification = cls ?? (type === 'text' ? (freeTextDefault.data ?? 'normal') : 'normal');
   const write = useWrite<components['schemas']['CustomFieldDefinitionCreate'], Created>({
     resource: RESOURCE,
     precondition: 'none',
@@ -161,7 +174,7 @@ function CreateForm({ entity, onClose }: { entity: Entity; onClose: () => void }
       field_type: type,
       required,
       filterable,
-      classification: cls,
+      ...(cls !== null ? { classification: cls } : {}),
       ...(type === 'choice' ? { options: lines.map((l) => ({ label: l })) } : {}),
     });
     if (done) {
@@ -236,9 +249,9 @@ function CreateForm({ entity, onClose }: { entity: Entity; onClose: () => void }
           'settings.fields.class.help',
           'Sensitive and health values are shown only to people with that data permission. It cannot be changed after you save.',
         )}
-        value={cls}
+        value={shownCls}
         options={CLASSES.map((x) => ({ id: x, label: classWord(x) }))}
-        onChange={(v) => setCls(CLASSES.find((x) => x === v) ?? 'normal')}
+        onChange={(v) => setCls(CLASSES.find((x) => x === v) ?? null)}
       />
       <Checkbox isSelected={required} onChange={setRequired}>
         {t('settings.fields.required', 'Required on new and edited records')}
