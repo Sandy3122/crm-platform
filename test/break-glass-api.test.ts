@@ -10,6 +10,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsModule from 'ajv-formats';
 import yaml from 'js-yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { getContact } from '../src/modules/contact/commands.ts';
 import {
   type ContactCtx,
   confirmMerge,
@@ -22,6 +23,7 @@ import {
   registerContactPermissions,
   registerContactRoutes,
 } from '../src/modules/contact/index.ts';
+import { contactReadable } from '../src/modules/contact/reach.ts';
 import { createBooking } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
@@ -830,7 +832,7 @@ describe('what the design promised and the audits asked for', () => {
       t.db,
       A.tenantId,
       { kind: 'membership', id: m.membershipId },
-      ['contacts.view', 'break_glass.use'],
+      ['contacts.view', 'contacts.manage', 'break_glass.use', 'health_data.view', 'clinical_record.view'],
       locA2,
     );
     const cookie = await makeSession(t.db, A.tenantId, m.membershipId, api.clock.now(), []);
@@ -838,6 +840,33 @@ describe('what the design promised and the audits asked for', () => {
     expect((await detail(cookie, target)).status).toBe(404);
     expect((await open(cookie, goodBody(target))).status).toBe(201);
     expect((await detail(cookie, target)).status).toBe(200);
+    // the fields of that one patient are read with the doctor's tiers counted for it (review N1), and only the tiers: a
+    // Location-scoped write permission stays at its Location
+    const view = await inTenant(A, async (tx) => {
+      const grants = await createAccess({
+        tx,
+        catalogue: permissions,
+        actor: { kind: 'membership', id: m.membershipId },
+        clock: api.clock,
+      }).grants();
+      const rec = await getContact(tx, target);
+      if (!rec) throw new Error('the target must exist');
+      const r = await contactReadable(
+        tx,
+        api.clock,
+        grants,
+        { kind: 'membership', id: m.membershipId },
+        rec,
+        {
+          breakGlass: true,
+          held: 'holders',
+        },
+      );
+      return r?.grants;
+    });
+    expect(view?.has('health_data.view', locA1)).toBe(true);
+    expect(view?.has('clinical_record.view', locA1)).toBe(true);
+    expect(view?.has('contacts.manage', locA1)).toBe(false);
   });
 
   it('a held Contact is the same 404 to open, and a hold placed after the grant closes it for a caller without retention_hold.view', async () => {
