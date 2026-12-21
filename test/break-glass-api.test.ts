@@ -775,6 +775,71 @@ describe('what the design promised and the audits asked for', () => {
     expect(stable(closed)).toEqual(stable(unknown));
   });
 
+  // M10-21 (owner decision 2026-12-21): the Doctor role is usually given at the treating-doctor or a Location scope
+  // (PADR-033), and break_glass.use counts in any scope; before, only a tenant-wide grant counted and such a doctor was
+  // refused while the role switch showed Emergency access on.
+  it('a doctor holding break_glass.use only at the treating scope opens one; taking it away closes it again', async () => {
+    const doc = await staff(A, 'treatonly', { treating: ['contacts.view', 'break_glass.use'] });
+    const target = await patient(A, `${NAME_MARK} Treat Scope`, locA1);
+    expect((await detail(doc.cookie, target)).status).toBe(404);
+    expect((await open(doc.cookie, goodBody(target))).status).toBe(201);
+    expect((await detail(doc.cookie, target)).status).toBe(200);
+    const list = await call('GET', doc.cookie, '/v1/break-glass');
+    expect(list.status).toBe(200);
+    expect((await list.json()).data.map((g: Json) => g.contact_id)).toContain(target);
+    await inTenant(A, ({ db }) =>
+      db
+        .deleteFrom('iam.role_permission')
+        .where('permission', '=', 'break_glass.use')
+        .where(
+          'role_id',
+          'in',
+          db
+            .selectFrom('iam.role_assignment')
+            .select('role_id')
+            .where('membership_id', '=', doc.membershipId),
+        )
+        .execute(),
+    );
+    expect((await detail(doc.cookie, target)).status).toBe(404);
+    expect((await open(doc.cookie, goodBody(target))).status).toBe(403);
+  });
+
+  it('a doctor holding break_glass.use only at a Location opens one from another Location', async () => {
+    const locA2 = await inTenant(
+      A,
+      async ({ db }) =>
+        (
+          await db
+            .insertInto('platform.location')
+            .values({
+              name: 'Glass A second',
+              country_code: 'AE',
+              time_zone: 'Asia/Dubai',
+              phone_country: 'AE',
+            })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        ).id,
+    );
+    const m = await addStaffMember(t.db, idKeys, {
+      tenantId: A.tenantId,
+      email: `locdoc-${++seq}@example.invalid`,
+    });
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      { kind: 'membership', id: m.membershipId },
+      ['contacts.view', 'break_glass.use'],
+      locA2,
+    );
+    const cookie = await makeSession(t.db, A.tenantId, m.membershipId, api.clock.now(), []);
+    const target = await patient(A, `${NAME_MARK} Other Location`, locA1);
+    expect((await detail(cookie, target)).status).toBe(404);
+    expect((await open(cookie, goodBody(target))).status).toBe(201);
+    expect((await detail(cookie, target)).status).toBe(200);
+  });
+
   it('a held Contact is the same 404 to open, and a hold placed after the grant closes it for a caller without retention_hold.view', async () => {
     const doc = people.other?.cookie as string;
     const probe = (contact_id: string) =>
