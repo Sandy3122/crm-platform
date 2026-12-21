@@ -520,6 +520,14 @@ held by none of the six):
 | Clinic admin | same as Manager, plus members.manage, integrations.view, custom_fields.manage, sensitive_data.view |
 | Marketing | contacts.view, companies.view, inquiries.view, deals.view, conversations.view, reports.view, referral_report.view, forms.submit, integrations.manage, workflows.view, workflows.manage, workflows.publish |
 
+**Amendment, owner decision 2026-12-21 (M10-13a, AskUserQuestion "Add matching view"):** in this system `X.manage`
+does not include `X.view`, so the matrix above let Front desk, Call centre, Manager and Clinic admin change Contacts,
+Inquiries, Bookings, Conversations, Tasks (and, for Manager and Clinic admin, Companies and Deals) that they could not
+list or open; Doctor lacked `tasks.view` and Marketing `integrations.view`. Every template now holds `X.view` wherever it
+holds `X.manage` and `X.view` exists in the catalogue (`src/platform/policy/role-templates.ts`; guard test in
+`test/role-templates.test.ts`). Found by the M10-13a walkthrough (Front desk could book but not list bookings). Templates
+are create-only, so a tenant provisioned before this keeps its rows; no production tenant exists yet.
+
 Steps (plan, after a CHANGES round fixing a privilege-escalation risk and a tenant-listing bug — see
 `.orchestration/m10-10-role-templates/03-plan.md`): `src/platform/policy/role-templates.ts`
 (`ROLE_TEMPLATES`, `ensureRoleTemplates` — create-only, never tops up or renames an existing same-named role,
@@ -693,13 +701,52 @@ Reviewers: independent-reviewer PASS on every criterion (MEDIUM docs gap closed 
 isolation-auditor FIX FIRST (address list), fixed in round 1 (see the PR for the re-audit).
 
 ## M10-13a Invites wired on the real composition; create-tenant tool; walkthrough
-Status: todo · Depends on: M10-13a-mail · Migration: no (expected) · Decisions: PADR-039, 071, 095
-- [ ] `POST /v1/memberships/invites` exists on the real composition, with the e-mail sent through the one mailer;
+Status: done (Claude Code), branch `m10-13a-invites-and-tenant-tool` · Depends on: M10-13a-mail · Migration: no · Decisions: PADR-039, 071, 095
+- [x] `POST /v1/memberships/invites` exists on the real composition, with the e-mail sent through the one mailer;
   production refuses to start if the invite configuration is missing (no silent 404).
-- [ ] A new test tenant is created with the supported tool (`npm run ops:create-tenant`, role templates included; one
+  Evidence: `src/app/compose.ts` builds the invite service when identity keys and a real mailer exist (link origin from
+  `passkeySite(config.webauthn, config.production)`, the one origin resolver exported from `src/platform/http/server.ts`;
+  a failed mail logs only `invite.mail_failed`), and in production refuses without identity keys, without a mailer or
+  with `unconfiguredMailer`; `assertApiProductionConfig` requires `CRM_IDENTITY_HMAC_KEY` and
+  `CRM_IDENTITY_ENCRYPTION_KEY` (names only). Tests: `test/config-invite-production.test.ts` (5); the walkthrough sends
+  and redeems real invite links through `composeApi`. Not proven: the route mounted under `production: true` (the
+  walkthrough runs in test mode).
+- [x] A new test tenant is created with the supported tool (`npm run ops:create-tenant`, role templates included; one
   dry run and one real run on crm_dev, ids only), and its admin completes steps 10 and 20 end to end on the real API
   (a scripted walkthrough test, not mocks).
-Reviewers: isolation-auditor, independent-reviewer.
+  Evidence, the tool: `tools/ops/create-tenant.ts` + `provisionTenantForEmailAdmin` (`src/app/provision.ts`, built on
+  `addStaffMember`; no sign-in policy row, PADR-095): admin e-mail on stdin only, dry run by default, `--yes` to write,
+  ids only, exit 2 refused / 3 incomplete (prints the `--resume` command) / 4 failed before any tenant. `--resume` only
+  for a tenant this tool made whose run stopped before its admin held "Tenant admin" and that has no other active staff;
+  never reactivates a removed Membership; the check and the join run in one transaction. Tests:
+  `test/ops-create-tenant.test.ts` (10, the tool run as a program: refusals change nothing, dry run writes nothing, real
+  run, repair, the exit-3 recovery, finished / foreign / in-use (B removed A) / removed-member tenants refused).
+  Runbook `docs/runbooks/create-tenant.md`.
+  crm_dev, 2026-12-21 (synthetic tenant "Synthetic Dental Test", AE, 2 Locations): dry run exit 0, "Nothing changed";
+  real run exit 0 printing tenant `01a297c6-07d2-7d8d-b220-6e973b7e1d2b`, 2 Location ids, the admin Membership
+  `01a297c6-0837-7660-a8c6-5c558b1a359e` and the `tenant.provisioned` audit row; `--resume` on that tenant exit 2
+  `already_finished`. No address printed.
+  Evidence, the walkthrough: `test/m10-onboarding-walkthrough.test.ts` (15, `composeApi`, real HTTP, real PostgreSQL,
+  only the mailer is an outbox). Steps 10 and 20 as far as the platform holds them: role templates present and one
+  adjusted (field visibility); assignments per Location and treating-doctor; Location scope (200 at the assigned
+  Location, 404 elsewhere); step 20 in full (TOTP enrolled on the same session, approval refused before it, approve,
+  revoke, audit), with the allowed-access-location setting left at its default (off). Not by this walkthrough: "MFA for
+  all staff" (PADR-095: the tenant chooses; the gate binds admin-tier members, PADR-091), passkeys preferred, the
+  front-desk lock (a UI feature). "revenue.view / retention / referral_report.close holders named" and "overbook granted
+  to no one" are proven by the template matrix tests (`test/role-templates.test.ts`), not by an access review. The
+  tool run and the walkthrough are linked only through the shared `provisionTenantForEmailAdmin`, never in one run.
+  Isolation in the walkthrough: tenant B made the same way; list, PATCH (404 = unknown), a swapped-tenant link (401),
+  B's approvals, the same address in both tenants, logs free of addresses and secrets.
+Owner decision found here (2026-12-21): role templates gain `X.view` wherever they hold `X.manage` (see the M10-10
+amendment above); the walkthrough had shown Front desk could book but not list bookings.
+Reviewers: independent-reviewer — round 1 C1 PASS, C2 PARTLY (MEDIUM `--resume` could give Tenant admin of any tenant;
+MEDIUM wording of step 10); after two fix rounds C1 PASS, C2 PASS with the wording above. isolation-auditor — round 1
+FIX FIRST (same `--resume` finding), round 2 FIX FIRST (a live tenant whose last Tenant admin was removed by a
+full-rights member could still be resumed: now `tenant_in_use`), round 3 SAFE TO MERGE. Open lows (not blocking): a
+tool-made tenant whose staff are ALL removed can be given a new admin with `--resume` (an audited operator path); the
+in-transaction re-check and reactivation refusal have no test of their own; two `--resume` runs at the same moment with
+different addresses on one half-made tenant could both succeed (fix: an advisory lock on the tenant id); a refused
+resume can leave an `identity_tenant` row with no Membership (no sign-in possible).
 
 ## M10-13b Invite form on the Team screen; /invite page
 Status: todo · Depends on: M10-13a · Migration: no · Decisions: PADR-071
