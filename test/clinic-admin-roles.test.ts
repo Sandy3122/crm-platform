@@ -8,8 +8,10 @@ import { buildPermissionCatalogue } from '../src/app/compose.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
+import { MAX_PINNED_BUCKETS, RateLimiter } from '../src/platform/http/rate-limit.ts';
 import { createInviteService } from '../src/platform/identity/invite.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { ensureTenantAdminRole } from '../src/platform/policy/index.ts';
 import {
   backfillRoleTemplates,
   ensureRoleTemplates,
@@ -103,6 +105,15 @@ const assignmentsOf = (tenantId: string, membershipId: string) =>
     ).rows.map((r) => r.role_id),
   );
 
+const escalationDenials = (tenantId: string) =>
+  t.db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('platform.audit_log')
+      .select('id')
+      .where('action', '=', 'access.escalation_denied')
+      .execute(),
+  );
+
 /** a tenant with the six templates and a person holding only the "Clinic admin" template role, tenant-wide */
 async function clinicWithAdmin(label: string) {
   const tenant = await makeTenant(t.db, `M10-20 ${label} ${++seq}`);
@@ -145,14 +156,14 @@ const giveRoles = async (cookie: string, memberId: string, roleIdsToGive: string
   );
 
 describe('Clinic admin template gives roles to the people it invites (M10-20)', () => {
-  it('a Clinic admin invites a person and gives them Front desk, Call centre and Manager; the roles are stored', async () => {
+  it('a Clinic admin invites a person and gives them Front desk, Call centre, Manager or Clinic admin; the roles are stored', async () => {
     const c = await clinicWithAdmin('gives');
     const res = await invite(c.cookie);
     expect(res.status).toBe(202);
     const invitee = (await res.json()).membership_id as string;
     expect(await assignmentsOf(c.tenantId, invitee)).toEqual([]); // an invite grants no role
 
-    for (const name of ['Front desk', 'Call centre', 'Manager']) {
+    for (const name of ['Front desk', 'Call centre', 'Manager', 'Clinic admin']) {
       const r = await giveRoles(c.cookie, invitee, [c.roles.get(name) as string]);
       expect(r.status, name).toBe(200);
       expect(await assignmentsOf(c.tenantId, invitee), name).toEqual([c.roles.get(name)]);
@@ -171,7 +182,22 @@ describe('Clinic admin template gives roles to the people it invites (M10-20)', 
       expect((await r.json()).code).toBe('forbidden');
       expect(await assignmentsOf(c.tenantId, invitee), name).toEqual([frontDesk]); // unchanged
     }
-    // nor may it give itself (or anyone) the locked Tenant admin role
+    // nor the locked Tenant admin role: refused by the escalation rule, audited, nothing changes
+    const owner = await addStaffMember(t.db, keys, {
+      tenantId: c.tenantId,
+      email: `owner-${++seq}@example.invalid`,
+    });
+    const { roleId: tenantAdmin } = await ensureTenantAdminRole(t.db, {
+      tenantId: c.tenantId,
+      membershipId: owner.membershipId,
+      catalogue,
+    });
+    const denialsBefore = (await escalationDenials(c.tenantId)).length;
+    const ta = await giveRoles(c.cookie, invitee, [tenantAdmin]);
+    expect(ta.status).toBe(403);
+    expect(await assignmentsOf(c.tenantId, invitee)).toEqual([frontDesk]);
+    expect((await escalationDenials(c.tenantId)).length).toBe(denialsBefore + 1);
+    // and it cannot change its own roles (the route's self-change rule)
     const self = await send(
       'PATCH',
       c.cookie,
@@ -195,8 +221,8 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
       tx.db
         .deleteFrom('iam.role_permission')
         .where('role_id', '=', clinicAdmin)
-        // the two M10-20 additions, plus one the clinic itself took away
-        .where('permission', 'in', ['roles.manage', 'forms.submit', 'export.run'])
+        // the two M10-20 additions, plus a field-visibility tier the clinic itself switched off (M10-07 route)
+        .where('permission', 'in', ['roles.manage', 'forms.submit', 'sensitive_data.view'])
         .execute(),
     );
     return { tenantId: tenant.tenantId, roles, clinicAdmin };
@@ -231,7 +257,9 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
       catalogue,
       dryRun: true,
     });
-    expect(dry[0]?.toppedUp).toEqual([{ name: 'Clinic admin', added: ['roles.manage', 'forms.submit'] }]);
+    expect(dry[0]?.toppedUp).toEqual([
+      { name: 'Clinic admin', added: ['roles.manage', 'forms.submit'], holders: 0 },
+    ]);
     expect(await permissionsOf(A.tenantId, A.clinicAdmin)).toEqual(before);
     expect(await audits(A.tenantId)).toHaveLength(0);
 
@@ -243,10 +271,12 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     });
     expect(run[0]?.error).toBeUndefined();
     expect(run[0]?.created).toEqual([]);
-    expect(run[0]?.toppedUp).toEqual([{ name: 'Clinic admin', added: ['roles.manage', 'forms.submit'] }]);
+    expect(run[0]?.toppedUp).toEqual([
+      { name: 'Clinic admin', added: ['roles.manage', 'forms.submit'], holders: 0 },
+    ]);
     const after = await permissionsOf(A.tenantId, A.clinicAdmin);
     expect(after).toEqual([...before, 'forms.submit', 'roles.manage'].sort());
-    expect(after).not.toContain('export.run'); // what the clinic took away stays away
+    expect(after).not.toContain('sensitive_data.view'); // what the clinic took away stays away
     expect(await others(A)).toEqual(othersBefore);
     expect(await permissionsOf(B.tenantId, B.clinicAdmin)).toEqual(bBefore);
 
@@ -265,6 +295,74 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     });
     expect(again[0]?.toppedUp).toEqual([]);
     expect(await audits(A.tenantId)).toHaveLength(1);
+  });
+
+  it('only a role with the template\'s earlier shape is topped up: a hand-made "Clinic admin", a narrowed one, one that lost an addition on purpose and a system role of that name are left as they are', async () => {
+    const op = { operator: 'ops.handle', ticket: 'OPS-1021', catalogue };
+    // (a) a role a person made with that name before the templates existed: narrow, not the template's shape
+    const handMade = await makeTenant(t.db, `M10-20 hand ${++seq}`);
+    await t.db.withTenant(handMade.tenantId, async (tx) => {
+      const r = await tx.db
+        .insertInto('iam.role')
+        .values({ name: 'Clinic admin' })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await tx.db
+        .insertInto('iam.role_permission')
+        .values(['contacts.view', 'members.manage'].map((permission) => ({ role_id: r.id, permission })))
+        .execute();
+    });
+    // (b) the template role narrowed by the clinic (export.run taken away) and (c) one that lost roles.manage on purpose
+    const narrowed = await oldShapeTenant('narrowed');
+    await t.db.withTenant(narrowed.tenantId, (tx) =>
+      tx.db
+        .deleteFrom('iam.role_permission')
+        .where('role_id', '=', narrowed.clinicAdmin)
+        .where('permission', '=', 'export.run')
+        .execute(),
+    );
+    const lostOne = await oldShapeTenant('lost-one');
+    await t.db.withTenant(lostOne.tenantId, (tx) =>
+      tx.db
+        .insertInto('iam.role_permission')
+        .values({ role_id: lostOne.clinicAdmin, permission: 'forms.submit' })
+        .execute(),
+    );
+    // (d) the locked system role renamed "Clinic admin" (admin-role.ts allows a rename), missing forms.submit
+    const sys = await makeTenant(t.db, `M10-20 sys ${++seq}`);
+    const sysOwner = await addStaffMember(t.db, keys, {
+      tenantId: sys.tenantId,
+      email: `sys-${++seq}@example.invalid`,
+    });
+    const { roleId: sysRole } = await ensureTenantAdminRole(t.db, {
+      tenantId: sys.tenantId,
+      membershipId: sysOwner.membershipId,
+      catalogue,
+    });
+    await t.db.withTenant(sys.tenantId, async (tx) => {
+      await tx.db.updateTable('iam.role').set({ name: 'Clinic admin' }).where('id', '=', sysRole).execute();
+      await tx.db
+        .deleteFrom('iam.role_permission')
+        .where('role_id', '=', sysRole)
+        .where('permission', '=', 'forms.submit')
+        .execute();
+    });
+
+    const roleByName = async (tenantId: string) => (await roleIds(tenantId)).get('Clinic admin') as string;
+    const tenants = [handMade.tenantId, narrowed.tenantId, lostOne.tenantId, sys.tenantId];
+    const before = await Promise.all(tenants.map(async (id) => permissionsOf(id, await roleByName(id))));
+
+    const dry = await backfillRoleTemplates(t.db, { ...op, tenantIds: tenants, dryRun: true });
+    const run = await backfillRoleTemplates(t.db, { ...op, tenantIds: tenants });
+    for (const results of [dry, run])
+      for (const r of results) {
+        expect(r.error, r.tenantId).toBeUndefined();
+        expect(r.toppedUp, r.tenantId).toEqual([]);
+      }
+    // reported as differing, so the operator sees them; the system role is not a template role and not reported
+    expect(run.map((r) => r.differs)).toEqual([['Clinic admin'], ['Clinic admin'], ['Clinic admin'], []]);
+    const after = await Promise.all(tenants.map(async (id) => permissionsOf(id, await roleByName(id))));
+    expect(after).toEqual(before);
   });
 
   it('provisioning never tops up: ensureRoleTemplates leaves an existing old-shape Clinic admin as it is', async () => {
@@ -331,5 +429,27 @@ describe('invites are rate limited per admin and per tenant (M10-20, review 3 L1
     for (let i = 0; i < 5; i++) expect((await invite(frontCookie)).status).toBe(403);
     expect((await invite(c.cookie)).status).toBe(202);
     expect((await invite(c.cookie)).status).toBe(202);
+  });
+});
+
+describe('the invite buckets in the limiter itself', () => {
+  it('a spent hourly invite bucket is not dropped by the pinned-map cleanup after a minute idle, so the count cannot be reset by a flood of other keys', () => {
+    const c = new TestClock('2026-12-21T08:00:00Z');
+    const limiter = new RateLimiter(c, {
+      copies: 1,
+      partnerPerMinute: 60,
+      clientShare: 0.5,
+      uiPerMinute: 600,
+      preAuthPerMinute: 6000,
+      invitesPerInviterPerHour: 2,
+      invitesPerTenantPerHour: 100,
+    });
+    limiter.invite('tenant-a', 'admin-a');
+    limiter.invite('tenant-a', 'admin-a');
+    expect(() => limiter.invite('tenant-a', 'admin-a')).toThrow(); // spent
+    c.advance(5 * 60_000); // idle 5 minutes: past the one-minute cleanup age, far from an hour's refill
+    // fill the pinned map with other pinned buckets so the cleanup runs
+    for (let i = 0; i < MAX_PINNED_BUCKETS; i++) limiter.hostedForm(`form-${i}`, 10, '192.0.2.1', 1000);
+    expect(() => limiter.invite('tenant-a', 'admin-a')).toThrow(); // still spent: not reset by the cleanup
   });
 });

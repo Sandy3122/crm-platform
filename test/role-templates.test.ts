@@ -216,9 +216,9 @@ describe('ROLE_TEMPLATES (the matrix itself)', () => {
       );
     expect(violations(ROLE_TEMPLATES)).toEqual([]);
     // M10-20: roles.manage only on Clinic admin
-    expect(
-      ROLE_TEMPLATES.filter((r) => r.permissions.includes('roles.manage')).map((r) => r.name),
-    ).toEqual(ROLES_MANAGE_ONLY);
+    expect(ROLE_TEMPLATES.filter((r) => r.permissions.includes('roles.manage')).map((r) => r.name)).toEqual(
+      ROLES_MANAGE_ONLY,
+    );
     // the rule can fail: a template with overbook added is caught
     expect(violations([{ name: 'Mutant', permissions: ['contacts.view', 'scheduling.overbook'] }])).toEqual([
       'Mutant:scheduling.overbook',
