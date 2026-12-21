@@ -2823,3 +2823,110 @@ used for both USING and WITH CHECK). Repository: 05a:150-175; 05b:176-183; 05c:3
   toggle (UI task to be scheduled; not in M10-06's criteria).
 - **Not needed until measurements justify:** a tenant vertical flag; per-entity defaults; a reclassification tool.
 
+
+## 28. PADR-094 — Staff e-mail is sent over SMTP with TLS through the one mail helper; any SMTP provider, SES's SMTP endpoint included (AMENDMENT, ACCEPTED by the owner 2026-12-21)
+
+Status: ACCEPTED by the owner 2026-12-21 (M10-13, AskUserQuestion on the missing production e-mail sender): "I think we can send the mails by using smtp. Please use those". Drafted by `decision-recorder`. AMENDMENT to PADR-039 (05e §4 row 039) and PADR-071 Decision 2 (05f §4); refines the one mail helper. Under 05f > 05e > Part 2 > 05a–05d it governs where it differs.
+
+### Exact text that changes
+- 05f:228 "Mail goes through the one mail helper via SES in ap-south-1." becomes "Mail goes through the one mail helper over SMTP with TLS required (PADR-094); the provider is a deployment setting, SES's SMTP endpoint included." The content sentence stays; "SES event destinations that log recipients stay off" reads "when SES is the provider".
+- 05f:266 "SES limits ... SES production access, quotas and price: unverified" becomes "the provider's sending limits ... the chosen provider's limits and price: owner's go-live check (PADR-094)". 05f:275 "SES is already planned (PADR-039)" becomes "an SMTP account and credentials are a go-live item (PADR-094)". 05f:276 "SES configuration" becomes "the SMTP sender's configuration". 05f:281 "SES ap-south-1 is in the PADR-024/060 footprint" becomes "mail leaves through the chosen SMTP provider (PADR-094)".
+- Snapshot, owner refresh only: 05e:117 "staff e-mail through SES in ap-south-1" becomes "staff e-mail over TLS SMTP through the one mail helper, any provider (PADR-094)". 05c:132 "identity emails sent through a non-UAE path (R-010)": the mail-path part is closed by this decision (owner's standing rule: a provider's hosting region is not a risk item). Blueprint 09:37, 09:103 and 09:412 become "an SMTP provider for staff e-mail (PADR-094)"; 09:868 "SES" becomes "SES only if chosen as the SMTP provider".
+- Code comments: `src/platform/mail/index.ts:2-3`, `src/app/main.ts:22-24`.
+- Unchanged: content rules (a code and the product name; the invite link with its token in the fragment; the second-factor notice without secrets; never patient or tenant data); sending after the response path is decided (`src/platform/identity/index.ts:233-236`, `invite.ts:103-106`); `CRM_DEV_MAIL_FILE` refused outside development and test.
+
+### Decision
+1. **One SMTP sender inside the one helper.** `src/platform/mail` gets an SMTP `Mailer` on a maintained SMTP client library (no hand-written SMTP). All callers keep the `Mailer` interface: sign-in codes, invites, second-factor notices, and `tools/ops/reset-second-factor.ts:88`.
+2. **TLS required.** Implicit TLS (465) or STARTTLS that must succeed (587), with the certificate checked. A server that does not offer TLS is refused, never used in plain text. Port 25 is not used.
+3. **Settings, not code; one sender for the deployment, not per tenant.** Host, port, user, password and From address come from the environment (the password from the secret store once it exists). The password is never logged or put in an error. A failure logs the event code only (`identity.mail_failed`).
+4. **Production refuses to start without them.** `assertApiProductionConfig` names the missing setting, never its value. Ops tools that send mail do the same check. `unconfiguredMailer` is left for non-production only.
+5. **Bounded.** Connection, greeting and socket timeouts plus a small pool, so a slow provider cannot pile up sends in the API. Open and click tracking off (it would pass the invite link, token included, through the provider's redirect).
+6. **Layers.** Core platform: the sender, the TLS rule, the start-up check. Reusable platform capability: `Mailer` for any later platform mail. Tenant configuration, domain logic, vertical: none. Not dynamic: TLS, content rules.
+
+### Problem/Context
+Production wires `unconfiguredMailer` (`src/app/main.ts:24`). Every sign-in code and invite fails, only an event code is logged, and nobody can sign in to production (found by the M10-13 plan review). The accepted texts name SES in ap-south-1, but no AWS account exists yet. The owner chose SMTP.
+
+### Alternatives (strongest case for each)
+- **SES API through the SDK with the task's IAM role (as written).** No long-lived password, native event destinations. Not chosen: the owner chose SMTP, and it ties sending to an AWS account that does not exist yet. SES's SMTP endpoint works under this decision; an SES-API sender can be added behind `Mailer` later.
+- **One vendor's HTTP mail API.** Richer delivery and bounce webhooks. Not chosen: lock-in for a few mails a day; SMTP works with all of them.
+- **Own mail server.** Full control. Rejected: a 1-2 person team cannot carry IP-reputation and deliverability work.
+- **Keep the dev file until AWS exists.** Nothing to build. Rejected: production stays unable to sign anyone in, silently.
+
+### Reason
+Every provider accepts SMTP. The owner can start with any account and move later by changing settings, not code; `Mailer` keeps every caller unchanged.
+
+### Trade-offs
+A long-lived SMTP password replaces a role credential. A new dependency in the sign-in path. No bounce or delivery feedback at launch.
+
+### Risks
+- Deliverability: without SPF, DKIM and DMARC on the sending domain, codes go to spam or are refused. The owner's go-live step.
+- Credential rotation and leaks: rotate by a rolling restart with the new secret, then revoke the old one; the password is never logged.
+- Rate limits: the per-account and per-source code limits (PADR-071 Decision 2) bound volume; the provider's quota is checked at go-live.
+- Silent failure: sends are fire-and-forget with no retry, so a provider outage blocks every sign-in while only logs show it. Mitigation: alert on the `identity.mail_failed` rate through the alert channel (PADR-059), a go-live item.
+
+### Operational Impact
+Production settings for the sender; runbook lines for a mail outage and for rotation; DNS records for the sending domain; outbound traffic on 587 or 465 through the NAT. No migration, no work kind, no API change.
+
+### Security/Scalability Impact
+No tenant or patient data in mail; isolation unchanged. TLS protects only the hop to the provider; the code stays a single-use, 10-minute credential. Volume is tiny; one pool per process is enough.
+
+### Future Migration Path
+An SES-API or HTTP-API sender behind `Mailer`; bounce and complaint handling; a queued retry only if failures are measured (a queued item would hold the plain code, so not by default); a second provider for failover.
+
+### Sources (read 2026-12-21)
+AWS SES "Obtaining Amazon SES SMTP credentials using IAM" (https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html): all connections require TLS; STARTTLS on 25/587/2587, TLS Wrapper on 465/2465; SMTP credentials are per Region and differ from AWS keys. AWS General Reference, SES endpoints (https://docs.aws.amazon.com/general/latest/gr/ses.html): `email-smtp.ap-south-1.amazonaws.com`. Google Email sender guidelines (https://support.google.com/mail/answer/81126): all senders need SPF or DKIM; bulk senders need SPF, DKIM and DMARC. SMTP library: Nodemailer (`npm view nodemailer version` on 2026-12-21: 10.6.8; 10.6.9 was published later the same day, 2026-12-21 07:22 UTC, and 10.6.8 stays pinned, the copy `smtp-server` also pins). Repository: the lines cited above.
+
+### Classification
+Build for launch: the SMTP sender, TLS rule, start-up refusal, timeouts, failure alert. Design the seam now: other senders behind `Mailer`, bounce handling. Not needed until measurements justify: queued retry, failover, per-tenant senders.
+
+## 29. PADR-095 — New tenants start with e-mail-code sign-in; a second factor for tenant admins is the tenant's own setting (AMENDMENT, ACCEPTED by the owner 2026-12-21)
+
+Status: ACCEPTED by the owner 2026-12-21 (M10-13, AskUserQuestion: should the new ops tool's sign-in policy require a second factor for admin roles from day one?): "No, e-mail code only". Drafted by `decision-recorder`. AMENDMENT, not a clarification: 05f §7.2 (530-532) says tenant admins "must add a second factor". It amends §7.2 for tenant admins only, PADR-071 Decision 6 and Risks (05f §4), and the wording of PADR-091 Future Migration Path step 1. It records what M10-04b built: the default policy adds nothing for admins (`TASKS-M10.md:240-241`). Under 05f > 05e > Part 2 > 05a–05d it governs where it differs.
+
+### Exact text that changes
+- 05f:530-532 "tenant admins and operator support access must add a second factor to the e-mail one-time code: a passkey (WebAuthn), with an authenticator app (TOTP) as the fallback." becomes "Operator support access must add a second factor to the e-mail one-time code: a passkey (WebAuthn), with an authenticator app (TOTP) as the fallback. Tenant admins must add one when their tenant's sign-in policy requires it; a new tenant starts with e-mail code only, and its admin tightens the policy in the product (PADR-095)."
+- 05f:543 "admins enrol a passkey or app" becomes "operators, and admins whose tenant requires it, enrol a passkey or app". 05f:550 "meets PADR-039 for privileged accounts" becomes "meets PADR-039 for operator access, and for tenant admins where the tenant requires a second factor".
+- 05f:233 (PADR-071 Decision 6), from "The first tenant is provisioned with ..." to "... or when the owner chooses.", becomes: "Every new tenant is provisioned with no sign-in policy row, read as ['email_otp'] (PADR-095). The default is recorded here; each tenant's history starts with its admin's first audited change. Operator support access always needs a second factor (§7.2, PADR-091). The exception does not expire when a stronger method ships; it ends per tenant when its admin tightens the policy, or when the owner changes this default." The health-vertical "MFA required" default stays recorded as a target but is not applied at provisioning.
+- 05f:265 "passkey required for admins (recommended)" becomes "a second factor for admins where the tenant requires it; always for operator access".
+- 05f:2456 (PADR-091 Future Migration Path 1): after "for tenant admins" add "(when the tenant's policy requires it; PADR-095)".
+- `docs/build/TASKS-M10.md:233` "so it needs no new PADR" becomes "the tenant-admin default is recorded in PADR-095".
+- Unchanged: operator Membership sessions are gated at sign-in whatever the policy (M10-04b); approving operator access needs a fresh second factor within 10 minutes (`src/platform/http/routes/operator-access.ts:196-205`, PADR-091 point 5); service-client step-up (PADR-092); PADR-039's AAL2 target (still unmet for admins who keep the default).
+
+### Decision
+1. Tenant creation (the M10-13 `ops:create-tenant` tool and `provisionTenantWithAdmin`) writes no `platform.tenant_sign_in_policy` row, so the tenant reads `['email_otp']` (`src/platform/security/sign-in-policy.ts:16, 42-49`). The tool has no option to set a stronger policy; there is one audited path only.
+2. The tenant's admin may tighten it at any time on the sign-in policy screen (`PUT /v1/sign-in-policy`, `sign_in_policy.manage`, one audit row) to `['totp']`, `['passkey']` or `['totp','passkey']`. Enrolment stays reachable while a session is restricted, so tightening cannot lock the admin out (M10-04b tests).
+3. This is a product setting, not a legal position: whether a clinic must use a second factor is for the clinic and the owner's team to decide.
+4. Layers. Tenant configuration: `required_methods`. Core platform: the enforcement, the default constant, and the operator gate (not configurable). Vertical: the health "MFA required" target stays recorded, not applied.
+
+### Problem/Context
+M10-13 adds a supported way to create a tenant, and it has to pick the starting sign-in policy. §7.2 asks admins to have a second factor. The owner chose e-mail code only for new tenants.
+
+### Alternatives (strongest case for each)
+- **The tool sets `['totp','passkey']` for admins (§7.2 as written).** Closes "one mailbox opens a tenant" from day one. Not chosen: the owner's answer; it also adds an enrolment step to every clinic's first sign-in.
+- **Default e-mail only, plus a tool flag to require a factor.** Not chosen: a second path to a security setting outside the audited screen.
+- **E-mail only for N days, then tighten automatically.** Rejected: an automatic change can lock admins out without warning.
+
+### Reason
+Keeps onboarding as simple as the clinic's current tool, leaves the choice with the tenant, and adds no code: M10-04b's default already behaves this way.
+
+### Trade-offs
+Admins who keep the default have single-factor sign-in, so PADR-039's privileged-account target is met only where a tenant opts in.
+
+### Risks
+- One stolen admin mailbox opens the whole tenant, §7.2's own reason. In place: 24 h and 1 h sessions, the new-device notice, audit, the gated operator access. **Gap:** PADR-071 Decision 4's step-up for export and role or Membership changes is not built (`requireFreshSecondFactor` is used only in `operator-access.ts` and `service-clients.ts`, checked 2026-12-21).
+- Sign-in depends on mail delivery (PADR-094).
+
+### Operational Impact
+None new. The onboarding runbook tells a clinic's admin where the sign-in policy screen is.
+
+### Security/Scalability Impact
+Isolation unchanged: the policy is a row-level-security-protected per-tenant row read under `withTenant`. Operator gates do not change. No scale effect.
+
+### Future Migration Path
+An in-product prompt asking admins to enrol; the PADR-071 Decision 4 step-up for exports and role changes; a per-vertical default once a vertical template exists; staff-wide MFA per tenant through the same setting.
+
+### Sources (read 2026-12-21)
+Repository only: 05f:185-306 (PADR-071), 528-555 (§7.2), 2314-2490 (PADR-091); `src/platform/security/sign-in-policy.ts`; `src/platform/http/routes/operator-access.ts:190-209`; `docs/build/TASKS-M10.md:226-265, 640-652`.
+
+### Classification
+Build for launch: the tool writes no policy row (M10-13). Design the seam now: the enrolment prompt, a vertical default. Not needed until measurements justify: automatic tightening.

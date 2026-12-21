@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (293 KB, 2826 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (307 KB, 2933 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1295,6 +1295,32 @@
     - 2805: Future Migration Path
     - 2810: Sources
     - 2818: Classification
+  - 2827: 28. PADR-094 — Staff e-mail is sent over SMTP with TLS through the one mail helper; any SMTP provider, SES's SMTP endpoint included (AMENDME
+    - 2831: Exact text that changes
+    - 2838: Decision
+    - 2846: Problem/Context
+    - 2849: Alternatives (strongest case for each)
+    - 2855: Reason
+    - 2858: Trade-offs
+    - 2861: Risks
+    - 2867: Operational Impact
+    - 2870: Security/Scalability Impact
+    - 2873: Future Migration Path
+    - 2876: Sources (read 2026-12-21)
+    - 2879: Classification
+  - 2882: 29. PADR-095 — New tenants start with e-mail-code sign-in; a second factor for tenant admins is the tenant's own setting (AMENDMENT, ACCEPTE
+    - 2886: Exact text that changes
+    - 2895: Decision
+    - 2901: Problem/Context
+    - 2904: Alternatives (strongest case for each)
+    - 2909: Reason
+    - 2912: Trade-offs
+    - 2915: Risks
+    - 2919: Operational Impact
+    - 2922: Security/Scalability Impact
+    - 2925: Future Migration Path
+    - 2928: Sources (read 2026-12-21)
+    - 2931: Classification
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
