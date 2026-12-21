@@ -4614,9 +4614,11 @@ paths:
     post:
       operationId: setRoleFieldVisibility
       tags: [Memberships]
-      summary: Switch one field-visibility permission on or off for one role
+      summary: Switch one field-visibility or emergency-access permission on or off for one role
       description: >
-        Needs `roles.manage`. Only the three field-visibility (tier) permissions can be set here. The escalation rule
+        Needs `roles.manage`. Only the three field-visibility (tier) permissions and `break_glass.use` (emergency
+        access, M10-21) can be set here; taking `break_glass.use` away from a role closes its holders' open grants at
+        their next request. The escalation rule
         and its mirror (PADR-040): the caller must hold the permission to give it or to take it away, and may not
         change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. Every
         refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited
@@ -10200,7 +10202,10 @@ components:
       properties:
         permission:
           type: string
-          enum: [sensitive_data.view, health_data.view, clinical_record.view]
+          enum: [sensitive_data.view, health_data.view, clinical_record.view, break_glass.use]
+          description: >
+            One of the three field-visibility (tier) permissions, or `break_glass.use` (emergency access to one
+            Contact the holder does not otherwise see, time-limited and audited; M10-21, PADR-033).
         granted:
           type: boolean
           description: true gives the permission to the role, false takes it away.

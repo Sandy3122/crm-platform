@@ -95,8 +95,34 @@ Gates: `npm run ci` (see the PR); the two earlier local failures were test-datab
 same time, both green alone.
 
 ## M10-21 Doctor template has audited emergency access (review 3, M4)
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-033, 007
-- [ ] The Doctor template carries `break_glass.use`, and a route can grant or remove it per role; every use stays audited.
+Status: done (Claude Code, 2026-12-21) · Depends on: none · Migration: no · Decisions: PADR-033, 007, 040
+- [x] The Doctor template carries `break_glass.use`, and a route can grant or remove it per role; every use stays audited.
+  Evidence: `src/platform/policy/role-templates.ts` (Doctor holds it; `TEMPLATE_TOP_UPS` lets the operator backfill add
+  it to older tenants); `POST /v1/roles/{id}/field-visibility` takes `break_glass.use` (`ROLE_SWITCH_PERMISSIONS`,
+  `roles.manage`, the escalation rule and its mirror, audited `role_permission.changed`); Settings > Field visibility
+  shows an "Emergency access" column. Tests: `test/role-break-glass-switch.test.ts` (template, switch off and on with
+  its audit rows, refusal audited, backfill top-up and its role history, never re-adds a switched-off permission, a
+  hand-made role untouched); `test/break-glass-api.test.ts` (a treating-scope holder and a Location-scope holder open
+  one; taking it away closes it); use stays audited by the unchanged M2-09 path.
+
+Owner decision (2026-12-21): `break_glass.use` counts in ANY scope (treating, Location or tenant): the Doctor role is
+usually given at the treating scope (PADR-033 names break-glass as the answer to exactly that doctor's lag case), and
+the grant itself is narrow (one Contact, at most four hours, a reason, an alert, every read audited). Before, only a
+tenant-wide grant counted, so such a doctor was refused. One check: `holdsBreakGlass` in `src/platform/policy/break-glass.ts`.
+
+Mutation checks (each broke a named test, code restored): the route not accepting break_glass.use; the Doctor template
+without it; `holdsBreakGlass` back to tenant-wide only (2 tests); the top-up ignoring a hand switch; the shape check
+accepting extra permissions.
+
+Reviews: isolation-auditor round 1 MERGE AFTER FIXES (H1 scope, H2 top-up undoing a hand switch, M1 hand-made role with
+extras, lows L1-L5); H1, H2, M1, L4, L5 fixed. Round 2: those confirmed; new N1 (a Location doctor's emergency read hid the
+health and clinical fields of a patient at another Location) fixed with `breakGlassGrants` (the three tiers count in any
+scope for that one record; write permissions stay where they were), tested and mutation-checked. ui-reviewer SHIP AFTER FIXES (M1 test data showed Tenant admin without
+it): fixed; L4 (say that taking it away ends access in use) done.
+Known lows, left: L1 only an admin who holds `break_glass.use` (in practice the Tenant admin) can take the Doctor role
+away from someone (the escalation mirror, intended); L2 an owner-dentist who holds the Doctor role cannot switch it for
+that role (PADR-040 self-change rule, the screen says so); L3 giving the permission back within a grant's end time (at
+most four hours) makes that grant work again; the screen's "1 people" badge has no plural (older, both role screens).
 
 ## M10-22 Grant permissions to a service client (review 3, M5)
 Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-044, 092

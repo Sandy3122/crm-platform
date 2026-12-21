@@ -60,6 +60,13 @@ export const FIELD_VISIBILITY_PERMISSIONS = [
 ] as const;
 
 /**
+ * The permissions one role switch may turn on or off (`POST /v1/roles/{id}/field-visibility`): the three tiers and,
+ * since M10-21 (PADR-033), emergency access. Deliberately narrow: roles.manage, members.manage and the last-admin guard
+ * are never reached from there.
+ */
+export const ROLE_SWITCH_PERMISSIONS = [...FIELD_VISIBILITY_PERMISSIONS, 'break_glass.use'] as const;
+
+/**
  * The admin-tier permissions (M10-04b, PADR-091 Future Migration Path 1): a Membership holding ANY of these tenant-wide is a
  * tenant-admin identity, so the tenant's sign-in policy (`required_methods`) applies to its sessions. One named list, read
  * from resolved grants (never a role name), so a custom role built with the same powers is caught too.
@@ -115,7 +122,7 @@ export function platformPermissions(): PermissionCatalogue {
   p('workflows.publish', 'Publish workflows');
   p('workflows.publish_chained', 'Publish workflows that start other workflows');
   p('scheduling.overbook', 'Book past the normal limit');
-  p('break_glass.use', 'Open one Contact you do not treat, with a reason, for a short time (audited)');
+  p('break_glass.use', 'Open one Contact you do not treat, briefly, with a reason (audited)');
   p('reports.view', 'See reports and dashboards');
   p('reports.portfolio', 'See the portfolio view across tenants');
   p('referral_report.view', 'See the referral report');

@@ -6,6 +6,8 @@
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import type { Logger, MetricsRegistry } from '../log/index.ts';
+import { FIELD_VISIBILITY_PERMISSIONS } from './catalogue.ts';
+import type { Grants } from './grants.ts';
 
 export const BREAK_GLASS_REASONS = ['emergency', 'covering_colleague', 'referral', 'other'] as const;
 export type BreakGlassReason = (typeof BREAK_GLASS_REASONS)[number];
@@ -14,6 +16,26 @@ export const BREAK_GLASS_MAX_MINUTES = 240;
 /** One alert per grant per this long for reads through it; every read is still audited. */
 export const BREAK_GLASS_ALERT_INTERVAL_MS = 10 * 60_000;
 export const BREAK_GLASS_NOTE_MAX = 300;
+
+/**
+ * May this person use break-glass at all? `break_glass.use` counts in ANY scope (owner decision 2026-12-21, M10-21):
+ * the Doctor role is usually given at the treating-doctor or a Location scope (PADR-033), and the grant it allows is
+ * already narrow (one named Contact, at most four hours, a reason, an alert, every read audited). Checked at access
+ * time on every read too, so taking the permission away closes every open grant.
+ */
+export function holdsBreakGlass(grants: Grants): boolean {
+  return grants.hasInAnyScope('break_glass.use');
+}
+
+/**
+ * The grants the FIELDS of the one Contact a break-glass grant opened are read with: as for a patient the caller
+ * treats (treating grants lifted), and the three field-visibility tiers the caller holds in ANY scope count for this
+ * record too, so a doctor given the role for one Location sees the health and clinical fields of a patient of another
+ * Location in an emergency (M10-21 review N1). Only the tiers: a Location-scoped write permission stays where it was.
+ */
+export function breakGlassGrants(grants: Grants): Grants {
+  return grants.asTreating().liftedForOneRecord(FIELD_VISIBILITY_PERMISSIONS);
+}
 
 export interface BreakGlassGrantRow {
   id: string;

@@ -1,8 +1,9 @@
 // Break-glass routes (M2-09; PADR-007, 033, 040): open ONE Contact the caller does not otherwise see, with a reason, for a
 // short time; list the caller's live grants; end one early. The table and the alert are the platform's
 // (src/platform/policy/break-glass.ts); this file decides which Contact may be opened and writes the audit rows.
-//  - `break_glass.use` is required (tenant-wide: a permission nobody holds unless it was given by someone who holds it,
-//    the escalation rule) and so is `contacts.view` in some scope: a person who may not use Contacts at all cannot open one.
+//  - `break_glass.use` is required, in any scope (`holdsBreakGlass`, owner decision 2026-12-21, M10-21: a Doctor is
+//    usually given the role at the treating-doctor or a Location scope; a permission nobody holds unless it was given
+//    by someone who holds it, the escalation rule) and so is `contacts.view` in some scope: a person who may not use Contacts at all cannot open one.
 //  - the Contact must exist in the caller's tenant and be an active one the caller may know about: unknown, malformed,
 //    another tenant's, merged-away, erased, and held-without-retention_hold.view all answer the same 404.
 //  - a Contact the caller can already see (Location, tenant or treating scope), or already holds an open grant for,
@@ -27,6 +28,7 @@ import {
   type BreakGlassReason,
   createBreakGlassGrant,
   getBreakGlassGrant,
+  holdsBreakGlass,
   listActiveBreakGlassGrants,
   revokeBreakGlassGrant,
 } from '../../platform/policy/index.ts';
@@ -106,7 +108,7 @@ export function registerBreakGlassRoutes(
     },
     async (req, rep) => {
       const body = await pipeline.run(req, async (p) => {
-        await p.access.require('break_glass.use');
+        if (!holdsBreakGlass(await p.access.grants())) throw new ProblemError('forbidden');
         const rows = await listActiveBreakGlassGrants(p.tx, memberOf(p), clock.now());
         return { data: rows.map(present) };
       });
@@ -140,8 +142,8 @@ export function registerBreakGlassRoutes(
       const r = await pipeline.runWrite<OpenResult>(req, async (p) => {
         tenantOf = p.tx.tenantId;
         // the right first (the same 403 whatever the body), then the body
-        await p.access.require('break_glass.use');
         const grants = await p.access.grants();
+        if (!holdsBreakGlass(grants)) throw new ProblemError('forbidden');
         if (!grants.hasAny('contacts.view') && !grants.hasTreating('contacts.view'))
           throw new ProblemError('forbidden');
         const membershipId = memberOf(p);

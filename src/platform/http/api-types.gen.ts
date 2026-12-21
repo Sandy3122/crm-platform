@@ -2164,8 +2164,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Switch one field-visibility permission on or off for one role
-         * @description Needs `roles.manage`. Only the three field-visibility (tier) permissions can be set here. The escalation rule and its mirror (PADR-040): the caller must hold the permission to give it or to take it away, and may not change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. Every refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited (`role_permission.changed`, ids and codes only). Another tenant's role, an unknown id and a malformed id answer the same 404. Setting a permission the role already has (or lacks) changes nothing.
+         * Switch one field-visibility or emergency-access permission on or off for one role
+         * @description Needs `roles.manage`. Only the three field-visibility (tier) permissions and `break_glass.use` (emergency access, M10-21) can be set here; taking `break_glass.use` away from a role closes its holders' open grants at their next request. The escalation rule and its mirror (PADR-040): the caller must hold the permission to give it or to take it away, and may not change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. Every refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited (`role_permission.changed`, ids and codes only). Another tenant's role, an unknown id and a malformed id answer the same 404. Setting a permission the role already has (or lacks) changes nothing.
          */
         post: operations["setRoleFieldVisibility"];
         delete?: never;
@@ -5064,8 +5064,11 @@ export interface components {
             is_system: boolean;
         };
         RoleFieldVisibilityChange: {
-            /** @enum {string} */
-            permission: "sensitive_data.view" | "health_data.view" | "clinical_record.view";
+            /**
+             * @description One of the three field-visibility (tier) permissions, or `break_glass.use` (emergency access to one Contact the holder does not otherwise see, time-limited and audited; M10-21, PADR-033).
+             * @enum {string}
+             */
+            permission: "sensitive_data.view" | "health_data.view" | "clinical_record.view" | "break_glass.use";
             /** @description true gives the permission to the role, false takes it away. */
             granted: boolean;
         };
