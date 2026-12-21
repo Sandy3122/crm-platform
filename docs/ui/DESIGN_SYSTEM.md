@@ -116,6 +116,9 @@ motion. No entrance animations, parallax or decorative motion.
     sends the same request again with `acknowledge_lockout`. It also catches this if the list on screen was stale.
     Adding to a list that already has ranges and removing the last range only loosen or add access, so they do not
     ask for the first two reasons;
+  - tighten the sign-in policy (M10-19): moving off "E-mail code only", or dropping a method, holds every admin session at
+    its next request, the person's own included. The dialog says so and links to Second factor. Loosening it, or adding a
+    method, asks nothing;
   - the actions that start real messages to patients: "Switch on from this time" and "Cover these {bookings} too" in
     Settings > Standard messages (owner decision 2026-12-07), and "Publish and turn on" for an automation (it acts by
     itself from then on). The dialog says in plain words that the CRM will send messages, and from when or to how many
