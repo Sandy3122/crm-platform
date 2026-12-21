@@ -13,7 +13,7 @@ import type { Clock } from '../clock/index.ts';
 import { operatorIssuers } from '../config/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import type { Mailer } from '../mail/index.ts';
+import { isPlainAddress, type Mailer } from '../mail/index.ts';
 import { isLocationLabel, listOperatorAccessLocations, locationAllowedBy } from '../security/index.ts';
 import { open, seal } from '../security/seal.ts';
 
@@ -70,7 +70,8 @@ export class InvalidEmail extends Error {
 
 export function normalizeEmail(raw: string): string {
   const email = raw.normalize('NFKC').trim().toLowerCase();
-  if (email.length > 254 || !/^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new InvalidEmail();
+  // the one plain-address rule (PADR-094): this address becomes a mail recipient, so no , ; < > : quotes or brackets
+  if (!isPlainAddress(email)) throw new InvalidEmail();
   return email;
 }
 
