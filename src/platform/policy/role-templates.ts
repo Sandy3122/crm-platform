@@ -8,14 +8,21 @@
 //    reported as skipped. This is the opposite of `ensureTenantAdminRole`'s top-up rule on purpose: these six are
 //    ordinary tenant data a person may already have shaped (or narrowed through the field-visibility route), and
 //    nothing here may widen what someone holds outside the escalation rule in roles.ts.
-//  - No template holds `scheduling.overbook` or anything only the locked "Tenant admin" role holds.
+//  - No template holds `scheduling.overbook` or anything only the locked "Tenant admin" role holds, with one exception
+//    (M10-20, owner decision 2026-12-21): "Clinic admin" holds `roles.manage` (and `forms.submit`) so it can give the
+//    people it invites a role. The escalation rule (roles.ts) still binds it: it can give Manager, Front desk, Call
+//    centre and Clinic admin, never Doctor (clinical data) or Marketing (integrations, workflows), which it does not
+//    hold. Holding `roles.manage` makes its holders admin-tier, so the tenant's sign-in policy applies to them.
+//  - TOP-UPS (M10-20, owner decision 2026-12-21): a permission added to a template after tenants already got it reaches
+//    those tenants ONLY through the operator backfill below (dry run first, operator and ticket, audited), never by
+//    itself: provisioning and the worker stay create-only, so a role a person narrowed is never widened behind them.
 //  - Only permissions present in the live catalogue are written, so a smaller build never errors (the matrix test
 //    asserts every key exists in the full catalogue, so a rename fails loudly in CI instead).
 //  - One `withTenant` per tenant; the backfill loops over tenants, never one transaction spanning tenants.
 //  - One audit row per run that created something: role names as short codes and counts, never permission text.
 //  - The catalogue is a parameter because the platform may not import module code (the composition root passes it).
 import { audit } from '../audit/index.ts';
-import type { Database } from '../db/index.ts';
+import type { Database, TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import type { PermissionCatalogue } from './catalogue.ts';
 
@@ -108,6 +115,8 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     permissions: [
       ...MANAGER,
       'members.manage',
+      'roles.manage',
+      'forms.submit',
       'integrations.view',
       'custom_fields.manage',
       'sensitive_data.view',
@@ -133,15 +142,32 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   },
 ];
 
+/**
+ * Permissions added to a template after it first shipped (M10-20). The operator backfill adds exactly these, and only
+ * these, to an existing NON-system role of that name; it never re-adds anything else a person took away.
+ */
+export const TEMPLATE_TOP_UPS: readonly RoleTemplate[] = [
+  { name: 'Clinic admin', permissions: ['roles.manage', 'forms.submit'] },
+];
+
 export interface RoleTemplatesResult {
   /** template names created in this run */
   created: string[];
-  /** template names skipped because a role of that name already existed (left untouched) */
+  /** template names skipped because a role of that name already existed (left untouched by provisioning) */
   skippedNameTaken: string[];
+}
+
+export interface TopUp {
+  /** the template name of the existing role */
+  name: string;
+  /** the permissions this run added (or, in a dry run, would add) */
+  added: string[];
 }
 
 export interface BackfillResult extends RoleTemplatesResult {
   tenantId: string;
+  /** existing template roles that gained (or in a dry run would gain) their TEMPLATE_TOP_UPS permissions */
+  toppedUp: TopUp[];
   /** present only when this tenant's transaction failed (nothing was written for it) */
   error?: string;
 }
@@ -154,16 +180,47 @@ type AuditActor =
   | { actorType: 'system' }
   | { actorType: 'operator'; operator: string; ticket: string; correlationId: string };
 
+/**
+ * What TEMPLATE_TOP_UPS would add in this tenant: per existing non-system role of a template's name, the listed
+ * permissions it does not hold (and the live catalogue has). Reads only.
+ */
+async function pendingTopUps(tx: TenantTx, live: Set<string> | null): Promise<(TopUp & { roleId: string })[]> {
+  const out: (TopUp & { roleId: string })[] = [];
+  for (const tpl of TEMPLATE_TOP_UPS) {
+    const role = await tx.db
+      .selectFrom('iam.role')
+      .select('id')
+      .where('name', '=', tpl.name)
+      .where('is_system', '=', false)
+      .executeTakeFirst();
+    if (!role) continue;
+    const held = new Set(
+      (
+        await tx.db
+          .selectFrom('iam.role_permission')
+          .select('permission')
+          .where('role_id', '=', role.id)
+          .execute()
+      ).map((r) => r.permission),
+    );
+    const added = tpl.permissions.filter((p) => !held.has(p) && (!live || live.has(p)));
+    if (added.length > 0) out.push({ roleId: role.id, name: tpl.name, added });
+  }
+  return out;
+}
+
 async function ensureFor(
   db: Database,
   tenantId: string,
   catalogue: PermissionCatalogue | undefined,
   actor: AuditActor,
-): Promise<RoleTemplatesResult> {
+  topUp: boolean,
+): Promise<RoleTemplatesResult & { toppedUp: TopUp[] }> {
   const live = catalogue ? new Set(catalogue.list().map((p) => p.key)) : null;
   return db.withTenant(tenantId, async (tx) => {
     const created: string[] = [];
     const skippedNameTaken: string[] = [];
+    const toppedUp: TopUp[] = [];
     // fixed order, so two runs at the same moment for one tenant wait on each other instead of deadlocking
     for (const tpl of ROLE_TEMPLATES) {
       const row = await tx.db
@@ -184,7 +241,18 @@ async function ensureFor(
           .execute();
       created.push(tpl.name);
     }
-    if (created.length > 0) {
+    // the operator backfill only: an existing role of a template's name gains that template's later additions
+    if (topUp)
+      for (const p of await pendingTopUps(tx, live)) {
+        const rows = await tx.db
+          .insertInto('iam.role_permission')
+          .values(p.added.map((permission) => ({ role_id: p.roleId, permission })))
+          .onConflict((oc) => oc.doNothing())
+          .returning('permission')
+          .execute();
+        if (rows.length > 0) toppedUp.push({ name: p.name, added: rows.map((r) => r.permission) });
+      }
+    if (created.length > 0 || toppedUp.length > 0) {
       await audit(tx, {
         actorType: actor.actorType,
         actorId: null,
@@ -196,11 +264,13 @@ async function ensureFor(
           skipped: skippedNameTaken.map(code),
           created_count: created.length,
           skipped_count: skippedNameTaken.length,
+          topped_up: toppedUp.map((u) => code(u.name)),
+          permissions_added_count: toppedUp.reduce((n, u) => n + u.added.length, 0),
           ...(actor.actorType === 'operator' ? { operator: actor.operator, ticket: actor.ticket } : {}),
         },
       });
     }
-    return { created, skippedNameTaken };
+    return { created, skippedNameTaken, toppedUp };
   });
 }
 
@@ -212,14 +282,23 @@ export async function ensureRoleTemplates(
   db: Database,
   input: { tenantId: string; catalogue: PermissionCatalogue },
 ): Promise<RoleTemplatesResult> {
-  return ensureFor(db, input.tenantId, input.catalogue, { actorType: 'system' });
+  const { created, skippedNameTaken } = await ensureFor(
+    db,
+    input.tenantId,
+    input.catalogue,
+    { actorType: 'system' },
+    false,
+  );
+  return { created, skippedNameTaken };
 }
 
 /**
  * The one-time backfill for existing tenants (tools/ops/backfill-role-templates.ts), one transaction per tenant. A
  * tenant whose run fails is recorded with its error and does not stop the rest. Audit rows carry the operator and
- * ticket codes. `dryRun` reads only: it reports which names would be created and which are taken. The catalogue
- * filter applies when one is given (the command passes the full one).
+ * ticket codes. It also adds TEMPLATE_TOP_UPS to an existing non-system role of a template's name (M10-20; the
+ * Tenant admin system role is never touched here). `dryRun` reads only: it reports which names would be created,
+ * which are taken and which roles would gain which permissions. The catalogue filter applies when one is given (the
+ * command passes the full one).
  */
 export async function backfillRoleTemplates(
   db: Database,
@@ -241,32 +320,37 @@ export async function backfillRoleTemplates(
   for (const tenantId of input.tenantIds) {
     try {
       if (input.dryRun) {
-        const taken = new Set(
-          await db.withTenant(tenantId, async (tx) =>
+        const live = input.catalogue ? new Set(input.catalogue.list().map((p) => p.key)) : null;
+        const { taken, toppedUp } = await db.withTenant(tenantId, async (tx) => ({
+          taken: new Set(
             (await tx.db.selectFrom('iam.role').select('name').where('name', 'in', names).execute()).map(
               (r) => r.name,
             ),
           ),
-        );
+          toppedUp: (await pendingTopUps(tx, live)).map(({ name, added }) => ({ name, added })),
+        }));
         results.push({
           tenantId,
           created: names.filter((n) => !taken.has(n)),
           skippedNameTaken: names.filter((n) => taken.has(n)),
+          toppedUp,
         });
         continue;
       }
-      const r = await ensureFor(db, tenantId, input.catalogue, {
-        actorType: 'operator',
-        operator: input.operator,
-        ticket: input.ticket,
-        correlationId,
-      });
+      const r = await ensureFor(
+        db,
+        tenantId,
+        input.catalogue,
+        { actorType: 'operator', operator: input.operator, ticket: input.ticket, correlationId },
+        true,
+      );
       results.push({ tenantId, ...r });
     } catch (e) {
       results.push({
         tenantId,
         created: [],
         skippedNameTaken: [],
+        toppedUp: [],
         error: e instanceof Error ? e.message : 'unknown error',
       });
     }
