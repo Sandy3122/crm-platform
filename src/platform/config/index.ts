@@ -529,6 +529,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         uiPerMinute: int(env.CRM_RATE_UI_PER_MINUTE, 600),
         preAuthPerMinute: int(env.CRM_RATE_PREAUTH_PER_MINUTE, 6000),
         webhookPerMinute: int(env.CRM_RATE_WEBHOOK_PER_MINUTE, 6000),
+        // at least 1: a limit of 0 would refuse every invite (defaults 30 and 100, as in rate-limit.ts)
+        invitesPerInviterPerHour: Math.max(1, int(env.CRM_RATE_INVITES_PER_ADMIN_PER_HOUR, 30)),
+        invitesPerTenantPerHour: Math.max(1, int(env.CRM_RATE_INVITES_PER_TENANT_PER_HOUR, 100)),
       },
     },
     db: {
