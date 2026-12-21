@@ -9,7 +9,9 @@
 //    ordinary tenant data a person may already have shaped (or narrowed through the field-visibility route), and
 //    nothing here may widen what someone holds outside the escalation rule in roles.ts.
 //  - No template holds `scheduling.overbook` or anything only the locked "Tenant admin" role holds (`roles.manage`
-//    included). M10-20 (owner decisions 2026-12-21, PADR-096): "Clinic admin" holds `roles.assign` (and
+//    included). M10-21 (review 3 M4, PADR-033): "Doctor" holds `break_glass.use` (emergency access, audited on every
+//    use); a tenant admin switches it per role through `POST /v1/roles/{id}/field-visibility`.
+//    M10-20 (owner decisions 2026-12-21, PADR-096): "Clinic admin" holds `roles.assign` (and
 //    `forms.submit`) so it can give the people it invites a role, and take roles away, under the escalation rule
 //    (roles.ts): it can give Manager, Front desk, Call centre and Clinic admin, never Doctor (clinical data),
 //    Marketing (integrations, workflows) or Tenant admin, which it does not hold. It cannot change what a role holds
@@ -28,9 +30,9 @@
 //    permission text.
 //  - The catalogue is a parameter because the platform may not import module code (the composition root passes it).
 import { audit } from '../audit/index.ts';
-import type { Database, TenantTx } from '../db/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
-import { FIELD_VISIBILITY_PERMISSIONS, type PermissionCatalogue } from './catalogue.ts';
+import { type PermissionCatalogue, ROLE_SWITCH_PERMISSIONS } from './catalogue.ts';
 
 export interface RoleTemplate {
   name: string;
@@ -113,6 +115,9 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'clinical_record.view',
       'health_data.view',
       'sensitive_data.view',
+      // M10-21 (review 3 M4, PADR-033): emergency access to one Contact the doctor does not treat; time-limited,
+      // reasoned and audited on every use; a tenant admin can take it away per role on the Field visibility screen
+      'break_glass.use',
     ],
   },
   { name: 'Manager', permissions: [...MANAGER] },
@@ -154,22 +159,49 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
  */
 export const TEMPLATE_TOP_UPS: readonly RoleTemplate[] = [
   { name: 'Clinic admin', permissions: ['roles.assign', 'forms.submit'] },
+  { name: 'Doctor', permissions: ['break_glass.use'] },
 ];
 
 /**
- * Whether an existing role still has its template's earlier shape, so the operator top-up may widen it (M10-20 review
- * M2): it holds every permission the template held before the additions (the three field-visibility tiers aside: the
- * clinic may have switched those through the M10-07 route) and none of the additions. A role a person made with the
- * same name, or one a clinic narrowed, or one that already lost an addition on purpose, does not match and is reported
- * as differing instead. Exported for the test.
+ * Whether an existing role still has EXACTLY its template's earlier shape, so the operator top-up may widen it (M10-20
+ * review M2; M10-21 review M1): leaving aside the permissions a tenant admin may switch per role (the three
+ * field-visibility tiers and break_glass.use, ROLE_SWITCH_PERMISSIONS), it holds the permissions the template held
+ * before the additions, no fewer and no more, and none of the additions. A role a person made with the same name (more
+ * or other permissions), or one a clinic narrowed, does not match and is reported as differing instead. A role whose
+ * addition a tenant admin switched off on purpose is caught by the audit check in `pendingTopUps`. Exported for the
+ * test.
  */
 export function hasEarlierTemplateShape(templateName: string, held: ReadonlySet<string>): boolean {
   const tpl = ROLE_TEMPLATES.find((t) => t.name === templateName);
   const extra = TEMPLATE_TOP_UPS.find((t) => t.name === templateName);
   if (!tpl || !extra) return false;
-  const tiers = new Set<string>(FIELD_VISIBILITY_PERMISSIONS);
-  const earlier = tpl.permissions.filter((p) => !extra.permissions.includes(p) && !tiers.has(p));
-  return earlier.every((p) => held.has(p)) && extra.permissions.every((p) => !held.has(p));
+  if (extra.permissions.some((p) => held.has(p))) return false;
+  const switchable = new Set<string>(ROLE_SWITCH_PERMISSIONS);
+  const earlier = new Set(
+    tpl.permissions.filter((p) => !extra.permissions.includes(p) && !switchable.has(p)),
+  );
+  const rest = [...held].filter((p) => !switchable.has(p));
+  return rest.length === earlier.size && rest.every((p) => earlier.has(p));
+}
+
+/**
+ * Whether anyone ever switched one of these permissions on or off for this role through the role switch (an audited
+ * `role_permission.changed` row): a deliberate choice the top-up must not undo (M10-21 review H2: a Doctor role made
+ * after M10-21 whose tenant admin switched emergency access off looks exactly like an older role otherwise).
+ */
+async function switchedByHand(
+  tx: TenantTx,
+  roleId: string,
+  permissions: readonly string[],
+): Promise<boolean> {
+  const row = await tx.db
+    .selectFrom('platform.audit_log')
+    .select('id')
+    .where('action', '=', 'role_permission.changed')
+    .where('entity_id', '=', roleId)
+    .where(sql<string>`data->>'permission'`, 'in', [...permissions])
+    .executeTakeFirst();
+  return row !== undefined;
 }
 
 export interface RoleTemplatesResult {
@@ -235,7 +267,7 @@ async function pendingTopUps(
     );
     const added = tpl.permissions.filter((p) => !held.has(p) && (!live || live.has(p)));
     if (added.length === 0) continue;
-    if (!hasEarlierTemplateShape(tpl.name, held)) {
+    if (!hasEarlierTemplateShape(tpl.name, held) || (await switchedByHand(tx, role.id, tpl.permissions))) {
       differs.push(tpl.name);
       continue;
     }
@@ -293,8 +325,19 @@ async function ensureFor(
           .onConflict((oc) => oc.doNothing())
           .returning('permission')
           .execute();
-        if (rows.length > 0)
-          toppedUp.push({ name: p.name, added: rows.map((r) => r.permission), holders: p.holders });
+        if (rows.length === 0) continue;
+        toppedUp.push({ name: p.name, added: rows.map((r) => r.permission), holders: p.holders });
+        // the role's own history shows the change too (M10-21 review L4), the same row the role switch writes
+        for (const r of rows)
+          await audit(tx, {
+            actorType: actor.actorType,
+            actorId: null,
+            action: 'role_permission.changed',
+            entityType: 'role',
+            entityId: p.roleId,
+            correlationId: actor.actorType === 'operator' ? actor.correlationId : uuidv7(),
+            data: { permission: r.permission, granted: true },
+          });
       }
     }
     if (created.length > 0 || toppedUp.length > 0) {
