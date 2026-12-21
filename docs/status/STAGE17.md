@@ -966,3 +966,10 @@ Owner decisions recorded:
     role. M10-21 merged (PR #220). M10-22 merged (PR #221): `PUT /v1/service-clients/{id}/grants`
     gives and takes a service client's roles (step-up, escalation rule, audited); a client never gets an admin role
     (owner decision 2026-12-21). With it every M10 follow-up (M10-18 to M10-22) is built. Next: M11.
+72. **M11 planned and approved, 2026-12-22 (owner's standing instruction: "complete the milestone as soon as
+    possible with utmost quality; no approvals").** Active task file: **`docs/build/TASKS-M11.md`** (Signup, plans,
+    usage, lifecycle; 17 tasks). `plan-approver` returned CHANGES (17 items, five safety points); all applied. New
+    decisions: PADR-097 (billing behind one port, manual adapter at launch; bundle end never suspends) and PADR-098
+    (during a suspension inbound processing, opt-out, consent mirroring and the Unite read poll keep running; reminders
+    continue past day 30 until a person decides). Every owner question taken as recommended, listed in the task file.
+    Next number PADR-099.

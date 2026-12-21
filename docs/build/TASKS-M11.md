@@ -1,0 +1,294 @@
+# Tasks — M11 Signup, plans, usage, lifecycle
+
+Status: APPROVED 2026-12-22 under the owner's standing instruction of that day ("use the orchestrator and complete the
+milestone as soon as possible with utmost quality; you do not need to ask for any approval; never stop for
+approvals"). Every owner decision below is taken as recommended and recorded as such; the owner can reverse any of
+them later. Source: `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md:166-169` (named "M10" there, renumbered M11 by
+the owner on 2026-12-12, `docs/status/STAGE17.md` item 45) and gap 9 (`14:382`); `docs/claude-code/MASTER_PROMPTS.md`
+309-319. Format follows `docs/build/TASKS-M10.md`. One task = one branch from the latest `main` = one pull request.
+
+## Readiness (PADR-073)
+
+M10 and its follow-ups are closed and released (`release/M10.1`); no critical gap is open and no list (a) proof has an
+open gap owned by this milestone except A5 (1) below. M11 is clear to start.
+
+## Decisions this milestone carries out (precedence 05f > 05e > Part 2 > 05a-05d)
+
+- PADR-060 (`05e:126-163`): country-neutral; signup records the tenant country, shows the hosting country; the
+  self-serve country list is a platform setting (Q-053: India and UAE packs at launch, others operator-activated).
+- PADR-021 (`05b:63-100`): provisioning is ONE idempotent command; self-serve signup is a new entry into the SAME
+  command; maintenance = read-only plus tenant workers paused; restore marker; export serves restore, move, offboarding.
+- PADR-022 (`05b:101-127`, Part 2 `:459-463`, `08_OPEN:232-251`), amended by PADR-082 point 2 (`05f:1518-1529`):
+  plans as data, per-tenant adjustment within bounds; Stage 13 values; warnings 80/95%, daily at 100% until resolved,
+  7-day grace; capacity caps block additions only; transactional sends never held; notices in app and by e-mail.
+- PADR-031 (`05b:364-390`, Part 2 `:467-469`): states provisioning -> active <-> suspended -> offboarding -> deleted;
+  maintenance an orthogonal flag; suspension with 30-day patient protection; offboarding five steps with a human gate.
+- PADR-030 (`05b:336-363`): export format (one file per entity type, stable UUIDs, schema version, row counts and
+  checksums, public API field names) and the related-set rules for restore and move.
+- PADR-045 (`05c:285-312`), PADR-048 (`05c:374-403`) with PADR-081 (`05f:1441-1466`): suspended tenants still accept
+  and store inbound; offboarding removes routing entries and the provider webhook and secret.
+- PADR-066 (`05e:299-300`) as amended by **PADR-097** (this milestone): billing behind one port, manual adapter first.
+- **PADR-098** (this milestone): during a suspension inbound processing, opt-out, consent mirroring and the Unite read
+  poll keep running; transactional sends are decided per item; reminders continue past day 30 until a person decides.
+
+## Owner decisions (taken as recommended under the instruction of 2026-12-22)
+
+1. **Payment provider (Q-052, gap 9).** DECIDED: one payment-provider port with a MANUAL adapter at launch (the
+   operator records a bundle and its payment through `tools/ops/record-bundle.ts`; the CRM issues its own invoice
+   record; no card data; no new sub-processor). Q-052 stays open until the first online provider. PADR-097.
+2. **"M11" label clash.** DECIDED: the A3 "webhook endpoint marked failing" and A5 (2) "visibility filtering, merged_into,
+   purge" gaps belong to the partner-API milestone (the snapshot's M11, now **M12**); relabelled M12 in `PROOFS.md` at
+   M11-17. A5 (1) restore-origin and migration-origin feed entries stay with M11 (M11-13).
+3. **Tech Provider onboarding.** DECIDED: Gallabox is the first WhatsApp adapter (PADR-081), so the tenant pays Meta and
+   Gallabox directly; M11 shows the WhatsApp step in the first-run checklist using the existing Gallabox screen. The
+   direct Cloud API embedded signup stays with the kept second adapter (not built here).
+4. **Defaults (MENTOR DEFAULT):** renewal reminders 30, 7 and 1 days before a bundle ends; offboarding waiting period 30
+   days after the admin confirms the export; suspension decision due 30 days after suspension; holding reply at most
+   once per conversation per 24 hours; platform-wide self-serve signup cap 50 per day (platform setting).
+5. **Who may suspend, reactivate, extend, start maintenance or offboard.** DECIDED: only a platform operator through an
+   ops command with a reason, audited (the PADR-031 human gate); never automatic, never a tenant route.
+6. **Prices and money.** Not in the repository. The invoice amount and currency are what the operator records (integer
+   minor units, ISO 4217). Invoice records survive offboarding (PADR-097 point 8).
+7. **Suspension safety (PADR-098).** DECIDED: patient-safety reads keep running while suspended; reminders continue past
+   day 30 until a person decides.
+8. **Owner-only changes authorised by the instruction of 2026-12-22** (each is still reviewed by its reviewer first and
+   named in the task's pull request): `npm run db:commit` per migration task (after `migration-reviewer`); additions in
+   `tools/checks/db-catalog.ts` (new non-tenant tables, new `platform.tenant` policies for suspend/maintenance/offboard/
+   delete, a deletion role and its grants); raising `SUPPORTED_SCHEMA.min`. NOT authorised and not built: anything on
+   AWS (S3 for export files is infrastructure; M11 uses a local encrypted files adapter), money movement, secrets.
+9. **Own-words check (M11-01).** Waived under the same instruction; recorded as a waiver, not a score.
+
+## What already exists (do not rebuild)
+
+- One plan-limit check `src/platform/limits/index.ts` (LIMITS :10-23, hard-coded PLANS :29, WARN_AT, GRACE_DAYS,
+  unused `PlanResolver` :65); `platform.usage_counter` (000042) with warned levels and `over_since`; automation allowance
+  `src/platform/automation/usage.ts`; warnings as `admin_alert` Tasks (`src/modules/task/automation.ts:170`). Every
+  tenant is plan1 today. Rate limits are read before the database (`src/platform/http/auth.ts:299,302`).
+- Tenant states and mode (`platform.tenant`, 000001:42-60); `403 tenant_suspended` for every non-active state, admins
+  included (`auth.ts:312`); work kinds declare `runs_in_maintenance` / `runs_when_suspended`, copied onto each
+  `work_item` when queued (`src/platform/db/schema.ts:391`); the claim serves only `active` and `suspended` tenants
+  (`src/platform/work/index.ts:148,170`); `runnableTenantIds` (`tenancy/index.ts:106`). The three send kinds
+  (`messaging/send.ts:942,1255`, `automation/engine.ts:1179,1214`) hold when suspended. Nothing changes state yet.
+- Provisioning: `src/platform/tenancy/index.ts:23`, `src/app/provision.ts` (resumable), `tools/ops/create-tenant.ts`.
+- Permissions: `export.run` exists (`src/platform/policy/catalogue.ts:125`); new permissions reach the Tenant admin
+  role through the sync (`src/platform/policy/admin-role.ts:9-11`). Mailer interface `src/platform/mail/types.ts:23`
+  (two implementations). No files helper exists yet. Gallabox connection setup (M4). The controllable clock.
+
+## Rules for every task
+
+- One Mailer method `sendAdminNotice(kind, facts)` (added in M11-04, reused for usage, renewal and lifecycle notices).
+  The admin e-mail address is looked up at send time, never stored in a work payload. Mail content follows PADR-094.
+- Every new work kind declares its PADR-049 attributes including pause behaviour; every new daily kind sends each
+  notice once under a unique key, on the platform clock.
+- Migration tasks: `migration-reviewer` and `isolation-auditor`, then `npm run db:commit` inside the task, so
+  `current.sql` is empty when the next task starts; raise `SUPPORTED_SCHEMA.min` when the code needs the new schema.
+
+## Task order
+
+01 -> 02 -> 03 -> 04 -> 05 -> 06 -> 07 -> 08 -> 09 -> 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 16 -> 17, one at a time
+(AGENTS.md: merge, pull, `branches:ready` before the next). The suspension behaviour (07) is merged BEFORE the suspend
+command (08), so no command can ever hold patient reminders.
+
+## M11-01 Own-words check: plans, suspension and the human gate
+Status: waived 2026-12-22 (owner's standing instruction: no stops for approvals) · Depends on: none · Migration: no
+- [x] Waived, not scored. The recommended answers used going forward: (1) a consumption allowance never holds a
+  transactional send, because a missed reminder harms a patient while an over-limit marketing step only waits;
+  (2) suspension is a human decision because non-payment and dispute are commercial facts no timer can judge;
+  (3) export comes before deletion and the admin confirms the checksum, so offboarding can never lose the clinic's data.
+
+## M11-02 Plans as data and the per-tenant plan
+Status: todo · Depends on: M11-01 · Migration: yes · Decisions: PADR-022, 082 pt 2, 097
+Steps: `platform.plan` (platform table, no tenant_id; code, per-limit value plus min and max bounds; seeded plan1/plan2
+from today's `PLANS`); `platform.tenant_plan` (tenant table, RLS forced; plan code, effective_from, per-limit
+overrides) with a TRIGGER that refuses an override outside the plan's bounds (a CHECK cannot read another table);
+the migration backfills plan1 for every existing tenant; `crm_app` may only SELECT `tenant_plan`; writes only through
+the operator command `tools/ops/set-plan.ts` (audited, dry run first). A `PlanResolver` reads them through
+`src/platform/db`; a missing row resolves to plan1, never unlimited. The engine's `planFor`, tag caps and every
+`checkCap`/`checkAllowance` caller use it. Rate limits stay on code values in this task (they are read before the
+database; moving them needs the cache helper and is out of scope). Provisioning creates the plan1 row in its
+transaction. `platform.plan` goes in NON_TENANT_TABLES in `tools/checks/db-catalog.ts`.
+- [ ] A tenant on plan2 gets plan2 limits in the automation allowance and the tag cap (real database).
+- [ ] An override outside the bounds is refused by the command and by the trigger (real SQLSTATE).
+- [ ] Isolation: read triple (own / unknown / other tenant) on `tenant_plan`, and the app role cannot write it.
+- [ ] A tenant with no row resolves to plan1; provisioning creates the row (idempotent on resume).
+Reviewers: isolation-auditor, migration-reviewer.
+
+## M11-03 Capacity caps: Locations and staff seats, checked before the work starts
+Status: todo · Depends on: M11-02 · Migration: no · Decisions: PADR-022
+Steps: enforce the `locations` and `staff` caps (3/10 and 50/200) through the one check when creating a Location,
+inviting a member (an open invite counts as a seat) and reactivating a member. Caps block additions only; a downgrade
+leaves the tenant over the cap and blocks the next addition. Problem `plan_limit_reached` carries limit, used, action.
+- [ ] The 4th Location on plan1 is refused; existing Locations keep working after a downgrade.
+- [ ] The 51st seat (members plus open invites) on plan1 is refused; a revoked invite frees the seat.
+- [ ] Isolation: tenant B's Locations and seats do not count toward tenant A's cap.
+Reviewers: isolation-auditor (routes).
+
+## M11-04 Usage: the usage answer, daily notices at 100%, e-mail notices, WhatsApp volume
+Status: todo · Depends on: M11-03 · Migration: yes · Decisions: PADR-022, 082 pt 2
+Steps: new permission `usage.view` (Tenant admin template). `GET /v1/usage`: every limit with plan value, override,
+used, period, warning level, grace end; capacity counts; WhatsApp volume this month by category (counted from stored
+outbound messages). The Mailer gains `sendAdminNotice`. A daily work kind sends the 100% notice every day until
+resolved (an `admin_alert` Task and an e-mail); 80% and 95% notices also go by e-mail. Each notice states limit,
+impact, usage and actions. Column `last_notice_on` on `platform.usage_counter`.
+- [ ] Controllable clock: 80% and 95% once each; at 100% one notice per day for three days; none after the counter
+  drops below the limit or the month turns.
+- [ ] After 7 days of grace non-transactional steps stop; a transactional step still runs (plan2 too).
+- [ ] `GET /v1/usage` answers only the caller's tenant (isolation triple) and is refused without `usage.view`.
+- [ ] No personal data in the notice e-mail, the work payload or the audit row.
+Reviewers: isolation-auditor, migration-reviewer.
+
+## M11-05 Usage and plan screen
+Status: todo · Depends on: M11-04 · Migration: no
+Steps: Settings > Usage and plan: plan name, each limit as a meter (used/limit, warning state), grace end, WhatsApp
+volume by category, the actions text. Tokens, i18n, logical properties, designed states (loading, error, empty, over).
+- [ ] Unit test of the meter state mapping (ok / 80 / 95 / over / grace); browser spec written (runs at milestone close).
+Reviewers: ui-reviewer.
+
+## M11-06 Billing: bundles, invoices, renewal reminders (manual adapter)
+Status: todo · Depends on: M11-05 · Migration: yes · Decisions: PADR-066, 097, 031
+Steps: `src/platform/billing` (port + manual adapter); `platform.tenant_bundle` (term 3/6/12 by check, starts_on,
+ends_on, payment state) and `platform.tenant_invoice` (number from ONE platform-wide sequence with unique(tenant_id,
+number); period; amount in minor units; currency; state); tenant tables with RLS forced; app role SELECT only; written
+only by `tools/ops/record-bundle.ts` (operator, dry run, audited; corrections are new entries). New permission
+`billing.view`; `GET /v1/billing` (bundle, days left, invoices). A daily work kind sends reminders at 30, 7 and 1 days
+before the end (Task + `sendAdminNotice`, once each under a unique key) and, when a bundle ended with no successor,
+lists the tenant as decision-due (`tools/ops/decision-due.ts`, plus a daily operator log alert). Never suspends.
+- [ ] Controllable clock: reminders on exactly days -30, -7, -1, once each; none when a renewal bundle exists.
+- [ ] Bundle end puts the tenant on the decision-due list and leaves its state `active`.
+- [ ] Isolation triple on `/v1/billing`; refused without `billing.view`; the app role cannot write bundles or invoices.
+- [ ] No card-data column exists (schema check in the test).
+Reviewers: isolation-auditor, migration-reviewer.
+
+## M11-07 Suspension behaviour: patient protection and the holding reply
+Status: todo · Depends on: M11-06 · Migration: yes · Decisions: PADR-031 (Part 2 :467-469), 098, 045, 035
+Steps: tests put a tenant into `suspended` directly (the command is M11-08). `platform.tenant` gets `suspended_at` and
+the per-tenant clinic phone setting. Work queue: whether an item runs while suspended is decided per item from its
+effective category (transactional runs) and re-checked at claim time, so items queued before the suspension are
+covered. Keep running while suspended (PADR-098): inbound processing (no automations), opt-out/silence, consent
+mirroring, the Unite read poll and confirmation sweep. Stop: marketing, non-transactional steps, outbound webhooks,
+patient assistant, Unite writes. The holding reply: at most ONE per conversation per 24 h inside the service window
+("not monitored, please call the clinic on <phone>"), stored like any message, skipped when no clinic phone is set.
+Access while suspended: tenant admins (`isAdminTierMembership`) sign in read-only with an allow-list (sign-out, second
+factor, export routes once they exist); other staff refused; service clients 403 `tenant_suspended`. On reactivation
+held sends go out only if the appointment is still in the future, at most once.
+- [ ] Suspension exit test (controllable clock): a reminder queued BEFORE the suspension and one queued during it are
+  sent; a marketing step is not; two inbound messages within 24 h get one holding reply, a third after 24 h a second.
+- [ ] A patient who replies STOP while suspended gets no further non-transactional message and the opt-out is recorded;
+  an appointment cancelled in Unite during the suspension gets no reminder.
+- [ ] A tenant admin can read; every non-allow-listed write answers 403; other staff cannot sign in; service clients 403.
+- [ ] On reactivation a held send for a past appointment is dropped and logged; a future one is sent once.
+- [ ] Isolation: tenant B's suspension changes nothing for tenant A.
+Reviewers: isolation-auditor, migration-reviewer.
+
+## M11-08 Lifecycle commands: suspend, reactivate, extend, maintenance
+Status: todo · Depends on: M11-07 · Migration: yes · Decisions: PADR-031, 021, 098
+Steps: `src/platform/tenancy/lifecycle.ts` under the provisioner path: `suspend(reason)`, `reactivate`,
+`extendSuspension(days)`, `startMaintenance`, `endMaintenance`; an allowed-transition matrix; new `platform.tenant`
+policies for these transitions (db-catalog change, authorised); `decision_due_on` = suspended_at + 30 days (extend
+moves it); audited with operator and reason. Impact preview first (reminders due in 7 days and open conversations,
+counts only). Tenant admins notified (Task + `sendAdminNotice`). `tools/ops/tenant-lifecycle.ts` (preview, then
+`--confirm`). Suspend is refused while the clinic phone is missing. `decision-due` lists suspended tenants past day 30.
+- [ ] Every illegal transition is refused (matrix test); every legal one writes one audit row with the reason.
+- [ ] The preview shows counts only.
+- [ ] After 30 days the tenant is on the decision-due list and nothing changes by itself; reminders still send.
+Reviewers: isolation-auditor, migration-reviewer.
+
+## M11-09 Maintenance behaviour
+Status: todo · Depends on: M11-08 · Migration: no · Decisions: PADR-021, 031
+Steps: in maintenance every write answers 503 with Retry-After; reads work; kinds declared paused are held and
+re-evaluated on reopening; inbound received is stored and processed after reopening; the feed keeps running.
+- [ ] A write answers 503 + Retry-After; a read answers 200.
+- [ ] An inbound message received in maintenance is processed exactly once after maintenance ends.
+- [ ] A reminder held in maintenance is sent on reopening if still due, dropped and logged if expired.
+Reviewers: isolation-auditor.
+
+## M11-10 Files helper (local encrypted adapter)
+Status: todo · Depends on: M11-09 · Migration: no · Decisions: PADR-030, 058
+Steps: `src/platform/files`: the one files helper (AGENTS.md "files go through their one helper"): put/get/delete by
+tenant-scoped key, encrypted at rest with a key from configuration, a local-disk adapter for dev/test and a seam for
+S3 (infrastructure, owner, not built). Keys always carry the tenant; a read for another tenant's key fails.
+- [ ] Round trip; a tampered file fails to decrypt; tenant B cannot read tenant A's key (isolation).
+Reviewers: isolation-auditor.
+
+## M11-11 Tenant export
+Status: todo · Depends on: M11-10 · Migration: yes · Decisions: PADR-030, 021, 022, 074
+Steps: a work kind in the bulk pool (declares the PADR-074 deliver permission `export.run`) writing the PADR-030 export
+(one file per entity type, stable UUIDs, schema version, row counts and SHA-256 per file, manifest) through the files
+helper; not exported per PADR-030 (:361-362). `exports_per_day` added to LIMITS (daily period) and checked before the
+job starts. `POST /v1/exports`, `GET /v1/exports/{id}` and a download that streams through an API route under
+`withTenant` (never a public URL); allowed for admins while suspended; audited.
+- [ ] Round trip: every manifest count and checksum matches the files.
+- [ ] The 11th export in a day is refused; no service-client or webhook secret is in any file.
+- [ ] Isolation: the files hold only the caller's tenant rows (second tenant seeded); another tenant's export id is 404.
+- [ ] A suspended tenant's admin can export.
+Reviewers: isolation-auditor, migration-reviewer.
+
+## M11-12 Restore and move, part 1: configuration and contacts
+Status: todo · Depends on: M11-11 · Migration: maybe · Decisions: PADR-021 (:72-80, :97, :99), 030 (:340-348)
+Steps: `tools/ops/restore-tenant.ts` under the provisioner path: loads an export into a tenant in maintenance (restore)
+or into a new tenant id (move); refuses a deleted (tombstoned) id; configuration by stable id; contacts and companies;
+erased ids skipped; writes carry origin `restore` with feed entries of that origin; no business events, no sends;
+restore marker on the tenant.
+- [ ] Export -> restore of configuration and contacts into an empty tenant gives the same counts; an erased id is skipped.
+- [ ] No business event and no sending work item is created.
+Reviewers: isolation-auditor, migration-reviewer if a migration.
+
+## M11-13 Restore and move, part 2: the rest, derived data and A5 (1)
+Status: todo · Depends on: M11-12 · Migration: maybe · Decisions: PADR-021, 030
+Steps: inquiries, deals, tasks, conversations, bookings, audit (append-only); derived data rebuilt (relationships,
+reporting); Unite-owned fields re-fetched by the confirmation sweep; feed entries origin `restore`; the migration-origin
+writer of A5 (1).
+- [ ] Full round trip: every entity type's count matches.
+- [ ] A5 (1): every restored row has a feed entry with origin `restore`; a migration-origin write has origin `migration`.
+Reviewers: isolation-auditor, migration-reviewer if a migration; proof-runner for A5.
+
+## M11-14 Offboarding with the human gate
+Status: todo · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
+Steps: the work queue gains a declared `runs_when_offboarding` (claim and `runnableTenantIds` serve `offboarding`
+tenants only for kinds that declare it: export and purge), with fencing tests. A deletion role with its grants
+(db-catalog change, authorised). `tools/ops/offboard-tenant.ts`, five steps, each refused until the previous one is
+recorded: (1) verified request and hold check (a retention hold blocks); (2) freeze (state offboarding, service clients
+disabled); (3) export through the file gate; (4) the admin's confirmation of receipt with the checksum compared to the
+step 3 manifest, then the 30-day wait; (5) deletion, resumable and idempotent: tenant rows purged (append-only tables
+through the deletion role), export files, identity rows linked only to that tenant, caches and search entries;
+WhatsApp connection removed (Gallabox webhook and secret); Unite credentials revoked; routing entries removed (later
+inbound parked); invoice records kept (PADR-097); tombstone (state deleted, id never reused), 404 for everything.
+- [ ] Each step refuses to run out of order or before the wait ends (controllable clock).
+- [ ] A crash halfway through step 5 and a re-run finishes with the same result.
+- [ ] After step 5 no tenant-scoped table holds a row of that tenant (catalogue-driven) except kept invoices, and its id
+  cannot be provisioned again; another tenant's data is untouched.
+- [ ] An inbound webhook for the deleted tenant is parked, not processed.
+Reviewers: isolation-auditor, migration-reviewer.
+
+## M11-15 Self-serve signup (backend)
+Status: todo · Depends on: M11-14 · Migration: yes · Decisions: PADR-060, 021
+Steps: `platform.setting` (platform table, operator-only writes; NON_TENANT_TABLES) with `self_serve_countries` (default:
+every country with a locale pack) and `signup_daily_cap` (50); a signup code table (non-tenant); the hosting country from
+configuration, shown in the answer. `POST /v1/signup/start` (e-mail, clinic name, country; sends an e-mail code;
+rate-limited per e-mail and per address; enumeration-safe) and `POST /v1/signup/verify` (code) which runs the SAME
+provisioning command (`provisionTenantForEmailAdmin`): tenant `provisioning`, active when the checks pass, plan1, admin
+signed in. No personal data in URLs or logs.
+- [ ] A country not on the list is refused; one with a pack is provisioned with its locale and tenant country; the
+  answer shows the hosting country.
+- [ ] Concurrent verify requests with one code create one tenant; a wrong or expired code is refused; rate limit 429;
+  the daily platform cap refuses the next signup.
+- [ ] Answers are identical for a known and an unknown e-mail.
+Reviewers: isolation-auditor, migration-reviewer.
+
+## M11-16 Signup, billing and suspension screens
+Status: todo · Depends on: M11-15 · Migration: no
+Steps: public signup pages (details, country with the hosting country shown, code), the first-run checklist (add a
+Location, invite staff, connect WhatsApp through the existing screen, send a first message); Settings > Billing (bundle,
+days left, invoices); a suspended-tenant banner and read-only state for admins; maintenance notice.
+- [ ] Unit tests for signup form validation and the checklist state; browser specs written for signup and billing.
+Reviewers: ui-reviewer.
+
+## M11-17 Exit: signup-to-first-message, proofs and close
+Status: todo · Depends on: M11-16 · Migration: no
+Steps: a backend end-to-end test (signup -> verify -> Gallabox connection on the simulator -> first template message
+sent); re-run the plan-limit and suspension tests on the controllable clock; A5 re-run; `PROOFS.md` (relabel A3 and
+A5 (2) gaps to M12), `STAGE17.md`, close note `docs/status/M11-CLOSE.md`; independent review of the milestone; the
+browser gate (`npm run ci -- --browser` or the dispatched GitHub run); release `release/M11`.
+- [ ] Signup-to-first-message test green.
+- [ ] Independent review: no critical or high gap open; milestone done.
+Reviewers: independent-reviewer.
