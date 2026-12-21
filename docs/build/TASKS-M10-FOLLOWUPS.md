@@ -115,7 +115,9 @@ without it; `holdsBreakGlass` back to tenant-wide only (2 tests); the top-up ign
 accepting extra permissions.
 
 Reviews: isolation-auditor round 1 MERGE AFTER FIXES (H1 scope, H2 top-up undoing a hand switch, M1 hand-made role with
-extras, lows L1-L5); H1, H2, M1, L4, L5 fixed. ui-reviewer SHIP AFTER FIXES (M1 test data showed Tenant admin without
+extras, lows L1-L5); H1, H2, M1, L4, L5 fixed. Round 2: those confirmed; new N1 (a Location doctor's emergency read hid the
+health and clinical fields of a patient at another Location) fixed with `breakGlassGrants` (the three tiers count in any
+scope for that one record; write permissions stay where they were), tested and mutation-checked. ui-reviewer SHIP AFTER FIXES (M1 test data showed Tenant admin without
 it): fixed; L4 (say that taking it away ends access in use) done.
 Known lows, left: L1 only an admin who holds `break_glass.use` (in practice the Tenant admin) can take the Doctor role
 away from someone (the escalation mirror, intended); L2 an owner-dentist who holds the Doctor role cannot switch it for
