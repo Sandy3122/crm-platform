@@ -194,6 +194,12 @@ its browser specs and runs its fast unit tests; `npm run ci` skips Playwright; t
 **Budgets, so this cannot creep back:** a UI screen gets at most 10 browser tests; a backend module's suite is sized
 to its risk, not to its surface. A task that wants more says why in one line in its task file.
 
+**Browser tests run by what changed** (owner, 2026-12-21). A task runs only the browser specs for what it changed:
+the specs it edits (`playwright test --only-changed=origin/main`) plus the specs of the screens and shared components
+its source changes touch (named in the task file). Backend, isolation and proofs still run in full. The whole browser
+suite runs once per milestone close; a failure there in code the milestone did not touch becomes a fix-up task and does
+not block the merge or the close. Specs that assert before their data has loaded are fixed in one sweep, not one per run.
+
 **Why the numbers mattered** (measured 2026-12-04 on M6's branch): the browser gate was 2,182 tests and 31 minutes,
 of which 783 were the same screens re-checked in light, dark and right-to-left, 365 were repeat accessibility checks
 and 487 checked wording. The backend suite was 4,637 tests in 134 seconds. The two defects that would have reached
