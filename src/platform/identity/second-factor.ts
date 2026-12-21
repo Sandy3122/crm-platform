@@ -787,7 +787,8 @@ export interface ResetResult {
  * to and writes one audit row there (operator id, ticket, reason). The tenants are the union of iam.identity_tenant and
  * every tenant not deleted (any state, so a provisioning or offboarding tenant is not skipped), because a tenant's first admin made by createTenant has no iam.identity_tenant row; each is
  * entered with withTenant (no BYPASSRLS) and skipped when the person has no Membership there. Refuses (throws, nothing
- * changed) an operator that is not on the operator-issuer allow-list, a self-reset, and malformed input. Opens its own
+ * changed) an empty operator-issuer list (CRM_OPERATOR_ISSUERS not set; checked first), an operator that is not on the
+ * allow-list, a self-reset, and malformed input. Opens its own
  * transactions: call it outside any other.
  */
 export async function resetSecondFactor(
@@ -803,6 +804,10 @@ export async function resetSecondFactor(
   },
 ): Promise<ResetResult> {
   const { targetIdentityId: target, operatorIdentityId: operator, now } = input;
+  const allowed = input.operatorIssuers ?? operatorIssuers();
+  // M10-14: refused first, so an unset setting is named instead of looking like a wrong operator id
+  if (allowed.length === 0)
+    throw new SecondFactorResetRefused('CRM_OPERATOR_ISSUERS is not set: nobody is a platform operator here');
   if (!isUuid(target)) throw new SecondFactorResetRefused('--target must be an identity uuid');
   if (!isUuid(operator)) throw new SecondFactorResetRefused('--operator must be an identity uuid');
   if (!TICKET.test(input.ticketCode))
@@ -811,7 +816,6 @@ export async function resetSecondFactor(
     throw new SecondFactorResetRefused('the reason must be a short lower-case code');
   if (target === operator)
     throw new SecondFactorResetRefused('an operator cannot reset their own second factor');
-  const allowed = input.operatorIssuers ?? operatorIssuers();
   const correlationId = input.correlationId ?? uuidv7();
 
   const { revoked, linked } = await db.withPlatform(async ({ db: tx }) => {

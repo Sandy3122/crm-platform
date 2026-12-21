@@ -411,6 +411,47 @@ export async function tenantsForEmail(db: Database, keys: IdentityKeys, rawEmail
   });
 }
 
+/**
+ * M10-14 (runbook "second factor lost"): the identity of the person with this sign-in address WHEN they hold an active
+ * staff Membership in the given tenant, else null (unknown address, malformed address, a member of another tenant only,
+ * a removed or expired Membership). The address is looked up exactly as the sign-in does (normalised, keyed hash) in a
+ * platform transaction; the Membership is checked under the tenant's row level security. Opens its own transactions:
+ * call it outside any other. OPERATOR TOOLS ONLY (tools/ops/reset-second-factor.ts --tenant): never from a route. The
+ * address is never logged, printed or stored by this function.
+ */
+export async function staffIdentityByEmail(
+  db: Database,
+  keys: IdentityKeys,
+  input: { tenantId: string; email: string; now: Date },
+): Promise<string | null> {
+  if (!isUuid(input.tenantId)) return null;
+  let email: string;
+  try {
+    email = normalizeEmail(input.email);
+  } catch {
+    return null;
+  }
+  const emailH = emailHash(keys, email);
+  const found = await db.withPlatform(({ db: tx }) =>
+    tx
+      .selectFrom('iam.identity_email')
+      .select('identity_id')
+      .where('email_hash', '=', emailH)
+      .executeTakeFirst(),
+  );
+  if (!found) return null;
+  return db.withTenant(input.tenantId, async (tx) => {
+    const m = await tx.db
+      .selectFrom('iam.membership')
+      .select('id')
+      .where('identity_id', '=', found.identity_id)
+      .where('kind', '=', 'staff')
+      .executeTakeFirst();
+    if (!m || !(await isMembershipActive(tx, m.id, input.now))) return null;
+    return found.identity_id;
+  });
+}
+
 export type JoinOutcome = 'created' | 'reactivated' | 'existing';
 
 /**
@@ -704,4 +745,76 @@ export async function joinOperator(
     .where('id', '=', m.id)
     .execute();
   return m.id;
+}
+
+// ---------- operator identities (M10-14, PADR-023/091) ----------
+
+/**
+ * An operator handle: a lower-case code of 2 to 32 characters (`ops-01`) or a uuid (an identity-provider subject).
+ * An e-mail address, a space or capitals are refused; a lower-case name would pass the pattern, so avoid it and use a
+ * code like `ops-01`: iam.identity holds no personal data.
+ */
+const OPERATOR_HANDLE = /^[a-z][a-z0-9_-]{1,31}$/;
+
+/** An operator identity was refused (nothing was stored). Names the rule, never the value. */
+export class OperatorIdentityRefused extends Error {}
+
+/**
+ * The one path that creates a platform operator identity (tools/ops/create-operator-identity.ts, runbook "second factor
+ * lost"): one iam.identity row for (issuer, handle), through withPlatform. Creates no Membership and touches no tenant:
+ * an operator identity gives no tenant access by itself (access needs a tenant admin's approval, a reset is audited in
+ * each tenant). Refuses (throws, no row): an empty issuer list (CRM_OPERATOR_ISSUERS not set), an issuer not on the list
+ * (so the e-mail sign-in issuer can never be used), a bad handle, ticket or reason. Repeatable: a second run returns the
+ * same row with `created: false` and never changes it. The lasting record is the row (id, issuer, subject, created_at)
+ * plus the tool output pasted into the ticket.
+ */
+export async function createOperatorIdentity(
+  db: Database,
+  input: {
+    issuer: string;
+    handle: string;
+    ticketCode: string;
+    reasonCode: string;
+    /** the operator issuers allowed; default: the configured list (`operatorIssuers()`) */
+    issuers?: readonly string[];
+  },
+): Promise<{ id: string; issuer: string; handle: string; createdAt: Date; created: boolean }> {
+  const allowed = input.issuers ?? operatorIssuers();
+  if (allowed.length === 0)
+    throw new OperatorIdentityRefused(
+      'CRM_OPERATOR_ISSUERS is not set: no issuer may hold operator identities',
+    );
+  if (!allowed.includes(input.issuer))
+    throw new OperatorIdentityRefused('the issuer is not listed in CRM_OPERATOR_ISSUERS');
+  if (!OPERATOR_HANDLE.test(input.handle) && !isUuid(input.handle))
+    throw new OperatorIdentityRefused(
+      'the handle must be a lower-case code of 2 to 32 characters (letters, digits, - and _) or a uuid',
+    );
+  if (!OPERATOR_TICKET.test(input.ticketCode))
+    throw new OperatorIdentityRefused('the ticket must look like OPS-1234');
+  if (!OPERATOR_REASON.test(input.reasonCode))
+    throw new OperatorIdentityRefused('the reason must be a short lower-case code');
+  return db.withPlatform(async ({ db: tx }) => {
+    const made = await tx
+      .insertInto('iam.identity')
+      .values({ id: uuidv7(), issuer: input.issuer, subject: input.handle })
+      .onConflict((oc) => oc.columns(['issuer', 'subject']).doNothing())
+      .returning(['id', 'created_at'])
+      .executeTakeFirst();
+    const row =
+      made ??
+      (await tx
+        .selectFrom('iam.identity')
+        .select(['id', 'created_at'])
+        .where('issuer', '=', input.issuer)
+        .where('subject', '=', input.handle)
+        .executeTakeFirstOrThrow());
+    return {
+      id: row.id,
+      issuer: input.issuer,
+      handle: input.handle,
+      createdAt: new Date(row.created_at),
+      created: made !== undefined,
+    };
+  });
 }
