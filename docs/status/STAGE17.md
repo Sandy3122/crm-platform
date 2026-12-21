@@ -963,6 +963,6 @@ Owner decisions recorded:
     `break_glass.use`; a tenant admin switches it per role on Settings > Field visibility ("Emergency access"); it now
     counts in any scope (owner decision 2026-12-21), so a doctor given the role for their own patients can use it;
     the operator backfill adds it to older tenants' Doctor roles but never undoes a hand switch or touches a hand-made
-    role. M10-21 merged (PR #220). **M10-22 built** on `m10-22-service-client-grants`: `PUT /v1/service-clients/{id}/grants`
+    role. M10-21 merged (PR #220). M10-22 merged (PR #221): `PUT /v1/service-clients/{id}/grants`
     gives and takes a service client's roles (step-up, escalation rule, audited); a client never gets an admin role
     (owner decision 2026-12-21). With it every M10 follow-up (M10-18 to M10-22) is built. Next: M11.

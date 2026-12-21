@@ -11,8 +11,8 @@ M11 (Signup, plans, usage; plan first, payment provider is the owner's MCQ).
   top-up through `tools/ops/backfill-role-templates.ts`, invite rate limit.
 - M10-21 merged (PR #220): Doctor template holds `break_glass.use`; the Field visibility switch ("Emergency access")
   turns it on or off per role; it counts in any scope (`holdsBreakGlass`).
-- M10-22 built on `m10-22-service-client-grants` (see its PR): `PUT /v1/service-clients/{id}/grants`; no admin roles for
-  service clients. Every M10 follow-up is built.
+- M10-22 merged (PR #221): `PUT /v1/service-clients/{id}/grants`; no admin roles for service clients. Every M10
+  follow-up is merged; the batch close is `docs/status/M10-CLOSE.md` section 10.
 
 ## Key decisions (owner, 2026-12-21)
 - Browser tests: only the specs for what changed; one full run per milestone close.
