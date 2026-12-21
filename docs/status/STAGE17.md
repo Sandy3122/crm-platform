@@ -903,3 +903,10 @@ Owner decisions recorded:
     14 -> 16, both patient-privacy regressions). Owner decisions: "Patients they treat" offered for new rows too; the
     role-change audit gap and two missing server tests go to new task M10-16. On the owner list: a new row still
     starts as "Whole workspace". Detail: `docs/build/TASKS-M10.md` M10-11.
+63. **M10-16 built, 2026-12-21 (`/orchestrate`, branch `m10-16-audit-scope`).** Role-change audit records each scope. The `membership.roles_changed` audit row now
+    keeps role ids, scope types and Location ids before and after (ids and codes only, never a role name or e-mail),
+    so a widening from "patients they treat" to the whole workspace shows in the audit. `dedupe()` refuses a Location
+    row without an id instead of widening it. Two server tests lock the treating-scope and last-admin rules. Owner
+    decisions the same day: plans for M10-12, 13 (split 13a-mail / 13a / 13b), 14, 15, 16 approved; mail goes over
+    SMTP (PADR-094, amends 039's SES); new tenants start with e-mail code only (PADR-095); a new role row has no
+    default place. Detail: `docs/build/TASKS-M10.md` M10-16.

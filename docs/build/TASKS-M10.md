@@ -675,15 +675,27 @@ nightly and on demand; `release gates` needs every shard.
 Reviewers: independent-reviewer (CI change).
 
 ## M10-16 Role-change audit records each scope (follow-up from M10-11)
-Status: todo · Depends on: M10-11 · Migration: no · Decisions: PADR-007, 040 (audit content only)
+Status: done (Claude Code), branch `m10-16-audit-scope`; plan approved by the owner 2026-12-21
+(`.orchestration/M10-16/03-plan.md`, plan-approver CHANGES then folded in) · Depends on: M10-11 · Migration: no ·
+Decisions: PADR-007, 040 (audit content only)
 Owner decision 2026-12-21 (AskUserQuestion, recommended option): add as a follow-up. The `membership.roles_changed`
-audit (`src/platform/http/routes/members.ts:532-537`) records only role ids and Location ids, so a widening from
-"patients they treat" to the whole workspace would not show in the audit. Also: `dedupe()` (`members.ts:575-579`)
-falls back to tenant-wide for a Location row without an id; today only the request schema prevents that.
-- [ ] The audit row records the scope type of every assignment before and after (role id, scope type, Location id;
-  no names, no personal data).
-- [ ] `dedupe()` refuses (or never sees) a Location row without an id instead of widening it; one test.
-- [ ] Two server tests the M10-11 audit found missing: an admin who holds a permission only per Location cannot give
-  it as "patients they treat" (`src/platform/policy/roles.ts:34-38`), and moving the last admin to "patients they
-  treat" is refused as `last_admin` (`roles.ts:351`).
-Reviewers: isolation-auditor.
+audit recorded only role ids and Location ids, so a widening from "patients they treat" to the whole workspace did not
+show in the audit; `dedupe()` fell back to tenant-wide for a Location row without an id. Second owner answer the same
+day: a refused role change does not record the scopes it tried ("not now").
+- [x] The audit row records the scope type of every assignment before and after (role id, scope type, Location id;
+  no names, no personal data). Evidence: `src/platform/http/routes/members.ts` (`fromRow` / `fromWanted` /
+  `auditScopes`, "before" read under the row lock); the old `role_ids` / `location_ids` stay. Test
+  `test/members-api.test.ts:955` (exact key set, equal lengths, no role name or e-mail, tenant B cannot read A's row).
+- [x] `dedupe()` refuses a Location row without an id, or an unknown scope, with the existing 400 (`bad_request`,
+  field `role_assignments`) instead of widening it. Test `test/members-api.test.ts:1037`. The request schema already
+  refuses these shapes over HTTP; this is the backstop.
+- [x] Two server tests: an admin who holds a permission only per Location cannot give it as "patients they treat"
+  (`test/members-api.test.ts:924`), and moving the last admin to "patients they treat" is refused as `last_admin`
+  (`test/members-lockout.test.ts:415`). Both pass on today's code; the builder and the isolation-auditor mutated
+  `roles.ts:38` and `roles.ts:351` and each test went red.
+Gates: the two files 45/45; typecheck, lint (no errors), boundaries, check:repo. Full backend suite: 5460 passed, 19
+failed under machine load in 5 unrelated files (rate limits, A1, A8, hosted answers, saved views); those 5 files re-run
+alone 156/156 green.
+Reviewers: isolation-auditor SAFE TO MERGE (6 mutations of members.ts, all but one caught; the survivor cannot reach
+the audit row). Lows on the owner list: the new 400 is a backstop only; the audit helper's short-code check would let a
+one-word role name through, so allow-listing data keys per action is a later hardening.
