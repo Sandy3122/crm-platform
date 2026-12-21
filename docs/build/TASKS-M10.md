@@ -576,14 +576,19 @@ exact code). `npm run ci`: launched locally; GitHub Actions is the CI authority 
 the PR for its result.
 
 ## M10-08 Exit: verify, close
-Status: in progress (Claude Code) — re-opened 2026-12-21 by the whole-milestone independent review (verdict NOT
-READY); closes after M10-11 to M10-16 · Depends on: M10-02 to M10-07, M10-09, M10-10, M10-11 to M10-16 (M10-13 = 13a-mail, 13a, 13b) ·
+Status: done 2026-12-21 (Claude Code), CLOSE WITH NAMED GAPS; released to `prod` with the owner's go-ahead (see
+`docs/status/M10-CLOSE.md` section 9). Re-opened earlier the same day by the whole-milestone review (verdict NOT
+READY); closed after M10-11 to M10-17 · Depends on: M10-02 to M10-07, M10-09, M10-10, M10-11 to M10-16 (M10-13 = 13a-mail, 13a, 13b) ·
 Migration: no · Decisions: none
 Steps: confirm the exit script in `claude/14` section 8 that this milestone owns (steps 10 and 20: role templates
 and access review, support-access sign-off) can be run end to end by a tenant's own admin on a test tenant;
 `docs/status/M10-CLOSE.md`; independent milestone review; `/stage-close M10`.
-- [ ] A new test tenant's admin completes steps 10 and 20 of the section-8 checklist without platform-team
-  help. **Not met (re-opened 2026-12-21).** The tick of 2026-12-19 claimed more than the code does. The
+- [x] A new test tenant's admin completes steps 10 and 20 of the section-8 checklist without platform-team
+  help. **Met for the invite and role-template walk; partly met overall** (third review, 2026-12-21,
+  `.orchestration/M10-close-3/review.md`): templates, per-Location and treating-doctor assignments and invites are
+  proven on the real API (`src/app/compose.ts:350-373`, `:442`) and in green browser specs. Not covered, named gaps
+  M10-18 to M10-22: tightening the sign-in policy has no screen (M10-19), and "templates adjusted" goes no further
+  than the three field-visibility tiers. History: **not met at the re-open of 2026-12-21**: The tick of 2026-12-19 claimed more than the code does. The
   whole-milestone review (`.orchestration/M10-close/07-review.md`, run on the real API composition, not mocks) found:
   the invite route is never wired in production (`src/app/compose.ts` gives `buildServer` no `invites`, so
   `src/platform/http/server.ts:249` never registers `POST /v1/memberships/invites`; the Team screen says "Inviting
@@ -591,9 +596,12 @@ and access review, support-access sign-off) can be run end to end by a tenant's 
   can reach anyone (M10-13). Role templates (M10-10) and the operator-access screen (M10-09) are real and tested, but
   that alone does not make the walkthrough possible. Known since UI1-13 (`docs/build/TASKS-UI1.md:211`) and never
   carried into this criterion.
-- [ ] `node tools/orchestrate/run.ts milestone M10` has no FAIL on its task-completion check.
-- [ ] Whole-milestone independent review passes with no high finding open, and the browser gate has a clean,
-  unbroken run on the release commit (locally, and on GitHub once M10-15 lands).
+- [x] `node tools/orchestrate/run.ts milestone M10` has no FAIL on its task-completion check (after this status
+  change; before it, the only FAIL was M10-08, 13, 15 and 17 not being marked done).
+- [x] Whole-milestone independent review passes with no high finding open, and the browser gate has a clean,
+  unbroken run on the release commit. Evidence: third review READY WITH NAMED GAPS, no high (all four earlier highs
+  closed on the real composition); dispatched run 50795093362 on `0c88dd6a`: all 4 browser shards green; dispatched
+  run 50800566326 on `c6d7ab3b` (the release commit): every job green, secret scan over the whole history included.
 Owner decision 2026-12-21 (AskUserQuestion, recommended option): fix the four high findings first (M10-11 to
 M10-14, doctor-scope bug first), then review again and close; the release to `prod` is asked only after that.
 Second decision the same day: split the GitHub browser gate into shards (M10-15; a `.github/` change the owner
@@ -664,8 +672,8 @@ caught; the survivor, a tenant id in the audit data, is harmless). Two of its lo
 Full backend suite on a quiet machine: 5,492 of 5,492.
 
 ## M10-13 Staff invites wired in production (review HIGH-1; M10-08's exit criterion) — split into 13a-mail, 13a, 13b
-Status: split 2026-12-21 (owner-approved plan `.orchestration/M10-13/03-plan.md`, 2 plan-approver rounds); the work is
-in the three tasks below · Decisions: PADR-039, 071, 094, 095
+Status: done 2026-12-21 (Claude Code): all three parts (13a-mail, 13a, 13b) done and merged; split earlier that day
+(owner-approved plan `.orchestration/M10-13/03-plan.md`, 2 plan-approver rounds) · Decisions: PADR-039, 071, 094, 095
 The invite service exists and is tested (M1-16, `src/platform/identity/invite.ts`) but production never wired it
 (`src/app/compose.ts`), the Team screen had no invite form, `provisionTenantWithAdmin` had no caller outside tests and
 the seed, and the plan review found that production sends no e-mail at all (`unconfiguredMailer`, `src/app/main.ts`),
@@ -815,7 +823,7 @@ unreadable arguments; re-audit after round 1 SAFE TO MERGE); independent-reviewe
 round 2: HIGH fixed, criteria 1 and 3 PASS, criterion 2 waits on M10-13a's create-tenant tool as noted above.
 
 ## M10-15 Browser gate on GitHub in shards, run only at the milestone close
-Status: in progress (Claude Code), branch `m10-15-browser-gate-milestone-only` · Depends on: none · Migration: no · Decisions: none (owner approved the `.github/` change 2026-12-21)
+Status: done 2026-12-21 (Claude Code), merged via PR #212 · Depends on: none · Migration: no · Decisions: none (owner approved the `.github/` change 2026-12-21)
 The browser gate (`.github/workflows/ci.yml:121-143`) has had no result on `main` since 2026-11-13: GitHub stops the
 runner partway through the Playwright step ("the runner has received a shutdown signal"), and pull requests skip it.
 Cause found in the plan (`.orchestration/M10-15/03-plan.md`): contexts opened with `browser.newContext()` stay open for
@@ -823,7 +831,14 @@ the worker's lifetime and starve the runner. Fix: close them in one auto fixture
 **Owner change 2026-12-21** ("why are we running playwright scripts all the time, we need to run only at the end of
 milestone"): the browser gate no longer runs on push to `main` or nightly; it runs only when started by hand
 (`workflow_dispatch`), once at each milestone close. Task PRs and merges run no browser tests.
-- [ ] One green dispatched run of every shard at the M10 close (`gh workflow run ci.yml --ref main`).
+- [x] One green dispatched run of every shard at the M10 close (`gh workflow run ci.yml --ref main`).
+  Evidence: run 50795093362 on `0c88dd6a` and run 50800566326 on `c6d7ab3b`, all 4 shards green in both. Two
+  earlier dispatched runs on `m10-close-browser-fixes` each failed one test in a screen M10 never touched; both were
+  specs asserting before their data loaded (`whatsapp-more.spec.ts:98`, `reports-ads.spec.ts:368`) and were fixed at
+  the cause in PR #213, not retried. **Owner rule 2026-12-21** (replaces "every task PR runs no browser tests, and
+  every failure blocks"): a task runs the browser specs for what it changed; the whole suite runs once per milestone
+  close, and a failure there in untouched code becomes a fix-up task that blocks neither the merge nor the close
+  (AGENTS.md, "Browser tests run by what changed"). A sweep of all 63 specs for the same pattern found no other case.
 - [x] No test removed or weakened; the shard count and the reason are in the workflow comment.
   Evidence: no `*.spec.ts` changed; `playwright test --list --grep-invert screenshots` lists 2,235 tests in 62 files before
   and after; the shards list 576 + 544 + 593 + 522 = 2,235; retries stay 0. Comment at the `browser` job in
@@ -843,14 +858,19 @@ browser test) fixed here; MEDIUM (gitleaks red on dispatch not recorded) recorde
 event (dispatch cannot skip it in practice); a queued run on main can still be replaced by a newer one.
 
 ## M10-17 Secret scan: mark the 19 synthetic fixtures as known (gitleaks, full-history runs)
-Status: built (Claude Code), on branch `m10-close-browser-fixes` with the M10 close browser fixes (owner, 2026-12-21:
-work smartly, so the PR carries it instead of merging a red secret scan first) · Depends on: M10-15 · Migration: no ·
+Status: done 2026-12-21 (Claude Code), merged via PRs #213 and #214 (owner, 2026-12-21: work smartly, so #213
+carried it instead of merging a red secret scan first) · Depends on: M10-15 · Migration: no ·
 Decisions: none · Owner approval given 2026-12-21 (security-gate change)
 On a full-history scan (dispatched run) gitleaks finds 19 hits (`generic-api-key`, `jwt`), all synthetic fixtures in
 `test/*.test.ts`, `apps/web/tests/settings-unite.spec.ts`, `apps/web/COMPONENTS.md` and `log.test.ts` (run 50596081160).
 Add their fingerprints to `.gitleaksignore` (each one checked to be synthetic), so the milestone run's `release gates` can be
 green. Owner decision 2026-12-21: a follow-up task, approved separately.
-- [ ] A dispatched run's secret scan passes, with each ignored fingerprint listed and checked as synthetic.
+- [x] A dispatched run's secret scan passes, with each ignored fingerprint listed and checked as synthetic.
+  Passed on dispatched run 50800566326 (`c6d7ab3b`, whole history). The first version's reason for the
+  COMPONENTS.md entry quoted the flagged prose, so the scan flagged `.gitleaksignore` itself (PR #213's own run, and
+  run 50795093362); PR #214 reworded it, listed that one extra fingerprint and added a header line never to quote
+  flagged text. Note (review 3, L3): a local `gitleaks git .` run before committing does not see the file being
+  committed, so it is not evidence; the GitHub run is.
   Evidence so far: `.gitleaksignore` lists all 19 fingerprints, each under a comment giving its reason (synthetic
   Gallabox/Unite keys, synthetic recipient keys, a deliberately wrong key, the log-redaction sample token, one false
   positive in `COMPONENTS.md` prose). Local `gitleaks git .` (8.30.1): 2,229 commits, no leaks. Box ticks on the
@@ -881,3 +901,36 @@ alone 156/156 green.
 Reviewers: isolation-auditor SAFE TO MERGE (6 mutations of members.ts, all but one caught; the survivor cannot reach
 the audit row). Lows on the owner list: the new 400 is a backstop only; the audit helper's short-code check would let a
 one-word role name through, so allow-listing data keys per action is a later hardening.
+
+## Follow-ups from the third milestone review (before M11)
+Owner decision 2026-12-21 (AskUserQuestion, recommended option): release M9 and M10 to `prod` now (nothing is
+deployed, no clinic is affected) and fix these five mediums as small tasks BEFORE M11 starts, patient data first.
+Source: `.orchestration/M10-close-3/review.md` (M1-M5) and `docs/status/M10-CLOSE.md` section 8 items 8 and 9.
+
+## M10-18 Custom fields created in Settings choose their visibility tier (review 3, M2)
+Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-040, 093
+`custom-fields.tsx:111` starts at `cls='normal'` and always sends it, so a field like "Allergies" made in Settings
+is shown to Marketing and goes into exports; the tenant's default classification (M10-06, PADR-093) is never used.
+- [ ] A new free-text field takes the tenant's default tier unless the admin picks another; the form shows the choice.
+- [ ] A test proves a role without the health tier does not receive the field's value (API, not only the screen).
+
+## M10-19 Sign-in policy screen (review 3, M1; M10-08 criterion 1)
+Status: todo · Depends on: none · Migration: no · Decisions: PADR-095
+PADR-095 says the admin tightens the sign-in policy "in the product"; no screen does it, and the web app breaks when
+the policy is tightened.
+- [ ] A tenant admin changes the sign-in policy on a Settings screen; staff then sign in under the new policy.
+
+## M10-20 Clinic admin template can give roles to the people it invites (review 3, M3)
+Status: todo · Depends on: none · Migration: no · Decisions: PADR-007 (template matrix change, owner-approved here)
+- [ ] The Clinic admin template carries `roles.manage`; its invitees get roles. Existing tenants are topped up (M10-12 path).
+
+## M10-21 Doctor template has audited emergency access (review 3, M4)
+Status: todo · Depends on: none · Migration: no · Decisions: PADR-033, 007
+- [ ] The Doctor template carries `break_glass.use`, and a route can grant or remove it per role; every use stays audited.
+
+## M10-22 Grant permissions to a service client (review 3, M5)
+Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-044, 092
+- [ ] A tenant admin grants and removes permissions on a service client; a client without a grant gets 403.
+
+Low, named (no task yet): sending invites has no rate limit (`src/platform/http/routes/invites.ts`), so one account
+can send unlimited mail through the clinic's SMTP account. Fold into M10-20 or M11's usage limits.
