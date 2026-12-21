@@ -80,6 +80,18 @@ export const ADMIN_TIER_PERMISSIONS = [
 ] as const;
 
 /**
+ * Permissions a service client may never be given (M10-22, owner decision 2026-12-21): the admin tier plus managing
+ * people and the tenant's security settings. A client is a key, not a person: it cannot answer the sign-in policy's
+ * second factor, and a leaked key must not carry admin powers. `PUT /v1/service-clients/{id}/grants` refuses a role
+ * that holds any of these (and the locked Tenant admin role).
+ */
+export const CLIENT_FORBIDDEN_PERMISSIONS = [
+  ...ADMIN_TIER_PERMISSIONS,
+  'members.manage',
+  'security.manage',
+] as const;
+
+/**
  * Either permission lets a caller read the tenant's roles and give or take them away (M10-20, PADR-096), always under
  * the escalation rule. Only `roles.manage` also changes what a role holds (the field-visibility route), revokes
  * another person's break-glass grant and counts for the last-admin guard; `roles.assign` does none of those.
