@@ -1,6 +1,11 @@
 // S17-09: e-mail one-time-code sign-in (PADR-071) — code rules, limits, enumeration safety, sessions.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createEmailCodeProvider, type IdentityKeys } from '../src/platform/identity/index.ts';
+import {
+  createEmailCodeProvider,
+  type IdentityKeys,
+  InvalidEmail,
+  normalizeEmail,
+} from '../src/platform/identity/index.ts';
 import { type ApiHarness, capture, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { addStaffMember, cookieFrom, OutboxMailer, post, testKeys } from './support/identity.ts';
@@ -222,4 +227,23 @@ const jsonBody = (body: unknown): RequestInit => ({
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify(body),
+});
+
+// M10-13a-mail fix round 1: the sign-in address becomes the mail's recipient, so it must be one plain address. A comma,
+// a semicolon, angle brackets or a colon would address several people or a display-name form.
+describe('the sign-in address is one plain address', () => {
+  it.each([
+    'a,attacker@x.example',
+    'a;attacker@x.example',
+    'x<attacker@x.example>',
+    'friends:attacker@x.example',
+    'a\u0000b@x.example', // a NUL a mail library drops: a different recipient than the one stored
+    'ab\u202e@x.example', // a right-to-left override that disguises the address on screen
+  ])('%j is refused', (bad) => {
+    expect(() => normalizeEmail(bad)).toThrow(InvalidEmail);
+  });
+
+  it('an ordinary address, with a plus tag and capitals, is still accepted and normalised', () => {
+    expect(normalizeEmail('  Amira.Test+tag@Example.com ')).toBe('amira.test+tag@example.com');
+  });
 });
