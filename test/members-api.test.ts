@@ -25,7 +25,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
-import { PROBLEMS } from '../src/platform/http/problems.ts';
+import { PROBLEMS, ProblemError } from '../src/platform/http/problems.ts';
+import { dedupe } from '../src/platform/http/routes/members.ts';
 import {
   addStaffMember,
   createEmailCodeProvider,
@@ -918,6 +919,137 @@ describe('PATCH /v1/members/{id}: the treating-doctor scope (M2-08)', () => {
     await problem(await patch(cookie, boss, p.id, { role_assignments: [] }), 'forbidden');
     expect(await assignmentRows(A.tenantId, p.id)).toHaveLength(1);
     expect((await patchA(boss, p.id, { role_assignments: [] })).status).toBe(200);
+  });
+
+  it('M10-16 C3a: an admin who holds a permission only at one Location cannot give it as "patients they treat"', async () => {
+    const scoped = await person(A.tenantId, 'locationonly');
+    const cookie = await makeSession(t.db, A.tenantId, scoped.id, api.clock.now(), [
+      'members.manage',
+      'roles.manage',
+      'locations.view',
+    ]);
+    // reports.view is held at the first Location only, never tenant-wide and never as a treating doctor
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      { kind: 'membership', id: scoped.id },
+      ['reports.view'],
+      A.locationIds[0],
+    );
+    const p = await person(A.tenantId);
+    const deniedBefore = (
+      await auditRows(A.tenantId, sql`action = 'access.escalation_denied' and actor_id = ${scoped.id}`)
+    ).length;
+    await problem(await patch(cookie, boss, p.id, at({ scope_type: 'treating_doctor' })), 'forbidden');
+    expect(await assignmentRows(A.tenantId, p.id)).toEqual([]);
+    const denied = await auditRows(
+      A.tenantId,
+      sql`action = 'access.escalation_denied' and actor_id = ${scoped.id}`,
+    );
+    expect(denied.length).toBe(deniedBefore + 1);
+    // not a blanket refusal: the same caller may give the permission at the Location where it holds it
+    const ok = await patch(cookie, boss, p.id, at({ scope_type: 'location', location_id: A.locationIds[0] }));
+    expect(ok.status).toBe(200);
+  });
+
+  it('M10-16 C1: the role-change audit records every assignment before and after (role id, scope type, Location id), no names, and tenant B cannot see it', async () => {
+    const p = await person(A.tenantId, 'audited');
+    expect((await patchA(boss, p.id, at({ scope_type: 'treating_doctor' }))).status).toBe(200);
+    const loc0 = A.locationIds[0] as string;
+    const res = await patchA(boss, p.id, {
+      role_assignments: [tenantRole(roleOk), { role_id: roleOk, scope_type: 'location', location_id: loc0 }],
+    });
+    expect(res.status).toBe(200);
+    const where = sql`action = 'membership.roles_changed' and entity_id = ${p.id} order by id`;
+    const rows = await auditRows(A.tenantId, where);
+    expect(rows).toHaveLength(2); // one per change; the newest is the one asserted below
+    const data = rows.at(-1)?.data as Record<string, unknown[]>;
+    expect(Object.keys(data).sort()).toEqual([
+      'after_location_ids',
+      'after_role_ids',
+      'after_scope_types',
+      'before_location_ids',
+      'before_role_ids',
+      'before_scope_types',
+      'location_ids',
+      'role_ids',
+    ]); // exactly these: the two old fields stay, nothing else (no role_name, no e-mail) is added
+    expect(data.before_role_ids).toEqual([roleOk]);
+    expect(data.before_scope_types).toEqual(['treating_doctor']);
+    expect(data.before_location_ids).toEqual([null]);
+    expect(data.after_role_ids).toEqual([roleOk, roleOk]);
+    expect(data.after_scope_types).toEqual(['tenant', 'location']);
+    expect(data.after_location_ids).toEqual([null, loc0]);
+    // the arrays line up one to one, within the before set and within the after set
+    expect(
+      new Set(
+        [data.before_role_ids, data.before_scope_types, data.before_location_ids].map((a) => a?.length),
+      ),
+    ).toEqual(new Set([1]));
+    expect(
+      new Set([data.after_role_ids, data.after_scope_types, data.after_location_ids].map((a) => a?.length)),
+    ).toEqual(new Set([2]));
+    // the two old fields are unchanged in meaning
+    expect(data.role_ids).toEqual([roleOk, roleOk]);
+    expect(data.location_ids).toEqual([loc0]);
+    // ids and codes only: neither the role's name nor the member's e-mail is in the row
+    expect(JSON.stringify(rows.at(-1))).not.toContain('Front desk');
+    expect(JSON.stringify(rows.at(-1))).not.toContain(p.email);
+    // isolation: tenant B cannot read tenant A's row, and tenant B has its own, with the same shape
+    expect(await auditRows(B.tenantId, where)).toEqual([]);
+    const deskB = await mkRole(B.tenantId, 'Branch desk', ['reports.view']);
+    const pB = await person(B.tenantId, 'audited-b');
+    expect((await patch(bossB, bossB, pB.id, { role_assignments: [tenantRole(deskB)] })).status).toBe(200);
+    const rowsB = await auditRows(
+      B.tenantId,
+      sql`action = 'membership.roles_changed' and entity_id = ${pB.id}`,
+    );
+    expect(rowsB).toHaveLength(1);
+    const dataB = rowsB[0]?.data as Record<string, unknown[]>;
+    expect(dataB.before_scope_types).toEqual([]);
+    expect(dataB.after_scope_types).toEqual(['tenant']);
+    expect(dataB.after_role_ids).toEqual([deskB]);
+    expect(
+      await auditRows(A.tenantId, sql`action = 'membership.roles_changed' and entity_id = ${pB.id}`),
+    ).toEqual([]);
+  });
+});
+
+describe('dedupe(): a malformed assignment is refused, never widened to tenant-wide (M10-16 C2)', () => {
+  const role = uuidv7();
+  const loc = uuidv7();
+  const refused = (item: Record<string, unknown>) => {
+    try {
+      dedupe([item as never]);
+    } catch (e) {
+      expect(e).toBeInstanceOf(ProblemError);
+      const err = e as ProblemError;
+      expect({ code: err.code, status: PROBLEMS[err.code].status }).toEqual({
+        code: 'bad_request',
+        status: 400,
+      });
+      expect(err.extra?.errors?.map((x) => x.field)).toContain('role_assignments');
+      return;
+    }
+    throw new Error(`dedupe accepted ${JSON.stringify(item)}`);
+  };
+
+  it('a Location row without a Location id and an unknown scope type throw 400; the three valid shapes map unchanged', () => {
+    refused({ role_id: role, scope_type: 'location' });
+    refused({ role_id: role, scope_type: 'location', location_id: null });
+    refused({ role_id: role, scope_type: 'break_glass' });
+    expect(
+      dedupe([
+        { role_id: role.toUpperCase(), scope_type: 'tenant' },
+        { role_id: role, scope_type: 'location', location_id: loc },
+        { role_id: role, scope_type: 'treating_doctor' },
+        { role_id: role, scope_type: 'tenant', location_id: null }, // a duplicate of the first
+      ]),
+    ).toEqual([
+      { roleId: role, scope: { type: 'tenant' } },
+      { roleId: role, scope: { type: 'location', locationId: loc } },
+      { roleId: role, scope: { type: 'treating_doctor' } },
+    ]);
   });
 });
 

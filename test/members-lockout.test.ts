@@ -412,6 +412,26 @@ describe('M1(b): the last admin', () => {
     await lastAdmin(await patch(s, y.id, { status: 'removed' })); // and still the last one
   });
 
+  it('M10-16 C3b: moving the only admin to "patients they treat" is refused 400 last_admin and changes nothing; with a second admin it is allowed', async () => {
+    const T = await fresh();
+    const s = await service(T.tenantId, [...ADMIN, 'locations.view']); // not a staff Membership
+    const y = await caller(T.tenantId, [...ADMIN, 'locations.view'], 'treating-y');
+    const both = await adminRoleFor(T.tenantId);
+    await assignDirect(T.tenantId, y.id, both);
+    const treating = (role_id: string) => ({ role_id, scope_type: 'treating_doctor' });
+    const yRows = await assignmentRows(T.tenantId, y.id);
+    expect(await tenantAdmins(T.tenantId)).toBe(1);
+    // the same role, but only for the patients y treats: y keeps no tenant-wide admin role
+    await lastAdmin(await patch(s, y.id, { role_assignments: [treating(both)] }));
+    expect(await assignmentRows(T.tenantId, y.id)).toEqual(yRows);
+    expect(await statusOf(T.tenantId, y.id)).toBe('active');
+    await stillSignedIn(T.tenantId, y);
+    // positive control: with another tenant-wide admin the same move goes through
+    await caller(T.tenantId, [...ADMIN, 'locations.view'], 'treating-x');
+    expect((await patch(s, y.id, { role_assignments: [treating(both)] })).status).toBe(200);
+    expect((await assignmentRows(T.tenantId, y.id)).map((r) => r.scope_type)).toEqual(['treating_doctor']);
+  });
+
   it('only ACTIVE staff admins with BOTH permissions at TENANT scope count as "another admin"', async () => {
     const T = await fresh();
     const s = await service(T.tenantId, [...ADMIN, 'locations.view']);

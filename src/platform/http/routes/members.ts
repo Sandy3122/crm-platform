@@ -534,6 +534,8 @@ export function registerMemberRoutes(
                 location_ids: wanted.flatMap((a) =>
                   a.scope.type === 'location' ? [a.scope.locationId] : [],
                 ),
+                ...auditScopes('before', now.map(fromRow)),
+                ...auditScopes('after', wanted.map(fromWanted)),
               },
             });
           }
@@ -563,7 +565,50 @@ function stale(reply: FastifyReply, current: string) {
 
 type AssignmentScopeType = 'tenant' | 'location' | 'treating_doctor';
 
-function dedupe(
+/** One assignment as the role-change audit records it: ids and the scope code only, never the role's name. */
+interface AuditScope {
+  roleId: string;
+  scopeType: string;
+  locationId: string | null;
+}
+
+/** "Before": a row on file (AssignmentRow also carries role_name, which is deliberately not mapped). */
+function fromRow(r: AssignmentRow): AuditScope {
+  return { roleId: r.role_id, scopeType: r.scope_type, locationId: r.location_id };
+}
+
+/** "After": a deduped asked-for assignment. */
+function fromWanted(a: { roleId: string; scope: GrantScope }): AuditScope {
+  return {
+    roleId: a.roleId,
+    scopeType: a.scope.type,
+    locationId: a.scope.type === 'location' ? a.scope.locationId : null,
+  };
+}
+
+/** Three index-aligned flat arrays (the audit helper takes flat values only); null where the scope has no Location. */
+function auditScopes<P extends 'before' | 'after'>(
+  prefix: P,
+  items: AuditScope[],
+): Record<`${P}_role_ids` | `${P}_scope_types` | `${P}_location_ids`, (string | null)[]> {
+  return {
+    [`${prefix}_role_ids`]: items.map((i) => i.roleId),
+    [`${prefix}_scope_types`]: items.map((i) => i.scopeType),
+    [`${prefix}_location_ids`]: items.map((i) => i.locationId),
+  } as Record<`${P}_role_ids` | `${P}_scope_types` | `${P}_location_ids`, (string | null)[]>;
+}
+
+/** The scope of one asked-for assignment; a Location row without an id or an unknown scope type is a 400, never tenant-wide. */
+function scopeOf(a: { scope_type: AssignmentScopeType; location_id?: string | null }): GrantScope {
+  if (a.scope_type === 'tenant') return { type: 'tenant' };
+  if (a.scope_type === 'treating_doctor') return { type: 'treating_doctor' };
+  if (a.scope_type === 'location' && a.location_id)
+    return { type: 'location', locationId: a.location_id.toLowerCase() };
+  return bad('role_assignments', 'invalid');
+}
+
+/** The asked-for assignments, ids lower-cased and duplicates dropped (M10-16: exported so a test can call it). */
+export function dedupe(
   items: { role_id: string; scope_type: AssignmentScopeType; location_id?: string | null }[],
 ): { roleId: string; scope: GrantScope }[] {
   const seen = new Set<string>();
@@ -571,12 +616,7 @@ function dedupe(
   for (const a of items) {
     const roleId = a.role_id.toLowerCase();
     // each scope type is named on purpose: an unknown or unenforced one must never fall back to tenant-wide
-    const scope: GrantScope =
-      a.scope_type === 'location' && a.location_id
-        ? { type: 'location', locationId: a.location_id.toLowerCase() }
-        : a.scope_type === 'treating_doctor'
-          ? { type: 'treating_doctor' }
-          : { type: 'tenant' };
+    const scope = scopeOf(a);
     const key = `${roleId}@${scope.type === 'location' ? scope.locationId : scope.type === 'treating_doctor' ? 'treating' : '*'}`;
     if (seen.has(key)) continue;
     seen.add(key);
