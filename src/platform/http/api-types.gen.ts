@@ -2125,7 +2125,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a person by e-mail
-         * @description Needs `members.manage`. Creates the Membership, or brings a removed one back with no roles, and mails a single-use sign-in link; a newer invite voids the earlier link. The answer is the same whether or not the address already has an identity in another tenant. An invite grants no role; roles are assigned separately. A platform support Membership cannot be invited (403).
+         * @description Needs `members.manage`. Creates the Membership, or brings a removed one back with no roles, and mails a single-use sign-in link; a newer invite voids the earlier link. The answer is the same whether or not the address already has an identity in another tenant. An invite grants no role; roles are assigned separately. A platform support Membership cannot be invited (403). Each mail goes through the workspace's own mail account, so invites are limited per hour for each admin and for the whole workspace (429 with Retry-After).
          */
         post: operations["inviteStaff"];
         delete?: never;
