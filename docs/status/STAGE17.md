@@ -498,7 +498,10 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     an unset value) to the real number of trusted proxies before any tenant turns this feature on. See
     `docs/build/TASKS-M9.md` M9-07, M9-08, M9-09. Since M10-14, `CRM_OPERATOR_ISSUERS` is required the same way
     (the API refuses to start when it is unset, empty or malformed): without it nobody can reset a lost second
-    factor (runbook `docs/runbooks/second-factor-lost.md`).
+    factor (runbook `docs/runbooks/second-factor-lost.md`). Since M10-13a-mail (PADR-094), `CRM_SMTP_HOST`,
+    `CRM_SMTP_USER`, `CRM_SMTP_PASSWORD` and `CRM_SMTP_FROM` are required the same way (optional `CRM_SMTP_PORT`, default
+    587, and `CRM_SMTP_TLS`): without them no sign-in code or invite is e-mailed, so nobody can sign in (runbook
+    `docs/runbooks/mail-sender.md`).
     Also the pre-M9 hotfix (STAGE17 item 44(a), Unite erasure recreation bug) is built and merged to main (PR #176):
     migration 000051, schema 51, a new `erased_patient` attention item instead of silently recreating an erased
     patient's Contact. See item 44 below for the residual gap this does not close.
@@ -923,3 +926,9 @@ Owner decisions recorded:
     `CRM_OPERATOR_ISSUERS`, and `docs/runbooks/second-factor-lost.md` gives the exact steps. The reset can now name the
     person by clinic and e-mail (typed on stdin), so an operator never needs SQL. Tests end to end on real PostgreSQL.
     Go-live: `CRM_OPERATOR_ISSUERS` must be set. Detail: `docs/build/TASKS-M10.md` M10-14.
+66. **M10-13a-mail built, 2026-12-21 (`/orchestrate`, branch `m10-13a-mail-smtp`).** Production could not send any
+    e-mail, so nobody could sign in there. The one mail helper now has an SMTP sender (owner's choice, PADR-094): TLS
+    always, certificate checked, no address or password in logs or errors, one plain-address rule for every recipient.
+    Production refuses to start without the `CRM_SMTP_*` settings. Runbook `docs/runbooks/mail-sender.md`. M10-13 is
+    split into 13a-mail, 13a and 13b; PADR-094 and PADR-095 recorded. Go-live: the owner supplies the SMTP account and
+    sets SPF, DKIM and DMARC on the sending domain.

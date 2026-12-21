@@ -192,7 +192,10 @@ What does not hold: M10-08's exit criterion (ticked 2026-12-19) is false on the 
 Run migrations before the new API starts (minimum schema 62). New required production settings, or the API refuses
 to start: `CRM_HTTP_TRUST_PROXY_HOPS`, the four `CRM_SERVICE_TOKEN_*` settings, `CRM_SECOND_FACTOR_ENCRYPTION_KEY`
 (different from the address key), `CRM_WEBAUTHN_ORIGIN`, `CRM_WEBAUTHN_RP_ID` and `CRM_OPERATOR_ISSUERS` (the
-https issuers of platform operators; M10-14, needed to reset a lost second factor). Losing that encryption key or
+https issuers of platform operators; M10-14, needed to reset a lost second factor) and `CRM_SMTP_HOST`,
+`CRM_SMTP_USER`, `CRM_SMTP_PASSWORD`, `CRM_SMTP_FROM` (the SMTP mail sender, PADR-094; optional `CRM_SMTP_PORT`, default
+587, and `CRM_SMTP_TLS`; without them no sign-in code or invite is delivered; runbook `docs/runbooks/mail-sender.md`;
+`ops:reset-second-factor` refuses the same way). Losing that encryption key or
 changing the relying-party ID later voids every enrolled second factor. The worker must be deployed and started with
 the API: at start and every hour it tops up each tenant's Tenant admin role with any catalogue permission it lacks
 (M10-12, automatic, audited as `access.admin_role_ensured`); until its first pass, an existing admin gets 403 on the

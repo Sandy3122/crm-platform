@@ -569,7 +569,7 @@ the PR for its result.
 
 ## M10-08 Exit: verify, close
 Status: in progress (Claude Code) — re-opened 2026-12-21 by the whole-milestone independent review (verdict NOT
-READY); closes after M10-11 to M10-15 · Depends on: M10-02 to M10-07, M10-09, M10-10, M10-11 to M10-15 ·
+READY); closes after M10-11 to M10-16 · Depends on: M10-02 to M10-07, M10-09, M10-10, M10-11 to M10-16 (M10-13 = 13a-mail, 13a, 13b) ·
 Migration: no · Decisions: none
 Steps: confirm the exit script in `claude/14` section 8 that this milestone owns (steps 10 and 20: role templates
 and access review, support-access sign-off) can be run end to end by a tenant's own admin on a test tenant;
@@ -655,19 +655,57 @@ caught; the survivor, a tenant id in the audit data, is harmless). Two of its lo
 (`access.admin_role_missing`). Low left: the top-up reuses the action code `access.admin_role_ensured`.
 Full backend suite on a quiet machine: 5,492 of 5,492.
 
-## M10-13 Staff invites wired in production (review HIGH-1; M10-08's exit criterion)
-Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-039, 071
-The invite service exists and is tested (M1-16, `src/platform/identity/invite.ts`) but production never wires it
-(`src/app/compose.ts`; it needs a mailer, keys and the app origin — `TASKS-UI1.md:211`), and the Team screen has no
-invite form. Also: `provisionTenantWithAdmin` (`src/app/provision.ts:14`) has no caller outside tests and the seed,
-so the walkthrough needs a supported way to create the test tenant (ops tool), or the criterion names the operator
-step explicitly.
-- [ ] `POST /v1/memberships/invites` exists on the real composition, with the e-mail sent through the platform's one
-  mailer; production refuses to start if the invite configuration is missing (no silent 404).
-- [ ] The Team screen invites a person with a role and scope; the invitee signs in and holds exactly that role.
-- [ ] A new test tenant is created with the supported tool (role templates included), and its admin completes steps
-  10 and 20 end to end on the real API (a scripted walkthrough test, not mocks).
-Reviewers: isolation-auditor, ui-reviewer, independent-reviewer.
+## M10-13 Staff invites wired in production (review HIGH-1; M10-08's exit criterion) — split into 13a-mail, 13a, 13b
+Status: split 2026-12-21 (owner-approved plan `.orchestration/M10-13/03-plan.md`, 2 plan-approver rounds); the work is
+in the three tasks below · Decisions: PADR-039, 071, 094, 095
+The invite service exists and is tested (M1-16, `src/platform/identity/invite.ts`) but production never wired it
+(`src/app/compose.ts`), the Team screen had no invite form, `provisionTenantWithAdmin` had no caller outside tests and
+the seed, and the plan review found that production sends no e-mail at all (`unconfiguredMailer`, `src/app/main.ts`),
+so nobody can sign in to production. Owner decisions 2026-12-21 (AskUserQuestion): mail goes over SMTP ("send the
+mails by using smtp", PADR-094, amends PADR-039's SES); a new role row has no default place, the admin must choose;
+split approved; `ops:create-tenant` keeps the default e-mail-code sign-in policy (PADR-095, amends 05f §7.2).
+
+## M10-13a-mail SMTP mail sender
+Status: done (Claude Code), branch `m10-13a-mail-smtp` · Depends on: none · Migration: no · Decisions: PADR-094
+- [x] The one mail helper gets an SMTP sender (TLS always: implicit or required STARTTLS, certificate checked; no
+  credential or address in logs or errors); `main.ts` uses it; production refuses to start without the SMTP settings.
+  Evidence: `src/platform/mail/smtp.ts` (`createSmtpMailer`: `secure` or `requireTLS`, certificate checked, TLS 1.2
+  minimum, port 25 refused, pool of 2 with timeouts, library logging off, plain-text bodies, a failed send carries a
+  code only); `src/app/mailer.ts` (`configuredMailer`, the one place the sender is chosen, used by `main.ts` and the
+  reset tool); `src/platform/config` (`CRM_SMTP_HOST`, `PORT` default 587, `USER`, `PASSWORD`, `FROM`, `TLS`;
+  all-or-none; production refuses to start without them, naming the setting, never the value). Dependency: nodemailer
+  10.6.8 (MIT-0, no runtime dependencies, its own types).
+- [x] Tests: `test/mail-smtp.test.ts` — a login-code mail delivered over required STARTTLS (AUTH only on the encrypted
+  connection); a server without TLS refused (the reviewer confirmed it delivers if `requireTLS` is dropped); an
+  untrusted certificate refused; implicit TLS delivered; a recipient that is not one plain address refused before
+  connecting (comma, angle-bracket, group and `;` forms, all three mails); a server error holding the address leaks
+  nothing. `api-production.test.ts`: a partial set of SMTP settings refused in every environment; production without
+  them refused.
+Fix round 1 (isolation-auditor MEDIUM): nodemailer reads `to` as an address list, so `a,c@evil.example` went to
+`c@evil.example`. One plain-address rule (`src/platform/mail/address.ts`) now guards the sender, `CRM_SMTP_FROM` and the
+sign-in `normalizeEmail` (tests in `test/identity-signin.test.ts`). The reset tool exits 2 on bad SMTP settings.
+Docs: `docs/runbooks/mail-sender.md` (settings, ports, SPF/DKIM/DMARC, provider click tracking off, rotation, outage);
+the SMTP settings are on the go-live list in `docs/status/M10-CLOSE.md`. PADR-094 and PADR-095 added to
+`docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (§28, §29); next number PADR-096.
+Not done: a real provider is not exercised (owner's go-live step: the SMTP account and the DNS records).
+Gates: full backend suite 5,536/5,536; typecheck, lint, boundaries, check:repo.
+Reviewers: independent-reviewer PASS on every criterion (MEDIUM docs gap closed by the runbook and the go-live list);
+isolation-auditor FIX FIRST (address list), fixed in round 1 (see the PR for the re-audit).
+
+## M10-13a Invites wired on the real composition; create-tenant tool; walkthrough
+Status: todo · Depends on: M10-13a-mail · Migration: no (expected) · Decisions: PADR-039, 071, 095
+- [ ] `POST /v1/memberships/invites` exists on the real composition, with the e-mail sent through the one mailer;
+  production refuses to start if the invite configuration is missing (no silent 404).
+- [ ] A new test tenant is created with the supported tool (`npm run ops:create-tenant`, role templates included; one
+  dry run and one real run on crm_dev, ids only), and its admin completes steps 10 and 20 end to end on the real API
+  (a scripted walkthrough test, not mocks).
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M10-13b Invite form on the Team screen; /invite page
+Status: todo · Depends on: M10-13a · Migration: no · Decisions: PADR-071
+- [ ] The Team screen invites a person with a role and scope (no default place); the invitee signs in through the
+  `/invite` page and holds exactly that role.
+Reviewers: ui-reviewer, isolation-auditor. M10-08 cannot close until 13b is merged.
 
 ## M10-14 Second-factor recovery that works in production (review HIGH-3)
 Status: done (Claude Code), branch `m10-14-second-factor-recovery`; plan approved by the owner 2026-12-21 after 2
