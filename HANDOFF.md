@@ -15,8 +15,11 @@
 2. M11 Signup, plans, usage, lifecycle (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`, the "M10 — Signup" block,
    renumbered). Plan first; the payment provider (build plan gap 9) is the owner's decision.
 
-**Owner items still open:** mark the GitGuardian alert on PR #208 as a false positive; bundle at ~557.7 of 560 kB;
+**Owner items still open:** bundle at ~557.7 of 560 kB;
 go-live settings (SMTP, identity keys, `CRM_OPERATOR_ISSUERS`) at deployment.
+
+**Done by the owner 2026-12-21:** GitGuardian incident 43826821 (synthetic SMTP test password in the M10-13a-mail
+tests, PRs #208 and #216) resolved as a false positive.
 
 **Lessons.** Run gitleaks after committing (it scans history, not the working tree) and never quote flagged text in
 `.gitleaksignore`. Playwright `--only-changed` follows imports only from specs, so app-code changes need their screens'
