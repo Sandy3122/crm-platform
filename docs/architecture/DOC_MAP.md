@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (311 KB, 2997 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (322 KB, 3145 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1333,6 +1333,29 @@
     - 2986: Future Migration Path
     - 2990: Sources (read 2026-12-21)
     - 2995: Classification
+  - 2998: 31. PADR-097 — Platform billing at launch: one payment-provider port with a manual adapter; plans and bundles as data; renewal reminders; a 
+    - 3006: Exact text that changes
+    - 3024: Decision
+    - 3054: Problem/Context
+    - 3059: Alternatives
+    - 3066: Reason
+    - 3070: Trade-offs
+    - 3073: Risks
+    - 3078: Operational Impact
+    - 3082: Security/Scalability Impact
+    - 3086: Future Migration Path
+    - 3092: Sources (read 2026-12-22)
+  - 3097: 32. PADR-098 — During a suspension the patient-safety reads keep running, and reminders continue past day 30 until a person decides (AMENDME
+    - 3103: Decision
+    - 3114: Problem/Context
+    - 3118: Alternatives
+    - 3123: Reason
+    - 3126: Trade-offs
+    - 3129: Risks
+    - 3132: Operational Impact
+    - 3135: Security/Scalability Impact
+    - 3138: Future Migration Path
+    - 3141: Sources (read 2026-12-22)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
