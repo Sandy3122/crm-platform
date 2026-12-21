@@ -39,6 +39,16 @@ export function RecordProblem({ error, onRetry }: { error: unknown; onRetry?: ()
           correlationId={error instanceof ApiError ? (error.correlationId ?? undefined) : undefined}
         />
       );
+    case 'second_factor':
+      // the sign-in policy holds the session: the one "Confirm it's you" dialog asks, this only says what is waiting
+      return (
+        <ErrorState
+          title={msg({ id: 'record.secondFactor.title', message: 'Confirm it is you to see this' })}
+          description={error instanceof ApiError ? problemMessage(error) : undefined}
+          correlationId={error instanceof ApiError ? (error.correlationId ?? undefined) : undefined}
+          onRetry={onRetry}
+        />
+      );
     case 'not_found':
       // One wording for an unknown id and for another tenant's record: the answer is the same 404.
       return (

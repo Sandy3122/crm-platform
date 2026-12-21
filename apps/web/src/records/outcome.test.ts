@@ -19,6 +19,10 @@ describe('outcomeOf', () => {
     expect(outcomeOf(err(403, 'ip_not_allowed'))).toBe('ip_blocked');
   });
 
+  it('a 403 for the sign-in policy hold is its own state, not "not permitted"', () => {
+    expect(outcomeOf(err(403, 'second_factor_required'))).toBe('second_factor');
+  });
+
   it('does not tell unknown from not-yours: every 404 code is the same state', () => {
     expect(outcomeOf(err(404, 'not_found'))).toBe(outcomeOf(err(404, 'whatever_the_server_says')));
   });
