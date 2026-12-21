@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (307 KB, 2933 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (311 KB, 2995 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1321,6 +1321,18 @@
     - 2925: Future Migration Path
     - 2928: Sources (read 2026-12-21)
     - 2931: Classification
+  - 2934: 30. PADR-096 — Giving roles is its own permission, `roles.assign`; the Clinic admin template holds it (ACCEPTED by the owner 2026-12-21)
+    - 2939: Decision
+    - 2952: Problem/Context
+    - 2958: Alternatives (strongest case for each)
+    - 2966: Reason
+    - 2969: Trade-offs
+    - 2973: Risks
+    - 2977: Operational Impact
+    - 2980: Security/Scalability Impact
+    - 2984: Future Migration Path
+    - 2988: Sources (read 2026-12-21)
+    - 2993: Classification
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

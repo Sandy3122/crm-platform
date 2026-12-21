@@ -2930,3 +2930,65 @@ Repository only: 05f:185-306 (PADR-071), 528-555 (§7.2), 2314-2490 (PADR-091); 
 
 ### Classification
 Build for launch: the tool writes no policy row (M10-13). Design the seam now: the enrolment prompt, a vertical default. Not needed until measurements justify: automatic tightening.
+
+## 30. PADR-096 — Giving roles is its own permission, `roles.assign`; the Clinic admin template holds it (ACCEPTED by the owner 2026-12-21)
+
+Status: ACCEPTED by the owner 2026-12-21 (M10-20, AskUserQuestion after the isolation audit's M1: "Split: new
+roles.assign"). Extends PADR-040 (the escalation rule) and the role templates of M10-10 (PADR-007). No migration.
+
+### Decision
+1. A new platform permission `roles.assign`: read the tenant's roles (`GET /v1/roles`) and give or take roles away
+   (`PATCH /v1/members/{id}` with `role_assignments`, and the removal of a member who holds roles), always under the
+   escalation rule and its mirror (nobody gives, or takes away, more than they hold for that scope).
+2. `roles.manage` keeps everything else: changing what a role holds (`POST /v1/roles/{id}/field-visibility`),
+   revoking another person's break-glass grant, and being one of the two permissions the last-admin guard counts.
+   It still also assigns roles, so the Tenant admin role is unchanged in power.
+3. `roles.assign` is admin-tier (`ADMIN_TIER_PERMISSIONS`): the tenant's sign-in policy applies to its holders.
+4. The "Clinic admin" template holds `roles.assign` and `forms.submit` (with its earlier `members.manage`), so it can
+   give Manager, Front desk, Call centre and Clinic admin, never Doctor, Marketing or Tenant admin. Existing tenants
+   gain the two only through the operator command `tools/ops/backfill-role-templates.ts` (dry run first, audited), and
+   only where the role still has the template's earlier shape.
+
+### Problem/Context
+Review 3 (M3): the Clinic admin template had `members.manage` without any right to give roles, so its invites landed
+with no role. Giving it `roles.manage` (the first build of M10-20) also let it switch the sensitive-data tier on for
+Front desk or Marketing (patient data), switch it off for doctors, and revoke a doctor's emergency access (isolation
+audit M1).
+
+### Alternatives (strongest case for each)
+- **Clinic admin holds `roles.manage`.** No new permission, smallest change. Not chosen: a clinic-level admin would
+  decide which roles see sensitive patient fields, which the owner keeps with the Tenant admin.
+- **Restrict the field-visibility route and break-glass revoke by role name.** Rejected: permissions are checked by
+  key, never by role name (PADR-007); a custom role would slip through.
+- **No right to give roles; only the Tenant admin gives roles.** Rejected: the invite flow would stay half-done for
+  every clinic admin (review 3 M3).
+
+### Reason
+Least privilege: assigning people to roles is a daily clinic task; deciding what a role may see is a tenant-level one.
+
+### Trade-offs
+One more permission to explain on the Roles screen. A `roles.assign` holder can still remove other members whose roles
+it could give (for example another Clinic admin or a Manager), because taking away follows the same rule as giving.
+
+### Risks
+- A Clinic admin can give the Clinic admin role to others, spreading `roles.assign`; each such change is audited.
+- Before the top-up command runs, an existing tenant's Clinic admins cannot give roles (fails closed).
+
+### Operational Impact
+Run the backfill command once per environment that has tenants from before M10-20 (none in production today).
+
+### Security/Scalability Impact
+Tenant isolation unchanged: no new table, the checks run in the one enforcement point and `src/platform/policy/roles.ts`.
+The sign-in policy now covers Clinic admins. No scale effect.
+
+### Future Migration Path
+If roles become editable beyond the three tiers, that stays `roles.manage`. A per-Location `roles.assign` would
+follow the existing per-scope escalation rule without a new decision.
+
+### Sources (read 2026-12-21)
+Repository only: `.orchestration/M10-close-3/review.md` (M3, L1); `src/platform/policy/roles.ts`, `catalogue.ts`,
+`role-templates.ts`; `src/platform/http/routes/members.ts`; `src/modules/contact/break-glass-routes.ts:206`;
+`docs/build/TASKS-M10-FOLLOWUPS.md` M10-20.
+
+### Classification
+Build for launch (M10-20).
