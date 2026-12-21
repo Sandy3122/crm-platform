@@ -25,11 +25,24 @@ export async function mockSignedIn(context: BrowserContext): Promise<void> {
   );
 }
 
-export const test = base.extend({
+export const test = base.extend<{ _closeLeakedContexts: void }>({
   context: async ({ context }, use) => {
     await mockSignedIn(context);
     await use(context);
   },
+  // M10-15: a context a test opens itself with `browser.newContext()` is not closed by Playwright: the `browser` fixture
+  // lives as long as the worker, so the context (a live SPA with timers and polling) kept running until the worker
+  // exited. Hundreds of them starved the GitHub runner until it was shut down. This closes, after each test, every
+  // context that test opened, and only those (the built-in `context` is Playwright's own and closes itself).
+  _closeLeakedContexts: [
+    async ({ browser }, use) => {
+      const before = new Set(browser.contexts());
+      await use();
+      const opened = browser.contexts().filter((c) => !before.has(c));
+      await Promise.allSettled(opened.map((c) => c.close()));
+    },
+    { auto: true },
+  ],
 });
 
 export { expect };
