@@ -2942,7 +2942,9 @@ roles.assign"). Extends PADR-040 (the escalation rule) and the role templates of
    escalation rule and its mirror (nobody gives, or takes away, more than they hold for that scope).
 2. `roles.manage` keeps everything else: changing what a role holds (`POST /v1/roles/{id}/field-visibility`),
    revoking another person's break-glass grant, and being one of the two permissions the last-admin guard counts.
-   It still also assigns roles, so the Tenant admin role is unchanged in power.
+   It still also assigns roles. The Tenant admin role gains `roles.assign` like any new catalogue permission
+   (provisioning, and the worker's top-up for existing tenants, M10-12); until it holds it, giving or taking away a
+   role that contains `roles.assign` (a topped-up Clinic admin) is refused for it too (fails closed).
 3. `roles.assign` is admin-tier (`ADMIN_TIER_PERMISSIONS`): the tenant's sign-in policy applies to its holders.
 4. The "Clinic admin" template holds `roles.assign` and `forms.submit` (with its earlier `members.manage`), so it can
    give Manager, Front desk, Call centre and Clinic admin, never Doctor, Marketing or Tenant admin. Existing tenants

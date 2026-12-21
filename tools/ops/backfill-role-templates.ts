@@ -10,7 +10,9 @@
 // Templates are CREATE ONLY: a role that already has a template's name is not re-shaped (reported as taken). The one
 // exception is a template's later additions (TEMPLATE_TOP_UPS, M10-20: "Clinic admin" gains roles.assign and
 // forms.submit): an existing non-system role of that name gains exactly those, nothing else. The dry run lists them per
-// tenant; read it before --yes, because a role a person made with that name would gain them too. Safe to repeat: a
+// tenant; read it before --yes. Run it only after this build's worker has started once: the worker gives each tenant's
+// Tenant admin role the new roles.assign (M10-12), and until then a Tenant admin cannot give or take away a topped-up
+// Clinic admin role (the escalation rule: it must hold everything that role holds). Safe to repeat: a
 // second run changes nothing. Tenants are the active and suspended ones (runnableTenantIds); a tenant still being provisioned
 // or offboarded is left alone. Handle and ticket are short codes (letters, digits, . _ : -), never a name or an e-mail
 // address: they are stored in each tenant's audit log.
