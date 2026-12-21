@@ -35,14 +35,21 @@ let seq = 0;
 
 const MANAGER = [
   'contacts.manage',
+  'contacts.view',
   'companies.manage',
+  'companies.view',
   'inquiries.manage',
+  'inquiries.view',
   'inquiries.bulk',
   'bookings.manage',
+  'bookings.view',
   'scheduling.view',
   'conversations.manage',
+  'conversations.view',
   'tasks.manage',
+  'tasks.view',
   'deals.manage',
+  'deals.view',
   'reports.view',
   'reports.portfolio',
   'revenue.view',
@@ -56,21 +63,30 @@ const MANAGER = [
 const MATRIX: Record<string, string[]> = {
   'Front desk': [
     'contacts.manage',
+    'contacts.view',
     'inquiries.manage',
+    'inquiries.view',
     'bookings.manage',
+    'bookings.view',
     'scheduling.view',
     'conversations.manage',
+    'conversations.view',
     'tasks.manage',
+    'tasks.view',
     'companies.view',
     'forms.submit',
   ],
   'Call centre': [
     'contacts.manage',
+    'contacts.view',
     'inquiries.manage',
+    'inquiries.view',
     'inquiries.bulk',
     'bookings.view',
     'conversations.manage',
+    'conversations.view',
     'tasks.manage',
+    'tasks.view',
     'deals.view',
     'companies.view',
     'forms.submit',
@@ -80,6 +96,7 @@ const MATRIX: Record<string, string[]> = {
     'bookings.view',
     'scheduling.view',
     'tasks.manage',
+    'tasks.view',
     'clinical_record.view',
     'health_data.view',
     'sensitive_data.view',
@@ -102,6 +119,7 @@ const MATRIX: Record<string, string[]> = {
     'referral_report.view',
     'forms.submit',
     'integrations.manage',
+    'integrations.view',
     'workflows.view',
     'workflows.manage',
     'workflows.publish',
@@ -199,6 +217,24 @@ describe('ROLE_TEMPLATES (the matrix itself)', () => {
       'Mutant:scheduling.overbook',
     ]);
     // and the same holds for the rows a fresh tenant actually gets (checked in the next describe)
+  });
+
+  // Owner decision 2026-12-21 (M10-13a): `X.manage` does not include `X.view` in this system, so a role that may change
+  // a record must also be able to list and open it. Found by the onboarding walkthrough (Front desk could book but not
+  // list bookings).
+  it('every template that holds X.manage also holds X.view, wherever X.view exists in the catalogue', () => {
+    const live = new Set(catalogue.list().map((p) => p.key));
+    const missing = (templates: readonly { name: string; permissions: string[] }[]) =>
+      templates.flatMap((r) =>
+        r.permissions
+          .filter((p) => p.endsWith('.manage'))
+          .map((p) => p.replace(/\.manage$/, '.view'))
+          .filter((v) => live.has(v) && !r.permissions.includes(v))
+          .map((v) => `${r.name}:${v}`),
+      );
+    expect(missing(ROLE_TEMPLATES)).toEqual([]);
+    // the rule can fail: a role that may manage bookings but not view them is caught
+    expect(missing([{ name: 'Mutant', permissions: ['bookings.manage'] }])).toEqual(['Mutant:bookings.view']);
   });
 });
 
