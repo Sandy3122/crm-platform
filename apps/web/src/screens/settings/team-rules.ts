@@ -2,6 +2,7 @@
 // assignment applies, reading a member's assignments into editor rows, and turning the rows back into the
 // PATCH /v1/members/{id} body. Every scope the API holds is kept exactly; one this screen cannot read safely is never
 // guessed as the whole workspace (M10-11: a treating-doctor scope used to be saved back tenant-wide).
+import { ApiError } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
 
 type Member = components['schemas']['Member'];
@@ -22,6 +23,12 @@ export interface MemberChange {
 /** Editor place values: the whole workspace, the patients the person treats, or a Location id. */
 export const TENANT = 'tenant';
 export const TREATING = 'treating_doctor';
+/**
+ * A role row the admin has not placed yet (M10-13b, owner decision Q2). A new row never starts as "whole workspace":
+ * that default would widen access (a Doctor given every patient instead of the patients they treat) the moment someone
+ * saved without looking. The invite form and the role editor both refuse to save a row in this state.
+ */
+export const NO_PLACE = '';
 
 /** Where one assignment applies, for the list and the editor alike. `other` is a scope this screen cannot read. */
 export type Place =
@@ -52,6 +59,11 @@ export interface AssignmentRow {
   where: string;
 }
 
+/** What "Add a role" appends: no role and no place, both for the admin to choose. */
+export function newRow(uid: string): AssignmentRow {
+  return { uid, role: '', where: NO_PLACE };
+}
+
 /** The editor rows for a member, or null when any assignment has a scope this screen cannot read (fail closed). */
 export function rowsOf(member: Pick<Member, 'role_assignments'>): AssignmentRow[] | null {
   const rows: AssignmentRow[] = [];
@@ -64,14 +76,19 @@ export function rowsOf(member: Pick<Member, 'role_assignments'>): AssignmentRow[
   return rows;
 }
 
-/** The API body for the rows, or the first problem in words. A role cannot be listed twice for the same place. */
+/**
+ * The API body for the rows, or the first problem. A row with no role is `pick`; a row with a role and no place is
+ * `place`, naming that row; a role cannot be listed twice for the same place. A missing place is never turned into a
+ * tenant, treating-doctor or Location assignment.
+ */
 export function toAssignments(
   rows: AssignmentRow[],
-): { body: SentAssignment[] } | { problem: 'pick' | 'twice' } {
+): { body: SentAssignment[] } | { problem: 'pick' | 'twice' } | { problem: 'place'; uid: string } {
   const seen = new Set<string>();
   const out: SentAssignment[] = [];
   for (const r of rows) {
     if (!r.role) return { problem: 'pick' };
+    if (r.where === NO_PLACE) return { problem: 'place', uid: r.uid };
     const key = `${r.role}|${r.where}`;
     if (seen.has(key)) return { problem: 'twice' };
     seen.add(key);
@@ -84,4 +101,24 @@ export function toAssignments(
     );
   }
   return { body: out };
+}
+
+/**
+ * The editor that opens after an invite whose roles did not save (M10-13b). The typed rows are offered only when the
+ * freshly read member holds NO roles. A member who already holds roles (an existing person, or another admin's save
+ * landed in between) gets their REAL roles and a note, never the typed rows as if they were theirs. `memberRows` is
+ * `rowsOf(member)`: null is a scope this screen cannot read, so no rows at all (fail closed).
+ */
+export function followUpRows(
+  memberRows: AssignmentRow[] | null,
+  typedRows: AssignmentRow[],
+): { rows: AssignmentRow[] | null; notice: 'existing' | null } {
+  if (memberRows === null) return { rows: null, notice: 'existing' };
+  if (memberRows.length > 0) return { rows: memberRows, notice: 'existing' };
+  return { rows: typedRows, notice: null };
+}
+
+/** Why the roles list did not load: only a 403 is "no permission"; anything else is a load error to retry. */
+export function rolesProblem(error: unknown): 'forbidden' | 'error' {
+  return error instanceof ApiError && error.status === 403 ? 'forbidden' : 'error';
 }
