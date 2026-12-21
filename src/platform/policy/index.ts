@@ -17,6 +17,7 @@ export {
   type BreakGlassGrantRow,
   type BreakGlassReason,
   breakGlassAlert,
+  breakGlassGrants,
   claimUseAlert,
   createBreakGlassGrant,
   getBreakGlassGrant,

@@ -6,6 +6,7 @@
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import type { Logger, MetricsRegistry } from '../log/index.ts';
+import { FIELD_VISIBILITY_PERMISSIONS } from './catalogue.ts';
 import type { Grants } from './grants.ts';
 
 export const BREAK_GLASS_REASONS = ['emergency', 'covering_colleague', 'referral', 'other'] as const;
@@ -24,6 +25,16 @@ export const BREAK_GLASS_NOTE_MAX = 300;
  */
 export function holdsBreakGlass(grants: Grants): boolean {
   return grants.hasInAnyScope('break_glass.use');
+}
+
+/**
+ * The grants the FIELDS of the one Contact a break-glass grant opened are read with: as for a patient the caller
+ * treats (treating grants lifted), and the three field-visibility tiers the caller holds in ANY scope count for this
+ * record too, so a doctor given the role for one Location sees the health and clinical fields of a patient of another
+ * Location in an emergency (M10-21 review N1). Only the tiers: a Location-scoped write permission stays where it was.
+ */
+export function breakGlassGrants(grants: Grants): Grants {
+  return grants.asTreating().liftedForOneRecord(FIELD_VISIBILITY_PERMISSIONS);
 }
 
 export interface BreakGlassGrantRow {

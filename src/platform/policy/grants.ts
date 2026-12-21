@@ -79,6 +79,21 @@ export class Grants {
   }
 
   /**
+   * The same grants with every grant of these permissions, in any scope, made tenant-wide. For reading the fields of ONE
+   * record that break-glass opened (`breakGlassGrants`); never for a list, a search, a write or a decision about which
+   * records may be seen.
+   */
+  liftedForOneRecord(permissions: readonly string[]): Grants {
+    const lift = new Set(permissions);
+    return new Grants(
+      this.#grants.map((g) =>
+        lift.has(g.permission) ? { permission: g.permission, scope: { type: 'tenant' } } : g,
+      ),
+      this.#owner,
+    );
+  }
+
+  /**
    * The permission in ANY scope, treating-doctor included. Only for a permission whose meaning does not depend on the
    * scope it was given in (break_glass.use: it opens one named record, see `holdsBreakGlass`); never for a decision
    * about which records may be seen.
