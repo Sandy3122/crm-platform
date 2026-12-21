@@ -83,7 +83,7 @@ const classWord = (c: Classification): string => {
 // `classification` out unless the admin picks one, so the server's one rule decides (M10-18).
 function useFreeTextDefault() {
   return useQuery({
-    queryKey: ['custom-field-settings'],
+    queryKey: ['custom-field-settings', 'free_text_default'],
     retry: false,
     queryFn: async () => (await unwrap(await api().GET('/v1/custom-field-settings'))).free_text_default,
   });

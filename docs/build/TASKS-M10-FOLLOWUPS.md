@@ -24,6 +24,9 @@ is shown to Marketing and goes into exports; the tenant's default classification
   viewer without the permission, and a write to it is 403).
 Tests run (owner rule: by what changed): the whole `settings-custom-fields.spec.ts` (15 of 15), the two API files above
 (7 of 7 matching cases).
+Review: `ui-reviewer` APPROVE, no high or medium. Low 2 fixed (the query key names what it caches). Open lows, named:
+while the default is still loading or failed, a text field shows Normal although the server may store Health (the safe
+direction); an admin without `health_data.view` on a health-default workspace gets the generic permission message.
 
 ## M10-19 Sign-in policy screen (review 3, M1; M10-08 criterion 1)
 Status: todo · Depends on: none · Migration: no · Decisions: PADR-095
