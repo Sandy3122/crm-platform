@@ -881,3 +881,15 @@ Owner decisions recorded:
     drops route-based code-splitting (confirmed: one 706 kB chunk instead of ~340, even though total bytes barely
     changed). Full detail and acceptance evidence: `docs/build/TASKS-M10.md` M10-10. Merged to `main` via PR #200,
     2026-12-19.
+61. **M10 whole-milestone review, 2026-12-21 (`/orchestrate`, branch `m10-close-review`): NOT READY, M10
+    re-opened.** A fresh `independent-reviewer` ran 31 M10 test files (479 green) and 6 deliberate faults (all caught),
+    then probed the real API composition and found M10-08's exit tick of 2026-12-19 false: the invite route is never
+    wired in production, so a new tenant's admin cannot add any staff (HIGH-1). Three more highs: the Team screen
+    silently widens a treating-scoped Doctor to the whole workspace (HIGH-2, patient privacy), a lost second factor
+    has no production recovery (HIGH-3), and an upgraded tenant's admin role never gets the new permissions (HIGH-4).
+    The orchestrator confirmed each in the code. Owner decisions (AskUserQuestion, recommended options): fix all four
+    first (new tasks M10-11 to M10-14, the doctor bug first), then review again; and split the GitHub browser gate into
+    shards (M10-15, `.github/` change approved), because GitHub stops that job's runner about five minutes in and it has
+    had no result on `main` since 2026-11-13 (pull requests skip it). M10-08 un-ticked; the A5 restore/move gaps,
+    recorded as "M10 exit", relabelled to M11 in `PROOFS.md`; stale task-file status lines corrected. `prod` stays at
+    `release/M8`; no `release/M9` or `release/M10`. Full detail and the owner list: `docs/status/M10-CLOSE.md` section 8.
