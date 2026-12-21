@@ -42,6 +42,17 @@ export async function loadSession(): Promise<ClientSession | null> {
   }
 }
 
+/**
+ * Sign in with the token from an invite link (PADR-071, M10-13b). The token is passed through to one request body and
+ * never kept: not in the session store, a URL, storage or a log. Any refusal is the same 401 (ApiError), and the caller
+ * shows one "link not valid" state. Like a code sign-in it clears everything from an earlier session first.
+ */
+export async function acceptInvite(token: string): Promise<void> {
+  const r = await api().POST('/v1/auth/invite', { body: { token } }).then(unwrap);
+  clearClientState(); // also tells the other tabs, as a tenant switch or a new sign-in does
+  sessionStore.set(toSession(r));
+}
+
 export async function logout(): Promise<void> {
   try {
     await api().POST('/v1/auth/logout').then(unwrap);

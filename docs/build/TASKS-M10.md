@@ -749,10 +749,34 @@ different addresses on one half-made tenant could both succeed (fix: an advisory
 resume can leave an `identity_tenant` row with no Membership (no sign-in possible).
 
 ## M10-13b Invite form on the Team screen; /invite page
-Status: todo · Depends on: M10-13a · Migration: no · Decisions: PADR-071
-- [ ] The Team screen invites a person with a role and scope (no default place); the invitee signs in through the
+Status: done (Claude Code), branch `m10-13b-team-invite-ui` · Depends on: M10-13a · Migration: no · Decisions: PADR-071
+- [x] The Team screen invites a person with a role and scope (no default place); the invitee signs in through the
   `/invite` page and holds exactly that role.
-Reviewers: ui-reviewer, isolation-auditor. M10-08 cannot close until 13b is merged.
+  Evidence: "Invite someone" sheet (`apps/web/src/screens/settings/team-invite.tsx`) with the role rows shared with the
+  role editor (`team-role-rows.tsx`); owner decision 2026-12-21: a new row has NO place and both forms refuse to save
+  until every row has one, error on that row, nothing sent (`team-rules.ts` `newRow` / `toAssignments`). The invite is
+  sent, the new member read for its version, then the roles saved; a member who already holds roles is never
+  re-patched, and after a failed roles save the editor starts from the member's REAL roles (`followUpRows`). `/invite`
+  (`apps/web/src/pages/invite.tsx`): the token is read from the fragment and cleared from the address bar and the
+  router before anything is awaited, never stored, logged or put in the title; success clears all client state and
+  tells the other tabs before the session is set; any 401 shows one "This link is not valid" state.
+  Tests run: unit tests (vitest) for the place rule, `followUpRows`, `rolesProblem` and the client's invite rules
+  (no session-ended on the invite 401, no Idempotency-Key on the invite routes): `apps/web` 573/573. Browser specs
+  written, NOT run, per the owner's rule of 2026-12-21 (Playwright only at milestone close):
+  `apps/web/tests/settings-team.spec.ts` (+3, :62 changed) and `apps/web/tests/invite.spec.ts` (2). They run at the M10
+  close; their wording assumptions are listed in `.orchestration/M10-13/05-tests-13b.md`. The server half of "holds
+  exactly that role" is proven by the M10-13a walkthrough.
+  Not built (follow-up): the designed "an admin is setting up your access" state for a signed-in member with no roles:
+  the browser has no permission source (the session answer carries no roles), so such a member sees the ordinary "not
+  permitted" state (fails safe). Needs a field on the session answer.
+  Bundle: all JavaScript 557.51 / 560 kB (2.49 kB left), entry 139.93 / 170 kB: the next UI task will need a budget
+  decision or a trim.
+Reviewers: isolation-auditor FIX FIRST (MEDIUM: after a failed roles save the editor could start from the typed rows
+and wipe a member's real roles; lows on the token and client guards), fixed in round 1, then SAFE TO MERGE.
+ui-reviewer APPROVE with changes (MEDIUM: any roles-load failure was shown as "no permission"; lows: loading state,
+reuse of FormErrorSummary, row names, "7 days" copy), fixed in round 1, then APPROVE. axe: no serious
+or critical issue. Screenshots light, dark and right-to-left kept local. Open low: focus stays on Save after a local
+"pick" or "twice" problem in either form (older than this task).
 
 ## M10-14 Second-factor recovery that works in production (review HIGH-3)
 Status: done (Claude Code), branch `m10-14-second-factor-recovery`; plan approved by the owner 2026-12-21 after 2

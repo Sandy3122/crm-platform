@@ -938,3 +938,8 @@ Owner decisions recorded:
     stdin, ids only, `--resume` only for a half-made tenant. A 15-step walkthrough test proves steps 10 and 20 on the
     real API as far as the platform holds them (exact scope in the task file). Owner decision: role templates gain the
     matching `view` permission wherever they hold `manage`. M10-08 still waits for M10-13b (the Team invite form).
+68. **M10-13b built, 2026-12-21 (`/orchestrate`, branch `m10-13b-team-invite-ui`).** The Team screen has an "Invite
+    someone" form (a role must have a place before it saves, owner decision), and a new `/invite` page signs the person
+    in from the e-mailed link without keeping the token anywhere. Browser specs are written but, by the owner's rule of
+    2026-12-21, run only at the milestone close. Follow-up: a "no roles yet" screen needs a permission field on the
+    session answer. All JavaScript is at 557.5 of 560 kB.

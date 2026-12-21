@@ -4,9 +4,12 @@
 // Location; also needs `roles.manage`). Everything the API refuses is said in words: nobody can give out more than they
 // hold (403), and nobody can change their own access (403). Deactivating stops access at the next request; work that is
 // already running may finish, but its result is not handed to the person (PADR-039, PADR-074), and the dialog says so.
-// The sign-in e-mail is shown only here, never in the address, the page title or browser storage. NOT built: inviting new
-// staff (the invite route is not available in this deployment yet).
-import { Plus, Trash2, UserCog, Users } from 'lucide-react';
+// The sign-in e-mail is shown only here, never in the address, the page title or browser storage. Inviting new staff
+// (M10-13b) is the "Invite someone" button: team-invite.tsx. A new role row has no place until the admin chooses one
+// (team-rules.ts), in the invite form and in this editor alike.
+
+import { useQuery } from '@tanstack/react-query';
+import { UserCog, UserPlus, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import type { components } from '@/api/schema.gen';
@@ -15,27 +18,26 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { toast } from '@/components/ui/toast';
-import { entityLabel } from '@/nav/labels';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { EmptyPlace } from '@/records/display';
-import { SelectField } from '@/records/form-fields';
 import { FormSheet, SheetForm } from '@/records/form-sheet';
 import { useCursorList } from '@/records/hooks';
 import { LoadMoreFooter } from '@/records/load-more-table';
 import { useLocationsQuery } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
-import { useRoles } from '@/records/roles';
 import { t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { SettingsPage } from './frame';
+import { findMember, type InviteFollowUp, InviteSheet } from './team-invite';
+import { problemText, RoleRows, treatingLabel, useRoleChoices } from './team-role-rows';
 import {
   type AssignmentRow,
+  followUpRows,
   type MemberChange,
   type Place,
   placeOf,
+  rolesProblem,
   rowsOf,
-  TENANT,
-  TREATING,
   toAssignments,
 } from './team-rules';
 
@@ -60,13 +62,35 @@ function useMemberWrite(member: Member) {
   });
 }
 
-function RolesForm({ member, onClose }: { member: Member; onClose: () => void }) {
-  const roles = useRoles();
-  const locations = useLocationsQuery();
+function RoleNotice({ children }: { children: React.ReactNode }) {
+  return (
+    <p
+      role="status"
+      className="rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] p-3 text-[length:var(--text-sm)] text-[var(--color-ink)]"
+    >
+      {children}
+    </p>
+  );
+}
+
+function RolesForm({
+  member,
+  onClose,
+  start,
+}: {
+  member: Member;
+  onClose: () => void;
+  /** after an invite: the rows the admin typed (so a failed save of them is not lost) and a note on why this opened */
+  start?: { rows: AssignmentRow[] | null; notice: string };
+}) {
+  const { roles, roleOptions, whereOptions } = useRoleChoices();
   // null: an assignment with a scope this screen cannot read; the editor is not offered (M10-11, fail closed)
   const [readable, setReadable] = useState(() => rowsOf(member));
-  const [rows, setRows] = useState<AssignmentRow[]>(() => readable ?? []);
+  const [rows, setRows] = useState<AssignmentRow[]>(() =>
+    readable === null ? [] : (start?.rows ?? readable),
+  );
   const [problem, setProblem] = useState<string | null>(null);
+  const [placeError, setPlaceError] = useState<string | null>(null);
   const [readAgain, setReadAgain] = useState(false);
   const write = useMemberWrite(member);
   // After a 412 Reload the list is read again and this member arrives with a new ETag. A save replaces the WHOLE set,
@@ -80,28 +104,26 @@ function RolesForm({ member, onClose }: { member: Member; onClose: () => void })
     setReadable(next);
     setRows(next ?? []);
     setProblem(null);
+    setPlaceError(null);
     setReadAgain(true);
     write.reset();
   }, [member, write]);
-  const roleOptions = (roles.data?.data ?? []).map((r) => ({ id: r.id, label: r.name }));
-  const whereOptions = [
-    { id: TENANT, label: t('settings.team.where.all', 'Whole workspace') },
-    { id: TREATING, label: treatingLabel() },
-    ...(locations.data ?? []).map((l) => ({ id: l.id, label: l.name })),
-  ];
-  const set = (i: number, next: Partial<AssignmentRow>) => {
+  const edited = () => {
     setProblem(null);
+    setPlaceError(null);
     setReadAgain(false);
-    setRows((all) => all.map((r, n) => (n === i ? { ...r, ...next } : r)));
   };
   const submit = async () => {
     const made = toAssignments(rows);
     if ('problem' in made) {
-      setProblem(
-        made.problem === 'pick'
-          ? t('settings.team.roles.pick', 'Choose a role for every row, or remove the row.')
-          : t('settings.team.roles.twice', 'The same role is listed twice for the same place.'),
-      );
+      if (made.problem === 'place') {
+        // the row says it, under its place: nothing is sent and no place is guessed
+        setProblem(null);
+        setPlaceError(made.uid);
+        return;
+      }
+      setPlaceError(null);
+      setProblem(problemText(made.problem));
       return;
     }
     const done = await write.submit({ role_assignments: made.body });
@@ -114,10 +136,12 @@ function RolesForm({ member, onClose }: { member: Member; onClose: () => void })
   // fail closed). SheetForm's locked mode shows the message with only a Close button, so mouse and touch can leave.
   const blocked =
     roles.status === 'error'
-      ? t(
-          'settings.team.roles.cannotRead',
-          'The roles could not be read. You need permission to manage roles.',
-        )
+      ? rolesProblem(roles.error) === 'forbidden'
+        ? t(
+            'settings.team.roles.cannotRead',
+            'The roles could not be read. You need permission to manage roles.',
+          )
+        : t('settings.team.roles.loadFailed', 'The roles could not be loaded. Close this and try again.')
       : readable === null
         ? t(
             'settings.team.roles.unreadable',
@@ -147,16 +171,14 @@ function RolesForm({ member, onClose }: { member: Member; onClose: () => void })
       onCancel={onClose}
       onReload={() => void write.refresh()}
     >
+      {start?.notice && !readAgain ? <RoleNotice>{start.notice}</RoleNotice> : null}
       {readAgain ? (
-        <p
-          role="status"
-          className="rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] p-3 text-[length:var(--text-sm)] text-[var(--color-ink)]"
-        >
+        <RoleNotice>
           {t(
             'settings.team.roles.readAgain',
             'Someone else changed this person’s roles. These are their roles now. Make your change again, then save.',
           )}
-        </p>
+        </RoleNotice>
       ) : null}
       {rows.length === 0 ? (
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
@@ -166,62 +188,16 @@ function RolesForm({ member, onClose }: { member: Member; onClose: () => void })
           )}
         </p>
       ) : null}
-      {rows.map((row, i) => (
-        <div
-          key={row.uid}
-          className="flex flex-col gap-2 rounded-[var(--radius-panel)] border border-[var(--color-line)] p-3"
-        >
-          <SelectField
-            name={`role_${i}`}
-            label={t('settings.team.role', 'Role')}
-            value={row.role || '__none__'}
-            options={roleOptions}
-            placeholder={t('settings.team.role.pick', 'Choose a role')}
-            onChange={(v) => set(i, { role: v })}
-          />
-          <SelectField
-            name={`where_${i}`}
-            label={t('settings.team.where', 'Applies to')}
-            value={row.where}
-            options={whereOptions}
-            onChange={(v) => set(i, { where: v })}
-          />
-          <div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onPress={() => {
-                setProblem(null);
-                setRows((all) => all.filter((_, n) => n !== i));
-              }}
-            >
-              <Icon icon={Trash2} name="Trash2" className="size-4" />
-              {t('settings.team.roles.remove', 'Remove this role')}
-            </Button>
-          </div>
-        </div>
-      ))}
-      <div>
-        <Button
-          variant="outline"
-          onPress={() => {
-            setProblem(null);
-            setRows((all) => [...all, { uid: `new-${crypto.randomUUID()}`, role: '', where: TENANT }]);
-          }}
-        >
-          <Icon icon={Plus} name="Plus" className="size-4" />
-          {t('settings.team.roles.add', 'Add a role')}
-        </Button>
-      </div>
+      <RoleRows
+        rows={rows}
+        onRows={setRows}
+        roleOptions={roleOptions}
+        whereOptions={whereOptions}
+        placeError={placeError}
+        onEdit={edited}
+      />
     </SheetForm>
   );
-}
-
-/** "Patients they treat" with the tenant's own word for Contacts (DESIGN_SYSTEM §6: record words from nav/labels). */
-function treatingLabel(): string {
-  return t('settings.team.where.treating', '{contacts} they treat', {
-    contacts: entityLabel('contact', 'many'),
-  });
 }
 
 /** The words for where a role applies; a scope this screen cannot read is never called the whole workspace. */
@@ -250,7 +226,9 @@ function RowActions({ member }: { member: Member }) {
       {active ? (
         <Button variant="ghost" size="sm" onPress={() => setEditing(true)}>
           <Icon icon={UserCog} name="UserCog" className="size-4" />
-          {t('settings.team.editRoles', 'Roles')}
+          {member.role_assignments.length === 0
+            ? t('settings.team.setRoles', 'Set roles')
+            : t('settings.team.editRoles', 'Roles')}
         </Button>
       ) : null}
       {active ? (
@@ -324,7 +302,78 @@ function RowActions({ member }: { member: Member }) {
   );
 }
 
+/** Rows and note for the editor after an invite: the member's real roles win over the typed ones (followUpRows). */
+function followUpStart(member: Member, followUp: InviteFollowUp) {
+  const { rows, notice } = followUpRows(rowsOf(member), followUp.typed);
+  return {
+    rows,
+    notice:
+      notice === 'existing'
+        ? t(
+            'settings.team.invite.existing',
+            'This person already has roles here, so nothing was changed. A new invite was sent. These are their roles.',
+          )
+        : t(
+            'settings.team.invite.rolesFailed',
+            'The invite was sent, but the roles were not saved. Until you save them this person can sign in and sees nothing. Check the roles and save.',
+          ),
+  };
+}
+
+/** After an invite whose roles still need the admin: the role editor for that member, with a note on why it opened. */
+function FollowUpSheet({ followUp, onClose }: { followUp: InviteFollowUp | null; onClose: () => void }) {
+  const id = followUp?.id ?? '';
+  // read through the members list (there is no single-member route); ['members', ...] so a save reads it again
+  const found = useQuery({
+    queryKey: ['members', 'one', id],
+    enabled: followUp !== null,
+    retry: false,
+    queryFn: () => findMember(id),
+  });
+  const member = found.data ?? null;
+  return (
+    <FormSheet
+      open={followUp !== null}
+      onClose={onClose}
+      title={t('settings.team.roles.title', 'Roles')}
+      {...(member
+        ? {
+            description: t(
+              'settings.team.roles.description',
+              'This replaces all of the roles this person has. You can only give roles that you hold yourself.',
+            ),
+          }
+        : {})}
+    >
+      {member && followUp ? (
+        <RolesForm member={member} onClose={onClose} start={followUpStart(member, followUp)} />
+      ) : (
+        <div className="flex flex-col gap-4 p-6">
+          <p
+            role={found.isError || found.isSuccess ? 'alert' : 'status'}
+            className="text-[length:var(--text-sm)] text-[var(--color-muted)]"
+          >
+            {found.isError || found.isSuccess
+              ? t(
+                  'settings.team.followUp.missing',
+                  'This person could not be found in the list. Close this and open their row to set roles.',
+                )
+              : t('states.loading', 'Loading')}
+          </p>
+          <div>
+            <Button variant="outline" onPress={onClose}>
+              {t('form.close', 'Close')}
+            </Button>
+          </div>
+        </div>
+      )}
+    </FormSheet>
+  );
+}
+
 export function Component() {
+  const [inviting, setInviting] = useState(false);
+  const [followUp, setFollowUp] = useState<InviteFollowUp | null>(null);
   const list = useCursorList({
     key: ['members', 'list'],
     fetcher: (cursor) => api().GET('/v1/members', { params: { query: cursor ? { cursor } : {} } }),
@@ -404,7 +453,15 @@ export function Component() {
         'The staff who can sign in to this workspace, and what each can do.',
       )}
       {...(list.status === 'success' && !list.hasNextPage ? { count: rows.length } : {})}
+      actions={
+        <Button onPress={() => setInviting(true)}>
+          <Icon icon={UserPlus} name="UserPlus" className="size-4" />
+          {t('settings.team.invite', 'Invite someone')}
+        </Button>
+      }
     >
+      <InviteSheet open={inviting} onClose={() => setInviting(false)} onFollowUp={setFollowUp} />
+      <FollowUpSheet followUp={followUp} onClose={() => setFollowUp(null)} />
       <RecordList
         query={list}
         isEmpty={rows.length === 0}
@@ -435,9 +492,6 @@ export function Component() {
             density="compact"
           />
           <LoadMoreFooter list={list} />
-          <p className="mt-3 text-[length:var(--text-sm)] text-[var(--color-muted)]">
-            {t('settings.team.inviteNote', 'Inviting new staff is not available here yet.')}
-          </p>
         </div>
       </RecordList>
     </SettingsPage>
