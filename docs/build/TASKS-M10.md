@@ -627,15 +627,33 @@ with Close, description hidden when blocked); isolation-auditor (FIX FIRST on th
 re-check SAFE TO MERGE: unreadable-after-reload locks the sheet, no loop, LOW one-paint window needs no change).
 
 ## M10-12 Tenant admin role kept current on upgrade (review HIGH-4)
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-007, 040
-Nothing re-runs `ensureTenantAdminRole` for tenants that already exist (`admin-role.ts:10` says it is safe at every
-start; nothing calls it there), so after the M9+M10 upgrade an M8-era tenant admin lacks `operator_access.manage`,
-`security.manage`, `sign_in_policy.manage` and `service_clients.manage` and gets 403 on the new screens.
-- [ ] Every runnable tenant's Tenant admin role gains the catalogue permissions it lacks (never removes any), one
-  tenant per transaction, audited, safe to run twice; wired so an upgrade cannot skip it (start-up step or the
-  release runbook's ops command, decided in the plan).
-- [ ] Tests: an M8-shaped admin role is topped up and then reaches the new routes; another tenant is untouched.
-Reviewers: isolation-auditor, independent-reviewer.
+Status: done (Claude Code), branch `m10-12-admin-role-topup`; plan approved by the owner 2026-12-21 after 2
+plan-approver rounds (`.orchestration/M10-12/03-plan.md`) · Depends on: none · Migration: no · Decisions: PADR-007, 040
+Nothing re-ran `ensureTenantAdminRole` for tenants that already exist, so after the M9+M10 upgrade an M8-era tenant
+admin lacked `operator_access.manage`, `security.manage`, `sign_in_policy.manage` and `service_clients.manage` and got
+403 on the new screens. Owner decision 2026-12-21 (AskUserQuestion, recommended): the worker tops up at start and every
+hour (an ops command could be forgotten, which is how this bug happened); the audit row is the only notice.
+- [x] Every runnable tenant's Tenant admin role gains the catalogue permissions it lacks (never removes any), one
+  tenant per transaction, audited, safe to run twice; wired so an upgrade cannot skip it. Evidence:
+  `topUpTenantAdminRoles` (`src/platform/policy/admin-role.ts`: only the `is_system` role, never creates or assigns a
+  role, `on conflict do nothing`, one `access.admin_role_ensured` row listing the keys added, only when something was
+  added); `keepAdminRolesCurrent` (`src/app/worker.ts`) called first by `armSweeps`, after the schema check, at start
+  and hourly. Tests `test/admin-role-topup.test.ts`: M8-shaped role topped up to the full catalogue keeping a legacy
+  key, second run adds nothing (:127); a real overlap with another writer of the same key, 3 rounds (:169); a real
+  spawned worker tops up by itself (:304). The hourly repeat is the `setInterval` only, not tested.
+- [x] Tests: an M8-shaped admin role is topped up and then reaches the new routes; another tenant is untouched.
+  Evidence: :221 (four routes 403 before, 200 after, no other role given); :232 (a failing tenant first is rolled back
+  whole and the tenants after it are still done; a tenant without a system admin role is skipped and nothing is
+  created; a person-made role with that name is untouched; tenant B not listed stays 403, then 200 on its own run).
+Gates: the new file 5/5; admin-role and role-template tests 32/32; nearby worker tests 140/140; typecheck, lint (no
+errors), boundaries, check:repo.
+Reviewers: independent-reviewer (PASS on both criteria; MEDIUM: status files had to match, done here; LOWs: no written
+release runbook, so the upgrade notes in `docs/status/M10-CLOSE.md` now say the worker must start with the API; a
+seconds-long 403 window before the first pass fails closed). isolation-auditor SAFE TO MERGE (8 mutations, 7
+caught; the survivor, a tenant id in the audit data, is harmless). Two of its lows fixed here: the lookup uses
+`is_system` alone, so a renamed admin role is still topped up; a runnable tenant with no admin role is logged
+(`access.admin_role_missing`). Low left: the top-up reuses the action code `access.admin_role_ensured`.
+Full backend suite on a quiet machine: 5,492 of 5,492.
 
 ## M10-13 Staff invites wired in production (review HIGH-1; M10-08's exit criterion)
 Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-039, 071

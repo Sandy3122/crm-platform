@@ -46,7 +46,7 @@ import {
   ensureMessagingChecks,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
-import { createAccess } from '../platform/policy/index.ts';
+import { createAccess, type PermissionCatalogue, topUpTenantAdminRoles } from '../platform/policy/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
@@ -253,6 +253,31 @@ export async function schemaBlockingStart(db: Database, timeoutMs: number): Prom
   return readiness.ready ? null : readiness.code;
 }
 
+/**
+ * M10-12 (review HIGH-4): every runnable tenant's locked "Tenant admin" role gains the catalogue permissions it lacks,
+ * so an upgrade that adds a permission needs no human step. Run by the process below at start and every hour (after
+ * the schema check). Only adds, never removes, creates or assigns (topUpTenantAdminRoles). A tenant that fails is
+ * logged with its tenant id and an error code only, and is tried again next hour.
+ */
+export async function keepAdminRolesCurrent(
+  db: Database,
+  catalogue: PermissionCatalogue,
+  log: Logger,
+): Promise<void> {
+  // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
+  const tenantIds = await runnableTenantIds(db);
+  const results = await topUpTenantAdminRoles(db, { tenantIds, catalogue });
+  for (const r of results) {
+    if (r.error)
+      log
+        .with({ tenantId: r.tenantId, correlationId: uuidv7() })
+        .warn('access.admin_role_topup_failed', { error_code: r.error });
+    // a runnable tenant with no system admin role has nobody who can manage it: say so, never create one here
+    else if (r.skipped === 'no_admin_role')
+      log.with({ tenantId: r.tenantId, correlationId: uuidv7() }).info('access.admin_role_missing');
+  }
+}
+
 // ---- the process (only when this file is the entry point, not when a test imports it) ----------------------------
 if (import.meta.main) {
   const config = loadConfig();
@@ -308,6 +333,10 @@ if (import.meta.main) {
     return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
   };
   const armSweeps = async () => {
+    // first: the locked admin role of every tenant gets the permissions this build added (M10-12); never throws per tenant
+    await keepAdminRolesCurrent(db, fencePermissions, baseLog).catch((e) =>
+      log.warn('access.admin_role_topup_failed', { error_code: errorCode(e) }),
+    );
     // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
     const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
     for (const t of tenants) {

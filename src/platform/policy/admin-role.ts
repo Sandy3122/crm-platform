@@ -6,14 +6,15 @@
 //  - It runs as the tenant (`withTenant`), not as the provisioning role: that role has no rights on the role tables
 //    or the audit log, and widening it would need a privilege migration. So it is a second step after
 //    `provisionTenant`, and it is idempotent: run it again and it only adds what is missing.
-//  - The role holds exactly what the catalogue lists when it runs. A permission added later reaches the role the next
-//    time this runs (`ensureTenantAdminRole` is safe to call at every start); permissions are never removed here.
+//  - The role holds exactly what the catalogue lists when it runs. A permission added later reaches the role through
+//    `topUpTenantAdminRoles`, which the worker runs at start and every hour (M10-12, `keepAdminRolesCurrent` in
+//    src/app/worker.ts); permissions are never removed here.
 //  - The role is the one marked `is_system`; a person-made role with the same name makes this refuse (and createRole
 //    reserves the name), so naming a role "Tenant admin" can never earn every permission.
 //  - It never revokes or edits any other role, and it writes one audit row (a system actor, IDs and codes only).
 //  - The catalogue is a parameter because the platform may not import module code (the composition root passes it).
 import { audit } from '../audit/index.ts';
-import type { Database } from '../db/index.ts';
+import type { Database, TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import type { PermissionCatalogue } from './catalogue.ts';
 
@@ -53,22 +54,7 @@ export async function ensureTenantAdminRole(
           .executeTakeFirstOrThrow()
       ).id;
 
-    const held = new Set(
-      (
-        await tx.db
-          .selectFrom('iam.role_permission')
-          .select('permission')
-          .where('role_id', '=', roleId)
-          .execute()
-      ).map((r) => r.permission),
-    );
-    const missing = wanted.filter((p) => !held.has(p));
-    if (missing.length > 0) {
-      await tx.db
-        .insertInto('iam.role_permission')
-        .values(missing.map((permission) => ({ role_id: roleId, permission })))
-        .execute();
-    }
+    const added = await addMissing(tx, roleId, wanted);
 
     const already = await tx.db
       .selectFrom('iam.role_assignment')
@@ -89,7 +75,7 @@ export async function ensureTenantAdminRole(
         .execute();
     }
 
-    if (missing.length > 0 || !already) {
+    if (added.length > 0 || !already) {
       await audit(tx, {
         actorType: 'system',
         actorId: null,
@@ -97,9 +83,96 @@ export async function ensureTenantAdminRole(
         entityType: 'role',
         entityId: roleId,
         correlationId: uuidv7(),
-        data: { permissions_added: missing.length, membership_id: input.membershipId, assigned: !already },
+        data: { permissions_added: added.length, membership_id: input.membershipId, assigned: !already },
       });
     }
-    return { roleId, added: missing.length, assigned: !already };
+    return { roleId, added: added.length, assigned: !already };
   });
+}
+
+/**
+ * Adds the wanted permissions the role does not hold yet and returns the keys this run really wrote. `on conflict do
+ * nothing`: a second writer of the same key (two workers at start, an admin action) makes this wait on the key and then
+ * skip it, never fail, and the returned list holds only what this run added.
+ */
+async function addMissing(tx: TenantTx, roleId: string, wanted: readonly string[]): Promise<string[]> {
+  const held = new Set(
+    (
+      await tx.db
+        .selectFrom('iam.role_permission')
+        .select('permission')
+        .where('role_id', '=', roleId)
+        .execute()
+    ).map((r) => r.permission),
+  );
+  const missing = wanted.filter((p) => !held.has(p));
+  if (missing.length === 0) return [];
+  const rows = await tx.db
+    .insertInto('iam.role_permission')
+    .values(missing.map((permission) => ({ role_id: roleId, permission })))
+    .onConflict((oc) => oc.doNothing())
+    .returning('permission')
+    .execute();
+  return rows.map((r) => r.permission);
+}
+
+export interface AdminRoleTopUpResult {
+  tenantId: string;
+  /** permissions this run added to the tenant's locked admin role */
+  added: number;
+  /** the tenant has no locked (`is_system`) admin role: nothing is created, nothing changed */
+  skipped?: 'no_admin_role';
+  /** the tenant's run failed and was rolled back whole: a short error code (SQLSTATE or `unknown`), never a message */
+  error?: string;
+}
+
+const errorCode = (e: unknown): string => {
+  const c = (e as { code?: unknown } | null)?.code;
+  return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
+};
+
+/**
+ * Keeps every listed tenant's locked "Tenant admin" role current with the catalogue (M10-12): after an upgrade the role
+ * gains the permissions it lacks, and never loses one. One transaction per tenant. Only the role marked `is_system`
+ * is touched; a tenant without one is skipped (never created here, never given to anyone). One audit row (system
+ * actor, codes only) when something was added; no business event and no change entry (a platform parameter change).
+ * A tenant that fails is recorded with an error code and does not stop the rest.
+ */
+export async function topUpTenantAdminRoles(
+  db: Database,
+  input: { tenantIds: readonly string[]; catalogue: PermissionCatalogue },
+): Promise<AdminRoleTopUpResult[]> {
+  const wanted = input.catalogue.list().map((p) => p.key);
+  const results: AdminRoleTopUpResult[] = [];
+  for (const tenantId of input.tenantIds) {
+    try {
+      results.push(
+        await db.withTenant(tenantId, async (tx): Promise<AdminRoleTopUpResult> => {
+          const role = await tx.db
+            .selectFrom('iam.role')
+            .select('id')
+            // is_system alone is unique per tenant (000032 role_one_system): a renamed admin role is still topped up
+            .where('is_system', '=', true)
+            .executeTakeFirst();
+          if (!role) return { tenantId, added: 0, skipped: 'no_admin_role' };
+          const added = await addMissing(tx, role.id, wanted);
+          if (added.length > 0) {
+            await audit(tx, {
+              actorType: 'system',
+              actorId: null,
+              action: 'access.admin_role_ensured',
+              entityType: 'role',
+              entityId: role.id,
+              correlationId: uuidv7(),
+              data: { permissions_added: added.length, permissions: added, assigned: false },
+            });
+          }
+          return { tenantId, added: added.length };
+        }),
+      );
+    } catch (e) {
+      results.push({ tenantId, added: 0, error: errorCode(e) });
+    }
+  }
+  return results;
 }

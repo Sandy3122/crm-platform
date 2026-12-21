@@ -1,5 +1,11 @@
 export { type Access, createAccess } from './access.ts';
-export { type AdminRoleResult, ensureTenantAdminRole, TENANT_ADMIN_ROLE } from './admin-role.ts';
+export {
+  type AdminRoleResult,
+  type AdminRoleTopUpResult,
+  ensureTenantAdminRole,
+  TENANT_ADMIN_ROLE,
+  topUpTenantAdminRoles,
+} from './admin-role.ts';
 export {
   activeBreakGlassGrant,
   BREAK_GLASS_ALERT_INTERVAL_MS,

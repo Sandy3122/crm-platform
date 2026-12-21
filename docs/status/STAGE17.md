@@ -910,3 +910,9 @@ Owner decisions recorded:
     decisions the same day: plans for M10-12, 13 (split 13a-mail / 13a / 13b), 14, 15, 16 approved; mail goes over
     SMTP (PADR-094, amends 039's SES); new tenants start with e-mail code only (PADR-095); a new role row has no
     default place. Detail: `docs/build/TASKS-M10.md` M10-16.
+64. **M10-12 built, 2026-12-21 (`/orchestrate`, branch `m10-12-admin-role-topup`).** Closes review HIGH-4: the
+    worker now tops up every runnable tenant's Tenant admin role with any catalogue permission it lacks, at start and
+    every hour (owner's choice), one tenant per transaction, never removing one, audited with the keys added. An
+    M8-era admin therefore reaches the new security screens after the upgrade without a manual step. Tests written
+    first: 5 on real PostgreSQL, including a real overlap and a real spawned worker. Detail: `docs/build/TASKS-M10.md`
+    M10-12.
