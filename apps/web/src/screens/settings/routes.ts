@@ -17,6 +17,7 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/customisation/products': () => import('./products.tsx'),
   '/settings/account/profile': () => import('./profile.tsx'),
   '/settings/account/second-factor': () => import('./second-factor.tsx'),
+  '/settings/account/sign-in-policy': () => import('./sign-in-policy.tsx'),
   '/settings/account/ip-restrictions': () => import('./ip-restrictions.tsx'),
   '/settings/data/saved-views': () => import('./saved-views.tsx'),
   '/settings/data/held-records': () => import('./held-records.tsx'),

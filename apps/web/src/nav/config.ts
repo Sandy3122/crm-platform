@@ -272,6 +272,12 @@ export const NAV: NavItem[] = [
           page('profile', 'profile', m('nav.profile', 'Profile')),
           page('second-factor', 'second-factor', m('nav.secondFactor', 'Second factor')),
           page(
+            'sign-in-policy',
+            'sign-in-policy',
+            m('nav.signInPolicy', 'Sign-in policy'),
+            'sign_in_policy.manage',
+          ),
+          page(
             'ip-restrictions',
             'ip-restrictions',
             m('nav.ipRestrictions', 'IP restrictions'),
