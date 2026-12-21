@@ -369,6 +369,8 @@ test.describe('keyboard', () => {
     await mockReports(page);
     await page.goto(RANGE);
     const s = ads(page);
+    // the basis control is drawn before the table arrives; Tab can only reach the table region once it exists
+    await expect(s.locator('section[aria-label]')).toHaveAttribute('tabindex', '0');
     await s.getByRole('radio', { name: 'By event month' }).focus();
     await page.keyboard.press('Tab');
     await expect(s.locator('section[aria-label]')).toBeFocused();
