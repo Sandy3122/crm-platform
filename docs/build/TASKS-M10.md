@@ -902,35 +902,5 @@ Reviewers: isolation-auditor SAFE TO MERGE (6 mutations of members.ts, all but o
 the audit row). Lows on the owner list: the new 400 is a backstop only; the audit helper's short-code check would let a
 one-word role name through, so allow-listing data keys per action is a later hardening.
 
-## Follow-ups from the third milestone review (before M11)
-Owner decision 2026-12-21 (AskUserQuestion, recommended option): release M9 and M10 to `prod` now (nothing is
-deployed, no clinic is affected) and fix these five mediums as small tasks BEFORE M11 starts, patient data first.
-Source: `.orchestration/M10-close-3/review.md` (M1-M5) and `docs/status/M10-CLOSE.md` section 8 items 8 and 9.
-
-## M10-18 Custom fields created in Settings choose their visibility tier (review 3, M2)
-Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-040, 093
-`custom-fields.tsx:111` starts at `cls='normal'` and always sends it, so a field like "Allergies" made in Settings
-is shown to Marketing and goes into exports; the tenant's default classification (M10-06, PADR-093) is never used.
-- [ ] A new free-text field takes the tenant's default tier unless the admin picks another; the form shows the choice.
-- [ ] A test proves a role without the health tier does not receive the field's value (API, not only the screen).
-
-## M10-19 Sign-in policy screen (review 3, M1; M10-08 criterion 1)
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-095
-PADR-095 says the admin tightens the sign-in policy "in the product"; no screen does it, and the web app breaks when
-the policy is tightened.
-- [ ] A tenant admin changes the sign-in policy on a Settings screen; staff then sign in under the new policy.
-
-## M10-20 Clinic admin template can give roles to the people it invites (review 3, M3)
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-007 (template matrix change, owner-approved here)
-- [ ] The Clinic admin template carries `roles.manage`; its invitees get roles. Existing tenants are topped up (M10-12 path).
-
-## M10-21 Doctor template has audited emergency access (review 3, M4)
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-033, 007
-- [ ] The Doctor template carries `break_glass.use`, and a route can grant or remove it per role; every use stays audited.
-
-## M10-22 Grant permissions to a service client (review 3, M5)
-Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-044, 092
-- [ ] A tenant admin grants and removes permissions on a service client; a client without a grant gets 403.
-
-Low, named (no task yet): sending invites has no rate limit (`src/platform/http/routes/invites.ts`), so one account
-can send unlimited mail through the clinic's SMTP account. Fold into M10-20 or M11's usage limits.
+The third review's five mediums are follow-up tasks M10-18 to M10-22, in `docs/build/TASKS-M10-FOLLOWUPS.md`
+(owner, 2026-12-21: done after the release and before M11, so they are not part of M10's exit).
