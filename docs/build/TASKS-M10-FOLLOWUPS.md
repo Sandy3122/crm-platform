@@ -8,11 +8,25 @@ deployed, no clinic is affected) and fix these five mediums as small tasks BEFOR
 Source: `.orchestration/M10-close-3/review.md` (M1-M5) and `docs/status/M10-CLOSE.md` section 8 items 8 and 9.
 
 ## M10-18 Custom fields created in Settings choose their visibility tier (review 3, M2)
-Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-040, 093
+Status: done 2026-12-21 (Claude Code), branch `m10-18-custom-field-tier` · Depends on: none · Migration: no (expected) · Decisions: PADR-040, 093
 `custom-fields.tsx:111` starts at `cls='normal'` and always sends it, so a field like "Allergies" made in Settings
 is shown to Marketing and goes into exports; the tenant's default classification (M10-06, PADR-093) is never used.
-- [ ] A new free-text field takes the tenant's default tier unless the admin picks another; the form shows the choice.
-- [ ] A test proves a role without the health tier does not receive the field's value (API, not only the screen).
+- [x] A new free-text field takes the tenant's default tier unless the admin picks another; the form shows the choice.
+  Built: the Add sheet starts with no tier chosen, shows the workspace default for a text field (`GET
+  /v1/custom-field-settings`) and Normal for other types, and sends `classification` only when the admin picks one, so
+  the server's one rule (`resolveNewFieldClassification`, `src/platform/fields/index.ts`) decides. Evidence:
+  `apps/web/tests/settings-custom-fields.spec.ts` "an untouched tier is left to the server ... (M10-18)": on a
+  health-default workspace the sheet shows Health and the request has no `classification`; it fails on the old form
+  (checked by putting the old file back). The server side was already proven: `test/field-settings-api.test.ts` (a
+  text field with no classification on a health-default tenant is health; 403 without `health_data.view`).
+- [x] A test proves a role without the health tier does not receive the field's value (API, not only the screen).
+  Already proven, re-run green: `test/contact-api.test.ts:271` (a `health_data.view` custom field is left out for a
+  viewer without the permission, and a write to it is 403).
+Tests run (owner rule: by what changed): the whole `settings-custom-fields.spec.ts` (15 of 15), the two API files above
+(7 of 7 matching cases).
+Review: `ui-reviewer` APPROVE, no high or medium. Low 2 fixed (the query key names what it caches). Open lows, named:
+while the default is still loading or failed, a text field shows Normal although the server may store Health (the safe
+direction); an admin without `health_data.view` on a health-default workspace gets the generic permission message.
 
 ## M10-19 Sign-in policy screen (review 3, M1; M10-08 criterion 1)
 Status: todo · Depends on: none · Migration: no · Decisions: PADR-095
