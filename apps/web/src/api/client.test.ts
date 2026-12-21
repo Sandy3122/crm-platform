@@ -267,6 +267,30 @@ describe('errors and the session', () => {
     expect(onSessionEnded).toHaveBeenCalledTimes(1);
   });
 
+  // M10-13b fix round 1: the invite link's 401 means "link not valid", not "the session ended" (it would send the page
+  // to sign-in and clear state); the two invite routes carry no Idempotency-Key (a repeat is safe by design: a newer
+  // invite voids the older link), while an ordinary POST still does.
+  it('a 401 from the invite link does not end the session; a 401 from an ordinary route does', async () => {
+    const { client, onSessionEnded } = fake([
+      { status: 401, body: problem('unauthenticated', 401) },
+      { status: 401, body: problem('unauthenticated', 401) },
+    ]);
+    await client.POST('/v1/auth/invite', { body: { token: 'i1.test.token' } });
+    expect(onSessionEnded).not.toHaveBeenCalled();
+    await client.GET('/v1/roles');
+    expect(onSessionEnded).toHaveBeenCalledTimes(1);
+  });
+
+  it('neither invite route sends an Idempotency-Key; an ordinary keyed POST still does', async () => {
+    const { client, seen } = fake([]);
+    sessionStore.set(session);
+    await client.POST('/v1/auth/invite', { body: { token: 'i1.test.token' } });
+    await client.POST('/v1/memberships/invites', { body: { email: 'a@example.invalid' } });
+    // biome-ignore lint/suspicious/noExplicitAny: a create route the contract does not have yet
+    await (client as any).POST('/v1/patients', { body: {} });
+    expect(seen.map((r) => r.headers.has(IDEMPOTENCY_HEADER))).toEqual([false, false, true]);
+  });
+
   it('an unknown problem code is kept as it is (codes are additive)', async () => {
     const { client } = fake([{ status: 403, body: problem('some_future_code', 403) }]);
     const e = await client
