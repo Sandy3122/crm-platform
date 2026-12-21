@@ -13,24 +13,24 @@
 // It revokes EVERY second-factor credential of the person (never deleted), ends their live sessions in every tenant they
 // belong to (so they sign in again and enrol a new factor), writes one audit row in each of those tenants (your operator
 // id, the ticket and the reason) and e-mails the person a notice when a mail sender is configured.
-// Refused, with nothing changed: CRM_OPERATOR_ISSUERS not set (checked first), resetting yourself, an operator identity
-// that is not on the operator-issuer allow-list (CRM_OPERATOR_ISSUERS), an address with no active staff Membership in
-// the tenant (the address is never printed), a ticket that is not like OPS-1234, a reason that is not a short lower-case
-// code, an unknown flag (an --email flag; --identity, which means "you" in the request tool). There is no second approver
+// Refused, with nothing changed: CRM_OPERATOR_ISSUERS not set (checked first), in production CRM_SMTP_* not set
+// (PADR-094), resetting yourself, an operator identity that is not on the operator-issuer allow-list
+// (CRM_OPERATOR_ISSUERS), an address with no active staff Membership in the tenant (the address is never printed), a
+// ticket that is not like OPS-1234, a reason that is not a short lower-case code, an unknown flag (an --email flag; --identity, which means "you" in the request tool). There is no second approver
 // yet (accepted at the current team size, PADR-091 Risks): the runbook asks a second operator to confirm.
 // Exit codes: 0 done; 2 refused (nothing changed); 3 INCOMPLETE (credentials revoked, but some tenants failed: their
 // names are printed; run the same command again, it is safe to repeat).
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/reset-second-factor.ts ...
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
-import { createDevFileMailer } from '../../src/app/dev-mail.ts';
+import { configuredMailer } from '../../src/app/mailer.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
+import { type Config, loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { staffIdentityByEmail, staffSignInEmails } from '../../src/platform/identity/index.ts';
 import { resetSecondFactor, SecondFactorResetRefused } from '../../src/platform/identity/second-factor.ts';
 import { isUuid, uuidv7 } from '../../src/platform/ids.ts';
-import { unconfiguredMailer } from '../../src/platform/mail/index.ts';
+import type { Mailer } from '../../src/platform/mail/index.ts';
 
 const USAGE =
   'usage: npm run ops:reset-second-factor -- (--tenant <tenant uuid> | --target <identity uuid>) --operator <operator identity uuid> --ticket <OPS-1234> --reason <code>   (with --tenant: the e-mail address on stdin)';
@@ -82,7 +82,16 @@ async function readAddressLine(): Promise<string> {
 }
 
 // the settings come only from the environment it is given (the API's), never from a local file
-const config = loadConfig();
+// PADR-094: the notice goes through the same sender as the API's; a bad setting, or production without CRM_SMTP_*, is
+// refused here with exit 2, before anything changes (the messages name the setting, never a value)
+let config: Config;
+let mailer: Mailer;
+try {
+  config = loadConfig();
+  mailer = configuredMailer(config);
+} catch (e) {
+  fail((e as Error).message);
+}
 const db = new Database(config.db);
 const correlationId = uuidv7();
 // with --tenant: the person is named by the address, resolved as the sign-in does, only within that tenant's staff
@@ -136,7 +145,6 @@ try {
   // the notice to the person: their own sign-in address, through the one reviewed reader; never printed
   let sent = false;
   if (config.identity) {
-    const mailer = config.devMailFile ? createDevFileMailer(config.devMailFile) : unconfiguredMailer;
     for (const t of result.tenants) {
       const to = (await staffSignInEmails(db, config.identity, t.tenantId, [t.membershipId])).get(
         t.membershipId,
