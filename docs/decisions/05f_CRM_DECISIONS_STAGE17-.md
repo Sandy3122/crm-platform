@@ -2994,3 +2994,151 @@ Repository only: `.orchestration/M10-close-3/review.md` (M3, L1); `src/platform/
 
 ### Classification
 Build for launch (M10-20).
+
+## 31. PADR-097 — Platform billing at launch: one payment-provider port with a manual adapter; plans and bundles as data; renewal reminders; a bundle's end never suspends a tenant (AMENDMENT, ACCEPTED)
+
+Status: AMENDMENT, ACCEPTED under the owner's standing instruction of 2026-12-22 ("complete the milestone; you do not
+need to ask for any approval"); recommended option taken. Drafted by `decision-recorder`. AMENDMENT to PADR-066 (05e
+§11.6, line 300; accepted in §12, line 316). It refines PADR-022 (plans as data, Part 2:460), applies PADR-031 (the
+human gate on suspension) and changes when Q-052 is due (08b:52-58). It closes build plan gap 9 (claude/14:382), except
+for the choice of an online provider. Under 05f > 05e > Part 2 > 05a–05d it governs where it differs.
+
+### Exact text that changes
+- Snapshot, owner refresh only: 05e:300 "purchase, invoices and renewals through a payment-provider adapter (provider
+  chosen by the owner per market); renewal reminders; the bundle state drives the PADR-031 lifecycle with its human
+  gate." becomes "purchase, invoices and renewals through one payment-provider port. At launch it has one manual
+  adapter: the operator records the purchase and the payment, and the CRM issues its own invoice record. Online
+  providers per market are added as adapters when Q-052 is answered. Renewal reminders go out 30, 7 and 1 days before a
+  bundle ends. A bundle's end puts the tenant on the operator's decision-due list, and suspension stays the PADR-031
+  operator command (PADR-097)." The sentence "The CRM does not store card data." stays.
+- 05f:14 "Q-052: later (before the billing milestone)." reads, from this decision, "Q-052: later, before the first
+  online payment adapter; the launch manual adapter needs no provider (PADR-097)." 05f:525 row 26 likewise.
+- Snapshot, owner refresh only: 08b:56 "before the billing milestone" becomes "before the first online payment adapter
+  (PADR-097)"; 14:382 gap 9 is "closed by PADR-097, except the online provider (Q-052)"; Part 2:460 gains "the
+  operator may set per-tenant limit overrides within platform bounds, and each one is audited (PADR-097)".
+- Code: `src/platform/limits/index.ts` `PLANS` stays only as the seed values for the plan rows; `PlanResolver` reads
+  `platform.plan` and `platform.tenant_plan`.
+- Unchanged: PADR-022 limit values and over-limit rules; the monthly allowance; PADR-031 states, the 30-day patient
+  protection and the human gate; the PADR-094 mail content rules; no card data.
+
+### Decision
+1. **One port, one adapter at launch.** `src/platform/billing` defines the payment-provider port: record a purchase,
+   record a payment, issue an invoice record, read the state. The launch adapter is **manual**: the operator records a
+   bundle purchase and its payment (bank transfer, or an invoice paid outside the CRM) with `tools/ops/record-bundle.ts`,
+   as an operator identity, dry run first, one audit row per change. No new sub-processor; card numbers never enter the
+   CRM by any path.
+2. **The invoice record.** A number that is never reused (one platform sequence, assigned inside the issuing
+   transaction), the period, the amount the operator recorded (integer minor units) and the currency (ISO 4217, from
+   the locale component). Wording, tax fields and legal content are settings for the owner's team; no legal or tax
+   analysis is made here.
+3. **Plans and bundles are data.** `platform.plan` (platform table, no `tenant_id`) holds the definitions.
+   `platform.tenant_plan` holds each tenant's plan with optional per-limit overrides inside bounds the platform defines
+   per limit; security and data-protection capabilities are never plan-limited. `platform.tenant_bundle` holds the
+   bundle (3, 6 or 12-month term as a check constraint, start, end, recorded payment state). Tenant tables: ENABLE +
+   FORCE RLS with the standard policy. The allowance stays monthly. A smaller plan never deletes data: caps block
+   additions only.
+4. **Prices are not in the repository.** They are the owner's commercial data; the invoice amount is what the operator
+   records.
+5. **Renewal reminders.** Mentor default 30, 7 and 1 days before a bundle ends (one platform setting). Tenant admins get
+   an `admin_alert` Task and an e-mail through the one mail helper; the e-mail carries only the product name, the end
+   date and a link (PADR-094: no tenant name, no amount). A daily sweep work kind sends each (bundle, offset) once under
+   a unique key, on the platform clock, with its PADR-049 attributes declared.
+6. **A bundle's end never suspends a tenant automatically.** With no following bundle recorded (also a failed or missing
+   payment) the tenant stays in its state and goes on the operator's **decision-due** list; suspension stays the
+   PADR-031 operator command.
+7. **Tenant view.** Plan, bundle term, end date and invoices are visible to holders of a new admin-tier permission
+   `billing.view` (the Tenant admin template holds it), through `withTenant` and the one enforcement point.
+8. **Invoice records survive offboarding** (owner question answered with the recommendation): they hold no patient data
+   and are kept, detached from the deleted tenant's data, for a period the owner's team sets.
+
+### Problem/Context
+PADR-066 sends purchase, invoices and renewals through a payment-provider adapter, but Q-052 (which provider per market)
+is open. Gap 9 lists payment collection, invoicing, renewal and failed payment as undecided. Plan limits are hard-coded
+(`src/platform/limits/index.ts:29`). M11 needs bundle state to drive renewal reminders and the operator's decisions.
+
+### Alternatives
+- **Pick a live provider now.** Online payment and automatic reconciliation from day one. Rejected for launch: Q-052 is
+  open; prices, methods and availability would need verifying; it adds a sub-processor and moves money. Each candidate
+  becomes an adapter behind the same port later.
+- **No billing in M11.** Rejected: bundle state must drive reminders and the decision-due list; limits must be data.
+- **Bundles as configuration.** Rejected: no audit trail, no history, no invoice record.
+
+### Reason
+Working bundles, invoices and reminders for the first customers without a payment sub-processor; the port makes an
+online provider a new adapter, not a redesign.
+
+### Trade-offs
+Manual reconciliation by the operator; no self-serve checkout; invoices only as correct as what the operator records.
+
+### Risks
+- Silent revenue loss if nobody works the decision-due list: daily operator alert; the owner accepts the rest.
+- Wrong entry: dry run, audit row, correcting entries; never edited in place.
+- Duplicate reminders after a retry: unique key per (bundle, offset).
+
+### Operational Impact
+Runbook entries (record a bundle, correct an entry, work the decision-due list); one work kind; one ops command; one
+migration with the plan seed. No external endpoint, no new secret.
+
+### Security/Scalability Impact
+Standard RLS and isolation tests on the new tables and routes; `billing.view` is admin-tier; no card data, no personal
+data in logs or mail. One row per tenant per bundle; a cheap daily sweep.
+
+### Future Migration Path
+An online adapter per market once Q-052 is answered (hosted checkout keeps card data out; a signed provider webhook
+becomes an idempotent work item recording the payment through the same path; the provider joins the sub-processor
+register). Later: self-serve renewal, proration, dunning messages. Suspension stays human-gated; automatic suspension is
+never built.
+
+### Sources (read 2026-12-22)
+05e:299-300, 316; 08b:52-58; claude/14:336, 382; Part 2:460; blueprint 09:184-192, 386-390; 05f:14, 525;
+`src/platform/limits/index.ts`; `src/platform/mail/types.ts`. Candidate providers, prices and availability: unverified,
+to be checked when Q-052 is answered.
+
+## 32. PADR-098 — During a suspension the patient-safety reads keep running, and reminders continue past day 30 until a person decides (AMENDMENT, ACCEPTED)
+
+Status: AMENDMENT, ACCEPTED under the owner's standing instruction of 2026-12-22 (recommended option taken). Amends
+the PADR-031 Stage 07 note (Part 2:467-469; 05b:387-389) where it lists what stops during a suspension. Found by
+`plan-approver` on the M11 plan: the code holds every one of these kinds while a tenant is suspended.
+
+### Decision
+1. While a tenant is suspended, these keep running (no automations are started by them): inbound acceptance AND
+   processing into the conversation (so the holding reply can be sent), opt-out and silence handling
+   (`src/platform/messaging/silence.ts`), consent mirroring (`messaging/consent-mirror.ts`), and the Unite READ poll
+   and confirmation sweep (`unite/poll.ts`, `unite/watch.ts`). Unite writes stay held.
+2. Transactional sends (effective category transactional, PADR-035, the same classifier `checkAllowance` uses) run
+   while suspended; the decision is made per work item, not per work kind, and is re-checked at claim time so items
+   queued before the suspension are covered.
+3. At day 30 nothing changes by itself: transactional reminders continue until a person reactivates, extends or starts
+   offboarding. The tenant stays on the operator's decision-due list, with a daily operator alert, until then.
+
+### Problem/Context
+PADR-031 promises 30-day patient protection, but a suspension that holds inbound processing, opt-out and the Unite
+poll would keep sending reminders to a patient who replied STOP, and for appointments cancelled or moved in Unite.
+
+### Alternatives
+- Hold everything except sends (the code today plus sends): rejected, the two failures above.
+- Stop reminders at day 30 if nobody decides: rejected, a silent stop of patient reminders is a patient-safety gap; the
+  commercial cost of a few more reminders is the platform's.
+
+### Reason
+A reminder is only safe when the facts behind it (consent, the appointment) are current.
+
+### Trade-offs
+A suspended tenant still consumes a little worker time and Unite read calls; the platform pays it.
+
+### Risks
+A tenant left suspended for months keeps receiving reminders: the daily decision-due alert limits this.
+
+### Operational Impact
+The decision-due list and alert (PADR-097) cover suspended tenants past day 30.
+
+### Security/Scalability Impact
+No new data access: the same kinds, the same tenant transactions; Unite reads only.
+
+### Future Migration Path
+None needed; a later per-tenant "protection ends" date would be a new decision.
+
+### Sources (read 2026-12-22)
+Part 2:467-469; 05b:364-390; `src/platform/work/index.ts:122-185`; `src/platform/messaging/send.ts`;
+`src/platform/automation/engine.ts`; `src/platform/messaging/silence.ts`; `src/platform/messaging/consent-mirror.ts`;
+`src/platform/unite/poll.ts`; `src/platform/unite/watch.ts`.
