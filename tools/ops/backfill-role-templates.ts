@@ -74,10 +74,20 @@ try {
       `tenant ${r.tenantId}: ${verb} ${r.created.length} (${r.created.join(', ') || 'none'}); name already taken ${r.skippedNameTaken.length} (${r.skippedNameTaken.join(', ') || 'none'})`,
     );
     for (const u of r.toppedUp)
-      console.log(`tenant ${r.tenantId}: role "${u.name}" ${args.yes ? 'gained' : 'would gain'} ${u.added.join(', ')}`);
+      console.log(
+        `tenant ${r.tenantId}: role "${u.name}" (${u.holders} holder(s)) ${args.yes ? 'gained' : 'would gain'} ${u.added.join(', ')}`,
+      );
+    for (const name of r.differs)
+      console.log(
+        `tenant ${r.tenantId}: role "${name}" differs from the template: NOT topped up (change it by hand)`,
+      );
   }
   const failed = results.filter((r) => r.error);
   for (const r of failed) console.error(`NOT DONE: tenant ${r.tenantId} (${r.error})`);
+  if (results.some((r) => r.toppedUp.length > 0))
+    console.log(
+      'Note: roles.manage makes its holders workspace admins, so a stricter sign-in policy then asks them for a second factor.',
+    );
   if (!args.yes) {
     console.log(`Dry run over ${results.length} tenant(s). Nothing changed. Run again with --yes to write.`);
   } else {
