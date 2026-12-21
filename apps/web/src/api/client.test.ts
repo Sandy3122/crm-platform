@@ -25,14 +25,16 @@ function fake(replies: Reply[]) {
   };
   const slept: number[] = [];
   const onSessionEnded = vi.fn();
+  const onPolicyHold = vi.fn();
   const client = createApiClient({
+    onPolicyHold,
     fetch,
     sleep: async (ms) => {
       slept.push(ms);
     },
     onSessionEnded,
   });
-  return { client, seen, slept, onSessionEnded };
+  return { client, seen, slept, onSessionEnded, onPolicyHold };
 }
 
 const session = { tenantId: '00000000-0000-7000-8000-000000000001', expiresAt: '', csrfToken: 'tok' };
@@ -265,6 +267,25 @@ describe('errors and the session', () => {
     expect(onSessionEnded).not.toHaveBeenCalled();
     await client.GET('/v1/locations');
     expect(onSessionEnded).toHaveBeenCalledTimes(1);
+  });
+
+  it('M10-19: a held read raises the policy hold, an answered read ends it, a held write does not raise it', async () => {
+    const { client, onPolicyHold } = fake([
+      { status: 403, body: problem('second_factor_required', 403) },
+      { status: 200, body: { data: [] } },
+      { status: 403, body: problem('second_factor_required', 403) },
+    ]);
+    await client.GET('/v1/locations');
+    expect(onPolicyHold).toHaveBeenLastCalledWith(true);
+    await client.GET('/v1/locations');
+    expect(onPolicyHold).toHaveBeenLastCalledWith(false);
+    onPolicyHold.mockClear();
+    sessionStore.set(session);
+    await client.POST('/v1/operator-access-requests/{id}/approve', {
+      params: { path: { id: 'x' } },
+      body: {},
+    } as never);
+    expect(onPolicyHold).not.toHaveBeenCalledWith(true);
   });
 
   // M10-13b fix round 1: the invite link's 401 means "link not valid", not "the session ended" (it would send the page

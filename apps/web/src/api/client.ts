@@ -114,6 +114,10 @@ export function createApiClient(opts: ApiClientOptions = {}) {
     async onResponse({ request, response, schemaPath }) {
       if (response.status === 401 && !SIGN_IN.has(schemaPath)) opts.onSessionEnded?.();
       if (response.ok && VERIFY.has(schemaPath)) opts.onPolicyHold?.(false);
+      // a read that is answered means the session is not held (any more): another tab verified, or an admin loosened
+      // the policy. Without this a late or polling read could keep the dialog open after the hold is over.
+      if (response.ok && request.method === 'GET' && !HELD_OK.some((p) => schemaPath.startsWith(p)))
+        opts.onPolicyHold?.(false);
       if (
         response.status === 403 &&
         request.method === 'GET' &&
