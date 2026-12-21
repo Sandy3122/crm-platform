@@ -1,8 +1,9 @@
 # gitleaks findings reviewed and accepted (M10-17, owner-approved 2026-12-21).
 # Every entry is synthetic test data or a false positive; none is a real credential.
 # Regenerate the list with: gitleaks git --report-format json . ; add a reason for each new line.
+# Never quote the flagged text in a reason: the scanner reads this file too.
 
-# false positive: prose ("tokens, horizontal/vertical") in a docs table
+# false positive: ordinary prose in a docs table of apps/web/COMPONENTS.md
 c77793cbf15d22b35473ed94bbcac933a7f38c2b:apps/web/COMPONENTS.md:generic-api-key:165
 # synthetic Unite key typed into a browser test form
 6e50d576891b907f96a5b829b00eabd62def081a:apps/web/tests/settings-unite.spec.ts:generic-api-key:35
@@ -40,3 +41,5 @@ d0804d5ae8146e94a5108d004258582b44de7df1:test/proofs/a1-m4-coverage.test.ts:gene
 d0804d5ae8146e94a5108d004258582b44de7df1:test/proofs/a1-m4-coverage.test.ts:generic-api-key:62
 # deliberately wrong key in a Unite client refusal test
 2d64e5ab643ed47d355696d98de2d88e745eba12:test/unite-http-client.test.ts:generic-api-key:296
+# false positive: the first version of this file quoted the flagged docs prose in a comment (line 5)
+391a165b04fdfea0c059a8e0e9f844e28354acc5:.gitleaksignore:generic-api-key:5
