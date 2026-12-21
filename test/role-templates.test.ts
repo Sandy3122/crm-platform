@@ -100,6 +100,7 @@ const MATRIX: Record<string, string[]> = {
     'clinical_record.view',
     'health_data.view',
     'sensitive_data.view',
+    'break_glass.use', // M10-21 (review 3 M4, PADR-033): emergency access, audited on every use
   ],
   Manager: MANAGER,
   'Clinic admin': [
@@ -137,7 +138,6 @@ const FORBIDDEN = [
   'sign_in_policy.manage',
   'operator_access.manage',
   'locations.manage',
-  'break_glass.use',
 ];
 const ROLES_ASSIGN_ONLY = ['Clinic admin'];
 const sorted = (a: readonly string[]) => [...a].sort();
