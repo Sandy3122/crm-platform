@@ -105,6 +105,8 @@ const MATRIX: Record<string, string[]> = {
   'Clinic admin': [
     ...MANAGER,
     'members.manage',
+    'roles.assign', // M10-20 (owner 2026-12-21, PADR-096): so it can give the people it invites a role
+    'forms.submit', // M10-20: so Front desk and Call centre are within what it may give
     'integrations.view',
     'custom_fields.manage',
     'sensitive_data.view',
@@ -137,6 +139,7 @@ const FORBIDDEN = [
   'locations.manage',
   'break_glass.use',
 ];
+const ROLES_ASSIGN_ONLY = ['Clinic admin'];
 const sorted = (a: readonly string[]) => [...a].sort();
 
 beforeAll(async () => {
@@ -212,6 +215,10 @@ describe('ROLE_TEMPLATES (the matrix itself)', () => {
         r.permissions.filter((p) => FORBIDDEN.includes(p)).map((p) => `${r.name}:${p}`),
       );
     expect(violations(ROLE_TEMPLATES)).toEqual([]);
+    // M10-20: roles.assign only on Clinic admin (roles.manage on none, in FORBIDDEN)
+    expect(ROLE_TEMPLATES.filter((r) => r.permissions.includes('roles.assign')).map((r) => r.name)).toEqual(
+      ROLES_ASSIGN_ONLY,
+    );
     // the rule can fail: a template with overbook added is caught
     expect(violations([{ name: 'Mutant', permissions: ['contacts.view', 'scheduling.overbook'] }])).toEqual([
       'Mutant:scheduling.overbook',

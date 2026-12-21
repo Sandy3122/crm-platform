@@ -37,6 +37,8 @@ export function registerInviteRoutes(
         await access.require('members.manage');
         return principal;
       });
+      // M10-20: every invite mails through the tenant's SMTP account; hourly limits per admin and per tenant (429)
+      limiter.invite(inviter.tenantId, inviter.id);
       try {
         const { membershipId } = await invites.invite({
           tenantId: inviter.tenantId,

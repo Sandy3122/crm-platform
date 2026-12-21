@@ -31,6 +31,7 @@ export {
   PermissionCatalogue,
   type PermissionDef,
   platformPermissions,
+  ROLE_ASSIGN_PERMISSIONS,
   SCOPE_TYPES,
   type ScopeType,
 } from './catalogue.ts';

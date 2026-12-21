@@ -22,12 +22,23 @@ export interface RateLimitConfig {
   webhookPerMinute?: number;
   /** searches per minute per user (Membership or service client), across every search route (default: the plan's 60) */
   searchPerUserPerMinute?: number;
+  /** staff invites one admin may send per hour (M10-20; default 30) */
+  invitesPerInviterPerHour?: number;
+  /** staff invites one tenant may send per hour, all admins together (M10-20; default 100) */
+  invitesPerTenantPerHour?: number;
 }
 
 interface Bucket {
   tokens: number;
   at: number;
+  /** the refill period of an hourly bucket; absent = one minute */
+  periodMs?: number;
 }
+
+/** Default invite limits (M10-20): enough to bring a clinic's whole team on in an afternoon, not to spam. */
+export const DEFAULT_INVITES_PER_INVITER_PER_HOUR = 30;
+export const DEFAULT_INVITES_PER_TENANT_PER_HOUR = 100;
+const HOUR_MS = 3_600_000;
 
 export const MAX_BUCKETS = 50_000;
 const EVICT_COUNT = 5_000;
@@ -94,12 +105,16 @@ export class RateLimiter {
    * Spend one token from every bucket, or spend none and throw 429 with the longest wait. A pinned bucket lives in the
    * separate map that evictions of the main map never touch.
    */
-  #take(limits: [key: string, perMinute: number, pinned?: boolean][]): void {
+  #take(limits: [key: string, perPeriod: number, pinned?: boolean, periodMs?: number][]): void {
     const now = this.#clock.now().getTime();
-    const state = limits.map(([key, perMinute, pinned = false]) => {
-      const perCopy = Math.max(1, Math.ceil(perMinute / this.#cfg.copies));
-      const ratePerMs = perCopy / 60_000;
-      const b = (pinned ? this.#pinned : this.#buckets).get(key) ?? { tokens: perCopy, at: now };
+    const state = limits.map(([key, perPeriod, pinned = false, periodMs = 60_000]) => {
+      const perCopy = Math.max(1, Math.ceil(perPeriod / this.#cfg.copies));
+      const ratePerMs = perCopy / periodMs;
+      const b = (pinned ? this.#pinned : this.#buckets).get(key) ?? {
+        tokens: perCopy,
+        at: now,
+        ...(periodMs !== 60_000 ? { periodMs } : {}),
+      };
       b.tokens = Math.min(perCopy, b.tokens + (now - b.at) * ratePerMs);
       b.at = now;
       return { key, b, ratePerMs, pinned };
@@ -123,7 +138,9 @@ export class RateLimiter {
 
   #storePinned(key: string, b: Bucket, now: number): void {
     if (!this.#pinned.has(key) && this.#pinned.size >= MAX_PINNED_BUCKETS)
-      for (const [k, old] of this.#pinned) if (now - old.at > PINNED_IDLE_MS) this.#pinned.delete(k);
+      // a bucket is dropped only once it would be full again anyway (a minute, or its own longer period)
+      for (const [k, old] of this.#pinned)
+        if (now - old.at > Math.max(PINNED_IDLE_MS, old.periodMs ?? 0)) this.#pinned.delete(k);
     // still full of buckets in use: the new one is not kept (it is spent this once and starts full next time)
     if (!this.#pinned.has(key) && this.#pinned.size >= MAX_PINNED_BUCKETS) return;
     this.#pinned.set(key, b);
@@ -250,6 +267,29 @@ export class RateLimiter {
     this.#take([[`token-src:${sourceKey(source)}`, this.#cfg.preAuthPerMinute]]);
     if (clientId !== null)
       this.#take([[`token-client:${clientId}`, this.#cfg.partnerPerMinute * this.#cfg.clientShare]]);
+  }
+
+  /**
+   * One staff invite (M10-20, review 3 L1): each invite sends a mail through the tenant's own SMTP account, so one admin
+   * must not be able to send without bound and harm its sender reputation. Hourly buckets for the inviter and for the
+   * tenant, both pinned (a flood of attacker-chosen keys elsewhere cannot evict them and reset the count). Spent after
+   * the permission check, so a caller who may not invite spends nothing.
+   */
+  invite(tenantId: string, inviterId: string): void {
+    this.#take([
+      [
+        `invite:${tenantId}:${inviterId}`,
+        this.#cfg.invitesPerInviterPerHour ?? DEFAULT_INVITES_PER_INVITER_PER_HOUR,
+        true,
+        HOUR_MS,
+      ],
+      [
+        `invite:${tenantId}`,
+        this.#cfg.invitesPerTenantPerHour ?? DEFAULT_INVITES_PER_TENANT_PER_HOUR,
+        true,
+        HOUR_MS,
+      ],
+    ]);
   }
 
   /** A signed-in staff user: the tenant's reserved UI bucket. */

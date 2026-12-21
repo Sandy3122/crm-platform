@@ -953,3 +953,10 @@ Owner decisions recorded:
     tests by what changed, the whole suite once per milestone (untouched failures become fix-up tasks); the review's
     five mediums are M10-18 to M10-22, done BEFORE M11 (patient-data one first); next milestone M11 Signup, plans,
     usage. Detail: `docs/status/M10-CLOSE.md` section 9.
+71. **M10 follow-ups, 2026-12-21:** M10-18 merged (PR #217: custom fields made in Settings take the default tier);
+    M10-19 merged (PR #218: Sign-in policy screen and the "Confirm it's you" hold). **M10-20 built** on
+    `m10-20-clinic-admin-roles`: the Clinic admin template gives its invitees roles through a new permission
+    `roles.assign` (PADR-096, accepted by the owner; `roles.manage` keeps field visibility, break-glass revoke and the
+    last-admin guard), with `forms.submit` so it can give Front desk and Call centre; existing tenants are topped up
+    only by the operator command `tools/ops/backfill-role-templates.ts`; invites are limited per hour per admin and
+    per workspace. Next: M10-21 (Doctor template and break-glass), M10-22 (service-client roles), then M11.

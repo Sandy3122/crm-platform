@@ -57,6 +57,7 @@ const PROBE = '/v1/locations';
 const POLICY = '/v1/sign-in-policy';
 const ADMIN_TIER = [
   'roles.manage',
+  'roles.assign', // M10-20 (PADR-096): a Clinic admin who gives roles is a workspace admin for the policy
   'operator_access.manage',
   'service_clients.manage',
   'sign_in_policy.manage',
@@ -163,7 +164,7 @@ const stampNow = (cookie: string) => setStamp(t, cookie, clock.now());
 // ---------- the contract ----------
 
 describe('the contract', () => {
-  it('ADMIN_TIER_PERMISSIONS is the one named list of four, and every code in it is registered in the catalogue (an unregistered code grants nothing)', () => {
+  it('ADMIN_TIER_PERMISSIONS is the one named list of five, and every code in it is registered in the catalogue (an unregistered code grants nothing)', () => {
     expect([...ADMIN_TIER_PERMISSIONS].sort()).toEqual([...ADMIN_TIER].sort());
     const catalogue = platformPermissions();
     for (const key of ADMIN_TIER) expect(catalogue.has(key), key).toBe(true);

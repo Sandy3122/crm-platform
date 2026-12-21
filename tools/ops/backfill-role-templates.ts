@@ -7,8 +7,13 @@
 //       creates the missing templates, one transaction per tenant, and writes one audit row in each tenant that got
 //       something (operator, ticket, role codes and counts)
 //
-// CREATE ONLY: a role that already has a template's name is never touched (reported as taken). Safe to repeat: a second
-// run changes nothing. Tenants are the active and suspended ones (runnableTenantIds); a tenant still being provisioned
+// Templates are CREATE ONLY: a role that already has a template's name is not re-shaped (reported as taken). The one
+// exception is a template's later additions (TEMPLATE_TOP_UPS, M10-20: "Clinic admin" gains roles.assign and
+// forms.submit): an existing non-system role of that name gains exactly those, nothing else. The dry run lists them per
+// tenant; read it before --yes. Run it only after this build's worker has started once: the worker gives each tenant's
+// Tenant admin role the new roles.assign (M10-12), and until then a Tenant admin cannot give or take away a topped-up
+// Clinic admin role (the escalation rule: it must hold everything that role holds). Safe to repeat: a
+// second run changes nothing. Tenants are the active and suspended ones (runnableTenantIds); a tenant still being provisioned
 // or offboarded is left alone. Handle and ticket are short codes (letters, digits, . _ : -), never a name or an e-mail
 // address: they are stored in each tenant's audit log.
 // Exit codes: 0 done; 2 refused (nothing changed); 3 INCOMPLETE (some tenants failed: their ids are printed; run the
@@ -70,9 +75,21 @@ try {
     console.log(
       `tenant ${r.tenantId}: ${verb} ${r.created.length} (${r.created.join(', ') || 'none'}); name already taken ${r.skippedNameTaken.length} (${r.skippedNameTaken.join(', ') || 'none'})`,
     );
+    for (const u of r.toppedUp)
+      console.log(
+        `tenant ${r.tenantId}: role "${u.name}" (${u.holders} holder(s)) ${args.yes ? 'gained' : 'would gain'} ${u.added.join(', ')}`,
+      );
+    for (const name of r.differs)
+      console.log(
+        `tenant ${r.tenantId}: role "${name}" differs from the template: NOT topped up (change it by hand)`,
+      );
   }
   const failed = results.filter((r) => r.error);
   for (const r of failed) console.error(`NOT DONE: tenant ${r.tenantId} (${r.error})`);
+  if (results.some((r) => r.toppedUp.length > 0))
+    console.log(
+      'Note: roles.assign makes its holders workspace admins, so a stricter sign-in policy then asks them for a second factor.',
+    );
   if (!args.yes) {
     console.log(`Dry run over ${results.length} tenant(s). Nothing changed. Run again with --yes to write.`);
   } else {

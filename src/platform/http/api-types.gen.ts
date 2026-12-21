@@ -2125,7 +2125,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a person by e-mail
-         * @description Needs `members.manage`. Creates the Membership, or brings a removed one back with no roles, and mails a single-use sign-in link; a newer invite voids the earlier link. The answer is the same whether or not the address already has an identity in another tenant. An invite grants no role; roles are assigned separately. A platform support Membership cannot be invited (403).
+         * @description Needs `members.manage`. Creates the Membership, or brings a removed one back with no roles, and mails a single-use sign-in link; a newer invite voids the earlier link. The answer is the same whether or not the address already has an identity in another tenant. An invite grants no role; roles are assigned separately. A platform support Membership cannot be invited (403). Each mail goes through the workspace's own mail account, so invites are limited per hour for each admin and for the whole workspace (429 with Retry-After).
          */
         post: operations["inviteStaff"];
         delete?: never;
@@ -2143,7 +2143,7 @@ export interface paths {
         };
         /**
          * List the tenant's roles with what each holds, and the permission catalogue
-         * @description Needs `roles.manage`. Every role of the tenant with its permissions (key, owning module and description from the code catalogue) and the number of ACTIVE staff members holding it, plus the whole catalogue so a client can show what a role does not hold. `is_system` marks the Tenant admin system role, which nobody can change. Changing the three field-visibility permissions of a role is `POST /v1/roles/{id}/field-visibility`.
+         * @description Needs `roles.manage` or `roles.assign`. Every role of the tenant with its permissions (key, owning module and description from the code catalogue) and the number of ACTIVE staff members holding it, plus the whole catalogue so a client can show what a role does not hold. `is_system` marks the Tenant admin system role, which nobody can change. Changing the three field-visibility permissions of a role is `POST /v1/roles/{id}/field-visibility`.
          */
         get: operations["listRoles"];
         put?: never;
@@ -2209,7 +2209,7 @@ export interface paths {
         head?: never;
         /**
          * Remove or reactivate a member, or set its whole set of roles (JSON Merge Patch)
-         * @description Needs `members.manage`; a change of roles also needs `roles.manage`. One change per request: `status` (`removed` ends the member's sessions and drops its roles at once; `active` brings a removed member back with NO roles) or `role_assignments` (the whole new set, each a role for the tenant or for one Location). Nobody can give out more than they hold for that scope (403, and the denied attempt is audited). The mirror rule: nobody can take away what they could not give. A removal, or a new set of roles, needs the right to grant every assignment the member loses (for a removal: all of them); otherwise 403 `forbidden`, nothing changes and the denial is audited with the member as its entity (ids and codes only). This check comes before the last-admin rule. The tenant always keeps one active staff member holding both `roles.manage` and `members.manage` tenant-wide: a removal or a new set of roles that would take them from the last such member answers 400 `bad_request` with errors[] code `last_admin` (an errors[] code, not a Problem code); concurrent changes in one tenant are serialised, so two admins removing each other cannot both win. A caller cannot change its own Membership (403). `If-Match` is required (428 without, 412 when stale, with the current ETag). Another tenant's member, role or Location, an unknown or malformed id and a platform support Membership all answer the same 404.
+         * @description Needs `members.manage`; a change of roles also needs `roles.manage` or `roles.assign`. One change per request: `status` (`removed` ends the member's sessions and drops its roles at once; `active` brings a removed member back with NO roles) or `role_assignments` (the whole new set, each a role for the tenant or for one Location). Nobody can give out more than they hold for that scope (403, and the denied attempt is audited). The mirror rule: nobody can take away what they could not give. A removal, or a new set of roles, needs the right to grant every assignment the member loses (for a removal: all of them); otherwise 403 `forbidden`, nothing changes and the denial is audited with the member as its entity (ids and codes only). This check comes before the last-admin rule. The tenant always keeps one active staff member holding both `roles.manage` and `members.manage` tenant-wide: a removal or a new set of roles that would take them from the last such member answers 400 `bad_request` with errors[] code `last_admin` (an errors[] code, not a Problem code); concurrent changes in one tenant are serialised, so two admins removing each other cannot both win. A caller cannot change its own Membership (403). `If-Match` is required (428 without, 412 when stale, with the current ETag). Another tenant's member, role or Location, an unknown or malformed id and a platform support Membership all answer the same 404.
          */
         patch: operations["updateMember"];
         trace?: never;
@@ -2679,7 +2679,7 @@ export interface paths {
         };
         /**
          * Read the tenant's sign-in policy
-         * @description Needs `sign_in_policy.manage`. The methods a tenant-admin identity (a Membership holding `roles.manage`, `operator_access.manage`, `service_clients.manage` or `sign_in_policy.manage` tenant-wide) must have verified on its session; any one of them is enough. A tenant that never set it answers `["email_otp"]`: the e-mail code alone, as before. Until a session satisfies the policy, every request except `/v1/me/second-factor/*`, `GET /v1/auth/session` and `POST /v1/auth/logout` answers 403 `second_factor_required`, this route included. A platform operator's session always needs a verified second factor, whatever this says. Ordinary staff and service clients are never held by it. The answer is never cached (`Cache-Control: no-store`).
+         * @description Needs `sign_in_policy.manage`. The methods a tenant-admin identity (a Membership holding `roles.manage`, `roles.assign`, `operator_access.manage`, `service_clients.manage` or `sign_in_policy.manage` tenant-wide) must have verified on its session; any one of them is enough. A tenant that never set it answers `["email_otp"]`: the e-mail code alone, as before. Until a session satisfies the policy, every request except `/v1/me/second-factor/*`, `GET /v1/auth/session` and `POST /v1/auth/logout` answers 403 `second_factor_required`, this route included. A platform operator's session always needs a verified second factor, whatever this says. Ordinary staff and service clients are never held by it. The answer is never cached (`Cache-Control: no-store`).
          */
         get: operations["getSignInPolicy"];
         /**
