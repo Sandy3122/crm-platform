@@ -1,0 +1,42 @@
+# gitleaks findings reviewed and accepted (M10-17, owner-approved 2026-12-21).
+# Every entry is synthetic test data or a false positive; none is a real credential.
+# Regenerate the list with: gitleaks git --report-format json . ; add a reason for each new line.
+
+# false positive: prose ("tokens, horizontal/vertical") in a docs table
+c77793cbf15d22b35473ed94bbcac933a7f38c2b:apps/web/COMPONENTS.md:generic-api-key:165
+# synthetic Unite key typed into a browser test form
+6e50d576891b907f96a5b829b00eabd62def081a:apps/web/tests/settings-unite.spec.ts:generic-api-key:35
+# sample token {"sub":"1234"} signed "signature", checks the logger redacts tokens
+96d4617e6fa7cd194f44a6a819100c8bbc857fac:src/platform/log/log.test.ts:jwt:27
+# synthetic Gallabox API key/secret in a connection test
+7a13332eac11d02da66380f2f0093d49026d989d:test/gallabox-connection.test.ts:generic-api-key:26
+# synthetic Gallabox API key/secret in a connection test
+7a13332eac11d02da66380f2f0093d49026d989d:test/gallabox-connection.test.ts:generic-api-key:27
+# synthetic Gallabox key/secret in a composition test fixture
+518c4d56bc85628e86887e4272660a604045568e:test/m4-composition.test.ts:generic-api-key:360
+# synthetic Gallabox key/secret in a composition test fixture
+d0804d5ae8146e94a5108d004258582b44de7df1:test/m4-composition.test.ts:generic-api-key:360
+# synthetic Gallabox key/secret in a composition test fixture
+518c4d56bc85628e86887e4272660a604045568e:test/m4-composition.test.ts:generic-api-key:361
+# synthetic Gallabox key/secret in a composition test fixture
+d0804d5ae8146e94a5108d004258582b44de7df1:test/m4-composition.test.ts:generic-api-key:361
+# synthetic recipient key in a send test
+279108f219f2a48696b6cb43e0647d2222d24d33:test/messaging-send-fixes.test.ts:generic-api-key:106
+# synthetic recipient key in a send-sweep test
+7ca53408abdd116d5e29c88bce5d6c1a2537e003:test/messaging-send-sweep.test.ts:generic-api-key:86
+# synthetic recipient key in a send-sweep test
+7ca53408abdd116d5e29c88bce5d6c1a2537e003:test/messaging-send-sweep.test.ts:generic-api-key:93
+# synthetic key in a message-type test
+a1a6680e415cbb969efa51390dfaa17feee87844:test/messaging-types.test.ts:generic-api-key:73
+# synthetic key in a message-type test
+a1a6680e415cbb969efa51390dfaa17feee87844:test/messaging-types.test.ts:generic-api-key:82
+# synthetic Gallabox key/secret in the A1 isolation proof fixture
+518c4d56bc85628e86887e4272660a604045568e:test/proofs/a1-m4-coverage.test.ts:generic-api-key:61
+# synthetic Gallabox key/secret in the A1 isolation proof fixture
+d0804d5ae8146e94a5108d004258582b44de7df1:test/proofs/a1-m4-coverage.test.ts:generic-api-key:61
+# synthetic Gallabox key/secret in the A1 isolation proof fixture
+518c4d56bc85628e86887e4272660a604045568e:test/proofs/a1-m4-coverage.test.ts:generic-api-key:62
+# synthetic Gallabox key/secret in the A1 isolation proof fixture
+d0804d5ae8146e94a5108d004258582b44de7df1:test/proofs/a1-m4-coverage.test.ts:generic-api-key:62
+# deliberately wrong key in a Unite client refusal test
+2d64e5ab643ed47d355696d98de2d88e745eba12:test/unite-http-client.test.ts:generic-api-key:296
