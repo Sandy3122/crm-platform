@@ -106,6 +106,9 @@ export interface Config {
       uiPerMinute: number;
       preAuthPerMinute: number;
       webhookPerMinute?: number;
+      /** staff invites per admin and per tenant per hour (M10-20); defaults in src/platform/http/rate-limit.ts */
+      invitesPerInviterPerHour?: number;
+      invitesPerTenantPerHour?: number;
     };
   };
   db: {
