@@ -932,3 +932,9 @@ Owner decisions recorded:
     Production refuses to start without the `CRM_SMTP_*` settings. Runbook `docs/runbooks/mail-sender.md`. M10-13 is
     split into 13a-mail, 13a and 13b; PADR-094 and PADR-095 recorded. Go-live: the owner supplies the SMTP account and
     sets SPF, DKIM and DMARC on the sending domain.
+67. **M10-13a built, 2026-12-21 (`/orchestrate`, branch `m10-13a-invites-and-tenant-tool`).** Staff invites now work on
+    the real composition, and production refuses to start without the identity keys or a real mailer. New supported
+    tool `npm run ops:create-tenant` (runbook `docs/runbooks/create-tenant.md`): dry run by default, admin e-mail on
+    stdin, ids only, `--resume` only for a half-made tenant. A 15-step walkthrough test proves steps 10 and 20 on the
+    real API as far as the platform holds them (exact scope in the task file). Owner decision: role templates gain the
+    matching `view` permission wherever they hold `manage`. M10-08 still waits for M10-13b (the Team invite form).

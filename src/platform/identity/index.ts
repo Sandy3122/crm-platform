@@ -426,9 +426,32 @@ export async function staffIdentityByEmail(
   input: { tenantId: string; email: string; now: Date },
 ): Promise<string | null> {
   if (!isUuid(input.tenantId)) return null;
+  const identityId = await identityIdByEmail(db, keys, input.email);
+  if (!identityId) return null;
+  return db.withTenant(input.tenantId, async (tx) => {
+    const m = await tx.db
+      .selectFrom('iam.membership')
+      .select('id')
+      .where('identity_id', '=', identityId)
+      .where('kind', '=', 'staff')
+      .executeTakeFirst();
+    if (!m || !(await isMembershipActive(tx, m.id, input.now))) return null;
+    return identityId;
+  });
+}
+
+/**
+ * The identity that signs in with an address, or null; reads only (makes nothing). OPERATOR TOOLS ONLY, like
+ * staffIdentityByEmail: never from a route. The address is never logged, printed or stored by this function.
+ */
+export async function identityIdByEmail(
+  db: Database,
+  keys: IdentityKeys,
+  rawEmail: string,
+): Promise<string | null> {
   let email: string;
   try {
-    email = normalizeEmail(input.email);
+    email = normalizeEmail(rawEmail);
   } catch {
     return null;
   }
@@ -440,17 +463,7 @@ export async function staffIdentityByEmail(
       .where('email_hash', '=', emailH)
       .executeTakeFirst(),
   );
-  if (!found) return null;
-  return db.withTenant(input.tenantId, async (tx) => {
-    const m = await tx.db
-      .selectFrom('iam.membership')
-      .select('id')
-      .where('identity_id', '=', found.identity_id)
-      .where('kind', '=', 'staff')
-      .executeTakeFirst();
-    if (!m || !(await isMembershipActive(tx, m.id, input.now))) return null;
-    return found.identity_id;
-  });
+  return found?.identity_id ?? null;
 }
 
 export type JoinOutcome = 'created' | 'reactivated' | 'existing';
