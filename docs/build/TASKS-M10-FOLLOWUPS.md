@@ -49,8 +49,50 @@ the policy is tightened.
   again when the person moves on); the wrong-method message has no test (wording).
 
 ## M10-20 Clinic admin template can give roles to the people it invites (review 3, M3)
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-007 (template matrix change, owner-approved here)
-- [ ] The Clinic admin template carries `roles.manage`; its invitees get roles. Existing tenants are topped up (M10-12 path).
+Status: done 2026-12-21 (Claude Code), branch `m10-20-clinic-admin-roles` · Depends on: none · Migration: no ·
+Decisions: PADR-007, 040, **PADR-096** (new, accepted by the owner 2026-12-21)
+Owner decisions 2026-12-21 (AskUserQuestion, recommended options; they replace the HANDOFF note "roles.manage for new
+clinics only"): (1) the Clinic admin can give Manager, Front desk, Call centre and Clinic admin, so it also holds
+`forms.submit` (the escalation rule: nobody gives more than they hold); Doctor (clinical data), Marketing
+(integrations, workflows) and Tenant admin stay out of its reach. (2) Existing workspaces get the additions only
+through the one-time operator command (`tools/ops/backfill-role-templates.ts`), not the hourly worker (M10-12 path),
+which would also widen a hand-made role of that name and re-add what an admin took away. (3) The invite rate limit
+(review 3 L1) is folded in. (4) After the isolation audit (M1: `roles.manage` also let a Clinic admin switch the
+sensitive tier on for Marketing, off for doctors, and revoke break-glass): split. New permission `roles.assign`
+(PADR-096): read roles, give and take them under the escalation rule; admin-tier for the sign-in policy. The Clinic
+admin template holds `roles.assign`, not `roles.manage`; field visibility, break-glass revoke and the last-admin guard
+stay `roles.manage`.
+- [x] The Clinic admin template gives its invitees roles; existing tenants are topped up by the operator command.
+  Built: `src/platform/policy/catalogue.ts` (`roles.assign`, `ROLE_ASSIGN_PERMISSIONS`, admin-tier),
+  `roles.ts` (`assignDenial` accepts either), `routes/members.ts` (`requireRoleAssign` on GET /v1/roles and role
+  changes), `role-templates.ts` (Clinic admin: `roles.assign`, `forms.submit`; `TEMPLATE_TOP_UPS` and
+  `hasEarlierTemplateShape`: only a role with the template's earlier shape is topped up, others are reported as
+  differing), the backfill command (dry run lists holders, differing roles and a sign-in-policy note).
+  Evidence: `test/clinic-admin-roles.test.ts` (a Clinic admin session with no other grant invites and gives Front desk,
+  Call centre, Manager and Clinic admin over HTTP; Doctor, Marketing and Tenant admin refused 403, unchanged, the
+  denial audited; it reads the roles but changing field visibility is 403; dry run writes nothing, the run adds exactly
+  the two, never what the clinic took away, audited with codes and counts, second run a no-op, tenant B untouched;
+  hand-made, narrowed, lost-one and system-named roles untouched; provisioning never tops up), `role-templates.test.ts`
+  (matrix; `roles.manage` on no template, `roles.assign` only on Clinic admin), `http-sign-in-second-factor.test.ts`
+  (`roles.assign` alone is held by the sign-in policy); a Tenant admin gives and takes away the Clinic admin role.
+  Mutation checks: each of these breaks fails a named test: no right to give roles on the template (before and after
+  the split), no `forms.submit` on Clinic admin, no top-up, no shape check, no `is_system` filter, escalation
+  rule ignoring `roles.assign`, field visibility opened to `roles.assign` in both layers, the old cleanup age, no
+  invite limiter.
+- [x] Invites are limited per hour per admin and per workspace (429 with Retry-After). Built: `RateLimiter.invite`
+  (hourly pinned buckets, defaults 30 and 100, `CRM_RATE_INVITES_PER_ADMIN_PER_HOUR` / `_PER_TENANT_PER_HOUR`),
+  spent after the `members.manage` check. Evidence: `test/clinic-admin-roles.test.ts` (third invite from one admin 429
+  with Retry-After; the tenant cap holds across admins; another tenant unaffected; an hour later it works; a caller
+  without `members.manage` gets 403 and spends nothing; a spent bucket survives the pinned-map cleanup).
+  Known by design: a refused e-mail (400) spends a token; buckets are per API copy, in memory.
+Review: `isolation-auditor` round 1 MERGE AFTER FIXES (M1 side powers of `roles.manage` -> owner chose the split,
+PADR-096; M2 top-up could widen a hand-made role -> shape check; M3 test gaps -> tests added). Round 2: all three
+closed, SAFE TO MERGE; its lows: N1 (a Tenant admin needs `roles.assign` before it can give a topped-up Clinic admin)
+-> PADR-096 text, a command note and a test; N2 the dry run's holder count includes ended assignments (display
+only, left); N3 no test that `roles.assign` gets 404 on break-glass revoke (that code did not change, left). Web
+comments in `team.tsx`, `team-invite.tsx`, `records/roles.ts`, `roles.tsx` still name `roles.manage` only (wording).
+Gates: `npm run ci` (see the PR); the two earlier local failures were test-database contention from checks run at the
+same time, both green alone.
 
 ## M10-21 Doctor template has audited emergency access (review 3, M4)
 Status: todo · Depends on: none · Migration: no · Decisions: PADR-033, 007
@@ -60,5 +102,5 @@ Status: todo · Depends on: none · Migration: no · Decisions: PADR-033, 007
 Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-044, 092
 - [ ] A tenant admin grants and removes permissions on a service client; a client without a grant gets 403.
 
-Low, named (no task yet): sending invites has no rate limit (`src/platform/http/routes/invites.ts`), so one account
-can send unlimited mail through the clinic's SMTP account. Fold into M10-20 or M11's usage limits.
+Low, named: sending invites had no rate limit (`src/platform/http/routes/invites.ts`). Folded into M10-20 (owner
+2026-12-21).

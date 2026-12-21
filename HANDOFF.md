@@ -1,29 +1,34 @@
-# Handoff: M10 closed and released; next are M10-18 to M10-22, then M11 (2026-12-21)
+# Handoff — 2026-12-21
 
-**State.** M9 and M10 are released: `prod` = `c6d7ab3b`, tags `release/M9` (`659d77bd`) and `release/M10`. Close note:
-`docs/status/M10-CLOSE.md` section 9. Nothing is deployed to AWS; deploying stays the owner's step.
+## Goal
+Finish the M10 follow-ups M10-18 to M10-22 (`docs/build/TASKS-M10-FOLLOWUPS.md`), one branch and PR each, then start
+M11 (Signup, plans, usage; plan first, payment provider is the owner's MCQ).
 
-**Owner rules from 2026-12-21** (in `AGENTS.md`):
-- Browser tests run by what a task changed (`playwright test --only-changed=origin/main` plus the specs of the screens
-  its source touches). The whole suite runs once per milestone close (`gh workflow run ci.yml --ref main`); a failure
-  there in untouched code becomes a fix-up task and blocks neither the merge nor the close.
-- Backend, isolation and proofs always run in full (GitHub runs them on every PR, about 10 minutes).
+## Done
+- M10 closed and released: `prod` = c6d7ab3b, tags `release/M9`, `release/M10`. Nothing is deployed to AWS.
+- M10-18 merged (PR #217). M10-19 merged (PR #218).
+- M10-20 built on `m10-20-clinic-admin-roles` (see its PR): new permission `roles.assign` (PADR-096), Clinic admin
+  template gives roles, one-time top-up through `tools/ops/backfill-role-templates.ts`, invite rate limit.
 
-**Next, in order** (owner decision: before M11):
-1. `docs/build/TASKS-M10-FOLLOWUPS.md`: M10-18 (custom fields made in Settings take the tenant's default tier; today
-   "Allergies" reaches Marketing and exports), then M10-19 to M10-22. One branch and PR each.
-2. M11 Signup, plans, usage, lifecycle (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`, the "M10 — Signup" block,
-   renumbered). Plan first; the payment provider (build plan gap 9) is the owner's decision.
+## Key decisions (owner, 2026-12-21)
+- Browser tests: only the specs for what changed; one full run per milestone close.
+- M10-20: Clinic admin holds `roles.assign` + `forms.submit` (not `roles.manage`); existing roles only via the operator
+  command, and only when the role still has the template's earlier shape. PADR-096 accepted. Next number PADR-097.
 
-**Owner items still open:** bundle at ~557.7 of 560 kB;
-go-live settings (SMTP, identity keys, `CRM_OPERATOR_ISSUERS`) at deployment.
+## Next steps
+1. M10-21: Doctor template gets `break_glass.use` and a route to grant or remove it per role (escalation rule in
+   `src/platform/policy/roles.ts`; routes in `src/platform/http/routes/members.ts`; adding permissions to a role is
+   `roles.manage`, not `roles.assign`). Needs isolation-auditor.
+2. M10-22: a route to give service clients roles (`iam.role_assignment.service_client_id` exists; no migration).
+3. M11 plan.
 
-**Done by the owner 2026-12-21:** GitGuardian incident 43826821 (synthetic SMTP test password in the M10-13a-mail
-tests, PRs #208 and #216) resolved as a false positive.
+## Owner items still open
+Bundle at ~557.7 of 560 kB; go-live settings (SMTP, identity keys, `CRM_OPERATOR_ISSUERS`) at deployment; run the
+role-template backfill in any environment with tenants from before M10-20.
 
-**Lessons.** Run gitleaks after committing (it scans history, not the working tree) and never quote flagged text in
-`.gitleaksignore`. Playwright `--only-changed` follows imports only from specs, so app-code changes need their screens'
-specs named by hand.
+## Lessons
+- Never run `check:db` or migrations while `npm run ci` runs: they rebuild the shared test template database and a
+  test fails with "template database does not exist".
+- Run gitleaks after committing (it scans history) and never quote flagged text in `.gitleaksignore`.
 
-Current session: M10-08 Exit: verify, close
-Next session: M10-18 Custom fields created in Settings choose their visibility tier
+Rules: commits by Seeram Sandeep, 2-3 files, no AI footers; end tasks with Current/Next session lines.
