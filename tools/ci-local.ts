@@ -23,15 +23,22 @@ const steps: [string, string][] = [
   ],
   ['isolation suite, proofs, tests', 'npx vitest run'],
 ];
-if (existsSync('apps/web/playwright.config.ts'))
+// The browser gate (Playwright) runs only at a milestone close (owner, 2026-12-21: "we need to run only at the end of
+// milestone"): `npm run ci -- --browser`, or the dispatched GitHub run. A task's `npm run ci` builds and measures the
+// bundle but runs no browser tests.
+const withBrowser = process.argv.includes('--browser');
+if (existsSync('apps/web/playwright.config.ts')) {
   steps.push(
     ['web build', 'npm run --workspace apps/web build'],
     ['web bundle budget', 'npx --workspace apps/web size-limit'],
-    [
-      'web a11y, contrast, keyboard, network, rtl',
-      'PLAYWRIGHT_CHROMIUM_PATH=${PLAYWRIGHT_CHROMIUM_PATH:-} npx --workspace apps/web playwright test --grep-invert screenshots',
-    ],
   );
+  if (withBrowser)
+    steps.push([
+      'web a11y, contrast, keyboard, network, rtl (milestone close only)',
+      'PLAYWRIGHT_CHROMIUM_PATH=${PLAYWRIGHT_CHROMIUM_PATH:-} npx --workspace apps/web playwright test --grep-invert screenshots --workers=2',
+    ]);
+  else console.log('browser gate skipped: it runs only at a milestone close (npm run ci -- --browser)');
+}
 if (existsSync('tools/checks/privacy-scan.ts'))
   steps.push([
     'telemetry privacy test',

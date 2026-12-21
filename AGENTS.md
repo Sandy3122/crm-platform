@@ -141,6 +141,7 @@ npm run db:commit -- --message "…"   # commit current.sql (after migration-rev
 npm run lint | typecheck | boundaries | check:repo
 npm test                             # every test and proof on real PostgreSQL 18
 npm run ci                           # all local release gates, in CI order (known reds: docs/status/STAGE17.md)
+npm run ci -- --browser              # the same plus the Playwright browser gate: ONLY at a milestone close
 node tools/knowledge/build-index.ts  # regenerate PADR_LOCATOR and DOC_MAP after refreshing docs/knowledge
 ```
 
@@ -185,6 +186,10 @@ called done. No "known red", no "fix it next task", no proof marked PASS on a fa
 - light, dark and right-to-left repeated per screen: ONE sample screen proves the theme and the direction;
 - an accessibility re-check per state per theme per direction: one per screen, light and left-to-right, is enough;
 - loading spinners, empty-state prose, hover and focus styling, counts and orderings a reader can see at a glance.
+
+**Browser tests run only at a milestone close** (owner, 2026-12-21): never per task, per merge or nightly. A task writes
+its browser specs and runs its fast unit tests; `npm run ci` skips Playwright; the milestone close runs
+`npm run ci -- --browser` or the dispatched GitHub run (`gh workflow run ci.yml --ref main`, 4 shards).
 
 **Budgets, so this cannot creep back:** a UI screen gets at most 10 browser tests; a backend module's suite is sized
 to its risk, not to its surface. A task that wants more says why in one line in its task file.
