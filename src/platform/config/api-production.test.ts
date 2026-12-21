@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 // The API refuses to start in production without an explicit proxy-hop count (independent review of M9-07/08/09, H3):
 // unset, req.ip is the load balancer's address for every caller and the IP allow-list fails silently.
 import { describe, expect, it } from 'vitest';
@@ -26,6 +26,12 @@ const SMTP_SETTINGS: NodeJS.ProcessEnv = {
   CRM_SMTP_FROM: 'no-reply@mail.example.invalid',
 };
 
+// M10-13a: production also needs the identity keys (sign-in and invites); the valid cases carry a pair made at run time.
+const IDENTITY_KEYS: NodeJS.ProcessEnv = {
+  CRM_IDENTITY_HMAC_KEY: randomBytes(32).toString('base64'),
+  CRM_IDENTITY_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+};
+
 describe('assertApiProductionConfig', () => {
   it('refuses production when CRM_HTTP_TRUST_PROXY_HOPS is unset or empty', () => {
     expect(() => assertApiProductionConfig({ NODE_ENV: 'production', ...SERVICE_TOKEN_SETTINGS })).toThrow(
@@ -47,6 +53,7 @@ describe('assertApiProductionConfig', () => {
         CRM_HTTP_TRUST_PROXY_HOPS: '0',
         CRM_OPERATOR_ISSUERS: OPERATOR_ISSUERS,
         ...SMTP_SETTINGS,
+        ...IDENTITY_KEYS,
         ...SERVICE_TOKEN_SETTINGS,
       }),
     ).not.toThrow();
@@ -56,6 +63,7 @@ describe('assertApiProductionConfig', () => {
         CRM_HTTP_TRUST_PROXY_HOPS: '1',
         CRM_OPERATOR_ISSUERS: OPERATOR_ISSUERS,
         ...SMTP_SETTINGS,
+        ...IDENTITY_KEYS,
         ...SERVICE_TOKEN_SETTINGS,
       }),
     ).not.toThrow();
@@ -71,6 +79,7 @@ describe('assertApiProductionConfig: CRM_OPERATOR_ISSUERS (M10-14)', () => {
     NODE_ENV: 'production',
     CRM_HTTP_TRUST_PROXY_HOPS: '1',
     ...SMTP_SETTINGS,
+    ...IDENTITY_KEYS,
     ...SERVICE_TOKEN_SETTINGS,
   };
 
@@ -130,12 +139,14 @@ describe('SMTP settings (M10-13a-mail)', () => {
 
   it('refuses production without any CRM_SMTP_* setting, naming the settings', () => {
     expect(() => assertApiProductionConfig(PRODUCTION)).toThrow(/CRM_SMTP_HOST/);
-    expect(() => assertApiProductionConfig({ ...PRODUCTION, ...SMTP_SETTINGS })).not.toThrow();
+    expect(() =>
+      assertApiProductionConfig({ ...PRODUCTION, ...SMTP_SETTINGS, ...IDENTITY_KEYS }),
+    ).not.toThrow();
   });
 
   it.each(REQUIRED)('refuses production when only %s is missing or blank, naming it and no value', (name) => {
     for (const value of [undefined, '  ']) {
-      const env: NodeJS.ProcessEnv = { ...PRODUCTION, ...SMTP_SETTINGS, [name]: value };
+      const env: NodeJS.ProcessEnv = { ...PRODUCTION, ...SMTP_SETTINGS, ...IDENTITY_KEYS, [name]: value };
       let message = '';
       try {
         assertApiProductionConfig(env);
@@ -170,7 +181,12 @@ describe('SMTP settings (M10-13a-mail)', () => {
   it('refuses a sender address that is not an address, naming CRM_SMTP_FROM and never the value', () => {
     let message = '';
     try {
-      loadConfig({ ...PRODUCTION, ...SMTP_SETTINGS, CRM_SMTP_FROM: 'leaky-not-an-address' });
+      loadConfig({
+        ...PRODUCTION,
+        ...SMTP_SETTINGS,
+        ...IDENTITY_KEYS,
+        CRM_SMTP_FROM: 'leaky-not-an-address',
+      });
     } catch (e) {
       message = (e as Error).message;
     }
@@ -179,14 +195,16 @@ describe('SMTP settings (M10-13a-mail)', () => {
   });
 
   it('reads a complete set: port 587 means required STARTTLS, port 465 implicit TLS, no setting means no sender', () => {
-    expect(loadConfig({ ...PRODUCTION, ...SMTP_SETTINGS }).smtp).toMatchObject({
+    expect(loadConfig({ ...PRODUCTION, ...SMTP_SETTINGS, ...IDENTITY_KEYS }).smtp).toMatchObject({
       host: 'smtp.example.invalid',
       port: 587,
       user: 'smtp-user-synthetic',
       from: 'no-reply@mail.example.invalid',
       tls: 'starttls',
     });
-    expect(loadConfig({ ...PRODUCTION, ...SMTP_SETTINGS, CRM_SMTP_PORT: '465' }).smtp).toMatchObject({
+    expect(
+      loadConfig({ ...PRODUCTION, ...SMTP_SETTINGS, ...IDENTITY_KEYS, CRM_SMTP_PORT: '465' }).smtp,
+    ).toMatchObject({
       port: 465,
       tls: 'implicit',
     });
