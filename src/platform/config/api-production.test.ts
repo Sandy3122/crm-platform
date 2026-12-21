@@ -1,7 +1,7 @@
 // The API refuses to start in production without an explicit proxy-hop count (independent review of M9-07/08/09, H3):
 // unset, req.ip is the load balancer's address for every caller and the IP allow-list fails silently.
 import { describe, expect, it } from 'vitest';
-import { assertApiProductionConfig } from './index.ts';
+import { assertApiProductionConfig, loadConfig } from './index.ts';
 
 // M10-05 (PADR-092) also requires the service-token settings in production; a complete, synthetic set is added here
 // so this file's own "valid production config" cases stay valid. The settings' own dedicated tests are
@@ -15,6 +15,15 @@ const SERVICE_TOKEN_SETTINGS: NodeJS.ProcessEnv = {
 
 // M10-14 (review HIGH-3): production also needs a valid CRM_OPERATOR_ISSUERS; the "valid production config" cases carry it
 const OPERATOR_ISSUERS = 'https://ops.example.invalid/realms/prod-sim';
+
+// M10-13a-mail (PADR-094): production also needs the SMTP sender's settings, or no sign-in code or invite is ever delivered;
+// the "valid production config" cases carry a complete, synthetic set (never a real host or password).
+const SMTP_SETTINGS: NodeJS.ProcessEnv = {
+  CRM_SMTP_HOST: 'smtp.example.invalid',
+  CRM_SMTP_USER: 'smtp-user-synthetic',
+  CRM_SMTP_PASSWORD: 'smtp-pw-synthetic-7431',
+  CRM_SMTP_FROM: 'no-reply@mail.example.invalid',
+};
 
 describe('assertApiProductionConfig', () => {
   it('refuses production when CRM_HTTP_TRUST_PROXY_HOPS is unset or empty', () => {
@@ -36,6 +45,7 @@ describe('assertApiProductionConfig', () => {
         NODE_ENV: 'production',
         CRM_HTTP_TRUST_PROXY_HOPS: '0',
         CRM_OPERATOR_ISSUERS: OPERATOR_ISSUERS,
+        ...SMTP_SETTINGS,
         ...SERVICE_TOKEN_SETTINGS,
       }),
     ).not.toThrow();
@@ -44,6 +54,7 @@ describe('assertApiProductionConfig', () => {
         NODE_ENV: 'production',
         CRM_HTTP_TRUST_PROXY_HOPS: '1',
         CRM_OPERATOR_ISSUERS: OPERATOR_ISSUERS,
+        ...SMTP_SETTINGS,
         ...SERVICE_TOKEN_SETTINGS,
       }),
     ).not.toThrow();
@@ -58,6 +69,7 @@ describe('assertApiProductionConfig: CRM_OPERATOR_ISSUERS (M10-14)', () => {
   const PRODUCTION: NodeJS.ProcessEnv = {
     NODE_ENV: 'production',
     CRM_HTTP_TRUST_PROXY_HOPS: '1',
+    ...SMTP_SETTINGS,
     ...SERVICE_TOKEN_SETTINGS,
   };
 
@@ -100,5 +112,83 @@ describe('assertApiProductionConfig: CRM_OPERATOR_ISSUERS (M10-14)', () => {
     ).not.toThrow();
     for (const env of ['development', 'test'])
       expect(() => assertApiProductionConfig({ NODE_ENV: env })).not.toThrow();
+  });
+});
+
+// M10-13a-mail (PADR-094): without an SMTP sender production sends no e-mail, so nobody can sign in, silently (the failure
+// is only logged). Production refuses to start without the settings; a half-set group is refused everywhere, naming the
+// settings and never a value, like the identity keys.
+describe('SMTP settings (M10-13a-mail)', () => {
+  const PRODUCTION: NodeJS.ProcessEnv = {
+    NODE_ENV: 'production',
+    CRM_HTTP_TRUST_PROXY_HOPS: '1',
+    CRM_OPERATOR_ISSUERS: OPERATOR_ISSUERS,
+    ...SERVICE_TOKEN_SETTINGS,
+  };
+  const REQUIRED = ['CRM_SMTP_HOST', 'CRM_SMTP_USER', 'CRM_SMTP_PASSWORD', 'CRM_SMTP_FROM'] as const;
+
+  it('refuses production without any CRM_SMTP_* setting, naming the settings', () => {
+    expect(() => assertApiProductionConfig(PRODUCTION)).toThrow(/CRM_SMTP_HOST/);
+    expect(() => assertApiProductionConfig({ ...PRODUCTION, ...SMTP_SETTINGS })).not.toThrow();
+  });
+
+  it.each(REQUIRED)('refuses production when only %s is missing or blank, naming it and no value', (name) => {
+    for (const value of [undefined, '  ']) {
+      const env: NodeJS.ProcessEnv = { ...PRODUCTION, ...SMTP_SETTINGS, [name]: value };
+      let message = '';
+      try {
+        assertApiProductionConfig(env);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message, `${name}=${JSON.stringify(value)}`).toMatch(new RegExp(name));
+      expect(message).not.toContain('smtp-pw-synthetic');
+    }
+  });
+
+  it.each(REQUIRED)(
+    'refuses a partial set (everything but %s) in every environment, naming settings, never a value',
+    (name) => {
+      for (const NODE_ENV of ['production', 'development', 'test']) {
+        const { [name]: _gone, ...partial } = SMTP_SETTINGS;
+        void _gone;
+        let message = '';
+        try {
+          loadConfig({ ...PRODUCTION, NODE_ENV, ...partial });
+        } catch (e) {
+          message = (e as Error).message;
+        }
+        expect(message, `${NODE_ENV} without ${name}`).toMatch(/CRM_SMTP_/);
+        expect(message).not.toContain('smtp-pw-synthetic');
+        expect(message).not.toContain('smtp-user-synthetic');
+        expect(message).not.toContain('example.invalid');
+      }
+    },
+  );
+
+  it('refuses a sender address that is not an address, naming CRM_SMTP_FROM and never the value', () => {
+    let message = '';
+    try {
+      loadConfig({ ...PRODUCTION, ...SMTP_SETTINGS, CRM_SMTP_FROM: 'leaky-not-an-address' });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/CRM_SMTP_FROM/);
+    expect(message).not.toContain('leaky');
+  });
+
+  it('reads a complete set: port 587 means required STARTTLS, port 465 implicit TLS, no setting means no sender', () => {
+    expect(loadConfig({ ...PRODUCTION, ...SMTP_SETTINGS }).smtp).toMatchObject({
+      host: 'smtp.example.invalid',
+      port: 587,
+      user: 'smtp-user-synthetic',
+      from: 'no-reply@mail.example.invalid',
+      tls: 'starttls',
+    });
+    expect(loadConfig({ ...PRODUCTION, ...SMTP_SETTINGS, CRM_SMTP_PORT: '465' }).smtp).toMatchObject({
+      port: 465,
+      tls: 'implicit',
+    });
+    expect(loadConfig({ NODE_ENV: 'test' }).smtp).toBeUndefined();
   });
 });
