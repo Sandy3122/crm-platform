@@ -1,6 +1,7 @@
-// M10-20 (review 3 M3 and L1; owner decisions 2026-12-21): the Clinic admin template carries roles.manage and
-// forms.submit, so a clinic admin can give the people it invites Manager, Front desk, Call centre or Clinic admin, and
-// never Doctor or Marketing (the escalation rule: nobody gives more than they hold). Existing tenants gain the two
+// M10-20 (review 3 M3 and L1; owner decisions 2026-12-21, PADR-096): the Clinic admin template carries roles.assign
+// and forms.submit, so a clinic admin can give the people it invites Manager, Front desk, Call centre or Clinic admin,
+// and never Doctor, Marketing or Tenant admin (the escalation rule: nobody gives more than they hold). roles.assign is
+// not roles.manage: it cannot change a role's field visibility. Existing tenants gain the two
 // permissions only through the operator backfill (dry run first, audited), never by themselves. Invites are limited
 // per hour per admin and per tenant. Real PostgreSQL, real HTTP; synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -210,8 +211,25 @@ describe('Clinic admin template gives roles to the people it invites (M10-20)', 
   });
 });
 
+describe('roles.assign is not roles.manage (PADR-096)', () => {
+  it("a Clinic admin reads the role list, but changing a role's field visibility is refused 403 and changes nothing", async () => {
+    const c = await clinicWithAdmin('split');
+    const list = await fetch(url('/v1/roles'), withSession(c.cookie));
+    expect(list.status).toBe(200);
+    const frontDesk = c.roles.get('Front desk') as string;
+    const before = await permissionsOf(c.tenantId, frontDesk);
+    // sensitive_data.view is a tier the Clinic admin holds itself, so only the missing roles.manage can refuse this
+    const res = await send('POST', c.cookie, `/v1/roles/${frontDesk}/field-visibility`, {
+      permission: 'sensitive_data.view',
+      granted: true,
+    });
+    expect(res.status).toBe(403);
+    expect(await permissionsOf(c.tenantId, frontDesk)).toEqual(before);
+  });
+});
+
 describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20)', () => {
-  /** a tenant shaped like one provisioned before M10-20: its Clinic admin lacks roles.manage and forms.submit */
+  /** a tenant shaped like one provisioned before M10-20: its Clinic admin lacks roles.assign and forms.submit */
   async function oldShapeTenant(label: string) {
     const tenant = await makeTenant(t.db, `M10-20 old ${label} ${++seq}`);
     await ensureRoleTemplates(t.db, { tenantId: tenant.tenantId, catalogue });
@@ -222,7 +240,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
         .deleteFrom('iam.role_permission')
         .where('role_id', '=', clinicAdmin)
         // the two M10-20 additions, plus a field-visibility tier the clinic itself switched off (M10-07 route)
-        .where('permission', 'in', ['roles.manage', 'forms.submit', 'sensitive_data.view'])
+        .where('permission', 'in', ['roles.assign', 'forms.submit', 'sensitive_data.view'])
         .execute(),
     );
     return { tenantId: tenant.tenantId, roles, clinicAdmin };
@@ -237,7 +255,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
         .execute(),
     );
 
-  it('dry run changes nothing; the real run adds exactly roles.manage and forms.submit (never what the clinic took away), audited; a second run is a no-op; other roles and other tenants are untouched', async () => {
+  it('dry run changes nothing; the real run adds exactly roles.assign and forms.submit (never what the clinic took away), audited; a second run is a no-op; other roles and other tenants are untouched', async () => {
     const A = await oldShapeTenant('a');
     const B = await oldShapeTenant('b'); // not listed: must stay as it is
     const before = await permissionsOf(A.tenantId, A.clinicAdmin);
@@ -258,7 +276,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
       dryRun: true,
     });
     expect(dry[0]?.toppedUp).toEqual([
-      { name: 'Clinic admin', added: ['roles.manage', 'forms.submit'], holders: 0 },
+      { name: 'Clinic admin', added: ['roles.assign', 'forms.submit'], holders: 0 },
     ]);
     expect(await permissionsOf(A.tenantId, A.clinicAdmin)).toEqual(before);
     expect(await audits(A.tenantId)).toHaveLength(0);
@@ -272,10 +290,10 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     expect(run[0]?.error).toBeUndefined();
     expect(run[0]?.created).toEqual([]);
     expect(run[0]?.toppedUp).toEqual([
-      { name: 'Clinic admin', added: ['roles.manage', 'forms.submit'], holders: 0 },
+      { name: 'Clinic admin', added: ['roles.assign', 'forms.submit'], holders: 0 },
     ]);
     const after = await permissionsOf(A.tenantId, A.clinicAdmin);
-    expect(after).toEqual([...before, 'forms.submit', 'roles.manage'].sort());
+    expect(after).toEqual([...before, 'forms.submit', 'roles.assign'].sort());
     expect(after).not.toContain('sensitive_data.view'); // what the clinic took away stays away
     expect(await others(A)).toEqual(othersBefore);
     expect(await permissionsOf(B.tenantId, B.clinicAdmin)).toEqual(bBefore);
@@ -312,7 +330,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
         .values(['contacts.view', 'members.manage'].map((permission) => ({ role_id: r.id, permission })))
         .execute();
     });
-    // (b) the template role narrowed by the clinic (export.run taken away) and (c) one that lost roles.manage on purpose
+    // (b) the template role narrowed by the clinic (export.run taken away) and (c) one that lost roles.assign on purpose
     const narrowed = await oldShapeTenant('narrowed');
     await t.db.withTenant(narrowed.tenantId, (tx) =>
       tx.db
@@ -370,7 +388,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     const before = await permissionsOf(A.tenantId, A.clinicAdmin);
     await ensureRoleTemplates(t.db, { tenantId: A.tenantId, catalogue });
     expect(await permissionsOf(A.tenantId, A.clinicAdmin)).toEqual(before);
-    expect(before).not.toContain('roles.manage');
+    expect(before).not.toContain('roles.assign');
     // and a fresh tenant gets the new shape straight away
     const fresh = await makeTenant(t.db, `M10-20 fresh ${++seq}`);
     await ensureRoleTemplates(t.db, { tenantId: fresh.tenantId, catalogue });

@@ -105,7 +105,7 @@ const MATRIX: Record<string, string[]> = {
   'Clinic admin': [
     ...MANAGER,
     'members.manage',
-    'roles.manage', // M10-20 (owner 2026-12-21): so it can give the people it invites a role
+    'roles.assign', // M10-20 (owner 2026-12-21, PADR-096): so it can give the people it invites a role
     'forms.submit', // M10-20: so Front desk and Call centre are within what it may give
     'integrations.view',
     'custom_fields.manage',
@@ -129,9 +129,9 @@ const MATRIX: Record<string, string[]> = {
 };
 const NAMES = Object.keys(MATRIX);
 // held by no template: the checklist's overbook rule and everything only the locked Tenant admin role holds
-// (roles.manage is the one exception, for "Clinic admin" only: ROLES_MANAGE_ONLY below)
 const FORBIDDEN = [
   'scheduling.overbook',
+  'roles.manage',
   'security.manage',
   'service_clients.manage',
   'sign_in_policy.manage',
@@ -139,7 +139,7 @@ const FORBIDDEN = [
   'locations.manage',
   'break_glass.use',
 ];
-const ROLES_MANAGE_ONLY = ['Clinic admin'];
+const ROLES_ASSIGN_ONLY = ['Clinic admin'];
 const sorted = (a: readonly string[]) => [...a].sort();
 
 beforeAll(async () => {
@@ -215,9 +215,9 @@ describe('ROLE_TEMPLATES (the matrix itself)', () => {
         r.permissions.filter((p) => FORBIDDEN.includes(p)).map((p) => `${r.name}:${p}`),
       );
     expect(violations(ROLE_TEMPLATES)).toEqual([]);
-    // M10-20: roles.manage only on Clinic admin
-    expect(ROLE_TEMPLATES.filter((r) => r.permissions.includes('roles.manage')).map((r) => r.name)).toEqual(
-      ROLES_MANAGE_ONLY,
+    // M10-20: roles.assign only on Clinic admin (roles.manage on none, in FORBIDDEN)
+    expect(ROLE_TEMPLATES.filter((r) => r.permissions.includes('roles.assign')).map((r) => r.name)).toEqual(
+      ROLES_ASSIGN_ONLY,
     );
     // the rule can fail: a template with overbook added is caught
     expect(violations([{ name: 'Mutant', permissions: ['contacts.view', 'scheduling.overbook'] }])).toEqual([
