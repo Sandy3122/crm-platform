@@ -5800,8 +5800,8 @@ paths:
       tags: [Service clients]
       summary: The role assignments of a service client
       description: >
-        Needs `service_clients.manage` and a signed-in staff member. Grants are changed through the role-assignment
-        routes. Another tenant's client, an unknown and a malformed id all answer the same 404.
+        Needs `service_clients.manage` and a signed-in staff member. Grants are changed with `PUT` on this path.
+        Another tenant's client, an unknown and a malformed id all answer the same 404.
       parameters:
         - name: id
           in: path
@@ -5816,6 +5816,46 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: replaceServiceClientGrants
+      tags: [Service clients]
+      summary: Replace the role assignments of a service client
+      description: >
+        M10-22. Needs `service_clients.manage`, `roles.manage` or `roles.assign`, a signed-in staff member (a service
+        client is refused) and a second factor within the last 10 minutes (403 `second_factor_required`). The escalation
+        rule and its mirror apply as for a person (PADR-040): the caller must hold what it gives and what it takes away;
+        a refusal is 403 `forbidden` and is audited (`access.escalation_denied`). A client is a key, not a person: only
+        the `tenant` and `location` scopes, and never the locked Tenant admin role or a role holding an admin-tier
+        permission, `members.manage` or `security.manage` (400, error code `admin_role`). A disabled client may only
+        lose roles (400 `client_disabled`). A change is audited (`service_client.roles_changed`, ids and codes only).
+        Another tenant's client, an unknown or malformed id, an unknown role and an unknown Location answer the same
+        404. The new set takes effect at the client's next request.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceClientGrantsChange' }
+      responses:
+        '200':
+          description: The client's role assignments after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceClientGrantList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/logout:
@@ -10549,6 +10589,31 @@ components:
         scope_type: { type: string, enum: [tenant, location, treating_doctor] }
         location_id: { type: [string, 'null'], format: uuid }
         expires_at: { type: [string, 'null'], format: date-time }
+    ServiceClientGrantsChange:
+      type: object
+      required: [role_assignments]
+      additionalProperties: false
+      properties:
+        role_assignments:
+          type: array
+          maxItems: 50
+          description: The complete new set; an empty list takes every role away.
+          items:
+            oneOf:
+              - type: object
+                required: [role_id, scope_type]
+                additionalProperties: false
+                properties:
+                  role_id: { type: string, format: uuid }
+                  scope_type: { type: string, enum: [tenant] }
+                  location_id: { type: 'null' }
+              - type: object
+                required: [role_id, scope_type, location_id]
+                additionalProperties: false
+                properties:
+                  role_id: { type: string, format: uuid }
+                  scope_type: { type: string, enum: [location] }
+                  location_id: { type: string, format: uuid }
     ServiceClientGrantList:
       type: object
       required: [data]
