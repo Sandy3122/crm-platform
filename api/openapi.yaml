@@ -5823,8 +5823,8 @@ paths:
       tags: [Service clients]
       summary: Replace the role assignments of a service client
       description: >
-        M10-22. Needs `service_clients.manage`, `roles.manage` or `roles.assign`, a signed-in staff member (a service
-        client is refused) and a second factor within the last 10 minutes (403 `second_factor_required`). The escalation
+        M10-22. Needs `service_clients.manage` AND one of `roles.manage` or `roles.assign`, a signed-in staff member (a
+        service client is refused) and a second factor within the last 10 minutes (403 `second_factor_required`). The escalation
         rule and its mirror apply as for a person (PADR-040): the caller must hold what it gives and what it takes away;
         a refusal is 403 `forbidden` and is audited (`access.escalation_denied`). A client is a key, not a person: only
         the `tenant` and `location` scopes, and never the locked Tenant admin role or a role holding an admin-tier
