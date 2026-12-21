@@ -250,6 +250,9 @@ describe('bookings: the codes a move meets (M2-11)', () => {
     expect(isIpBlocked(ip)).toBe(true);
     expect(isForbidden(ip)).toBe(false);
     expect(isForbidden(problem(403, 'forbidden'))).toBe(true);
+    // the sign-in policy hold is not a missing permission, and has words of its own
+    expect(isForbidden(problem(403, 'second_factor_required'))).toBe(false);
+    expect(problemMessage(problem(403, 'second_factor_required'))).toMatch(/second factor/);
     expect(isIpBlocked(problem(403, 'forbidden'))).toBe(false);
     // the words screens fall back to name the address, not the role
     expect(problemMessage(ip)).toMatch(/address is not on this workspace/i);

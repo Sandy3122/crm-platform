@@ -64,7 +64,11 @@ export const isIpBlocked = (e: { status: number; code?: string | null }): boolea
  * `problemMessage` say what to do).
  */
 export const isForbidden = (e: { status: number; code?: string | null }): boolean =>
-  e.status === 403 && e.code !== 'ip_not_allowed';
+  e.status === 403 && e.code !== 'ip_not_allowed' && e.code !== 'second_factor_required';
+
+/** 403 `second_factor_required`: the sign-in policy holds the session, or a step-up write needs a fresh second factor. */
+export const isSecondFactorRequired = (e: { status: number; code?: string | null }): boolean =>
+  e.status === 403 && e.code === 'second_factor_required';
 
 type ProblemBody = { code?: unknown; title?: unknown; errors?: unknown; merged_into?: unknown };
 
@@ -221,6 +225,11 @@ export function problemMessage(e: ApiError): string {
       return t(
         'api.problem.ipNotAllowed',
         'Your address is not on this workspace’s allowed list. Sign in from an allowed address or ask an administrator.',
+      );
+    case 'second_factor_required':
+      return t(
+        'api.problem.secondFactorRequired',
+        'Your workspace asks for a second factor before you can go on. Confirm it is you, then try again.',
       );
     case 'tenant_suspended':
       return t('api.problem.suspended', 'This organisation’s account is suspended.');
