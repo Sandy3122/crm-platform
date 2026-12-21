@@ -1,13 +1,25 @@
 // Provisioning a tenant the way an operator does it (owner decision 4 of M2): the tenant, its Locations and first admin
 // (`provisionTenant`, run by the provisioning role), then the "Tenant admin" role for that admin
 // (`ensureTenantAdminRole`, run as the tenant: the provisioning role has no rights on the role tables or the audit
-// log). Two transactions, so a failure of the second leaves a tenant whose admin holds nothing; run
-// `ensureTenantAdminRole` again to repair it (it is idempotent). The catalogue is the whole one (every module).
+// log). Separate transactions, so a failure of a later step leaves a tenant whose admin holds nothing; run the steps
+// again to repair it (each is idempotent). The catalogue is the whole one (every module).
+// M10-13a: `provisionTenantForEmailAdmin` is the supported path (tools/ops/create-tenant.ts): the admin is added by e-mail
+// address (`addStaffMember`, the same path an invite uses) and signs in with the e-mailed code (PADR-071). The tenant's
+// sign-in policy is left at its default, e-mail code only (PADR-095): no policy row is written here.
+import { audit } from '../platform/audit/index.ts';
 import { seedStarterWorkflows } from '../platform/automation/starters.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
-import type { Database } from '../platform/db/index.ts';
-import { ensureRoleTemplates, ensureTenantAdminRole } from '../platform/policy/index.ts';
+import type { Database, TenantTx } from '../platform/db/index.ts';
+import {
+  addStaffMember,
+  ensureIdentity,
+  type IdentityKeys,
+  identityIdByEmail,
+  joinTenant,
+} from '../platform/identity/index.ts';
+import { isUuid } from '../platform/ids.ts';
+import { ensureRoleTemplates, ensureTenantAdminRole, TENANT_ADMIN_ROLE } from '../platform/policy/index.ts';
 import { type Provisioned, type ProvisionInput, provisionTenant } from '../platform/tenancy/index.ts';
 import { buildPermissionCatalogue, composeRuntime } from './compose.ts';
 
@@ -17,25 +29,250 @@ export async function provisionTenantWithAdmin(
   clock: Clock = systemClock,
 ): Promise<Provisioned> {
   const out = await provisionTenant(db, input, clock);
-  if (out.adminMembershipId) {
+  await finishTenant(db, { tenantId: out.tenantId, adminMembershipId: out.adminMembershipId }, clock);
+  return out;
+}
+
+/** Who asked for the tenant (short codes only: they are stored in the new tenant's audit log). */
+export interface ProvisionedBy {
+  operator: string;
+  ticket: string;
+  correlationId: string;
+}
+
+/** Who-asked codes: the audit log takes ids and short codes only, never free text, a name or an address. */
+const SHORT_CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/** A provisioning request refused before anything was changed; `code` is a short reason code (never a value). */
+export class ProvisioningRefused extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function checkBy(by: ProvisionedBy): void {
+  if (!SHORT_CODE.test(by.operator) || !SHORT_CODE.test(by.ticket))
+    throw new ProvisioningRefused(
+      'not_a_code',
+      'the operator handle and the ticket must be short codes (letters, digits, . _ : -)',
+    );
+}
+
+/**
+ * A new tenant whose first admin is a staff member added by e-mail address. Returns ids only. With `by` (checked first:
+ * short codes only), one audit row `tenant.provisioned` is written in the new tenant (operator handle, ticket, Location
+ * ids; never the address) BEFORE the admin steps, so a run that stops half way can be repaired with
+ * `resumeTenantForEmailAdmin` (which accepts only a tenant carrying that row).
+ */
+export async function provisionTenantForEmailAdmin(
+  db: Database,
+  keys: IdentityKeys,
+  input: { tenant: Omit<ProvisionInput, 'firstAdmin'>; adminEmail: string; by?: ProvisionedBy },
+  clock: Clock = systemClock,
+): Promise<Provisioned & { adminMembershipId: string }> {
+  if (input.by) checkBy(input.by);
+  // no issuer/subject admin: the admin is the e-mail staff member added below
+  const { name, countryCode, locations } = input.tenant;
+  const made = await provisionTenant(db, { name, countryCode, locations }, clock);
+  try {
+    if (input.by)
+      await auditProvisioning(db, made.tenantId, 'tenant.provisioned', input.by, {
+        location_ids: made.locationIds,
+      });
+    const adminMembershipId = await ensureEmailAdmin(
+      db,
+      keys,
+      { tenantId: made.tenantId, adminEmail: input.adminEmail },
+      clock,
+    );
+    return { ...made, adminMembershipId };
+  } catch (e) {
+    // the tenant exists but a later step failed: say which tenant, so the operator can repair it with --resume
+    throw new ProvisioningIncomplete(made.tenantId, e);
+  }
+}
+
+/** The tenant was made but a later (idempotent) step failed; `resumeTenantForEmailAdmin` on `tenantId` repairs it. */
+export class ProvisioningIncomplete extends Error {
+  readonly tenantId: string;
+  constructor(tenantId: string, cause: unknown) {
+    super('the tenant was made but a later provisioning step failed', { cause });
+    this.tenantId = tenantId;
+  }
+}
+
+type ResumeRefusal = 'not_resumable' | 'already_finished' | 'tenant_in_use' | 'membership_not_active';
+
+const REFUSAL_TEXT: Record<ResumeRefusal, string> = {
+  not_resumable: 'no tenant made by this tool has that id',
+  already_finished: 'that tenant already has its Tenant admin: nothing to resume',
+  tenant_in_use:
+    'that tenant already has other active staff: add the admin through an invite and the Team screen',
+  membership_not_active:
+    'that address was removed from the tenant (or is not staff there): --resume never brings a person back',
+};
+
+/**
+ * The `--resume` rule, read inside the caller's tenant transaction: null when the tenant was made by the tool (a
+ * `tenant.provisioned` audit row), has no active system "Tenant admin" assignment, has no active staff Membership other
+ * than the address's own (an address with no identity: every active staff Membership counts), and the address has no
+ * removed or non-staff Membership there. Otherwise the reason code.
+ */
+async function resumeRefusal(tx: TenantTx, identityId: string | null): Promise<ResumeRefusal | null> {
+  const provisioned = await tx.db
+    .selectFrom('platform.audit_log')
+    .select('id')
+    .where('action', '=', 'tenant.provisioned')
+    .executeTakeFirst();
+  // an unknown id reads as no row too: the same refusal, so the answer does not say whether the tenant exists
+  if (!provisioned) return 'not_resumable';
+  const admin = await tx.db
+    .selectFrom('iam.role_assignment as a')
+    .innerJoin('iam.role as r', 'r.id', 'a.role_id')
+    .innerJoin('iam.membership as m', 'm.id', 'a.membership_id')
+    .select('a.membership_id')
+    .where('r.name', '=', TENANT_ADMIN_ROLE)
+    .where('r.is_system', '=', true)
+    .where('m.status', '=', 'active')
+    .executeTakeFirst();
+  if (admin) return 'already_finished';
+  let others = tx.db
+    .selectFrom('iam.membership')
+    .select('id')
+    .where('kind', '=', 'staff')
+    .where('status', '=', 'active');
+  if (identityId) others = others.where('identity_id', '!=', identityId);
+  if (await others.executeTakeFirst()) return 'tenant_in_use';
+  if (identityId) {
+    const m = await tx.db
+      .selectFrom('iam.membership')
+      .select(['kind', 'status'])
+      .where('identity_id', '=', identityId)
+      .executeTakeFirst();
+    if (m && (m.kind !== 'staff' || m.status !== 'active')) return 'membership_not_active';
+  }
+  return null;
+}
+
+const refuse = (code: ResumeRefusal): never => {
+  throw new ProvisioningRefused(code, REFUSAL_TEXT[code]);
+};
+
+/**
+ * Whether `--resume` may run for this tenant and address (the rule of `resumeRefusal`); throws ProvisioningRefused
+ * (nothing changed) otherwise. Reads only. Without the rule the flag would hand "Tenant admin" of any tenant to any
+ * address. `resumeTenantForEmailAdmin` checks it again inside the transaction that adds the admin.
+ */
+export async function assertResumable(
+  db: Database,
+  keys: IdentityKeys,
+  input: { tenantId: string; adminEmail: string },
+): Promise<void> {
+  if (!isUuid(input.tenantId)) refuse('not_resumable');
+  const identityId = await identityIdByEmail(db, keys, input.adminEmail);
+  const refusal = await db.withTenant(input.tenantId, (tx) => resumeRefusal(tx, identityId));
+  if (refusal) refuse(refusal);
+}
+
+/**
+ * The repair of a tenant whose provisioning stopped half way (`create-tenant --resume`): checked first
+ * (`assertResumable`), then the admin is joined in ONE tenant transaction that checks the rule again and refuses a
+ * Membership that would be reactivated (a person removed after the first check), so nothing is granted then. Then the
+ * idempotent tail (admin role, templates, starters) and one audit row `tenant.provision_resumed` (operator handle, ticket,
+ * ids). A failure after the join throws ProvisioningIncomplete (run it again).
+ */
+export async function resumeTenantForEmailAdmin(
+  db: Database,
+  keys: IdentityKeys,
+  input: { tenantId: string; adminEmail: string; by: ProvisionedBy },
+  clock: Clock = systemClock,
+): Promise<{ adminMembershipId: string }> {
+  checkBy(input.by);
+  await assertResumable(db, keys, input);
+  const identityId = await ensureIdentity(db, keys, { tenantId: input.tenantId, email: input.adminEmail });
+  const adminMembershipId = await db.withTenant(input.tenantId, async (tx) => {
+    const refusal = await resumeRefusal(tx, identityId);
+    if (refusal) refuse(refusal);
+    const joined = await joinTenant(tx, identityId);
+    // removed between the check and here: throwing rolls the reactivation back (the transaction ends with nothing)
+    if (joined.outcome === 'reactivated') refuse('membership_not_active');
+    return joined.membershipId;
+  });
+  try {
+    await finishTenant(db, { tenantId: input.tenantId, adminMembershipId }, clock);
+    await auditProvisioning(db, input.tenantId, 'tenant.provision_resumed', input.by, {
+      admin_membership_id: adminMembershipId,
+    });
+    return { adminMembershipId };
+  } catch (e) {
+    throw new ProvisioningIncomplete(input.tenantId, e);
+  }
+}
+
+async function auditProvisioning(
+  db: Database,
+  tenantId: string,
+  action: string,
+  by: ProvisionedBy,
+  ids: Record<string, string | string[]>,
+): Promise<void> {
+  await db.withTenant(tenantId, (tx) =>
+    audit(tx, {
+      actorType: 'operator',
+      actorId: null,
+      action,
+      entityType: 'tenant',
+      entityId: tenantId,
+      correlationId: by.correlationId,
+      data: { operator: by.operator, ticket: by.ticket, ...ids },
+    }),
+  );
+}
+
+/**
+ * The idempotent admin steps for an existing tenant (also the repair path, `--resume`): the admin by e-mail (an existing
+ * Membership is reused, never a second one), the "Tenant admin" role, the six role templates and the starters.
+ */
+export async function ensureEmailAdmin(
+  db: Database,
+  keys: IdentityKeys,
+  input: { tenantId: string; adminEmail: string },
+  clock: Clock = systemClock,
+): Promise<string> {
+  const { membershipId } = await addStaffMember(db, keys, {
+    tenantId: input.tenantId,
+    email: input.adminEmail,
+  });
+  await finishTenant(db, { tenantId: input.tenantId, adminMembershipId: membershipId }, clock);
+  return membershipId;
+}
+
+/** The shared tail of both provisioning paths: admin role and templates (with an admin only), then the starters. */
+async function finishTenant(
+  db: Database,
+  input: { tenantId: string; adminMembershipId: string | undefined },
+  clock: Clock,
+): Promise<void> {
+  if (input.adminMembershipId) {
     const catalogue = buildPermissionCatalogue();
     await ensureTenantAdminRole(db, {
-      tenantId: out.tenantId,
-      membershipId: out.adminMembershipId,
+      tenantId: input.tenantId,
+      membershipId: input.adminMembershipId,
       catalogue,
     });
     // The six role templates (M10-10), create-only. Its own transaction, after the admin role: a failure here leaves
     // the admin role intact, and `ensureRoleTemplates` can simply be run again (an existing name is never touched).
     // Only with a first admin, like the admin role: a tenant without one has no roles at all.
-    await ensureRoleTemplates(db, { tenantId: out.tenantId, catalogue });
+    await ensureRoleTemplates(db, { tenantId: input.tenantId, catalogue });
   }
-  // The starter automations, as drafts (M6-14). A third transaction, so a failure here leaves a working tenant with
+  // The starter automations, as drafts (M6-14). A further transaction, so a failure here leaves a working tenant with
   // no starters; running `seedStarterWorkflows` again fills them in (it is idempotent). Every tenant gets them: the
   // product has one vertical today, and nothing on a tenant says which vertical it is. When a second vertical
   // arrives this is the line that becomes conditional.
   const automation = composeRuntime(db, clock).automation;
-  await db.withTenant(out.tenantId, async (tx) => {
+  await db.withTenant(input.tenantId, async (tx) => {
     await seedStarterWorkflows(tx, { clock, automation });
   });
-  return out;
 }
