@@ -1,8 +1,8 @@
 # M10 Access control: operator access, second factor, service clients, data classification, field visibility — close note (2026-12-13, re-reviewed 2026-12-21)
 
-**Current state (2026-12-21): NOT READY, M10 re-opened.** Sections 1-7 below are the 2026-12-13 note, kept as history
-(their "M10-04b/04c not built" is out of date: both were built and merged on 2026-12-13). The whole-milestone
-independent review of 2026-12-21 is section 8, and it supersedes everything above it.
+**Current state (2026-12-21, evening): CLOSED WITH NAMED GAPS, released to `prod` with M9 (owner's go-ahead).**
+Section 9 is the final close and supersedes everything above it. Section 8 is the review that re-opened M10 that
+morning; sections 1-7 are the 2026-12-13 note, kept as history (their "M10-04b/04c not built" is out of date).
 
 M10-01 to M10-03 and M10-05 to M10-07 are done and merged into `main` (PRs #189-#195, in order: #189 M10-01,
 #190 M10-02, #191 M10-03, #192 M10-04, #193 M10-05, #194 M10-06, #195 M10-07). M10-04 (TOTP second factor for
@@ -215,3 +215,40 @@ new security screens (fails closed, seconds when both restart together). Per exi
 | 3 | Finding 11 (service clients have no grant path) | Schedule with M11's partner/webhook work, where the first real service client appears |
 | 4 | A new role row on the Team screen starts as "Whole workspace", the widest scope (M10-11 reviewers, LOW) | Start with no place chosen, so the admin must pick one, as Role already works |
 | 5 | `release/M9` was never cut | Release M9 and M10 together once M10 closes; tag both on the same commit |
+
+## 9. Final close, 2026-12-21 (release commit `c6d7ab3b`)
+
+**Readiness: CLOSE WITH NAMED GAPS. Released to `prod` together with M9.**
+
+What closed the section-8 findings: M10-11 (Team editor keeps a treating-doctor scope), M10-12 (Tenant admin role
+topped up at worker start and hourly), M10-13a-mail/13a/13b (SMTP mail, invites wired in the real composition,
+`ops:create-tenant`, invite form and `/invite` page), M10-14 (second-factor recovery: production refuses to start
+without `CRM_OPERATOR_ISSUERS`, tool and runbook), M10-16 (role-change audit records each scope), M10-15 (browser gate
+by hand in 4 shards), M10-17 (`.gitleaksignore`). PRs #204-#214.
+
+**Third whole-milestone review** (fresh `independent-reviewer`, `.orchestration/M10-close-3/review.md`, git-ignored):
+READY WITH NAMED GAPS, no high. All four earlier highs closed on the real composition (`src/app/compose.ts:350-373`,
+`:442`; `src/platform/http/server.ts:254`; `src/platform/config/index.ts:464`; `src/app/worker.ts:337`, `:403`). It
+ran 12 M10 backend files (152/152), the three concurrency files twice more (31/31) and `team-rules` (15/15).
+
+**Gates.** Dispatched run 50795093362 on `0c88dd6a`: all 4 browser shards, the isolation/proofs/privacy job, lint,
+types, OpenAPI and build green; the one red was gitleaks flagging `.gitleaksignore`'s own comment, fixed by #214.
+Dispatched run 50800566326 on `c6d7ab3b`: every job green, the whole-history secret scan included. Two earlier
+dispatched runs each failed one spec in a screen M10 never touched (assertions before the data loaded); both fixed at
+the cause in #213, and a sweep of all 63 specs found no other case.
+
+**Owner decisions, 2026-12-21 (AskUserQuestion, recommended options):**
+1. Browser tests run by what a task changed; the whole suite once per milestone close, where a failure in untouched
+   code becomes a fix-up task that blocks neither the merge nor the close (AGENTS.md). Old flaky specs: one sweep.
+2. Release M9 and M10 to `prod` now; fix the review's five mediums as small tasks BEFORE M11, patient data first:
+   M10-18 custom-field tier (Allergies visible to Marketing and exports), M10-19 sign-in policy screen, M10-20 Clinic
+   admin `roles.manage`, M10-21 Doctor `break_glass.use`, M10-22 service-client grants. This settles section 8's
+   owner-list items 1-3 (item 3 is no longer deferred to M11) and item 5 (`release/M9`).
+3. Next milestone after those: M11 Signup, plans, usage, lifecycle (owner's choice over a pilot go-live).
+
+**Named gaps (not blocking):** the five mediums above; invite sending has no rate limit (low); bundle at ~557.7 of
+560 kB; go-live settings (SMTP, identity keys, `CRM_OPERATOR_ISSUERS`) are set by the owner at deployment; branch
+`m10-13a-mail-smtp` awaits the owner's decision. Nothing is deployed to AWS; `prod` is the release marker.
+
+**Release.** `prod` fast-forwarded from `main` (no force); annotated tags `release/M9` on `659d77bd` (PR #186, the M9
+close) and `release/M10` on the release commit.

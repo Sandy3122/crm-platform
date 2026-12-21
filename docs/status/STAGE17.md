@@ -948,3 +948,8 @@ Owner decisions recorded:
     a merge or nightly; local `npm run ci` skips them unless `--browser`. The runner-starving leak (test-opened browser
     contexts never closed) is fixed in one fixture. Criterion 1 (green shards) is proven by the M10 close run. Known red
     on that run: `release gates`, from gitleaks' 19 synthetic fixtures on a full-history scan (M10-17, owner approval).
+70. **M10 closed WITH NAMED GAPS and released to `prod` with M9, 2026-12-21** (owner's go-ahead). Third review READY
+    WITH NAMED GAPS, no high; dispatched run 50800566326 on `c6d7ab3b` all green. Owner rules the same day: browser
+    tests by what changed, the whole suite once per milestone (untouched failures become fix-up tasks); the review's
+    five mediums are M10-18 to M10-22, done BEFORE M11 (patient-data one first); next milestone M11 Signup, plans,
+    usage. Detail: `docs/status/M10-CLOSE.md` section 9.
