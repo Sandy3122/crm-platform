@@ -1,50 +1,29 @@
-# Handoff: M1-18a built and reviewed, pull request waiting for the owner; next is M1-18b
+# Handoff: M10 closed and released; next are M10-18 to M10-22, then M11 (2026-12-21)
 
-## Goal
-Build the CRM platform's M1 milestone task by task (`docs/build/TASKS-M1.md`), one task per session: plan, build
-with tests, run gates, get reviewed, commit, merge to `main`, retire old branches, move on.
+**State.** M9 and M10 are released: `prod` = `c6d7ab3b`, tags `release/M9` (`659d77bd`) and `release/M10`. Close note:
+`docs/status/M10-CLOSE.md` section 9. Nothing is deployed to AWS; deploying stays the owner's step.
 
-## Done this session
-- Owner split M1-18 into **M1-18a** (navigation framework + shared record-screen kit) and **M1-18b** (the five
-  record screens). Owner decisions: labels = a front-end default map behind one function (a seam, no backend);
-  `permission` is carried in the nav config but nothing is hidden yet (the browser has no permissions source).
-- **M1-18a** built on branch `m1-18a-nav-framework` (all `apps/web` plus docs, no backend, migration or OpenAPI change).
-  Full detail, evidence, review fixes and named gaps are in `docs/build/TASKS-M1.md` under "### M1-18a". Summary:
-  - `apps/web/src/nav/`: one config (`config.ts`) drives routes, sidebar, bottom bar (with a "More" sheet), breadcrumbs,
-    record tabs, titles and the command palette; `entities.ts` generic labels; `labels.ts` + `label-overrides.ts` the seam.
-  - `apps/web/src/records/`: `RecordDetail`, `RecordList`, `RecordProblem`, `useRecord`, `useCursorList`: loading,
-    empty, error, not permitted (403), not found (404), erased (410), merged (301 followed, tab kept, note shown).
-  - Dev-only demo `src/gallery/mock-records.tsx` exercises every state; tests in `tests/nav.spec.ts` and
-    `tests/record-states.spec.ts` (axe in light, dark, right-to-left; keyboard; privacy).
-  - A browser run found a real bug in my path joining (`//settings/...`); unit tests now catch it.
-  - `ui-reviewer`: no high finding; 4 medium + cheap lows fixed; the reviewer was asked to confirm at the final commit.
-- `npm run ci` green on the final code (13 gates, 1197 tests, 143 Playwright tests); bundle 213.6 of 250 kB JS.
+**Owner rules from 2026-12-21** (in `AGENTS.md`):
+- Browser tests run by what a task changed (`playwright test --only-changed=origin/main` plus the specs of the screens
+  its source touches). The whole suite runs once per milestone close (`gh workflow run ci.yml --ref main`); a failure
+  there in untouched code becomes a fix-up task and blocks neither the merge nor the close.
+- Backend, isolation and proofs always run in full (GitHub runs them on every PR, about 10 minutes).
 
-## Waiting for the owner (the release rule stops me from merging by myself)
-- `node tools/orchestrate/run.ts done M1-18` shows two FAILs: the 2 open boxes are M1-18b's (the script only knows the
-  parent id), and the commit-author check is the known parsing bug (verified directly: all commits are Seeram Sandeep, no
-  footers). Please approve the merge of the M1-18a pull request once GitHub checks pass.
-- Local test database connection ceiling (peak 101 of `max_connections` 100): `npm test` fails 1-10 tests at random on
-  `main` and on this branch. Named in `docs/status/STAGE17.md`. Raise `max_connections` or use fewer workers (owner's call).
-- `.claude/rules/frontend.md` line 8 still says "Patients / Enquiries / Bookings"; decision #24 and
-  `docs/ui/DESIGN_SYSTEM.md` §6 say generic labels. It is under `.claude/`, so I did not edit it.
-- Command palette list: one axe rule (`scrollable-region-focusable`) is excluded for that element in the test, with the
-  reason (React Aria virtual focus). Works by keyboard; axe cannot see it.
+**Next, in order** (owner decision: before M11):
+1. `docs/build/TASKS-M10-FOLLOWUPS.md`: M10-18 (custom fields made in Settings take the tenant's default tier; today
+   "Allergies" reaches Marketing and exports), then M10-19 to M10-22. One branch and PR each.
+2. M11 Signup, plans, usage, lifecycle (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`, the "M10 — Signup" block,
+   renumbered). Plan first; the payment provider (build plan gap 9) is the owner's decision.
 
-## Key facts carried over
-- A6 drill-down criterion is PARTIAL (owner accepted 2026-11-10, M7 follow-up). A5 is PARTIAL overall (see PROOFS.md).
-- `tools/orchestrate/run.ts` `done` author check has a parsing bug (not touched without the owner's say).
-- Branch retention: after merge, branches besides `main` will be 6 (`m1-14-deal`, `m1-15-list-filters-saved-views`,
-  `m1-16-checkbox-fix`, `m1-17-change-feed`, `m1-27-migration-commit`, `m1-18a-nav-framework`): retire the oldest with
-  `npm run branches:retire -- <branch>` only after `main` is pulled and `npm run branches:ready` passes.
+**Owner items still open:** bundle at ~557.7 of 560 kB;
+go-live settings (SMTP, identity keys, `CRM_OPERATOR_ISSUERS`) at deployment.
 
-## Next steps
-- **M1-18b** Contact, Company, Inquiry (Leads), Deal and Task (Activities) list/detail screens on the M1-18a kit (register
-  each screen in `apps/web/src/nav/routes.tsx` `SCREENS` by path). Plan first. Things to decide there: Inquiry, Task and Deal
-  rows carry contact ids, not names (no batch endpoint): lazy `getContact` per row with de-duplication, or an additive API
-  field; a date helper with the Location time zone; a browser test that a merged record keeps its tab. Use `frontend-builder`
-  and `ui-reviewer` with screenshots (light, dark, right-to-left). Watch the bundle budget (213.6 of 250 kB).
-- Then M1-19 (two-tenant demo, depends on 18b), M1-20 (proof re-runs), M1-21 (stage close).
+**Done by the owner 2026-12-21:** GitGuardian incident 43826821 (synthetic SMTP test password in the M10-13a-mail
+tests, PRs #208 and #216) resolved as a false positive.
 
-Current session: M1-18a Staff UI navigation framework and shared record-screen kit
-Next session: M1-18b Staff UI record screens (Contact, Company, Inquiry, Deal, Task)
+**Lessons.** Run gitleaks after committing (it scans history, not the working tree) and never quote flagged text in
+`.gitleaksignore`. Playwright `--only-changed` follows imports only from specs, so app-code changes need their screens'
+specs named by hand.
+
+Current session: M10-08 Exit: verify, close
+Next session: M10-18 Custom fields created in Settings choose their visibility tier
