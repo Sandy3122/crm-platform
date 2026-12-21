@@ -943,3 +943,8 @@ Owner decisions recorded:
     in from the e-mailed link without keeping the token anywhere. Browser specs are written but, by the owner's rule of
     2026-12-21, run only at the milestone close. Follow-up: a "no roles yet" screen needs a permission field on the
     session answer. All JavaScript is at 557.5 of 560 kB.
+69. **M10-15 built, 2026-12-21 (branch `m10-15-browser-gate-milestone-only`).** Owner rule: browser tests run only at a
+    milestone close. GitHub runs them only when started by hand (`gh workflow run ci.yml --ref main`, 4 shards), never on
+    a merge or nightly; local `npm run ci` skips them unless `--browser`. The runner-starving leak (test-opened browser
+    contexts never closed) is fixed in one fixture. Criterion 1 (green shards) is proven by the M10 close run. Known red
+    on that run: `release gates`, from gitleaks' 19 synthetic fixtures on a full-history scan (M10-17, owner approval).
