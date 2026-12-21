@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 // M10-05 (PADR-092): the API refuses to start in production without the platform's service-token key, its kid, the issuer
 // and the token endpoint URL (without them no partner can authenticate, and a per-process key would differ between API
 // copies). Each setting is tested missing on its own, so a check that covered only one of the four would fail. The
@@ -10,6 +11,11 @@ const COMPLETE: NodeJS.ProcessEnv = {
   CRM_HTTP_TRUST_PROXY_HOPS: '1',
   // M10-14: production also needs the operator issuers (fixture upkeep so this file's "valid" config stays valid)
   CRM_OPERATOR_ISSUERS: 'https://ops.example.invalid/realms/prod-sim',
+  // M10-13a-mail: production also needs the SMTP sender's settings (fixture upkeep, same reason)
+  CRM_SMTP_HOST: 'smtp.example.invalid',
+  CRM_SMTP_USER: 'smtp-user-synthetic',
+  CRM_SMTP_PASSWORD: randomUUID(), // synthetic, made at run time (secret scanners)
+  CRM_SMTP_FROM: 'no-reply@mail.example.invalid',
   CRM_SERVICE_TOKEN_SIGNING_KEY: '{"kty":"EC","crv":"P-256","x":"x","y":"y","d":"d"}',
   CRM_SERVICE_TOKEN_SIGNING_KEY_KID: 'platform-key-1',
   CRM_SERVICE_TOKEN_ISSUER: 'https://id.example.com/',

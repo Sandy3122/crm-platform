@@ -1,4 +1,6 @@
 // The only place that reads the environment (repo rule). Everything else receives a Config.
+import { isPlainAddress } from '../mail/address.ts';
+import type { SmtpConfig } from '../mail/smtp.ts';
 
 export interface DbRoleConfig {
   user: string;
@@ -7,6 +9,11 @@ export interface DbRoleConfig {
 }
 
 export interface Config {
+  /**
+   * Whether the environment this Config was read from is production (NODE_ENV). Always set by `loadConfig`; wiring that
+   * must fail closed there (the mail sender, PADR-094) reads it here instead of the process environment.
+   */
+  production?: boolean;
   /**
    * Keys of the platform's own e-mail-code sign-in (PADR-071). Absent = the /v1/auth routes are not served.
    * PADR-041 moves the real ones into the key service; until then they come from the environment.
@@ -36,6 +43,13 @@ export interface Config {
    * Accepted only when NODE_ENV is `development` or `test`; every other value (unset, production, staging) refuses it.
    */
   devMailFile: string | undefined;
+  /**
+   * M10-13a-mail (PADR-094): the deployment's one SMTP sender: CRM_SMTP_HOST, CRM_SMTP_USER, CRM_SMTP_PASSWORD and
+   * CRM_SMTP_FROM together or not at all; CRM_SMTP_PORT (default 587) and CRM_SMTP_TLS ('implicit' | 'starttls'; default
+   * by port: 465 implicit, else starttls). Absent: development and tests use the dev file or the loud-failing mailer;
+   * production refuses to start the API (`assertApiProductionConfig`).
+   */
+  smtp?: SmtpConfig | undefined;
   /**
    * DEVELOPMENT ONLY: the git-ignored folder of the local-file secret store (PADR-079 decision 10), from
    * CRM_DEV_SECRETS_DIR. Accepted only when NODE_ENV is `development` or `test`. Absent = no secret store: adding a Unite
@@ -304,6 +318,32 @@ function devMailFile(env: NodeJS.ProcessEnv): string | undefined {
   return file;
 }
 
+const SMTP_REQUIRED = ['CRM_SMTP_HOST', 'CRM_SMTP_USER', 'CRM_SMTP_PASSWORD', 'CRM_SMTP_FROM'] as const;
+
+/** PADR-094: the SMTP sender's settings, all four or none. Throws naming the settings, never a value. */
+function smtpSender(env: NodeJS.ProcessEnv): SmtpConfig | undefined {
+  const given = SMTP_REQUIRED.filter((n) => (env[n] ?? '').trim() !== '');
+  if (given.length === 0) return undefined;
+  if (given.length !== SMTP_REQUIRED.length)
+    throw new Error(`${SMTP_REQUIRED.join(', ')} must be set together`);
+  const port = int(env.CRM_SMTP_PORT, 587);
+  if (port < 1 || port > 65535 || port === 25)
+    throw new Error('CRM_SMTP_PORT must be a port number other than 25 (465 or 587)');
+  const tlsRaw = (env.CRM_SMTP_TLS ?? '').trim();
+  if (tlsRaw !== '' && tlsRaw !== 'implicit' && tlsRaw !== 'starttls')
+    throw new Error("CRM_SMTP_TLS must be 'implicit' or 'starttls'");
+  const from = (env.CRM_SMTP_FROM as string).trim();
+  if (!isPlainAddress(from)) throw new Error('CRM_SMTP_FROM must be a plain e-mail address');
+  return {
+    host: (env.CRM_SMTP_HOST as string).trim(),
+    port,
+    user: env.CRM_SMTP_USER as string,
+    password: env.CRM_SMTP_PASSWORD as string,
+    from,
+    tls: tlsRaw === 'implicit' || tlsRaw === 'starttls' ? tlsRaw : port === 465 ? 'implicit' : 'starttls',
+  };
+}
+
 function devSecrets(env: NodeJS.ProcessEnv): Config['devSecrets'] {
   const dir = env.CRM_DEV_SECRETS_DIR;
   if (dir === undefined || dir === '') return undefined;
@@ -399,6 +439,7 @@ export function operatorIssuers(env: NodeJS.ProcessEnv = process.env): string[] 
  * address for every caller, so the IP allow-list (M9-08) either matches everyone or locks everyone out, silently.
  * Any explicit value, 0 included (no balancer), is accepted: only "never decided" is refused.
  * CRM_OPERATOR_ISSUERS (M10-14): a valid, non-empty list, or no lost second factor can ever be reset.
+ * CRM_SMTP_HOST, CRM_SMTP_USER, CRM_SMTP_PASSWORD, CRM_SMTP_FROM (PADR-094): or no sign-in code or invite is delivered.
  */
 export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env): void {
   if (!isProductionEnv(env)) return;
@@ -421,16 +462,40 @@ export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env):
     throw new Error(
       'CRM_OPERATOR_ISSUERS must be set in production: the https sign-in issuers of platform operators (comma-separated)',
     );
+  assertProductionMailSender(env);
+}
+
+/**
+ * PADR-094: production refuses to run without the SMTP sender (the API and every ops tool that sends mail), or every
+ * sign-in code and invite fails while only an event code is logged. Names the setting, never its value.
+ */
+export function assertProductionMailSender(env: NodeJS.ProcessEnv = process.env): void {
+  if (isProductionEnv(env)) assertMailSenderSettings(env);
+}
+
+/** The same check for a Config already read: production, and no SMTP sender in it (PADR-094). */
+export function assertConfigMailSender(config: Pick<Config, 'production' | 'smtp'>): void {
+  if (config.production && !config.smtp) assertMailSenderSettings({});
+}
+
+function assertMailSenderSettings(env: NodeJS.ProcessEnv): void {
+  for (const name of SMTP_REQUIRED)
+    if ((env[name] ?? '').trim() === '')
+      throw new Error(
+        `${name} must be set in production: sign-in codes and invites are e-mailed over SMTP (PADR-094)`,
+      );
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {
+    production: isProductionEnv(env),
     identity: identityKeys(env),
     secondFactorKey: secondFactorKeyApart(env),
     webauthn: webauthnSite(env),
     serviceTokens: serviceTokens(env),
     devMailFile: devMailFile(env),
+    smtp: smtpSender(env),
     devSecrets: devSecrets(env),
     unite: {
       sandboxUrl: env.UNITE_SANDBOX_URL || undefined,

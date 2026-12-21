@@ -1,0 +1,107 @@
+// The SMTP sender of the one mail helper (PADR-094, amends PADR-039's SES): any SMTP provider, SES's SMTP endpoint
+// included. Rules: TLS always (implicit TLS, or STARTTLS that must succeed), the certificate checked, never plain text;
+// bounded (timeouts and a small pool, so a slow provider cannot pile up connections in the API); plain-text bodies only
+// (nothing a provider could rewrite into a tracked link, so the invite token never passes a redirect); the library never
+// logs; a failed send rejects with an event code only, because a library error can hold the recipient or the user name.
+import { rootCertificates } from 'node:tls';
+import { createTransport } from 'nodemailer';
+import { isPlainAddress } from './address.ts';
+import type { InviteMail, LoginCodeMail, Mailer, SecondFactorChangedMail } from './types.ts';
+
+/** The deployment's one SMTP sender (from CRM_SMTP_*; see `src/platform/config`). */
+export interface SmtpConfig {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  /** the sender address every mail goes out from */
+  from: string;
+  /** 'implicit': TLS from the first byte (465); 'starttls': STARTTLS required before login (587) */
+  tls: 'implicit' | 'starttls';
+}
+
+export interface SmtpMailerOptions {
+  /** TESTS ONLY: one more trusted CA (PEM) next to the system roots, for a self-signed test server */
+  tlsCa?: string;
+}
+
+/** The product name in every mail (the web app's title). Never a tenant's name. */
+const PRODUCT = 'Clinic CRM';
+
+/** A failed send: the message and fields hold an event code only, never an address, a user name or a password. */
+export class SmtpSendError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(`smtp send failed: ${code}`);
+    this.name = 'SmtpSendError';
+    this.code = code;
+  }
+}
+
+/** Only a library error code such as ETLS, EAUTH or ESOCKET passes; anything else becomes a fixed word. */
+function safeCode(e: unknown): string {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^E[A-Z]{2,20}$/.test(code) ? code : 'EUNKNOWN';
+}
+
+const CHANGE_TEXT: Record<SecondFactorChangedMail['change'], string> = {
+  enrolled: 'A second sign-in factor was added to your account.',
+  removed: 'A second sign-in factor was removed from your account.',
+  reset_by_operator:
+    'Support reset the second sign-in factors of your account. Sign in again and set up a new one.',
+};
+const NOT_YOU = 'If this was not you, contact your clinic administrator.';
+
+export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions = {}): Mailer {
+  const transport = createTransport({
+    pool: true,
+    maxConnections: 2,
+    // mails are rare (codes, invites, notices): close an idle connection soon rather than hold it open
+    idleTimeout: 1_000,
+    host: config.host,
+    port: config.port,
+    secure: config.tls === 'implicit',
+    requireTLS: config.tls === 'starttls',
+    auth: { user: config.user, pass: config.password },
+    tls: {
+      rejectUnauthorized: true,
+      minVersion: 'TLSv1.2',
+      ...(options.tlsCa ? { ca: [...rootCertificates, options.tlsCa] } : {}),
+    },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
+    logger: false,
+    debug: false,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+  });
+
+  const send = async (to: string, subject: string, text: string): Promise<void> => {
+    // the library parses `to`: anything but one plain address could add a recipient; refused before any connection
+    if (!isPlainAddress(to)) throw new SmtpSendError('EADDRESS');
+    try {
+      await transport.sendMail({ from: config.from, to, subject, text });
+    } catch (e) {
+      // never rethrow the library error: its message and fields can hold the recipient, the user name or the server reply
+      throw new SmtpSendError(safeCode(e));
+    }
+  };
+
+  return {
+    sendLoginCode: ({ to, code }: LoginCodeMail) =>
+      send(
+        to,
+        `Your ${PRODUCT} sign-in code`,
+        `Your ${PRODUCT} sign-in code is ${code}\n\nIt works once and expires in a few minutes. If you did not ask for it, ignore this e-mail.\n`,
+      ),
+    sendInvite: ({ to, link }: InviteMail) =>
+      send(
+        to,
+        `You are invited to ${PRODUCT}`,
+        `You are invited to ${PRODUCT}. Open this link to accept:\n\n${link}\n\nThe link works once. If you did not expect it, ignore this e-mail.\n`,
+      ),
+    sendSecondFactorChanged: ({ to, change }: SecondFactorChangedMail) =>
+      send(to, `${PRODUCT}: your sign-in settings changed`, `${CHANGE_TEXT[change]}\n\n${NOT_YOU}\n`),
+  };
+}
