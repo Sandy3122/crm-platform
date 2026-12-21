@@ -670,17 +670,40 @@ step explicitly.
 Reviewers: isolation-auditor, ui-reviewer, independent-reviewer.
 
 ## M10-14 Second-factor recovery that works in production (review HIGH-3)
-Status: todo · Depends on: none · Migration: no (expected) · Decisions: PADR-023, 091
-`tools/ops/reset-second-factor.ts` needs an operator identity whose issuer is in `CRM_OPERATOR_ISSUERS`
-(`second-factor.ts:812-818`); nothing creates one, and an unset `CRM_OPERATOR_ISSUERS` in production silently means
-nobody (`config/index.ts:372`). The "second factor lost" runbook PADR-091 requires does not exist.
-- [ ] A supported, audited way to create an operator identity for the configured issuer (ops tool), and a production
-  start-up warning or refusal when `CRM_OPERATOR_ISSUERS` is unset (decided in the plan, recorded as an amendment if
-  it changes PADR-023 behaviour).
-- [ ] `docs/runbooks/` gains "second factor lost": who asks, what is checked, the exact command, what the audit shows.
-- [ ] Test: with the policy at `['totp']` and the factor lost, the documented command restores access, and a staff
-  identity cannot run it.
-Reviewers: isolation-auditor, independent-reviewer.
+Status: done (Claude Code), branch `m10-14-second-factor-recovery`; plan approved by the owner 2026-12-21 after 2
+plan-approver rounds (`.orchestration/M10-14/03-plan.md`) · Depends on: none · Migration: no · Decisions: PADR-023, 091
+`tools/ops/reset-second-factor.ts` needed an operator identity whose issuer is in `CRM_OPERATOR_ISSUERS`; nothing
+created one, an unset `CRM_OPERATOR_ISSUERS` in production silently meant nobody, and the PADR-091 runbook was missing.
+Owner decisions 2026-12-21 (AskUserQuestion, recommended): production refuses to start without `CRM_OPERATOR_ISSUERS`
+(a required setting, not a change to PADR-023/091, so no amendment; plan-approver agreed); no platform audit table.
+- [x] A supported way to create an operator identity for the configured issuer, and a production start-up refusal
+  when `CRM_OPERATOR_ISSUERS` is unset. Evidence: `createOperatorIdentity` (`src/platform/identity/index.ts`,
+  `withPlatform`, issuer must be listed, handle a short code or a uuid, idempotent, no Membership, no tenant data) and
+  `npm run ops:create-operator-identity` (`tools/ops/create-operator-identity.ts`); `assertApiProductionConfig` calls
+  `operatorIssuers` and refuses an empty or malformed value, naming the setting, never the value; `resetSecondFactor`
+  refuses first, with that reason, when the list is empty. The creation is recorded by the identity row plus the
+  tool output pasted into the ticket (no platform audit table, owner decision); every reset it enables writes a
+  `second_factor.reset_by_operator` row in each tenant. Tests: `test/ops-second-factor-lost.test.ts` (unlisted, dev
+  and e-mail issuers refused; empty list refused at function level; handle privacy), `api-production.test.ts`.
+- [x] `docs/runbooks/second-factor-lost.md`: who asks, what is checked (call back on the contact on file, a second
+  operator confirms), the exact commands, what the audit shows. Fix round 1 (independent-reviewer HIGH): an operator
+  could not obtain the person's identity id, so the reset now also takes `--tenant <uuid>` with the person's e-mail
+  typed on stdin (never on the command line or in output), found the same way sign-in finds it and accepted only with
+  an active Membership in that tenant (`staffIdentityByEmail`).
+- [x] Test: with the policy at `['totp']` and the factor lost, the documented commands restore access, and a staff
+  identity cannot run them. Evidence: `test/ops-second-factor-lost.test.ts` end to end (gated 403, reset, old sessions
+  401, enrol again, 200, one audit row with operator, ticket and reason) and 'the runbook path' (the literal
+  `--tenant` command; an e-mail from another tenant or unknown is refused with exit 2, nothing revoked, the address
+  never printed). Staff identity refused: `test/ops-reset-second-factor.test.ts:298`.
+Depends at release on M10-13a: the runbook takes the clinic's tenant id from the operations register, which
+`npm run ops:create-tenant` (M10-13a) fills; until that tool exists an operator has no supported way to read a tenant
+id (independent-reviewer round 2, MEDIUM). Both land before the M10 release.
+Not done here: the notice e-mail to the person is not sent in production until the SMTP sender lands (M10-13a-mail).
+A removed Membership is refused too (test added after the isolation re-audit; mutation of the active check goes red).
+Gates: the task files 31/31; second-factor and operator tests 183/183; typecheck, lint, boundaries, check:repo.
+Reviewers: isolation-auditor SAFE TO MERGE (4 mutations, all caught; lows fixed: handle wording, fixed message for
+unreadable arguments; re-audit after round 1 SAFE TO MERGE); independent-reviewer round 1 NOT READY (runbook HIGH),
+round 2: HIGH fixed, criteria 1 and 3 PASS, criterion 2 waits on M10-13a's create-tenant tool as noted above.
 
 ## M10-15 Browser gate on GitHub in shards
 Status: todo · Depends on: none · Migration: no · Decisions: none (owner approved the `.github/` change 2026-12-21)

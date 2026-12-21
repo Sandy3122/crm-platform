@@ -23,6 +23,8 @@
     "start:worker": "node src/app/worker.ts",
     "dev:worker": "NODE_ENV=development node --env-file-if-exists=.env.local src/app/worker.ts",
     "ops:clear-ip-allowlist": "node tools/ops/clear-ip-allowlist.ts",
+    "ops:create-operator-identity": "node tools/ops/create-operator-identity.ts",
+    "ops:reset-second-factor": "node tools/ops/reset-second-factor.ts",
     "seed:dev": "NODE_ENV=development node --env-file-if-exists=.env.local tools/dev-seed.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",

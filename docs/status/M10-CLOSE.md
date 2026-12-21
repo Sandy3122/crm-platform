@@ -169,7 +169,9 @@ What does not hold: M10-08's exit criterion (ticked 2026-12-19) is false on the 
 2. HIGH — the Team screen silently widens a treating-scoped Doctor to the whole workspace on any save
    (`apps/web/src/screens/settings/team.tsx:52-58`). Patient privacy. -> M10-11 (first), fixed 2026-12-21 (PR #204).
 3. HIGH — a lost second factor has no production recovery: the reset tool needs an operator identity nothing
-   creates, an unset `CRM_OPERATOR_ISSUERS` silently means nobody, and the PADR-091 runbook is missing. -> M10-14.
+   creates, an unset `CRM_OPERATOR_ISSUERS` silently means nobody, and the PADR-091 runbook is missing. -> M10-14,
+   fixed 2026-12-21 (`npm run ops:create-operator-identity`, the API refuses to start without a valid
+   `CRM_OPERATOR_ISSUERS`, runbook `docs/runbooks/second-factor-lost.md`).
 4. HIGH — on upgrade, an existing tenant's admin role never gets the new permissions (403 on operator access,
    service clients, sign-in policy). -> M10-12, fixed 2026-12-21 (worker tops up at start and hourly).
 5. MEDIUM — CI: the browser gate has no GitHub result (above). -> M10-15 (owner approved the `.github/` change).
@@ -189,7 +191,8 @@ What does not hold: M10-08's exit criterion (ticked 2026-12-19) is false on the 
 ### Upgrade notes for the eventual release (ships M9 and M10 over `release/M8`)
 Run migrations before the new API starts (minimum schema 62). New required production settings, or the API refuses
 to start: `CRM_HTTP_TRUST_PROXY_HOPS`, the four `CRM_SERVICE_TOKEN_*` settings, `CRM_SECOND_FACTOR_ENCRYPTION_KEY`
-(different from the address key), `CRM_WEBAUTHN_ORIGIN` and `CRM_WEBAUTHN_RP_ID`. Losing that encryption key or
+(different from the address key), `CRM_WEBAUTHN_ORIGIN`, `CRM_WEBAUTHN_RP_ID` and `CRM_OPERATOR_ISSUERS` (the
+https issuers of platform operators; M10-14, needed to reset a lost second factor). Losing that encryption key or
 changing the relying-party ID later voids every enrolled second factor. The worker must be deployed and started with
 the API: at start and every hour it tops up each tenant's Tenant admin role with any catalogue permission it lacks
 (M10-12, automatic, audited as `access.admin_role_ensured`); until its first pass, an existing admin gets 403 on the

@@ -368,6 +368,8 @@ export const DEV_OPERATOR_ISSUER = 'https://ops.example.invalid/realms/support';
  * https URLs). Only an identity from one of them may ask for operator access, so a staff identity pasted by mistake is
  * refused (the platform's own e-mail sign-in issuer is not an https URL, so it can never be listed). Unset: nobody in
  * production (fails closed), the synthetic DEV_OPERATOR_ISSUER in development and test. Read at call time.
+ * M10-14: required in production; `assertApiProductionConfig` refuses to start the API when it is unset, empty or
+ * malformed (runbook docs/runbooks/second-factor-lost.md needs a listed issuer).
  */
 export function operatorIssuers(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = env.CRM_OPERATOR_ISSUERS;
@@ -396,6 +398,7 @@ export function operatorIssuers(env: NodeJS.ProcessEnv = process.env): string[] 
  * CRM_HTTP_TRUST_PROXY_HOPS: behind the load balancer, leaving it unset (default 0) makes req.ip the balancer's own
  * address for every caller, so the IP allow-list (M9-08) either matches everyone or locks everyone out, silently.
  * Any explicit value, 0 included (no balancer), is accepted: only "never decided" is refused.
+ * CRM_OPERATOR_ISSUERS (M10-14): a valid, non-empty list, or no lost second factor can ever be reset.
  */
 export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env): void {
   if (!isProductionEnv(env)) return;
@@ -411,6 +414,13 @@ export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env):
       throw new Error(
         `${name} must be set in production: service-client tokens are signed and checked with it`,
       );
+  // M10-14 (review HIGH-3, PADR-023/091): unset, nobody is an operator, so nobody can reset a lost second factor and the
+  // person stays locked out, silently. Refuse to start; a malformed value stops the start too (operatorIssuers throws,
+  // naming the setting, never its value), instead of failing on first use.
+  if (operatorIssuers(env).length === 0)
+    throw new Error(
+      'CRM_OPERATOR_ISSUERS must be set in production: the https sign-in issuers of platform operators (comma-separated)',
+    );
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

@@ -8,6 +8,8 @@ import { assertApiProductionConfig } from '../src/platform/config/index.ts';
 const COMPLETE: NodeJS.ProcessEnv = {
   NODE_ENV: 'production',
   CRM_HTTP_TRUST_PROXY_HOPS: '1',
+  // M10-14: production also needs the operator issuers (fixture upkeep so this file's "valid" config stays valid)
+  CRM_OPERATOR_ISSUERS: 'https://ops.example.invalid/realms/prod-sim',
   CRM_SERVICE_TOKEN_SIGNING_KEY: '{"kty":"EC","crv":"P-256","x":"x","y":"y","d":"d"}',
   CRM_SERVICE_TOKEN_SIGNING_KEY_KID: 'platform-key-1',
   CRM_SERVICE_TOKEN_ISSUER: 'https://id.example.com/',

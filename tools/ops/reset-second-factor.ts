@@ -1,32 +1,39 @@
 // Operator command (M10-04, PADR-091 point 6): recover a person who lost their second factor (a lost or reset phone).
 // Not an HTTP route; run on an operations host with the API's database settings, after verifying the person through the
-// support ticket (runbook "second factor lost").
+// support ticket (runbook: docs/runbooks/second-factor-lost.md). Your --operator id comes from
+// tools/ops/create-operator-identity.ts (run once per operator).
 //
-//   node tools/ops/reset-second-factor.ts --target <identity uuid of the person> --operator <your operator identity uuid> \
+//   npm run ops:reset-second-factor -- --tenant <tenant uuid> --operator <your operator identity uuid> \
 //     --ticket <OPS-1234> --reason <reason code>
+//       then type the person's sign-in e-mail address as one line on STDIN (never a flag: argv shows in the process
+//       list and the shell history). It must belong to an ACTIVE staff member of that tenant, or nothing changes.
+//   npm run ops:reset-second-factor -- --target <identity uuid of the person> --operator ... --ticket ... --reason ...
+//       the same, when you already have the person's identity id. --tenant and --target together are refused.
 //
-// It revokes EVERY second-factor credential of the target (never deleted), ends the target's live sessions in every
-// tenant they belong to (so they sign in again and enrol a new factor), writes one audit row in each of those tenants
-// (your operator id, the ticket and the reason) and e-mails the target a notice when a mail sender is configured.
-// Refused, with nothing changed: resetting yourself, an operator identity that is not on the operator-issuer allow-list
-// (CRM_OPERATOR_ISSUERS), a ticket that is not like OPS-1234, a reason that is not a short lower-case code, an unknown
-// flag (the person to reset is --target, never --identity: that flag means "you" in the request tool). There is no second
-// approver yet (accepted at the current team size, PADR-091 Risks).
+// It revokes EVERY second-factor credential of the person (never deleted), ends their live sessions in every tenant they
+// belong to (so they sign in again and enrol a new factor), writes one audit row in each of those tenants (your operator
+// id, the ticket and the reason) and e-mails the person a notice when a mail sender is configured.
+// Refused, with nothing changed: CRM_OPERATOR_ISSUERS not set (checked first), resetting yourself, an operator identity
+// that is not on the operator-issuer allow-list (CRM_OPERATOR_ISSUERS), an address with no active staff Membership in
+// the tenant (the address is never printed), a ticket that is not like OPS-1234, a reason that is not a short lower-case
+// code, an unknown flag (an --email flag; --identity, which means "you" in the request tool). There is no second approver
+// yet (accepted at the current team size, PADR-091 Risks): the runbook asks a second operator to confirm.
 // Exit codes: 0 done; 2 refused (nothing changed); 3 INCOMPLETE (credentials revoked, but some tenants failed: their
 // names are printed; run the same command again, it is safe to repeat).
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/reset-second-factor.ts ...
+import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { createDevFileMailer } from '../../src/app/dev-mail.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
-import { staffSignInEmails } from '../../src/platform/identity/index.ts';
+import { staffIdentityByEmail, staffSignInEmails } from '../../src/platform/identity/index.ts';
 import { resetSecondFactor, SecondFactorResetRefused } from '../../src/platform/identity/second-factor.ts';
-import { uuidv7 } from '../../src/platform/ids.ts';
+import { isUuid, uuidv7 } from '../../src/platform/ids.ts';
 import { unconfiguredMailer } from '../../src/platform/mail/index.ts';
 
 const USAGE =
-  'usage: node tools/ops/reset-second-factor.ts --target <identity uuid> --operator <operator identity uuid> --ticket <OPS-1234> --reason <code>';
+  'usage: npm run ops:reset-second-factor -- (--tenant <tenant uuid> | --target <identity uuid>) --operator <operator identity uuid> --ticket <OPS-1234> --reason <code>   (with --tenant: the e-mail address on stdin)';
 
 function fail(message: string): never {
   console.error(message);
@@ -34,11 +41,12 @@ function fail(message: string): never {
   process.exit(2);
 }
 
-let args: { target?: string; operator?: string; ticket?: string; reason?: string };
+let args: { target?: string; tenant?: string; operator?: string; ticket?: string; reason?: string };
 try {
   args = parseArgs({
     options: {
       target: { type: 'string' },
+      tenant: { type: 'string' },
       operator: { type: 'string' },
       ticket: { type: 'string' },
       reason: { type: 'string' },
@@ -46,21 +54,64 @@ try {
     strict: true,
     allowPositionals: false,
   }).values;
-} catch (e) {
-  fail(e instanceof Error ? e.message : 'unreadable arguments');
+} catch {
+  // a fixed message: never echo a stray argument (it could be an address pasted as a flag)
+  fail('unreadable arguments: an unknown flag, a missing value or an extra word');
 }
-if (!args.target) fail('--target is required (the identity id of the person to reset)');
+if (args.tenant !== undefined && args.target !== undefined)
+  fail('give either --tenant (with the e-mail address on stdin) or --target, not both');
+if (args.tenant === undefined && !args.target)
+  fail(
+    '--tenant is required (the tenant uuid; the e-mail address goes on stdin), or --target <identity uuid>',
+  );
+if (args.tenant !== undefined && !isUuid(args.tenant)) fail('--tenant must be one tenant id (a uuid)');
 if (!args.operator) fail('--operator is required (your operator identity id)');
 if (!args.ticket) fail('--ticket is required (the support ticket that asked for this, like OPS-1234)');
 if (!args.reason) fail('--reason is required (a short code, for example lost_device)');
+
+/** the first line of stdin (the person's address); never echoed by this tool */
+async function readAddressLine(): Promise<string> {
+  if (process.stdin.isTTY) process.stderr.write("The person's sign-in e-mail address: ");
+  const rl = createInterface({ input: process.stdin, terminal: false });
+  try {
+    for await (const line of rl) return line.trim();
+    return '';
+  } finally {
+    rl.close();
+  }
+}
 
 // the settings come only from the environment it is given (the API's), never from a local file
 const config = loadConfig();
 const db = new Database(config.db);
 const correlationId = uuidv7();
+// with --tenant: the person is named by the address, resolved as the sign-in does, only within that tenant's staff
+let targetId = args.target ?? '';
+if (args.tenant !== undefined) {
+  const email = await readAddressLine();
+  if (!email) fail('no e-mail address on stdin (type it as one line)');
+  if (!config.identity)
+    fail('CRM_IDENTITY_HMAC_KEY and CRM_IDENTITY_ENCRYPTION_KEY are not set: cannot look up the address');
+  let found: string | null;
+  try {
+    found = await staffIdentityByEmail(db, config.identity, {
+      tenantId: args.tenant,
+      email,
+      now: systemClock.now(),
+    });
+  } catch (e) {
+    await db.close();
+    throw e;
+  }
+  if (!found) {
+    await db.close();
+    fail('no active staff member of that tenant signs in with that address: nothing changed');
+  }
+  targetId = found;
+}
 try {
   const result = await resetSecondFactor(db, {
-    targetIdentityId: args.target,
+    targetIdentityId: targetId,
     operatorIdentityId: args.operator,
     ticketCode: args.ticket,
     reasonCode: args.reason,
