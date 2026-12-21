@@ -814,15 +814,41 @@ Reviewers: isolation-auditor SAFE TO MERGE (4 mutations, all caught; lows fixed:
 unreadable arguments; re-audit after round 1 SAFE TO MERGE); independent-reviewer round 1 NOT READY (runbook HIGH),
 round 2: HIGH fixed, criteria 1 and 3 PASS, criterion 2 waits on M10-13a's create-tenant tool as noted above.
 
-## M10-15 Browser gate on GitHub in shards
-Status: todo · Depends on: none · Migration: no · Decisions: none (owner approved the `.github/` change 2026-12-21)
+## M10-15 Browser gate on GitHub in shards, run only at the milestone close
+Status: in progress (Claude Code), branch `m10-15-browser-gate-milestone-only` · Depends on: none · Migration: no · Decisions: none (owner approved the `.github/` change 2026-12-21)
 The browser gate (`.github/workflows/ci.yml:121-143`) has had no result on `main` since 2026-11-13: GitHub stops the
-runner about five minutes into the Playwright step ("the runner has received a shutdown signal"), and pull requests
-skip it. Split it into parallel shards (`playwright test --shard=i/n`), each well under the limit, on push to `main`,
-nightly and on demand; `release gates` needs every shard.
-- [ ] One green run of every shard on `main`, and the `release gates` job green on that run.
-- [ ] No test removed or weakened; the shard count and the reason are in the workflow comment.
-Reviewers: independent-reviewer (CI change).
+runner partway through the Playwright step ("the runner has received a shutdown signal"), and pull requests skip it.
+Cause found in the plan (`.orchestration/M10-15/03-plan.md`): contexts opened with `browser.newContext()` stay open for
+the worker's lifetime and starve the runner. Fix: close them in one auto fixture, and split the gate into 4 shards.
+**Owner change 2026-12-21** ("why are we running playwright scripts all the time, we need to run only at the end of
+milestone"): the browser gate no longer runs on push to `main` or nightly; it runs only when started by hand
+(`workflow_dispatch`), once at each milestone close. Task PRs and merges run no browser tests.
+- [ ] One green dispatched run of every shard at the M10 close (`gh workflow run ci.yml --ref main`).
+- [x] No test removed or weakened; the shard count and the reason are in the workflow comment.
+  Evidence: no `*.spec.ts` changed; `playwright test --list --grep-invert screenshots` lists 2,235 tests in 62 files before
+  and after; the shards list 576 + 544 + 593 + 522 = 2,235; retries stay 0. Comment at the `browser` job in
+  `.github/workflows/ci.yml`.
+Built: `apps/web/tests/fixtures.ts` auto fixture `_closeLeakedContexts` (closes, after each test, only the contexts that
+test opened); `.github/workflows/ci.yml`: no nightly schedule; `web` = build + bundle budget on every event; new `browser`
+job (workflow_dispatch only, 4 shards, `--workers=2`, 30-min cap, fail-fast off, memory printed, blob reports) and
+`browser-report` (merged HTML, not a gate); `release gates` needs `browser`; a run on main is no longer cancelled by the next
+merge. `tools/ci-local.ts`: `npm run ci` skips Playwright unless `--browser` (AGENTS.md and WORKFLOW.md say so).
+Known at the close: on a dispatched run gitleaks scans the whole history and stops at 19 synthetic fixtures, so the
+`release gates` job is red there for that reason only (M10-17); criterion 1 asks for green shards, which that does not touch.
+Not proven until the close: the leak fix itself and the 30-minute cap per shard (shard 3 has 593 tests in 8 files); 11 tests
+failed in the last finished run (2026-12-14) and any that still fail are real races to fix, never retry or skip.
+Reviewers: independent-reviewer — criterion 2 PROVEN, workflow PASS, fixture PASS; HIGH (local `npm run ci` still ran every
+browser test) fixed here; MEDIUM (gitleaks red on dispatch not recorded) recorded here and as M10-17. Open lows:
+`session.spec.ts` closes its own context only on the happy path; `release gates` accepts `skipped` for `browser` on every
+event (dispatch cannot skip it in practice); a queued run on main can still be replaced by a newer one.
+
+## M10-17 Secret scan: mark the 19 synthetic fixtures as known (gitleaks, full-history runs)
+Status: todo · Depends on: M10-15 · Migration: no · Decisions: none · Owner approval needed (security-gate change)
+On a full-history scan (dispatched run) gitleaks finds 19 hits (`generic-api-key`, `jwt`), all synthetic fixtures in
+`test/*.test.ts`, `apps/web/tests/settings-unite.spec.ts`, `apps/web/COMPONENTS.md` and `log.test.ts` (run 50596081160).
+Add their fingerprints to `.gitleaksignore` (each one checked to be synthetic), so the milestone run's `release gates` can be
+green. Owner decision 2026-12-21: a follow-up task, approved separately.
+- [ ] A dispatched run's secret scan passes, with each ignored fingerprint listed and checked as synthetic.
 
 ## M10-16 Role-change audit records each scope (follow-up from M10-11)
 Status: done (Claude Code), branch `m10-16-audit-scope`; plan approved by the owner 2026-12-21

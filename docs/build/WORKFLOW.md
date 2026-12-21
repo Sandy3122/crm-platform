@@ -45,6 +45,7 @@ the checks; models are chosen by risk tier to keep usage low. Design, roles, too
 ## Verification is the agent's job, evidence is the output
 
 - Every task ends with `npm run ci` green and the evidence written into the task file (commands and summary lines).
+- Browser tests (Playwright) run only at a milestone close: `npm run ci -- --browser` or the dispatched GitHub run (owner, 2026-12-21).
 - Proofs: PASS only when each criterion has a passing test and `independent-reviewer` agrees; concurrency proofs run
   five times. Results go to `docs/status/PROOFS.md`.
 - Independent review comes from a context that did not write the change (a subagent, a new session, or another tool).
