@@ -43,7 +43,18 @@ export interface ApiClientOptions {
   sleep?: (ms: number) => Promise<void>;
   /** a request was refused 401 outside sign-in: the session has ended */
   onSessionEnded?: () => void;
+  /**
+   * `true`: a read was refused 403 `second_factor_required`, which on a read can only be the sign-in policy hold (the
+   * few writes that use the same code as a ten-minute step-up are worded by their own screens). `false`: the session
+   * just verified a second factor, so the hold is over (the screens then read again).
+   */
+  onPolicyHold?: (held: boolean) => void;
 }
+
+/** The answers that prove a second factor for this session (the hold ends when one of them succeeds). */
+const VERIFY = new Set(['/v1/me/second-factor/verify', '/v1/me/second-factor/passkey/authenticate/verify']);
+/** Reads that stay allowed while a session is held: a refusal there is not the hold. */
+const HELD_OK = ['/v1/me/second-factor/', '/v1/auth/'];
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -100,8 +111,21 @@ export function createApiClient(opts: ApiClientOptions = {}) {
       if (csrf) request.headers.set(CSRF_HEADER, csrf);
       return request;
     },
-    onResponse({ response, schemaPath }) {
+    async onResponse({ request, response, schemaPath }) {
       if (response.status === 401 && !SIGN_IN.has(schemaPath)) opts.onSessionEnded?.();
+      if (response.ok && VERIFY.has(schemaPath)) opts.onPolicyHold?.(false);
+      // a read that is answered means the session is not held (any more): another tab verified, or an admin loosened
+      // the policy. Without this a late or polling read could keep the dialog open after the hold is over.
+      if (response.ok && request.method === 'GET' && !HELD_OK.some((p) => schemaPath.startsWith(p)))
+        opts.onPolicyHold?.(false);
+      if (
+        response.status === 403 &&
+        request.method === 'GET' &&
+        !HELD_OK.some((p) => schemaPath.startsWith(p))
+      ) {
+        // read from a clone, so the caller can still read the answer
+        if ((await apiErrorFrom(response)).code === 'second_factor_required') opts.onPolicyHold?.(true);
+      }
       return undefined;
     },
   };
@@ -125,14 +149,21 @@ export const etagOf = (res: Response): string | null => res.headers.get('etag');
 
 let shared: ApiClient | null = null;
 let sessionEnded: () => void = () => {};
+let policyHold: (held: boolean) => void = () => {};
 
-/** The app's client; main.tsx sets what happens when the session ends. */
+/** The app's client; main.tsx sets what happens when the session ends or is held by the sign-in policy. */
 export function api(): ApiClient {
-  shared ??= createApiClient({ onSessionEnded: () => sessionEnded() });
+  shared ??= createApiClient({
+    onSessionEnded: () => sessionEnded(),
+    onPolicyHold: (held) => policyHold(held),
+  });
   return shared;
 }
 export function onSessionEnded(fn: () => void): void {
   sessionEnded = fn;
+}
+export function onPolicyHold(fn: (held: boolean) => void): void {
+  policyHold = fn;
 }
 
 export { ApiError };

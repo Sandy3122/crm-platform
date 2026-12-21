@@ -6,6 +6,7 @@
 //   - forgetCachedRecords(): a Contact was erased. The session and the drafts stay, but every cached answer goes and
 //     the screens that are on display read again, in this tab and the others.
 // Both tell the other tabs over one BroadcastChannel, with two messages; nothing in a message carries data.
+import { policyHold } from './hold';
 import { queryClient } from './query';
 import { sessionStore } from './session';
 
@@ -28,6 +29,7 @@ function clearLocal(): void {
   forgetAnswers();
   for (const reset of clearables) reset();
   sessionStore.set(null);
+  policyHold.clear();
 }
 
 /**

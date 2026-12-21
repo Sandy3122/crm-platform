@@ -17,7 +17,6 @@
 //   just confirmed shows at once even while the list is read again.
 import { Fingerprint, KeyRound, Smartphone, Trash2 } from 'lucide-react';
 import { type FormEvent, useRef, useState } from 'react';
-import { ApiError, problemMessage } from '@/api/errors';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -30,7 +29,6 @@ import { textLink } from '@/records/link-style';
 import { useLocations } from '@/records/lookups';
 import { RecordProblem } from '@/records/record-states';
 import {
-  PasskeyCeremonyError,
   passkeysSupported,
   useBeginTotpEnrollment,
   useConfirmTotp,
@@ -42,6 +40,7 @@ import {
   useVerifySecondFactor,
   useVerifyWithPasskey,
 } from '@/records/second-factor';
+import { passkeyRefusal, refusal } from '@/records/second-factor-words';
 import { t } from '@/records/t';
 import { SettingsPage } from './frame';
 
@@ -56,78 +55,6 @@ interface Pending {
   secret: string;
   uri: string | null;
   expires_at: string;
-}
-
-/** Words for a refusal on this screen. */
-function refusal(error: unknown): string {
-  if (!(error instanceof ApiError)) {
-    return t(
-      'settings.secondFactor.offline',
-      'We could not reach the server. Check your connection and try again.',
-    );
-  }
-  if (error.status === 403 && error.code === 'second_factor_required') {
-    return t(
-      'settings.secondFactor.needsVerify',
-      'This needs a second factor verified in the last 10 minutes. Use the Verify your second factor section on this page, then try again.',
-    );
-  }
-  const first = error.fieldErrors[0];
-  if (first?.field === 'code' && first.code === 'not_accepted') {
-    return t(
-      'settings.secondFactor.notAccepted',
-      'That code was not accepted. Check the code in your app and try again.',
-    );
-  }
-  if (first?.field === 'id' && first.code === 'expired') {
-    return t(
-      'settings.secondFactor.expired',
-      'This setup took longer than 10 minutes and has expired. Start again.',
-    );
-  }
-  if (first?.field === 'kind' && first.code === 'too_many_credentials') {
-    return t(
-      'settings.secondFactor.tooMany',
-      'You already have two second factors (authenticator apps or passkeys). Remove one before adding another.',
-    );
-  }
-  if (error.status === 429) {
-    return t('settings.secondFactor.blocked', 'Too many wrong codes. Wait about 15 minutes and try again.');
-  }
-  return problemMessage(error);
-}
-
-/** Words for a refusal of a passkey step; null when the person simply closed the browser's prompt (nothing to say). */
-function passkeyRefusal(error: unknown): string | null {
-  if (error instanceof PasskeyCeremonyError) {
-    if (error.outcome === 'cancelled') return null;
-    if (error.outcome === 'already_registered') {
-      return t(
-        'settings.secondFactor.passkey.already',
-        'This device already has a passkey for your account. Use another device or security key, or remove the old passkey first.',
-      );
-    }
-    return t(
-      'settings.secondFactor.passkey.failed',
-      'Your browser could not finish the passkey step. Try again, or use an authenticator app.',
-    );
-  }
-  if (error instanceof ApiError) {
-    const first = error.fieldErrors[0];
-    if (first?.field === 'response' && first.code === 'not_accepted') {
-      return t('settings.secondFactor.passkey.notAccepted', 'That passkey was not accepted. Try again.');
-    }
-    if (first?.field === 'kind' && first.code === 'no_passkey') {
-      return t('settings.secondFactor.passkey.none', 'You have no passkey yet. Add one first.');
-    }
-    if (error.status === 429) {
-      return t(
-        'settings.secondFactor.passkey.blocked',
-        'Too many attempts. Wait about 15 minutes and try again.',
-      );
-    }
-  }
-  return refusal(error);
 }
 
 export function Component() {

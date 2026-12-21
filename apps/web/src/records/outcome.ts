@@ -6,16 +6,21 @@ import { ApiError } from '../api/errors';
  * - forbidden: 403, the caller lacks the permission. The designed "not permitted" state.
  * - ip_blocked: 403 `ip_not_allowed`. The workspace limits access to listed addresses and this one is not on the
  *   list (M9-08). Not the same as lacking a permission, so it has its own words and no retry.
+ * - second_factor: 403 `second_factor_required` (M10-19). The sign-in policy holds this session until the person
+ *   confirms a second factor; one app-wide dialog asks, so the screen only says it is waiting. Not a missing permission.
  * - not_found: 404. Unknown, not-yours and malformed ids all answer the same 404, so they share one state and
  *   one wording: the screen never reveals which of them it was.
  * - erased: 410. The record was erased; the screen shows that and no data.
  * - error: anything else (server, rate limit, network). Shown with a retry and the correlation id.
  */
-export type RecordOutcome = 'forbidden' | 'ip_blocked' | 'not_found' | 'erased' | 'error';
+export type RecordOutcome = 'forbidden' | 'ip_blocked' | 'second_factor' | 'not_found' | 'erased' | 'error';
 
 export function outcomeOf(error: unknown): RecordOutcome {
   if (error instanceof ApiError) {
-    if (error.status === 403) return error.code === 'ip_not_allowed' ? 'ip_blocked' : 'forbidden';
+    if (error.status === 403) {
+      if (error.code === 'ip_not_allowed') return 'ip_blocked';
+      return error.code === 'second_factor_required' ? 'second_factor' : 'forbidden';
+    }
     if (error.status === 404) return 'not_found';
     if (error.status === 410) return 'erased';
   }

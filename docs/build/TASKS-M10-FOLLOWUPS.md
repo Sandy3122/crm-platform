@@ -29,10 +29,24 @@ while the default is still loading or failed, a text field shows Normal although
 direction); an admin without `health_data.view` on a health-default workspace gets the generic permission message.
 
 ## M10-19 Sign-in policy screen (review 3, M1; M10-08 criterion 1)
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-095
+Status: done 2026-12-21 (Claude Code), branch `m10-19-sign-in-policy-screen` · Depends on: none · Migration: no · Decisions: PADR-095
 PADR-095 says the admin tightens the sign-in policy "in the product"; no screen does it, and the web app breaks when
 the policy is tightened.
-- [ ] A tenant admin changes the sign-in policy on a Settings screen; staff then sign in under the new policy.
+- [x] A tenant admin changes the sign-in policy on a Settings screen; staff then sign in under the new policy.
+  Built: Settings > Account > Sign-in policy (`sign_in_policy.manage`): four choices, a tighter one asks first and
+  says it applies to your own session now. When the policy holds a session, one "Confirm it's you" dialog (app shell)
+  verifies with an authenticator code or a passkey and the screens read again; it offers Sign out and links to
+  Second factor for someone with none set up. `second_factor_required` has its own words everywhere and is no longer
+  shown as "not permitted". The server's enforcement is unchanged (M10-04b, already tested in the backend suite).
+  Evidence: `apps/web/tests/settings-sign-in-policy.spec.ts` (the admin's choice sends exactly
+  `{"required_methods":["totp","passkey"]}` with CSRF and Idempotency-Key; not-permitted state; a held session sees
+  the dialog, a code verify POSTs `/v1/me/second-factor/verify` and the screen loads; axe on the screen and the
+  dialog), `src/api/client.test.ts` (a held read raises the hold, an answered read ends it, a held write does not),
+  `src/records/sign-in-policy.test.ts`. Runs (owner rule: by what changed): the new spec plus operator access 14/14;
+  `src/api` + `src/records` unit tests 140/140.
+  Review: `ui-reviewer` CHANGES (1 medium: a late or polling read could keep the dialog open after a verify), fixed;
+  open lows, named: a verify made on the Second factor screen does not re-read the shell's failed reads (they read
+  again when the person moves on); the wrong-method message has no test (wording).
 
 ## M10-20 Clinic admin template can give roles to the people it invites (review 3, M3)
 Status: todo · Depends on: none · Migration: no · Decisions: PADR-007 (template matrix change, owner-approved here)
