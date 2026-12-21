@@ -142,6 +142,12 @@ export const routes: RouteObject[] = [
         handle: title('title.signIn', 'Sign in'),
       },
       {
+        // the staff invite link (M10-13b): no session needed and no sign-in redirect; the page redeems the link
+        path: 'invite',
+        lazy: () => import('./pages/invite.tsx'),
+        handle: title('title.invite', 'Join your team'),
+      },
+      {
         element: <AppShell />,
         loader: requireSession,
         errorElement: <SessionCheckError />,

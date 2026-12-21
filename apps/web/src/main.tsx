@@ -17,7 +17,9 @@ import './lib/i18n';
 import './index.css';
 
 const toSignIn = () => {
-  if (window.location.pathname !== '/sign-in') void router.navigate('/sign-in', { replace: true });
+  // the invite page (M10-13b) is outside the signed-in app, like sign-in: nothing there sends a person to sign-in
+  const here = window.location.pathname;
+  if (here !== '/sign-in' && here !== '/invite') void router.navigate('/sign-in', { replace: true });
 };
 // a 401 outside sign-in: the session ended (idle, overall limit, logout elsewhere)
 onSessionEnded(() => {
@@ -27,7 +29,8 @@ onSessionEnded(() => {
 });
 // another tab signed out, switched tenant or signed in as someone else
 listenForClears(() => {
-  if (window.location.pathname === '/sign-in') return;
+  // sign-in and the invite page are where a person is signed out: another tab clearing must not move them
+  if (window.location.pathname === '/sign-in' || window.location.pathname === '/invite') return;
   signInContext.set({ reason: 'signed_out_elsewhere', returnTo: null });
   toSignIn();
 });
