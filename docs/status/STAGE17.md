@@ -959,4 +959,8 @@ Owner decisions recorded:
     `roles.assign` (PADR-096, accepted by the owner; `roles.manage` keeps field visibility, break-glass revoke and the
     last-admin guard), with `forms.submit` so it can give Front desk and Call centre; existing tenants are topped up
     only by the operator command `tools/ops/backfill-role-templates.ts`; invites are limited per hour per admin and
-    per workspace. Next: M10-21 (Doctor template and break-glass), M10-22 (service-client roles), then M11.
+    per workspace. M10-20 merged (PR #219). **M10-21 built** on `m10-21-doctor-break-glass`: the Doctor template holds
+    `break_glass.use`; a tenant admin switches it per role on Settings > Field visibility ("Emergency access"); it now
+    counts in any scope (owner decision 2026-12-21), so a doctor given the role for their own patients can use it;
+    the operator backfill adds it to older tenants' Doctor roles but never undoes a hand switch or touches a hand-made
+    role. Next: M10-22 (service-client roles), then M11.
