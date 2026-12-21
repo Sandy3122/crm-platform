@@ -80,6 +80,7 @@ test.describe('sign-in policy', () => {
     const dialog = page.getByRole('dialog', { name: 'Confirm it’s you' });
     await expect(dialog).toBeVisible();
     await expect(page.getByRole('radiogroup')).toHaveCount(0);
+    await expectNoSeriousViolations(page);
     await dialog.getByLabel('Code from your authenticator app').fill(CODE);
     await dialog.getByRole('button', { name: 'Verify', exact: true }).click();
 
