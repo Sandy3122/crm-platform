@@ -504,7 +504,8 @@ export function DataTable<TData>({
                             sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined
                           }
                           className={cn(
-                            'sticky top-0 z-10 bg-[var(--color-surface)] whitespace-nowrap',
+                            // tighter side padding on a phone, so a few columns fit the screen whatever width the text takes there
+                            'sticky top-0 z-10 bg-[var(--color-surface)] px-2 whitespace-nowrap sm:px-3',
                             density === 'compact' && 'h-9',
                             end && 'text-end',
                             column.columnDef.meta?.hideBelowSm && 'hidden sm:table-cell',
@@ -608,7 +609,7 @@ export function DataTable<TData>({
                               <TableCell
                                 key={cell.id}
                                 className={cn(
-                                  'truncate',
+                                  'truncate px-2 sm:px-3',
                                   cell.column.columnDef.meta?.align === 'end' && 'text-end tabular-nums',
                                   cell.column.columnDef.meta?.hideBelowSm && 'hidden sm:table-cell',
                                 )}

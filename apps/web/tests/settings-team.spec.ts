@@ -113,6 +113,7 @@ test.describe('team', () => {
     await expect(sheet.getByRole('button', { name: /Role$/ }).first()).toContainText('Test front desk');
     await sheet.getByRole('button', { name: 'Add a role' }).click();
     await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Role', 'Test admin');
+    await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Applies to', 'Whole workspace');
     await sheet.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Roles updated')).toBeVisible();
     expectWrite(api.sent[0], {
@@ -156,6 +157,7 @@ test.describe('team', () => {
     await expect(sheet.getByRole('button', { name: /Applies to$/ }).first()).toContainText('Contacts they treat');
     await sheet.getByRole('button', { name: 'Add a role' }).click();
     await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Role', 'Test front desk');
+    await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Applies to', 'Whole workspace');
     await sheet.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Roles updated')).toBeVisible();
     expectWrite(api.sent[0], {
@@ -204,11 +206,13 @@ test.describe('team', () => {
     const sheet = page.getByRole('dialog', { name: 'Roles' });
     await sheet.getByRole('button', { name: 'Add a role' }).click();
     await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Role', 'Test front desk');
+    await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Applies to', 'Whole workspace');
     await sheet.getByRole('button', { name: 'Save changes' }).click();
     await sheet.getByRole('button', { name: 'Reload' }).click();
     await expect(sheet.getByRole('button', { name: /Applies to$/ }).first()).toContainText('Contacts they treat');
     await sheet.getByRole('button', { name: 'Add a role' }).click();
     await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Role', 'Test front desk');
+    await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Applies to', 'Whole workspace');
     await sheet.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Roles updated')).toBeVisible();
     expectWrite(api.sent[1], {
@@ -333,6 +337,7 @@ test.describe('team', () => {
     const sheet = page.getByRole('dialog', { name: 'Roles' });
     await sheet.getByRole('button', { name: 'Add a role' }).click();
     await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Role', 'Test admin');
+    await chooseOption(page, sheet.locator('div.rounded-\\[var\\(--radius-panel\\)\\]').nth(1), 'Applies to', 'Whole workspace');
     await sheet.getByRole('button', { name: 'Save changes' }).click();
     await expect(sheet.getByText('The same role is listed twice for the same place.')).toBeVisible();
     expect(api.sent).toHaveLength(0);

@@ -843,12 +843,18 @@ browser test) fixed here; MEDIUM (gitleaks red on dispatch not recorded) recorde
 event (dispatch cannot skip it in practice); a queued run on main can still be replaced by a newer one.
 
 ## M10-17 Secret scan: mark the 19 synthetic fixtures as known (gitleaks, full-history runs)
-Status: todo · Depends on: M10-15 · Migration: no · Decisions: none · Owner approval needed (security-gate change)
+Status: built (Claude Code), on branch `m10-close-browser-fixes` with the M10 close browser fixes (owner, 2026-12-21:
+work smartly, so the PR carries it instead of merging a red secret scan first) · Depends on: M10-15 · Migration: no ·
+Decisions: none · Owner approval given 2026-12-21 (security-gate change)
 On a full-history scan (dispatched run) gitleaks finds 19 hits (`generic-api-key`, `jwt`), all synthetic fixtures in
 `test/*.test.ts`, `apps/web/tests/settings-unite.spec.ts`, `apps/web/COMPONENTS.md` and `log.test.ts` (run 50596081160).
 Add their fingerprints to `.gitleaksignore` (each one checked to be synthetic), so the milestone run's `release gates` can be
 green. Owner decision 2026-12-21: a follow-up task, approved separately.
 - [ ] A dispatched run's secret scan passes, with each ignored fingerprint listed and checked as synthetic.
+  Evidence so far: `.gitleaksignore` lists all 19 fingerprints, each under a comment giving its reason (synthetic
+  Gallabox/Unite keys, synthetic recipient keys, a deliberately wrong key, the log-redaction sample token, one false
+  positive in `COMPONENTS.md` prose). Local `gitleaks git .` (8.30.1): 2,229 commits, no leaks. Box ticks on the
+  first green dispatched run.
 
 ## M10-16 Role-change audit records each scope (follow-up from M10-11)
 Status: done (Claude Code), branch `m10-16-audit-scope`; plan approved by the owner 2026-12-21

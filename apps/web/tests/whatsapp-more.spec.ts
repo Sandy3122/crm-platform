@@ -96,8 +96,13 @@ test.describe('focus after an action', () => {
 
 test.describe('one primary button, and none where it cannot work', () => {
   test('empty: one Connect a number; with a number: one, in the header; forbidden or failed: none', async ({ browser }) => {
-    expect(await (await visit(browser, world({ conns: [] }))).locator('[data-connect]').count()).toBe(1);
-    expect(await (await visit(browser, world())).locator('[data-connect]').count()).toBe(1);
+    // visit() returns once the title is drawn; the button only exists after the list arrives, so wait for the loaded state first
+    const empty = await visit(browser, world({ conns: [] }));
+    await expect(empty.getByText('No WhatsApp number connected yet')).toBeVisible();
+    await expect(empty.locator('[data-connect]')).toHaveCount(1);
+    const one = await visit(browser, world());
+    await expect(one.locator('li[data-connection-state]').first()).toBeVisible();
+    await expect(one.locator('[data-connect]')).toHaveCount(1);
     const forbidden = world();
     forbidden.readRefuse.connections = refuse(403, 'forbidden', 'x');
     const p1 = await visit(browser, forbidden);
