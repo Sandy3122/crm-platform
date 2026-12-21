@@ -6,10 +6,9 @@ import { assertApiProductionConfig, loadConfig } from '../platform/config/index.
 import { Database } from '../platform/db/index.ts';
 import { createEmailCodeProvider } from '../platform/identity/index.ts';
 import { createLogger } from '../platform/log/index.ts';
-import { unconfiguredMailer } from '../platform/mail/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { composeApi } from './compose.ts';
-import { createDevFileMailer } from './dev-mail.ts';
+import { configuredMailer } from './mailer.ts';
 import { messagingConfigWarnings } from './template-ports.ts';
 
 const config = loadConfig();
@@ -19,9 +18,10 @@ const logger = createLogger({ clock: systemClock });
 const log = logger.with({ tenantId: 'platform', correlationId: 'api-process' });
 const db = new Database(config.db);
 
-// Person sign-in (PADR-071) is served only when its keys are configured. Until the real mail sender exists (first
-// deployment) the mailer is the loud-failing one; in development CRM_DEV_MAIL_FILE writes the code to a local file.
-const mailer = config.devMailFile ? createDevFileMailer(config.devMailFile) : unconfiguredMailer;
+// Person sign-in (PADR-071) is served only when its keys are configured. Mail goes out over SMTP with TLS required
+// (PADR-094, CRM_SMTP_*; production refuses to start without it); in development CRM_DEV_MAIL_FILE writes the code to a
+// local file, and with neither set the mailer is the loud-failing one (outside production only).
+const mailer = configuredMailer(config);
 const identity = config.identity
   ? createEmailCodeProvider({
       db,
