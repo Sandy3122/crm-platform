@@ -4596,7 +4596,7 @@ paths:
       tags: [Memberships]
       summary: List the tenant's roles with what each holds, and the permission catalogue
       description: >
-        Needs `roles.manage`. Every role of the tenant with its permissions (key, owning module and description from
+        Needs `roles.manage` or `roles.assign`. Every role of the tenant with its permissions (key, owning module and description from
         the code catalogue) and the number of ACTIVE staff members holding it, plus the whole catalogue so a client
         can show what a role does not hold. `is_system` marks the Tenant admin system role, which nobody can change.
         Changing the three field-visibility permissions of a role is `POST /v1/roles/{id}/field-visibility`.
@@ -4685,7 +4685,7 @@ paths:
       tags: [Memberships]
       summary: Remove or reactivate a member, or set its whole set of roles (JSON Merge Patch)
       description: >
-        Needs `members.manage`; a change of roles also needs `roles.manage`. One change per request: `status`
+        Needs `members.manage`; a change of roles also needs `roles.manage` or `roles.assign`. One change per request: `status`
         (`removed` ends the member's sessions and drops its roles at once; `active` brings a removed member back
         with NO roles) or `role_assignments` (the whole new set, each a role for the tenant or for one Location).
         Nobody can give out more than they hold for that scope (403, and the denied attempt is audited). The mirror
@@ -5508,7 +5508,7 @@ paths:
       tags: [Security]
       summary: Read the tenant's sign-in policy
       description: >
-        Needs `sign_in_policy.manage`. The methods a tenant-admin identity (a Membership holding `roles.manage`,
+        Needs `sign_in_policy.manage`. The methods a tenant-admin identity (a Membership holding `roles.manage`, `roles.assign`,
         `operator_access.manage`, `service_clients.manage` or `sign_in_policy.manage` tenant-wide) must have verified on
         its session; any one of them is enough. A tenant that never set it answers `["email_otp"]`: the e-mail code
         alone, as before. Until a session satisfies the policy, every request except `/v1/me/second-factor/*`,

@@ -1,5 +1,6 @@
-// Team, roles and permissions (UI1-13; PADR-007, 013, 039, 040, 074): GET /v1/roles (roles.manage), GET /v1/members
-// and PATCH /v1/members/{id} (members.manage; a role change also needs roles.manage). M10-07: POST
+// Team, roles and permissions (UI1-13; PADR-007, 013, 039, 040, 074): GET /v1/roles (roles.manage or roles.assign),
+// GET /v1/members and PATCH /v1/members/{id} (members.manage; a role change also needs roles.manage or, since M10-20
+// and PADR-096, roles.assign). M10-07: POST
 // /v1/roles/{id}/field-visibility switches one of the three tier permissions on or off for one role (roles.manage,
 // the escalation rule and its mirror, the Tenant admin system role locked for everyone; any refusal is 403, audited). No version column: the ETag of
 // a Membership is a hash of its status and its role assignments, so it moves whatever route changed them. A write
@@ -29,6 +30,7 @@ import {
   type PermissionCatalogue,
   platformPermissions,
   removePermissionFromRole,
+  ROLE_ASSIGN_PERMISSIONS,
   replaceAssignments,
   takeAwayDecision,
   wouldRemoveLastAdmin,
@@ -204,6 +206,12 @@ function ifMatch(req: FastifyRequest): string {
   return m ? (m[1] as string) : String(raw);
 }
 
+/** roles.manage or roles.assign (M10-20, PADR-096): to read the roles and to change who holds them */
+async function requireRoleAssign(access: { can(permission: string): Promise<boolean> }): Promise<void> {
+  for (const p of ROLE_ASSIGN_PERMISSIONS) if (await access.can(p)) return;
+  throw new ProblemError('forbidden');
+}
+
 const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
 
 export function registerMemberRoutes(
@@ -268,7 +276,7 @@ export function registerMemberRoutes(
 
   app.get('/v1/roles', { schema: { response: { 200: roleListSchema } } }, async (req, reply) => {
     const body = await pipeline.run(req, async ({ tx, access }) => {
-      await access.require('roles.manage');
+      await requireRoleAssign(access);
       return {
         data: await rolesOf(tx),
         catalogue: catalogue
@@ -448,7 +456,7 @@ export function registerMemberRoutes(
           if (req.validationError) throw invalid(req.validationError);
           const b = req.body;
           await access.require('members.manage');
-          if (b.role_assignments !== undefined) await access.require('roles.manage');
+          if (b.role_assignments !== undefined) await requireRoleAssign(access);
           const id = req.params.id;
           if (!isUuid(id)) throw new ProblemError('not_found');
           // lock order: the tenant's admin lock first, then the Membership row (never the other way round)
