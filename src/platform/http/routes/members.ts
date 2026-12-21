@@ -24,12 +24,12 @@ import type { InviteService } from '../../identity/invite.ts';
 import { isUuid } from '../../ids.ts';
 import {
   addPermissionToRole,
-  FIELD_VISIBILITY_PERMISSIONS,
   type GrantScope,
   lockTenantAdmins,
   type PermissionCatalogue,
   platformPermissions,
   ROLE_ASSIGN_PERMISSIONS,
+  ROLE_SWITCH_PERMISSIONS,
   removePermissionFromRole,
   replaceAssignments,
   takeAwayDecision,
@@ -289,7 +289,7 @@ export function registerMemberRoutes(
   });
 
   interface FieldVisibilityBody {
-    permission: (typeof FIELD_VISIBILITY_PERMISSIONS)[number];
+    permission: (typeof ROLE_SWITCH_PERMISSIONS)[number];
     granted: boolean;
   }
   app.post<{ Params: { id: string }; Body: FieldVisibilityBody }>(
@@ -302,10 +302,10 @@ export function registerMemberRoutes(
           type: 'object',
           required: ['permission', 'granted'],
           additionalProperties: NOTHING,
-          // deliberately narrower than the catalogue: only the three tier permissions, so roles.manage and
-          // members.manage (and the last-admin guard) are never reached from here
+          // deliberately narrower than the catalogue: only the three tier permissions and break_glass.use (M10-21), so
+          // roles.manage and members.manage (and the last-admin guard) are never reached from here
           properties: {
-            permission: { type: 'string', enum: [...FIELD_VISIBILITY_PERMISSIONS] },
+            permission: { type: 'string', enum: [...ROLE_SWITCH_PERMISSIONS] },
             granted: { type: 'boolean' },
           },
         },
