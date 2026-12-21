@@ -496,7 +496,9 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     authenticated request; this no longer applies now that 000050 is committed and `npm run db:watch` applies it.
     Production go-live note: `CRM_HTTP_TRUST_PROXY_HOPS` must be set explicitly (M9-09 added a startup refusal for
     an unset value) to the real number of trusted proxies before any tenant turns this feature on. See
-    `docs/build/TASKS-M9.md` M9-07, M9-08, M9-09.
+    `docs/build/TASKS-M9.md` M9-07, M9-08, M9-09. Since M10-14, `CRM_OPERATOR_ISSUERS` is required the same way
+    (the API refuses to start when it is unset, empty or malformed): without it nobody can reset a lost second
+    factor (runbook `docs/runbooks/second-factor-lost.md`).
     Also the pre-M9 hotfix (STAGE17 item 44(a), Unite erasure recreation bug) is built and merged to main (PR #176):
     migration 000051, schema 51, a new `erased_patient` attention item instead of silently recreating an erased
     patient's Contact. See item 44 below for the residual gap this does not close.
@@ -916,3 +918,8 @@ Owner decisions recorded:
     M8-era admin therefore reaches the new security screens after the upgrade without a manual step. Tests written
     first: 5 on real PostgreSQL, including a real overlap and a real spawned worker. Detail: `docs/build/TASKS-M10.md`
     M10-12.
+65. **M10-14 built, 2026-12-21 (`/orchestrate`, branch `m10-14-second-factor-recovery`).** Closes review HIGH-3: a
+    supported tool creates an operator identity for a listed issuer, production refuses to start without
+    `CRM_OPERATOR_ISSUERS`, and `docs/runbooks/second-factor-lost.md` gives the exact steps. The reset can now name the
+    person by clinic and e-mail (typed on stdin), so an operator never needs SQL. Tests end to end on real PostgreSQL.
+    Go-live: `CRM_OPERATOR_ISSUERS` must be set. Detail: `docs/build/TASKS-M10.md` M10-14.
