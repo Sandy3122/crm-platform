@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-22 (M11-17 exit built on branch `m11-17-exit`; M11-14 in review as PR #242).
+Last updated: 2026-12-22 (M11-14 merged as #242 and #245; M11-17 exit built on branch `m11-17-exit`, PR #243).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,8 +11,8 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **10 of 15 milestones are built and released to `prod` (M1 to M10, plus the M10.1 follow-ups). M11 is closing:
-13 of its 17 tasks are done and merged, M11-01 was waived, M11-14 (offboarding) is merging, M11-16 is merged but stays
-in progress until the milestone browser run passes, and M11-17 (the exit) is built.**
+14 of its 17 tasks are done and merged, M11-01 was waived, M11-16 is merged but stays in progress until the
+milestone browser run is green, and M11-17 (the exit) is built.**
 Four milestones (M12 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
@@ -48,8 +48,8 @@ Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are me
 
 ## Current milestone: M11 in detail
 
-Task file: `docs/build/TASKS-M11.md`. Started 2026-12-22. Thirteen tasks are done and merged, M11-14 is merging (PR
-#242), M11-16 is merged and waits for the milestone browser run, M11-17 is built, and the own-words check (M11-01) was waived by the owner. Close note:
+Task file: `docs/build/TASKS-M11.md`. Started 2026-12-22. Fourteen tasks are done and merged (M11-14 as #242 and
+#245), M11-16 is merged and waits for a green milestone browser run, M11-17 is built, and the own-words check (M11-01) was waived by the owner. Close note:
 `docs/status/M11-CLOSE.md`.
 
 | Task | What it does | Status |
@@ -67,9 +67,9 @@ Task file: `docs/build/TASKS-M11.md`. Started 2026-12-22. Thirteen tasks are don
 | M11-11 | Export of a clinic's data (000068) | Merged |
 | M11-12 | Restore and move, part 1: configuration, contacts, companies (000069), PR #237 | Merged |
 | M11-13 | Restore and move, part 2: everything else, PR #238 | Merged |
-| M11-14 | Offboarding a clinic, with a person approving (000071), PR #242 | Merging; done after the follow-up test |
+| M11-14 | Offboarding a clinic, with a person approving (000071), PR #242 | Merged (#242, #245) |
 | M11-15 | Self-serve signup (backend) (000070), PR #241 | Merged |
-| M11-16 | Signup, billing and suspension screens (PRs #233, #236, #240) | In progress: all parts merged; waits for the milestone browser run (GitHub run 51025099903) |
+| M11-16 | Signup, billing and suspension screens (PRs #233, #236, #240) | In progress: all parts merged; waits for a green milestone browser run (8 spec fixes in #246, re-run dispatched) |
 | M11-17 | Exit: a new clinic from signup to its first WhatsApp message (test), proofs, close note | Built, PR open |
 
 ## What is pending
@@ -79,7 +79,7 @@ owner's settings.
 
 | Pending item | Why it matters | Who acts |
 |---|---|---|
-| Merge M11-14 (PR #242) and M11-17; the independent review; the milestone browser run; `release/M11` | M11 cannot close without them | Build |
+| Merge M11-17; the independent review; a green milestone browser run; `release/M11` | M11 cannot close without them | Build |
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
 | Reminders after a restore or a tenant move (patient safety) | A moved tenant and restored bookings get no reminders until the re-arm step is built (B11, M14) | Owner, then build |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
@@ -96,8 +96,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 ## What comes next
 
-1. Merge M11-14 (PR #242) and M11-17, then the independent review and the browser run, which close M11 and tag
-   `release/M11`.
+1. Merge M11-17, then the independent review and a green browser run, which close M11 and tag `release/M11`.
 2. Then M12 Public API docs, partner feed and sandbox (it also takes the A3 and A5 (2) gaps moved from M11).
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
    held up.

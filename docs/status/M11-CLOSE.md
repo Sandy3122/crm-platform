@@ -1,9 +1,8 @@
 # M11 Signup, plans, usage, lifecycle — close note (2026-12-22)
 
-**Current state: BUILT, close in progress.** Every M11 task is merged into `main` except M11-14 (offboarding, PR #242
-merging, migration 000071; marked done only after its follow-up test of the WhatsApp and Meta removal) and this task
-(M11-17, branch `m11-17-exit`). M11-16 is merged but stays in progress until the milestone browser run passes (GitHub
-run 51025099903). Still to do before `release/M11`: merge
+**Current state: BUILT, close in progress.** Every M11 task is merged into `main` except this task (M11-17, branch
+`m11-17-exit`). M11-14 (offboarding) is done: merged as PRs #242 and #245, migration 000071, catalog rule abd1ca8b.
+M11-16 is merged but stays in progress until the milestone browser run is green (section 6). Still to do before `release/M11`: merge
 PR #242 and this branch, the independent review of the whole milestone, and the milestone-close browser run
 (`npm run ci -- --browser` or the dispatched GitHub run). Those three are the orchestrator's steps, not this
 branch's. Task file: `docs/build/TASKS-M11.md`. Everything was built under the owner's standing instruction of
@@ -27,7 +26,7 @@ decisions").
 | M11-11 | Tenant export (PADR-030 format) through the files helper, `exports_per_day`, download through the API | #235 | 000068 |
 | M11-12 | Restore and move, part 1: configuration, contacts, companies | #237 | 000069 |
 | M11-13 | Restore and move, part 2: everything else, derived data rebuilt, A5 (1) real write paths | #238 | — |
-| M11-14 | Offboarding in five steps with the human gate, the deletion role `crm_deleter` | #242 (merging; a follow-up adds the WhatsApp/Meta removal test) | 000071 |
+| M11-14 | Offboarding in five steps with the human gate, the deletion role `crm_deleter` | #242, #245 (outside messaging removal tests); catalog rule abd1ca8b | 000071 |
 | M11-15 | Self-serve signup backend (`/v1/signup/options`, `/start`, `/verify`) through the same provisioning command | #241 | 000070 |
 | M11-16 | Screens: billing (part A, #233), standing bar, `POST /v1/locations` and first-run checklist (part B, #236), signup pages (part C, #240); in progress until the browser run passes | #233, #236, #240 | — |
 | M11-17 | Exit test signup-to-first-message, re-runs, status files, this note | this branch | — |
@@ -49,8 +48,8 @@ tests (363 files, 5,918 tests), web build, bundle budget, telemetry privacy and 
 by this branch: "migrations + catalog" checks the SHARED development database `crm_dev`, which already holds M11-14's
 migration 000071 (applied from the M11-14 work: "Already up to date"), while this branch's `tools/checks/db-catalog.ts`
 does not yet list M11-14's `provisioner_lifecycle` policy change and `work_item.runs_when_offboarding` (2 problems).
-This branch has no migration and nothing that names offboarding. It goes green once PR #242 is merged into this branch;
-re-run `npm run ci` then.
+This branch has no migration and nothing that names offboarding. After `main` (with #242, #244, #245) was merged into
+this branch the full `npm run ci` was run again: see section 6.
 
 Proof labels: no label changes. A3 and A5 stay PARTIAL – criteria met except milestone-bound gaps. Their gaps "webhook
 endpoint marked failing" (A3) and A5 (2) "visibility filtering, `merged_into`, scheduled purge" are relabelled to
@@ -131,8 +130,9 @@ Follow-up for M14 (B11 drill): the reminder re-arm step after a restore or move 
 
 ## 6. Still to do for the close (orchestrator)
 
-1. Merge PR #242 (M11-14) and its follow-up (the WhatsApp/Meta removal test, M11-14 status lines), then this branch;
-   mark M11-14 done after that. M11-16 done when the browser run passes.
+1. Merge this branch (M11-14 is merged: #242, #245). M11-16 is done when the browser run is green.
 2. Independent review of the milestone (`independent-reviewer`): no critical or high gap open.
-3. The milestone-close browser run (GitHub run 51025099903, dispatched by the orchestrator; not run by this task).
+3. The milestone-close browser run must be green. The first run, GitHub run 51025099903, had 8 failures, all specs
+   waiting on things M11 moved (the toast region, the sign-in code error shown on the field, the usage retry); they
+   were fixed in #246 (186 of 186 locally). The re-run is dispatched; its id and result are recorded when known.
 4. `release/M11`: fast-forward `prod` from `main` and tag, when 1-3 hold.
