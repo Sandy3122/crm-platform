@@ -19,6 +19,10 @@ export interface TenantTable {
   suspended_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** M11-07: the clinic's own phone (E.164) the holding reply names; null = no holding reply */
   clinic_phone: ColumnType<string | null, string | null | undefined, string | null>;
+  /** M11-08: the day a person decides about a suspended tenant (yyyy-mm-dd; read as ::text); null if not suspended */
+  decision_due_on: ColumnType<Date | null, string | null | undefined, string | null>;
+  /** M11-08: when the current maintenance began; null when mode is normal */
+  maintenance_since: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 export interface LocationTable {
