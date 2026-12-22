@@ -1,11 +1,8 @@
 # M11 Signup, plans, usage, lifecycle — close note (2026-12-22)
 
-**Current state: BUILT, close in progress.** Every M11 task is merged into `main` except this task (M11-17, branch
-`m11-17-exit`). M11-14 (offboarding) is done: merged as PRs #242 and #245, migration 000071, catalog rule abd1ca8b.
-M11-16 is merged but stays in progress until the milestone browser run is green (section 6). Still to do before `release/M11`: merge
-PR #242 and this branch, the independent review of the whole milestone, and the milestone-close browser run
-(`npm run ci -- --browser` or the dispatched GitHub run). Those three are the orchestrator's steps, not this
-branch's. Task file: `docs/build/TASKS-M11.md`. Everything was built under the owner's standing instruction of
+**Current state: DONE, ready for `release/M11`.** Every M11 task is done (M11-01 waived), the independent review passed and
+its high findings are answered (M11-18, #247), and the milestone browser run is green (section 6). `release/M11` is a
+marker in git: nothing is deployed. Task file: `docs/build/TASKS-M11.md`. Everything was built under the owner's standing instruction of
 2026-12-22 ("no approvals"); every owner decision was taken as recommended and can be reversed (task file, "Owner
 decisions").
 
@@ -28,8 +25,9 @@ decisions").
 | M11-13 | Restore and move, part 2: everything else, derived data rebuilt, A5 (1) real write paths | #238 | — |
 | M11-14 | Offboarding in five steps with the human gate, the deletion role `crm_deleter` | #242, #245 (outside messaging removal tests); catalog rule abd1ca8b | 000071 |
 | M11-15 | Self-serve signup backend (`/v1/signup/options`, `/start`, `/verify`) through the same provisioning command | #241 | 000070 |
-| M11-16 | Screens: billing (part A, #233), standing bar, `POST /v1/locations` and first-run checklist (part B, #236), signup pages (part C, #240); in progress until the browser run passes | #233, #236, #240 | — |
-| M11-17 | Exit test signup-to-first-message, re-runs, status files, this note | this branch | — |
+| M11-16 | Screens: billing (part A, #233), standing bar, `POST /v1/locations` and first-run checklist (part B, #236), signup pages (part C, #240, #244), accessibility fixes (#248) | #233, #236, #240, #244, #248 | — |
+| M11-17 | Exit test signup-to-first-message, re-runs, status files, this note | #243 | — |
+| M11-18 | Fixes from the independent review: call list after a restore, acknowledged deletion, signup cap signal | #247 | — |
 
 ## 2. The exit test and the proofs
 
@@ -102,7 +100,8 @@ Accepted gaps:
 - M11-15: a provisioning failure after the code was used needs `create-tenant --resume` (no automatic retry); the
   self-serve audit row says actor `operator` with handle `self_serve`; countries, cap and hosting country are
   configuration, not a settings table (recorded deviation).
-- M11-16: Locations have no address lines and make no change-feed entry; "Add a Location" shows to every admin who can
+- M11-16: announcements were checked by recording the live region, not with a real screen reader; a pop-up notice may
+  also read out its button names; Locations have no address lines and make no change-feed entry; "Add a Location" shows to every admin who can
   read Members; the server gives one 401 for wrong, used and expired codes.
 
 ## 4. Follow-ups for M12
@@ -152,11 +151,13 @@ Accepted gaps:
 16. Every decision taken as recommended on 2026-12-22 (task file, "Owner decisions" 1-9 and the per-task decisions of
     M11-13 and M11-15) can be reversed.
 
-## 6. Still to do for the close (orchestrator)
+## 6. How the milestone was closed
 
-1. Merge this branch (M11-14 is merged: #242, #245). M11-16 is done when the browser run is green.
-2. Independent review of the milestone (`independent-reviewer`): no critical or high gap open.
-3. The milestone-close browser run must be green. The first run, GitHub run 51025099903, had 8 failures, all specs
-   waiting on things M11 moved (the toast region, the sign-in code error shown on the field, the usage retry); they
-   were fixed in #246 (186 of 186 locally). The re-run is dispatched; its id and result are recorded when known.
-4. `release/M11`: fast-forward `prod` from `main` and tag, when 1-3 hold.
+1. Independent review: PASS WITH FOLLOW-UPS, answered by M11-18 (section 3).
+2. Browser runs on `main`: run 51025099903 had 8 failures, all specs waiting on things M11 moved (fixed in #246). Run
+   51043338361 was green (2,254 tests). A last re-review of the signup screens then found that a refused code sent with
+   Enter was silent for screen readers, and that #246 had dropped the check for it; #248 fixes that and puts a check
+   back. Because #248 changed screens, the whole browser suite ran again: GitHub run 51058682120.
+3. Two tests that failed by chance were made steady, with no product change: `test/alerts.test.ts` (a random id could
+   contain "971", #246) and `test/unite-write.test.ts` (a random retry delay could be exactly 0, #247).
+4. `release/M11`: `prod` fast-forwarded from `main` and tagged.

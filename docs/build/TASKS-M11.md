@@ -492,7 +492,7 @@ reconnect (decision 8); message bodies are not exported (M11-11 accepted gap); a
 Gap (patient safety, found by the M11 independent review, 2026-12-22): restore and move (M11-12 and M11-13) have no
 "re-arm the skipped reminders once, else a call list" step (PADR-058 D, blueprint `09:1081` step 7, B11 in
 `claude/14:71`), and workflows are not exported. A moved tenant, and bookings brought back by a restore, get no
-reminders. Follow-up for the B11 drill (M14) and on the owner list (`docs/status/M11-CLOSE.md`).
+reminders. M11-18 adds a call list; the re-arm itself is a named M12 task (`docs/status/M11-CLOSE.md`).
 
 ## M11-14 Offboarding with the human gate
 Status: done 2026-12-22 (Claude Code, branch `m11-14-offboarding`; merged as PRs #242 and #245; catalog entries in commit abd1ca8b, migration committed as 000071) · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
@@ -633,11 +633,11 @@ is running (an older copy does not know the code's purpose).
 Reviewers: isolation-auditor, migration-reviewer (run by the coordinator before `db:commit`).
 
 ## M11-16 Signup, billing and suspension screens
-Status: in progress (Claude Code; parts A and B merged, part C built, reviewer pending) · Depends on: M11-15 · Migration: no
+Status: done 2026-12-22 (Claude Code; PRs #233, #236, #240, #244, #248; browser run GitHub run 51058682120) · Depends on: M11-15 · Migration: no
 Steps: public signup pages (details, country with the hosting country shown, code), the first-run checklist (add a
 Location through a new `POST /v1/locations` (permission `locations.manage`) over the capped `createLocation` of M11-03, invite staff, connect WhatsApp through the existing screen, send a first message); Settings > Billing (bundle,
 days left, invoices); a suspended-tenant banner and read-only state for admins; maintenance notice.
-- [ ] Unit tests for signup form validation and the checklist state; browser specs written for signup and billing.
+- [x] Unit tests for signup form validation and the checklist state; browser specs written for signup and billing.
 Reviewers: ui-reviewer.
 Part A (2026-12-22, branch `m11-16a-billing-screen`): Settings > Billing (`/settings/workspace/billing`, permission
 `billing.view`): bundle term, last covered day, days left and phase from the server, payment state in words, renew and
@@ -678,13 +678,15 @@ sign-in and signup. The three calls use the generated types of M11-15 (`schema.g
 shared as `useSecondsLeft`; All JS 559.48 -> 555.90 of 560 kB with the page (chunk 3.63 kB); no size-limit change.
 Tests: `signup-rules.test.ts` (12); `tests/signup.spec.ts` (3, run once locally as a smoke check, pass; the full run is at the
 milestone close). Gap: the server gives one 401 for wrong, used and expired codes, so "expired" has no own state.
-ui-reviewer: MERGE AFTER FIXES (2026-12-22), fixed: toast queue (nothing dropped, last three shown), toast region a top layer and landmark (F6/Alt+T, Escape, focus returns), toast store test, bad code said on the Code field (also sign-in), focus after refusals/resend/empty submit, per-field server errors with an options re-read after `not_offered`, toasts cleared on sign-out, one Toaster in the gallery; All JS 555.87 kB. M11-16 stays in progress until the re-review and and the browser spec of parts A to C passed at the
-milestone close.
+ui-reviewer: MERGE AFTER FIXES (2026-12-22), fixed: toast queue (nothing dropped, last three shown), toast region a top layer and landmark (F6/Alt+T, Escape, focus returns), toast store test, bad code said on the Code field (also sign-in), focus after refusals/resend/empty submit, per-field server errors with an options re-read after `not_offered`, toasts cleared on sign-out, one Toaster in the gallery; All JS 555.87 kB. Re-review 2026-12-22: the fixes are in; its new findings are fixed in m11-16f.
 Follow-up m11-16d (2026-12-22): a refused "Send a new code" on the code step (country no longer offered, field errors, rate limit) now clears the old wrong-code message, says the refusal in the summary with the way back ("Change details") and focuses it; field errors that come with `not_offered` are kept; tests: 1 unit case, `signup.spec.ts` now 4 (passed locally once); All JS 556.19 kB (limit 560).
+Follow-up m11-16f (2026-12-22, PR #248): a refused or empty code, e-mail or clinic name sent with Enter is announced
+(`components/patterns/announcer.tsx`), sign-in has the same focus handling as signup, a country refused at the last step
+points to "Change details", Country says it is required, a held toast is not pushed out. ui-reviewer: merge, after its
+blocker on the toast announcement was undone (`toast.tsx` is as before). All JS 556.63 kB (limit 560).
 
 ## M11-17 Exit: signup-to-first-message, proofs and close
-Status: built 2026-12-22 (Claude Code, branch `m11-17-exit`); the independent review, the browser run and the release
-are the close steps (`docs/status/M11-CLOSE.md` section 6) · Depends on: M11-16 · Migration: no
+Status: done 2026-12-22 (Claude Code, PR #243; close steps in `docs/status/M11-CLOSE.md` section 6) · Depends on: M11-16 · Migration: no
 Steps: a backend end-to-end test (signup -> verify -> Gallabox connection on the simulator -> first template message
 sent); re-run the plan-limit and suspension tests on the controllable clock; A5 re-run; `PROOFS.md` (relabel A3 and
 A5 (2) gaps to M12), `STAGE17.md`, close note `docs/status/M11-CLOSE.md`; independent review of the milestone; the
@@ -703,10 +705,7 @@ browser gate (`npm run ci -- --browser` or the dispatched GitHub run); release `
   A5 proof, restore-full, signup: 11 files, 158 tests green. `PROOFS.md`: A3 and A5 (2) gaps relabelled to M12.
   Close note `docs/status/M11-CLOSE.md`.
 - [x] Independent review 2026-12-22: PASS WITH FOLLOW-UPS; its two high findings are answered by M11-18 (below).
-- [ ] Milestone done (orchestrator, after this branch is merged;
-  M11-14 merged as #242 and #245; M11-16 waits for a green milestone browser run: run 51025099903 had 8 spec
-  failures, fixed in #246, re-run dispatched).
-Not done here: the browser gate (the milestone-close run is the orchestrator's) and `release/M11`.
+- [x] Milestone browser run green: GitHub run 51058682120.
 Reviewers: independent-reviewer.
 
 ## M11-18 Fixes from the independent milestone review
