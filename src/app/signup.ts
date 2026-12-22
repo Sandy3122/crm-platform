@@ -59,14 +59,26 @@ export function signupSettings(config: Pick<Config, 'signup'>): SignupSettings {
   };
 }
 
+const CAP_LOG_EVERY_MS = 3_600_000;
+
 /**
- * M11-18: the operator's signal that a platform-wide signup cap turned somebody away (real clinics may be locked out):
- * an event code with the cap that was reached, and a counter (PADR-059). Never the address, the clinic or the sender.
+ * M11-18: the operator's signal that a signup limit turned somebody away (real clinics may be locked out): an event code
+ * with the limit that was reached (PADR-059). The counter counts every refusal; the log has at most one line per limit
+ * per hour and process, so a flood of refused signups is not a flood of lines. Never an address, a clinic or a sender.
  */
-export function signupCapAlert(log: BoundLogger, metrics: MetricsRegistry): (cap: SignupCap) => void {
+export function signupCapAlert(
+  log: BoundLogger,
+  metrics: MetricsRegistry,
+  clock: Clock,
+): (cap: SignupCap) => void {
+  const lastLogged = new Map<SignupCap, number>();
   const refused = metrics.counter('signup_cap_refused_total', ['kind']);
   return (cap) => {
     refused.inc({ kind: cap });
+    const now = clock.now().getTime();
+    const last = lastLogged.get(cap);
+    if (last !== undefined && now - last < CAP_LOG_EVERY_MS) return;
+    lastLogged.set(cap, now);
     log.error('signup.cap_reached', { reason_code: cap });
   };
 }
@@ -79,7 +91,7 @@ export function createSignupService(deps: {
   settings: SignupSettings;
   /** an event code only (never the address or the code) when the code mail could not be sent */
   onMailFailure?: () => void;
-  /** a platform-wide cap refused a signup (signupCapAlert): which cap only */
+  /** a signup limit refused a signup (signupCapAlert): which limit only */
   onCapReached?: (cap: SignupCap) => void;
   /** an event code and the tenant id only, when provisioning a claimed signup failed (repair: create-tenant --resume) */
   onProvisionFailure?: (tenantId: string, error: unknown) => void;

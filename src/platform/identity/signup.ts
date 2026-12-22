@@ -56,12 +56,16 @@ export interface SignupCodeDeps {
   keys: HmacKeys;
   /** called with no detail when a mail could not be sent (log an event code; never the address) */
   onMailFailure?: () => void;
-  /** called when a platform-wide cap refused a signup (M11-18): which cap only, never who asked */
+  /** called when a signup limit below refused a signup (M11-18): which one only, never who asked */
   onCapReached?: (cap: SignupCap) => void;
 }
 
-/** the platform-wide caps: clinics made per UTC day, code mails per hour */
-export type SignupCap = 'daily_cap' | 'mail_cap';
+/**
+ * The limits an operator must hear about: clinics made per UTC day and code mails per hour (both platform-wide), and
+ * clinics made from one client address per day (with a wrong proxy-hop setting every caller looks like one address, and
+ * this limit would lock out the whole platform).
+ */
+export type SignupCap = 'daily_cap' | 'mail_cap' | 'address_cap';
 
 /** A clinic name the request schema let through but that is not a name: blank after trimming, or a control character. */
 export class InvalidClinicName extends Error {
@@ -135,8 +139,8 @@ const HOUR_MS = 3_600_000;
 
 /**
  * POST /v1/signup/start, the code half: refuses when today's cap of made tenants is reached or the platform's hourly
- * cap of signup mails is (both platform-wide answers, the same for every caller, and both reported to onCapReached), when
- * the client address made its clinics of the day (SIGNUPS_PER_SOURCE_PER_DAY), or when the address or the client
+ * cap of signup mails is (both platform-wide answers, the same for every caller), when the client address
+ * made its clinics of the day (SIGNUPS_PER_SOURCE_PER_DAY; these three are reported to onCapReached), or when the address or the client
  * address asked too often; otherwise stores a signup challenge and mails the code (its own fixed text). Known and unknown addresses get the same work and the same answer (a signup makes a NEW
  * clinic, so a person who already works somewhere gets a code too). `email` must already be normalised.
  */
@@ -163,7 +167,10 @@ export async function beginSignupCode(
       return { status: 'rate_limited', retryAfterSeconds: mailsWait };
     }
     const sourceWait = await sourceCapped(tx, madeBySource, now);
-    if (sourceWait !== null) return { status: 'rate_limited', retryAfterSeconds: sourceWait };
+    if (sourceWait !== null) {
+      cap = 'address_cap';
+      return { status: 'rate_limited', retryAfterSeconds: sourceWait };
+    }
     const retryAfterSeconds = await limitedFor(tx, 'request', attempts, now);
     await recordAttempt(tx, 'request', attempts, now);
     await sweepStale(tx, now);
@@ -210,29 +217,35 @@ export async function claimSignupCode(
   const supplied = codeHash(keys, emailH, input.code);
   const madeBySource = madeKey(keys, input.source);
   const now = clock.now();
-  let full = false;
+  let cap: SignupCap | null = null;
 
   const out = await db.withPlatform(async ({ db: tx }): Promise<SignupClaim> => {
     const retryAfterSeconds = await limitedFor(tx, 'verify_failed', attempts, now);
     if (retryAfterSeconds !== null) return { status: 'rate_limited', retryAfterSeconds };
     // review L1: a full day answers the same 429 for a right and a wrong code (and counts no failed try)
     if ((await madeToday(tx, now)) >= input.dailyCap) {
-      full = true;
+      cap = 'daily_cap';
       return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
     }
     // the client address's own day, also before the code is looked at
     const sourceWait = await sourceCapped(tx, madeBySource, now);
-    if (sourceWait !== null) return { status: 'rate_limited', retryAfterSeconds: sourceWait };
+    if (sourceWait !== null) {
+      cap = 'address_cap';
+      return { status: 'rate_limited', retryAfterSeconds: sourceWait };
+    }
     const challenge = await checkCode(tx, { purpose: 'signup', emailH, supplied, attempts, now });
     if (!challenge) return { status: 'refused' };
 
     await sql`select pg_advisory_xact_lock(${CAP_LOCK})`.execute(tx);
     if ((await madeToday(tx, now)) >= input.dailyCap) {
-      full = true;
+      cap = 'daily_cap';
       return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
     }
     const sourceFull = await sourceCapped(tx, madeBySource, now);
-    if (sourceFull !== null) return { status: 'rate_limited', retryAfterSeconds: sourceFull };
+    if (sourceFull !== null) {
+      cap = 'address_cap';
+      return { status: 'rate_limited', retryAfterSeconds: sourceFull };
+    }
 
     const tenantId = uuidv7();
     const used = await tx
@@ -248,6 +261,6 @@ export async function claimSignupCode(
       .execute();
     return { status: 'claimed', tenantId, challengeId: challenge.id };
   });
-  if (full) deps.onCapReached?.('daily_cap');
+  if (cap !== null) deps.onCapReached?.(cap);
   return out;
 }

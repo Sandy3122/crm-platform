@@ -50,7 +50,7 @@ beforeAll(async () => {
     mailer: mail,
     keys,
     settings,
-    onCapReached: signupCapAlert(log, metrics),
+    onCapReached: signupCapAlert(log, metrics, clock),
   });
   const identity = createEmailCodeProvider({ db: t.db, clock, mailer: mail, keys });
   api = await startApi(t.db, clock, { signup, identity, logSink: (line) => logLines.push(line) });
@@ -63,6 +63,14 @@ afterAll(async () => {
 // a fresh 15-minute window for the per-address counters (every request comes from 127.0.0.1)
 beforeEach(() => api.clock.advance(16 * 60_000));
 
+/** the operator's lines and the counter of one signup limit (M11-18) */
+const capLines = (cap: string) =>
+  logLines.filter((l) => l.includes('signup.cap_reached') && l.includes(`"${cap}"`));
+const capCount = (cap: string) =>
+  metrics
+    .snapshot()
+    .flatMap((m) => m.series)
+    .find((x) => x.labels === `kind=${cap}`)?.value ?? 0;
 let seq = 0;
 const address = (label: string) => {
   const a = `${label}${++seq}.signup@example.invalid`;
@@ -262,8 +270,6 @@ describe('limits', () => {
   it('the daily cap counts tenants made, not codes sent; it reopens the next UTC day', async () => {
     api.clock.set('2026-01-20T10:00:00Z');
     settings.dailyCap = 2;
-    const alerts = () => logLines.filter((l) => l.includes('signup.cap_reached'));
-    const alertsBefore = alerts().length;
     try {
       const people = [address('capa'), address('capb'), address('capc')];
       const names = [clinic('CapA'), clinic('CapB'), clinic('CapC')];
@@ -281,14 +287,17 @@ describe('limits', () => {
       expect(await tenantsNamed(names[2] as string)).toEqual([]);
       const next = await start(address('capd'), clinic('CapD'));
       expect(next.status).toBe(429);
-      // M11-18: each of the three refusals tells the operator which cap was reached, and nothing about the caller
-      const raised = alerts().slice(alertsBefore);
-      expect(raised.length).toBe(3);
+      // M11-18: three refusals are three in the counter and one line in the hour, with nothing about the caller
+      expect(capCount('daily_cap')).toBe(3);
+      const raised = capLines('daily_cap');
+      expect(raised.length).toBe(1);
       expect(Object.keys(JSON.parse(raised[0] as string)).sort()).toEqual(
         ['correlation_id', 'event', 'level', 'reason_code', 'tenant_id', 'time'].sort(),
       );
       expect(JSON.parse(raised[0] as string)).toMatchObject({ level: 'error', reason_code: 'daily_cap' });
-      expect(JSON.stringify(metrics.snapshot())).toContain('kind=daily_cap');
+      api.clock.advance(3_600_000);
+      expect((await start(address('cape'), clinic('CapE'))).status).toBe(429);
+      expect(capLines('daily_cap').length).toBe(2); // the next hour has its own line
       // the next UTC day the same (still unused) code works... once a new one is asked for: codes last 10 minutes
       api.clock.set('2026-01-21T00:01:00Z');
       expect((await start(people[2] as string, names[2] as string)).status).toBe(202);
@@ -325,6 +334,10 @@ describe('one client address cannot use up the platform day (M11-18)', () => {
       (await signup.verify({ ...early, code, source: '203.0.113.9', correlationId: uuidv7() })).status,
     ).toBe('rate_limited');
     expect(await attempt('203.0.113.9')).toBe('rate_limited');
+    // M11-18: the operator hears of it (a wrong proxy-hop setting makes everybody one address), never which address
+    expect(capCount('address_cap')).toBe(2);
+    expect(capLines('address_cap').length).toBe(1);
+    expect(capLines('address_cap')[0]).not.toContain('203.0.113');
     expect(await attempt('203.0.113.10')).toBe('verified');
     api.clock.advance(24 * 3_600_000 + 1000);
     expect(await attempt('203.0.113.9')).toBe('verified');
@@ -349,6 +362,8 @@ describe('signup mail', () => {
       ].map(stable);
       expect(answers[0]?.status).toBe(429);
       expect(answers[1]).toEqual(answers[0]);
+      expect(capCount('mail_cap')).toBe(2);
+      expect(capLines('mail_cap').length).toBe(1);
       expect(Number(answers[0]?.headers.find(([k]) => k === 'retry-after')?.[1])).toBe(3600);
       expect(mail.signupSent.length).toBe(signupBefore);
       api.clock.advance(60 * 60_000 + 1000); // the hour passed

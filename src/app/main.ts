@@ -43,7 +43,7 @@ const signup = config.identity
       keys: config.identity,
       settings: signupSettings(config),
       onMailFailure: () => log.error('signup.mail_failed', { error_code: 'mail_failed' }),
-      onCapReached: signupCapAlert(log, new MetricsRegistry()),
+      onCapReached: signupCapAlert(log, new MetricsRegistry(), systemClock),
       onProvisionFailure: (tenantId) =>
         log.error('signup.provision_failed', {
           error_code: 'provision_failed',
