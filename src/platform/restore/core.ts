@@ -101,6 +101,14 @@ export interface LoadResult {
    * assignment of a removed member, of a member whose roles changed since the export, or of a service client.
    */
   held?: string[];
+  /** M12-03: loaded, but a person must look at it: code -> how many, and ids or codes that say where */
+  attention?: Record<string, RestoreAttention>;
+}
+
+/** M12-03: `count` things of one kind; `ids` are ids or codes only (they may name fewer than `count`: see each code) */
+export interface RestoreAttention {
+  count: number;
+  ids: string[];
 }
 
 /** What a sink is told about the run (M11-13). */
@@ -147,6 +155,8 @@ export interface RestoreSink {
    * source's people: in the new tenant they are invited again).
    */
   inPlaceOnly?: boolean;
+  /** M12-03: why a move skips an `inPlaceOnly` entity; default `invite_again` */
+  moveReason?: NotRestoredReason;
   /** a column naming another row of the same entity (merged_into): rows are ordered so the named row loads first */
   selfRef?: string;
   /** the change-feed entity type of these rows; absent: no feed entry (configuration) */
@@ -194,6 +204,10 @@ export function tableSink(
     clearOnMove?: readonly string[];
     /** M11-13: loaded by an in-place restore only; a move skips the entity (see RestoreSink.inPlaceOnly) */
     inPlaceOnly?: boolean;
+    /** M12-03: see RestoreSink.moveReason */
+    moveReason?: NotRestoredReason;
+    /** M12-03: a further condition on the row (`r`); a row that does not meet it counts as a missing reference */
+    where?: RawBuilder<boolean>;
     /**
      * M11-13 review: rows are inserted only when `column` names a row of `entity` that THIS run inserted. A row naming
      * a row that was already live is left alone (counted as already present): a role's permissions are added only to a
@@ -247,6 +261,7 @@ export function tableSink(
       sql<boolean>`exists (select 1 from ${sql.table(rr.table)} p where ${sql.ref(`p.${rr.refColumn}`)} = ${sql.ref(`r.${rr.column}`)})`,
     );
   }
+  if (opts.where) conds.push(opts.where);
   const where = conds.length > 0 ? sql`where ${sql.join(conds, sql` and `)}` : sql``;
   const idKeyed = columns.includes('id') && key.length === 1 && key[0]?.column === 'id';
   const returning = idKeyed
@@ -267,6 +282,7 @@ export function tableSink(
         }
       : {}),
     ...(opts.inPlaceOnly ? { inPlaceOnly: true } : {}),
+    ...(opts.moveReason ? { moveReason: opts.moveReason } : {}),
     ...(opts.erasedVia ? { erasedVia: opts.erasedVia } : {}),
     columns,
     async load(tx, rows, ctx) {
