@@ -28,6 +28,9 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | Reminders are not set up again after a restore or move (patient safety, PADR-058 D 4) | M11 review | M12-02c |
 | After a move two tenants could both send reminders: a suspended source keeps sending | Plan review | M12-02a |
 | Unite is not read again before a restored tenant reopens: the poll is held in maintenance (PADR-058 D 2) | Plan review | M12-02b |
+| A move loses what changed between its export and the start of maintenance: exports are held in maintenance | M12-02a preparation | M12-02d |
+| An opt-out or message that reaches the source of a move after its export is not known to the target | M12-02a preparation | M12-02c |
+| A moved clinic cannot connect its WhatsApp number or Meta Page until the old tenant is deleted, 30 days later or more | M12-02a preparation | M12-02e |
 | **Live privacy gap:** erasing a person leaves the raw WhatsApp messages in `inbound.inbox` for good (number, name, text) and a queued message in `inbound.message_outbox` for days | Plan review | M12-21 |
 | The tenant export leaves out 11 groups of clinic data | M11 review | M12-03 to M12-06b |
 | Secrets of pending WhatsApp and Meta setup requests survive offboarding | M11-14 | M12-07 |
@@ -36,7 +39,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | A5 (2): visibility filtering, `merged_into`, scheduled purge | `PROOFS.md` | M12-10, M12-11 |
 | A3 (2): outbound webhook endpoint marked failing after the 15 s timeout, on the real sender | `PROOFS.md` | M12-13 |
 
-Until M12-02a to 02c and M12-06b are merged: no restore, move or deletion of a real clinic. Until M12-21 is merged: an erasure
+Until M12-02a to 02e and M12-06b are merged: no restore, move or deletion of a real clinic. Until M12-21 is merged: an erasure
 of a real person who wrote on WhatsApp is not complete.
 
 ## Decisions this milestone carries out (precedence 05f > 05e > Part 2 > 05a-05d)
@@ -168,7 +171,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 
 | Lane | Tasks in order | Owns |
 |---|---|---|
-| A | M12-02a, 02b, 02c, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
+| A | M12-02a, 02b, 02e, 02c, 02d, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
 | B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
 | C | M12-21, 07, 19, then 08 and 09 | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
@@ -186,22 +189,56 @@ Status: waived 2026-12-22 (recorded as a waiver, not a score) · Depends on: non
 The owner's instruction of 2026-12-22 (all of M12 without stopping, as with M11) waives it the same way as M11-01.
 
 ## M12-02a A moved clinic can only live in one place
-Status: todo · Depends on: M12-01 · Migration: yes · Decisions: PADR-021, 031, 058 D
+Status: in progress (Claude Code; branch `m12-02a-moved-out`; built, in review; migration 000073 not committed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-021, 031, 058 D
 Why: a move accepts a suspended source (`restore/run.ts` 191-193), and a suspended tenant's timers go on sending reminders. A source
 in maintenance is held, but today it must leave maintenance before offboarding can start (step 1 needs normal mode).
 Steps: `moved_out_at` and `moved_to` on `platform.tenant`, written by the restore tool through the provisioning role (column
 grant, as `last_restore_at`); the trigger `tenant_lifecycle_guard` refuses, once it is set, every change except offboarding, and
 lets offboarding steps 1 and 2 start from maintenance for such a tenant only; the same rule in `LIFECYCLE_MATRIX` and
 `offboarding.ts`; a "cancel the move" command, allowed only while the target has never left maintenance, which clears the mark.
-Marking the source and ending its waiting reminder runs happen in one transaction of the source, before anything is set
-up in the target. Source and target are two tenants, so two transactions: if it stops between them, nobody sends, and the
-next run goes on.
-- [ ] The mark is refused unless the source is active and in maintenance. Suspended: refused, with the way out named.
-- [ ] A marked source cannot be reopened, reactivated or suspended, also not by direct SQL as the provisioning role.
-- [ ] A marked source goes through all five offboarding steps from maintenance; an unmarked one still cannot.
-- [ ] Its waiting reminder runs and queued sends for the moved bookings are ended and never run, a crash between the two
-  transactions included.
-- [ ] Cancelling after the target was opened is refused. After a cancelled move M12-02c sets the source's reminders up again.
+Two transactions of the source, in this order, both before anything is written in the target: **S1** sets the mark, **S2** ends
+the waiting reminder runs and queued sends. One transaction is not possible: only the provisioning role may write the tenant
+row, and the release gate (`tools/checks/db-catalog.ts` 614-625) forbids it to read tenant tables. S1 alone is enough to be
+safe: a marked tenant cannot leave maintenance, where sends, timers and events are held. So if the run stops after S1, after
+S2 or during the load, nobody sends, and the next run goes on. Never S2 first: a stop would leave an open clinic without reminders.
+The database cannot see the target from the source's transaction (row security), so the tool checks that the target never left
+maintenance, and a cancel first **seals the target** (marks it as moved back to the source), then clears the source's mark.
+The database lets a mark be cleared only on its own, on a tenant that is active and in maintenance and stays so in that
+statement. Remaining limit: direct SQL as the provisioning role can clear a mark in one statement and reopen in a second;
+the database cannot know that the target was not sealed. Only the tool holds that rule, and it writes an audit row.
+The freeze (offboarding step 2) of a marked source also sets mode `normal`, because the export kinds are held in maintenance.
+Checked in the code on 2026-12-22: the state `offboarding` alone holds the rest. The claim serves such a tenant only items with
+`runs_when_offboarding`, and of all work kinds only `tenant.export` and `tenant.export_cleanup` declare it (`export/kind.ts` 105,
+154): sends, timers, events, the Unite poll and writes, inbound processing and the consent mirror do not run. The API answers
+only the export reads. Still written there, with no outside call: an incoming webhook or public form answer is stored and never
+processed, and a delivery status is put on its attempt (a failed one makes a staff Task).
+Tests: M = `test/moved-out.test.ts` (real queue, workflows, sends, export and move; simulated WhatsApp), O = `test/offboarding.test.ts`,
+R = `test/restore.test.ts`.
+- [x] The mark is refused unless the source is active and in maintenance. Suspended: refused, with the way out named. (M "is
+  accepted only on an active tenant in maintenance"; R "a suspended source is refused source_suspended")
+- [x] A marked source cannot be reopened, reactivated or suspended, also not by direct SQL as the provisioning role. A
+  statement that clears the mark and leaves maintenance at once is refused. (M "a marked tenant cannot be reopened")
+- [x] A marked source goes through all five offboarding steps from maintenance; an unmarked one still cannot. (O the two "M12-02a" tests)
+- [x] A marked source after the freeze (state `offboarding`, mode `normal`) with a queued send, a due timer and a new incoming
+  message makes no provider call, sends nothing and starts no run. (M "with a queued message, a due reminder")
+- [x] Its waiting reminder runs and queued sends for the moved bookings are ended and never run, a crash between S1
+  and S2, and between S2 and the load, included. A send a worker already holds is stopped, or the move waits for its result.
+  (M the five tests of "a confirmed move ends the reminders", two operators at once included)
+- [x] Cancelling after the target was opened is refused, also when both happen at once. (M the five tests of "cancelling a move")
+
+Choices made while building:
+- Any work of the source a worker still holds refuses the move (`work_in_flight`), not only a send: an event or a timer could still
+  start a run. The first check comes before the mark, so then nothing is written. Only a dead worker's work is ended by the move: a
+  message it may have sent becomes "unknown outcome" and is never sent again.
+- All waiting runs about a coming visit end, not only reminders. Runs about past visits, people and leads stay, held for good.
+- Lock order, checked again after M12-21: lifecycle lock, runs, timer items, send items, attempts, outbox. S2 takes no sender lock: an
+  erasure locks sender, contact, attempts, outbox, and never a booking's run or a work item.
+- A cancel that stopped half way blocks the offboarding of both tenants until it is finished. When the source's offboarding has
+  already begun, the cancel is refused and the target's seal is taken off, so the clinic always has one place to live.
+- A marked tenant is not restored in place either (`moved_out`). Six older tests restored a clinic in place after moving it, or moved it
+  twice; they now cancel the move first.
+- Known limits: the direct SQL limit above; `maintenance_since` and `moved_out_at` may come from two operator hosts, so their clocks must
+  agree; the 30-day clearing of raw messages waits in maintenance and during offboarding, so a moved source keeps its raw messages until it is deleted.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-02b Read Unite once before a restored clinic reopens
@@ -219,8 +256,49 @@ start would run at the reopening); each booking it changes is listed for staff. 
 - [ ] A tenant without an active connection skips the step and says so. No write call reaches Unite (simulator).
 Reviewers: isolation-auditor, independent-reviewer.
 
+## M12-02e Release the source's WhatsApp number and Meta Page during a move
+Status: todo · Depends on: M12-02b · Migration: no · Decisions: PADR-021, 031, 041, 045, 048, 081
+Built after 02b and before 02c: 02c needs an active sending connection in the target.
+Why: one number or Page has one active route in the whole platform (`route_active_unique`, 000010 56). A marked source keeps it until
+offboarding step 5, so the target answers `channel_unavailable` or `page_unavailable` and the clinic has no WhatsApp.
+Findings, checked in the code on 2026-12-22:
+- **The target cannot connect anything while it is in maintenance.** Connecting WhatsApp, a Page or Unite is a POST and answers 503
+  (`http/auth.ts`, `allowedInMaintenance`); the WhatsApp and Page work, the template sync and the lead sweep are held
+  (`messaging/settings.ts` 639, `leadads/requests.ts` 237, `messaging/templates.ts` 362, `inbound/sweep.ts` 167); and the target has no
+  staff yet, because people are invited again. What must change: an operator command that calls the existing connect services
+  directly for the target, then assigns the number to its Locations and reads the templates once. The routes stay closed.
+- **Unite has no such route**, so the target can be connected to Unite before the release. It must be, before the step of 02b runs:
+  without it every Unite booking of the move ends on the call list.
+- **WhatsApp messages sent between the release and the target's connection never reach the platform.** The webhook is deleted at
+  Gallabox and the adapter has no call that lists messages (`messaging/types.ts` 168-195). A STOP or a cancellation can be among
+  them. That Gallabox shows them in its own inbox is assumed, not verified.
+- **Meta leads of that time are found again** by the lead sweep, which looks back 48 hours (`inbound/sweep.ts` 16), but only if the
+  target is connected and out of maintenance within 48 hours of the release.
+- `removeConnection` changes nothing when the provider fails (`provider_failed`). `removeMetaPage` releases the Page also when Meta
+  refuses (`unsubscribe_unconfirmed`, with an alert). After a crash a secret can stay behind a connection already `removed`.
+Steps: two operator commands of the restore tool, each with a dry run, handle, ticket and one audit row (ids and counts only).
+`release-connections`: explicit, never a side effect of the move; uses `removeConnection` and `removeMetaPage`. It prints first
+that after a cancelled move the source must connect its number and Page again. `connect-target`: as above; keys and tokens are
+never arguments and never printed. Runbook order: connect Unite in the target, read Unite (02b), check that the target's keys and
+token work, release, connect the target at once, then the reminders (02c). Do it outside clinic hours. The clinic then looks in
+Gallabox for messages of that time and handles each STOP and cancellation by hand; the tool prints the start and end time.
+- [ ] The release is refused unless the tenant is a marked source whose runs and sends have been ended (S2), and while a send
+  is still in progress. The move itself never releases anything.
+- [ ] A crash after each step, a provider failure and a second run all end the same: routes released once, no secret left, no second
+  provider call for a connection already removed. When Gallabox fails the source keeps its number and the command says so.
+- [ ] Messages the source received before the release stay stored, unprocessed, and are counted by 02c.
+- [ ] A target in maintenance gets WhatsApp, a Page and Unite through the operator command; the API routes still answer 503, nothing
+  is sent, and after it 02c finds an active sending connection for each assigned Location.
+- [ ] The command refuses the release when the target's keys or token do not pass their check, so the gap never starts without need.
+  It prints the start and end of the gap; the target cannot be opened before the operator has confirmed that the gap was checked.
+- [ ] A lead made during the gap is in the target after it opens, when that is within 48 hours; later, the command warns.
+- [ ] After a release and a cancelled move the source has no connection and can connect the same number and Page again.
+- [ ] Only the named source's connections are released and only the named target's are made; another tenant's route, connection and
+  secret never change, and a number held by a third tenant is refused as unavailable.
+Reviewers: isolation-auditor, independent-reviewer.
+
 ## M12-02c Reminders set up again after a restore or move
-Status: todo · Depends on: M12-02b · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
+Status: todo · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
 Steps: an engine-owned function that starts the reminder run of a future booking directly, with no business event. It holds the
 tenant's lifecycle lock exclusively. A fixed trigger id is made from booking and workflow. The database key also contains the
 workflow version, so the function itself checks: any run with that id, in any version or state, counts as done. A separate
@@ -248,11 +326,43 @@ A booking and its reminder go to exactly one of three groups:
   N bookings are held: run again or cancel the move".
 - [ ] The step refuses outside maintenance and before M12-02b has run. Another tenant's bookings and workflows are never read
   (in a move: only the named source).
+- [ ] In a move the consent and opt-out state is read from the live source, not only from the export (`inbound.whatsapp_consent` is
+  not in the export before M12-04). A contact who refused reminders there (a WhatsApp opt-out for transactional messages) gets
+  none and is on the call list. A STOP refuses marketing only (PADR-048): the reminder still goes, and the STOP is in the target
+  before it may open, so no marketing message is sent.
+- [ ] In a move, a contact with a message the source received but did not process (`inbound.inbox`, not processed) is never set up
+  and is on the call list: the message may be a STOP or a cancellation. One that cannot be tied to a contact is counted. The tool
+  prints the number of such messages, and the target cannot be opened before that was printed and accepted by the operator.
+- [ ] After a cancelled move the source's reminders, ended by the move (`tenant_moved`), are set up again before it reopens.
 - [ ] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
 Reviewers: isolation-auditor, independent-reviewer.
 
+## M12-02d A move uses an export made after the source was frozen for the move
+Status: todo · Depends on: M12-02c · Migration: no (to be confirmed) · Decisions: PADR-021, 030, 074
+Why: today an export can only run before maintenance starts, so every change between the export and the start of maintenance is
+lost in a move, in silence. Found while preparing M12-02a.
+Finding, checked in the code on 2026-12-22: `tenant.export` and its cleanup declare `maintenance: 'hold'` (`export/kind.ts` 105,
+154), and `POST /v1/exports` answers 503 in maintenance. Reasons given in the code: "maintenance holds every bulk job"
+(`kind.ts` 152) and "a restore may be running, so an export does not open here" (`http/auth.ts`, `allowedInMaintenance`). PADR-021
+names only pollers, automations and sends as paused, so no accepted decision forbids an export in maintenance. The reason that
+counts: an export must not read a tenant while a restore is writing into it. Also: `generated_at` in the manifest is the END of
+the export, and each page is its own transaction, so only an export made while nothing changes is one consistent picture.
+Steps: an operator command that queues the export for a named tenant admin (as offboarding step 3 does; the PADR-074 fence stays)
+while the tenant is in maintenance. That one item may run in maintenance (decided per item, as `suspendedByItem` is for
+suspension); every other export stays held. It never runs at the same time as a restore into the same tenant.
+The move compares the export's `requested_at`, never `generated_at`, with the source's `maintenance_since`. Runbook: the new order.
+- [ ] An export can be made while the source is in maintenance; an ordinary export stays held, and the API still answers 503.
+- [ ] A move refuses an export requested before the start of the source's current maintenance, dry run included, and names the way out.
+- [ ] The export starts only when no work item claimed before maintenance is still held by a worker; a write in progress when
+  maintenance began is in the export.
+- [ ] A booking, a contact and an opt-out changed just before maintenance are in the target after the move. (WhatsApp consent is
+  exported from M12-04 on; until then the opt-out is taken from the live source, M12-02c.)
+- [ ] An export and a restore into the same tenant never run together. A restore in place still accepts an older export.
+- [ ] A person whose rights were removed while the export ran gets no result; another tenant's export id is refused.
+Reviewers: isolation-auditor, independent-reviewer.
+
 ## M12-03 Export and restore 1: workflows, notification settings, templates
-Status: todo · Depends on: M12-02c · Migration: no · Decisions: PADR-030, 021, 058 D
+Status: todo · Depends on: M12-02d · Migration: no · Decisions: PADR-030, 021, 058 D
 Steps: export sources and restore sinks for the group `workflows` in `not-exported.ts`; take the group out of that list.
 History comes back as history: a run that was waiting is stored as ended and never wakes up. Workflows of a moved clinic
 keep their state, so M12-02c can set up its reminders. The action log is loaded before the re-arm step. Export format 2.
@@ -325,9 +435,20 @@ Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 Status: todo · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
 Steps: at step 5, delete the secrets named by `inbound.connection_request` and `inbound.meta_page_request` before their rows
 go; also delete the tenant's files folder when no export row exists, or refuse if no files helper is there.
+Finding for a moved-out source, checked in the code on 2026-12-22 (`src/app/offboarding.ts`):
+- WhatsApp: `removeConnection` deletes the webhook at Gallabox by the source connection's own `provider_webhook_id`, with its own
+  keys (`messaging/connection.ts` 526). A connection already `removed` is skipped; only its secret goes. Each connect registers its
+  own webhook, so the target's has another id.
+- Meta: `removeMetaPage` unsubscribes the app by **Page id** (`DELETE /{page}/subscribed_apps`, `leadads/graph.ts` 431), which is
+  the same for every tenant. A connection already `removed` or `unsubscribe_unconfirmed` is not unsubscribed again.
+- One number or Page has one active route in the whole platform (`route_active_unique`, 000010 56). So while the source's
+  connection is active the target **cannot connect the same number or Page at all** (`channel_unavailable`, `page_unavailable`), and
+  once the source's is removed step 5 no longer touches the provider. The cut-off cannot happen today; the test keeps it so.
 - [ ] A clinic with a pending WhatsApp and a pending Meta request leaves no secret behind; a crash and second run finish it.
 - [ ] A failing secret store stops the deletion and says so; no row is deleted before its secret.
 - [ ] Another tenant's pending request and secret stay.
+- [ ] A moved-out source whose number and Page were released and are now connected in the target: deleting the source, a crash and a
+  second run included, makes no webhook removal and no unsubscribe call for them; the target's connection still receives.
 Reviewers: isolation-auditor.
 
 ## M12-08 The provisioning role can only insert a tenant in the first state
@@ -523,7 +644,7 @@ field, checked against the breaking-change gate).
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: todo · Depends on: M12-06b, M12-15, M12-18, M12-19, M12-21 · Migration: no
+Status: todo · Depends on: M12-02d, M12-02e, M12-06b, M12-15, M12-18, M12-19, M12-21 · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
@@ -533,7 +654,8 @@ still missing: they move to M13 by name.
 - [ ] It verifies every webhook with the published example values and during a key rotation, and drops a repeat and an old one.
 - [ ] After an expired cursor it does a full resync and is equal again.
 - [ ] The same partner key gets nothing from a second tenant.
-- [ ] A3 and A5 re-run by proof-runner; labels say only what the tests prove. Restore, move and deletion re-run with reminders.
+- [ ] A3 and A5 re-run by proof-runner; labels say only what the tests prove. Restore, move and deletion re-run with reminders;
+  the move uses an export made after the source was frozen (M12-02d).
 - [ ] `npm run ci` green; independent review with no open high or medium finding; the browser run green or its failures named as
   not touched by M12.
 Reviewers: independent-reviewer, proof-runner.
