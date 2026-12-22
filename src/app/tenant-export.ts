@@ -26,11 +26,9 @@ import {
   inquiryRestoreSinks,
   inquirySearchRebuildKind,
 } from '../modules/inquiry/index.ts';
-import { registerUniteKinds } from '../modules/integration/index.ts';
 import { taskExportSources, taskRestoreSinks } from '../modules/task/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
-import type { EventBus } from '../platform/events/index.ts';
 import {
   type ExportSource,
   platformExportSources,
@@ -51,7 +49,6 @@ import {
   useRestoreRebuilds,
   useRestoreSinks,
 } from '../platform/restore/index.ts';
-import { requestConfirmationSweep, UNITE_POLL_KIND } from '../platform/unite/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
 
@@ -86,8 +83,9 @@ export const RESTORE_SINKS: readonly RestoreSink[] = [
  * M11-13 (PADR-021 step 4): the derived data a restore rebuilds after its last batch, each through its owner's existing
  * rebuild: the service relationship projection directly (one SQL, from the bookings), and by queueing the owner's
  * existing work kind the search rows of Contacts, Companies and Leads, the typed custom-field index, the reporting
- * rollups (every key) and the Unite confirmation sweep (Unite-owned booking fields read again). The queued kinds hold
- * while the tenant is in maintenance and run when it ends. No business event, no send.
+ * rollups (every key). The queued kinds hold while the tenant is in maintenance and run when it ends. No business event,
+ * no send. No Unite poll is queued (isolation review of M11-13, finding 1): the bookings' Unite links are restored with
+ * them, so the next scheduled poll finds every restored appointment linked and adds nothing.
  */
 export const RESTORE_REBUILDS: readonly RestoreRebuild[] = [
   {
@@ -116,13 +114,6 @@ export const RESTORE_REBUILDS: readonly RestoreRebuild[] = [
     kinds: [ROLLUP_REBUILD_KIND],
     run: (tx, c) => enqueueRollupRebuild(tx, c.registry, c.clock, 'all', c.correlationId),
   },
-  {
-    name: 'unite_confirmation_sweep',
-    kinds: [UNITE_POLL_KIND],
-    async run(tx, c) {
-      await requestConfirmationSweep(tx, c.registry, c.clock, c.correlationId);
-    },
-  },
 ];
 
 /**
@@ -139,19 +130,14 @@ export function registerTenantRestore(): void {
 /**
  * For a process that runs a restore but not the worker (the restore tool, tests): registers the work kinds the rebuilds
  * queue that the registry does not hold yet, so they can be queued (the worker registers the same kinds to run them).
- * The reporting rebuild kind comes with buildRuntime. The Unite kinds are registered without a host or a secret store:
- * this process only queues them.
+ * The reporting rebuild kind comes with buildRuntime.
  */
-export function registerRestoreRebuildKinds(
-  registry: WorkRegistry,
-  opts: { clock: Clock; bus: EventBus },
-): void {
+export function registerRestoreRebuildKinds(registry: WorkRegistry): void {
   const has = (name: string) => registry.all().some((k) => k.name === name);
   if (!has(CONTACT_SEARCH_REBUILD_KIND)) registry.register(contactSearchRebuildKind());
   if (!has(COMPANY_SEARCH_REBUILD_KIND)) registry.register(companySearchRebuildKind());
   if (!has(INQUIRY_SEARCH_REBUILD_KIND)) registry.register(inquirySearchRebuildKind());
   if (!has(FIELD_INDEX_BACKFILL_KIND)) registerFieldIndexBackfill(registry);
-  if (!has(UNITE_POLL_KIND)) registerUniteKinds(registry, { clock: opts.clock, bus: opts.bus });
   if (!has(ROLLUP_REBUILD_KIND)) throw new Error('the reporting kinds come with buildRuntime');
 }
 

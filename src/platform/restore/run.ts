@@ -23,8 +23,9 @@
 //   5. M11-13: an export of an older schema gets the modules' data steps (migrate.ts; feed origin `migration`);
 //   6. M11-13: the derived data is rebuilt once, in one target transaction under the same maintenance check: each
 //      rebuild the composition root gave useRestoreRebuilds (the service relationship projection directly; search rows,
-//      the typed field index, reporting rollups and the Unite confirmation sweep by queueing the owning module's
-//      existing work kind, which holds while the tenant is in maintenance and runs when it ends);
+//      the typed field index and reporting rollups by queueing the owning module's existing work kind, which holds
+//      while the tenant is in maintenance and runs when it ends). No Unite poll is queued: the bookings' Unite links
+//      are restored with them, so the next scheduled poll finds every restored appointment already linked;
 //   7. the restore marker on the target tenant and one audit row (`tenant.restored`, ids and counts only).
 // A dry run (confirm false) does 1-3 and counts the rows each entity would load (less the erased ones); it writes nothing.
 // Entity types a restore never loads are named in the report with the reason (NotRestoredReason): people are invited
@@ -128,6 +129,11 @@ export interface RestoreReport {
   alreadyPresent: Record<string, number>;
   /** per entity code: rows not loaded because a record they reference is not in the target */
   missingReferences: Record<string, number>;
+  /**
+   * per entity code: ids of rows deliberately not loaded, for an administrator to review (ids only). M11-13 review: a
+   * role assignment comes back only to an active member with no live role and no access change since the export.
+   */
+  heldForReview: Record<string, string[]>;
   /** entity types in the export that no sink loads and that are not named in `notRestored` (none expected) */
   notLoaded: string[];
   /** entity types in the export a restore never loads, with the reason (people invited again, reconnections) */
@@ -351,7 +357,8 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const perEntity: Record<string, number> = {};
   const alreadyPresent: Record<string, number> = {};
   const missingReferences: Record<string, number> = {};
-  /** ids of the rows each feed entity type actually inserted (the data steps upgrade exactly these) */
+  const heldForReview: Record<string, string[]> = {};
+  /** ids of the rows each id-keyed entity type actually inserted (data steps upgrade these; `onlyInto` sinks load into these) */
   const insertedIds = new Map<string, string[]>();
   const notRestored: Record<string, NotRestoredReason> = {};
   for (const sink of sinks) {
@@ -396,7 +403,13 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         await holdMaintenance(tx, r.target);
         let loaded: LoadResult;
         try {
-          loaded = await sink.load(tx, keep, { move });
+          loaded = await sink.load(tx, keep, {
+            move,
+            inserted: insertedIds,
+            exportRows: rows,
+            now: deps.clock.now(),
+            correlationId,
+          });
         } catch (e) {
           // the database refused the batch: the SQLSTATE and the entity code only, never its message, detail or row
           const state = sqlstateOf(e);
@@ -405,13 +418,16 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         }
         if (move) for (const id of idsIn(keep, sink.erasedRefs)) loadedRefs.add(id);
         written += loaded.inserted;
-        if (loaded.changed.length > 0) {
+        const newIds = loaded.ids ?? loaded.changed.map((c) => c.id);
+        if (newIds.length > 0) {
           const list = insertedIds.get(sink.entity) ?? [];
-          for (const c of loaded.changed) list.push(c.id);
+          list.push(...newIds);
           insertedIds.set(sink.entity, list);
         }
+        const held = loaded.held ?? [];
+        if (held.length > 0) heldForReview[sink.entity] = [...(heldForReview[sink.entity] ?? []), ...held];
         present += loaded.eligible - loaded.inserted;
-        missing += keep.length - loaded.eligible;
+        missing += keep.length - loaded.eligible - held.length;
         const entityType = sink.feed;
         if (entityType)
           await recordChanges(
@@ -496,6 +512,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     skippedErasedIds: erasedRecords.size,
     alreadyPresent,
     missingReferences,
+    heldForReview,
     notLoaded,
     notRestored,
     migrated,
