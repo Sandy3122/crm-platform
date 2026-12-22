@@ -1028,10 +1028,28 @@ Owner decisions recorded:
     back into the same tenant (in maintenance) or into a new empty one: configuration, contacts and companies with the
     same ids; erased people stay erased; no events or sends; every file checked before any write; a second run changes
     nothing. The rest of the data and the derived data follow in M11-13.
-85. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; reviewer pending).** The public
+85. **M11-13 done 2026-12-22 (branch `m11-13-restore-part2`, no migration; PR #238 open, not merged).** A restore or
+    move now loads every exported entity type: Leads and their history, Deals, Tasks, Conversations (no message is
+    sent), bookings with their attendees and Unite links, role assignments (in place only) and the audit history
+    (append-only). People are invited again and WhatsApp and service-client keys connected again (the report says so).
+    Afterwards the derived data is rebuilt: doctor-patient links at once; search, the custom-field index and reports
+    are queued and run when maintenance ends. A5 (1) PASS (proof-runner, 5 of 5 runs). Isolation review fixes (same
+    day): no Unite sweep after a restore (the restored links stop the next poll from re-adding bookings and messaging
+    patients); a restore never gives back access taken away (grants only to active members with no role and no change
+    since the export, the rest listed for review, each grant audited; permissions only into roles it put back); an
+    erased person's rows stay out, and an erased Unite patient's booking and link stay out too (otherwise the poll
+    failed on every run). Open: booking doctor links and occupancy are not in the export; on a move the Unite
+    links wait for a reconnect (owner's list).
+86. **M11-15 done 2026-12-22 (branch `m11-15-signup`, migration 000070).** A clinic
+    can sign itself up: `GET /v1/signup/options` shows the countries and where the data is hosted, `POST
+    /v1/signup/start` mails a code (the same answer for any address; 429 per address, per client address and when 50
+    clinics were already made today), and `POST /v1/signup/verify` makes the clinic with the same provisioning command
+    the operator uses (plan1, the country's locale, one Location) and signs its admin in. One code, one clinic, even
+    with parallel requests. The countries, the daily cap and the hosting country are configuration, not a settings table
+    (recorded deviation). Nothing about the clinic is stored before the code is right.
+87. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; reviewer pending).** The public
     signup pages: `/signup` takes the clinic name, e-mail and country (names from the browser over the server's codes; the
     hosting country in words), then the 6-digit code, then the app with the first-run checklist. A link joins sign-in and
     signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
-    gzip off; All JS 555.87 of 560 kB, signup chunk 3.63 kB; no budget changed. The three calls are typed locally until the
-    M11-15 pull request merges (then regenerate `schema.gen.ts` and delete `SignupPaths`). Unit tests 12; browser spec
+    gzip off; All JS 555.87 of 560 kB, signup chunk 3.63 kB; no budget changed. The three calls use the generated types of the M11-15 contract. Unit tests 12; browser spec
     written for the milestone close (3). Depends on the M11-15 pull request for the contract.

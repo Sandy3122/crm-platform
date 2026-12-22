@@ -26,6 +26,7 @@ export function createDevFileMailer(file: string): Mailer {
   };
   return {
     sendLoginCode: ({ to, code }: LoginCodeMail) => write(to, `to: ${to}\ncode: ${code}\n`),
+    sendSignupCode: ({ to, code }: LoginCodeMail) => write(to, `to: ${to}\nsignup code: ${code}\n`),
     sendInvite: ({ to, link }: InviteMail) => write(to, `to: ${to}\ninvite: ${link}\n`),
     sendSecondFactorChanged: ({ to, change }: SecondFactorChangedMail) =>
       write(to, `to: ${to}\nsecond factor: ${change}\n`),

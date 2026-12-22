@@ -80,6 +80,24 @@ export interface Config {
    * and the key in the secret store exist (infrastructure, owner).
    */
   files?: { root: string; encryptionKey: Buffer } | undefined;
+  /**
+   * M11-15 (PADR-021, 060): self-serve signup. Configuration, not a settings table (owner decision of 2026-12-22, taken as
+   * recommended): a change is a deploy.
+   * - countries: CRM_SELF_SERVE_COUNTRIES, comma-separated ISO 3166 alpha-2 codes; absent = every country with a locale
+   *   pack (the composition refuses a listed country without one).
+   * - dailyCap: CRM_SIGNUP_DAILY_CAP, tenants made by signup per UTC day across the platform (default 50; 0 = closed).
+   * - hostingCountry: CRM_HOSTING_COUNTRY, where tenant data is hosted, shown before signup (default IN: ap-south-1).
+   * - mailsPerHour: CRM_SIGNUP_MAILS_PER_HOUR, signup code mails per rolling hour across the platform (default 200); above
+   *   it every start answers 429 the same way (review L2: bounds the mail a script can make us send).
+   * Release note: keep CRM_SIGNUP_DAILY_CAP at 0 (signup closed) until no copy of the previous release is running.
+   * Optional so narrower test configs still fit; absent = the defaults.
+   */
+  signup?: {
+    countries: string[] | undefined;
+    dailyCap: number;
+    hostingCountry: string;
+    mailsPerHour: number;
+  };
   retention: {
     /** root of the per-tenant erasure fingerprint keys (base64, 32+ bytes); absent = erasure refuses to fingerprint */
     fingerprintRootKey: Buffer | undefined;
@@ -261,6 +279,28 @@ function int(value: string | undefined, fallback: number): number {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 0) throw new Error(`invalid integer configuration value: ${value}`);
   return n;
+}
+
+const COUNTRY = /^[A-Z]{2}$/;
+
+/** M11-15: the self-serve signup settings (see Config.signup). Names the setting when a value is malformed, never echoes it. */
+function signupSettings(env: NodeJS.ProcessEnv): NonNullable<Config['signup']> {
+  const raw = env.CRM_SELF_SERVE_COUNTRIES;
+  let countries: string[] | undefined;
+  if (raw !== undefined && raw.trim() !== '') {
+    countries = [...new Set(raw.split(',').map((c) => c.trim().toUpperCase()))].filter((c) => c !== '');
+    if (countries.some((c) => !COUNTRY.test(c)))
+      throw new Error('CRM_SELF_SERVE_COUNTRIES must be comma-separated ISO 3166 alpha-2 country codes');
+  }
+  const hostingCountry = (env.CRM_HOSTING_COUNTRY ?? '').trim().toUpperCase() || 'IN';
+  if (!COUNTRY.test(hostingCountry))
+    throw new Error('CRM_HOSTING_COUNTRY must be an ISO 3166 alpha-2 country code');
+  return {
+    countries,
+    dailyCap: int(env.CRM_SIGNUP_DAILY_CAP, 50),
+    hostingCountry,
+    mailsPerHour: int(env.CRM_SIGNUP_MAILS_PER_HOUR, 200),
+  };
 }
 
 function key(value: string | undefined, name: string): Buffer | undefined {
@@ -550,6 +590,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     meta: metaApp(env),
     files: filesStore(env),
+    signup: signupSettings(env),
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },
     http: {
       host: env.CRM_HTTP_HOST ?? '127.0.0.1',

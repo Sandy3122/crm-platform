@@ -690,6 +690,10 @@ export interface LoginChallengeTable {
   expires_at: Timestamp;
   wrong_attempts: Generated<number>;
   consumed_at: Timestamp | null;
+  /** M11-15: what the code is for; sign-in and signup each read only their own */
+  purpose: Generated<'sign_in' | 'signup'>;
+  /** M11-15: the tenant a signup code made, set in the statement that uses the code up (an id only) */
+  signup_tenant_id: string | null;
 }
 
 export interface LoginAttemptTable {

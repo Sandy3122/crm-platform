@@ -66,6 +66,8 @@ export type AdminNoticeMail =
 
 export interface Mailer {
   sendLoginCode(mail: LoginCodeMail): Promise<void>;
+  /** M11-15: the self-serve signup code (its own fixed text: the code and the product name, nothing else) */
+  sendSignupCode(mail: LoginCodeMail): Promise<void>;
   sendInvite(mail: InviteMail): Promise<void>;
   /** The security notice for a changed second factor; a failed send is an event code, never an address. */
   sendSecondFactorChanged(mail: SecondFactorChangedMail): Promise<void>;

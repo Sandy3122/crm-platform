@@ -96,6 +96,13 @@ export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions 
         `Your ${PRODUCT} sign-in code`,
         `Your ${PRODUCT} sign-in code is ${code}\n\nIt works once and expires in a few minutes. If you did not ask for it, ignore this e-mail.\n`,
       ),
+    // M11-15: the signup code; no clinic name, country or other request data, only the code and the product
+    sendSignupCode: ({ to, code }: LoginCodeMail) =>
+      send(
+        to,
+        `Your ${PRODUCT} signup code`,
+        `Your code to create your ${PRODUCT} workspace is ${code}\n\nIt works once and expires in a few minutes. If you did not ask for it, ignore this e-mail.\n`,
+      ),
     sendInvite: ({ to, link }: InviteMail) =>
       send(
         to,
