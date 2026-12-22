@@ -1,0 +1,205 @@
+// What the tenant export does NOT carry (M11-18, from the M11 review; PADR-030, PADR-031 step 5). Offboarding deletes
+// every tenant row for good, so the deletion refuses until the operator accepts this list by a separate flag
+// (src/platform/tenancy/offboarding.ts). One place: when an entity type joins the export, take its table out here
+// (test/offboarding.test.ts fails while a table is in both lists, or a new tenant table is in none).
+
+export interface NotExportedCategory {
+  /** a short code: printed, and stored in the offboarding record when the operator accepts it */
+  code: string;
+  /** in plain words, for the operator and the clinic */
+  what: string;
+  tables: readonly string[];
+  /** `schema.table.column`: clinic data in a table the export does carry, in a column it leaves out */
+  columns?: readonly string[];
+}
+
+/** The clinic's own records and settings that a deletion destroys and the export does not hold. */
+export const NOT_EXPORTED: readonly NotExportedCategory[] = [
+  {
+    code: 'messages',
+    what: 'message bodies and history: what was sent and received on WhatsApp, and the advert a conversation came from',
+    tables: [
+      'conversation.message_stub',
+      'conversation.conversation_identifier',
+      'inbound.inbox',
+      'inbound.message_attempt',
+      'inbound.message_outbox',
+      'inbound.whatsapp_conversation',
+    ],
+    columns: ['conversation.conversation.first_touch'],
+  },
+  {
+    code: 'messaging_choices',
+    what: 'WhatsApp consent records and the contact times patients prefer',
+    tables: ['inbound.whatsapp_consent', 'inbound.contact_time_preference', 'inbound.contact_time_window'],
+  },
+  {
+    code: 'workflows',
+    what: 'workflows, notification settings, message templates and the history of what the automation did',
+    tables: [
+      'platform.workflow',
+      'platform.workflow_version',
+      'platform.workflow_run',
+      'platform.workflow_run_step',
+      'platform.workflow_action_log',
+      'platform.notification_type',
+      'platform.notification_type_location',
+      'platform.notification_duplicate_flag',
+      'inbound.whatsapp_template',
+    ],
+  },
+  {
+    code: 'forms',
+    what: 'website forms, lead form mappings and the answers people gave',
+    tables: [
+      'inbound.hosted_form',
+      'inbound.hosted_submission',
+      'inbound.form_question',
+      'inbound.form_field_map',
+      'inbound.unmapped_answer',
+    ],
+  },
+  {
+    code: 'lead_history',
+    what: 'first contact source of each lead, links from leads to visits, referrer changes, bulk and inactivity changes',
+    tables: [
+      'inquiry.first_touch',
+      'inquiry.first_touch_identifier',
+      'inquiry.attendee_link',
+      'inquiry.referrer_change',
+      'inquiry.bulk_job',
+      'inquiry.bulk_job_item',
+      'inquiry.inactivity_change',
+      'inquiry.inactivity_preview',
+      'inquiry.inactivity_preview_item',
+      'platform.inquiry',
+      'platform.inquiry_link',
+      'platform.referrer',
+    ],
+  },
+  {
+    code: 'record_links',
+    what: 'contact merge history and the people a deal is about',
+    tables: ['contact.merge_request', 'deal.subject_link'],
+  },
+  {
+    code: 'booking_details',
+    what: 'the doctor, room or chair of each booking, opening hours, closures, working hours and booking rules',
+    tables: [
+      'platform.booking_resource',
+      'platform.resource_occupancy',
+      'platform.booking_service_eligibility',
+      'platform.location_booking_rule',
+      'platform.location_closure',
+      'platform.location_opening_hours',
+      'platform.resource_break',
+      'platform.resource_time_off',
+      'platform.resource_type',
+      'platform.resource_working_hours',
+    ],
+  },
+  {
+    code: 'connected_system_setup',
+    what: 'Unite connection, mappings and sync history, the visit type text of Unite appointments, Meta Page connections',
+    tables: [
+      'platform.unite_connection',
+      'platform.location_booking_connection',
+      'platform.unite_doctor_map',
+      'platform.unite_visit_type_map',
+      'platform.sync_attention_item',
+      'platform.external_operation',
+      'inbound.meta_page_connection',
+    ],
+    columns: ['platform.booking_external_link.visit_type_raw'],
+  },
+  {
+    code: 'money_and_referrals',
+    what: 'treatment invoices read from the connected system, referral month closes and corrections',
+    tables: ['platform.invoice', 'platform.referral_close', 'platform.referral_adjustment'],
+  },
+  {
+    code: 'settings',
+    what: 'saved views, language and currency settings, business parameters, sign-in and network rules',
+    tables: [
+      'platform.saved_view',
+      'platform.location_locale',
+      'platform.parameter_version',
+      'platform.field_settings',
+      'platform.tenant_ip_allowlist',
+      'platform.tenant_sign_in_policy',
+    ],
+  },
+  {
+    code: 'access_history',
+    what: 'emergency access grants and platform operator access requests',
+    tables: [
+      'iam.break_glass_grant',
+      'iam.operator_access_request',
+      'platform.tenant_operator_access_location',
+    ],
+  },
+];
+
+/** Columns the export leaves out of a table it carries that hold no clinic data, each with the reason. */
+export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
+  'platform.location.schedule_version': 'a counter that orders changes to the opening hours',
+  'iam.membership.identity_id':
+    "the link to the person's platform-wide sign-in, which the deletion does not remove",
+  'iam.service_client.public_jwk': 'key material',
+  'iam.service_client.previous_public_jwk': 'key material',
+  'iam.service_client.previous_key_thumbprint': 'names a replaced key',
+  'iam.service_client.previous_key_expires_at': 'when a replaced key stops working',
+  'iam.service_client.row_version': 'a change counter',
+  'inbound.whatsapp_connection.last_event_at': 'connection health',
+  'inbound.whatsapp_connection.silence_alert_open': 'connection health',
+  'inbound.whatsapp_connection.route_id': 'webhook routing inside this platform',
+  'inbound.whatsapp_connection.previous_route_id': 'webhook routing inside this platform',
+  'inbound.whatsapp_connection.provider_webhook_id': "the provider's id of this platform's webhook",
+  'inbound.whatsapp_connection.webhook_token_digest': 'secret material',
+  'inbound.whatsapp_connection.secret_ref': 'a reference to a secret',
+  'inquiry.inquiry.outcome_workflow_id':
+    'an id of a workflow run, meaningless without the workflows (listed above)',
+  'inquiry.inquiry.outcome_workflow_version': 'the version of that workflow',
+  'inquiry.stage_change.inactivity_change_id': 'an id of an inactivity change (listed above)',
+  'task.task.workflow_run_id': 'an id of a workflow run (listed above)',
+  'task.task.execution_key': 'stops an automation step from making the same Task twice',
+};
+
+/**
+ * Tenant tables that are left out on purpose and that the clinic does not lose as records (PADR-030): sign-in material,
+ * queues and technical state, what is computed again from exported records, erasure bookkeeping, the platform's plan data.
+ */
+export const NOT_CLINIC_RECORDS: readonly string[] = [
+  // sign-in and invitations
+  'iam.membership_invite',
+  'iam.session',
+  // queues, technical state and connection plumbing
+  'inbound.connection_checklist',
+  'inbound.connection_health',
+  'inbound.connection_location',
+  'inbound.connection_request',
+  'inbound.meta_page_request',
+  'inbound.route',
+  'platform.billing_notice',
+  'platform.business_event',
+  'platform.change_entry',
+  'platform.feed_state',
+  'platform.idempotency_record',
+  'platform.processed_event',
+  'platform.slot_reservation',
+  'platform.tenant_export',
+  'platform.unite_window_state',
+  'platform.usage_counter',
+  'platform.work_item',
+  // computed from exported records
+  'iam.service_relationship',
+  'platform.field_value_index',
+  'platform.rollup',
+  'platform.rollup_dirty',
+  'platform.rollup_served',
+  'platform.search_entry',
+  // erasure bookkeeping and the platform's own plan data
+  'platform.erasure_fingerprint',
+  'platform.erasure_ledger',
+  'platform.tenant_plan',
+];

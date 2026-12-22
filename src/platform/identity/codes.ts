@@ -59,7 +59,7 @@ export const newCode = (): string => String(randomInt(0, 1_000_000)).padStart(6,
 type AttemptKind = 'request' | 'verify_failed';
 
 /** How many attempts of a kind a key has inside the window, and the oldest of them (for Retry-After). */
-async function recent(
+export async function recent(
   tx: PlatformDb,
   kind: AttemptKind,
   scope: 'account' | 'source',

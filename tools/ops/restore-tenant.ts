@@ -19,8 +19,12 @@
 // queued, run by the worker once maintenance ends) and lists what it never restores (people are invited again,
 // connections connected again). Role assignments it did not give back (the member was removed, has roles now or had an
 // access change since the export) are listed by assignment id for an administrator to review.
-// End the maintenance afterwards with ops:tenant-lifecycle.
-// Prints counts, codes and those assignment ids only, never a name, a number or an id of a person.
+// M11-18 (PADR-058 D 4, the call list only): it sets up no reminder again. It prints a call list instead: EVERY booking of
+// the clinic still to come, by booking id and start time, the ones this run put back marked; the rest may have working
+// reminders, the tool cannot tell. Give it to the clinic before you end the maintenance. If the list is lost, run the
+// same command again while the tenant is in maintenance: the list is whole again, but the marks are gone.
+// Runbook: docs/runbooks/restore-tenant.md. End the maintenance afterwards with ops:tenant-lifecycle.
+// Prints counts, codes, those assignment ids and booking ids with start times only, never a name, a number or an id of a person.
 // Exit codes: 0 done (or dry run); 2 refused (code only; a batch already loaded stays, a re-run is safe); 1 failed.
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/restore-tenant.ts ...
 import { parseArgs } from 'node:util';
@@ -31,6 +35,7 @@ import { Database } from '../../src/platform/db/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import {
+  callListLines,
   moveTenant,
   RestoreRefused,
   type RestoreReport,
@@ -104,6 +109,7 @@ function print(r: RestoreReport): void {
     console.log(`${entity} held for an administrator to review (${ids.length}): ${ids.join(', ')}`);
   for (const [step, n] of Object.entries(r.migrated)) console.log(`data step ${step}: ${n} rows upgraded`);
   if (r.rebuilt.length > 0) console.log(`derived data rebuilt or queued: ${r.rebuilt.join(', ')}`);
+  for (const line of callListLines(r.callList)) console.log(line);
 }
 
 // the database and files settings come only from the environment it is given (the API's), never from a local file
@@ -149,6 +155,10 @@ try {
     console.error(`Failed (${e instanceof Error ? e.constructor.name : 'unknown'}).`);
     process.exitCode = 1;
   }
+  if (actor.confirm)
+    console.error(
+      'Rows may already be loaded, and restored bookings get no reminders. Fix the cause and run it again to get the call list.',
+    );
 } finally {
   await db.close();
 }

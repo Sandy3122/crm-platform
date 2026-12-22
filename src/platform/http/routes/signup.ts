@@ -9,7 +9,7 @@ import { InvalidEmail } from '../../identity/index.ts';
 import { InvalidClinicName, type SignupService } from '../../identity/signup.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
-import type { RateLimiter } from '../rate-limit.ts';
+import { type RateLimiter, sourceKey } from '../rate-limit.ts';
 import { requireJson, startSession } from './auth.ts';
 
 const email = { type: 'string', minLength: 3, maxLength: 254 } as const;
@@ -58,7 +58,7 @@ export function registerSignupRoutes(
           email: req.body.email,
           clinicName: req.body.clinic_name,
           country: req.body.country,
-          source: req.ip,
+          source: sourceKey(req.ip),
         });
       } catch (e) {
         if (e instanceof InvalidEmail)
@@ -100,7 +100,7 @@ export function registerSignupRoutes(
           code: req.body.code,
           clinicName: req.body.clinic_name,
           country: req.body.country,
-          source: req.ip,
+          source: sourceKey(req.ip),
           correlationId: req.id,
         });
       } catch (e) {
