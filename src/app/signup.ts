@@ -30,10 +30,13 @@ export interface SignupSettings {
   countries: string[];
   dailyCap: number;
   hostingCountry: string;
+  /** platform-wide signup code mails per rolling hour (review L2) */
+  mailsPerHour: number;
 }
 
 export const DEFAULT_SIGNUP_DAILY_CAP = 50;
 export const DEFAULT_HOSTING_COUNTRY = 'IN';
+export const DEFAULT_SIGNUP_MAILS_PER_HOUR = 200;
 
 /**
  * The settings from configuration, checked: every offered country must have a locale pack (a tenant there is provisioned
@@ -50,6 +53,7 @@ export function signupSettings(config: Pick<Config, 'signup'>): SignupSettings {
     countries: [...countries].sort(),
     dailyCap: config.signup?.dailyCap ?? DEFAULT_SIGNUP_DAILY_CAP,
     hostingCountry: config.signup?.hostingCountry ?? DEFAULT_HOSTING_COUNTRY,
+    mailsPerHour: config.signup?.mailsPerHour ?? DEFAULT_SIGNUP_MAILS_PER_HOUR,
   };
 }
 
@@ -82,7 +86,7 @@ export function createSignupService(deps: {
           keys,
           ...(deps.onMailFailure ? { onMailFailure: deps.onMailFailure } : {}),
         },
-        { email, source, dailyCap: settings.dailyCap },
+        { email, source, dailyCap: settings.dailyCap, mailsPerHour: settings.mailsPerHour },
       );
     },
 

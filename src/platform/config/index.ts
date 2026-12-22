@@ -87,9 +87,17 @@ export interface Config {
    *   pack (the composition refuses a listed country without one).
    * - dailyCap: CRM_SIGNUP_DAILY_CAP, tenants made by signup per UTC day across the platform (default 50; 0 = closed).
    * - hostingCountry: CRM_HOSTING_COUNTRY, where tenant data is hosted, shown before signup (default IN: ap-south-1).
+   * - mailsPerHour: CRM_SIGNUP_MAILS_PER_HOUR, signup code mails per rolling hour across the platform (default 200); above
+   *   it every start answers 429 the same way (review L2: bounds the mail a script can make us send).
+   * Release note: keep CRM_SIGNUP_DAILY_CAP at 0 (signup closed) until no copy of the previous release is running.
    * Optional so narrower test configs still fit; absent = the defaults.
    */
-  signup?: { countries: string[] | undefined; dailyCap: number; hostingCountry: string };
+  signup?: {
+    countries: string[] | undefined;
+    dailyCap: number;
+    hostingCountry: string;
+    mailsPerHour: number;
+  };
   retention: {
     /** root of the per-tenant erasure fingerprint keys (base64, 32+ bytes); absent = erasure refuses to fingerprint */
     fingerprintRootKey: Buffer | undefined;
@@ -287,7 +295,12 @@ function signupSettings(env: NodeJS.ProcessEnv): NonNullable<Config['signup']> {
   const hostingCountry = (env.CRM_HOSTING_COUNTRY ?? '').trim().toUpperCase() || 'IN';
   if (!COUNTRY.test(hostingCountry))
     throw new Error('CRM_HOSTING_COUNTRY must be an ISO 3166 alpha-2 country code');
-  return { countries, dailyCap: int(env.CRM_SIGNUP_DAILY_CAP, 50), hostingCountry };
+  return {
+    countries,
+    dailyCap: int(env.CRM_SIGNUP_DAILY_CAP, 50),
+    hostingCountry,
+    mailsPerHour: int(env.CRM_SIGNUP_MAILS_PER_HOUR, 200),
+  };
 }
 
 function key(value: string | undefined, name: string): Buffer | undefined {

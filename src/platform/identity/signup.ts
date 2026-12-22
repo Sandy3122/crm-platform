@@ -93,14 +93,32 @@ async function madeToday(tx: PlatformDb, now: Date): Promise<number> {
 }
 
 /**
- * POST /v1/signup/start, the code half: refuses when today's cap of made tenants is reached (the platform-wide answer,
- * the same for every caller) or when the address or the client address asked too often; otherwise stores a signup
- * challenge and mails the code. Known and unknown addresses get the same work and the same answer (a signup makes a NEW
+ * M11-15 review L2: the platform-wide hourly cap on signup code mails: when the codes issued in the last hour reached
+ * it, the seconds until the oldest of them leaves the hour (at least 1); else null. Counts challenge rows (kept 24 h).
+ */
+async function mailsCapped(tx: PlatformDb, now: Date, perHour: number): Promise<number | null> {
+  const r = await tx
+    .selectFrom('iam.login_challenge')
+    .select((eb) => [eb.fn.countAll<string>().as('n'), eb.fn.min('created_at').as('oldest')])
+    .where('purpose', '=', 'signup')
+    .where('created_at', '>', new Date(now.getTime() - HOUR_MS))
+    .executeTakeFirstOrThrow();
+  if (Number(r.n) < perHour) return null;
+  const oldest = r.oldest === null ? now.getTime() : new Date(r.oldest).getTime();
+  return Math.max(1, Math.ceil((oldest + HOUR_MS - now.getTime()) / 1000));
+}
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * POST /v1/signup/start, the code half: refuses when today's cap of made tenants is reached or the platform's hourly
+ * cap of signup mails is (both platform-wide answers, the same for every caller), or when the address or the client
+ * address asked too often; otherwise stores a signup challenge and mails the code (its own fixed text). Known and unknown addresses get the same work and the same answer (a signup makes a NEW
  * clinic, so a person who already works somewhere gets a code too). `email` must already be normalised.
  */
 export async function beginSignupCode(
   deps: SignupCodeDeps,
-  input: { email: string; source: string; dailyCap: number },
+  input: { email: string; source: string; dailyCap: number; mailsPerHour: number },
 ): Promise<SignupStart> {
   const { db, clock, keys } = deps;
   const emailH = emailHash(keys, input.email);
@@ -111,6 +129,8 @@ export async function beginSignupCode(
   const out = await db.withPlatform(async ({ db: tx }): Promise<SignupStart> => {
     if ((await madeToday(tx, now)) >= input.dailyCap)
       return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
+    const mailsWait = await mailsCapped(tx, now, input.mailsPerHour);
+    if (mailsWait !== null) return { status: 'rate_limited', retryAfterSeconds: mailsWait };
     const retryAfterSeconds = await limitedFor(tx, 'request', attempts, now);
     await recordAttempt(tx, 'request', attempts, now);
     await sweepStale(tx, now);
@@ -129,7 +149,7 @@ export async function beginSignupCode(
     return { status: 'accepted' };
   });
   if (out.status === 'accepted')
-    void deps.mailer.sendLoginCode({ to: input.email, code }).catch(() => deps.onMailFailure?.());
+    void deps.mailer.sendSignupCode({ to: input.email, code }).catch(() => deps.onMailFailure?.());
   return out;
 }
 
@@ -139,7 +159,8 @@ export type SignupClaim =
   | { status: 'rate_limited'; retryAfterSeconds: number };
 
 /**
- * POST /v1/signup/verify, the code half, in ONE platform transaction: the failure counters, the code check against the
+ * POST /v1/signup/verify, the code half, in ONE platform transaction: the failure counters, the daily cap (first
+ * without a lock, so a full day answers 429 whether or not the code is right), the code check against the
  * newest signup challenge (row locked), the daily cap again under a transaction advisory lock (so two verifies cannot
  * both take the last place), then the code is used up and a NEW tenant id stored on it in one update guarded by
  * `consumed_at is null`. Concurrent verifies with one code queue on the row lock: exactly one gets the tenant id, the
@@ -158,6 +179,9 @@ export async function claimSignupCode(
   return db.withPlatform(async ({ db: tx }): Promise<SignupClaim> => {
     const retryAfterSeconds = await limitedFor(tx, 'verify_failed', attempts, now);
     if (retryAfterSeconds !== null) return { status: 'rate_limited', retryAfterSeconds };
+    // review L1: a full day answers the same 429 for a right and a wrong code (and counts no failed try)
+    if ((await madeToday(tx, now)) >= input.dailyCap)
+      return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
     const challenge = await checkCode(tx, { purpose: 'signup', emailH, supplied, attempts, now });
     if (!challenge) return { status: 'refused' };
 
