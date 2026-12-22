@@ -1047,7 +1047,7 @@ Owner decisions recorded:
     the operator uses (plan1, the country's locale, one Location) and signs its admin in. One code, one clinic, even
     with parallel requests. The countries, the daily cap and the hosting country are configuration, not a settings table
     (recorded deviation). Nothing about the clinic is stored before the code is right.
-87. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; merged as PR #240; a ui-reviewer re-check of its fixes is running; M11-16 stays in progress until the milestone browser run passes).** The public
+87. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; merged as PR #240, follow-ups #244 and #248; M11-16 done).** The public
     signup pages: `/signup` takes the clinic name, e-mail and country (names from the browser over the server's codes; the
     hosting country in words), then the 6-digit code, then the app with the first-run checklist. A link joins sign-in and
     signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
@@ -1072,8 +1072,11 @@ Owner decisions recorded:
     the A3 "webhook marked failing" and A5 (2) gaps are relabelled to M12. Close note `docs/status/M11-CLOSE.md`
     (owner actions: deploy with `CRM_SIGNUP_DAILY_CAP=0` until no old copy runs; role bootstrap before migrate). New gap
     from the milestone review (patient safety): restore and move do not re-arm skipped reminders (PADR-058 D, B11), so
-    a moved tenant and restored bookings get no reminders; follow-up for M14 and the owner list. M11-14 is done (PRs
-    #242 and #245). M11-16 stays in progress until the milestone browser run is green (run 51025099903 had 8 spec
-    failures, fixed in #246; re-run dispatched). `npm run ci` after merging `main`: every gate green (366 files, 5,947 tests). Still to close
-    M11: merge this branch, the independent review, the
-    green browser run, `release/M11`.
+    a moved tenant and restored bookings get no reminders; the call list of M11-18 (entry 90) stands in until the re-arm is built (M12). M11-14 is done (PRs
+    #242 and #245). `npm run ci` after merging `main`: every gate green (366 files, 5,947 tests). Closed by the independent review (pass
+    with follow-ups, answered by M11-18) and the green browser run GitHub run 51058682120.
+90. **M11-18 done 2026-12-22 (PR #247, no migration): fixes from the independent milestone review.** A restore or move
+    prints a call list of every future active booking (ids and times only) and warns that reminders are not set up
+    again; deleting a clinic refuses until the operator accepts what the export lacks; a full signup cap is logged and
+    one client address can open at most 10 clinics in 24 hours. First M12 build tasks: the reminder re-arm of PADR-058
+    D 4 and the missing parts of the tenant export.

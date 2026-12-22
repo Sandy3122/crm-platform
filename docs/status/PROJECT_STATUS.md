@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-22 (M11-14 merged as #242 and #245; M11-17 exit built on branch `m11-17-exit`, PR #243).
+Last updated: 2026-12-22 (M11 finished: all tasks merged, review passed, browser run green; `release/M11` follows).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -10,9 +10,9 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 
 ## Summary
 
-**10 of 15 milestones are built and released to `prod` (M1 to M10, plus the M10.1 follow-ups). M11 is closing:
-14 of its 17 tasks are done and merged, M11-01 was waived, M11-16 is merged but stays in progress until the
-milestone browser run is green, and M11-17 (the exit) is built.**
+**10 of 15 milestones are built and released to `prod` (M1 to M10, plus the M10.1 follow-ups). M11 is finished:
+all its tasks are done and merged (M11-01 was waived), its review passed and its browser run is green. The release tag
+`release/M11` is the last step.**
 Four milestones (M12 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
@@ -36,7 +36,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M8 Search | One search box: names in Arabic and Indian scripts, phone numbers, Unite PIN | Released | 2026-12-11 |
 | M9 Gaps, IP limits, catalogue | Workflow proof gaps (A4), IP address restrictions, product catalogue | Released | 2026-12-21 |
 | M10 Admin and access | Operator access, second factor (TOTP), service clients, field visibility, data classification; follow-ups as M10.1 | Released | 2026-12-21 |
-| M11 Signup, plans, lifecycle | Plans and limits, usage page, billing, suspension, maintenance, export, restore, offboarding, self-serve signup | Closing (exit built) | — |
+| M11 Signup, plans, lifecycle | Plans and limits, usage page, billing, suspension, maintenance, export, restore, offboarding, self-serve signup | Done, release tag next | — |
 | M12 Public API | Published API docs, partner change feed, sandbox tenant per partner | Not started | — |
 | M13 Import tooling | Bulk import, including the Ledsak data of the first clinic | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
@@ -48,8 +48,8 @@ Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are me
 
 ## Current milestone: M11 in detail
 
-Task file: `docs/build/TASKS-M11.md`. Started 2026-12-22. Fourteen tasks are done and merged (M11-14 as #242 and
-#245), M11-16 is merged and waits for a green milestone browser run, M11-17 is built, and the own-words check (M11-01) was waived by the owner. Close note:
+Task file: `docs/build/TASKS-M11.md`. Started 2026-12-22. All tasks are done and
+merged; the own-words check (M11-01) was waived by the owner. Close note:
 `docs/status/M11-CLOSE.md`.
 
 | Task | What it does | Status |
@@ -69,8 +69,9 @@ Task file: `docs/build/TASKS-M11.md`. Started 2026-12-22. Fourteen tasks are don
 | M11-13 | Restore and move, part 2: everything else, PR #238 | Merged |
 | M11-14 | Offboarding a clinic, with a person approving (000071), PR #242 | Merged (#242, #245) |
 | M11-15 | Self-serve signup (backend) (000070), PR #241 | Merged |
-| M11-16 | Signup, billing and suspension screens (PRs #233, #236, #240) | In progress: all parts merged; waits for a green milestone browser run (8 spec fixes in #246, re-run dispatched) |
-| M11-17 | Exit: a new clinic from signup to its first WhatsApp message (test), proofs, close note | Built, PR open |
+| M11-16 | Signup, billing and suspension screens (PRs #233, #236, #240, #244, #248) | Merged |
+| M11-17 | Exit: a new clinic from signup to its first WhatsApp message (test), proofs, close note, PR #243 | Merged |
+| M11-18 | Fixes from the review: call list after a restore, safer deletion, signup alert, PR #247 | Merged |
 
 ## What is pending
 
@@ -79,9 +80,10 @@ owner's settings.
 
 | Pending item | Why it matters | Who acts |
 |---|---|---|
-| Merge M11-17; the independent review; a green milestone browser run; `release/M11` | M11 cannot close without them | Build |
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
-| Reminders after a restore or a tenant move (patient safety) | A moved tenant and restored bookings get no reminders until the re-arm step is built (B11, M14) | Owner, then build |
+| Reminders after a restore or a tenant move (patient safety) | The system prints a call list, but a person must check every booking until the automatic step is built (first in M12) | Build |
+| Complete the clinic export (messages, workflows, audit values) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (first in M12) | Build |
+| Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
 | AWS accounts and the first deployment | Nothing runs on AWS yet; `prod` is only a git marker | Owner |
 | AWS proofs B1 to B13 | All NOT RUN: they need the AWS accounts (planned in M15) | Owner, then build |
@@ -96,8 +98,9 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 ## What comes next
 
-1. Merge M11-17, then the independent review and a green browser run, which close M11 and tag `release/M11`.
-2. Then M12 Public API docs, partner feed and sandbox (it also takes the A3 and A5 (2) gaps moved from M11).
+1. Tag `release/M11`.
+2. Then M12 Public API docs, partner feed and sandbox. It starts with the reminder step after a restore and the complete
+   clinic export, and also takes the A3 and A5 (2) gaps moved from M11.
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
    held up.
 
