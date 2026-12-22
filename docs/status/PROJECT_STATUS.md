@@ -73,7 +73,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | To do |
 | M12-14 | Webhook history, replay, test ping | B | To do |
 | M12-15 | Settings screen for webhooks and partner usage | B | To do |
-| M12-16 | Usage per partner, deprecation notices | D | To do |
+| M12-16 | Usage per partner, deprecation notices | D | In review |
 | M12-17 | Partner API test list: map it and fill the gaps | D | To do |
 | M12-18 | API docs, style guide, partner guides, changelog | D | To do |
 | M12-19 | Sandbox clinic per partner | C | To do |
