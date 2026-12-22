@@ -1112,6 +1112,8 @@ Owner decisions recorded:
 96. **M12-02a built 2026-12-23, in review (branch `m12-02a-moved-out`, migration 000073 not committed, schema 73).** A move now
     marks the old clinic as moved out before it writes anything in the new one: the old one can then only be offboarded, and its
     reminders and unsent messages for coming visits are ended, so two tenants can never both send. A suspended source is refused.
-    `cancel-move` undoes a move while the new tenant was never opened. Found on the way and added as tasks: M12-02d (the
+    `cancel-move` undoes a move while the new tenant was never opened. After the reviews: a move goes only into a new and empty
+    tenant, a half loaded one can never be opened, and the old clinic is offboarded only once the new one holds everything and
+    was opened. The migration changed, so it needs a new migration review. Found on the way and added as tasks: M12-02d (the
     export of a move is made before the freeze) and M12-02e (the new tenant cannot connect the number or Page). Until M12-02a
     to 02e and M12-06b are merged: no move of a real clinic.

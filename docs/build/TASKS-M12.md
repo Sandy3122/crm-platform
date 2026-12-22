@@ -33,6 +33,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | A moved clinic cannot connect its WhatsApp number or Meta Page until the old tenant is deleted, 30 days later or more | M12-02a preparation | M12-02e |
 | **Live privacy gap:** erasing a person leaves the raw WhatsApp messages in `inbound.inbox` for good (number, name, text) and a queued message in `inbound.message_outbox` for days | Plan review | M12-21 |
 | The tenant export leaves out 11 groups of clinic data | M11 review | M12-03 to M12-06b |
+| A moved clinic's old tenant keeps its raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
 | Secrets of pending WhatsApp and Meta setup requests survive offboarding | M11-14 | M12-07 |
 | `provisioner_create` lets the provisioning role insert a tenant in any state | M11-08 | M12-08 |
 | Identities and e-mail addresses of a deleted tenant's people stay | M11-14 | M12-09 |
@@ -212,6 +213,9 @@ Checked in the code on 2026-12-22: the state `offboarding` alone holds the rest.
 154): sends, timers, events, the Unite poll and writes, inbound processing and the consent mirror do not run. The API answers
 only the export reads. Still written there, with no outside call: an incoming webhook or public form answer is stored and never
 processed, and a delivery status is put on its attempt (a failed one makes a staff Task).
+Added after the three reviews: the target is **claimed** before S1 (`move_source`, set once) and cannot leave maintenance until its
+whole load has finished (`move_loaded_at`, written with the restore marker). The database counts every entering and leaving of
+maintenance (`mode_changes`); the source remembers the target's count (`moved_target_changes`). No rule compares two clocks.
 Tests: M = `test/moved-out.test.ts` (real queue, workflows, sends, export and move; simulated WhatsApp), O = `test/offboarding.test.ts`,
 R = `test/restore.test.ts`.
 - [x] The mark is refused unless the source is active and in maintenance. Suspended: refused, with the way out named. (M "is
@@ -224,21 +228,43 @@ R = `test/restore.test.ts`.
 - [x] Its waiting reminder runs and queued sends for the moved bookings are ended and never run, a crash between S1
   and S2, and between S2 and the load, included. A send a worker already holds is stopped, or the move waits for its result.
   (M the five tests of "a confirmed move ends the reminders", two operators at once included)
-- [x] Cancelling after the target was opened is refused, also when both happen at once. (M the five tests of "cancelling a move")
+- [x] Cancelling after the target was opened is refused, also when both happen at once. (M "refused once the target was
+  opened", "against the target being opened at the same moment")
+- [x] The old clinic's offboarding (request, freeze and deletion) is refused until this move's whole load has finished in the
+  target and the target was opened since; that stays true when the target is suspended or in maintenance later. (M "refused
+  at the request, the freeze and the deletion")
+- [x] A half loaded target is never opened, also after a cancel, also not by direct SQL as the provisioning role. (M "a cancel
+  after a load that stopped part way", "while the move is still loading")
+- [x] A move goes only into a new and empty tenant; the dry run says the same. (M "another real clinic in maintenance")
+- [x] Two operator hosts with clocks hours apart change no answer of the cancel. (M "two hosts whose clocks are hours apart")
+- [x] A new tenant row carrying a mark, a claim or a count is refused by the database. (M "a new tenant row never carries a mark")
+- [x] A worker that comes back after the move calls nobody; S2 checks for held work itself; an erasure at the same moment
+  does not deadlock. (M the three tests of "the source while its work is ended")
 
 Choices made while building:
 - Any work of the source a worker still holds refuses the move (`work_in_flight`), not only a send: an event or a timer could still
-  start a run. The first check comes before the mark, so then nothing is written. Only a dead worker's work is ended by the move: a
-  message it may have sent becomes "unknown outcome" and is never sent again.
+  start a run. The first check comes before the mark, so then nothing is written. A dead worker's work is ended by the move once its
+  lease is over by 15 minutes (`LEASE_MARGIN_MS`), so an operator clock up to 15 minutes ahead is safe: a message it may have sent
+  becomes "unknown outcome" and is never sent again.
 - All waiting runs about a coming visit end, not only reminders. Runs about past visits, people and leads stay, held for good.
 - Lock order, checked again after M12-21: lifecycle lock, runs, timer items, send items, attempts, outbox. S2 takes no sender lock: an
   erasure locks sender, contact, attempts, outbox, and never a booking's run or a work item.
-- A cancel that stopped half way blocks the offboarding of both tenants until it is finished. When the source's offboarding has
-  already begun, the cancel is refused and the target's seal is taken off, so the clinic always has one place to live.
+- "New and empty" means: entered maintenance once and never left it, not the target of another move, nothing restored into it, and
+  no contact, company, lead, deal, booking, consent, relationship, referrer, task, conversation or message. Services, chairs,
+  roles and Locations are set-up and may be there. Tenants made before migration 000073 are never "new".
+- A claim is never taken back. A move that stopped between the claim and S1, or lost against a move to another tenant, leaves a target
+  that only this move can fill; `cancel-move` seals it. A new tenant is cheap, a wrong unclaim is not.
+- A seal is for good. A cancel that stopped half way blocks the offboarding of both tenants until it is finished. The two can no longer
+  cross: offboarding needs a target that was opened, a cancel one that never was. The earlier "take the seal off again" is gone.
+- The move and the cancel print the ids of the coming bookings whose reminder or message was ended, or whose message has an unknown
+  result; also when the command is run again. Staff act on that list until M12-02c.
+- The audit rows of a move and a cancel name the other tenant (`other_tenant`, an id only), in both tenants' logs. Accepted in the
+  review. No route and no export returns `moved_to` or `move_source`: only the operator commands print them.
 - A marked tenant is not restored in place either (`moved_out`). Six older tests restored a clinic in place after moving it, or moved it
-  twice; they now cancel the move first.
-- Known limits: the direct SQL limit above; `maintenance_since` and `moved_out_at` may come from two operator hosts, so their clocks must
-  agree; the 30-day clearing of raw messages waits in maintenance and during offboarding, so a moved source keeps its raw messages until it is deleted.
+  twice; they now cancel the move first. One opened a half loaded target as superuser and went on; it now goes on in a new target.
+- Known limits: direct SQL as the provisioning role can clear the source's mark in one statement and reopen in a second, and can
+  write `move_loaded_at` without a load; the database cannot see the other tenant. An operator clock more than 15 minutes ahead
+  can still take a live worker for a dead one. Raw messages of a moved source stay past 30 days until M12-07.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-02b Read Unite once before a restored clinic reopens
@@ -435,6 +461,8 @@ Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 Status: todo · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
 Steps: at step 5, delete the secrets named by `inbound.connection_request` and `inbound.meta_page_request` before their rows
 go; also delete the tenant's files folder when no export row exists, or refuse if no files helper is there.
+Also clear the raw messages of a moved-out source (`moved_out_at` set) on the same 30-day rule as everywhere else, in maintenance and
+during offboarding: today `inbound/raw-purge.ts` waits in both, so they stay until the deletion. Every other tenant keeps today's rule.
 Finding for a moved-out source, checked in the code on 2026-12-22 (`src/app/offboarding.ts`):
 - WhatsApp: `removeConnection` deletes the webhook at Gallabox by the source connection's own `provider_webhook_id`, with its own
   keys (`messaging/connection.ts` 526). A connection already `removed` is skipped; only its secret goes. Each connect registers its
@@ -447,6 +475,8 @@ Finding for a moved-out source, checked in the code on 2026-12-22 (`src/app/offb
 - [ ] A clinic with a pending WhatsApp and a pending Meta request leaves no secret behind; a crash and second run finish it.
 - [ ] A failing secret store stops the deletion and says so; no row is deleted before its secret.
 - [ ] Another tenant's pending request and secret stay.
+- [ ] A moved-out source, in maintenance and while offboarding, has no raw message older than 30 days; newer ones stay, and those of
+  a tenant in ordinary maintenance are not touched.
 - [ ] A moved-out source whose number and Page were released and are now connected in the target: deleting the source, a crash and a
   second run included, makes no webhook removal and no unsubscribe call for them; the target's connection still receives.
 Reviewers: isolation-auditor.
