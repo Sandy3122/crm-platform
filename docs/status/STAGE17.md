@@ -991,3 +991,8 @@ Owner decisions recorded:
     allowance and cap as a native meter with the numbers as text and a state word, the WhatsApp volume and how to
     raise a limit. The JS bundle stays under its unchanged 560 kB budget (556.5 kB) by dropping react-aria's words for
     languages the app does not offer.
+77. **M11-06 done 2026-12-22 (branch `m11-06-billing`, migration 000065).** Billing through one payment port with a
+    manual adapter (PADR-097): the operator records a bundle (3/6/12 months) with its invoice, and later its payment,
+    with `npm run ops:record-bundle` (dry run first, audited, add-only). `GET /v1/billing` (permission `billing.view`)
+    shows the bundle, days left and invoices. Reminders at 30, 7 and 1 days before the end, once each; an ended bundle
+    with no successor puts the tenant on the decision-due list and never suspends it. No card data is stored.
