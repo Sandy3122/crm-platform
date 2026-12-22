@@ -152,7 +152,7 @@ describe('the work kind', () => {
     expect(k).toMatchObject({
       pool: 'b',
       orderingKey: 'required',
-      pause: { maintenance: 'hold', suspended: 'hold' },
+      pause: { maintenance: 'hold', suspended: 'run' }, // M11-07 (PADR-098): the watch runs while suspended
     });
     expect(k.leaseMs).toBeGreaterThan(k.timeoutMs);
     await setNear(1);
