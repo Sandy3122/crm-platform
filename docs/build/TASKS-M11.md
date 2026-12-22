@@ -333,17 +333,40 @@ Review 2026-12-22: isolation-auditor MERGE AFTER FIXES; the three mediums (disk 
 production, no tenant-id test) and four lows fixed with tests.
 
 ## M11-11 Tenant export
-Status: todo · Depends on: M11-10 · Migration: yes · Decisions: PADR-030, 021, 022, 074
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-10 · Migration: yes (000068) · Decisions: PADR-030, 021, 022, 074
 Steps: a work kind in the bulk pool (declares the PADR-074 deliver permission `export.run`) writing the PADR-030 export
 (one file per entity type, stable UUIDs, schema version, row counts and SHA-256 per file, manifest) through the files
 helper; not exported per PADR-030 (:361-362). `exports_per_day` added to LIMITS (daily period) and checked before the
 job starts. `POST /v1/exports`, `GET /v1/exports/{id}` and a download that streams through an API route under
 `withTenant` (never a public URL); allowed for admins while suspended; audited.
-- [ ] Round trip: every manifest count and checksum matches the files.
-- [ ] The 11th export in a day is refused; no service-client or webhook secret is in any file.
-- [ ] Isolation: the files hold only the caller's tenant rows (second tenant seeded); another tenant's export id is 404.
-- [ ] A suspended tenant's admin can export.
+- [x] Round trip: every manifest count and checksum matches the files.
+- [x] The 11th export in a day is refused; no service-client or webhook secret is in any file.
+- [x] Isolation: the files hold only the caller's tenant rows (second tenant seeded); another tenant's export id is 404.
+- [x] A suspended tenant's admin can export.
+Evidence: `test/export.test.ts` (15 tests, real PostgreSQL, the work queue and the files helper with a temporary
+directory): round trip, every manifest count and SHA-256 against the stored and downloaded bytes `:336`; 11th export
+refused, plan override, 14 requests at once give exactly 10 `:382`-`:436`; no secret in any file `:459`; isolation and
+the identical 404 `:496`; permissions: each of the four missing alone, a Location-scoped grant, a service client, and a
+right taken away before the job runs `:562`-`:646`; erased contacts' values and ids absent (audit rows may keep ids)
+`:667`; a tampered file answers 500 `:764`; an expired export leaves no files `:789`; a suspended tenant's admin `:822`;
+no path, key or link in any answer `:844`. `test/proofs/a1-m11-export.test.ts` (platform.tenant_export isolation) and a
+delivery fence test for a list of permissions in `test/proofs/a2-identity.test.ts`. Mutation check: dropping one of the
+four required permissions fails 2 tests.
+As built: work kind `tenant.export` (bulk pool; runs while suspended, held in maintenance), each module lists its own
+exportable tables and columns (`src/modules/*/export-sources.ts`, an allow-list), JSONL per entity type plus a manifest,
+encrypted through the files helper; `POST /v1/exports`, `GET /v1/exports/{id}`, the download through the API under
+`withTenant`, re-checking each file's SHA-256; `exports_per_day` (plan1 10) under a per-tenant lock; failed exports'
+files removed by `tenant.export_cleanup`. Without a files helper (production today) the routes answer 503.
+Decision (owner's instruction of 2026-12-22): a whole-tenant export carries every field, so requesting, delivering and
+downloading it need `export.run` AND `health_data.view`, `sensitive_data.view` and `revenue.view`, tenant-wide.
+Accepted gaps: each page is read in its own transaction (not one snapshot); a download is held in memory; message
+bodies, workflows and audit value rows are not in this first export set (M11-12/13 restore reads what is there);
+company-contact links of an erased contact keep ids only; the usage screen shows a plain label for the new limit.
+Note for M11-14: `platform.tenant_export` has foreign keys without ON DELETE, so offboarding removes these rows first.
 Reviewers: isolation-auditor, migration-reviewer.
+Review 2026-12-22: migration-reviewer COMMIT (after the rebase onto 000067); isolation-auditor MERGE AFTER FIXES: the
+four-permission rule, erased people's points, consents and links left out, failed exports' files removed, the manifest
+served from the row, the status read staff-only; tests added for each.
 
 ## M11-12 Restore and move, part 1: configuration and contacts
 Status: todo · Depends on: M11-11 · Migration: maybe · Decisions: PADR-021 (:72-80, :97, :99), 030 (:340-348)
