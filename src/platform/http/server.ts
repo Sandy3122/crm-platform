@@ -346,6 +346,8 @@ export function buildServer(deps: {
     registerWebhookEndpointRoutes(app, {
       ...deps.webhookEndpoints,
       pipeline,
+      db: deps.db,
+      log: deps.log,
       clock,
       registry: deps.registry,
     });

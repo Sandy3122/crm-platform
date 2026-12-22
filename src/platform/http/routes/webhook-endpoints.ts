@@ -16,14 +16,20 @@
 //   then    the address check; a row that reserves the key, committed; the secret stored under it.
 //   pass 2  the write again, every check included.
 // Whatever stops in between leaves at most a reserved row, which names its secret; the sweep removes both within the hour.
+// Every step that writes takes the shared lifecycle lock and asks again whether the tenant is open (as a WhatsApp or Meta connect
+// does, tenancy/connect-guard.ts), so no key is made once the freeze of an offboarding is through. A store that answers so late that the
+// row is gone by then: the request removes the secret it stored.
 //
 // The idempotency store keeps answers for 24 hours in the database. So the stored answer has `signing_secret: null`, and only
 // the request that made the key adds the secret to what it sends.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Clock } from '../../clock/index.ts';
+import type { Database } from '../../db/index.ts';
 import type { WebhookEgress } from '../../egress/index.ts';
 import { freshFactor } from '../../identity/service-client.ts';
-import { newSecretRef, type SecretStore } from '../../secrets/index.ts';
+import type { BoundLogger } from '../../log/index.ts';
+import { newSecretRef, SecretError, type SecretStore } from '../../secrets/index.ts';
+import { connectStandingIn } from '../../tenancy/connect-guard.ts';
 import {
   changeEndpoint,
   checkNewEndpoint,
@@ -37,6 +43,7 @@ import {
   newWebhookKey,
   overlapActive,
   readSubscriptions,
+  reservationStands,
   reserveKey,
   rotateKey,
   WEBHOOK_KEY_PURPOSE,
@@ -56,6 +63,8 @@ const BASE = '/v1/webhook-endpoints';
 
 export interface WebhookEndpointDeps {
   pipeline: Pipeline;
+  db: Database;
+  log: BoundLogger;
   clock: Clock;
   registry: WorkRegistry;
   egress: WebhookEgress;
@@ -192,7 +201,7 @@ function subscriptionsOf(asked: WebhookSubscription[]): WebhookSubscription[] {
 const idOf = (req: FastifyRequest<{ Params: { id: string } }>) => req.params.id.toLowerCase();
 
 export function registerWebhookEndpointRoutes(app: FastifyInstance, deps: WebhookEndpointDeps): void {
-  const { pipeline, clock, egress, secrets } = deps;
+  const { pipeline, db, clock, egress, secrets } = deps;
 
   async function caller(p: PipelineContext, req: FastifyRequest): Promise<WebhookActor> {
     await p.access.require(MANAGE);
@@ -225,6 +234,10 @@ export function registerWebhookEndpointRoutes(app: FastifyInstance, deps: Webhoo
     return cur;
   }
 
+  async function open(p: PipelineContext): Promise<void> {
+    if ((await connectStandingIn(p.tx, undefined)) !== 'ok') throw new ProblemError('tenant_suspended');
+  }
+
   async function prepare(req: FastifyRequest, need: NeedsPreparation['need']): Promise<Prepared> {
     const out: Prepared = {};
     if (need.url !== undefined) {
@@ -237,16 +250,24 @@ export function registerWebhookEndpointRoutes(app: FastifyInstance, deps: Webhoo
       const key = newWebhookKey(need.key);
       const ref = newSecretRef(WEBHOOK_KEY_PURPOSE);
       const scheme = need.key;
-      const id = await pipeline.run(req, async (p) => {
+      const { id, tenantId } = await pipeline.run(req, async (p) => {
         const actor = await caller(p, req);
-        return reserveKey(p.tx, deps, { scheme, ref, publicKey: key.publicKey }, actor.correlationId);
+        await open(p);
+        const reserved = { scheme, ref, publicKey: key.publicKey };
+        return { id: await reserveKey(p.tx, deps, reserved, actor.correlationId), tenantId: p.tx.tenantId };
       });
-      try {
-        await secrets.putAt(ref, key.signingKey);
-      } catch {
-        // the error is not passed on: a store's own message could name the reference
+      const stored = await secrets.putAt(ref, key.signingKey).then(
+        () => true,
+        () => false, // the error is not passed on: a store's own message could name the reference
+      );
+      if (!(await db.withTenant(tenantId, (tx) => reservationStands(tx, id)))) {
+        await secrets.remove(ref).catch((e: unknown) => {
+          if (e instanceof SecretError && e.code === 'not_found') return;
+          deps.log.error('webhook.key_left_in_store', { ref_type: 'webhook_key', ref_id: id });
+        });
         throw new ProblemError('database_unavailable');
       }
+      if (!stored) throw new ProblemError('database_unavailable');
       out.key = { id, showOnce: key.showOnce };
     }
     return out;
@@ -258,12 +279,12 @@ export function registerWebhookEndpointRoutes(app: FastifyInstance, deps: Webhoo
     fn: (p: PipelineContext, prepared: Prepared) => Promise<StoredResponse<T>>,
   ): Promise<StoredResponse<T> & { replayed: boolean; prepared: Prepared }> {
     try {
-      return { ...(await pipeline.runWrite(req, (p) => fn(p, {}))), prepared: {} };
+      return { ...(await pipeline.runWrite(req, (p) => open(p).then(() => fn(p, {})))), prepared: {} };
     } catch (e) {
       if (!(e instanceof NeedsPreparation)) throw e;
       const prepared = await prepare(req, e.need);
       try {
-        return { ...(await pipeline.runWrite(req, (p) => fn(p, prepared))), prepared };
+        return { ...(await pipeline.runWrite(req, (p) => open(p).then(() => fn(p, prepared)))), prepared };
       } catch (again) {
         // the endpoint's address was changed by someone else in between
         if (again instanceof NeedsPreparation) throw new ProblemError('request_in_progress', undefined, 1);

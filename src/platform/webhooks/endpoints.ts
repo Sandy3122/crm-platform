@@ -16,6 +16,7 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import { checkCap, enforce } from '../limits/index.ts';
 import { limitsIn } from '../limits/resolver.ts';
 import type { SecretRef } from '../secrets/index.ts';
+import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
 import { enqueue, type WorkRegistry } from '../work/index.ts';
 import { auditedHost } from './address.ts';
 import { WEBHOOK_KEY_OVERLAP_MS, type WebhookScheme } from './keys.ts';
@@ -208,6 +209,21 @@ export async function reserveKey(
     .execute();
   await sweepAt(tx, deps, retireAt, correlationId);
   return id;
+}
+
+/**
+ * After the secret was stored, or may have been: does its reservation still stand? The sweep or the deletion of the tenant can
+ * have removed the row while the store was slow, and then nothing names the secret any more: the caller removes it. The shared
+ * lifecycle lock is the one the freeze and the deletion take alone, so the answer holds until this transaction ends.
+ */
+export async function reservationStands(tx: TenantTx, keyId: string): Promise<boolean> {
+  await lifecycleLock(tx, tx.tenantId, 'shared');
+  const row = await tx.db
+    .selectFrom('platform.webhook_key')
+    .select('id')
+    .where('id', '=', keyId)
+    .executeTakeFirst();
+  return row !== undefined;
 }
 
 const sweepAt = (tx: TenantTx, deps: WebhookDeps, at: Date, correlationId: string) =>
