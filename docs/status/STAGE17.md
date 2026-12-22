@@ -1019,3 +1019,7 @@ Owner decisions recorded:
     checksums; files download only through the API and are re-checked. It needs export rights plus every field-read
     right, at most 10 a day (plan1), works while suspended, waits in maintenance. Production has no file storage yet
     (S3 adapter), so there the routes answer 503 until it exists.
+84. **M11-12 done 2026-12-22 (branch `m11-12-restore`, migration 000069).** The operator can load a tenant's export
+    back into the same tenant (in maintenance) or into a new empty one: configuration, contacts and companies with the
+    same ids; erased people stay erased; no events or sends; every file checked before any write; a second run changes
+    nothing. The rest of the data and the derived data follow in M11-13.
