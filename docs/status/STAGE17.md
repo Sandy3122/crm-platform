@@ -1024,3 +1024,7 @@ Owner decisions recorded:
     checklist on Today: add a second Location (new `POST /v1/locations`, plan-capped), invite staff, connect WhatsApp,
     open the Inbox. A new read, GET /v1/auth/session/standing, says the tenant's standing. Bundle 559.15 of 560 kB: the signup pages
     (after M11-15) need room found first.
+84. **M11-12 done 2026-12-22 (branch `m11-12-restore`, migration 000069).** The operator can load a tenant's export
+    back into the same tenant (in maintenance) or into a new empty one: configuration, contacts and companies with the
+    same ids; erased people stay erased; no events or sends; every file checked before any write; a second run changes
+    nothing. The rest of the data and the derived data follow in M11-13.

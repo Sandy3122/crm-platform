@@ -59,6 +59,10 @@ export interface ExportRow {
 /** One entity type of the export: read page by page, in a stable key order, inside the item's tenant transaction. */
 export interface ExportSource {
   entity: string;
+  /** a table source's table, columns and key (tableSource sets them): the restore sink loads exactly these back */
+  table?: string;
+  columns?: readonly string[];
+  key?: readonly ExportKey[];
   read(tx: TenantTx, q: { after: string | null; limit: number }): Promise<ExportRow[]>;
 }
 
@@ -96,6 +100,9 @@ export function tableSource(o: {
   const keyCols = sql.join(key.map((k) => sql.ref(`t.${k.column}`)));
   return {
     entity: o.entity,
+    table: o.table,
+    columns: [...o.columns],
+    key: [...key],
     async read(tx, q) {
       const conds: RawBuilder<unknown>[] = [];
       if (o.where) conds.push(o.where);

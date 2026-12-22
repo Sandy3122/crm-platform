@@ -254,7 +254,7 @@ async function loadOp(tx: TenantTx, opId: string): Promise<OpContext | null> {
       from platform.external_operation o
       join platform.unite_connection c on c.id = o.unite_connection_id
       join platform.booking b on b.id = o.booking_id
-      join platform.location loc on loc.id = b.location_id
+      join platform.location loc on loc.tenant_id = b.tenant_id and loc.id = b.location_id
       left join platform.booking_external_link l on l.booking_id = o.booking_id and l.unite_connection_id = c.id
      where o.id = ${opId}`.execute(tx.db);
   const row = r.rows[0];

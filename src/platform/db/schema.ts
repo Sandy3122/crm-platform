@@ -23,6 +23,10 @@ export interface TenantTable {
   decision_due_on: ColumnType<Date | null, string | null | undefined, string | null>;
   /** M11-08: when the current maintenance began; null when mode is normal */
   maintenance_since: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** M11-12: when the restore tool last loaded an export into this tenant; null when never restored */
+  last_restore_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** M11-12: the export id the last restore loaded (an id only) */
+  last_restore_export: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface LocationTable {

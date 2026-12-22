@@ -198,7 +198,7 @@ async function loadContext(tx: TenantTx, windowId: string): Promise<PollContext 
                         and n.window_kind = 'nightly'), false) as nightly_done
       from platform.unite_window_state w
       join platform.unite_connection c on c.id = w.unite_connection_id
-      join platform.location l on l.id = w.location_id
+      join platform.location l on l.tenant_id = w.tenant_id and l.id = w.location_id
      where w.id = ${windowId}`.execute(tx.db);
   const row = r.rows[0];
   if (!row) return null;

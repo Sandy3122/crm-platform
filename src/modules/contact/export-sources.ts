@@ -6,6 +6,7 @@
 // exists"). Derived data (search rows, the typed index) is never exported.
 import { sql } from '../../platform/db/index.ts';
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
+import { type RestoreSink, sourceOf, tableSink } from '../../platform/restore/index.ts';
 
 /** `t.<column>` names a Contact that exists and is not erased (same tenant; row level security applies too) */
 const live = (column: string) =>
@@ -117,5 +118,75 @@ export const contactExportSources: readonly ExportSource[] = [
     table: 'contact.external_ref',
     columns: ['id', 'contact_id', 'connection_id', 'kind', 'scope', 'value', 'created_at'],
     where: live('contact_id'),
+  }),
+];
+
+const src = (entity: string) => sourceOf(contactExportSources, entity);
+const CONTACT = 'contact.contact';
+const POINT = 'contact.contact_point';
+
+/**
+ * The restore sinks of the same entity types (M11-12, PADR-030 related record set): the same tables and columns as the
+ * export above. An erased Contact (the live erasure ledger, PADR-029) is skipped with every row it owns: its own points
+ * and relationships are in its ledger entry, and every link, consent, tag and reference names it. External references
+ * name a Unite connection, which part 1 does not load: they wait as missing references (M11-13). On a move, the
+ * source tenant's Membership ids (who recorded a consent, who verified, revoked or created a relationship) are not
+ * carried (owner's decision, M11-12 review).
+ */
+export const contactRestoreSinks: readonly RestoreSink[] = [
+  tableSink(src('tag_definitions'), { stage: 0 }),
+  tableSink(src('contacts'), {
+    stage: 2,
+    erasedRefs: ['id', 'merged_into'],
+    requires: [{ column: 'location_id', table: 'platform.location' }],
+    selfRef: 'merged_into',
+    feed: 'contact',
+  }),
+  tableSink(src('contact_points'), { stage: 2, erasedRefs: ['id'] }),
+  tableSink(src('contact_point_links'), {
+    stage: 3,
+    erasedRefs: ['contact_id', 'contact_point_id'],
+    requires: [
+      { column: 'contact_id', table: CONTACT },
+      { column: 'contact_point_id', table: POINT },
+    ],
+  }),
+  tableSink(src('consents'), {
+    stage: 3,
+    erasedRefs: ['id', 'contact_id', 'contact_point_id'],
+    requires: [
+      { column: 'contact_id', table: CONTACT },
+      { column: 'contact_point_id', table: POINT },
+    ],
+    clearOnMove: ['recorded_by'],
+    feed: 'consent',
+  }),
+  tableSink(src('contact_tags'), {
+    stage: 3,
+    erasedRefs: ['contact_id'],
+    requires: [
+      { column: 'contact_id', table: CONTACT },
+      { column: 'tag_id', table: 'contact.tag_definition' },
+    ],
+  }),
+  tableSink(src('relationships'), {
+    stage: 3,
+    erasedRefs: ['id', 'from_contact_id', 'to_contact_id'],
+    requires: [
+      { column: 'from_contact_id', table: CONTACT },
+      { column: 'to_contact_id', table: CONTACT },
+    ],
+    // the source's Membership ids; verified_at goes with verified_by (the table pairs them), so a moved relationship
+    // arrives unverified and is verified again in the new tenant
+    clearOnMove: ['verified_by', 'verified_at', 'revoked_by', 'created_by'],
+    feed: 'relationship',
+  }),
+  tableSink(src('external_references'), {
+    stage: 3,
+    erasedRefs: ['id', 'contact_id'],
+    requires: [
+      { column: 'contact_id', table: CONTACT },
+      { column: 'connection_id', table: 'platform.unite_connection' },
+    ],
   }),
 ];

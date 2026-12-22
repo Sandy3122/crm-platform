@@ -1,0 +1,208 @@
+// The restore sinks (M11-12; PADR-021 step 4, PADR-030 related record sets, PADR-029 erasure wins).
+//
+// A sink loads the rows of ONE entity type of a tenant export back into the tenant of the caller's transaction. It is
+// built from that entity's export source (src/platform/export, `tableSource`), so the table, the columns and the key are
+// written down once per module: the restore writes back exactly the allow-listed columns that went out, nothing more.
+//
+//  * Insert by stable id, never update or delete: `insert ... on conflict (tenant_id, <key>) do nothing`. A row that is
+//    still live keeps its live values (changes made since the incident win; PADR-021 step 5 reconciles them), and a
+//    second run changes nothing. tenant_id is never read from the file: it is the column default (the transaction's
+//    tenant), and row level security checks every row.
+//  * A row whose reference is missing in the target (`requires`, e.g. a Contact's Location) is not loaded and counted:
+//    PADR-030 "a missing reference is an explicit recovery decision, never an invented record".
+//  * `erasedRefs` names the columns whose ids the runner checks against the live erasure ledger before loading: a row
+//    naming an erased id is skipped (the erased record and every row it owns).
+//  * `feed`: the change-feed entity type of the rows, when they have one; the runner records one entry per row actually
+//    inserted, origin `restore`. No business event is ever emitted (PADR-021 Stage 06/08 notes).
+import { type RawBuilder, sql, type TenantTx } from '../db/index.ts';
+import type { ExportKey, ExportSource } from '../export/core.ts';
+import type { FeedEntityType } from '../feed/index.ts';
+
+export type RestoreRefusal =
+  /** no such tenant (source or target) */
+  | 'unknown_tenant'
+  /** the source or the target is deleted (tombstoned) */
+  | 'tenant_deleted'
+  /** the target is not active in maintenance mode */
+  | 'not_in_maintenance'
+  /** a move onto the source itself */
+  | 'same_tenant'
+  /** the export id is not a done export of the source tenant (another tenant's id and an unknown one alike) */
+  | 'export_not_found'
+  /** no files helper in this deployment */
+  | 'files_unavailable'
+  /** a file missing or changed: row count, byte count or SHA-256 differs from the manifest, or the manifest itself */
+  | 'export_mismatch'
+  /** the export was written by a newer schema than this build's database */
+  | 'restore_schema_newer'
+  /** a move whose source is still live: it must be in maintenance or suspended, so nobody changes it meanwhile */
+  | 'source_live'
+  /** a move loaded a row of a record the source erased while the move ran: the marker is not set (PADR-029) */
+  | 'source_erased_during_move'
+  /** the database refused a batch (another unique key, a reference, a check): the SQLSTATE and the entity code only */
+  | 'load_failed';
+
+/**
+ * A refusal of the restore tool: a code, the entity code and the SQLSTATE where they apply; never a value from a record
+ * (the database's own message, detail and row are dropped).
+ */
+export class RestoreRefused extends Error {
+  readonly code: RestoreRefusal;
+  readonly entity: string | undefined;
+  readonly sqlstate: string | undefined;
+  constructor(code: RestoreRefusal, entity?: string, sqlstate?: string) {
+    super(`restore refused: ${code}${entity ? ` (${entity}${sqlstate ? ` ${sqlstate}` : ''})` : ''}`);
+    this.name = 'RestoreRefused';
+    this.code = code;
+    this.entity = entity;
+    this.sqlstate = sqlstate;
+  }
+}
+
+export interface LoadResult {
+  /** rows whose references all exist in the target */
+  eligible: number;
+  /** rows actually inserted (the rest of the eligible ones were already there) */
+  inserted: number;
+  /** id and version of each inserted row, for the change feed (sinks with a `feed` entity type only) */
+  changed: { id: string; version: number }[];
+}
+
+export interface RestoreSink {
+  entity: string;
+  /** load order: lower stages first (configuration, then records, then the rows that link them) */
+  stage: number;
+  /** columns whose ids are checked against the erasure ledger (a row naming an erased id is skipped) */
+  erasedRefs: readonly string[];
+  /** a column naming another row of the same entity (merged_into): rows are ordered so the named row loads first */
+  selfRef?: string;
+  /** the change-feed entity type of these rows; absent: no feed entry (configuration) */
+  feed?: FeedEntityType;
+  /** the only columns a row of this entity may carry; a row with any other key refuses the whole restore */
+  columns?: readonly string[];
+  /** inserts the rows (already filtered for erased ids) in the caller's tenant transaction */
+  load(tx: TenantTx, rows: readonly Record<string, unknown>[], ctx: { move: boolean }): Promise<LoadResult>;
+}
+
+const IDENT = /^[a-z][a-z0-9_]{0,62}$/;
+const TABLE = /^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$/;
+
+export interface Requirement {
+  /** the column of this row */
+  column: string;
+  /** the table whose `id` it names (row level security keeps the check to the transaction's tenant) */
+  table: string;
+}
+
+/** The sink of one exported entity type, from its export source (table, columns and key as exported). */
+export function tableSink(
+  source: ExportSource,
+  opts: {
+    stage: number;
+    erasedRefs?: readonly string[];
+    requires?: readonly Requirement[];
+    selfRef?: string;
+    feed?: FeedEntityType;
+    /**
+     * Configuration with a natural unique key besides the id (a role's name, the one system role): a row that collides
+     * with a live one under ANY unique key is left out (counted as already present) instead of refusing the run; the
+     * rows that reference it are then left out as missing references. Never for records.
+     */
+    skipAnyConflict?: boolean;
+    /**
+     * Columns written as null on a MOVE (owner's decision, M11-12 review): Membership ids of the source tenant (who
+     * recorded, verified, revoked or created) mean nothing in the new tenant. An in-place restore keeps them.
+     */
+    clearOnMove?: readonly string[];
+  },
+): RestoreSink {
+  const { table, columns } = source;
+  const key: readonly ExportKey[] = source.key ?? [{ column: 'id', type: 'uuid' }];
+  if (!table || !columns || !TABLE.test(table))
+    throw new Error(`restore entity ${source.entity}: not a table source`);
+  const erasedRefs = opts.erasedRefs ?? [];
+  const clearOnMove = opts.clearOnMove ?? [];
+  const requires = opts.requires ?? [];
+  for (const c of [
+    ...erasedRefs,
+    ...clearOnMove,
+    ...requires.map((r) => r.column),
+    ...(opts.selfRef ? [opts.selfRef] : []),
+  ])
+    if (!columns.includes(c)) throw new Error(`restore entity ${source.entity}: column ${c} is not exported`);
+  for (const r of requires)
+    if (!TABLE.test(r.table) || !IDENT.test(r.column))
+      throw new Error(`restore entity ${source.entity}: bad requirement`);
+  if (opts.feed && !(columns.includes('id') && key.length === 1 && key[0]?.column === 'id'))
+    throw new Error(`restore entity ${source.entity}: a feed entity needs an id key`);
+
+  const list = sql.join(columns.map((c) => sql.ref(c)));
+  const fromR = sql.join(columns.map((c) => sql.ref(`r.${c}`)));
+  const conflict = sql.join(['tenant_id', ...key.map((k) => k.column)].map((c) => sql.ref(c)));
+  const conds: RawBuilder<boolean>[] = requires.map(
+    (q) =>
+      sql<boolean>`(${sql.ref(`r.${q.column}`)} is null or exists (select 1 from ${sql.table(q.table)} p where p.id = ${sql.ref(`r.${q.column}`)}))`,
+  );
+  const where = conds.length > 0 ? sql`where ${sql.join(conds, sql` and `)}` : sql``;
+  const returning = opts.feed
+    ? sql`jsonb_build_object('id', ins.id, 'version', ${columns.includes('version') ? sql`ins.version` : sql`1`})`
+    : sql`null::jsonb`;
+
+  return {
+    entity: source.entity,
+    stage: opts.stage,
+    erasedRefs,
+    ...(opts.selfRef ? { selfRef: opts.selfRef } : {}),
+    ...(opts.feed ? { feed: opts.feed } : {}),
+    columns,
+    async load(tx, rows, ctx) {
+      if (rows.length === 0) return { eligible: 0, inserted: 0, changed: [] };
+      // only the allow-listed columns of each row; tenant_id is never among them (tableSource refuses it)
+      const cleared = new Set(ctx.move ? clearOnMove : []);
+      const picked = rows.map((row) =>
+        Object.fromEntries(columns.map((c) => [c, cleared.has(c) ? null : (row[c] ?? null)])),
+      );
+      const r = await sql<{ eligible: number; inserted: number; changed: { id: string; version: number }[] }>`
+        with r as (
+          select ${fromR} from jsonb_populate_recordset(null::${sql.table(table)}, ${JSON.stringify(picked)}::jsonb) as r
+        ), ok as (
+          select * from r ${where}
+        ), ins as (
+          insert into ${sql.table(table)} as ins (${list})
+          select ${list} from ok
+          on conflict ${opts.skipAnyConflict ? sql`` : sql`(${conflict})`} do nothing
+          returning ${returning} as change
+        )
+        select (select count(*) from ok)::int as eligible,
+               (select count(*) from ins)::int as inserted,
+               coalesce((select jsonb_agg(change) from ins where change is not null), '[]'::jsonb) as changed`.execute(
+        tx.db,
+      );
+      const row = r.rows[0];
+      return {
+        eligible: row?.eligible ?? 0,
+        inserted: row?.inserted ?? 0,
+        changed: (row?.changed ?? []).map((c) => ({ id: c.id, version: Number(c.version) })),
+      };
+    },
+  };
+}
+
+/** The export source of `entity` among `sources` (a module names its own); throws when it is not there. */
+export function sourceOf(sources: readonly ExportSource[], entity: string): ExportSource {
+  const s = sources.find((x) => x.entity === entity);
+  if (!s) throw new Error(`no export source ${entity}`);
+  return s;
+}
+
+/** Every entity code once; sinks in load order (stage, then entity code). */
+export function checkSinks(sinks: readonly RestoreSink[]): RestoreSink[] {
+  const seen = new Set<string>();
+  for (const s of sinks) {
+    if (seen.has(s.entity)) throw new Error(`restore entity ${s.entity} declared twice`);
+    seen.add(s.entity);
+  }
+  return [...sinks].sort((a, b) =>
+    a.stage !== b.stage ? a.stage - b.stage : a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0,
+  );
+}

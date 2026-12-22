@@ -369,14 +369,38 @@ four-permission rule, erased people's points, consents and links left out, faile
 served from the row, the status read staff-only; tests added for each.
 
 ## M11-12 Restore and move, part 1: configuration and contacts
-Status: todo · Depends on: M11-11 · Migration: maybe · Decisions: PADR-021 (:72-80, :97, :99), 030 (:340-348)
+Status: done (Claude Code, 2026-12-22) · Depends on: M11-11 · Migration: maybe · Decisions: PADR-021 (:72-80, :97, :99), 030 (:340-348)
 Steps: `tools/ops/restore-tenant.ts` under the provisioner path: loads an export into a tenant in maintenance (restore)
 or into a new tenant id (move); refuses a deleted (tombstoned) id; configuration by stable id; contacts and companies;
 erased ids skipped; writes carry origin `restore` with feed entries of that origin; no business events, no sends;
 restore marker on the tenant.
-- [ ] Export -> restore of configuration and contacts into an empty tenant gives the same counts; an erased id is skipped.
-- [ ] No business event and no sending work item is created.
+- [x] Export -> restore of configuration and contacts into an empty tenant gives the same counts; an erased id is skipped.
+  Evidence: test/restore.test.ts (move: per-entity counts equal the manifest's and the source's, same ids; in place:
+  deleted contacts return with the same ids; an erased contact skipped with its owned rows, on a move and in place).
+- [x] No business event and no sending work item is created.
+  Evidence: test/restore.test.ts (events, outbox and work items unchanged apart from the feed sequencer; feed entries
+  with origin `restore` for inserted rows only; a second run writes no row and no feed entry).
 Reviewers: isolation-auditor, migration-reviewer if a migration.
+Done 2026-12-22 (branch `m11-12-restore`, migration 000069): `src/platform/restore/` (restoreTenant, moveTenant; table
+sinks built from the export sources, so the columns are the allow-listed ones that went out); `npm run
+ops:restore-tenant` (dry run unless `--confirm`; prints ids and counts only). Order: tenants checked (target active and
+in maintenance; a move's source suspended or in maintenance; deleted refused), every file's size, SHA-256 and row count
+checked, every row's keys checked against its entity's columns, all before any write; then batches of 500 in the
+target's tenant transaction, each under a shared per-tenant lifecycle lock (lifecycle commands take it exclusive) and
+re-checking state and mode. Insert-only (`on conflict do nothing`): live rows keep newer values. Erased ids (target
+ledger, and on a move the source ledger, re-read after the last batch) skipped and counted, never reported. Restore
+marker (`last_restore_at`, `last_restore_export`) and audit `tenant.restored` (ids and counts). Tests
+`test/restore.test.ts` 14 (incl. maintenance ended mid-run, live source, load error without values, poisoned rows
+re-signed, move clears source-tenant membership ids). Neighbours 822/822.
+Decisions: the Location primary key is `(tenant_id, id)` so a move keeps Location ids (migration-reviewer COMMIT; the
+key cannot go back to `(id)` once a move has run — runbook note); on a move `consent.recorded_by` and relationship
+`verified_by`/`revoked_by`/`created_by` are cleared (they name the source's members), so a moved relationship arrives
+unverified; in place they are kept; any database error while loading becomes `load_failed` (entity and SQLSTATE only).
+Reviews: migration-reviewer COMMIT; isolation-auditor MERGE AFTER FIXES (3 medium: lifecycle mid-run, erasure during a
+move, values in error output; 3 low), all fixed with tests.
+Gaps (M11-13): memberships, role assignments, service clients, WhatsApp connections, booking setup, external
+references, inquiries, deals, tasks, conversations, bookings, audit rows and the derived data are not loaded yet; roles
+that clash by name with the target's are left out.
 
 ## M11-13 Restore and move, part 2: the rest, derived data and A5 (1)
 Status: todo · Depends on: M11-12 · Migration: maybe · Decisions: PADR-021, 030

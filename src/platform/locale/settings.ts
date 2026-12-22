@@ -167,7 +167,9 @@ export async function insertSeededLocale(
 export async function getLocationLocale(tx: Tx, locationId: string): Promise<LocationLocale | null> {
   const row = await tx
     .selectFrom('platform.location_locale as l')
-    .innerJoin('platform.location as loc', 'loc.id', 'l.location_id')
+    .innerJoin('platform.location as loc', (j) =>
+      j.onRef('loc.tenant_id', '=', 'l.tenant_id').onRef('loc.id', '=', 'l.location_id'),
+    )
     .select([
       'l.location_id',
       'l.pack_code',
