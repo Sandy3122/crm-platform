@@ -389,7 +389,7 @@ async function runConnect(
           pageName: req.page_name,
           defaultLocationId: req.default_location_id,
         },
-        { signal: ctx.signal },
+        { signal: ctx.signal, stillClaimed: (tx) => ctx.stillClaimedIn(tx) },
       );
       return { status: 'done', connectionId: view.id };
     } catch (e) {
@@ -399,7 +399,10 @@ async function runConnect(
     }
   }
   try {
-    await finishMetaPageConnect(deps, tenantId, held, { signal: ctx.signal });
+    await finishMetaPageConnect(deps, tenantId, held, {
+      signal: ctx.signal,
+      stillClaimed: (tx) => ctx.stillClaimedIn(tx),
+    });
     return { status: 'done', connectionId: held };
   } catch (e) {
     if (e instanceof MetaPageAborted) throw e;
