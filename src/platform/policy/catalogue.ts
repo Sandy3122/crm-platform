@@ -151,5 +151,10 @@ export function platformPermissions(): PermissionCatalogue {
   p('sign_in_policy.manage', "Change the tenant's sign-in policy: which second factor its admins must use");
   // M11-04 (PADR-022): the usage answer and the usage notices by e-mail; Tenant admin only through the sync
   p('usage.view', "See the plan's limits, this month's usage and the usage notices");
+  // M11-06 (PADR-097 point 7): the bundle, its end date and the invoices, and the renewal reminders; Tenant admin only
+  p(
+    'billing.view',
+    'See the subscription bundle, its end date and the invoices, and get the renewal reminders',
+  );
   return c;
 }
