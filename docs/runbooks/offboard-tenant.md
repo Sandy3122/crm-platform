@@ -45,8 +45,8 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    (`checksum_mismatch`) and recorded. A match starts the 30-day wait; the output shows the first day deletion is
    allowed.
 5. **delete**: refused (`waiting_period`) before that day, again if a retention hold was placed meanwhile, if the
-   receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured while
-   exports exist (`files_unavailable`).
+   receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured
+   (`files_unavailable`): without it nobody could say whether files stay behind.
    - **The export is not complete.** It does not hold message bodies, workflows, forms and some other data, and this
      step deletes them for good. Run `delete` without `--confirm` first: it prints the list. Send that list to the clinic
      in the ticket and wait for a written yes. Only then run it with `--accept-data-not-in-export --confirm`;
@@ -55,8 +55,9 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
      then it refuses until the clinic agreed to the new list too.
 
    It drops the tenant's queued work, disconnects WhatsApp (Gallabox webhook and
-   secret), unsubscribes the Meta Pages and removes their tokens, removes the Unite credentials, deletes the tenant's
-   files and every row of the tenant except invoices, bundles, payments, holds and the offboarding record (PADR-097).
+   secret), unsubscribes the Meta Pages and removes their tokens, removes the Unite credentials, removes the
+   stored keys and tokens of WhatsApp and Meta setups that never finished, deletes the tenant's
+   whole files folder and every row of the tenant except invoices, bundles, payments, holds and the offboarding record (PADR-097).
    The tenant row stays as a tombstone (`deleted`): its id is never used again and every request for it answers like
    an unknown tenant. Later webhooks for its Pages or numbers are parked.
    - **By hand:** a WhatsApp number on Meta Cloud (no adapter yet): its stored secret is removed, but remove the
@@ -69,6 +70,8 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
 
 - Exit 2 prints `Refused (<code>)`: nothing changed; fix the cause and run the same step again.
 - Exit 1 prints `Failed (<kind>)` and step 5 may have stopped half way. Run `delete` again: it continues where it
-  stopped and finishes with the same result. If an outside system fails (`outside_failed`), check that provider's
-  status and run again; the tenant stays frozen meanwhile.
+  stopped and finishes with the same result. If an outside system fails (`outside_failed`), the command names it
+  (`Stopped at: ...`): check that provider's status and run again; the tenant stays frozen meanwhile. `setup_requests` is
+  not a provider: the secret store did not answer, or a setup finished or came in during the deletion. No row is
+  deleted before its secret, so run it again.
 - There is no undo after step 5. Before step 5 there is no cancel command yet: ask engineering.
