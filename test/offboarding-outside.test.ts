@@ -1324,6 +1324,37 @@ describe('M12-07: "webhook removed by hand" for one connection whose key pair is
     expect(gallabox.webhooks.has(other.webhookId) && alive(other.gallaboxSecret)).toBe(true);
   });
 
+  it('nothing is recorded when the connection was not released: it changed in between, or the ticket is no code', async () => {
+    const s = await seedOutside((await makeTenant(t.db, 'By Hand Delta', 'AE')).tenantId);
+    await toStepFive(s.tenantId);
+    await secrets.remove(s.gallaboxSecret as SecretRef);
+    expect((await refusedAt(del(s.tenantId))).system).toBe('whatsapp');
+    await expect(
+      webhookRemovedByHand(
+        { db: t.db, clock, secrets },
+        {
+          tenantId: s.tenantId,
+          operator: 'ops.handle',
+          ticket: 'no code',
+          clock,
+          connectionId: s.gallaboxId,
+        },
+      ),
+    ).rejects.toThrow('short codes');
+    const racing = new FlakySecrets(); // holds no key pair; the webhook id changes while it is asked
+    const reveal = racing.reveal.bind(racing);
+    racing.reveal = async (ref) => {
+      await root.query(
+        `update inbound.whatsapp_connection set provider_webhook_id = 'wh-newer' where id = $1`,
+        [s.gallaboxId],
+      );
+      return reveal(ref);
+    };
+    expect((await refusedAt(byHand(s.tenantId, s.gallaboxId, racing))).code).toBe('not_by_hand');
+    expect(await connStatus('whatsapp_connection', s.gallaboxId)).toBe('active');
+    expect(await recorded(s.tenantId)).toEqual({ events: [], audit: [] });
+  });
+
   it('refused with nothing changed or recorded: keys still there, provider or store failing, no store, not in step 5, another clinic, an unknown id, no webhook', async () => {
     const s = await seedOutside((await makeTenant(t.db, 'By Hand Beta', 'AE')).tenantId);
     const other = await seedOutside((await makeTenant(t.db, 'By Hand Gamma', 'AE')).tenantId);
