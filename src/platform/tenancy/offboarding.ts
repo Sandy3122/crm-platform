@@ -8,7 +8,8 @@
 //              through the API (the file gate)
 //   4 confirm  the admin's confirmation of receipt: the SHA-256 of the manifest they downloaded must equal the step 3
 //              export's; then the 30-day wait (platform clock)
-//   5 delete   refused before the wait ends or while a hold is open; resumable and idempotent: outside systems first
+//   5 delete   refused before the wait ends or while a hold is open, and (M11-18) until the operator accepts, by a
+//              separate flag, that the data the export does not carry is lost (export_incomplete); resumable and idempotent: outside systems first
 //              (while their ids are still in rows), the tenant's files, every tenant table children first (one table per
 //              transaction, through the deletion role), identity rows of people with no other tenant, then the tombstone
 //              (state deleted). Kept: the tenant row, bundles, invoices and payments (PADR-097), retention holds and the
@@ -26,6 +27,7 @@ import {
   readExport,
   requestExport,
 } from '../export/core.ts';
+import { NOT_EXPORTED } from '../export/not-exported.ts';
 import type { Files } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import {
@@ -62,7 +64,8 @@ export type OffboardingRefusal =
   | 'waiting_period'
   | 'work_in_flight'
   | 'outside_failed'
-  | 'files_unavailable';
+  | 'files_unavailable'
+  | 'export_incomplete';
 
 export class OffboardingRefused extends Error {
   readonly code: OffboardingRefusal;
@@ -434,6 +437,11 @@ export interface OutsideSystemStep {
 }
 
 export interface DeletionDeps {
+  /**
+   * M11-18: the operator accepts that everything in NOT_EXPORTED is deleted although the export does not hold it.
+   * Without it the deletion is refused (export_incomplete), unless an earlier run of this deletion recorded it.
+   */
+  acceptNotExported?: boolean;
   /** the one files helper; absent = the tenant can have no files (recorded as such) */
   files?: Files | undefined;
   outside: readonly OutsideSystemStep[];
@@ -538,6 +546,23 @@ async function identityCandidates(db: Database, tenantId: string): Promise<strin
   });
 }
 
+/** The codes of what the export does not carry (src/platform/export/not-exported.ts), as the record keeps them. */
+const notExportedCodes = (): string[] => NOT_EXPORTED.map((c) => c.code);
+
+/** Whether an earlier run of this deletion recorded that the operator accepts losing what the export does not carry. */
+async function acceptedBefore(db: Database, tenantId: string): Promise<boolean> {
+  const rows = await db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('platform.tenant_offboarding_event')
+      .select('data')
+      .where('action', 'in', ['offboarding.deletion_started', 'offboarding.not_exported_accepted'])
+      .execute(),
+  );
+  return rows.some((r) =>
+    Array.isArray((r.data as { accepted_not_exported?: unknown }).accepted_not_exported),
+  );
+}
+
 /** The candidates recorded when the deletion started (a resumed run reads them back: the Memberships may be gone). */
 async function recordedCandidates(db: Database, tenantId: string): Promise<string[]> {
   return db.withTenant(tenantId, async (tx) => {
@@ -575,8 +600,9 @@ async function identitiesLeftWithoutTenant(db: Database, tenantId: string): Prom
 }
 
 /**
- * Step 5: the deletion. Refused before the wait ends, while a hold is open, before step 4, or while a work item of the
- * tenant is still leased. Resumable and idempotent: a run that stopped anywhere is simply run again and reaches the same
+ * Step 5: the deletion. Refused before the wait ends, while a hold is open, before step 4, while a work item of the
+ * tenant is still leased, or without the operator's acceptance of what the export does not carry (recorded with the
+ * start, so a resumed run does not ask again). Resumable and idempotent: a run that stopped anywhere is simply run again and reaches the same
  * end; a run on a tenant already deleted changes nothing. Order: (1) outside systems, (2) the tenant's files, (3) every
  * tenant table children first, one per transaction, as crm_deleter, (4) identity rows: recorded, not deleted (owner decision pending),
  * (5) caches (the platform keeps no shared cache store today: nothing to clear), (6) the tombstone.
@@ -625,6 +651,12 @@ export async function deleteTenant(
   // wider policy, or cannot be emptied by the deletion role
   const order = await db.withDeleter(a.tenantId, (tx) => deletionOrder(tx));
 
+  // M11-18: the export does not hold everything this deletes. The operator says so by a separate flag; a deletion that
+  // already recorded it goes on (its start is the record), one started before this rule is asked once
+  const missing = notExportedCodes();
+  const accepted = missing.length === 0 || (s.step === 5 && (await acceptedBefore(db, a.tenantId)));
+  if (!accepted && a.acceptNotExported !== true) throw new OffboardingRefused('export_incomplete');
+
   // (0) the start, once: step 5 and the identities to look at later, recorded before anything is removed
   if (s.step === 4) {
     // the receipt still matches the export the admin took out (nothing changed the record since step 4)
@@ -648,7 +680,7 @@ export async function deleteTenant(
           action: 'offboarding.deletion_started',
           operator: a.operator,
           ticket: a.ticket,
-          data: { identities },
+          data: { identities, accepted_not_exported: missing },
         });
       })
       .catch(asRefusal);
@@ -657,6 +689,8 @@ export async function deleteTenant(
     db.withProvisioner(a.tenantId, (tx) =>
       recordEvent(tx, { at: clock.now(), step: 5, action, operator: a.operator, ticket: a.ticket, data }),
     );
+  if (s.step === 5 && !accepted)
+    await event('offboarding.not_exported_accepted', { accepted_not_exported: missing });
 
   // queued work goes first, so nothing runs against a connection, file or row while it is being removed
   await db.withDeleter(a.tenantId, (tx) => sql`delete from platform.work_item`.execute(tx.db));

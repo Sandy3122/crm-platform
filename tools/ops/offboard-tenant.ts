@@ -12,8 +12,10 @@
 //       through the API (GET /v1/exports/{id} and its files) and computes the SHA-256 of manifest.json
 //   npm run ops:offboard-tenant -- confirm --tenant <uuid> --sha256 <hex> --operator <handle> --ticket <ref> [--confirm]
 //       step 4: the admin's confirmation of receipt, with the checksum they sent; starts the 30-day wait
-//   npm run ops:offboard-tenant -- delete  --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]
-//       step 5: refused before the wait ends (and without the files helper while exports exist); removes the outside
+//   npm run ops:offboard-tenant -- delete  --tenant <uuid> --operator <handle> --ticket <ref>
+//       [--accept-data-not-in-export] [--confirm]
+//       step 5: refused before the wait ends, without --accept-data-not-in-export (the export does not carry everything
+//       this deletes; the command lists what is missing; a run that continues a started deletion needs it no more) (and without the files helper while exports exist); removes the outside
 //       connections, files and every tenant row, then leaves the tombstone. Safe to run again after a failure: it continues.
 //
 // Without --confirm it only shows where the tenant stands; nothing is written. Each step is refused until the previous
@@ -25,6 +27,7 @@ import { registerTenantExport } from '../../src/app/tenant-export.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
+import { NOT_EXPORTED } from '../../src/platform/export/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
@@ -43,7 +46,8 @@ const COMMANDS = ['status', 'request', 'freeze', 'export', 'confirm', 'delete'] 
 type Command = (typeof COMMANDS)[number];
 const USAGE =
   'usage: node tools/ops/offboard-tenant.ts <status|request|freeze|export|confirm|delete> --tenant <uuid>\n' +
-  '       [--operator <handle> --ticket <ref>] [--admin <membership uuid>] [--sha256 <hex>] [--confirm]';
+  '       [--operator <handle> --ticket <ref>] [--admin <membership uuid>] [--sha256 <hex>]\n' +
+  '       [--accept-data-not-in-export] [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 function fail(message: string): never {
@@ -60,6 +64,7 @@ let args: {
   admin?: string;
   sha256?: string;
   confirm?: boolean;
+  'accept-data-not-in-export'?: boolean;
 };
 try {
   ({ values: args, positionals } = parseArgs({
@@ -70,6 +75,7 @@ try {
       admin: { type: 'string' },
       sha256: { type: 'string' },
       confirm: { type: 'boolean', default: false },
+      'accept-data-not-in-export': { type: 'boolean', default: false },
     },
     strict: true,
     allowPositionals: true,
@@ -91,6 +97,14 @@ if (command === 'export' && (!args.admin || !isUuid(args.admin)))
 if (command === 'confirm' && (!args.sha256 || !/^[0-9a-fA-F]{64}$/.test(args.sha256)))
   fail('confirm: --sha256 is required (64 hex characters)');
 
+/** What the clinic loses for good: deleted, and not in the export it received. */
+function printNotExported(): void {
+  if (NOT_EXPORTED.length === 0) return;
+  console.log('The export does NOT hold the following, and the deletion removes it for good:');
+  for (const c of NOT_EXPORTED) console.log(`  ${c.code}: ${c.what}`);
+  console.log('If the clinic agreed to lose it, add --accept-data-not-in-export to the delete command.');
+}
+
 const config = loadConfig();
 const db = new Database(config.db);
 const clock = systemClock;
@@ -104,6 +118,7 @@ try {
       `wait until: ${s.waitUntil ? s.waitUntil.toISOString() : 'none'}`,
   );
   if (command === 'status' || !args.confirm) {
+    if (command === 'delete' && s.state === 'offboarding') printNotExported();
     if (command !== 'status') console.log('Dry run: nothing changed. Run again with --confirm.');
   } else if (command === 'request') {
     const r = await requestOffboarding(db, actor);
@@ -131,6 +146,7 @@ try {
         : undefined;
     const r = await deleteTenant(db, {
       ...actor,
+      acceptNotExported: args['accept-data-not-in-export'] === true,
       files: filesFromConfig(config),
       outside: offboardingOutsideSteps({
         db,
@@ -153,6 +169,7 @@ try {
   // codes only: never a database message, detail or row (they can hold a person's values)
   if (e instanceof OffboardingRefused) {
     console.error(`Refused (${e.code}).`);
+    if (e.code === 'export_incomplete') printNotExported();
     process.exitCode = 2;
   } else {
     console.error(`Failed (${e instanceof Error ? e.constructor.name : 'unknown'}).`);
