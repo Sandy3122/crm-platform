@@ -1,7 +1,9 @@
 // Removes the webhook signing keys whose time is over (M12-12b): a key made for an endpoint that was never saved (after an
 // hour), a replaced key (after 24 hours) and the keys of a deleted endpoint (at once). One rule: the secret first, then the
 // row that names it. A crash in between leaves a row whose secret is gone, and the next run deletes it; there is never a
-// secret without a row. Signing ignores a key from `retire_at` on, swept or not.
+// secret without a row. Before the store is touched the row is claimed: `retire_at` goes far into the past, in its own committed
+// step. That step waits for a write that is binding the key right now and then leaves a key that became current alone; a
+// claimed key can never be bound. Signing ignores a key from `retire_at` on, swept or not.
 //
 //  * An item is queued with each of these changes. The worker's hourly pass arms one when a key is due and no run took it.
 //  * Maintenance: waits (a restore or a move may be running). Suspended and offboarding: runs.
@@ -49,7 +51,21 @@ export async function ensureWebhookKeySweep(
   return true;
 }
 
-/** Removes one key: its secret (one that is not there is fine), then its row. */
+/** Set by the claim: a time no reservation can come back from. */
+const CLAIMED = new Date(0);
+
+/** Takes a due key for removal, for good; false when it is no longer due (it was bound meanwhile) or already gone. */
+async function claimDueKey(tx: TenantTx, id: string, now: Date): Promise<boolean> {
+  const r = await tx.db
+    .updateTable('platform.webhook_key')
+    .set({ retire_at: CLAIMED })
+    .where('id', '=', id)
+    .where('retire_at', '<=', now)
+    .executeTakeFirst();
+  return r.numUpdatedRows === 1n;
+}
+
+/** Removes one key that nobody can use any more (claimed by the sweep, or its tenant is being deleted): its secret (one that is not there is fine), then its row. */
 export async function removeWebhookKey(
   secrets: SecretStore,
   key: { id: string; secret_ref: string },
@@ -97,7 +113,8 @@ export function registerWebhookKeySweep(
       let failed = false;
       for (const key of due) {
         try {
-          await removeWebhookKey(deps.secrets as SecretStore, key, ctx.inTenant);
+          if (await ctx.inTenant((tx) => claimDueKey(tx, key.id, now)))
+            await removeWebhookKey(deps.secrets as SecretStore, key, ctx.inTenant);
         } catch {
           failed = true; // the others still go; its row stays, so nothing is lost
         }

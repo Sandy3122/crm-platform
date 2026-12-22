@@ -6,7 +6,8 @@
 //  * Every secret is named by a row of platform.webhook_key: `reserveKey` commits the row before the secret is stored, and
 //    `sweep.ts` deletes it after the secret is removed. `retire_at` says when that is due; null is the current key.
 //  * A deleted endpoint keeps its row, without the address, until its deliveries are purged (M12-14).
-//  * A disabled client cannot come back (PADR-092), so its endpoints can only be deleted; until then they are shown and count.
+//  * A disabled client cannot come back (PADR-092), so its keys go at once and its endpoints can only be deleted; until then
+//    they are shown, without a key, and count.
 //  * Audit rows hold ids, codes and the host name: never the path or the query of an address, a key or a secret reference.
 import { createHash } from 'node:crypto';
 import { type AuditInput, audit } from '../audit/index.ts';
@@ -25,6 +26,8 @@ import { WEBHOOK_KEY_SWEEP_KIND } from './sweep.ts';
 
 /** How long a key that was made may wait for its endpoint to be saved. */
 export const WEBHOOK_KEY_RESERVED_MS = 3_600_000;
+/** A reservation this close to its end is not bound any more, so a slow write and the sweep never meet. */
+export const WEBHOOK_KEY_BIND_MARGIN_MS = 600_000;
 
 export interface WebhookActor {
   kind: 'membership' | 'service_client';
@@ -229,7 +232,7 @@ export async function reservationStands(tx: TenantTx, keyId: string): Promise<bo
 const sweepAt = (tx: TenantTx, deps: WebhookDeps, at: Date, correlationId: string) =>
   enqueue(tx, deps.registry, deps.clock, { kind: WEBHOOK_KEY_SWEEP_KIND, correlationId, notBefore: at });
 
-/** The reserved key becomes the endpoint's current one. A reservation that is due is gone for good, even if not swept yet. */
+/** The reserved key becomes the endpoint's current one. One within ten minutes of its end is not taken. */
 async function bindKey(tx: TenantTx, keyId: string, endpointId: string, scheme: WebhookScheme, now: Date) {
   const r = await tx.db
     .updateTable('platform.webhook_key')
@@ -237,7 +240,7 @@ async function bindKey(tx: TenantTx, keyId: string, endpointId: string, scheme: 
     .where('id', '=', keyId)
     .where('endpoint_id', 'is', null)
     .where('signature_scheme', '=', scheme)
-    .where('retire_at', '>', now)
+    .where('retire_at', '>=', new Date(now.getTime() + WEBHOOK_KEY_BIND_MARGIN_MS))
     .executeTakeFirst();
   if (r.numUpdatedRows !== 1n) throw new Error('webhook key: the reservation is gone');
 }
@@ -479,4 +482,52 @@ export async function deleteEndpoint(
     .execute();
   await sweepAt(tx, deps, now, actor.correlationId);
   await auditAs(tx, actor, 'deleted', cur.id, { service_client_id: cur.service_client_id });
+}
+
+/**
+ * A service client was disabled, for good, in this same transaction: every key of its endpoints is over now, and the sweep
+ * removes the secrets. The endpoints stay until somebody deletes them. They are locked first: a rotation under way
+ * commits before, and its new key is seen here, or it comes after and finds the client disabled.
+ */
+export async function endKeysOfClient(
+  tx: TenantTx,
+  deps: { clock: Clock; registry: WorkRegistry | undefined },
+  actor: WebhookActor,
+  serviceClientId: string,
+): Promise<void> {
+  const now = deps.clock.now();
+  const endpoints = await tx.db
+    .updateTable('platform.webhook_endpoint')
+    .set((eb) => ({ updated_at: now, row_version: eb('row_version', '+', 1) }))
+    .where('service_client_id', '=', serviceClientId)
+    .where('deleted_at', 'is', null)
+    .where(({ exists, selectFrom }) =>
+      exists(
+        selectFrom('platform.webhook_key as k')
+          .select('k.id')
+          .whereRef('k.endpoint_id', '=', 'platform.webhook_endpoint.id')
+          .where('k.retire_at', 'is', null), // each live endpoint has one until this ran
+      ),
+    )
+    .returning('id')
+    .execute();
+  if (endpoints.length === 0) return;
+  await tx.db
+    .updateTable('platform.webhook_key')
+    .set({ retire_at: now })
+    .where(
+      'endpoint_id',
+      'in',
+      endpoints.map((e) => e.id),
+    )
+    .where((eb) => eb.or([eb('retire_at', 'is', null), eb('retire_at', '>', now)]))
+    .execute();
+  // without a work queue in this process the worker's hourly pass finds the due keys
+  if (deps.registry)
+    await sweepAt(tx, { clock: deps.clock, registry: deps.registry }, now, actor.correlationId);
+  for (const { id } of endpoints)
+    await auditAs(tx, actor, 'keys_ended', id, {
+      service_client_id: serviceClientId,
+      reason: 'client_disabled',
+    });
 }
