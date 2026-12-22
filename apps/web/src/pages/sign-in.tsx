@@ -56,11 +56,13 @@ export function Component() {
   const [resent, setResent] = useState(false);
   const [resendAt, setResendAt] = useState(0);
   const codeInput = useRef<HTMLInputElement>(null);
+  const emailInput = useRef<HTMLInputElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
   const { announce, region } = useAnnouncer();
-  // counts the times the code input must take the focus; the move runs after the page has drawn the new error
-  const [focusCode, setFocusCode] = useState(0);
+  // counts the times a field must take the focus; the move runs after the page has drawn the new error
+  const [focus, setFocus] = useState<{ n: number; to: 'email' | 'code' }>({ n: 0, to: 'code' });
+  const focusField = (to: 'email' | 'code') => setFocus((f) => ({ n: f.n + 1, to }));
 
   const waitS = useSecondsLeft(resendAt);
 
@@ -74,7 +76,7 @@ export function Component() {
       if (step.kind === 'code') {
         verify.reset();
         setResent(true);
-        setFocusCode((n) => n + 1); // the resend button is disabled for a while: the code input takes the focus
+        focusField('code'); // the resend button is disabled for a while: the code input takes the focus
       } else setStep({ kind: 'code' });
       setCode('');
     },
@@ -98,14 +100,16 @@ export function Component() {
     if (document.activeElement === codeInput.current) announce(messageFor(verify.error, 'code'));
     codeInput.current?.select(); // typing again replaces the wrong code
   }, [verify.error]);
-  // any other refusal on the code step (a rate limit, offline, a failed resend) goes to the summary and takes the focus
+  // any other refusal (a rate limit, offline, a failed resend or request) goes to the summary and takes the focus
   // biome-ignore lint/correctness/useExhaustiveDependencies: as above
   useEffect(() => {
-    if (step.kind === 'code' && (verify.error || sendCode.error)) summaryRef.current?.focus();
+    if (step.kind === 'choose') return;
+    if (verify.error || sendCode.error) summaryRef.current?.focus();
   }, [verify.error, sendCode.error]);
   useEffect(() => {
-    if (focusCode > 0) codeInput.current?.focus();
-  }, [focusCode]);
+    if (focus.n === 0) return;
+    (focus.to === 'email' ? emailInput : codeInput).current?.focus();
+  }, [focus]);
   useEffect(() => {
     if (step.kind === 'choose') firstChoice.current?.focus();
   }, [step.kind]);
@@ -113,8 +117,13 @@ export function Component() {
   const submitEmail = (e: FormEvent) => {
     e.preventDefault();
     if (sendCode.isPending) return;
-    if (!/^[^\s@]+@[^\s@]+$/.test(email.trim()))
-      return setFieldError({ email: t('signIn.email.required', 'Enter your work e-mail address.') });
+    if (!/^[^\s@]+@[^\s@]+$/.test(email.trim())) {
+      const message = t('signIn.email.required', 'Enter your work e-mail address.');
+      // Enter in the input: focus is already there, so nothing would be read; the focus move covers a button press
+      if (document.activeElement === emailInput.current) announce(message);
+      focusField('email');
+      return setFieldError({ email: message });
+    }
     setFieldError({});
     sendCode.mutate();
   };
@@ -125,7 +134,7 @@ export function Component() {
       const message = t('signIn.code.required', 'Enter the 6-digit code from the e-mail.');
       // Enter in the input: focus is already there, so nothing would be read; the focus move below covers a button press
       if (document.activeElement === codeInput.current) announce(message);
-      setFocusCode((n) => n + 1);
+      focusField('code');
       return setFieldError({ code: message });
     }
     setFieldError({});
@@ -197,7 +206,10 @@ export function Component() {
 
         {step.kind === 'email' && (
           <form className="flex flex-col gap-4" onSubmit={submitEmail} noValidate>
-            <FormErrorSummary message={sendCode.isError ? messageFor(sendCode.error, 'email') : null} />
+            <FormErrorSummary
+              ref={summaryRef}
+              message={sendCode.isError ? messageFor(sendCode.error, 'email') : null}
+            />
             <FormField
               name="email"
               label={t('signIn.email.label', 'Work e-mail')}
@@ -212,7 +224,13 @@ export function Component() {
               validationBehavior="aria"
               autoFocus
             >
-              <Input dir="ltr" autoComplete="username" inputMode="email" spellCheck={false} />
+              <Input
+                ref={emailInput}
+                dir="ltr"
+                autoComplete="username"
+                inputMode="email"
+                spellCheck={false}
+              />
             </FormField>
             <Button type="submit" isDisabled={sendCode.isPending}>
               <Pending busy={sendCode.isPending} />

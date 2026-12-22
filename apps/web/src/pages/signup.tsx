@@ -88,6 +88,25 @@ function verifyMessage(f: VerifyFailure, locale: string): string {
   }
 }
 
+// what a field says when the form itself (nothing sent yet) finds it missing or malformed
+function detailsText(field: DetailsField, problem: 'required' | 'invalid'): string {
+  switch (field) {
+    case 'clinic':
+      return t('signup.clinic.required', 'Enter the name of your clinic.');
+    case 'email':
+      return problem === 'invalid'
+        ? t('signIn.email.invalid', 'Enter a valid e-mail address.')
+        : t('signup.email.required', 'Enter your work e-mail address.');
+    case 'country':
+      return t('signup.country.required', 'Choose the country your clinic is in.');
+  }
+}
+const DETAILS_ORDER: DetailsField[] = ['clinic', 'email', 'country'];
+const INPUT_NAME: Record<DetailsField, string> = {
+  clinic: 'clinic_name',
+  email: 'email',
+  country: 'country',
+};
 const CODE_REQUIRED = () => t('signup.code.required', 'Enter the 6-digit code from the e-mail.');
 const NOT_OFFERED = () =>
   t('signup.country.notOffered', 'We cannot open a workspace in that country yet. Choose another.');
@@ -237,7 +256,14 @@ export function Component() {
     if (send.isPending) return;
     const found = checkDetails(details, options.data?.countries ?? []);
     setProblems(found);
-    if (Object.keys(found).length) return nudgeTo('invalid');
+    const first = DETAILS_ORDER.find((f) => found[f]);
+    if (first) {
+      // Enter in the field that is itself the first invalid one: focus is already there and nothing would be read
+      const problem = found[first];
+      const field = detailsForm.current?.querySelector<HTMLElement>(`input[name="${INPUT_NAME[first]}"]`);
+      if (problem && field && document.activeElement === field) announce(detailsText(first, problem));
+      return nudgeTo('invalid');
+    }
     send.mutate();
   };
   const submitCode = (e: FormEvent) => {
@@ -263,12 +289,11 @@ export function Component() {
     setStep('details');
   };
 
-  const fieldProblem = (field: DetailsField, required: string, invalid?: string): string | undefined => {
+  const fieldProblem = (field: DetailsField): string | undefined => {
     const server = shownCodes[field];
     if (server) return field === 'country' && server === 'not_offered' ? NOT_OFFERED() : fieldMessage(server);
     const p = problems[field];
-    if (p === 'invalid' && invalid) return invalid;
-    return p ? required : undefined;
+    return p ? detailsText(field, p) : undefined;
   };
   const codeError = codeProblem
     ? CODE_REQUIRED()
@@ -351,7 +376,7 @@ export function Component() {
               label={t('signup.clinic.label', 'Clinic name')}
               value={details.clinic}
               onChange={(v) => set('clinic', { clinic: v })}
-              error={fieldProblem('clinic', t('signup.clinic.required', 'Enter the name of your clinic.'))}
+              error={fieldProblem('clinic')}
               isRequired
               validationBehavior="aria"
               autoFocus
@@ -365,11 +390,7 @@ export function Component() {
               type="email"
               value={details.email}
               onChange={(v) => set('email', { email: v })}
-              error={fieldProblem(
-                'email',
-                t('signup.email.required', 'Enter your work e-mail address.'),
-                t('signIn.email.invalid', 'Enter a valid e-mail address.'),
-              )}
+              error={fieldProblem('email')}
               isRequired
               validationBehavior="aria"
             >
@@ -383,10 +404,7 @@ export function Component() {
               options={countries}
               isRequired
               onChange={(v) => set('country', { country: v })}
-              error={fieldProblem(
-                'country',
-                t('signup.country.required', 'Choose the country your clinic is in.'),
-              )}
+              error={fieldProblem('country')}
             />
             <Button type="submit" isDisabled={send.isPending}>
               <Busy on={send.isPending} />
