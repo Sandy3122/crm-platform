@@ -1128,7 +1128,7 @@ Owner decisions recorded:
     `GET /v1/service-clients/{id}/usage`. Counting is in memory and written once a minute, so it cannot fail or slow a call. One table
     of deprecated routes and fields sends the three notice headers and must match the contract; it is empty today. A daily purge that
     died (usage, feed, raw messages) is armed again after a day, not every hour.
-101. **M12-08 in review 2026-12-23 (branch `m12-08-provisioner-first-state`, schema 76, migration not committed yet).** The database refuses
+101. **M12-08 done 2026-12-23 (branch `m12-08-provisioner-first-state`, migration 000076, schema 76; both reviews passed).** The database refuses
     a new tenant row in any state but `provisioning`. The policy the owner allowed is tightened, but it does not hold this alone
     (`tenant_self` also accepts the insert), so the insert trigger of M12-02a refuses it too. The trigger also refuses
     a new row that carries maintenance, suspension, offboarding, deletion or restore values. The sandbox part moved to M12-19.

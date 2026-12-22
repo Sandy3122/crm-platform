@@ -485,7 +485,7 @@ Finding for a moved-out source, checked in the code on 2026-12-22 (`src/app/offb
 Reviewers: isolation-auditor.
 
 ## M12-08 The provisioning role can only insert a tenant in the first state
-Status: in review 2026-12-23 (Claude Code; branch `m12-08-provisioner-first-state`; schema 76, migration not committed yet; owner's yes given 2026-12-22) · Depends on: M12-02a (coordinator's choice of 2026-12-23, not an owner answer: M12-19 was only the lane order; the rule is about the database and M12-19 builds on it) · Migration: yes · Decisions: PADR-019, 021, 031
+Status: done 2026-12-23 (Claude Code; branch `m12-08-provisioner-first-state`; migration 000076; migration review and isolation audit passed; owner's yes given 2026-12-22) · Depends on: M12-02a (coordinator's choice of 2026-12-23, not an owner answer: M12-19 was only the lane order; the rule is about the database and M12-19 builds on it) · Migration: yes · Decisions: PADR-019, 021, 031
 Steps: replace the policy check with `state = 'provisioning'`; the matching line in `tools/checks/db-catalog.ts`.
 - [x] An insert in state `active`, `suspended`, `offboarding` or `deleted` by `crm_provisioner` is refused by the database.
   (`test/tenant-first-state.test.ts`, the first three tests)
