@@ -62,9 +62,10 @@ import { AUTOMATION_CAPS, type ConversationFlagCode, DAY_MS, HOUR_MS } from '../
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx, type Updateable } from '../db/index.ts';
 import type { MessageAttemptStatus, MessageAttemptTable } from '../db/schema.ts';
+import { ProblemError } from '../http/problems.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { canSendTemplate, getConversation, getTemplate, isWindowOpen } from '../inbound/index.ts';
-import { lockSender } from '../inbound/raw-messages.ts';
+import { tryLockSender } from '../inbound/raw-messages.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
 import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
@@ -620,8 +621,11 @@ export function createSendPath(deps: SendDeps): SendPath {
       // the checked key must be the recipient's own, before anything is looked up or written
       if (req.senderKey !== keyOfRecipient(req.to)) return refuse('recipient_mismatch');
 
-      // before anything about the person is read: an erasure of this recipient runs before this or after it (M12-21)
-      await lockSender(tx, req.senderKey);
+      // Before anything about the person is read: an erasure of this recipient runs before this or after it (M12-21).
+      // Never waited for: the caller may hold the Contact the erasure wants. A route answers 409 with Retry-After, a
+      // work item is retried.
+      if (!(await tryLockSender(tx, req.senderKey)))
+        throw new ProblemError('request_in_progress', undefined, 1);
 
       // a repeated request: the same attempt, nothing more is enqueued (whatever the checks would say now)
       if (key !== undefined) {

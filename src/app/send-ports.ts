@@ -356,17 +356,22 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
         await tx.db.deleteFrom('inbound.message_outbox').where('attempt_id', '=', attemptId).execute();
       },
       purgeExpired: async (tx, now, limit) => {
+        // Through the attempt's lock: a row whose attempt an erasure (or a send) holds is left to it. The sweep holds
+        // other attempts and must not wait here (M12-21).
+        const due = await sql<{ id: string }>`
+          select a.id from inbound.message_outbox o
+            join inbound.message_attempt a on a.id = o.attempt_id
+           where o.expires_at <= ${now}
+           order by o.expires_at
+           limit ${limit}
+             for update of a skip locked`.execute(tx.db);
+        if (due.rows.length === 0) return 0;
         const gone = await tx.db
           .deleteFrom('inbound.message_outbox')
           .where(
             'attempt_id',
             'in',
-            tx.db
-              .selectFrom('inbound.message_outbox')
-              .select('attempt_id')
-              .where('expires_at', '<=', now)
-              .orderBy('expires_at')
-              .limit(limit),
+            due.rows.map((r) => r.id),
           )
           .returning('attempt_id')
           .execute();

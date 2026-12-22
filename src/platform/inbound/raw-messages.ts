@@ -8,7 +8,13 @@
 // The sender lock (transaction-scoped, per tenant and sender) keeps an erasure and a message of the same sender apart:
 // storing a message, processing it and requesting a send take it SHARED; the erasure takes it alone, before it locks the
 // Contact. So a message is either there when the erasure looks (and is blanked) or handled after it has committed.
+// A caller of the send path may already hold a Contact or other rows (a workflow step, several steps in one transaction).
+// It must never WAIT for a sender while it holds them, so `requestSend` only tries the lock (`tryLockSender`) and its
+// caller retries; a path that locks the Contact itself takes `lockSender` first (the staff reply does).
+// Latent: the direct Meta WhatsApp route (routes/webhooks.ts, system `whatsapp`) is connected only in tests, and its
+// entries are not processed. It must take the sender lock before it stores a message BEFORE it is ever enabled.
 // Nothing here logs; a sender key is a phone number.
+import { createHash } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { normalizePhone } from '../locale/index.ts';
@@ -38,24 +44,37 @@ export function senderOf(
 /** A sender's digits as a contact point stores them (E.164). */
 export const phoneOfKey = (digits: string): string => normalizePhone(`+${digits}`, '')?.e164 ?? `+${digits}`;
 
-const lockKey = (tx: TenantTx, key: string): string => `wa-sender:${tx.tenantId}:${key.replace(/^\+/, '')}`;
+/** A 64-bit number made here, so the phone itself is not sent to the database for the lock. */
+const lockKey = (tx: TenantTx, key: string): string =>
+  createHash('sha256')
+    .update(`wa-sender:${tx.tenantId}:${key.replace(/^\+/, '')}`)
+    .digest()
+    .readBigInt64BE(0)
+    .toString();
 
 /** Shared: messages of one sender never wait for each other, only for an erasure of that sender. */
 export async function lockSender(tx: TenantTx, key: string): Promise<void> {
-  await sql`select pg_advisory_xact_lock_shared(hashtextextended(${lockKey(tx, key)}, 0))`.execute(tx.db);
+  await sql`select pg_advisory_xact_lock_shared(${lockKey(tx, key)}::bigint)`.execute(tx.db);
+}
+
+/** `lockSender` without waiting: false while an erasure of this sender runs. Always true when this transaction has it. */
+export async function tryLockSender(tx: TenantTx, key: string): Promise<boolean> {
+  const r = await sql<{ ok: boolean }>`
+    select pg_try_advisory_xact_lock_shared(${lockKey(tx, key)}::bigint) as ok`.execute(tx.db);
+  return r.rows[0]?.ok === true;
 }
 
 /** The erasure's lock on each sender, in one fixed order. Taken BEFORE the Contact is locked (processing locks after). */
 export async function lockSendersAlone(tx: TenantTx, keys: readonly string[]): Promise<void> {
   for (const k of [...new Set(keys)].sort())
-    await sql`select pg_advisory_xact_lock(hashtextextended(${lockKey(tx, k)}, 0))`.execute(tx.db);
+    await sql`select pg_advisory_xact_lock(${lockKey(tx, k)}::bigint)`.execute(tx.db);
 }
 
 /** The same without waiting: false when a message of one of them is being handled right now. */
 export async function tryLockSendersAlone(tx: TenantTx, keys: readonly string[]): Promise<boolean> {
   for (const k of [...new Set(keys)].sort()) {
     const r = await sql<{ ok: boolean }>`
-      select pg_try_advisory_xact_lock(hashtextextended(${lockKey(tx, k)}, 0)) as ok`.execute(tx.db);
+      select pg_try_advisory_xact_lock(${lockKey(tx, k)}::bigint) as ok`.execute(tx.db);
     if (!r.rows[0]?.ok) return false;
   }
   return true;
@@ -89,8 +108,7 @@ export async function blankMessagesOfSenders(
      where ${STILL_RAW}
        and exists (
          select 1
-           from unnest(array[payload #>> '{whatsapp,from}', payload ->> 'from', payload ->> 'recipient_id',
-                             payload #>> '{contact,phone}']) as s(v)
+           from unnest(array[payload #>> '{whatsapp,from}', payload ->> 'from', payload ->> 'recipient_id']) as s(v)
           where s.v = any(${k}::text[]) or regexp_replace(s.v, '[+ ().-]', '', 'g') = any(${k}::text[]))
      order by id
        for update`.execute(tx.db);
