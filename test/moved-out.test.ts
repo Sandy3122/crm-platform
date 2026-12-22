@@ -43,6 +43,7 @@ import {
   storeInboxEntry,
 } from '../src/platform/inbound/index.ts';
 import { enqueueInboxProcessing } from '../src/platform/inbound/process.ts';
+import { ensureRawMessagePurge, registerRawMessagePurge } from '../src/platform/inbound/raw-purge.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { createSimulatedChannel, type SimulatedChannel } from '../src/platform/messaging/index.ts';
 import {
@@ -152,6 +153,7 @@ beforeAll(async () => {
   files = createFiles({ dir, encryptionKey: randomBytes(32) });
   registerTenantExport(registry, { db: t.db, clock, files });
   registerRestoreRebuildKinds(registry);
+  registerRawMessagePurge(registry, { clock });
   registry.register(contactErasureKind(t.db));
   runtime.inbound.port = createInboundIdentity({ clock });
 }, 90_000);
@@ -459,6 +461,20 @@ const failsAt = (entity: string): RestoreSink[] =>
         ? Promise.reject(new Error('the load stopped'))
         : s.load(tx, rows, ctx),
   }));
+/** until `n` sessions of this database wait for a lock */
+const waiting = (n: number) =>
+  expect
+    .poll(
+      async () =>
+        (
+          await root.query(
+            `select count(distinct l.pid)::int as n from pg_locks l join pg_stat_activity s on s.pid = l.pid
+              where not l.granted and s.datname = current_database()`,
+          )
+        ).rows[0].n,
+      { timeout: 10_000 },
+    )
+    .toBeGreaterThanOrEqual(n);
 /** one write as the provisioning role on the tenant's own row, rolled back: 'ok' or the constraint / SQLSTATE */
 async function asProvisioner(tenantId: string, set: string, params: unknown[] = []): Promise<string> {
   const p = await t.raw('crm_provisioner');
@@ -761,6 +777,69 @@ describe('a confirmed move ends the reminders of the coming visits in the source
     expect(await count('platform.booking', loser)).toBe(0);
     // later, too: a moved clinic is never moved to a third place
     expect(await codeOf(move(v, exportV, loser, { dry: true }))).toBe('source_moved');
+  });
+
+  it('M12-02g: two loads of one export into one tenant take turns: while a batch of the first is open the second writes nothing, then it finds every row present', async () => {
+    const w = await world('turns');
+    const booking = await book(w, 48);
+    const exportId = await exported(w);
+    const wipe = await t.raw('postgres'); // plays the disaster: the attendees are gone
+    await wipe.query('set session_replication_role = replica');
+    await wipe.query('delete from platform.booking_attendee where tenant_id = $1', [w.tenantId]);
+    await wipe.end();
+    let opened = () => {};
+    let release = () => {};
+    const isOpen = new Promise<void>((r) => {
+      opened = r;
+    });
+    const go = new Promise<void>((r) => {
+      release = r;
+    });
+    const entered: string[] = [];
+    const load = (before: (entity: string) => void, after: (entity: string) => Promise<void>) =>
+      restoreTenant(
+        {
+          db: t.db,
+          clock,
+          registry,
+          files,
+          sinks: RESTORE_SINKS.map((s) => ({
+            ...s,
+            async load(tx, rows, ctx) {
+              before(s.entity);
+              const r = await s.load(tx, rows, ctx);
+              await after(s.entity);
+              return r;
+            },
+          })),
+        },
+        { tenantId: w.tenantId, exportId, confirm: true, ...OPS },
+      );
+    const first = load(
+      () => {},
+      async (entity) => {
+        if (entity !== 'booking_attendees') return;
+        opened();
+        await go;
+      },
+    );
+    await isOpen;
+    const second = load(
+      (entity) => entered.push(entity),
+      async () => {},
+    );
+    let early: string[];
+    try {
+      await waiting(1);
+      early = [...entered];
+    } finally {
+      release();
+    }
+    const [one, two] = await Promise.all([first, second]);
+    expect(early).toEqual([]);
+    expect([one.perEntity.booking_attendees, one.alreadyPresent.booking_attendees]).toEqual([1, 0]);
+    expect([two.perEntity.booking_attendees, two.alreadyPresent.booking_attendees]).toEqual([0, 1]);
+    expect(await count('platform.booking_attendee', w.tenantId, `booking_id = '${booking}'`)).toBe(1);
   });
 });
 
@@ -1178,21 +1257,6 @@ describe('the source while its work is ended (S2)', () => {
       clock,
       correlationId: uuidv7(),
     });
-  /** until `n` sessions of this database wait for a lock */
-  const waiting = (n: number) =>
-    expect
-      .poll(
-        async () =>
-          (
-            await root.query(
-              `select count(distinct l.pid)::int as n from pg_locks l join pg_stat_activity s on s.pid = l.pid
-                where not l.granted and s.datname = current_database()`,
-            )
-          ).rows[0].n,
-        { timeout: 10_000 },
-      )
-      .toBeGreaterThanOrEqual(n);
-
   it('a worker that stood still with a claimed message and comes back after the move finds its claim gone and calls nobody', async () => {
     const w = await world('returns');
     const booking = await book(w, 48);
@@ -1333,10 +1397,38 @@ describe('a moved clinic that is being offboarded (state offboarding, mode norma
     const to = await target();
     expect(await mark(w.tenantId, to)).toBe(true);
     await loaded(to);
+    // M12-07: the hourly clearing of raw messages is let in; the send beside it stays held, in both states
+    const clearing = async () => {
+      const id = uuidv7();
+      await t.db.withTenant(w.tenantId, (tx) =>
+        storeInboxEntry(tx, {
+          routeId: w.routeId,
+          system: 'gallabox',
+          vendorEventId: id,
+          eventType: 'message',
+          payload: { id },
+        }),
+      );
+      await root.query(
+        'update inbound.inbox set received_at = $2, processed = true, processed_at = $2 where vendor_event_id = $1',
+        [id, new Date(clock.now().getTime() - 31 * 24 * HOUR)],
+      );
+      expect(
+        await t.db.withTenant(w.tenantId, (tx) => ensureRawMessagePurge(tx, registry, clock, uuidv7())),
+      ).toBe(true);
+      await live(2); // past the moment the send was due
+      const r = await root.query('select payload from inbound.inbox where vendor_event_id = $1', [id]);
+      expect(r.rows[0].payload).toEqual({ erased: true });
+      expect((await attempts(w)).map((x) => x.status)).toEqual(['queued']);
+      expect(sent(w)).toBe(0);
+    };
+    await clearing();
     await reopen(to);
     await requestOffboarding(t.db, { tenantId: w.tenantId, ...OPS, clock });
     await freezeTenant(t.db, { tenantId: w.tenantId, ...OPS, clock });
     expect(await moveMarkOf(t.db, w.tenantId)).toMatchObject({ state: 'offboarding', mode: 'normal' });
+    await live(24); // the clearing is armed at most once a day
+    await clearing();
     const before = { attempts: await attempts(w), runs: await runs(w) };
     expect(before.attempts.map((a) => a.status)).toEqual(['queued']);
     expect(before.runs.map((r) => r.state)).toEqual(['waiting']);

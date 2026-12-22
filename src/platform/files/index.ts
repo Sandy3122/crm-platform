@@ -36,6 +36,8 @@ export interface Files {
   delete(tenantId: string, key: string): Promise<void>;
   /** The tenant's keys starting with `prefix` ('' = all), relative to the tenant, in no fixed order. */
   list(tenantId: string, prefix?: string): Promise<string[]>;
+  /** The tenant's whole folder goes (its deletion, PADR-031), unfinished writes too. Answers how many files it held. */
+  deleteAll(tenantId: string): Promise<number>;
 }
 
 export type FilesOptions =
@@ -105,6 +107,13 @@ export function createFiles(options: FilesOptions): Files {
       const folder = `${tenantId}/`;
       const names = await adapter.list(folder + prefix);
       return names.filter((n) => n.startsWith(folder)).map((n) => n.slice(folder.length));
+    },
+
+    async deleteAll(tenantId) {
+      checkTenant(tenantId);
+      const held = await adapter.list(`${tenantId}/`);
+      await adapter.removeTenant(tenantId);
+      return held.length;
     },
   };
 }

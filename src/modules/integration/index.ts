@@ -8,6 +8,7 @@ export {
   fallbackServiceName,
   getConnection,
 } from './connections.ts';
+export { integrationFeedRules } from './feed-rules.ts';
 export { type FormRouteDeps, registerFormSettingsRoutes } from './form-routes.ts';
 export { type FormSubmissionDeps, registerFormSubmissionRoute } from './form-submission-route.ts';
 export { type PublicFormDeps, registerPublicFormRoutes } from './hosted-form-public-route.ts';

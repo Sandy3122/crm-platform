@@ -507,6 +507,32 @@ export async function resourceVisible(
   return w !== undefined;
 }
 
+/** `resourceVisible` for many ids at once (the change feed, M12-11); unknown ids are absent. */
+export async function visibleResourceIds(
+  tx: TenantTx,
+  ids: string[],
+  scope: 'all' | { locationIds: string[] },
+): Promise<Set<string>> {
+  let q = tx.db.selectFrom('platform.bookable_resource').select('id').where('id', 'in', ids);
+  if (scope !== 'all')
+    q = q.where((eb) =>
+      eb.or([
+        eb('location_id', 'in', scope.locationIds),
+        eb.and([
+          eb('location_id', 'is', null),
+          eb.exists(
+            eb
+              .selectFrom('platform.resource_working_hours as w')
+              .select('w.id')
+              .whereRef('w.resource_id', '=', 'platform.bookable_resource.id')
+              .where('w.location_id', 'in', scope.locationIds),
+          ),
+        ]),
+      ]),
+    );
+  return new Set((await q.execute()).map((r) => r.id));
+}
+
 export async function createResource(
   c: SchedulingCtx,
   input: { name: string; locationId?: string | null; resourceTypeId?: string | null },

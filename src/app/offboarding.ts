@@ -5,16 +5,38 @@
 //   meta_pages every live Meta Page through leadads' removeMetaPage: the platform's app is unsubscribed from the Page,
 //             the route disconnected and the Page token deleted
 //   unite     every Unite connection's credential deleted from the secret store, so no poll can sign in again
+//   setup_requests (M12-07, always last) the key pair or Page token of a WhatsApp or Meta setup that never finished: only
+//             the request names it. Secret first, then the request is ended and names none; a stopped run goes on there.
+//             Last, because a half-made connection may hold the same secret and needs it to be removed at its provider
 // Each answers how many it removed and is safe to run again (what it removed is no longer listed). Without the means to
 // reach a provider (no secret store, base URL or Meta app) a tenant that still HAS such a connection is refused
 // `outside_failed`, so a connection is never silently left behind; one with none passes. Routing entries the removals
 // leave (and any other) go with the tenant's tables, so a later notification for that Page or number is parked.
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
-import { graphLeadAdsFromSecret, removeMetaPage } from '../platform/leadads/index.ts';
-import { removeConnection } from '../platform/messaging/index.ts';
+import { isUuid } from '../platform/ids.ts';
+import {
+  endPageRequestWithoutSecret,
+  graphLeadAdsFromSecret,
+  pageRequestSecrets,
+  removeMetaPage,
+} from '../platform/leadads/index.ts';
+import { gallaboxSecretMissing } from '../platform/messaging/gallabox.ts';
+import {
+  endRequestWithoutSecret,
+  removeConnection,
+  removeConnectionByHand,
+  requestSecrets,
+} from '../platform/messaging/index.ts';
 import { SecretError, type SecretStore } from '../platform/secrets/index.ts';
-import type { OutsideSystemStep } from '../platform/tenancy/offboarding.ts';
+import {
+  type OffboardingActor,
+  OffboardingRefused,
+  type OutsideSystemStep,
+  recordWebhookRemovedByHand,
+  refuseUnlessDeleting,
+  SETUP_REQUESTS,
+} from '../platform/tenancy/offboarding.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { connectionDeps } from './template-ports.ts';
 
@@ -34,6 +56,12 @@ export interface OffboardingOutsideOptions {
 class Unreachable extends Error {
   constructor(system: string) {
     super(`offboarding: ${system} cannot be reached from this process`);
+  }
+}
+
+class StillConnected extends Error {
+  constructor() {
+    super('offboarding: a connection made meanwhile holds the secret of a setup request');
   }
 }
 
@@ -125,6 +153,29 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         return refs.length;
       },
     },
+    {
+      system: SETUP_REQUESTS,
+      async run(tenantId) {
+        let removed = 0;
+        for (const [list, end] of [
+          [requestSecrets, endRequestWithoutSecret],
+          [pageRequestSecrets, endPageRequestWithoutSecret],
+        ] as const) {
+          for (const r of await db.withTenant(tenantId, list)) {
+            if (!secrets) throw new Unreachable(SETUP_REQUESTS);
+            if (r.live) throw new StillConnected();
+            await removeSecret(secrets, r.secretRef);
+            await db.withTenant(tenantId, async (tx) => {
+              // a worker that stood still and came back may have connected in between: the next run removes that properly
+              if ((await list(tx)).some((x) => x.id === r.id && x.live)) throw new StillConnected();
+              await end(tx, clock, r.id);
+            });
+            removed++;
+          }
+        }
+        return removed;
+      },
+    },
   ];
 }
 
@@ -135,4 +186,27 @@ async function removeSecret(secrets: SecretStore, ref: string): Promise<void> {
   } catch (e) {
     if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
   }
+}
+
+/**
+ * M12-07: an operator says the webhook of ONE named connection was removed by hand at Gallabox, because its key pair is gone
+ * and the deletion would stop at it for good. Refused, with nothing changed, unless the deletion of this tenant has begun, the
+ * connection is this tenant's, live and names a webhook, and the secret store itself says the key pair does not exist. A store
+ * or a provider that merely fails is never a reason. The deletion then goes on as usual.
+ */
+export async function webhookRemovedByHand(
+  o: Pick<OffboardingOutsideOptions, 'db' | 'clock' | 'secrets'>,
+  a: OffboardingActor & { connectionId: string },
+): Promise<void> {
+  await refuseUnlessDeleting(o.db, a);
+  const secrets = o.secrets;
+  if (!secrets || !isUuid(a.connectionId)) throw new OffboardingRefused('not_by_hand');
+  const done = await removeConnectionByHand(o, a.tenantId, a.connectionId, {
+    secretMissing: (ref) =>
+      gallaboxSecretMissing(secrets, ref).catch(() => {
+        throw new OffboardingRefused('not_by_hand'); // the store did not answer: nobody knows
+      }),
+    record: () => recordWebhookRemovedByHand(o.db, a),
+  });
+  if (!done) throw new OffboardingRefused('not_by_hand');
 }

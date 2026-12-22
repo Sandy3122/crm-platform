@@ -538,6 +538,20 @@ export function gallaboxChannelFromSecret(
 }
 
 /**
+ * Whether the store says it has no such key pair. A store that fails or cannot be read is an error, never a "missing". The
+ * value is not looked at or returned.
+ */
+export async function gallaboxSecretMissing(secrets: SecretStore, secretRef: string): Promise<boolean> {
+  try {
+    await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0]);
+    return false;
+  } catch (e) {
+    if (e instanceof SecretError && e.code === 'not_found') return true;
+    throw e;
+  }
+}
+
+/**
  * The number to display that the settings route stored beside a connect's key pair (M4-10: the request row holds no
  * number, so the worker reads it from the same secret). Only that one field is returned, never a key; undefined when
  * the secret has none or cannot be read as one.

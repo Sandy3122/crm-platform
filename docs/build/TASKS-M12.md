@@ -33,15 +33,16 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | A moved clinic cannot connect its WhatsApp number or Meta Page until the old tenant is deleted, 30 days later or more | M12-02a preparation | M12-02e |
 | A person erased in the old clinic can come back in the new one: the record of erased numbers does not move | M12-02b review | M12-02f |
 | **Live privacy gap:** erasing a person leaves the raw WhatsApp messages in `inbound.inbox` for good (number, name, text) and a queued message in `inbound.message_outbox` for days | Plan review | M12-21 |
+| A load that stopped is not fully repaired by the next run: custom roles can stay without permissions, reported as present | M12-02g review | M12-02h |
 | The tenant export leaves out 11 groups of clinic data | M11 review | M12-03 to M12-06b |
-| A moved clinic's old tenant keeps its raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
+| A moved clinic's old tenant keeps its processed raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
 | Secrets of pending WhatsApp and Meta setup requests survive offboarding | M11-14 | M12-07 |
 | `provisioner_create` lets the provisioning role insert a tenant in any state | M11-08 | M12-08 |
 | Identities and e-mail addresses of a deleted tenant's people stay | M11-14 | M12-09 |
 | A5 (2): visibility filtering, `merged_into`, scheduled purge | `PROOFS.md` | M12-10, M12-11 |
 | A3 (2): outbound webhook endpoint marked failing after the 15 s timeout, on the real sender | `PROOFS.md` | M12-13 |
 
-Until M12-02a to 02f and M12-06b are merged: no restore, move or deletion of a real clinic. Until M12-21 is merged: an erasure
+Until M12-02a to 02f, M12-02h and M12-06b are merged: no restore, move or deletion of a real clinic. Until M12-21 is merged: an erasure
 of a real person who wrote on WhatsApp is not complete.
 
 ## Decisions this milestone carries out (precedence 05f > 05e > Part 2 > 05a-05d)
@@ -173,9 +174,9 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 
 | Lane | Tasks in order | Owns |
 |---|---|---|
-| A | M12-02a, 02b, 02e, 02c, 02d, 02f, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
+| A | M12-02a, 02g, 02b, 02e, 02h, 02c, 02d, 02f, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
 | B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
-| C | M12-21, 07, 19, then 08 and 09 | contact erasure, `tenancy`, offboarding, provisioning |
+| C | M12-21, 08, 07, 19, then 09 (08 moved forward by the coordinator, 2026-12-23) | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
 
 - **Migration slot:** one branch at a time may touch `migrations/current.sql`; first come, first served. Tasks that need it:
@@ -270,6 +271,34 @@ Choices made while building:
   write `move_loaded_at` without a load; the database cannot see the other tenant. An operator clock more than 15 minutes ahead
   can still take a live worker for a dead one. Raw messages of a moved source stay past 30 days until M12-07.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+
+## M12-02g Two loads into one tenant take turns
+Status: done 2026-12-23 (Claude Code; branch `m12-02g-one-load-at-a-time`; code review passed) · Depends on: M12-02a · Migration: no · Decisions: PADR-021
+Follow-up of M12-02a. GitHub found it on PR #255 (which changes no restore code): the test "two operators at once" failed once with
+`load_failed (booking_attendees 23505)`.
+
+Cause: the insert says `on conflict (tenant_id, id) do nothing`, and that names one key. Two loads that write the same row at the
+same moment both pass that check; the later one then fails on the table's second unique key. Shown by slowing the index on a test
+copy of the table: the same error 3 times out of 3 before the change, 0 out of 3 after it. The batch is one transaction, so no
+row of it is half written or doubled; but the refused command is then a stopped load (see the last two points).
+
+- [x] Every transaction of a confirmed load in the target (batch, data step, rebuild) first takes one lock per target tenant
+  (`holdMaintenance` in `restore/run.ts`). The second load then finds the rows committed and counts them as already present.
+  (`moved-out.test.ts` "M12-02g": fails without the lock)
+- [x] "Two operators at once" passes 20 times in a row.
+
+- `on conflict` was not widened to any key: that would hide a real conflict.
+- No deadlock: the load lock is always the first lock of its transaction and is taken nowhere else. Lifecycle commands, the
+  claim, the seal and the marker take the lifecycle lock only; the source is closed before the first batch, in its own transactions.
+- A load that waits longer than the statement limit (5 seconds by default) for the other one's transaction stops with a raw
+  database error. The same already holds for the lifecycle lock. A named refusal: M12-02h.
+- **Running a stopped load again does not repair everything** (found in the review; older than this task). The permissions of a
+  custom role go only into roles the same run inserted. If the first run stopped after the roles, the next run leaves their
+  permissions out and still counts them as already present. The data steps for an older export have the same gap. Until M12-02h
+  is done: after any stopped load, check the custom roles by hand (`docs/runbooks/restore-tenant.md` section 2).
+- The marker and the call list are outside the load lock. When two loads interleave, each one's audit row counts only the rows it
+  inserted itself, so the counts of one run alone are partial.
+Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02b Read Unite once before a restored clinic reopens
 Status: in review (Claude Code, 2026-12-23, branch `m12-02b-unite-read-before-reopen`) · Depends on: M12-02a · Migration: no · Decisions: PADR-058 D 2, 046, 047
@@ -366,6 +395,18 @@ Gallabox for messages of that time and handles each STOP and cancellation by han
 - [ ] After a release and a cancelled move the source has no connection and can connect the same number and Page again.
 - [ ] Only the named source's connections are released and only the named target's are made; another tenant's route, connection and
   secret never change, and a number held by a third tenant is refused as unavailable.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-02h A load that stopped is finished by the next run
+Status: todo · Depends on: M12-02b, M12-02g · Migration: no · Decisions: PADR-021
+Why: found in the review of M12-02g. Role permissions (`onlyInto`, `restore/core.ts`) and the data steps for an older export work only on
+the ids the same run inserted. After a stopped load the next run finds the roles present, never inserts their permissions, and
+reports them as already present (`restore/run.ts`). The clinic then opens with custom roles that allow nothing, and nobody is told.
+- [ ] `onlyInto` entities and data steps also finish what a stopped earlier run of the same export left.
+- [ ] Rows that `onlyInto` left out are reported as left out, never as already present.
+- [ ] Role permissions that the clinic changed on purpose after the export are not overwritten and not added back.
+- [ ] A lock wait that times out (57014) is a named refusal that says to run the command again, not a raw error.
+- [ ] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02c Reminders set up again after a restore or move
@@ -529,13 +570,19 @@ stops a reminder for an appointment that is gone in Unite. Closing them on load 
 - [ ] No secret, secret reference or key is in any export file (a scan test over all sources).
 - [ ] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those.
 - [ ] A full export, move and deletion on one clinic with every group filled passes end to end. Both runbooks are updated.
+Follow-up **M12-07-F1, a late connection row in a deleted clinic** (from M12-07, not built, needs a migration): a worker process that dies
+right after it saved a WhatsApp or Meta connection, with the whole deletion finished between its two questions, leaves a connection row
+and its active route in a deleted clinic. Closing it needs two read grants for `crm_connector`: `id, state, moved_out_at` of
+`platform.tenant` and `id, state, attempt` of `platform.work_item`, so the check can be made in the transaction that saves.
+- [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
+  new grants show `crm_connector` nothing of another clinic.
 Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
-Status: todo · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
+Status: done 2026-12-23 (branch `m12-07-offboarding-secrets`) · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
 Steps: at step 5, delete the secrets named by `inbound.connection_request` and `inbound.meta_page_request` before their rows
 go; also delete the tenant's files folder when no export row exists, or refuse if no files helper is there.
-Also clear the raw messages of a moved-out source (`moved_out_at` set) on the same 30-day rule as everywhere else, in maintenance and
+Also clear the processed raw messages of a moved-out source (`moved_out_at` set) on the same 30-day rule as everywhere else, in maintenance and
 during offboarding: today `inbound/raw-purge.ts` waits in both, so they stay until the deletion. Every other tenant keeps today's rule.
 Finding for a moved-out source, checked in the code on 2026-12-22 (`src/app/offboarding.ts`):
 - WhatsApp: `removeConnection` deletes the webhook at Gallabox by the source connection's own `provider_webhook_id`, with its own
@@ -546,21 +593,63 @@ Finding for a moved-out source, checked in the code on 2026-12-22 (`src/app/offb
 - One number or Page has one active route in the whole platform (`route_active_unique`, 000010 56). So while the source's
   connection is active the target **cannot connect the same number or Page at all** (`channel_unavailable`, `page_unavailable`), and
   once the source's is removed step 5 no longer touches the provider. The cut-off cannot happen today; the test keeps it so.
-- [ ] A clinic with a pending WhatsApp and a pending Meta request leaves no secret behind; a crash and second run finish it.
-- [ ] A failing secret store stops the deletion and says so; no row is deleted before its secret.
-- [ ] Another tenant's pending request and secret stay.
-- [ ] A moved-out source, in maintenance and while offboarding, has no raw message older than 30 days; newer ones stay, and those of
-  a tenant in ordinary maintenance are not touched.
-- [ ] A moved-out source whose number and Page were released and are now connected in the target: deleting the source, a crash and a
+Tests: X = `test/offboarding-outside.test.ts`, P = `test/raw-message-purge.test.ts`, F = `test/files.test.ts`.
+- [x] A clinic with a pending WhatsApp and a pending Meta request leaves no secret behind; a crash and second run finish it.
+  (X "a store that fails half way", "a store that removed the secret but never answered")
+- [x] A failing secret store stops the deletion and says so; no row is deleted before its secret. (X the same tests; "a request
+  made while the deletion runs", "a connection saved while its request is being ended")
+- [x] A setup worker that comes back late leaves nothing behind unsaid: it saves nothing in a deleted clinic, takes back a webhook or
+  Page subscription made while the clinic was frozen, and reports by id what it can no longer take back. (X "a connect worker that
+  comes back late", for WhatsApp and Meta)
+- [x] A deletion stuck on a WhatsApp connection whose keys are gone can be finished: one named connection, only in step 5, only when
+  the store itself says the keys do not exist, with two records. (X "webhook removed by hand")
+- [x] Another tenant's pending request and secret stay. (X "a store that fails half way")
+- [x] A moved-out source, in maintenance and while offboarding, has no **processed** raw message older than 30 days; newer ones
+  stay, and those of a tenant in ordinary maintenance are not touched. (P the three M12-07 tests) A message never processed
+  stays until the deletion and is reported once a day: see "Decided" below.
+- [x] A moved-out source whose number and Page were released and are now connected in the target: deleting the source, a crash and a
   second run included, makes no webhook removal and no unsubscribe call for them; the target's connection still receives.
+  (X "released, connected again in the target", also with an unsubscribe Meta never confirmed)
+- [x] The files folder goes as a whole, half written files included, with or without an export row; without the files helper the
+  deletion is refused; no other folder can be reached. (X "no files helper"; F "deleteAll removes one tenant's folder")
+Decided while building:
+- The new outside step `setup_requests` runs last: a half-made connection can hold the same secret and needs it to remove its
+  webhook. Secret first, then the request is ended (`failed`) and names none, so the row itself says how far a stopped run got.
+- The two request tables are emptied only when no row names a secret. The deletion role may only delete, not read, so the check is
+  one transaction earlier and the delete is rolled back when the number of rows differs; checked once more before the tombstone.
+- **A never processed message in a moved-out source is kept**, as everywhere (M12-21): it can hold a STOP or a cancellation nobody has
+  seen, and M12-02c counts these messages. It goes with the deletion of the source.
+- The clearing runs per item for a marked tenant (`runsWhenMovedOut`) and stops when the deletion begins (step 5), so no work item is
+  left behind a tombstone. After a cancelled move the clinic is an ordinary one again.
+- Without a files helper step 5 is now always refused; before, a tenant without an export row passed.
+- A late setup worker asks whether it may go on (its claim, and the clinic open and not moved out) under the lifecycle lock: before it
+  saves, right after, and when the provider has answered. The saving role `crm_connector` may read neither the clinic's row nor the work
+  queue, so the question is a transaction of its own and not part of the one that saves.
+- No other work kind may carry the moved-out flag (P "no other kind"), and a queued send stays held beside the clearing in both states
+  (`test/moved-out.test.ts`, "with a queued message, a due reminder").
+Known limit: a worker process that dies between Gallabox registering a webhook and its id being saved leaves that webhook with no
+record and no alert; the operator checks Gallabox by channel before the final confirmation (runbook, step 5).
+Known limit: a worker process that dies in the moment after it saved and before it asks again can leave a connection row in a deleted
+clinic: follow-up M12-07-F1, under M12-06b.
 Reviewers: isolation-auditor.
 
 ## M12-08 The provisioning role can only insert a tenant in the first state
-Status: todo (owner's yes given 2026-12-22) · Depends on: M12-19 · Migration: yes · Decisions: PADR-019, 021, 031
+Status: done 2026-12-23 (Claude Code; branch `m12-08-provisioner-first-state`; migration 000076; migration review and isolation audit passed; owner's yes given 2026-12-22) · Depends on: M12-02a (coordinator's choice of 2026-12-23, not an owner answer: M12-19 was only the lane order; the rule is about the database and M12-19 builds on it) · Migration: yes · Decisions: PADR-019, 021, 031
 Steps: replace the policy check with `state = 'provisioning'`; the matching line in `tools/checks/db-catalog.ts`.
-- [ ] An insert in state `active`, `suspended`, `offboarding` or `deleted` by `crm_provisioner` is refused by the database.
-- [ ] Signup, `ops:create-tenant` and the sandbox command still work.
+- [x] An insert in state `active`, `suspended`, `offboarding` or `deleted` by `crm_provisioner` is refused by the database.
+  (`test/tenant-first-state.test.ts`, the first three tests)
+- [x] Signup and `ops:create-tenant` still work. (`test/signup.test.ts`, `test/ops-create-tenant.test.ts`; the seed:
+  `test/dev-seed.test.ts`.) The sandbox command does not exist yet: that part moved to M12-19.
 Reviewers: migration-reviewer, isolation-auditor.
+
+Found while building: the policy alone does not close the gap. Policies of the same kind are joined with OR, and `tenant_self` (000001)
+also accepts an insert of the row whose id is the tenant in the context, in any state. The application's helper inserts exactly
+that way. So the insert trigger of M12-02a (`tenant_insert_guard`) now refuses every other state too, for every writer. The third
+test shows both halves: what the policy holds by itself, and the case only the trigger holds.
+Added after the reviews: the trigger also refuses a new row with `mode` other than `normal` or any value for maintenance, suspension,
+decision date, offboarding, deletion or restore. Left free: `clinic_phone` (a setting), `created_at` and `state_changed_at` (they
+have defaults and decide nothing). The fourth test compares its list with the table's real columns, so a new column (`kind` of
+M12-19) must be put on one side. Follow-up for the owner (limit `tenant_self` to SELECT): `docs/status/STAGE17.md` number 101.
 
 ## M12-09 Remove sign-in identities nobody uses any more
 Status: todo (owner's yes given 2026-12-22; the exact `db-catalog.ts` lines are shown in the pull request and in chat, the merge does not wait) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
@@ -617,24 +706,50 @@ Choices made while building:
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-11 Feed: a client sees only what it may see
-Status: todo · Depends on: M12-10 · Migration: no · Decisions: PADR-043, 040, 036, 019
+Status: done 2026-12-23 (Claude Code; branch `m12-11-feed-visibility`; isolation audit findings fixed; A5 (2) PASS) · Depends on: M12-10 · Migration: no · Decisions: PADR-043, 040, 036, 019
 Steps: one table from record type to view permission; a batch visibility read per type from each module's public interface,
 through the one enforcement point (as `visibleInquiryIds` does today); owner decision 5 for records that are gone. A type
 with no rule is hidden, and a test fails when a new type has none. Last step (owner's yes of
 2026-12-22): gone records also to Location clients, id only; PADR-099 records the exception to PADR-043.
-- [ ] A client without `contacts.view` sees no contact entry; a client for Location 1 sees no entry of a Location 2 record.
-- [ ] A treating-doctor scope and a held record are handled as in the record's own GET: visible in the feed only if GET works.
-- [ ] A page where everything is hidden still moves the cursor on and says there is more; reading to the end always ends.
-- [ ] `erased`, `merged` and `removed_from_scope` reach a client with a tenant-wide view of the type and a Location client,
-  with the id only. The guide says so.
-- [ ] `merged_into` never tells a client the id of a survivor it may not see: the entry then carries null. (Found in M12-10: the
-  survivor can be at a Location the client has no view of.)
-- [ ] The contract's `change_type` list names `removed_from_scope`, which the feed already writes. (Found in M12-10; it may need one
-  more line in `api/oasdiff-ignore.txt`.)
-- [ ] Taking a role away applies to the next request. Tenant B's entries never appear.
-- [ ] Known limit, written in the guide: a record moved out of a client's Location gives that client no entry. Clients that
-  copy data should have tenant-wide view roles.
-- [ ] A5 (2) re-run by proof-runner: PASS or the exact remaining gap named.
+Tests: V = `test/feed-visibility.test.ts`, A5 = `test/proofs/a5-change-feed.test.ts`.
+- [x] A client without `contacts.view` sees no contact entry; a client for Location 1 sees no entry of a Location 2 record. (V "noContacts",
+  "location1", "the callers really differ"; A5 "a client for one Location pages the whole feed")
+- [x] A treating-doctor scope and a held record are handled as in the record's own GET: visible in the feed only if GET works. (V "the
+  same records, for every record type": ten kinds of caller, every record in the feed asked over HTTP)
+- [x] A page where everything is hidden still moves the cursor on and says there is more; reading to the end always ends. (V "a page
+  where everything is hidden"; A5 as above)
+- [x] `erased`, `merged` and `removed_from_scope` reach a client with a tenant-wide view of the type and a Location client,
+  with the id only. (V "reach a tenant-wide and a Location client with the id only".) The text of `GET /v1/changes` in the
+  contract says so; the partner guide of M12-18 takes it over.
+- [x] `merged_into` never tells a client the id of a survivor it may not see: the entry then carries null. (V "merged_into is null")
+- [x] The contract's `change_type` list names `removed_from_scope`, which the feed already writes. No test: the check of GitHub CI
+  run locally is clean with one new line in `api/oasdiff-ignore.txt` (below).
+- [x] Taking a role away applies to the next request. Tenant B's entries never appear. (V "taking the role away", "another tenant's entries")
+- [x] Known limit, written in the text of `GET /v1/changes`: a record moved out of a client's Location gives that client no entry.
+  Clients that copy data should have tenant-wide view roles.
+- [x] A5 (2) re-run by proof-runner: PASS or the exact remaining gap named. (PASS 2026-12-23, five runs of 54 tests, `docs/status/PROOFS.md`;
+  A5 as a whole stays PARTIAL: independent review and the M14 B11 re-check)
+
+Choices made while building:
+- The check is `visibleEntries` (`src/platform/feed/visibility.ts`); it takes a page or one entry. Each module gives the rules of its
+  types (`feed-rules.ts`), and `src/app/feed-rules.ts` joins them; a type without a rule does not compile there. At run time such a
+  type is hidden and the log says `feed.type_without_rule`.
+- A request reads at most `limit` entries, seen or not, and asks once per record type. So a page can be short or empty.
+- Gone entries follow the owner's yes 3 of 2026-12-22, an exception to PADR-043 that PADR-099 (M12-12b) will record. It covers Location
+  clients. A treating doctor gets one only for a record they can still read.
+- Break-glass does not open the feed: it is for one named Contact, audited each time.
+- A held record is hidden from everyone in the feed, holders of `retention_hold.view` included, though their GET works (isolation
+  audit): every read of a held record is audited, and the feed and webhooks write no audit rows. `removed_from_scope` still goes, and
+  the release of the hold writes `updated`. (V "a held Contact and its records are hidden from holders too")
+- The Deals, tasks, threads and Inquiries of a held Contact go and come back without entries of their own, and entries left out are
+  not sent again after a role is widened. The contract text says both, and what a client does then. No test: text only.
+- Accepted: the number in the cursor, and a `next_cursor` on an empty page, show a limited client how many changes there were, not which.
+- Types without a read of their own: a consent follows its Contact, a relationship needs both Contacts, a referrer follows the
+  referrer list. `external_operation` is hidden from everyone; nothing writes it.
+- `deleted` is allowed by the database and written by nothing. If it is ever written, only tenant-wide holders get it.
+- `api/oasdiff-ignore.txt` has one new line, for the new `change_type` value: a new value in an answer counts as breaking. Added under
+  the owner's instruction of 2026-12-22 not to stop for approvals; the owner has not answered on it separately.
+- The older cursor and purge tests use made-up ids, so they now run with rules that show every entry (`test/support/feed.ts`).
 Reviewers: isolation-auditor, proof-runner.
 
 ## M12-12a Webhooks: the address check and the signature
@@ -693,6 +808,8 @@ Steps: when an entry is numbered, one delivery per endpoint subscribed to it (sm
 work kind in pool (c) that sends through M12-12a; at most 2 at once and a rate limit per endpoint, and a cap per tenant;
 retries with jitter over about 3 days, then `dead`; states healthy, failing (5 failures in a row), paused (failing for the whole
 3 days: no new deliveries are made until an admin enables it again); notices to the tenant admin.
+Notes from M12-11: for each delivery load the client's grants fresh, check `changes.view` and that the client is not disabled (the
+grants do not say that), ask `visibleEntries`, and send the entry it returns (`merged_into` already nulled), never the input.
 Notes from M12-12a: `post` returns a 3xx as an answer, and it is still a failure here. `signWebhook` throws if one key is bad:
 one bad key must not stop signing with the good ones. The work kind's timeout must be longer than 15 s. Pass a signal to
 `post` and abort it when the lease is lost or the worker stops.
@@ -799,6 +916,7 @@ later; `npm run ops:create-sandbox` through the same provisioning command; a mad
 commands (not `tools/dev/seed.ts`, which is for local databases); reset as in owner decision 14, in a runbook; one check, which
 reads `kind` in the tenant's own transaction and never as the dispatcher, that refuses Unite, WhatsApp and Meta connections and real sends; no billing notices; the mark is shown to its admins (an added
 field, checked against the breaking-change gate).
+- [ ] The sandbox command works with the rule of M12-08: it inserts the tenant in state `provisioning` (moved here from M12-08).
 - [ ] Running the command twice makes one sandbox. A `standard` tenant can never become a sandbox or the other way round.
 - [ ] An assertion for a client of tenant A never yields a token for tenant B, even with the same public key in both. A
   sandbox client's token gives 404 for every production record, and the other way round.

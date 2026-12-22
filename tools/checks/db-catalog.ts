@@ -72,7 +72,7 @@ const APPROVED_POLICIES: Approved[] = [
     cmd: 'a',
     roles: ['crm_provisioner'],
     qual: null,
-    check: 'true',
+    check: "(state = 'provisioning'::text)",
   },
   {
     table: 'platform.tenant',

@@ -44,9 +44,13 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
 4. **confirm**: the admin sends you that checksum in the ticket. A different checksum is refused
    (`checksum_mismatch`) and recorded. A match starts the 30-day wait; the output shows the first day deletion is
    allowed.
-5. **delete**: refused (`waiting_period`) before that day, again if a retention hold was placed meanwhile, if the
-   receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured while
-   exports exist (`files_unavailable`).
+5. **delete**: before the final `--confirm`, open Gallabox and check the clinic's WhatsApp channels for webhooks of this platform that
+   belong to no connection we know. If a worker process dies between Gallabox registering a webhook and us saving its id, that webhook
+   stays at Gallabox with no record and no alert here. Remove it in the Gallabox screen by hand.
+
+   The command is refused (`waiting_period`) before that day, again if a retention hold was placed meanwhile, if the
+   receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured
+   (`files_unavailable`): without it nobody could say whether files stay behind.
    - **The export is not complete.** It does not hold message bodies, workflows, forms and some other data, and this
      step deletes them for good. Run `delete` without `--confirm` first: it prints the list. Send that list to the clinic
      in the ticket and wait for a written yes. Only then run it with `--accept-data-not-in-export --confirm`;
@@ -55,8 +59,9 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
      then it refuses until the clinic agreed to the new list too.
 
    It drops the tenant's queued work, disconnects WhatsApp (Gallabox webhook and
-   secret), unsubscribes the Meta Pages and removes their tokens, removes the Unite credentials, deletes the tenant's
-   files and every row of the tenant except invoices, bundles, payments, holds and the offboarding record (PADR-097).
+   secret), unsubscribes the Meta Pages and removes their tokens, removes the Unite credentials, removes the
+   stored keys and tokens of WhatsApp and Meta setups that never finished, deletes the tenant's
+   whole files folder and every row of the tenant except invoices, bundles, payments, holds and the offboarding record (PADR-097).
    The tenant row stays as a tombstone (`deleted`): its id is never used again and every request for it answers like
    an unknown tenant. Later webhooks for its Pages or numbers are parked.
    - **By hand:** a WhatsApp number on Meta Cloud (no adapter yet): its stored secret is removed, but remove the
@@ -69,6 +74,21 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
 
 - Exit 2 prints `Refused (<code>)`: nothing changed; fix the cause and run the same step again.
 - Exit 1 prints `Failed (<kind>)` and step 5 may have stopped half way. Run `delete` again: it continues where it
-  stopped and finishes with the same result. If an outside system fails (`outside_failed`), check that provider's
-  status and run again; the tenant stays frozen meanwhile.
+  stopped and finishes with the same result. If an outside system fails (`outside_failed`), the command names it
+  (`Stopped at: ...`): check that provider's status and run again; the tenant stays frozen meanwhile. `setup_requests` is
+  not a provider: the secret store did not answer, or a setup finished or came in during the deletion. No row is
+  deleted before its secret, so run it again.
+- `work_in_flight` at step 5: a worker still holds a piece of this clinic's work, for example the daily clearing of old raw messages of
+  a moved clinic. Nothing is wrong: wait a few minutes and run the same command again.
+- **`Stopped at: whatsapp` on every run, because the keys of the connection are gone.** The command cannot ask Gallabox to remove the
+  webhook without them. First check that Gallabox itself is up. Then remove the webhook in the Gallabox screen by hand and add
+  `--webhook-removed-by-hand <connection id>` to the `delete` command, once, with `--confirm`:
+  `npm run ops:offboard-tenant -- delete --tenant <id> --operator <you> --ticket <OPS-1234> --webhook-removed-by-hand <connection id> --confirm`.
+  The command prints the id when it stops (`Still connected: <connection id>`). It names one connection, is recorded with your name and ticket, and the deletion goes on. If the deletion stops later for another
+  reason, run `delete` again without this option. `not_by_hand` means nothing was changed: the keys are still in the store, the store
+  did not answer, or it is not a WhatsApp connection of this clinic with a webhook. A provider that only fails is not a reason.
+- If the command ends with `Failed` after you used the option and never printed `Recorded: ...`, check whether the connection is still
+  listed (`Still connected`). If it is not, it was released but the record may be missing: write it in the ticket yourself.
+- The warnings `messaging.webhook_left_behind` and `leadads.unsubscribe_unconfirmed` (with a connection id) name a webhook or a Page
+  subscription the platform could not take back: remove it in the Gallabox screen or in the Meta app.
 - There is no undo after step 5. Before step 5 there is no cancel command yet: ask engineering.

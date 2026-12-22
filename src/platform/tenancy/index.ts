@@ -135,6 +135,17 @@ export async function runnableTenantIds(db: Database): Promise<string[]> {
 }
 
 /**
+ * The ids of the tenants being offboarded, for the one job that goes on in some of them: the clearing of raw messages in a
+ * clinic that was moved out (M12-07). The job itself asks each tenant whether it applies. Ids only, as the dispatcher role.
+ */
+export async function offboardingTenantIds(db: Database): Promise<string[]> {
+  const rows = await db.withDispatcher(({ db: d }) =>
+    d.selectFrom('platform.tenant').select('id').where('state', '=', 'offboarding').execute(),
+  );
+  return rows.map((r) => r.id);
+}
+
+/**
  * The ids of every tenant that still exists in any state but `deleted` (provisioning, active, suspended, offboarding),
  * for a platform operation that must reach a person wherever they still have a Membership (M10-04: the second-factor
  * reset ends sessions in each). Read as the dispatcher role, the one role that may see every tenant's id and state. Ids
