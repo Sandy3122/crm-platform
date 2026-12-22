@@ -1109,11 +1109,11 @@ Owner decisions recorded:
     instruction, not a separate answer.** The table of erasure fingerprints now also holds a further row each time a value is erased
     again, and WhatsApp user ids, both under kind `phone`. Recommended: keep it; give them their own kind when a migration
     touches that table next. Nothing waits for this.
-96. **M12-02a built 2026-12-23, in review (branch `m12-02a-moved-out`, migration 000073 not committed, schema 73).** A move now
+96. **M12-02a done 2026-12-23 (branch `m12-02a-moved-out`, migration 000073, schema 73; both reviews passed).** A move now
     marks the old clinic as moved out before it writes anything in the new one: the old one can then only be offboarded, and its
     reminders and unsent messages for coming visits are ended, so two tenants can never both send. A suspended source is refused.
     `cancel-move` undoes a move while the new tenant was never opened. After the reviews: a move goes only into a new and empty
     tenant, a half loaded one can never be opened, and the old clinic is offboarded only once the new one holds everything and
-    was opened. The migration changed, so it needs a new migration review. Found on the way and added as tasks: M12-02d (the
-    export of a move is made before the freeze) and M12-02e (the new tenant cannot connect the number or Page). Until M12-02a
+    was opened. Found on the way and added as tasks: M12-02d (the
+    export of a move is made before the freeze) and M12-02e (the new tenant cannot connect the number or Page). Until M12-02b
     to 02e and M12-06b are merged: no move of a real clinic.

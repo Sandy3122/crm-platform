@@ -190,7 +190,7 @@ Status: waived 2026-12-22 (recorded as a waiver, not a score) · Depends on: non
 The owner's instruction of 2026-12-22 (all of M12 without stopping, as with M11) waives it the same way as M11-01.
 
 ## M12-02a A moved clinic can only live in one place
-Status: in progress (Claude Code; branch `m12-02a-moved-out`; built, in review; migration 000073 not committed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-021, 031, 058 D
+Status: done 2026-12-23 (Claude Code; branch `m12-02a-moved-out`; migration 000073; migration and code reviews passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-021, 031, 058 D
 Why: a move accepts a suspended source (`restore/run.ts` 191-193), and a suspended tenant's timers go on sending reminders. A source
 in maintenance is held, but today it must leave maintenance before offboarding can start (step 1 needs normal mode).
 Steps: `moved_out_at` and `moved_to` on `platform.tenant`, written by the restore tool through the provisioning role (column
@@ -235,11 +235,11 @@ R = `test/restore.test.ts`.
   at the request, the freeze and the deletion")
 - [x] A half loaded target is never opened, also after a cancel, also not by direct SQL as the provisioning role. (M "a cancel
   after a load that stopped part way", "while the move is still loading")
-- [x] A move goes only into a new and empty tenant; the dry run says the same. (M "another real clinic in maintenance")
+- [x] A move goes only into a new and empty tenant; the dry run says the same. (M "another real clinic in maintenance", "a clinic in use without any record yet")
 - [x] Two operator hosts with clocks hours apart change no answer of the cancel. (M "two hosts whose clocks are hours apart")
 - [x] A new tenant row carrying a mark, a claim or a count is refused by the database. (M "a new tenant row never carries a mark")
 - [x] A worker that comes back after the move calls nobody; S2 checks for held work itself; an erasure at the same moment
-  does not deadlock. (M the three tests of "the source while its work is ended")
+  does not deadlock. (M the tests of "the source while its work is ended")
 
 Choices made while building:
 - Any work of the source a worker still holds refuses the move (`work_in_flight`), not only a send: an event or a timer could still
@@ -250,10 +250,13 @@ Choices made while building:
 - Lock order, checked again after M12-21: lifecycle lock, runs, timer items, send items, attempts, outbox. S2 takes no sender lock: an
   erasure locks sender, contact, attempts, outbox, and never a booking's run or a work item.
 - "New and empty" means: entered maintenance once and never left it, not the target of another move, nothing restored into it, and
-  no contact, company, lead, deal, booking, consent, relationship, referrer, task, conversation or message. Services, chairs,
+  no contact, company, lead, deal, booking, consent, relationship, referrer, task, conversation or message, no WhatsApp or Meta
+  connection, no published workflow and no person besides its first admin. Services, chairs,
   roles and Locations are set-up and may be there. Tenants made before migration 000073 are never "new".
 - A claim is never taken back. A move that stopped between the claim and S1, or lost against a move to another tenant, leaves a target
   that only this move can fill; `cancel-move` seals it. A new tenant is cheap, a wrong unclaim is not.
+- A cancel can seal the target between the claim and S1, when there is no mark to clear yet. So the move reads the target again after
+  S1: sealed, it takes its own mark off and stops before S2. (M "a cancel that seals the target between the claim and the mark")
 - A seal is for good. A cancel that stopped half way blocks the offboarding of both tenants until it is finished. The two can no longer
   cross: offboarding needs a target that was opened, a cancel one that never was. The earlier "take the seal off again" is gone.
 - The move and the cancel print the ids of the coming bookings whose reminder or message was ended, or whose message has an unknown
