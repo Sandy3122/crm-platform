@@ -124,6 +124,16 @@ const HINTS: Readonly<Record<string, string>> = {
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
 };
 
+/** M12-03: what was loaded but needs a person, in plain words. */
+const ATTENTION: Readonly<Record<string, string>> = {
+  waiting_runs_ended:
+    'automation runs that were waiting and are now ended; their next step (a reminder, a recall, a Task) will NOT happen. Number, then the workflow ids',
+  workflow_role_missing:
+    'workflows with a step for a role that is not in this tenant (choose the role again)',
+  notification_type_switched_off:
+    'standard messages loaded switched OFF, because a Location or the workflow behind it is missing or not active',
+};
+
 /** The visits whose reminder or message the move ended: booking ids only, the same ids in both tenants. */
 function printEnded(bookings: readonly string[]): void {
   console.log(
@@ -209,6 +219,10 @@ function print(r: RestoreReport): void {
     console.log(
       `${entity}: not restored (${why === 'invite_again' ? 'invite the people again' : 'connect it again'})`,
     );
+  if (r.notInExport.length > 0)
+    console.log(`this export does not hold (older format, nothing loaded): ${r.notInExport.join(', ')}`);
+  for (const [code, a] of Object.entries(r.attention))
+    console.log(`CHECK ${ATTENTION[code] ?? code}: ${a.count}: ${a.ids.join(', ')}`);
   if (r.notLoaded.length > 0) console.log(`not loaded: ${r.notLoaded.join(', ')}`);
   for (const [entity, ids] of Object.entries(r.heldForReview))
     console.log(`${entity} held for an administrator to review (${ids.length}): ${ids.join(', ')}`);

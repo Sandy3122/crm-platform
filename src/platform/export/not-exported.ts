@@ -34,21 +34,6 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     tables: ['inbound.whatsapp_consent', 'inbound.contact_time_preference', 'inbound.contact_time_window'],
   },
   {
-    code: 'workflows',
-    what: 'workflows, notification settings, message templates and the history of what the automation did',
-    tables: [
-      'platform.workflow',
-      'platform.workflow_version',
-      'platform.workflow_run',
-      'platform.workflow_run_step',
-      'platform.workflow_action_log',
-      'platform.notification_type',
-      'platform.notification_type_location',
-      'platform.notification_duplicate_flag',
-      'inbound.whatsapp_template',
-    ],
-  },
-  {
     code: 'forms',
     what: 'website forms, lead form mappings and the answers people gave',
     tables: [
@@ -157,11 +142,13 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'inbound.whatsapp_connection.provider_webhook_id': "the provider's id of this platform's webhook",
   'inbound.whatsapp_connection.webhook_token_digest': 'secret material',
   'inbound.whatsapp_connection.secret_ref': 'a reference to a secret',
-  'inquiry.inquiry.outcome_workflow_id':
-    'an id of a workflow run, meaningless without the workflows (listed above)',
-  'inquiry.inquiry.outcome_workflow_version': 'the version of that workflow',
+  'inquiry.inquiry.outcome_workflow_id': 'never filled: no workflow closes a Lead today',
+  'inquiry.inquiry.outcome_workflow_version': 'the version of that workflow; never filled',
   'inquiry.stage_change.inactivity_change_id': 'an id of an inactivity change (listed above)',
-  'task.task.workflow_run_id': 'an id of a workflow run (listed above)',
+  'platform.workflow.soft_warned_at': 'when the busy warning was last given, so it is given once an hour',
+  'inbound.whatsapp_template.provider_template_id':
+    "the provider's id of the template; the next template sync fills it in",
+  'inbound.whatsapp_template.effective_category': 'computed by the database from the two categories',
   'task.task.execution_key': 'stops an automation step from making the same Task twice',
 };
 
