@@ -502,7 +502,7 @@ the database helper, no `SECURITY DEFINER`.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-10 Feed: merge target, resume position, scheduled purge
-Status: built 2026-12-23, in review (Claude Code; branch `m12-10-feed-merge-resume-purge`; migration 000074, not committed yet) · Depends on: M12-01 · Migration: yes · Decisions: PADR-043, 049
+Status: done 2026-12-23 (Claude Code; branch `m12-10-feed-merge-resume-purge`; migration 000074; migration review and isolation audit passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-043, 049
 Steps: a nullable `merged_into` on `platform.change_entry`, written by the contact merge; `merged_into` and `resume_cursor` in
 the answer of `GET /v1/changes`; a daily work kind that purges entries older than 30 days in batches, on the platform clock.
 Tests: F = `test/feed-resume-purge.test.ts`, C = `test/contact-merge.test.ts`, A5 = `test/proofs/a5-change-feed.test.ts`.
@@ -535,8 +535,11 @@ Choices made while building:
   numbers. (`test/restore.test.ts`, the restore of a lost contact)
 - Recovery after 410, as the contract now says it: page until `next_cursor` is null, keep that last `resume_cursor`, read in full, go
   on from it. (F "the documented recovery after 410", with an open change and a purge during the full read)
-- The CHECK on `merged_into` is validated in the same migration because nothing is live yet. A later CHECK on a filled table is added
-  NOT VALID and validated in the next migration.
+- The CHECK on `merged_into` is validated in the same migration because nothing is live yet. Rule for later: a CHECK on an existing,
+  filled table is added NOT VALID and validated in the next migration.
+- Rule for later: once a feed client is live, a new cursor format takes two releases. The first accepts both formats and still gives the
+  old one; only the next gives the new one. Else an old copy of the app refuses a cursor a new copy gave.
+- A tenant without a feed row (provisioning always makes one) reads an empty page, and the log says `feed.missing` with the tenant id.
 - The feed of a tenant in offboarding, or of a moved-out one (it stays in maintenance), is not purged: its entries stay past 30 days,
   ids and codes only, until the tenant's deletion.
 - Known limit: the hourly loop in `worker.ts` that arms the purge is not run by a test (as for the other daily kinds); the function it calls is.
