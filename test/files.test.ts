@@ -13,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -370,4 +371,42 @@ describe('files: configuration (loadConfig)', () => {
     expect(message).toMatch(/FILES_ENCRYPTION_KEY/);
     expect(message).not.toContain(badKey);
   });
+});
+
+describe("deleteAll removes one tenant's folder and can reach nothing else (M12-07)", () => {
+  it('unfinished writes and empty folders go too; another tenant and the root stay; a second run finds nothing', async () => {
+    const [a, b] = [randomUUID(), randomUUID()];
+    await files.put(a, 'exports/one/manifest.json', Buffer.from('a'));
+    await files.put(a, 'loose.txt', Buffer.from('a'));
+    writeFileSync(join(dir, a, 'exports', '.tmp-half-written'), 'x');
+    mkdirSync(join(dir, a, 'empty'));
+    await files.put(b, 'keep.txt', Buffer.from('b'));
+    expect(await files.deleteAll(a)).toBe(2);
+    expect(existsSync(join(dir, a))).toBe(false);
+    expect((await files.get(b, 'keep.txt')).toString()).toBe('b');
+    expect(await files.deleteAll(a)).toBe(0);
+    expect(await files.deleteAll(randomUUID())).toBe(0);
+  });
+
+  it('a link in place of the folder is refused; a link inside is removed and never followed', async () => {
+    const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+    await files.put(b, 'keep.txt', Buffer.from('b'));
+    symlinkSync(join(dir, b), join(dir, a));
+    await expect(files.deleteAll(a)).rejects.toMatchObject({ code: 'storage' });
+    await files.put(c, 'own.txt', Buffer.from('c'));
+    symlinkSync(join(dir, b), join(dir, c, 'link'));
+    expect(await files.deleteAll(c)).toBe(1);
+    expect(existsSync(join(dir, c))).toBe(false);
+    expect((await files.get(b, 'keep.txt')).toString()).toBe('b');
+  });
+
+  it.each(['', '.', '..', '/', '../x', `${randomUUID()}/..`, `${randomUUID()}/x`, '*'])(
+    'refuses %j as a tenant and removes nothing',
+    async (bad) => {
+      const b = randomUUID();
+      await files.put(b, 'keep.txt', Buffer.from('b'));
+      await expect(files.deleteAll(bad)).rejects.toMatchObject({ code: 'invalid_tenant' });
+      expect((await files.get(b, 'keep.txt')).toString()).toBe('b');
+    },
+  );
 });

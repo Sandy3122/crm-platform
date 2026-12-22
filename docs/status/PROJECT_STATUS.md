@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-23 (M11 released; M12 in progress, 7 of 28 build tasks done).
+Last updated: 2026-12-23 (M11 released; M12 in progress, 8 of 28 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 7 of 28 build tasks done (M12-12a, M12-21, M12-02a, M12-02g, M12-10, M12-16 and M12-08). Three milestones (M13 to M15) have not started.
+M12 is in progress: 8 of 28 build tasks done (M12-12a, M12-21, M12-02a, M12-02g, M12-10, M12-16, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -65,7 +65,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-05 | Export and restore: forms, lead history, record links | A | To do |
 | M12-06a | Export and restore: booking details, settings, access history | A | To do |
 | M12-06b | Export and restore: connected systems and money | A | To do |
-| M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups | C | To do |
+| M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups; old messages of a moved clinic are cleared | C | Done 2026-12-23 |
 | M12-08 | A new clinic can only be created in the first state | C | Done 2026-12-23 |
 | M12-09 | Remove sign-in identities nobody uses any more | C | To do (owner agreed) |
 | M12-10 | Feed: merge target, a position to resume from, daily clean-up | B | Done 2026-12-23 |

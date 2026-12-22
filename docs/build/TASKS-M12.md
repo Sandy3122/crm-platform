@@ -34,7 +34,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | **Live privacy gap:** erasing a person leaves the raw WhatsApp messages in `inbound.inbox` for good (number, name, text) and a queued message in `inbound.message_outbox` for days | Plan review | M12-21 |
 | A load that stopped is not fully repaired by the next run: custom roles can stay without permissions, reported as present | M12-02g review | M12-02h |
 | The tenant export leaves out 11 groups of clinic data | M11 review | M12-03 to M12-06b |
-| A moved clinic's old tenant keeps its raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
+| A moved clinic's old tenant keeps its processed raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
 | Secrets of pending WhatsApp and Meta setup requests survive offboarding | M11-14 | M12-07 |
 | `provisioner_create` lets the provisioning role insert a tenant in any state | M11-08 | M12-08 |
 | Identities and e-mail addresses of a deleted tenant's people stay | M11-14 | M12-09 |
@@ -499,13 +499,19 @@ stops a reminder for an appointment that is gone in Unite. Closing them on load 
 - [ ] No secret, secret reference or key is in any export file (a scan test over all sources).
 - [ ] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those.
 - [ ] A full export, move and deletion on one clinic with every group filled passes end to end. Both runbooks are updated.
+Follow-up **M12-07-F1, a late connection row in a deleted clinic** (from M12-07, not built, needs a migration): a worker process that dies
+right after it saved a WhatsApp or Meta connection, with the whole deletion finished between its two questions, leaves a connection row
+and its active route in a deleted clinic. Closing it needs two read grants for `crm_connector`: `id, state, moved_out_at` of
+`platform.tenant` and `id, state, attempt` of `platform.work_item`, so the check can be made in the transaction that saves.
+- [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
+  new grants show `crm_connector` nothing of another clinic.
 Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
-Status: todo · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
+Status: done 2026-12-23 (branch `m12-07-offboarding-secrets`) · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
 Steps: at step 5, delete the secrets named by `inbound.connection_request` and `inbound.meta_page_request` before their rows
 go; also delete the tenant's files folder when no export row exists, or refuse if no files helper is there.
-Also clear the raw messages of a moved-out source (`moved_out_at` set) on the same 30-day rule as everywhere else, in maintenance and
+Also clear the processed raw messages of a moved-out source (`moved_out_at` set) on the same 30-day rule as everywhere else, in maintenance and
 during offboarding: today `inbound/raw-purge.ts` waits in both, so they stay until the deletion. Every other tenant keeps today's rule.
 Finding for a moved-out source, checked in the code on 2026-12-22 (`src/app/offboarding.ts`):
 - WhatsApp: `removeConnection` deletes the webhook at Gallabox by the source connection's own `provider_webhook_id`, with its own
@@ -516,13 +522,44 @@ Finding for a moved-out source, checked in the code on 2026-12-22 (`src/app/offb
 - One number or Page has one active route in the whole platform (`route_active_unique`, 000010 56). So while the source's
   connection is active the target **cannot connect the same number or Page at all** (`channel_unavailable`, `page_unavailable`), and
   once the source's is removed step 5 no longer touches the provider. The cut-off cannot happen today; the test keeps it so.
-- [ ] A clinic with a pending WhatsApp and a pending Meta request leaves no secret behind; a crash and second run finish it.
-- [ ] A failing secret store stops the deletion and says so; no row is deleted before its secret.
-- [ ] Another tenant's pending request and secret stay.
-- [ ] A moved-out source, in maintenance and while offboarding, has no raw message older than 30 days; newer ones stay, and those of
-  a tenant in ordinary maintenance are not touched.
-- [ ] A moved-out source whose number and Page were released and are now connected in the target: deleting the source, a crash and a
+Tests: X = `test/offboarding-outside.test.ts`, P = `test/raw-message-purge.test.ts`, F = `test/files.test.ts`.
+- [x] A clinic with a pending WhatsApp and a pending Meta request leaves no secret behind; a crash and second run finish it.
+  (X "a store that fails half way", "a store that removed the secret but never answered")
+- [x] A failing secret store stops the deletion and says so; no row is deleted before its secret. (X the same tests; "a request
+  made while the deletion runs", "a connection saved while its request is being ended")
+- [x] A setup worker that comes back late leaves nothing behind unsaid: it saves nothing in a deleted clinic, takes back a webhook or
+  Page subscription made while the clinic was frozen, and reports by id what it can no longer take back. (X "a connect worker that
+  comes back late", for WhatsApp and Meta)
+- [x] A deletion stuck on a WhatsApp connection whose keys are gone can be finished: one named connection, only in step 5, only when
+  the store itself says the keys do not exist, with two records. (X "webhook removed by hand")
+- [x] Another tenant's pending request and secret stay. (X "a store that fails half way")
+- [x] A moved-out source, in maintenance and while offboarding, has no **processed** raw message older than 30 days; newer ones
+  stay, and those of a tenant in ordinary maintenance are not touched. (P the three M12-07 tests) A message never processed
+  stays until the deletion and is reported once a day: see "Decided" below.
+- [x] A moved-out source whose number and Page were released and are now connected in the target: deleting the source, a crash and a
   second run included, makes no webhook removal and no unsubscribe call for them; the target's connection still receives.
+  (X "released, connected again in the target", also with an unsubscribe Meta never confirmed)
+- [x] The files folder goes as a whole, half written files included, with or without an export row; without the files helper the
+  deletion is refused; no other folder can be reached. (X "no files helper"; F "deleteAll removes one tenant's folder")
+Decided while building:
+- The new outside step `setup_requests` runs last: a half-made connection can hold the same secret and needs it to remove its
+  webhook. Secret first, then the request is ended (`failed`) and names none, so the row itself says how far a stopped run got.
+- The two request tables are emptied only when no row names a secret. The deletion role may only delete, not read, so the check is
+  one transaction earlier and the delete is rolled back when the number of rows differs; checked once more before the tombstone.
+- **A never processed message in a moved-out source is kept**, as everywhere (M12-21): it can hold a STOP or a cancellation nobody has
+  seen, and M12-02c counts these messages. It goes with the deletion of the source.
+- The clearing runs per item for a marked tenant (`runsWhenMovedOut`) and stops when the deletion begins (step 5), so no work item is
+  left behind a tombstone. After a cancelled move the clinic is an ordinary one again.
+- Without a files helper step 5 is now always refused; before, a tenant without an export row passed.
+- A late setup worker asks whether it may go on (its claim, and the clinic open and not moved out) under the lifecycle lock: before it
+  saves, right after, and when the provider has answered. The saving role `crm_connector` may read neither the clinic's row nor the work
+  queue, so the question is a transaction of its own and not part of the one that saves.
+- No other work kind may carry the moved-out flag (P "no other kind"), and a queued send stays held beside the clearing in both states
+  (`test/moved-out.test.ts`, "with a queued message, a due reminder").
+Known limit: a worker process that dies between Gallabox registering a webhook and its id being saved leaves that webhook with no
+record and no alert; the operator checks Gallabox by channel before the final confirmation (runbook, step 5).
+Known limit: a worker process that dies in the moment after it saved and before it asks again can leave a connection row in a deleted
+clinic: follow-up M12-07-F1, under M12-06b.
 Reviewers: isolation-auditor.
 
 ## M12-08 The provisioning role can only insert a tenant in the first state

@@ -289,7 +289,9 @@ describe('L2: the connect step-4 failure keeps a token a live connection still h
         p === 'withConnector'
           ? (...a: Parameters<typeof target.withConnector>) =>
               ++connectorCalls === 2 ? Promise.reject(new Error('synthetic')) : target.withConnector(...a)
-          : Reflect.get(target, p, target),
+          : p === 'withTenant'
+            ? target.withTenant.bind(target)
+            : Reflect.get(target, p, target),
     }) as Database;
     const code = await connectMetaPage({ ...rig.deps, db }, A.tenantId, {
       secretRef: ref,
