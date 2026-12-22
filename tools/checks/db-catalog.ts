@@ -86,8 +86,9 @@ const APPROVED_POLICIES: Approved[] = [
     policy: 'provisioner_lifecycle',
     cmd: 'w',
     roles: ['crm_provisioner'],
-    qual: "((id = platform.current_tenant_id()) AND (state = ANY (ARRAY['provisioning'::text, 'active'::text, 'suspended'::text])))",
-    check: "(state = ANY (ARRAY['active'::text, 'suspended'::text]))",
+    qual: "((id = platform.current_tenant_id()) AND (state = ANY (ARRAY['provisioning'::text, 'active'::text, 'suspended'::text, 'offboarding'::text])))",
+    check: "(state = ANY (ARRAY['active'::text, 'suspended'::text, 'offboarding'::text, 'deleted'::text]))",
+    // M11-14: offboarding moves active/suspended -> offboarding -> deleted; the guard trigger allows only those pairs
     // must stay restrictive (tenant_self would otherwise allow any state change); the legal old -> new pairs of state
     // and mode are enforced by the tenant_lifecycle_guard trigger (M11-08, PADR-031)
     permissive: false,
@@ -164,6 +165,7 @@ const DISPATCHER_COLUMNS: Record<string, { select: string[]; update: string[] }>
       'ordering_key',
       'runs_in_maintenance',
       'runs_when_suspended',
+      'runs_when_offboarding',
       'not_before',
       'drop_after',
       'state',
