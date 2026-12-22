@@ -20,7 +20,8 @@
 //       M12-02b: before a restored clinic, or the target of a move, is reopened: reads Unite once for every Location connected to
 //       it and corrects the visits that were cancelled or moved there since the export. It never writes to Unite, sends nothing and
 //       starts no automation: it prints the visits it changed instead. A Location whose read is not complete is left as it is
-//       and said (exit code 3): run it again. Needs the API's Unite host, secret store and erasure key settings too
+//       and said (exit code 3): run it again. `unite-changes --tenant <uuid>` prints the list again at any time, also what the
+//       first sync of a Location that was not read changed after the reopening. Needs the API's Unite host, secret store and erasure key settings too
 //
 // Without --confirm it is a dry run: it checks the tenants, the export's manifest and every file's row count and SHA-256,
 // and prints per entity type how many rows it would load and how many erased people it skips. Nothing is written.
@@ -55,6 +56,8 @@ import {
   type RestoreReport,
   readUniteBeforeReopen,
   restoreTenant,
+  type UniteReadChange,
+  uniteChangesSinceRestore,
 } from '../../src/platform/restore/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
@@ -64,7 +67,8 @@ const USAGE =
   'usage: node tools/ops/restore-tenant.ts restore --tenant <uuid> --export <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
-  '       node tools/ops/restore-tenant.ts read-unite --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]';
+  '       node tools/ops/restore-tenant.ts read-unite --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
+  '       node tools/ops/restore-tenant.ts unite-changes --tenant <uuid> --operator <handle> --ticket <ref>';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 function fail(message: string): never {
@@ -101,11 +105,14 @@ try {
   fail(e instanceof Error ? e.message : 'unreadable arguments');
 }
 const command = positionals[0] ?? '';
-if (positionals.length !== 1 || !['restore', 'move', 'cancel-move', 'read-unite'].includes(command))
-  fail('give exactly one command: restore, move, cancel-move or read-unite');
+if (
+  positionals.length !== 1 ||
+  !['restore', 'move', 'cancel-move', 'read-unite', 'unite-changes'].includes(command)
+)
+  fail('give exactly one command: restore, move, cancel-move, read-unite or unite-changes');
 if (['restore', 'move'].includes(command) && (!args.export || !isUuid(args.export)))
   fail('--export is required (the export id, a uuid)');
-if (['restore', 'read-unite'].includes(command) && (!args.tenant || !isUuid(args.tenant)))
+if (['restore', 'read-unite', 'unite-changes'].includes(command) && (!args.tenant || !isUuid(args.tenant)))
   fail(`${command}: --tenant is required (a uuid)`);
 if (
   ['move', 'cancel-move'].includes(command) &&
@@ -139,6 +146,10 @@ const HINTS: Readonly<Record<string, string>> = {
     'The move into this tenant has not finished. Run the move again until it says Done, then read Unite.',
   erasure_key_missing:
     'This machine has no erasure key (CRM_ERASURE_FINGERPRINT_KEY), so a person who was erased could come back from Unite. Nothing was read.',
+  restore_unfinished:
+    'A restore or move into this tenant is running or stopped before its end. Run the SAME export again until it says Done, then read Unite.',
+  not_the_source:
+    'The tenant this one was moved from does not name it as its new place. Nothing was read. Ask before you go on.',
   changed_meanwhile:
     'The clinic was reopened, or something was restored into it, while Unite was being read. Check the clinic, then run the command again.',
 };
@@ -212,6 +223,8 @@ async function runCancel(): Promise<void> {
 /** Why a Location was not read, in plain words; any other code is Unite's own answer. */
 const NOT_DONE: Readonly<Record<string, string>> = {
   connection_disabled: 'its Unite connection is switched off',
+  not_connected:
+    'its visits come from Unite, but it is not connected to Unite now: connect it, then run the command again',
   connection_unhealthy: 'its Unite connection is paused or its credential was refused',
   not_configured: 'this machine has no Unite host or no secret store',
   read_failed: 'the credential could not be read, or the read stopped',
@@ -224,9 +237,37 @@ const NOT_DONE: Readonly<Record<string, string>> = {
   apply_failed: 'the changes could not be stored, so none of them was kept',
 };
 
+const FIRST_SYNC_QUIET =
+  'its first sync corrects the visits WITHOUT any message, also about a change made after the reopening. Print the list with unite-changes then; staff must check it.';
+const AFTER_REOPENING: Readonly<Record<string, string>> = {
+  not_connected:
+    'nothing corrects its visits until it is connected to Unite. Staff must compare every coming visit by hand.',
+  connection_disabled: `nothing corrects its visits while the connection is switched off: staff must compare every coming visit by hand. Once it is on, ${FIRST_SYNC_QUIET}`,
+  connection_unhealthy: `nothing corrects its visits until the connection works again. Then ${FIRST_SYNC_QUIET}`,
+  write_open: `nothing corrects its visits until the open change to Unite has a result. Then ${FIRST_SYNC_QUIET}`,
+  mass_absence: `nothing corrects its visits while too many are missing from the answer. Then ${FIRST_SYNC_QUIET}`,
+  bookings_without_link: `every visit without its link will be there TWICE, so do not reopen before the links are loaded. Also: ${FIRST_SYNC_QUIET}`,
+};
+
+/** The staff list: ids, codes and times. */
+function printUniteChanges(changes: readonly UniteReadChange[]): void {
+  console.log(`changed or to be looked at since the last restore or move: ${changes.length}`);
+  for (const c of changes)
+    console.log(
+      `  ${c.bookingId ?? '(no booking: see the attention queue)'}  ${c.what}` +
+        `${c.status ? `  now ${c.status}` : ''}${c.startsAt ? `  ${c.startsAt.toISOString()}` : ''}` +
+        `  read ${c.askedAt.toISOString()}${c.mayNotKnow ? '  PATIENT MAY NOT KNOW' : ''}` +
+        `${c.afterReopening ? '  after the reopening' : ''}${c.beforeLaterLoad ? '  before a later restore' : ''}`,
+    );
+  if (changes.length > 0)
+    console.log(
+      'No message goes out about any of these, and a new visit gets no reminder. Give the list to the clinic together with the call list (its times may be older): staff must check each one.',
+    );
+}
+
 async function runReadUnite(): Promise<void> {
   const r = await readUniteBeforeReopen(unite, { ...actor, tenantId: args.tenant as string });
-  if (r.skipped) console.log('Skipped: this clinic has no active Unite connection. Nothing was read.');
+  if (r.skipped) console.log('Skipped: this clinic does not use Unite. Nothing was read.');
   for (const l of r.locations)
     console.log(
       `location ${l.locationId}: ` +
@@ -240,20 +281,14 @@ async function runReadUnite(): Promise<void> {
     console.log('Dry run: Unite was not asked and nothing changed. Run again with --confirm.');
     return;
   }
-  console.log(`changed or to be looked at, all reads of this maintenance together: ${r.changes.length}`);
-  for (const c of r.changes)
-    console.log(
-      `  ${c.bookingId ?? '(no booking: see the attention queue)'}  ${c.what}` +
-        `${c.status ? `  now ${c.status}` : ''}${c.startsAt ? `  ${c.startsAt.toISOString()}` : ''}`,
-    );
-  if (r.changes.length > 0)
-    console.log(
-      'No message goes out about any of these, and a new visit gets no reminder. Give the list to the clinic together with the call list (its times may be older): staff must check each one before the clinic reopens.',
-    );
+  printUniteChanges(r.changes);
   if (r.locations.some((l) => l.outcome !== 'complete')) {
     console.log(
       'NOT every Location was compared with Unite. Its visits may be out of date: run the command again.',
     );
+    console.log('If the clinic is reopened all the same, this happens at each Location that is not done:');
+    for (const l of r.locations.filter((x) => x.outcome !== 'complete'))
+      console.log(`  location ${l.locationId}: ${AFTER_REOPENING[l.reason ?? ''] ?? FIRST_SYNC_QUIET}`);
     process.exitCode = 3;
   } else if (!r.skipped) console.log('Done: every connected Location was compared with Unite.');
 }
@@ -314,6 +349,8 @@ const actor = {
 try {
   if (command === 'cancel-move') await runCancel();
   else if (command === 'read-unite') await runReadUnite();
+  else if (command === 'unite-changes')
+    printUniteChanges(await uniteChangesSinceRestore(db, args.tenant as string));
   else {
     const report =
       command === 'restore'
