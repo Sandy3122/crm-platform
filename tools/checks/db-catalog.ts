@@ -83,12 +83,14 @@ const APPROVED_POLICIES: Approved[] = [
   },
   {
     table: 'platform.tenant',
-    policy: 'provisioner_activate',
+    policy: 'provisioner_lifecycle',
     cmd: 'w',
     roles: ['crm_provisioner'],
-    qual: "((id = platform.current_tenant_id()) AND (state = 'provisioning'::text))",
-    check: "(state = ANY (ARRAY['provisioning'::text, 'active'::text]))",
-    permissive: false, // must stay restrictive: tenant_self would otherwise allow any state change
+    qual: "((id = platform.current_tenant_id()) AND (state = ANY (ARRAY['provisioning'::text, 'active'::text, 'suspended'::text])))",
+    check: "(state = ANY (ARRAY['active'::text, 'suspended'::text]))",
+    // must stay restrictive (tenant_self would otherwise allow any state change); the legal old -> new pairs of state
+    // and mode are enforced by the tenant_lifecycle_guard trigger (M11-08, PADR-031)
+    permissive: false,
   },
   {
     table: 'inbound.route',
