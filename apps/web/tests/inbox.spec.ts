@@ -655,7 +655,7 @@ test.describe('quick booking from a conversation (PADR-078)', () => {
     expectWrite(s.bookings.sent[0], { method: 'POST', path: '/v1/bookings', body: BODY });
     expect(made.filter((c) => c.startsWith('POST')), 'one POST: the booking').toEqual(['POST /v1/bookings']);
     expect(made.some((c) => c.includes('attendee-links') || c.includes('slot-reservations'))).toBe(false);
-    await expect(page.locator('section[aria-live="polite"]')).toContainText('Appointment booked');
+    await expect(page.getByRole('region', { name: 'Notifications' })).toContainText('Appointment booked');
   });
 
   test('a second press while the booking is being made sends one create', async ({ browser }) => {
