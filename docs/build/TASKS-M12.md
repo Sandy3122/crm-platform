@@ -509,6 +509,8 @@ Decided while building:
   queue, so the question is a transaction of its own and not part of the one that saves.
 - No other work kind may carry the moved-out flag (P "no other kind"), and a queued send stays held beside the clearing in both states
   (`test/moved-out.test.ts`, "with a queued message, a due reminder").
+Known limit: a worker process that dies between Gallabox registering a webhook and its id being saved leaves that webhook with no
+record and no alert; the operator checks Gallabox by channel before the final confirmation (runbook, step 5).
 Known limit: a worker process that dies in the moment after it saved and before it asks again, with the whole deletion finished between
 its two questions, leaves a connection row without a webhook in a deleted clinic. Closing that needs a migration: `crm_connector` may
 read `id, state, moved_out_at` of `platform.tenant` and `id, state, attempt` of `platform.work_item`, so the check can be in the saving
