@@ -1,5 +1,10 @@
+import { useEffect } from 'react';
 import { Outlet } from 'react-router';
+import { loadSession } from '@/api/auth';
+import { useSession } from '@/api/session';
+import { maintenanceRecheckSeconds, standingOf } from '@/api/standing';
 import { ErrorBoundary } from '@/components/error-boundary';
+import { MaintenanceBanner, SuspendedTenantBanner } from '@/components/patterns/states';
 import { t } from '@/records/t';
 import { CommandPalette, useCommandPalette } from './command-palette';
 import { PolicyHoldDialog } from './policy-hold-dialog';
@@ -8,6 +13,20 @@ import { TopBar } from './top-bar';
 
 export function AppShell() {
   const { open, setOpen } = useCommandPalette();
+  // a workspace that is suspended or in maintenance says so on every page, above the content (M11-16)
+  const session = useSession();
+  const standing = standingOf(session);
+  // While in maintenance, ask the server once after Retry-After whether it is over. One timer, cleared on unmount; a
+  // session that still says maintenance is a new session object, so the effect arms it once more. No loop otherwise.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `session` is read only to re-arm after each session read
+  useEffect(() => {
+    if (standing !== 'maintenance') return;
+    const timer = window.setTimeout(
+      () => void loadSession().catch(() => undefined),
+      maintenanceRecheckSeconds() * 1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [standing, session]);
 
   return (
     <div className="flex h-dvh flex-col bg-[var(--color-canvas)]">
@@ -24,6 +43,8 @@ export function AppShell() {
         {t('shell.skipToContent', 'Skip to content')}
       </a>
       <TopBar onCommandPaletteOpen={() => setOpen(true)} />
+      {standing === 'suspended' ? <SuspendedTenantBanner /> : null}
+      {standing === 'maintenance' ? <MaintenanceBanner /> : null}
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main

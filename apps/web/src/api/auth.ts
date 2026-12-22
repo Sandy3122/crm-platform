@@ -6,11 +6,19 @@ import { api, unwrap } from './client';
 import { ApiError } from './errors';
 import { type ClientSession, sessionStore } from './session';
 
-type Started = { tenant_id: string; expires_at: string; csrf_token: string };
+type Started = {
+  tenant_id: string;
+  expires_at: string;
+  csrf_token: string;
+  tenant_state?: 'active' | 'suspended';
+  tenant_mode?: 'normal' | 'maintenance';
+};
 const toSession = (s: Started): ClientSession => ({
   tenantId: s.tenant_id,
   expiresAt: s.expires_at,
   csrfToken: s.csrf_token,
+  ...(s.tenant_state ? { tenantState: s.tenant_state } : {}),
+  ...(s.tenant_mode ? { tenantMode: s.tenant_mode } : {}),
 });
 
 /** Always succeeds the same way whether or not the address is known (the server answers 202 either way). */
