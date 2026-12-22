@@ -9,9 +9,11 @@ import {
   type LucideProps,
   RefreshCw,
   WifiOff,
+  Wrench,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { type ReactNode, useEffect, useState } from 'react';
+import { maintenanceWords, suspendedWords } from '@/api/errors';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -410,17 +412,26 @@ export function OfflineBanner({ className }: { className?: string }) {
 /* 8. SuspendedTenantBanner                                            */
 /* ------------------------------------------------------------------ */
 
-export function SuspendedTenantBanner({ reason, className }: { reason?: string; className?: string }) {
+/** Persistent and calm, so role="status" (not alert): the words carry the meaning, the colour and icon back them up. */
+export function SuspendedTenantBanner({ className }: { className?: string }) {
   return (
-    <Banner tone="danger" icon={Ban} iconName="Ban" role="status" state="suspended" className={className}>
-      <p className="font-medium">{t('states.suspended.title', 'This account is suspended and read-only')}</p>
-      <p className="text-[var(--color-muted)]">
-        {reason ? `${reason} ` : ''}
-        {t(
-          'states.suspended.description',
-          'You can view records but not change them. Patient-facing services continue as configured.',
-        )}
-      </p>
+    <Banner tone="warning" icon={Ban} iconName="Ban" role="status" state="suspended" className={className}>
+      <p>{suspendedWords()}</p>
+    </Banner>
+  );
+}
+
+export function MaintenanceBanner({ className }: { className?: string }) {
+  return (
+    <Banner
+      tone="info"
+      icon={Wrench}
+      iconName="Wrench"
+      role="status"
+      state="maintenance"
+      className={className}
+    >
+      <p>{maintenanceWords()}</p>
     </Banner>
   );
 }

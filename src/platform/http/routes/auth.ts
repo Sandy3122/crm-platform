@@ -5,6 +5,7 @@ import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
 import { type IdentityProvider, InvalidEmail } from '../../identity/index.ts';
 import { isUuid } from '../../ids.ts';
+import { tenantStandingIn } from '../../tenancy/suspension.ts';
 import { csrfTokenOf, type Pipeline, SESSION_OVERALL_MS } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 import { clearedSessionCookie, createSession, endSession, sessionCookie } from '../session.ts';
@@ -108,6 +109,20 @@ export function registerAuthRoutes(
       csrf_token: csrfTokenOf(req),
       // the caller's own Membership id (an id, no name): the staff client needs it for "assign to me"
       membership_id: p.id,
+    });
+  });
+
+  // M11-16: the standing of the session's OWN tenant (row security shows only its row), for the staff client's notice
+  // bar: two codes, nothing else about the tenant. Its own read, so the session answer's contract stays as it was.
+  app.get('/v1/auth/session/standing', async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const standing = await pipeline.run(req, async ({ tx, principal }) => {
+      if (principal.kind !== 'membership') throw new ProblemError('forbidden');
+      return tenantStandingIn(tx);
+    });
+    return reply.code(200).send({
+      tenant_state: standing.suspended ? 'suspended' : 'active',
+      tenant_mode: standing.maintenance ? 'maintenance' : 'normal',
     });
   });
 

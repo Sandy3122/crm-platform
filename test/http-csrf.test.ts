@@ -3,6 +3,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { createEmailCodeProvider, type IdentityKeys } from '../src/platform/identity/index.ts';
+import {
+  endMaintenance,
+  reactivate,
+  setClinicPhone,
+  startMaintenance,
+  suspend,
+} from '../src/platform/tenancy/lifecycle.ts';
+import { WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, csrfOf, makeServiceClient, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { addStaffMember, cookieFrom, OutboxMailer, testKeys } from './support/identity.ts';
@@ -188,6 +196,49 @@ describe('GET /v1/auth/session', () => {
     const token = await api.token({ tenantId: B.tenantId, clientId: 'svc-csrf-b' });
     const r = await fetch(`${api.base}/v1/auth/session`, { headers: { authorization: `Bearer ${token}` } });
     expect(r.status).toBe(403);
+  });
+});
+
+describe('GET /v1/auth/session/standing (M11-16)', () => {
+  it('shows the own tenant as active/normal, suspended/normal and active/maintenance to a non-admin; the other tenant stays active; bearer 403', async () => {
+    const W = await makeTenant(t.db, 'Tenant standing', 'AE');
+    // a plain Membership (not admin tier): every member may read the standing, also while suspended
+    const cookie = await signIn(await newMember(W.tenantId));
+    const other = await signIn(await newMember(B.tenantId));
+    const standing = async (c: string) => {
+      const r = await fetch(`${api.base}/v1/auth/session/standing`, { headers: { cookie: c } });
+      expect(r.status).toBe(200);
+      expect(r.headers.get('cache-control')).toBe('no-store');
+      const b = (await r.json()) as Record<string, string>;
+      expect(Object.keys(b).sort()).toEqual(['tenant_mode', 'tenant_state']); // two codes, nothing else
+      return `${b.tenant_state}/${b.tenant_mode}`;
+    };
+    const ops = {
+      tenantId: W.tenantId,
+      operator: 'ops.handle',
+      ticket: 'OPS-1616',
+      registry: new WorkRegistry(),
+    };
+    await setClinicPhone(t.db, { ...ops, phone: '+971500001616', confirm: true });
+
+    expect(await standing(cookie.cookie)).toBe('active/normal');
+    await suspend(t.db, { ...ops, reason: 'non_payment' });
+    expect(await standing(cookie.cookie)).toBe('suspended/normal');
+    expect(await standing(other.cookie)).toBe('active/normal');
+    await reactivate(t.db, { ...ops, reason: 'paid' });
+    await startMaintenance(t.db, { ...ops, reason: 'restore' });
+    expect(await standing(cookie.cookie)).toBe('active/maintenance');
+    expect(await standing(other.cookie)).toBe('active/normal');
+    await endMaintenance(t.db, { ...ops, reason: 'restore' });
+    expect(await standing(cookie.cookie)).toBe('active/normal');
+
+    await makeServiceClient(t.db, B.tenantId, 'svc-standing-b');
+    const token = await api.token({ tenantId: B.tenantId, clientId: 'svc-standing-b' });
+    const r = await fetch(`${api.base}/v1/auth/session/standing`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(r.status).toBe(403);
+    expect((await fetch(`${api.base}/v1/auth/session/standing`)).status).toBe(401);
   });
 });
 

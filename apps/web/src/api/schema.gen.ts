@@ -466,7 +466,11 @@ export interface paths {
         /** List the tenant's Locations */
         get: operations["listLocations"];
         put?: never;
-        post?: never;
+        /**
+         * Add a Location
+         * @description Needs `locations.manage` for the whole tenant. The country must have a country pack (the Location's phone country and locale settings start from it); an unknown country answers 400 `bad_request` with errors[] field `country_code` code `unsupported`, a time zone that is not an IANA zone field `time_zone` code `invalid`. When the plan's `locations` cap is already used the answer is 403 `plan_limit_reached` and nothing is created. Refused while the tenant is suspended (403 `tenant_suspended`) or in maintenance (503 `tenant_maintenance`). The answer is never cached (`Cache-Control: no-store`).
+         */
+        post: operations["createLocation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2079,7 +2083,7 @@ export interface paths {
         };
         /**
          * Read the current session
-         * @description Tells the staff client whether it is signed in (the cookie is HttpOnly) and gives it the CSRF token again after a page load. No personal data. It counts as activity, so clients must not poll it.
+         * @description Tells the staff client whether it is signed in (the cookie is HttpOnly) and gives it the CSRF token again after a page load. No personal data. It counts as activity, so clients must not poll it. Every Membership session may read it while its tenant is suspended, so it can still sign out with its CSRF token.
          */
         get: operations["readSession"];
         put?: never;
@@ -2088,6 +2092,26 @@ export interface paths {
          * @description 201 sets the `__Host-crm_session` cookie (HttpOnly, Secure, SameSite=Lax, Path=/; 24 h overall, 1 h inactivity) bound to one tenant, and returns the session's `csrf_token`. A person who belongs to several tenants first gets 200 `choose_tenant` (the code is not used up) and repeats the call with `tenant_id`. Every refusal (wrong, used, expired or voided code, unknown address, no Membership) is the same 401. 10 failed tries per account in 15 minutes give 429.
          */
         post: operations["createSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/session/standing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the standing of the session's own tenant
+         * @description Whether the signed-in session's own tenant is suspended or in maintenance, for the staff client's notice bar. Two codes only, nothing else about the tenant. Staff sessions only (a bearer token gets 403). Every Membership session may read it while its tenant is suspended or in maintenance. Never cached (`Cache-Control: no-store`); it counts as activity, so clients must not poll it.
+         */
+        get: operations["readSessionStanding"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5810,6 +5834,18 @@ export interface components {
              */
             membership_id?: string;
         };
+        TenantStanding: {
+            /**
+             * @description The session's own tenant is active or suspended (suspended means read-only for its admins).
+             * @enum {string}
+             */
+            tenant_state: "active" | "suspended";
+            /**
+             * @description The session's own tenant is in maintenance (reads work, changes answer 503 tenant_maintenance).
+             * @enum {string}
+             */
+            tenant_mode: "normal" | "maintenance";
+        };
         Problem: {
             /** @constant */
             type: "about:blank";
@@ -6611,6 +6647,13 @@ export interface components {
             age_of_majority: number | null;
             /** Format: date-time */
             created_at: string;
+        };
+        LocationCreate: {
+            name: string;
+            /** @description ISO 3166-1 alpha-2 code of a country that has a country pack (IN, AE). */
+            country_code: string;
+            /** @description IANA time zone, for example Asia/Kolkata. */
+            time_zone: string;
         };
         LocationPage: {
             data: components["schemas"]["Location"][];
@@ -8979,6 +9022,43 @@ export interface operations {
             410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    createLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationCreate"];
+            };
+        };
+        responses: {
+            /** @description The new Location */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Location"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     getLocation: {
@@ -12847,6 +12927,30 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    readSessionStanding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's standing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantStanding"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
