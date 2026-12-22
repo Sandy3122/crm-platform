@@ -49,7 +49,8 @@ by this branch: "migrations + catalog" checks the SHARED development database `c
 migration 000071 (applied from the M11-14 work: "Already up to date"), while this branch's `tools/checks/db-catalog.ts`
 does not yet list M11-14's `provisioner_lifecycle` policy change and `work_item.runs_when_offboarding` (2 problems).
 This branch has no migration and nothing that names offboarding. After `main` (with #242, #244, #245) was merged into
-this branch the full `npm run ci` was run again: see section 6.
+this branch the full `npm run ci` was run again (2026-12-22): **every gate green**, catalog OK, 366 files, 5,947
+tests.
 
 Proof labels: no label changes. A3 and A5 stay PARTIAL – criteria met except milestone-bound gaps. Their gaps "webhook
 endpoint marked failing" (A3) and A5 (2) "visibility filtering, `merged_into`, scheduled purge" are relabelled to

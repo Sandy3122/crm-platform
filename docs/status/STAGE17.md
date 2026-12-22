@@ -1074,5 +1074,6 @@ Owner decisions recorded:
     from the milestone review (patient safety): restore and move do not re-arm skipped reminders (PADR-058 D, B11), so
     a moved tenant and restored bookings get no reminders; follow-up for M14 and the owner list. M11-14 is done (PRs
     #242 and #245). M11-16 stays in progress until the milestone browser run is green (run 51025099903 had 8 spec
-    failures, fixed in #246; re-run dispatched). Still to close M11: merge this branch, the independent review, the
+    failures, fixed in #246; re-run dispatched). `npm run ci` after merging `main`: every gate green (366 files, 5,947 tests). Still to close
+    M11: merge this branch, the independent review, the
     green browser run, `release/M11`.
