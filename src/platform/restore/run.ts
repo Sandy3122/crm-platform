@@ -271,8 +271,13 @@ async function refuseUsedTarget(
 /**
  * In every target batch transaction, before it writes: the lifecycle lock (shared; a lifecycle command takes it
  * exclusive), then the target's state and mode once more. Maintenance cannot end while the batch writes.
+ * M12-02g: before that, the load lock. Two loads into one tenant take turns, one transaction at a time, so the second finds
+ * the first one's rows committed and counts them as present. `on conflict` names one key only: without the turn, two
+ * identical rows written at the same moment pass it and fail on the table's next unique key (23505). Always taken first
+ * and only here, so whoever waits for it holds nothing another transaction could want.
  */
 async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`tenant-load:${tenantId}`}, 0))`.execute(tx.db);
   await lifecycleLock(tx, tenantId, 'shared');
   const now = await tx.db
     .selectFrom('platform.tenant')

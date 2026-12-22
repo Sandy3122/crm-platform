@@ -27,6 +27,7 @@ import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, makeSession, startApi, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
+import { showEveryEntry } from './support/feed.ts';
 
 const DAY = 86_400_000;
 const clock = new TestClock('2032-03-01T08:00:00Z');
@@ -53,6 +54,7 @@ beforeAll(async () => {
   pg = await t.raw('postgres');
   api = await startApi(new Database(t.config), clock, {
     permissions: platformPermissions(),
+    feedRules: showEveryEntry,
     logSink: (l) => lines.push(l),
   });
   const logger = createLogger({ clock, destination: { write: (l: string) => lines.push(l) > 0 } as never });

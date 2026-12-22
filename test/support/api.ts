@@ -4,6 +4,7 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import type { Config } from '../../src/platform/config/index.ts';
 import type { Database } from '../../src/platform/db/index.ts';
+import type { FeedRules } from '../../src/platform/feed/index.ts';
 import type { Files } from '../../src/platform/files/index.ts';
 import { CSRF_HEADER, csrfToken, hashSecret, SESSION_COOKIE } from '../../src/platform/http/auth.ts';
 import type { UsageFlushPort } from '../../src/platform/http/client-usage.ts';
@@ -80,6 +81,8 @@ export interface StartOptions {
   logSink?: (line: string) => void;
   /** permission catalogue including module permissions */
   permissions?: PermissionCatalogue;
+  /** M12-11: who sees which change feed entry (the app's: src/app/feed-rules.ts); without it the feed shows nothing */
+  feedRules?: Partial<FeedRules>;
   /** report routes: the platform switch for revenue (default false) */
   reports?: {
     revenueVisible?: boolean;
@@ -149,6 +152,7 @@ export async function startApi(
       signingKid: 'test-platform-key-1',
     },
     ...(opts.registry ? { registry: opts.registry } : {}),
+    ...(opts.feedRules ? { feedRules: opts.feedRules } : {}),
     ...(opts.identity ? { identity: opts.identity } : {}),
     ...(opts.invites ? { invites: opts.invites } : {}),
     ...(opts.signup ? { signup: opts.signup } : {}),

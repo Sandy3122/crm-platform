@@ -1143,7 +1143,15 @@ Owner decisions recorded:
     **Owner follow-up list, not built:** limit `tenant_self` to SELECT and give `crm_provisioner` its own UPDATE policy, so the
     policies hold this rule by themselves. It needs further lines in `tools/checks/db-catalog.ts`, which the owner has not allowed
     yet. Recommended: yes, with the next migration of that table. Nothing waits for it.
-102. **M12-03 in review 2026-12-23 (branch `m12-03-export-workflows-settings-templates`, no migration).** The export (format 2) now holds
+102. **M12-02g done 2026-12-23 (branch `m12-02g-one-load-at-a-time`, no migration; code review passed).** Two restores or moves into the same clinic at
+    the same moment could make one of them stop with a database error (`load_failed`, 23505); no row was doubled. They now
+    take turns. Found by GitHub on PR #255, whose failed check this explains. The review found an older gap, now task M12-02h: after a
+    load that stopped, the next run can leave custom roles without permissions and say they are present. Until then: check them by hand.
+103. **M12-11 done 2026-12-23 (branch `m12-11-feed-visibility`, no migration).** The change feed shows a client only the entries
+    of records its own GET would answer now. Erased, merged and out-of-scope records go, id only, also to clients limited to a
+    Location (owner's yes 3; PADR-099 will record it). One line was added to `api/oasdiff-ignore.txt`. A held record is
+    hidden from everyone in the feed; the release of the hold writes an entry. A5 (2) PASS (proof-runner, 5 of 5 runs); A5 as a whole stays PARTIAL.
+104. **M12-03 in review 2026-12-23 (branch `m12-03-export-workflows-settings-templates`, no migration).** The export (format 2) now holds
     workflows, their history and the standard-message settings, and a restore or move loads them. Runs that were waiting come back as ended.
     WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Reminders of a
     moved clinic still need M12-02c.

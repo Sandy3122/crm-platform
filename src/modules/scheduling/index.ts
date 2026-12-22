@@ -30,6 +30,7 @@ export {
   type ServiceRecord,
   setBookingRules,
 } from './config.ts';
+export { schedulingFeedRules } from './feed-rules.ts';
 export {
   BOOKINGS_MANAGE,
   BOOKINGS_VIEW,

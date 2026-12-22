@@ -1,8 +1,16 @@
-// The change feed (PADR-043, 05c:220-251): IDs, versions and codes only, never field values. One tenant-wide
-// permission gates the whole feed; per-entity-type and per-record visibility is a later gap (same shape as the
-// A6 drill-down gap), recorded in docs/status/PROOFS.md.
+// The change feed (PADR-043, 05c:220-251): IDs, versions and codes only, never field values. `changes.view` opens the
+// feed; the entries of records the caller may not see are left out (`visibleEntries`, M12-11). A request reads at most
+// `limit` entries of the feed, seen or not, so its work is bounded: a page can hold fewer entries than asked, or none, and
+// the cursor still moves past everything it covered.
 import type { FastifyInstance } from 'fastify';
-import { CursorExpired, type FeedPosition, readFeedPage } from '../../feed/index.ts';
+import type { Clock } from '../../clock/index.ts';
+import {
+  CursorExpired,
+  type FeedPosition,
+  type FeedRules,
+  readFeedPage,
+  visibleEntries,
+} from '../../feed/index.ts';
 import type { BoundLogger } from '../../log/index.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
@@ -41,7 +49,12 @@ function encodeCursor(p: FeedPosition): string {
   return Buffer.from(`${p.feedId}.${p.seq}`, 'utf8').toString('base64url');
 }
 
-export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipeline, log: BoundLogger): void {
+export function registerChangeFeedRoutes(
+  app: FastifyInstance,
+  pipeline: Pipeline,
+  deps: { clock: Clock; log: BoundLogger; rules: Partial<FeedRules> },
+): void {
+  const { clock, log, rules } = deps;
   app.get<{ Querystring: { limit?: number; cursor?: string } }>(
     '/v1/changes',
     {
@@ -69,15 +82,18 @@ export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipelin
     },
     async (req) => {
       const limit = req.query.limit ?? DEFAULT_LIMIT;
-      return pipeline.run(req, async ({ tx, access }) => {
+      return pipeline.run(req, async ({ tx, access, principal }) => {
         const grants = await access.grants();
         if (!grants.hasAny('changes.view')) throw new ProblemError('forbidden');
         const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
         const page = await readFeedPage(tx, after, limit);
         if (page.feedMissing) log.warn('feed.missing', { ref_type: 'tenant', ref_id: tx.tenantId });
+        const seen = await visibleEntries(rules, tx, { clock, grants, principal }, page.entries);
+        for (const type of seen.withoutRule)
+          log.error('feed.type_without_rule', { ref_type: 'tenant', ref_id: tx.tenantId, reason_code: type });
         const resume = encodeCursor(page.resume);
         return {
-          data: page.entries.map((r) => ({
+          data: seen.entries.map((r) => ({
             resource_type: r.entity_type,
             id: r.entity_id,
             change_type: r.op,

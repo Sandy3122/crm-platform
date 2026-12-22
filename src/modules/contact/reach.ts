@@ -12,7 +12,8 @@ import {
   type Grants,
   holdsBreakGlass,
 } from '../../platform/policy/index.ts';
-import { treatingScopeOf, treats } from '../../platform/relationship/index.ts';
+import { treatedAmong, treatingScopeOf, treats } from '../../platform/relationship/index.ts';
+import { heldAmong } from '../../platform/retention/index.ts';
 import type { ContactRecord } from './commands.ts';
 import { type HeldRule, passesHold } from './retention.ts';
 
@@ -87,4 +88,31 @@ async function doorFor(
     grants: breakGlassGrants(grants),
     heldGrants: grants,
   };
+}
+
+/**
+ * `contactReadable` for many Contacts at once, in a fixed number of statements: break-glass off, and a held Contact left out
+ * for every caller, holders included (the `hidden` rule), because nothing here is audited. `treating: false` leaves the
+ * treating scope out, as routes that do not know it do.
+ */
+export async function readableAmong(
+  tx: TenantTx,
+  clock: Clock,
+  grants: Grants,
+  principal: Principal,
+  recs: readonly Pick<ContactRecord, 'id' | 'locationId'>[],
+  opts: { treating?: boolean } = {},
+): Promise<Set<string>> {
+  const ids = recs.map((r) => r.id);
+  const scope = opts.treating === false ? null : treatingScopeOf(grants, principal, 'contacts.view');
+  const treated = new Set(scope ? await treatedAmong(tx, scope.membershipId, ids, clock.now()) : []);
+  const held = await heldAmong(tx, 'contact', ids);
+  return new Set(
+    recs
+      .filter(
+        (r) =>
+          !held.has(r.id) && (treated.has(r.id) || grants.has('contacts.view', r.locationId ?? undefined)),
+      )
+      .map((r) => r.id),
+  );
 }
