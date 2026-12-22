@@ -1022,7 +1022,7 @@ describe('criterion 3: access while suspended', () => {
     expect((await get(s.cookie, '/v1/auth/session')).status).toBe(401);
   });
 
-  it('M11-16: a NON-admin session reads its own session while suspended (200, tenant_state suspended) and signs out with that csrf_token; its writes stay 403', async () => {
+  it('M11-16: a NON-admin session reads its own session and standing while suspended (200, tenant_state suspended) and signs out with that csrf_token; its writes stay 403', async () => {
     const tn = await makeTenant(t.db, `Suspended session read ${++seq}`);
     const email = await member(tn, 'reception', ['locations.view', 'locations.manage']);
     const s = await signIn(email); // signed in while active
@@ -1031,8 +1031,10 @@ describe('criterion 3: access while suspended', () => {
     const read = await get(s.cookie, '/v1/auth/session');
     expect(read.status).toBe(200);
     const info = (await read.json()) as Json;
-    expect(info.tenant_state).toBe('suspended');
-    // only that one GET opened: other reads and every write of a non-admin are still refused
+    const standing = await get(s.cookie, '/v1/auth/session/standing');
+    expect(standing.status).toBe(200);
+    expect(((await standing.json()) as Json).tenant_state).toBe('suspended');
+    // only those two GETs opened: other reads and every write of a non-admin are still refused
     expect((await get(s.cookie, '/v1/locations')).status).toBe(403);
     const refused = await write(s.cookie, '/v1/locations', {
       name: 'Synthetic branch',
