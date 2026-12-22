@@ -381,6 +381,55 @@ describe('who may', () => {
     expect(await keyRows(s)).toEqual([]);
   });
 
+  it('maintenance that starts while a request waits for the lifecycle lock stops it', async () => {
+    const s = await side();
+    const holder = await t.raw('postgres');
+    await holder.query('begin');
+    await holder.query(`select pg_advisory_xact_lock(hashtextextended('tenant-lifecycle:' || $1, 0))`, [
+      s.tenant.tenantId,
+    ]);
+    const adding = staff(s.cookie, 'POST', '', { body: wanted(s.client) });
+    for (let i = 0; ; i++) {
+      const w = await pg.query(
+        `select 1 from pg_stat_activity where datname = current_database() and wait_event = 'advisory'`,
+      );
+      if (w.rows.length > 0) break;
+      if (i > 400) throw new Error('the request never waited');
+      await new Promise((ok) => setTimeout(ok, 25));
+    }
+    await holder.query(`update platform.tenant set mode = 'maintenance' where id = $1`, [s.tenant.tenantId]);
+    await holder.query('commit');
+    const answer = await adding;
+    expect(answer.status).toBe(503);
+    expect(await answer.json()).toMatchObject({ code: 'tenant_maintenance' });
+    expect(await keyRows(s)).toEqual([]);
+  });
+
+  it("disabling a client ends its endpoints' keys at once, also a replaced one; another client's stay", async () => {
+    const s = await side();
+    const other = await registerClient(t.db, s.tenant, { permissions: [MANAGE] });
+    const { endpoint } = await create(s);
+    await create(s, {}, other);
+    expect(
+      (await staff(s.cookie, 'POST', `/${endpoint.id}/rotate-key`, { etag: endpoint.etag })).status,
+    ).toBe(200);
+    const admin = withSession(await adminCookie(t.db, s.tenant, clock));
+    const client = `${api.base}/v1/service-clients/${s.client.id}`;
+    const etag = (await fetch(client, admin)).headers.get('etag') as string;
+    const done = await fetch(`${client}/disable`, {
+      method: 'POST',
+      headers: { ...admin.headers, 'idempotency-key': crypto.randomUUID(), 'if-match': etag },
+    });
+    expect(done.status).toBe(200);
+    const now = (await (await staff(s.cookie, 'GET', `/${endpoint.id}`)).json()) as Json;
+    expect(now).toMatchObject({ service_client_status: 'disabled', keys: [] });
+    const refs = (await keyRows(s)).map((k) => k.secret_ref);
+    await sweep();
+    expect(await Promise.all(refs.map(held))).toEqual([false, true, false]); // made: ours, the other's, ours
+    expect(await keyRows(s)).toHaveLength(1);
+    expect((await staff(s.cookie, 'DELETE', `/${endpoint.id}`, { etag: now.etag })).status).toBe(200);
+  });
+
   it("a disabled client's endpoint is shown, counts, and can only be deleted; the client itself is refused", async () => {
     const s = await side();
     const { endpoint } = await create(s);
@@ -647,14 +696,54 @@ describe('a write that stops half way', () => {
     await nothingLeftOver(s, 2);
   });
 
-  it('a reservation whose hour is over cannot be used, swept or not', async () => {
+  it('a reservation within ten minutes of its end cannot be used, swept or not', async () => {
     const s = await side();
-    store.after.putAt = () => void clock.advance(HOUR);
-    const res = await staff(s.cookie, 'POST', '', { body: wanted(s.client) });
-    expect(res.status).toBeGreaterThanOrEqual(400);
+    store.after.putAt = () => void clock.advance(50 * 60_000 + 1000);
+    const { service_client_id: _, ...body } = wanted(s.client);
+    expect((await partner(s, s.client, 'POST', '', { body })).status).toBeGreaterThanOrEqual(400);
     expect(await endpointCount(s)).toBe(0);
     store.after = {};
     await nothingLeftOver(s, 0);
+  });
+
+  it('a write that binds the key while the sweep is after it: the sweep waits, and leaves the key and its secret', async () => {
+    const s = await side();
+    const { endpoint } = await create(s);
+    store.after.putAt = () => Promise.reject(new Error('cut'));
+    const o = { etag: endpoint.etag };
+    expect((await staff(s.cookie, 'POST', `/${endpoint.id}/rotate-key`, o)).status).toBe(503);
+    store.after = {};
+    const [old, reserved] = (await keyRows(s)) as unknown as [
+      { id: string },
+      { id: string; secret_ref: string },
+    ];
+    // the last step of the rotation, still open
+    const binding = await t.raw('postgres');
+    await binding.query('begin');
+    const now = clock.now();
+    await binding.query('update platform.webhook_key set retire_at = $2 where id = $1', [
+      old.id,
+      new Date(now.getTime() + 24 * HOUR),
+    ]);
+    await binding.query('update platform.webhook_key set endpoint_id = $2, retire_at = null where id = $1', [
+      reserved.id,
+      endpoint.id,
+    ]);
+    clock.advance(HOUR);
+    const sweeping = sweep();
+    for (let i = 0; ; i++) {
+      const w = await pg.query(
+        `select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+      );
+      if (w.rows.length > 0) break;
+      if (i > 400) throw new Error('the sweep never waited');
+      await new Promise((ok) => setTimeout(ok, 25));
+    }
+    expect(await held(reserved.secret_ref)).toBe(true); // the store is not touched before the row is claimed
+    await binding.query('commit');
+    await sweeping;
+    expect(await held(reserved.secret_ref)).toBe(true);
+    expect(await keyRows(s)).toHaveLength(2);
   });
 
   it('a store so slow that the row is gone by then: the request itself removes the secret it stored', async () => {
