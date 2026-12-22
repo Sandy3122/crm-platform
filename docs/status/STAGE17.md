@@ -1010,3 +1010,7 @@ Owner decisions recorded:
     `--confirm`): a counts-only preview, one audit row per command, admins told on suspend, reactivate and the end of
     maintenance. The database itself refuses any other state change by the provisioning role, and a suspension needs a
     clinic phone. A tenant suspended for 30 days appears on the decision-due list; nothing changes by itself.
+81. **M11-09 done 2026-12-22 (branch `m11-09-maintenance`, no migration).** While a tenant is in maintenance, staff can
+    read and search, sign out and switch; every change answers 503 "Service in maintenance" with a Retry-After, before
+    anything is stored. Webhooks are still stored and processed exactly once after reopening; a reminder that is still
+    due is sent once, an expired one is dropped. Another tenant is not affected.

@@ -102,6 +102,47 @@ function allowedWhileSuspended(req: FastifyRequest): boolean {
   return allowedWhileRestricted(req) || leavingTenant(req);
 }
 
+/** M11-09: the Retry-After of a 503 tenant_maintenance when configuration gives none (seconds) */
+export const DEFAULT_MAINTENANCE_RETRY_AFTER_SECONDS = 300;
+
+/**
+ * M11-09: POST routes that only read (a search or a preview: the query is in the body so it never reaches a URL). Route
+ * patterns, never raw URLs. A new read-only POST is added here on purpose; anything not listed is a write.
+ */
+const READ_ONLY_POSTS: ReadonlySet<string> = new Set([
+  '/v1/search',
+  '/v1/search/held',
+  '/v1/search/suggest',
+  '/v1/inquiries/bulk/preview',
+  '/v1/inquiry-settings/inactivity/preview',
+]);
+
+/**
+ * M11-09: the routes that keep working in maintenance besides reads: sign-out, switching tenant and verifying a second
+ * factor (TOTP verify, the passkey authentication challenge and its verify), so nobody is locked out. Enrolling or
+ * removing a second factor is a write and waits. Route patterns, never raw URLs.
+ */
+const MAINTENANCE_POSTS: ReadonlySet<string> = new Set([
+  '/v1/auth/logout',
+  '/v1/auth/switch',
+  `${SECOND_FACTOR_PREFIX}verify`,
+  `${SECOND_FACTOR_PREFIX}passkey/authenticate/options`,
+  `${SECOND_FACTOR_PREFIX}passkey/authenticate/verify`,
+]);
+
+/**
+ * What still works while the tenant is in maintenance (M11-09, PADR-021, 031), for every caller, service clients
+ * included: reads (GET, HEAD, which takes in GET /v1/auth/session), the read-only POSTs and MAINTENANCE_POSTS. Its own
+ * list, deliberately not the suspension one: a restore may be running, so a route added to the suspended allow-list (an
+ * export) does not open here. Everything else is 503 tenant_maintenance with Retry-After.
+ */
+function allowedInMaintenance(req: FastifyRequest): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  if (req.method !== 'POST') return false;
+  const route = req.routeOptions.url ?? '';
+  return READ_ONLY_POSTS.has(route) || MAINTENANCE_POSTS.has(route);
+}
+
 /**
  * Sign-out and switching to another tenant (M11-07): any Membership session may still leave a suspended tenant, admin
  * or not, so nobody is stuck in it. Matched on the route's pattern.
@@ -188,6 +229,12 @@ export interface Pipeline {
    * pipelines still fit; without it nobody signs in to a suspended tenant.
    */
   admitsWhileSuspended?(tx: TenantTx, membershipId: string): Promise<boolean>;
+  /**
+   * M11-09 (PADR-021, 031): for a route outside the pipeline that writes for a tenant (invite redemption): throws 503
+   * tenant_maintenance, with the configured Retry-After, when the transaction's tenant is in maintenance. Optional only
+   * so narrower test pipelines still fit.
+   */
+  refuseInMaintenance?(tx: TenantTx): Promise<void>;
 }
 
 export function createPipeline(deps: {
@@ -198,8 +245,15 @@ export function createPipeline(deps: {
   bearer?: BearerVerifier;
   permissions?: PermissionCatalogue;
   idempotencyLockTimeoutMs: number;
+  /** M11-09: Retry-After seconds of a 503 tenant_maintenance, from configuration (never from the request) */
+  maintenanceRetryAfterSeconds?: number;
 }): Pipeline {
   const { db, clock, bearer, limiter, registry, idempotencyLockTimeoutMs } = deps;
+  const maintenanceRetryAfter = Math.max(
+    1,
+    deps.maintenanceRetryAfterSeconds ?? DEFAULT_MAINTENANCE_RETRY_AFTER_SECONDS,
+  );
+  const maintenanceProblem = () => new ProblemError('tenant_maintenance', undefined, maintenanceRetryAfter);
   const catalogue = deps.permissions ?? platformPermissions();
 
   async function authenticate(
@@ -333,7 +387,7 @@ export function createPipeline(deps: {
 
       return db.withTenant(tenantId, async (tx) => {
         const { principal, session } = await authenticate(tx, cred, identity);
-        const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
+        const tenant = await tx.db.selectFrom('platform.tenant').select(['state', 'mode']).executeTakeFirst();
         if (!tenant) throw new ProblemError('unauthenticated');
         // M11-07: a suspended tenant keeps its admins, read-only plus the allow-list (the admin tier is checked below,
         // once the grants are loaded); any other state, a service client and any other write are refused here
@@ -348,6 +402,10 @@ export function createPipeline(deps: {
         // trustProxyHops in server.ts. Only after authentication: an unknown caller still gets the plain 401 and
         // learns nothing about a tenant. The 403 names neither the address nor the list.
         if (!ipAllowedBy(req.ip, await listIpAllowlist(tx.db))) throw new ProblemError('ip_not_allowed');
+        // M11-09 (PADR-021, 031): maintenance is mode 'maintenance' on an active tenant. Reads and the allow-list go on;
+        // every other request, from a Membership or a service client, is 503 with Retry-After from configuration. Thrown
+        // before the handler and before any Idempotency-Key row, so nothing of the request is stored.
+        if (tenant.mode === 'maintenance' && !allowedInMaintenance(req)) throw maintenanceProblem();
         if (principal.kind === 'membership') limiter.ui(tenantId);
         const access = createAccess({
           tx,
@@ -387,6 +445,10 @@ export function createPipeline(deps: {
           () => fn(ctx),
         );
       }),
+    refuseInMaintenance: async (tx) => {
+      const t = await tx.db.selectFrom('platform.tenant').select('mode').executeTakeFirst();
+      if (t?.mode === 'maintenance') throw maintenanceProblem();
+    },
     admitsWhileSuspended: (tx, membershipId) =>
       isAdminTierMembership(
         createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }),

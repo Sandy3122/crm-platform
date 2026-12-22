@@ -288,13 +288,30 @@ re-checked in the same transaction (trigger), the conversation count through a p
 read, mode pairs tested at the database level.
 
 ## M11-09 Maintenance behaviour
-Status: todo · Depends on: M11-08 · Migration: no · Decisions: PADR-021, 031
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-08 · Migration: no · Decisions: PADR-021, 031
 Steps: in maintenance every write answers 503 with Retry-After; reads work; kinds declared paused are held and
 re-evaluated on reopening; inbound received is stored and processed after reopening; the feed keeps running.
-- [ ] A write answers 503 + Retry-After; a read answers 200.
-- [ ] An inbound message received in maintenance is processed exactly once after maintenance ends.
-- [ ] A reminder held in maintenance is sent on reopening if still due, dropped and logged if expired.
+- [x] A write answers 503 + Retry-After; a read answers 200.
+- [x] An inbound message received in maintenance is processed exactly once after maintenance ends.
+- [x] A reminder held in maintenance is sent on reopening if still due, dropped and logged if expired.
+Evidence: `test/maintenance.test.ts` (16 tests, real PostgreSQL and the HTTP server): writes 503 `tenant_maintenance`
+with Retry-After, reads 200, the same Idempotency-Key works after reopening `:627`; sign-out `:662`; service clients
+`:672`; webhook stored, processing held `:711`; inbound stored in maintenance and processed exactly once after
+reopening, concurrent claims and repeated drains, 3 rounds `:378`; reminder sent once if still due, dropped as
+`expired` with ids only if not `:415` (control without maintenance `:464`); the feed keeps numbering `:475`; isolation
+`:512`, `:760`; a refused write leaves no audit, feed, event or idempotency row `:806`; search (a read sent as POST)
+works `:824`; second factor enrol/remove 503, verify works `:863`; invite redemption 503, link not used up `:878`.
+Mutation check: removing the maintenance refusal in `src/platform/http/auth.ts` fails 3 tests.
+As built: maintenance is the tenant's `mode` (state stays active). The request gate has its own maintenance allow-list
+(GET/HEAD, sign-out, switch, second-factor verify and the passkey challenge) and one declared list of read-only POST
+routes (search, held search, suggest, inquiry bulk preview, inactivity preview), matched on the route pattern; every
+other request from staff or a service client is 503 before any side effect, Retry-After from
+`CRM_MAINTENANCE_RETRY_AFTER_SECONDS` (default 300). New Problem code `tenant_maintenance` (Problem.code is an
+extensible enum). The work queue already held paused kinds and serves them on reopening; no new mechanism.
 Reviewers: isolation-auditor.
+Review 2026-12-22: isolation-auditor MERGE AFTER FIXES (no isolation break): maintenance got its own allow-list (so a
+suspended-allowed write such as an export request is refused while a restore may run), read-only POSTs allowed,
+second-factor enrol and removal refused, invite redemption refused; tests added for each.
 
 ## M11-10 Files helper (local encrypted adapter)
 Status: done 2026-12-22 (Claude Code) · Depends on: M11-09 · Migration: no · Decisions: PADR-030, 058

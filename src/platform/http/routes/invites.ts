@@ -77,10 +77,13 @@ export function registerInviteRoutes(
       // only a selector so far: bound per source address before the database, shared with the cookie path
       limiter.preAuth(req.ip, tenantId);
       const now = clock.now();
-      // One transaction: if no session can be made (tenant suspended), the link is not spent either.
+      // One transaction: if no session can be made (tenant suspended or in maintenance), the link is not spent either.
       const result = await db.withTenant(tenantId, async (tx) => {
         const r = await redeemInvite(tx, { token: req.body.token, now, correlationId: req.id });
         if (!r) return null;
+        // M11-09: a valid link of a tenant in maintenance waits (503 with Retry-After); throwing rolls the redemption
+        // back, so the link is not spent. Only after the link proved valid: a bad link still answers the plain 401.
+        await pipeline.refuseInMaintenance?.(tx);
         const session = await createSession(tx, {
           identityId: r.identityId,
           now,
