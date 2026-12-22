@@ -93,12 +93,14 @@ function allowedWhileRestricted(req: FastifyRequest): boolean {
 }
 
 /**
- * What a tenant admin may still do while the tenant is suspended (M11-07, PADR-031): read (GET, HEAD), plus sign-out,
- * switching tenant, the second-factor routes and "am I signed in?" (the second-factor gate's list). Export routes join when
- * they exist (M11-11). Matched on the route's pattern, never on the raw URL. Everything else is 403 tenant_suspended.
+ * What a tenant admin may still do while the tenant is suspended (M11-07, PADR-031): read (GET, HEAD, which covers the
+ * export status and the download), plus sign-out, switching tenant, the second-factor routes and "am I signed in?" (the
+ * second-factor gate's list), and starting a tenant export (M11-11: an admin may still take the tenant's data out).
+ * Matched on the route's pattern, never on the raw URL. Everything else is 403 tenant_suspended.
  */
 function allowedWhileSuspended(req: FastifyRequest): boolean {
   if (req.method === 'GET' || req.method === 'HEAD') return true;
+  if (req.method === 'POST' && req.routeOptions.url === '/v1/exports') return true;
   return allowedWhileRestricted(req) || leavingTenant(req);
 }
 
