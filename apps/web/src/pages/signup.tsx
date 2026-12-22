@@ -45,8 +45,13 @@ const OFFLINE = () =>
 function tooMany(retryAfterS: number | null, locale: string): string {
   const wait = waitWords(retryAfterS, locale);
   return wait
-    ? t('signup.rateLimited.in', 'Too many attempts. Try again in {wait}.', { wait })
-    : t('signup.rateLimited', 'Too many attempts. Try again in a little while.');
+    ? t('signup.rateLimited.in', 'Too many attempts, or today’s sign-ups are full. Try again in {wait}.', {
+        wait,
+      })
+    : t(
+        'signup.rateLimited',
+        'Too many attempts, or today’s sign-ups are full. Try again in a little while.',
+      );
 }
 
 function startMessage(f: StartFailure, locale: string, leftover: boolean): string | null {
@@ -66,6 +71,8 @@ function startMessage(f: StartFailure, locale: string, leftover: boolean): strin
 
 function verifyMessage(f: VerifyFailure, locale: string): string {
   switch (f.kind) {
+    case 'not_offered':
+      return NOT_OFFERED();
     case 'refused':
       return t(
         'signup.code.refused',
@@ -253,6 +260,7 @@ export function Component() {
                 <p className="font-medium text-[var(--color-ink)]">
                   <bdi dir="ltr">{details.email.trim()}</bdi>
                 </p>
+                <p>{t('signup.code.validity', 'It works once, for 10 minutes.')}</p>
               </>
             )}
           </div>

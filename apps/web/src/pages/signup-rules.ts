@@ -75,6 +75,7 @@ export function serverCodes(f: StartFailure | null): { codes: ServerCodes; lefto
 }
 
 export type VerifyFailure =
+  | { kind: 'not_offered' } // the country was refused at the last step (the list changed meanwhile)
   | { kind: 'refused' } // wrong, used or expired: the server gives one answer for all three
   | { kind: 'rate_limited'; retryAfterS: number | null }
   | { kind: 'offline' }
@@ -83,15 +84,20 @@ export type VerifyFailure =
 export function readVerifyFailure(e: unknown): VerifyFailure {
   if (!(e instanceof ApiError)) return { kind: 'offline' };
   if (e.status === 401) return { kind: 'refused' };
+  if (e.status === 400 && e.fieldErrors.some((f) => f.field === 'country' && f.code === 'not_offered'))
+    return { kind: 'not_offered' };
   if (e.status === 429) return { kind: 'rate_limited', retryAfterS: e.retryAfter };
   return { kind: 'other', error: e };
 }
 
-/** Whole seconds to wait, rounded up to whole minutes from a minute on. A missing or odd value gives null. */
-export function waitFor(seconds: number | null): { value: number; unit: 'second' | 'minute' } | null {
+/** Whole seconds to wait; minutes from a minute on, hours from two hours on (the daily limit), always rounded up. A missing or odd value gives null. */
+export function waitFor(
+  seconds: number | null,
+): { value: number; unit: 'second' | 'minute' | 'hour' } | null {
   if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return null;
   if (seconds < 60) return { value: Math.ceil(seconds), unit: 'second' };
-  return { value: Math.ceil(seconds / 60), unit: 'minute' };
+  if (seconds < 2 * 3600) return { value: Math.ceil(seconds / 60), unit: 'minute' };
+  return { value: Math.ceil(seconds / 3600), unit: 'hour' }; // the daily limit: until the next UTC day
 }
 
 /** "30 seconds", "12 minutes", in the person's language. */

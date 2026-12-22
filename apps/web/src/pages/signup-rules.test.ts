@@ -76,6 +76,11 @@ describe('the code step', () => {
       kind: 'rate_limited',
       retryAfterS: null,
     });
+    expect(
+      readVerifyFailure(
+        problem(400, 'validation', { fieldErrors: [{ field: 'country', code: 'not_offered' }] }),
+      ),
+    ).toEqual({ kind: 'not_offered' });
     expect(readVerifyFailure(new TypeError('network')).kind).toBe('offline');
   });
 });
@@ -86,6 +91,7 @@ describe('when to try again', () => {
     expect(waitFor(59.2)).toEqual({ value: 60, unit: 'second' });
     expect(waitFor(60)).toEqual({ value: 1, unit: 'minute' });
     expect(waitFor(601)).toEqual({ value: 11, unit: 'minute' });
+    expect(waitFor(14 * 3600 + 5)).toEqual({ value: 15, unit: 'hour' }); // the daily limit lasts until the next UTC day
   });
   it('says nothing when the server gave no usable wait', () => {
     expect(waitFor(null)).toBeNull();
