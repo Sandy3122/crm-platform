@@ -14,9 +14,10 @@
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
+import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { enqueue, FencedOut, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { massAbsenceGuard, parseZonedTime } from './adapter.ts';
-import { readBothLists, type UniteApi } from './api.ts';
+import { readBothLists, type UniteApi, type UniteReader } from './api.ts';
 import { UniteRequestError } from './http.ts';
 import { nextDueUnder, type SyncSchedule } from './schedule.ts';
 import {
@@ -72,6 +73,11 @@ export interface ApplyInput {
   window: WindowKind;
   /** the window's first complete snapshot: origin `import`, no business events (PADR-079) */
   firstLoad: boolean;
+  /**
+   * M12-02b: the one read before a restored clinic reopens. Origin `restore`: no business event at all. The audit rows carry
+   * this correlation id, so the restore tool can list what the read changed.
+   */
+  restore?: { correlationId: string };
   now: Date;
   change: SnapshotChange;
 }
@@ -243,6 +249,9 @@ async function releasePacer(tx: TenantTx, connectionId: string, at: Date, gap: n
              where id = ${connectionId}`.execute(tx.db);
 }
 
+/** What a read needs of its caller: a work item's context, or the restore tool's. */
+export type ReadCtx = Pick<Parameters<WorkKind['handler']>[0], 'inTenant' | 'signal'>;
+
 /** What one run knows about its own pacing: the earliest instant its next call may start. */
 export interface Pace {
   nextAt: number;
@@ -258,7 +267,7 @@ const LATER_CALL_TRIES = 12;
  * again a few times before giving up: the run has already spent a call, and a window is two reads (PADR-079, 11).
  */
 export async function paced<T>(
-  ctx: Parameters<WorkKind['handler']>[0],
+  ctx: Pick<ReadCtx, 'inTenant'>,
   deps: Pick<UniteDeps, 'clock' | 'pacerGapMs'>,
   connectionId: string,
   pace: Pace,
@@ -284,10 +293,10 @@ export async function paced<T>(
 }
 
 /** The complete snapshot of a window: an oversized answer is read in halves, never as a partial result. */
-async function readComplete(
-  ctx: Parameters<WorkKind['handler']>[0],
-  deps: UniteDeps,
-  api: UniteApi,
+export async function readComplete(
+  ctx: ReadCtx,
+  deps: Pick<UniteDeps, 'clock' | 'pacerGapMs'>,
+  api: UniteReader,
   connectionId: string,
   clinicId: string,
   from: string,
@@ -331,6 +340,79 @@ export function diffAgainstLinks(
   }
   for (const l of linksInWindow) if (!seen.has(l.appointmentId)) change.missing.push(l);
   return change;
+}
+
+export interface BoundConnection {
+  clinic_id: string;
+  c_state: string;
+  health: string;
+  c_version: number;
+  sync_mode: SyncSchedule['mode'];
+  sync_times: string[];
+  sync_days: number[];
+}
+
+/**
+ * The binding of a Location read again under row locks, in the transaction that applies: an unbind or a change of
+ * schedule waits for this apply (or this apply waits for it), and an apply never writes bookings into a Location that
+ * Scheduling owns again (A8). The CONNECTION row is locked first and the binding second, the order the admin routes take,
+ * so the two never wait for each other in a circle.
+ */
+export async function lockBinding(
+  tx: TenantTx,
+  connectionId: string,
+  locationId: string,
+): Promise<BoundConnection | undefined> {
+  await sql`select 1 from platform.unite_connection where id = ${connectionId} for no key update`.execute(
+    tx.db,
+  );
+  return (
+    await sql<BoundConnection>`
+      select b.external_clinic_id as clinic_id, c.state as c_state, c.health, c.version as c_version,
+             c.sync_mode, c.sync_times, c.sync_days
+        from platform.location_booking_connection b
+        join platform.unite_connection c on c.id = b.unite_connection_id
+       where b.location_id = ${locationId} and b.unite_connection_id = ${connectionId} and b.state = 'active'
+       for update of b`.execute(tx.db)
+  ).rows[0];
+}
+
+/**
+ * A write at this Location that is open, or finished after the read began: the snapshot may predate it, and applying it
+ * would put the old values back over the write's result.
+ */
+export async function writeRaced(
+  tx: TenantTx,
+  connectionId: string,
+  locationId: string,
+  readStartedAt: Date,
+): Promise<boolean> {
+  const raced = await sql`
+    select 1 from platform.external_operation o
+      join platform.booking b on b.id = o.booking_id
+     where o.unite_connection_id = ${connectionId} and b.location_id = ${locationId}
+       and (o.state in ('pending', 'submitting', 'outcome_unknown') or o.updated_at >= ${readStartedAt})
+     limit 1`.execute(tx.db);
+  return raced.rows.length > 0;
+}
+
+/** A complete snapshot compared with the stored links; `suspect`: too many vanished at once (PADR-046), never applied. */
+export async function diffSnapshotOf(
+  tx: TenantTx,
+  w: { connectionId: string; clinicId: string; fromUtc: Date; toUtc: Date; snapshot: UniteAppointment[] },
+): Promise<{ change: SnapshotChange; previous: number; missing: number; suspect: boolean }> {
+  const links = await loadLinks(
+    tx,
+    w.connectionId,
+    w.clinicId,
+    w.fromUtc,
+    w.toUtc,
+    w.snapshot.map((a) => a.AppointmentId),
+  );
+  const change = diffAgainstLinks(w.snapshot, links.byAppointment, links.inWindow);
+  const previous = links.inWindow.filter(uniteStatusLinkIsLive).length;
+  const missing = change.missing.filter(uniteStatusLinkIsLive).length;
+  return { change, previous, missing, suspect: massAbsenceGuard(previous, missing) };
 }
 
 async function loadLinks(
@@ -379,7 +461,8 @@ async function loadLinks(
   return { byAppointment, inWindow };
 }
 
-function errorCode(e: unknown): string | null {
+/** The code of a read that failed; null for an error that is not Unite's. */
+export function errorCode(e: unknown): string | null {
   if (e instanceof UniteTimeoutError) return 'timeout';
   if (e instanceof UnitePartialResponseError) return 'partial';
   if (e instanceof UniteShapeError) return 'shape';
@@ -494,59 +577,33 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
 
       return ctx.inTenant(async (tx): Promise<Outcome> => {
         const at = clock.now();
+        // Maintenance began while Unite was being asked (M12-02b): a restore may have put old bookings back since, and
+        // this apply would tell workflows about each difference. The lifecycle lock comes first, as everywhere, so
+        // maintenance cannot begin while an apply writes.
+        await lifecycleLock(tx, ctx.item.tenantId, 'shared');
+        const tenant = await tx.db.selectFrom('platform.tenant').select('mode').executeTakeFirst();
+        if (tenant?.mode !== 'normal')
+          return { status: 'reschedule', notBefore: new Date(at.getTime() + HOLD_RETRY_MS) };
         // the claim is held until this transaction commits: a lost claim rolls the whole apply back
         if (!(await ctx.stillClaimedIn(tx))) throw new FencedOut(ctx.item.id, ctx.item.attempt);
         // The binding may have changed while Unite was being asked (no transaction was open): an unbind, a rebind to
-        // another clinic or connection, a pause, a new schedule. Read it again under row locks, in the transaction that
-        // applies: an unbind or a change of schedule waits for this apply (or this apply waits for it), and an apply never
-        // writes bookings into a Location that Scheduling owns again (A8). The CONNECTION row is locked first and the
-        // binding second, the order the admin routes take, so the two never wait for each other in a circle.
-        await sql`select 1 from platform.unite_connection where id = ${conn.id} for no key update`.execute(
-          tx.db,
-        );
-        const bound = (
-          await sql<{
-            clinic_id: string;
-            c_state: string;
-            health: string;
-            sync_mode: SyncSchedule['mode'];
-            sync_times: string[];
-            sync_days: number[];
-          }>`
-            select b.external_clinic_id as clinic_id, c.state as c_state, c.health,
-                   c.sync_mode, c.sync_times, c.sync_days
-              from platform.location_booking_connection b
-              join platform.unite_connection c on c.id = b.unite_connection_id
-             where b.location_id = ${c.window.locationId} and b.unite_connection_id = ${conn.id} and b.state = 'active'
-             for update of b`.execute(tx.db)
-        ).rows[0];
+        // another clinic or connection, a pause, a new schedule.
+        const bound = await lockBinding(tx, conn.id, c.window.locationId);
         if (!bound || bound.clinic_id !== clinicId || bound.c_state !== 'active')
           return { status: 'dropped', reason: 'unbound_or_changed' };
         if (bound.health !== 'healthy')
           return { status: 'reschedule', notBefore: new Date(at.getTime() + HOLD_RETRY_MS) };
-        // A write at this Location that was open, or finished, after the read began: the snapshot may predate it, and
-        // applying it would put the old values back over the write's result. Read again shortly instead.
-        const raced = await sql`
-          select 1 from platform.external_operation o
-            join platform.booking b on b.id = o.booking_id
-           where o.unite_connection_id = ${conn.id} and b.location_id = ${c.window.locationId}
-             and (o.state in ('pending', 'submitting', 'outcome_unknown') or o.updated_at >= ${readStartedAt})
-           limit 1`.execute(tx.db);
-        if (raced.rows.length > 0)
+        // the snapshot may predate a write: read again shortly instead
+        if (await writeRaced(tx, conn.id, c.window.locationId, readStartedAt))
           return { status: 'reschedule', notBefore: new Date(at.getTime() + WRITE_YIELD_MS) };
-        const links = await loadLinks(
-          tx,
-          conn.id,
+        const { change, previous, missing, suspect } = await diffSnapshotOf(tx, {
+          connectionId: conn.id,
           clinicId,
           fromUtc,
           toUtc,
-          snapshot.map((a) => a.AppointmentId),
-        );
-        const change = diffAgainstLinks(snapshot, links.byAppointment, links.inWindow);
-
-        const live = links.inWindow.filter(uniteStatusLinkIsLive);
-        const missingLive = change.missing.filter(uniteStatusLinkIsLive).length;
-        if (massAbsenceGuard(live.length, missingLive)) {
+          snapshot,
+        });
+        if (suspect) {
           // a snapshot that lost too many at once is suspect: not diffed, an alert, retried (PADR-046)
           const failures = c.window.failures + 1;
           await sql`update platform.unite_window_state
@@ -557,8 +614,8 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
             connectionId: conn.id,
             locationId: c.window.locationId,
             window: c.window.kind,
-            previous: live.length,
-            missing: missingLive,
+            previous,
+            missing,
           });
           const base = Math.min(WINDOWS[c.window.kind].everyMs, 5 * 60_000);
           return {
