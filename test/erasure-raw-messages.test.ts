@@ -20,10 +20,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { composeApi } from '../src/app/compose.ts';
 import { clearEarlierErased } from '../src/app/message-erasure.ts';
 import { composeWorkerRuntime } from '../src/app/worker.ts';
-import { addContactPoint, createContact, findContactsByPoint } from '../src/modules/contact/index.ts';
+import {
+  addContactPoint,
+  createContact,
+  findContactsByPoint,
+  lockContactShared,
+  recordConsent,
+  removeContactPoint,
+} from '../src/modules/contact/index.ts';
+import { updateConversation } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
-import { sql } from '../src/platform/db/index.ts';
+import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import type { ApiServer } from '../src/platform/http/server.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -231,6 +239,20 @@ async function patient(text: string) {
   return { digits, msgId: b.id, contactId: contactId as string, threadId: thread.rows[0].id as string };
 }
 type P = Awaited<ReturnType<typeof patient>>;
+const ctxOf = (tx: TenantTx) => ({
+  tx,
+  clock,
+  registry: worker.registry,
+  actor: { actorType: 'system' as const, actorId: null, correlationId: uuidv7() },
+  origin: 'user' as const,
+});
+async function contactWith(name: string, digits: string): Promise<{ id: string; pointId: string }> {
+  return t.db.withTenant(A.tenantId, async (tx) => {
+    const k = await createContact(ctxOf(tx), { name, locationId: A.locationIds[0] as string });
+    const point = await addContactPoint(ctxOf(tx), k.id, { kind: 'phone', value: `+${digits}` });
+    return { id: k.id, pointId: point.id };
+  });
+}
 async function queueReply(p: P, text: string): Promise<string> {
   ok(await call('POST', `/v1/conversations/${p.threadId}/reply`, { text }), 202);
   const r = await pg.query(`select attempt_id from inbound.message_outbox where payload::text like $1`, [
@@ -357,38 +379,103 @@ describe('1 what the erasure clears', () => {
 });
 
 describe('2 whose messages', () => {
+  it('a number erased twice: a message sent before the LATEST erasure is blanked', async () => {
+    const p = await patient('Umberwick first');
+    await erase(p.contactId);
+    await drain();
+    clock.advance(MIN);
+    await hook(body(p.digits, 'Umberwick back'));
+    await drain('b');
+    const [again] = await contactsOn(p.digits);
+    clock.advance(MIN);
+    const late = body(p.digits, 'Umberwick late');
+    clock.advance(MIN);
+    await erase(again as string);
+    await drain();
+    clock.advance(MIN);
+    await hook(late);
+    await drain('b');
+    expect(await entry(late.id)).toMatchObject({ payload: BLANK, processed: true });
+    expect(await contactsOn(p.digits)).toEqual([]);
+    const next = body(p.digits, 'Umberwick third');
+    await hook(next);
+    await drain('b');
+    expect(await contactsOn(p.digits)).toHaveLength(1);
+  });
+
+  it('a sender without a phone, linked by staff: cleared with the person, and a late message does not bring them back', async () => {
+    const id = `US.${randomBytes(8).toString('hex')}`;
+    const from = (text: string) => body(id, text);
+    const first = from('Vossamer first');
+    await hook(first);
+    await drain('b');
+    const thread = await pg.query(
+      'select conversation_id from inbound.whatsapp_conversation where contact_wa_id = $1',
+      [id],
+    );
+    const threadId = thread.rows[0].conversation_id as string;
+    const who = await contactWith('Vossamer Person', newDigits());
+    await t.db.withTenant(A.tenantId, (tx) => updateConversation(ctxOf(tx), threadId, { contactId: who.id }));
+    const late = from('Vossamer late');
+    clock.advance(MIN);
+    await erase(who.id);
+    await drain();
+    expect((await entry(first.id))?.payload).toEqual(BLANK);
+    clock.advance(MIN);
+    await hook(late);
+    await drain('b');
+    expect(await entry(late.id)).toMatchObject({ payload: BLANK, processed: true });
+    expect(await scan(['Vossamer'])).toEqual({});
+    const later = from('Vossamer new words');
+    await hook(later);
+    await drain('b');
+    expect(JSON.stringify((await entry(later.id))?.payload)).toContain('Vossamer new words');
+  });
+
+  it('a number the person only gave consent on, now used by a sender held for staff: that sender keeps everything', async () => {
+    const digits = newDigits();
+    const x = await contactWith('Wexcombe X', digits);
+    const y = await contactWith('Wexcombe Y', digits);
+    const b = body(digits, 'Wexcombe held');
+    await hook(b); // two people use the number: the thread is held for staff
+    await drain('b');
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      await recordConsent(ctxOf(tx), {
+        contactPointId: x.pointId,
+        contactId: x.id,
+        channel: 'whatsapp',
+        purpose: 'marketing',
+        kind: 'opt_in',
+        source: 'form',
+      });
+      await removeContactPoint(ctxOf(tx), x.id, x.pointId);
+      await removeContactPoint(ctxOf(tx), y.id, y.pointId);
+    });
+    const late = body(digits, 'Wexcombe held again');
+    await erase(x.id);
+    await drain();
+    expect((await entry(b.id))?.payload).toMatchObject({ whatsapp: { from: digits } });
+    clock.advance(MIN);
+    await hook(late);
+    await drain('b');
+    expect((await entry(late.id))?.payload).toMatchObject({ whatsapp: { from: digits } });
+    const onThread = await pg.query(
+      'select count(*)::int as n from conversation.message_stub where body = $1',
+      ['Wexcombe held again'],
+    );
+    expect(onThread.rows[0].n).toBe(1);
+  });
+
   it('a number another active Contact also uses keeps its messages and that person’s queued send', async () => {
     const p = await patient('Ollerby shared');
     const attemptId = await queueReply(p, 'Ollerby for the parent');
-    const child = await t.db.withTenant(A.tenantId, async (tx) => {
-      const c = {
-        tx,
-        clock,
-        registry: worker.registry,
-        actor: { actorType: 'system' as const, actorId: null, correlationId: uuidv7() },
-        origin: 'user' as const,
-      };
-      const k = await createContact(c, { name: 'Ollerby Child', locationId: A.locationIds[0] as string });
-      await addContactPoint(c, k.id, { kind: 'phone', value: `+${p.digits}` });
-      return k.id;
-    });
+    const child = (await contactWith('Ollerby Child', p.digits)).id;
     await erase(child);
     expect((await entry(p.msgId))?.payload).toMatchObject({ whatsapp: { from: p.digits } });
     expect(await attempt(attemptId)).toMatchObject({ status: 'queued' });
     expect(await outbox(attemptId)).toBe(1);
     // the other way round: the thread's own person is erased and the number stays in use; the send that names them ends
-    const second = await t.db.withTenant(A.tenantId, async (tx) => {
-      const c = {
-        tx,
-        clock,
-        registry: worker.registry,
-        actor: { actorType: 'system' as const, actorId: null, correlationId: uuidv7() },
-        origin: 'user' as const,
-      };
-      const k = await createContact(c, { name: 'Ollerby Partner', locationId: A.locationIds[0] as string });
-      await addContactPoint(c, k.id, { kind: 'phone', value: `+${p.digits}` });
-      return k.id;
-    });
+    const second = (await contactWith('Ollerby Partner', p.digits)).id;
     await erase(p.contactId);
     expect((await entry(p.msgId))?.payload).toMatchObject({ whatsapp: { from: p.digits } });
     expect(await attempt(attemptId)).toEqual({ status: 'failed', error_code: RECIPIENT_ERASED });
@@ -449,6 +536,47 @@ describe('3 races', () => {
     await drain();
     expect(await entry(b.id)).toMatchObject({ payload: BLANK, processed: true });
     expect(await scan([p.digits, 'Isembard'])).toEqual({});
+  });
+
+  it('a staff reply holding its thread when the erasure starts: no deadlock, the reply is ended by the erasure', async () => {
+    const p = await patient('Ivorleigh one');
+    const holder = await t.raw('postgres');
+    await holder.query('begin');
+    await holder.query('select 1 from conversation.conversation where id = $1 for update', [p.threadId]);
+    // has the sender and the Contact, waits for the thread
+    const replying = call('POST', `/v1/conversations/${p.threadId}/reply`, { text: 'Ivorleigh answer' });
+    await waitingOn('other');
+    const erasing = call('POST', `/v1/contacts/${p.contactId}/erasure`, {});
+    await waitingOn('advisory');
+    const sent = calls();
+    await holder.query('commit');
+    expect((await replying).status).toBe(202);
+    expect((await erasing).status).toBe(202);
+    await drain();
+    expect(calls()).toBe(sent);
+    expect(await scan([p.digits, 'Ivorleigh'])).toEqual({});
+  });
+
+  it('a send asked for by a caller that already holds the Contact never waits for the erasure: it is refused, to be tried again', async () => {
+    const p = await patient('Juniperry one');
+    let erasing: Promise<Captured> | undefined;
+    const asking = t.db.withTenant(A.tenantId, async (tx) => {
+      await lockContactShared(ctxOf(tx), p.contactId); // as an earlier step of the same workflow run does
+      erasing = call('POST', `/v1/contacts/${p.contactId}/erasure`, {});
+      await waitingOn('other'); // the erasure has the sender and waits for the Contact
+      return worker.messaging.send?.requestSend(tx, {
+        category: 'reply',
+        locationId: A.locationIds[0] as string,
+        contactId: p.contactId,
+        senderKey: p.digits,
+        to: { kind: 'phone', digits: p.digits },
+        content: { kind: 'text', body: 'Juniperry step' },
+      });
+    });
+    await expect(asking).rejects.toMatchObject({ code: 'request_in_progress' });
+    expect((await erasing)?.status).toBe(202);
+    await drain();
+    expect(await scan([p.digits, 'Juniperry'])).toEqual({});
   });
 
   it('a send a worker has leased but not started is dropped without a call', async () => {
