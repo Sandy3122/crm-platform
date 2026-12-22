@@ -97,21 +97,31 @@ Status: waived 2026-12-22 (owner's standing instruction: no stops for approvals)
   (3) export comes before deletion and the admin confirms the checksum, so offboarding can never lose the clinic's data.
 
 ## M11-02 Plans as data and the per-tenant plan
-Status: todo · Depends on: M11-01 · Migration: yes · Decisions: PADR-022, 082 pt 2, 097
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-01 · Migration: yes (committed as 000063) · Decisions: PADR-022, 082 pt 2, 097
 Steps: `platform.plan` (platform table, no tenant_id; code, per-limit value plus min and max bounds; seeded plan1/plan2
 from today's `PLANS`); `platform.tenant_plan` (tenant table, RLS forced; plan code, effective_from, per-limit
 overrides) with a TRIGGER that refuses an override outside the plan's bounds (a CHECK cannot read another table);
-the migration backfills plan1 for every existing tenant; `crm_app` may only SELECT `tenant_plan`; writes only through
+no migration-time backfill (a migration runs under forced row security with no tenant set, as in 000041/000046): a tenant with no row resolves to plan1, which is today's behaviour; `crm_app` may only SELECT `tenant_plan`; writes only through
 the operator command `tools/ops/set-plan.ts` (audited, dry run first). A `PlanResolver` reads them through
-`src/platform/db`; a missing row resolves to plan1, never unlimited. The engine's `planFor`, tag caps and every
+`src/platform/db`; a missing row resolves to plan1, never unlimited. The engine's `planFor` (wired in `src/platform/runtime/index.ts`), tag caps and every
 `checkCap`/`checkAllowance` caller use it. Rate limits stay on code values in this task (they are read before the
 database; moving them needs the cache helper and is out of scope). Provisioning creates the plan1 row in its
 transaction. `platform.plan` goes in NON_TENANT_TABLES in `tools/checks/db-catalog.ts`.
-- [ ] A tenant on plan2 gets plan2 limits in the automation allowance and the tag cap (real database).
-- [ ] An override outside the bounds is refused by the command and by the trigger (real SQLSTATE).
-- [ ] Isolation: read triple (own / unknown / other tenant) on `tenant_plan`, and the app role cannot write it.
-- [ ] A tenant with no row resolves to plan1; provisioning creates the row (idempotent on resume).
+- [x] A tenant on plan2 gets plan2 limits in the automation allowance and the tag cap (real database). Evidence:
+  `test/plans.test.ts:101`, `:116` (same counter refuses plan1, allows plan2), `:144` (tag cap with an override).
+- [x] An override outside the bounds is refused by the command and by the trigger (real SQLSTATE). Evidence:
+  `test/plans.test.ts:214`, `:239`, `:272`, `:319`; rate limits are not overridable (`:467`, `:490`); non-numbers 23514 (`:511`).
+- [x] Isolation: read triple (own / unknown / other tenant) on `tenant_plan`, and the app role cannot write it. Evidence:
+  `test/plans.test.ts:345`, `:380`, `:389`, `:410`; A1 proof `test/proofs/a1-m11-tenant-plan.test.ts` (9 tests).
+- [x] A tenant with no row resolves to plan1; provisioning creates the row (idempotent on resume). Evidence:
+  `test/plans.test.ts:417`, `:437`, `:443`, `:527` (a tenant from before M11-02 gets one row and one audit row).
 Reviewers: isolation-auditor, migration-reviewer.
+Owner-only change in this task, authorised by the instruction of 2026-12-22 (decision 8): `tools/checks/db-catalog.ts`
+lists `platform.plan` in NON_TENANT_TABLES and exempts only that table from the "provisioner reads tenant data" check
+(the override guard reads the catalogue as the writer). Review (2026-12-22): isolation-auditor MERGE AFTER FIXES (high:
+no A1 proof named the tables, fixed by `test/proofs/a1-m11-tenant-plan.test.ts`); migration-reviewer COMMIT AFTER FIXES
+(medium: rate-limit overrides were accepted but have no effect, now refused by the command and the database).
+Runbook note: run `set-plan` only after the previous release's copies have drained (they read plan1 from code).
 
 ## M11-03 Capacity caps: Locations and staff seats, checked before the work starts
 Status: todo · Depends on: M11-02 · Migration: no · Decisions: PADR-022

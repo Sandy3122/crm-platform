@@ -973,3 +973,9 @@ Owner decisions recorded:
     (during a suspension inbound processing, opt-out, consent mirroring and the Unite read poll keep running; reminders
     continue past day 30 until a person decides). Every owner question taken as recommended, listed in the task file.
     Next number PADR-099.
+73. **M11-02 done 2026-12-22 (branch `m11-02-plans-as-data`).** Plans are data: `platform.plan` (catalogue with
+    override bounds; rate limits marked not overridable) and `platform.tenant_plan` (one row per tenant, RLS forced,
+    app role read-only, written by provisioning and the operator command `npm run ops:set-plan`). The automation
+    allowance and the tag caps read the tenant's plan; a missing row is plan1. Migration 000063; SUPPORTED_SCHEMA min 63.
+    Reviews: isolation-auditor and migration-reviewer, findings fixed; `tools/checks/db-catalog.ts` lists the
+    catalogue table (authorised under the instruction of 2026-12-22).
