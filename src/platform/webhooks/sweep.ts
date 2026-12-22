@@ -1,0 +1,116 @@
+// Removes the webhook signing keys whose time is over (M12-12b): a key made for an endpoint that was never saved (after an
+// hour), a replaced key (after 24 hours) and the keys of a deleted endpoint (at once). One rule: the secret first, then the
+// row that names it. A crash in between leaves a row whose secret is gone, and the next run deletes it; there is never a
+// secret without a row. Signing ignores a key from `retire_at` on, swept or not.
+//
+//  * An item is queued with each of these changes. The worker's hourly pass arms one when a key is due and no run took it.
+//  * Maintenance: waits (a restore or a move may be running). Suspended and offboarding: runs.
+//  * Logs and the work item hold ids and codes only, never a reference.
+import type { Clock } from '../clock/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
+import type { Logger, MetricsRegistry } from '../log/index.ts';
+import { SecretError, type SecretRef, type SecretStore } from '../secrets/index.ts';
+import { enqueue, ranWithinADay, type WorkKind, type WorkRegistry } from '../work/index.ts';
+
+export const WEBHOOK_KEY_SWEEP_KIND = 'platform.webhook_key_sweep';
+const BATCH = 50;
+
+export interface WebhookKeySweepAlert {
+  deadLettered(info: { tenantId: string; workItemId: string; errorCode: string }): void;
+}
+
+export function webhookKeySweepAlert(logger: Logger, metrics: MetricsRegistry): WebhookKeySweepAlert {
+  const dead = metrics.counter('webhook_key_sweep_dead_letter_total');
+  return {
+    deadLettered({ tenantId, workItemId, errorCode }) {
+      dead.inc();
+      logger.with({ tenantId, correlationId: workItemId }).error('webhook.key_sweep_dead_lettered', {
+        ref_type: 'work_item',
+        ref_id: workItemId,
+        error_code: errorCode,
+      });
+    },
+  };
+}
+
+/** The worker's hourly call for each runnable tenant. Arms a run when a key is due; answers whether it did. */
+export async function ensureWebhookKeySweep(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  correlationId: string,
+): Promise<boolean> {
+  const now = clock.now();
+  const due = await sql<{ due: boolean }>`
+    select exists (select 1 from platform.webhook_key where retire_at <= ${now})
+       and not ${ranWithinADay(WEBHOOK_KEY_SWEEP_KIND, now)} as due`.execute(tx.db);
+  if (!due.rows[0]?.due) return false;
+  await enqueue(tx, registry, clock, { kind: WEBHOOK_KEY_SWEEP_KIND, correlationId });
+  return true;
+}
+
+/** Removes one key: its secret (one that is not there is fine), then its row. */
+export async function removeWebhookKey(
+  secrets: SecretStore,
+  key: { id: string; secret_ref: string },
+  inTenant: <T>(fn: (tx: TenantTx) => Promise<T>) => Promise<T>,
+): Promise<void> {
+  try {
+    await secrets.remove(key.secret_ref as SecretRef);
+  } catch (e) {
+    if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
+  }
+  await inTenant((tx) => tx.db.deleteFrom('platform.webhook_key').where('id', '=', key.id).execute());
+}
+
+/** The process that runs the kind passes the secret store; the API only queues it. */
+export function registerWebhookKeySweep(
+  registry: WorkRegistry,
+  deps: { clock: Clock; secrets?: SecretStore | undefined; alert?: WebhookKeySweepAlert | undefined },
+): void {
+  const kind: WorkKind = {
+    name: WEBHOOK_KEY_SWEEP_KIND,
+    // housekeeping; the only outside call is the secret store
+    pool: 'b',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'never', reason: 'a key that is over must go, however late the run is' },
+    pause: { maintenance: 'hold', suspended: 'run', offboarding: 'run' },
+    retry: { maxAttempts: 12, baseDelayMs: 10_000, maxDelayMs: 3_600_000 },
+    leaseMs: 120_000,
+    timeoutMs: 60_000,
+    deadLetterOwner: 'platform_operations',
+    onDeadLetter: (item, errorCode) =>
+      deps.alert?.deadLettered({ tenantId: item.tenantId, workItemId: item.id, errorCode }),
+    handler: async (ctx) => {
+      const now = deps.clock.now();
+      const due = await ctx.inTenant((tx) =>
+        tx.db
+          .selectFrom('platform.webhook_key')
+          .select(['id', 'secret_ref'])
+          .where('retire_at', '<=', now)
+          .orderBy('retire_at')
+          .limit(BATCH)
+          .execute(),
+      );
+      if (due.length > 0 && !deps.secrets) return { status: 'retry', errorCode: 'secret_store_missing' };
+      let failed = false;
+      for (const key of due) {
+        try {
+          await removeWebhookKey(deps.secrets as SecretStore, key, ctx.inTenant);
+        } catch {
+          failed = true; // the others still go; its row stays, so nothing is lost
+        }
+      }
+      if (failed) return { status: 'retry', errorCode: 'secret_remove_failed' };
+      const { correlationId } = await ctx.details();
+      await ctx.inTenant(async (tx) => {
+        if (due.length === BATCH)
+          await enqueue(tx, registry, deps.clock, { kind: WEBHOOK_KEY_SWEEP_KIND, correlationId });
+        await ctx.completeIn(tx);
+      });
+      return { status: 'done' };
+    },
+  };
+  registry.register(kind);
+}

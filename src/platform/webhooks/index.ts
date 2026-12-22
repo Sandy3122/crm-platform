@@ -1,5 +1,6 @@
 // Webhook endpoints of a tenant (PADR-043, PADR-050; M12-12b).
 export { type AddressRefusal, auditedHost, type CheckedAddress, checkWebhookAddress } from './address.ts';
+export * from './endpoints.ts';
 export {
   type NewWebhookKey,
   newWebhookKey,
@@ -15,3 +16,4 @@ export {
   WEBHOOK_RESOURCE_TYPES,
   type WebhookSubscription,
 } from './subscriptions.ts';
+export * from './sweep.ts';
