@@ -979,3 +979,7 @@ Owner decisions recorded:
     allowance and the tag caps read the tenant's plan; a missing row is plan1. Migration 000063; SUPPORTED_SCHEMA min 63.
     Reviews: isolation-auditor and migration-reviewer, findings fixed; `tools/checks/db-catalog.ts` lists the
     catalogue table (authorised under the instruction of 2026-12-22).
+74. **M11-03 done 2026-12-22 (branch `m11-03-capacity-caps`).** The Location and staff-seat caps go through the one
+    plan-limit check under a per-tenant lock: inviting, re-inviting and reactivating a member take a seat; existing
+    members and Locations keep working after a downgrade. No route creates a Location after provisioning yet: the
+    capped `createLocation` is ready for the first-run checklist route in M11-16.

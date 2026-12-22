@@ -124,14 +124,26 @@ no A1 proof named the tables, fixed by `test/proofs/a1-m11-tenant-plan.test.ts`)
 Runbook note: run `set-plan` only after the previous release's copies have drained (they read plan1 from code).
 
 ## M11-03 Capacity caps: Locations and staff seats, checked before the work starts
-Status: todo · Depends on: M11-02 · Migration: no · Decisions: PADR-022
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-02 · Migration: no · Decisions: PADR-022
 Steps: enforce the `locations` and `staff` caps (3/10 and 50/200) through the one check when creating a Location,
 inviting a member (an open invite counts as a seat) and reactivating a member. Caps block additions only; a downgrade
-leaves the tenant over the cap and blocks the next addition. Problem `plan_limit_reached` carries limit, used, action.
-- [ ] The 4th Location on plan1 is refused; existing Locations keep working after a downgrade.
-- [ ] The 51st seat (members plus open invites) on plan1 is refused; a revoked invite frees the seat.
-- [ ] Isolation: tenant B's Locations and seats do not count toward tenant A's cap.
+leaves the tenant over the cap and blocks the next addition. Problem `plan_limit_reached` names the limit in
+`errors[0].field` (cut 2026-12-22 after review: the used and maximum numbers are NOT added to the Problem, which
+would change the API shape; screens read them from `GET /v1/usage`, M11-04).
+- [x] The 4th Location on plan1 is refused; existing Locations keep working after a downgrade. Evidence:
+  `test/caps.test.ts:202` (cap of 2 via an override, nothing inserted), `:215` (concurrent, repeated), `:167`.
+  No route creates a Location after provisioning today: `createLocation` (`src/platform/tenancy/locations.ts`) is
+  the one capped path; the POST route and its screen come with the first-run checklist (M11-16).
+- [x] The 51st seat (members plus open invites) on plan1 is refused; a revoked invite frees the seat. Evidence:
+  `test/caps.test.ts:229`, `:248`, `:267` (reactivation and re-invite are additions), `:281`, concurrency `:321`.
+  A seat is an active staff Membership (an invite creates the Membership at once); removing it frees the seat.
+- [x] Isolation: tenant B's Locations and seats do not count toward tenant A's cap. Evidence: `test/caps.test.ts:304`,
+  `:202`. Mutation check: with `enforce` switched off in both paths, 10 of 11 tests fail.
 Reviewers: isolation-auditor (routes).
+Review 2026-12-22: isolation-auditor MERGE AFTER FIXES; the medium (Problem numbers) is the explicit cut above. Lows
+recorded, not fixed: an active staff Membership whose `expires_at` has passed would skip the seat check on re-invite
+(staff `expires_at` is never set today); a refused invite still leaves the global identity row and one hourly invite
+token used; no test yet that an operator Membership does not take a seat (the count filters `kind = 'staff'`).
 
 ## M11-04 Usage: the usage answer, daily notices at 100%, e-mail notices, WhatsApp volume
 Status: todo · Depends on: M11-03 · Migration: yes · Decisions: PADR-022, 082 pt 2
@@ -288,7 +300,7 @@ Reviewers: isolation-auditor, migration-reviewer.
 ## M11-16 Signup, billing and suspension screens
 Status: todo · Depends on: M11-15 · Migration: no
 Steps: public signup pages (details, country with the hosting country shown, code), the first-run checklist (add a
-Location, invite staff, connect WhatsApp through the existing screen, send a first message); Settings > Billing (bundle,
+Location through a new `POST /v1/locations` (permission `locations.manage`) over the capped `createLocation` of M11-03, invite staff, connect WhatsApp through the existing screen, send a first message); Settings > Billing (bundle,
 days left, invoices); a suspended-tenant banner and read-only state for admins; maintenance notice.
 - [ ] Unit tests for signup form validation and the checklist state; browser specs written for signup and billing.
 Reviewers: ui-reviewer.
