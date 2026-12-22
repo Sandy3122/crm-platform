@@ -97,6 +97,8 @@ export interface StartOptions {
   files?: Files;
   /** M12-16: where the service clients' usage counts go (default: not counted) */
   clientUsage?: UsageFlushPort;
+  /** M12-12b: the webhook endpoint routes (they also need `registry`) */
+  webhookEndpoints?: NonNullable<Parameters<typeof buildServer>[0]['webhookEndpoints']>;
   /** M12-16: deprecated parts instead of the real table */
   deprecations?: readonly DeprecatedPart[];
 }
@@ -160,6 +162,7 @@ export async function startApi(
     ...(opts.secondFactor ? { secondFactor: opts.secondFactor } : {}),
     ...(opts.files ? { files: opts.files } : {}),
     ...(opts.clientUsage ? { clientUsage: opts.clientUsage } : {}),
+    ...(opts.webhookEndpoints ? { webhookEndpoints: opts.webhookEndpoints } : {}),
     ...(opts.deprecations ? { deprecations: opts.deprecations } : {}),
   });
   opts.configure?.(server);
