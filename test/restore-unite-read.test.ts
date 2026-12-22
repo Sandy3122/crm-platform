@@ -1,0 +1,1013 @@
+// M12-02b (PADR-058 D 2, PADR-046): Unite is read once before a restored clinic reopens. Written from the task's criteria
+// (docs/build/TASKS-M12.md, M12-02b). Real PostgreSQL 18, the real export, restore and move, worker pools, workflow engine and
+// send path; the parts the operator tool uses (uniteReadDeps) over the real Unite HTTP client. Only the two providers are
+// simulated: Unite by the local fake (no network), WhatsApp by the simulated channel. Synthetic data only.
+// "No second message" is never asserted alone: a clinic with the same history that is reopened WITHOUT the read does send it.
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type pg from 'pg';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { createMessageErasure } from '../src/app/message-erasure.ts';
+import { uniteReadDeps } from '../src/app/restore-unite.ts';
+import { createSendDeps } from '../src/app/send-ports.ts';
+import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
+import { registerWorkflowMessaging } from '../src/app/workflow-messaging.ts';
+import { registerWorkflowTriggers } from '../src/app/workflow-triggers.ts';
+import { contactErasureKind, eraseContact, registerContactGuards } from '../src/modules/contact/index.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
+import { createInquiry, ensureInquirySetup, linkAttendee } from '../src/modules/inquiry/index.ts';
+import { bindLocation, createConnection } from '../src/modules/integration/connections.ts';
+import { registerUniteKinds } from '../src/modules/integration/index.ts';
+import { publishWorkflow } from '../src/platform/automation/engine.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import type { Database, TenantTx } from '../src/platform/db/index.ts';
+import { sql } from '../src/platform/db/index.ts';
+import { requestExport } from '../src/platform/export/index.ts';
+import { createFiles, type Files } from '../src/platform/files/index.ts';
+import { addStaffMember } from '../src/platform/identity/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { connectRoute, createWhatsAppConnection, registerTemplate } from '../src/platform/inbound/index.ts';
+import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
+import { createSimulatedChannel, type SimulatedChannel } from '../src/platform/messaging/index.ts';
+import { createSendPath, type SendDeps, sendKind } from '../src/platform/messaging/send.ts';
+import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
+import {
+  moveTenant,
+  readUniteBeforeReopen,
+  restoreTenant,
+  type UniteReadDeps,
+  uniteReadState,
+} from '../src/platform/restore/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
+import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { enqueueWindowPoll, type UniteAppointment, UniteSimulator } from '../src/platform/unite/index.ts';
+import { WorkerPool } from '../src/platform/work/index.ts';
+import { grantPermissions } from './support/api.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { fakeUnite } from './support/fake-unite.ts';
+import { testKeys } from './support/identity.ts';
+import { recordLog } from './support/telemetry-capture.ts';
+
+const HOUR = 3_600_000;
+const OPS = { operator: 'ops.handle', ticket: 'OPS-1203' };
+const ROOT_KEY = randomBytes(32);
+const fpKeys = fingerprintKeys(ROOT_KEY);
+const clock = new TestClock('2026-12-22T05:00:00Z'); // 09:00 in Dubai
+const runtime = buildRuntime(clock);
+const { registry } = runtime;
+const catalogue = registerConversationPermissions(platformPermissions());
+const sim = new UniteSimulator();
+const fake = fakeUnite(sim);
+/** set by a test: runs when Unite is asked for a list, before it answers */
+let onList: ((clinicId: string) => Promise<void> | void) | undefined;
+const uniteFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = new URL(String(input));
+  if (url.pathname === '/gateway/getallappointments') await onList?.(url.searchParams.get('clinic_id') ?? '');
+  return fake.fetch(input, init);
+}) as typeof fetch;
+const secrets = new InMemorySecretStore();
+const channels = new Map<string, SimulatedChannel>();
+const sink = {
+  write: (line: string) => {
+    recordLog(line);
+    return true;
+  },
+} as never;
+const sendDeps: SendDeps = {
+  ...createSendDeps({
+    clock,
+    registry,
+    logger: createLogger({ clock, destination: sink }),
+    metrics: new MetricsRegistry(),
+    stepStillValid: (tx, a) => runtime.workflow.stepStillValid(tx, a.idempotencyKey),
+  }),
+  channelFor: async (id) => {
+    const s = channels.get(id);
+    if (!s) throw new Error('unknown connection');
+    return s.channel;
+  },
+};
+const send = createSendPath(sendDeps);
+runtime.messaging.send = send;
+registry.register(sendKind(sendDeps));
+registerWorkflowTriggers(runtime.automation);
+registerWorkflowMessaging(runtime.automation, { clock, registry, sendPath: () => send });
+registerContactGuards(runtime.automation);
+const hosts = { sandboxUrl: 'https://unite.invalid', productionUrl: undefined };
+registerUniteKinds(registry, {
+  clock,
+  bus: runtime.bus,
+  secrets,
+  hosts,
+  keys: fpKeys,
+  pacerGapMs: 0,
+  fetch: uniteFetch,
+});
+
+/** the operator tool's own composition: only the kinds it registers, no workflow trigger, no send path */
+const toolRuntime = buildRuntime(clock);
+registerRestoreRebuildKinds(toolRuntime.registry);
+
+let t: TestDb;
+let root: pg.Client;
+let files: Files;
+let dir: string;
+let seq = 0;
+
+beforeAll(async () => {
+  t = await createTestDb({ appPoolSize: 8 });
+  root = await t.raw('postgres');
+  dir = mkdtempSync(join(tmpdir(), 'crm-unite-read-test-'));
+  files = createFiles({ dir, encryptionKey: randomBytes(32) });
+  registerTenantExport(registry, { db: t.db, clock, files });
+  registerRestoreRebuildKinds(registry);
+  registry.register(contactErasureKind(t.db));
+}, 90_000);
+afterAll(async () => {
+  await t?.dispose();
+  rmSync(dir, { recursive: true, force: true });
+});
+afterEach(async () => {
+  onList = undefined;
+  sim.setOutage(false);
+  sim.injectFault(null);
+  sim.restoreAuth();
+  await root.query("update platform.work_item set state = 'dropped' where state in ('ready', 'claimed')");
+  expect(sim.writes).toEqual([]); // whatever a test did, no write reached Unite
+});
+
+// ---- a clinic on Unite, with a reminder two hours before a visit and a message when one is cancelled ----------------------
+interface Place {
+  id: string;
+  clinic: string;
+}
+interface World {
+  tenantId: string;
+  member: { kind: 'membership'; id: string };
+  /** in id order: the order they are read in */
+  locations: Place[];
+  connectionId: string;
+  channel: SimulatedChannel;
+}
+const sysCtx = (tx: TenantTx) => ({
+  tx,
+  clock,
+  registry,
+  actor: { actorType: 'system' as const, actorId: null, correlationId: uuidv7() },
+  origin: 'user' as const,
+});
+const local = (inHours: number): string =>
+  new Date(clock.now().getTime() + (4 + inHours) * HOUR).toISOString().slice(0, 16).replace('T', ' ');
+let apptNo = 700_000;
+let phoneNo = 1000;
+/** a new appointment in Unite, `inHours` from now; the id is the vendor's number */
+function appoint(clinic: string, inHours: number, over: Partial<UniteAppointment> = {}): UniteAppointment {
+  const id = String(++apptNo);
+  const a: UniteAppointment = {
+    AppointmentId: id,
+    ClinicId: clinic,
+    DoctorId: '11',
+    PatientPIN: `9${id}`,
+    PatientName: `Synthetic ${id}`,
+    PatientMobile: `+97150000${++phoneNo}`,
+    StartTime: local(inHours),
+    EndTime: local(inHours + 0.5),
+    StatusCode: 'AAC',
+    VisitType: 'Check-up',
+    ...over,
+  };
+  sim.seed(clinic, [a]);
+  return a;
+}
+const moveInUnite = (a: UniteAppointment, inHours: number) =>
+  sim.editAppointment(a.AppointmentId, { StartTime: local(inHours), EndTime: local(inHours + 0.5) });
+const cancelInUnite = (a: UniteAppointment) => sim.editAppointment(a.AppointmentId, { StatusCode: 'CVI' });
+
+async function connectUnite(tenantId: string, locationIds: string[]) {
+  const ref = await secrets.put(
+    'unite_connection',
+    JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
+  );
+  return t.db.withTenant(tenantId, async (tx) => {
+    const conn = await createConnection(sysCtx(tx), {
+      name: `Unite ${++seq}`,
+      environment: 'sandbox',
+      credentialRef: ref,
+    });
+    const locations: Place[] = [];
+    for (const id of [...locationIds].sort()) {
+      const clinic = String(100 + ++seq);
+      sim.seedClinics([{ ClinicId: clinic, Name: 'Clinic U' }]);
+      sim.seedDoctors([{ DoctorId: '11', ClinicId: clinic, Name: 'Dr U' }]);
+      await bindLocation(sysCtx(tx), conn.id, { locationId: id, externalClinicId: clinic });
+      locations.push({ id, clinic });
+    }
+    return { connectionId: conn.id, locations };
+  });
+}
+const publish = (w: Pick<World, 'tenantId' | 'member'>, on: string, template: string, before?: number) =>
+  t.db.withTenant(w.tenantId, (tx) =>
+    publishWorkflow(
+      tx,
+      {
+        clock,
+        access: createAccess({ tx, catalogue, actor: w.member, clock }),
+        automation: runtime.automation,
+        actor: w.member,
+        correlationId: uuidv7(),
+      },
+      {
+        name: `wf-uread-${++seq}`,
+        triggerEvent: on,
+        definition: {
+          steps: [
+            ...(before === undefined
+              ? []
+              : [
+                  {
+                    id: 'wait',
+                    type: 'wait_anchor' as const,
+                    anchor: 'booking.starts_at' as const,
+                    offsetMs: before,
+                  },
+                ]),
+            {
+              id: 'send',
+              type: 'action' as const,
+              action: 'send_message',
+              guards: [before === undefined ? 'not_rebooked' : 'booking_active'],
+              params: {
+                template,
+                language: 'en',
+                category: 'transactional',
+                ...(before === undefined ? { recipients: 'cancelled' } : {}),
+                var_name: 'first_name',
+                var_time: 'appointment_time',
+                var_where: 'location_name',
+              },
+            },
+          ],
+        },
+        allowChained: false,
+      },
+    ),
+  );
+async function world(label: string, nLocations = 1): Promise<World> {
+  const { tenantId } = await makeTenant(t.db, `Unite read ${label} ${++seq}`, 'AE');
+  const m = await addStaffMember(t.db, testKeys(), { tenantId, email: `uread-${seq}@example.invalid` });
+  const member = { kind: 'membership' as const, id: m.membershipId };
+  await grantPermissions(t.db, tenantId, member, [
+    'workflows.publish',
+    'conversations.manage',
+    'export.run',
+    'health_data.view',
+    'sensitive_data.view',
+    'revenue.view',
+  ]);
+  const channel = createSimulatedChannel({ clock });
+  const wa = await t.db.withConnector(tenantId, async (tx) =>
+    createWhatsAppConnection(tx, {
+      routeId: await connectRoute(tx, 'gallabox', `digest-uread-${seq}-${uuidv7()}`),
+      phoneNumberId: `pn_uread_${seq}`,
+      displayPhone: '+971500000000',
+      wabaId: `waba_uread_${seq}`,
+    }),
+  );
+  channels.set(wa, channel);
+  const ids = await t.db.withTenant(tenantId, async (tx) => {
+    for (let i = 1; i < nLocations; i++)
+      await sql`insert into platform.location (name, country_code, time_zone, phone_country)
+                values (${`Branch ${i}`}, 'AE', 'Asia/Dubai', 'AE')`.execute(tx.db);
+    const ls = await tx.db.selectFrom('platform.location').select('id').execute();
+    for (const l of ls)
+      await sql`insert into inbound.connection_location (connection_id, location_id)
+                values (${wa}, ${l.id})`.execute(tx.db);
+    for (const name of ['appointment_reminder', 'visit_cancelled']) {
+      channel.controls.setTemplate({
+        providerTemplateId: `tp_${name}`,
+        name,
+        language: 'en',
+        category: 'UTILITY',
+        status: 'APPROVED',
+      });
+      await registerTemplate(
+        tx,
+        {
+          connection_id: wa,
+          meta_status: 'APPROVED',
+          template_name: name,
+          language: 'en',
+          meta_category: 'UTILITY',
+          platform_category: 'transactional',
+        },
+        clock,
+      );
+    }
+    return ls.map((l) => l.id);
+  });
+  const w = { tenantId, member, channel, ...(await connectUnite(tenantId, ids)) };
+  await publish(w, 'booking.created', 'appointment_reminder', -2 * HOUR);
+  await publish(w, 'booking.cancelled', 'visit_cancelled');
+  await poll(); // the first load: what comes after it is news
+  return w;
+}
+
+const pools = (['a', 'b', 'c', 'd', 'e'] as const).map(
+  (pool) => () =>
+    new WorkerPool(t.db, registry, clock, {
+      pool,
+      workerId: `uread-${pool}`,
+      concurrency: 4,
+      holdsPermission: (tx, membershipId, permission, locationId) =>
+        createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }).can(
+          permission,
+          locationId ?? undefined,
+        ),
+    }),
+);
+async function drain(): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    let n = 0;
+    for (const p of pools) n += (await p().runOnce()).length;
+    if (n === 0) return;
+  }
+  throw new Error('queue did not drain');
+}
+/** twenty minutes of the clock: the near window is polled, also when another window had the connection's turn first */
+async function poll(): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    clock.advance(5 * 60_000);
+    await drain();
+  }
+}
+async function live(hours: number): Promise<void> {
+  for (let i = 0; i < hours * 2; i++) {
+    clock.advance(HOUR / 2);
+    await drain();
+  }
+}
+const sentTo = (w: World, a: UniteAppointment) =>
+  w.channel.controls.messages
+    .map((m) => JSON.stringify(m))
+    .filter((m) => m.includes(a.PatientMobile.slice(1)))
+    .map((m) => (m.includes('visit_cancelled') ? 'cancelled' : 'reminder'));
+const rows = async <T = Record<string, unknown>>(q: string, p: unknown[]): Promise<T[]> =>
+  (await root.query(q, p)).rows as T[];
+const count = async (table: string, tenantId: string, where = 'true'): Promise<number> =>
+  (
+    await rows<{ n: number }>(`select count(*)::int as n from ${table} where tenant_id = $1 and ${where}`, [
+      tenantId,
+    ])
+  )[0]?.n ?? -1;
+interface Visit {
+  id: string;
+  status: string;
+  starts_at: Date;
+  sync_state: string;
+  contact_id: string;
+  attendee: string;
+  version: number;
+}
+const visit = async (tenantId: string, a: UniteAppointment): Promise<Visit> =>
+  (
+    await rows<Visit>(
+      `select b.id, b.status, b.starts_at, b.version, l.sync_state, at.contact_id, at.id as attendee
+         from platform.booking b
+         join platform.booking_external_link l on l.tenant_id = b.tenant_id and l.booking_id = b.id
+         join platform.booking_attendee at on at.tenant_id = b.tenant_id and at.booking_id = b.id
+        where b.tenant_id = $1 and l.appointment_id = $2`,
+      [tenantId, a.AppointmentId],
+    )
+  )[0] as Visit;
+/** the rows a read may touch, for "nothing changed": of one Location, or of the whole tenant with its feed, audit and work */
+async function picture(tenantId: string, locationId?: string): Promise<string> {
+  const at = locationId ? `and x.location_id = '${locationId}'` : '';
+  const via = locationId
+    ? `and exists (select 1 from platform.booking b where b.id = x.booking_id and b.location_id = '${locationId}')`
+    : '';
+  const tables: [string, string][] = [
+    ['platform.booking', at],
+    ['platform.booking_attendee', via],
+    ['platform.booking_external_link', via],
+    ['platform.sync_attention_item', at],
+    ['platform.unite_window_state', at],
+    ['platform.business_event', ''],
+    ['platform.erasure_ledger', ''],
+  ];
+  if (!locationId)
+    tables.push(
+      ['contact.contact', ''],
+      ['platform.workflow_run', ''],
+      ['platform.change_entry', ''],
+      ['platform.audit_log', ''],
+      ['platform.work_item', ''],
+    );
+  const out: unknown[] = [];
+  for (const [table, where] of tables)
+    out.push(
+      table,
+      await rows(
+        `select to_jsonb(x) as j from ${table} x where x.tenant_id = $1 ${where} order by to_jsonb(x)::text`,
+        [tenantId],
+      ),
+    );
+  return JSON.stringify(out);
+}
+const command = (tenantId: string) => ({ tenantId, reason: 'restore', ...OPS, clock, registry });
+const enter = (tenantId: string) => startMaintenance(t.db, command(tenantId));
+const reopen = (tenantId: string) => endMaintenance(t.db, command(tenantId));
+async function takeExport(w: World): Promise<string> {
+  const { id } = await t.db.withTenant(w.tenantId, (tx) =>
+    requestExport(tx, { registry, clock }, { membershipId: w.member.id, correlationId: uuidv7() }),
+  );
+  await drain();
+  return id;
+}
+/** the disaster: every booking of the clinic is lost (its runs and messages are not) */
+async function lose(tenantId: string): Promise<void> {
+  const c = await t.raw('postgres');
+  await c.query('set session_replication_role = replica');
+  for (const table of ['booking_external_link', 'booking_resource', 'booking_attendee', 'booking'])
+    await c.query(`delete from platform.${table} where tenant_id = $1`, [tenantId]);
+  await c.query('set session_replication_role = origin');
+}
+const restore = (w: World, exportId: string) =>
+  restoreTenant(
+    { db: t.db, clock, registry, files },
+    { tenantId: w.tenantId, exportId, confirm: true, ...OPS },
+  );
+const deps = (over: Partial<UniteReadDeps> = {}): UniteReadDeps => ({
+  ...uniteReadDeps({
+    db: t.db,
+    clock,
+    runtime: toolRuntime,
+    config: { unite: hosts, retention: { fingerprintRootKey: ROOT_KEY } } as never,
+    secrets,
+    fetch: uniteFetch,
+    pacerGapMs: 0,
+  }),
+  ...over,
+});
+/** The step. It asks Unite for a login and for the appointment list, and for nothing else, in every test. */
+async function read(tenantId: string, o: { deps?: UniteReadDeps; dry?: boolean } = {}) {
+  const from = fake.calls.length;
+  try {
+    return await readUniteBeforeReopen(o.deps ?? deps(), { tenantId, confirm: o.dry !== true, ...OPS });
+  } finally {
+    for (const c of fake.calls.slice(from))
+      expect(c).toMatch(
+        /^(POST|GET) \/gateway\/(authorize|refreshtoken)$|^GET \/gateway\/getallappointments$/,
+      );
+  }
+}
+const state = async (tenantId: string) => {
+  const s = await t.db.withTenant(tenantId, (tx) => uniteReadState(tx));
+  return s && Object.fromEntries(s);
+};
+const codeOf = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+    return 'ok';
+  } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code !== 'string') throw e;
+    return code;
+  }
+};
+const instant = (a: UniteAppointment): string => {
+  const now = sim.getAppointment(a.AppointmentId) as UniteAppointment;
+  return new Date(`${now.StartTime.replace(' ', 'T')}:00+04:00`).toISOString();
+};
+const MESSAGE_WORK = "kind in ('workflow.event', 'workflow.timer', 'messaging.send')";
+
+// ====================================================================================================================
+describe('a restored clinic is brought to what Unite says before it reopens', () => {
+  it('cancelled, moved, new and vanished visits are corrected and listed; no event, no run and no message comes from it, also after the reopening; a clinic reopened without the read sends the second message', async () => {
+    const w = await world('main');
+    const without = await world('without');
+    const place = w.locations[0] as Place;
+    const make = async (x: World) => {
+      const { clinic } = x.locations[0] as Place;
+      const told = appoint(clinic, 60);
+      const later = appoint(clinic, 50);
+      const kept = appoint(clinic, 40);
+      const gone = appoint(clinic, 45);
+      await poll();
+      const exportId = await takeExport(x);
+      cancelInUnite(told);
+      await poll();
+      await poll(); // the grace hold of a cancellation is over: the patient is told
+      expect(sentTo(x, told)).toEqual(['cancelled']);
+      moveInUnite(later, 70);
+      await poll();
+      await lose(x.tenantId);
+      await enter(x.tenantId);
+      await restore(x, exportId);
+      expect((await visit(x.tenantId, told)).status).toBe('booked'); // the old state is back
+      return { told, later, kept, gone, clinic };
+    };
+    const b = await make(without);
+    const a = await make(w);
+    // while the clinic is closed: one more visit is made, one disappears
+    const fresh = appoint(a.clinic, 55);
+    sim.deleteAppointment(a.gone.AppointmentId);
+
+    const feedBefore = (
+      await rows<{ id: string }>('select id::text as id from platform.change_entry where tenant_id = $1', [
+        w.tenantId,
+      ])
+    ).map((r) => r.id);
+    const before = {
+      events: await count('platform.business_event', w.tenantId),
+      runs: await count('platform.workflow_run', w.tenantId),
+      work: await count('platform.work_item', w.tenantId, MESSAGE_WORK),
+      whole: await picture(w.tenantId),
+      other: await picture(without.tenantId),
+    };
+    const calls = fake.calls.length;
+    const dry = await read(w.tenantId, { dry: true });
+    expect(dry).toMatchObject({
+      dryRun: true,
+      skipped: false,
+      locations: [{ outcome: 'ready' }],
+      changes: [],
+    });
+    expect(fake.calls.length).toBe(calls);
+    expect(await picture(w.tenantId)).toBe(before.whole);
+    expect(await state(w.tenantId)).toBeNull();
+
+    const report = await read(w.tenantId);
+    expect(fake.calls.length).toBeGreaterThan(calls);
+    expect(report.locations).toEqual([
+      { locationId: place.id, outcome: 'complete', reason: null, appointments: 4 },
+    ]);
+    const told = await visit(w.tenantId, a.told);
+    const later = await visit(w.tenantId, a.later);
+    const gone = await visit(w.tenantId, a.gone);
+    const made = await visit(w.tenantId, fresh);
+    expect(told.status).toBe('cancelled');
+    expect(later.status).toBe('booked');
+    expect(later.starts_at.toISOString()).toBe(instant(a.later));
+    expect(gone).toMatchObject({ status: 'booked', sync_state: 'missing_in_external' });
+    expect(made.status).toBe('booked');
+    // the list for staff: the four, and nothing about the visit that did not change
+    expect(report.changes.map((c) => [c.bookingId, c.what, c.status]).sort()).toEqual(
+      [
+        [told.id, 'changed', 'cancelled'],
+        [later.id, 'changed', 'booked'],
+        [gone.id, 'missing', 'booked'],
+        [made.id, 'new', 'booked'],
+      ].sort(),
+    );
+    expect(await state(w.tenantId)).toEqual({ [place.id]: 'complete' });
+    // no event, no run, no message work; every feed entry of the read says `restore`, attention items and contacts too
+    expect(await count('platform.business_event', w.tenantId)).toBe(before.events);
+    expect(await count('platform.workflow_run', w.tenantId)).toBe(before.runs);
+    expect(await count('platform.work_item', w.tenantId, MESSAGE_WORK)).toBe(before.work);
+    const feed = await rows<{ entity_type: string; origin: string }>(
+      `select distinct entity_type, origin from platform.change_entry
+        where tenant_id = $1 and not (id::text = any($2)) order by 1`,
+      [w.tenantId, feedBefore],
+    );
+    expect(new Set(feed.map((f) => f.origin))).toEqual(new Set(['restore']));
+    expect(feed.map((f) => f.entity_type)).toEqual(
+      expect.arrayContaining(['booking', 'contact', 'sync_attention_item']),
+    );
+    // the other clinic, which is on the same Unite, is untouched
+    expect(await picture(without.tenantId)).toBe(before.other);
+
+    // a second read changes nothing more, and its list is whole
+    const again = await read(w.tenantId);
+    expect(again.changes).toEqual(report.changes);
+    expect((await visit(w.tenantId, a.gone)).sync_state).toBe('missing_in_external');
+
+    await reopen(w.tenantId);
+    await reopen(without.tenantId);
+    await live(80);
+    expect(sentTo(without, b.told)).toEqual(['cancelled', 'cancelled']); // the harm this step prevents
+    expect(sentTo(w, a.told)).toEqual(['cancelled']);
+    expect(sentTo(w, fresh)).toEqual([]); // no run was started for it (M12-02c sets its reminder up)
+    expect(sentTo(w, a.kept)).toEqual(['reminder']); // the clinic does send
+    expect(sentTo(w, a.later)).toEqual(['reminder']);
+    expect(await state(w.tenantId)).toBeNull(); // reopened: the result is no longer valid
+  }, 240_000);
+
+  it('a visit that was not lost and moved EARLIER in Unite: the reminder that waits follows it; one cancelled there gets none', async () => {
+    const w = await world('earlier');
+    const { clinic } = w.locations[0] as Place;
+    const early = appoint(clinic, 72);
+    const off = appoint(clinic, 30);
+    await poll();
+    await enter(w.tenantId);
+    moveInUnite(early, 26);
+    cancelInUnite(off);
+    const report = await read(w.tenantId);
+    expect(report.changes).toHaveLength(2);
+    await reopen(w.tenantId);
+    await live(23);
+    expect(sentTo(w, early)).toEqual([]);
+    await live(2);
+    expect(sentTo(w, early)).toEqual(['reminder']);
+    await live(50);
+    expect(sentTo(w, early)).toEqual(['reminder']);
+    expect(sentTo(w, off)).toEqual([]);
+  }, 180_000);
+
+  it('a cancelled and a new visit of one patient are not joined by the read, even with one open lead: staff are asked', async () => {
+    const w = await world('rebook');
+    const { id: locationId, clinic } = w.locations[0] as Place;
+    const old = appoint(clinic, 48);
+    await poll();
+    const o = await visit(w.tenantId, old);
+    const inquiry = await t.db.withTenant(w.tenantId, async (tx) => {
+      const c = {
+        ...sysCtx(tx),
+        actor: { actorType: 'membership' as const, actorId: w.member.id, correlationId: uuidv7() },
+      };
+      await ensureInquirySetup(c);
+      const i = await createInquiry(c, { contactId: o.contact_id, locationId });
+      await linkAttendee(c, i.id, { bookingAttendeeId: o.attendee, method: 'exact' });
+      return i.id;
+    });
+    await enter(w.tenantId);
+    const events = await count('platform.business_event', w.tenantId);
+    cancelInUnite(old);
+    const next = appoint(clinic, 90, { PatientPIN: old.PatientPIN, PatientMobile: old.PatientMobile });
+    const report = await read(w.tenantId);
+    const n = await visit(w.tenantId, next);
+    expect(n.contact_id).toBe(o.contact_id);
+    expect(report.changes.map((c) => [c.bookingId, c.what])).toEqual(
+      expect.arrayContaining([
+        [o.id, 'changed'],
+        [n.id, 'new'],
+      ]),
+    );
+    expect(report.changes.map((c) => c.what)).toContain('possible_rebooking');
+    expect(await count('platform.business_event', w.tenantId)).toBe(events);
+    expect(await count('platform.booking', w.tenantId, 'rebooked_booking_id is not null')).toBe(0);
+    expect(await count('inquiry.attendee_link', w.tenantId, `inquiry_id = '${inquiry}'`)).toBe(1);
+  }, 60_000);
+});
+
+describe('a read that cannot be trusted changes nothing for that Location', () => {
+  it.each([
+    ['timeout', 'timeout'],
+    ['partial_response', 'shape'], // cut off in the middle: the client cannot read it
+    ['shape_error', 'shape'],
+    ['cancelled list', 'timeout'],
+    ['outage', 'timeout'],
+    ['auth', 'auth'],
+  ] as const)(
+    '%s: the first Location is left exactly as it was and is reported as not done; the second is done; the next run finishes',
+    async (fault, reason) => {
+      const w = await world(`fault-${fault.replace(' ', '-')}`, 2);
+      const [one, two] = w.locations as [Place, Place];
+      const a = appoint(one.clinic, 48);
+      const b = appoint(two.clinic, 48);
+      await poll();
+      await enter(w.tenantId);
+      cancelInUnite(a);
+      cancelInUnite(b);
+      const before = await picture(w.tenantId, one.id);
+      let armed = true;
+      onList = (clinic) => {
+        if (fault === 'outage') sim.setOutage(clinic === one.clinic);
+        else if (clinic !== one.clinic) return;
+        else if (fault === 'auth') fake.reject401('/gateway/getallappointments', 1);
+        else if (armed) {
+          armed = false;
+          if (fault === 'cancelled list') sim.injectCancelledListFault('timeout');
+          else sim.injectFault(fault);
+        }
+      };
+      const r = await read(w.tenantId);
+      expect(r.locations).toEqual([
+        { locationId: one.id, outcome: 'not_done', reason, appointments: null },
+        { locationId: two.id, outcome: 'complete', reason: null, appointments: 1 },
+      ]);
+      expect(await picture(w.tenantId, one.id)).toBe(before);
+      expect((await visit(w.tenantId, b)).status).toBe('cancelled');
+      expect(await state(w.tenantId)).toEqual({ [one.id]: 'not_done', [two.id]: 'complete' });
+      onList = undefined;
+      sim.setOutage(false);
+      expect((await read(w.tenantId)).locations.map((l) => l.outcome)).toEqual(['complete', 'complete']);
+      expect((await visit(w.tenantId, a)).status).toBe('cancelled');
+      expect(await state(w.tenantId)).toEqual({ [one.id]: 'complete', [two.id]: 'complete' });
+    },
+    60_000,
+  );
+
+  it('too many visits missing at once, a write to Unite without a known result, a paused connection, a change that cannot be stored: not done, nothing changed', async () => {
+    const w = await world('doubt');
+    const { id, clinic } = w.locations[0] as Place;
+    const all = Array.from({ length: 8 }, (_, i) => appoint(clinic, 48 + i));
+    const last = all[7] as UniteAppointment;
+    await poll();
+    await enter(w.tenantId);
+    cancelInUnite(last);
+    const before = await picture(w.tenantId, id);
+    const reason = async (over: Partial<UniteReadDeps> = {}) =>
+      (await read(w.tenantId, { deps: deps(over) })).locations[0]?.reason;
+    // refused after the booking was already changed in the same transaction
+    expect(await reason({ followBooking: () => Promise.reject(new Error('refused')) })).toBe('apply_failed');
+    expect(await picture(w.tenantId, id)).toBe(before);
+    for (const a of all.slice(0, 6)) sim.deleteAppointment(a.AppointmentId);
+    expect(await reason()).toBe('mass_absence');
+    await root.query(
+      `insert into platform.external_operation
+         (tenant_id, unite_connection_id, booking_id, appointment_key, kind, correlation_id, state)
+       values ($1, $2, $3, $4, 'reschedule', $5, 'outcome_unknown')`,
+      [w.tenantId, w.connectionId, (await visit(w.tenantId, last)).id, last.AppointmentId, uuidv7()],
+    );
+    expect(await reason()).toBe('write_open');
+    await root.query("update platform.unite_connection set health = 'paused' where tenant_id = $1", [
+      w.tenantId,
+    ]);
+    expect(await reason()).toBe('connection_unhealthy');
+    expect(await picture(w.tenantId, id)).toBe(before);
+    expect(await state(w.tenantId)).toEqual({ [id]: 'not_done' });
+  }, 60_000);
+});
+
+describe('stopped, repeated, or crossed by another command', () => {
+  it('a crash after the first Location: not finished; the second run finishes, changes nothing twice, and its list holds both', async () => {
+    const w = await world('crash', 2);
+    const [one, two] = w.locations as [Place, Place];
+    const a = appoint(one.clinic, 48);
+    const b = appoint(two.clinic, 48);
+    await poll();
+    await enter(w.tenantId);
+    cancelInUnite(a);
+    cancelInUnite(b);
+    let dead = false;
+    const dying = new Proxy(t.db, {
+      get: (db, k: keyof Database) => {
+        const f = db[k] as unknown;
+        if (typeof f !== 'function') return f;
+        return (...x: unknown[]) =>
+          dead
+            ? Promise.reject(new Error('the process died'))
+            : (f as (...y: unknown[]) => unknown).apply(db, x);
+      },
+    });
+    onList = (clinic) => {
+      if (clinic === two.clinic) dead = true;
+    };
+    await expect(read(w.tenantId, { deps: deps({ db: dying }) })).rejects.toThrow('the process died');
+    onList = undefined;
+    const first = await visit(w.tenantId, a);
+    expect(first.status).toBe('cancelled');
+    expect((await visit(w.tenantId, b)).status).toBe('booked');
+    expect(await state(w.tenantId)).toBeNull(); // the reminders step may not start
+    clock.advance(5 * 60_000); // the dead process held the connection's turn: that ends by itself
+    const r = await read(w.tenantId);
+    expect(r.locations.map((l) => l.outcome)).toEqual(['complete', 'complete']);
+    const second = await visit(w.tenantId, b);
+    expect(second.status).toBe('cancelled');
+    expect(r.changes.map((c) => c.bookingId).sort()).toEqual([first.id, second.id].sort());
+    expect((await visit(w.tenantId, a)).version).toBe(first.version);
+  }, 60_000);
+
+  it('refused outside maintenance; reopened while Unite answers: nothing is applied; a newer answer applied meanwhile: the older one is not; a new restore or a new maintenance needs a new read', async () => {
+    const w = await world('cross');
+    const { id, clinic } = w.locations[0] as Place;
+    const a = appoint(clinic, 48);
+    await poll();
+    expect(await codeOf(read(w.tenantId))).toBe('not_in_maintenance');
+    expect(await codeOf(read(uuidv7()))).toBe('unknown_tenant');
+    const exportId = await takeExport(w);
+    await enter(w.tenantId);
+    cancelInUnite(a);
+    let once: (() => Promise<unknown>) | undefined = () => reopen(w.tenantId);
+    onList = async () => {
+      const f = once;
+      once = undefined;
+      await f?.();
+    };
+    expect(await codeOf(read(w.tenantId))).toBe('not_in_maintenance');
+    expect((await visit(w.tenantId, a)).status).toBe('booked');
+    await enter(w.tenantId);
+    once = async () => {
+      await reopen(w.tenantId);
+      await enter(w.tenantId);
+    };
+    expect(await codeOf(read(w.tenantId))).toBe('changed_meanwhile');
+    expect((await visit(w.tenantId, a)).status).toBe('booked');
+    // another read, or a change of the connection, was applied since this one was asked
+    once = () =>
+      root.query('update platform.unite_connection set version = version + 1 where tenant_id = $1', [
+        w.tenantId,
+      ]);
+    expect((await read(w.tenantId)).locations[0]).toMatchObject({ reason: 'connection_changed' });
+    expect((await visit(w.tenantId, a)).status).toBe('booked');
+    expect((await read(w.tenantId)).locations[0]?.outcome).toBe('complete');
+    expect((await visit(w.tenantId, a)).status).toBe('cancelled');
+    expect(await state(w.tenantId)).toEqual({ [id]: 'complete' });
+    clock.advance(1000);
+    await restore(w, exportId);
+    expect(await state(w.tenantId)).toBeNull();
+    await read(w.tenantId);
+    expect(await state(w.tenantId)).toEqual({ [id]: 'complete' });
+    await reopen(w.tenantId);
+    await enter(w.tenantId);
+    expect(await state(w.tenantId)).toBeNull();
+  }, 60_000);
+
+  it('while one Location is applied the clinic cannot be reopened: the reopening waits for the lifecycle lock', async () => {
+    const w = await world('lock');
+    const { clinic } = w.locations[0] as Place;
+    const a = appoint(clinic, 48);
+    await poll();
+    await enter(w.tenantId);
+    cancelInUnite(a);
+    // started outside the read's transaction, as another operator's command is
+    let start = () => {};
+    let opened = false;
+    const opening = new Promise<void>((go) => {
+      start = go;
+    })
+      .then(() => reopen(w.tenantId))
+      .then(() => {
+        opened = true;
+      });
+    let openedDuringApply = true;
+    const base = deps();
+    const r = await read(w.tenantId, {
+      deps: {
+        ...base,
+        followBooking: async (tx, id, corr) => {
+          start();
+          await new Promise((done) => setTimeout(done, 300));
+          openedDuringApply = opened;
+          await base.followBooking(tx, id, corr);
+        },
+      },
+    }).then(
+      () => 'ok',
+      (e: { code?: string }) => e.code,
+    );
+    await opening;
+    expect(openedDuringApply).toBe(false);
+    expect(opened).toBe(true);
+    expect(r).toBe('not_in_maintenance'); // the run could not be closed as finished
+    expect((await visit(w.tenantId, a)).status).toBe('cancelled');
+  }, 60_000);
+
+  it('a clinic without an active Unite connection: skipped and said, and that counts as done', async () => {
+    const { tenantId } = await makeTenant(t.db, `Unite read none ${++seq}`, 'AE');
+    await enter(tenantId);
+    const calls = fake.calls.length;
+    expect(await read(tenantId)).toMatchObject({ skipped: true, locations: [], changes: [] });
+    expect(fake.calls.length).toBe(calls);
+    expect(await state(tenantId)).toEqual({});
+  });
+});
+
+describe('an erased person does not come back', () => {
+  const erase = async (w: World, contactId: string) => {
+    await t.db.withTenant(w.tenantId, (tx) =>
+      eraseContact(sysCtx(tx), contactId, {
+        keys: fpKeys,
+        grants: new Grants(
+          ['locations.view', 'contacts.view', 'retention_hold.view', 'retention.manage'].map(
+            (permission) => ({
+              permission,
+              scope: { type: 'tenant' as const },
+            }),
+          ),
+        ),
+        messages: createMessageErasure(fpKeys),
+      }),
+    );
+    await drain();
+  };
+
+  it('in place: erased after the export, still in Unite: no patient, no visit, staff are told; without the erasure key nothing is read', async () => {
+    const w = await world('erased');
+    const { id: locationId, clinic } = w.locations[0] as Place;
+    const a = appoint(clinic, 48);
+    const other = appoint(clinic, 49);
+    await poll();
+    const exportId = await takeExport(w);
+    await erase(w, (await visit(w.tenantId, a)).contact_id);
+    await lose(w.tenantId);
+    await enter(w.tenantId);
+    await restore(w, exportId);
+    expect(await visit(w.tenantId, a)).toBeUndefined();
+    const contacts = await count('contact.contact', w.tenantId);
+    const calls = fake.calls.length;
+    expect(await codeOf(read(w.tenantId, { deps: deps({ keys: undefined }) }))).toBe('erasure_key_missing');
+    expect(fake.calls.length).toBe(calls);
+    const r = await read(w.tenantId);
+    expect(r.changes).toEqual([
+      { locationId, bookingId: null, what: 'erased_patient', status: null, startsAt: null },
+    ]);
+    expect(await visit(w.tenantId, a)).toBeUndefined();
+    expect((await visit(w.tenantId, other)).status).toBe('booked');
+    expect(await count('contact.contact', w.tenantId)).toBe(contacts);
+  }, 60_000);
+
+  it('a move: skipped until the new tenant is connected; refused for a Location whose visits have no link; after the same move again it is read, nothing is there twice, and a person erased in the old tenant stays away, also in the polls after the reopening', async () => {
+    const w = await world('move');
+    const { id: locationId, clinic } = w.locations[0] as Place;
+    const gone = appoint(clinic, 60);
+    const kept = appoint(clinic, 61);
+    const off = appoint(clinic, 62);
+    await poll();
+    await erase(w, (await visit(w.tenantId, gone)).contact_id);
+    const exportId = await takeExport(w);
+    await enter(w.tenantId);
+    // the erased person has a new appointment in Unite, not read yet
+    const back = appoint(clinic, 63, { PatientMobile: gone.PatientMobile });
+    cancelInUnite(off);
+    const { tenantId: to } = await makeTenant(t.db, `Unite read target ${++seq}`, 'AE');
+    await enter(to);
+    const move = () =>
+      moveTenant(
+        { db: t.db, clock, registry, files },
+        { fromTenantId: w.tenantId, exportId, toTenantId: to, confirm: true, ...OPS },
+      );
+    await move();
+    expect(await codeOf(read(w.tenantId))).toBe('moved_out');
+    expect(await read(to)).toMatchObject({ skipped: true });
+    expect(await state(to)).toEqual({});
+
+    // connected as M12-02e will do it: under the connection id of the old tenant (one row per tenant), so the links fit
+    await root.query(
+      `insert into platform.unite_connection (tenant_id, id, name, environment, credential_ref, fallback_service_id)
+       select $1, c.id, c.name, c.environment, c.credential_ref, c.fallback_service_id
+         from platform.unite_connection c where c.tenant_id = $2`,
+      [to, w.tenantId],
+    );
+    await root.query(
+      `insert into platform.location_booking_connection
+         (tenant_id, location_id, provider, unite_connection_id, external_clinic_id)
+       select $1, location_id, provider, unite_connection_id, external_clinic_id
+         from platform.location_booking_connection where tenant_id = $2`,
+      [to, w.tenantId],
+    );
+    expect(await state(to)).toEqual({ [locationId]: 'not_done' }); // connected after the skip
+    const bookings = await count('platform.booking', to);
+    expect((await read(to)).locations[0]?.reason).toBe('bookings_without_link');
+    expect(await count('platform.booking', to)).toBe(bookings);
+
+    clock.advance(1000);
+    await move();
+    const contacts = await count('contact.contact', to);
+    const r = await read(to);
+    expect(r.locations[0]).toEqual({
+      locationId,
+      outcome: 'complete',
+      reason: null,
+      appointments: 4,
+    });
+    expect(await count('platform.booking', to)).toBe(bookings); // nothing twice
+    expect(await count('contact.contact', to)).toBe(contacts);
+    expect((await visit(to, off)).status).toBe('cancelled');
+    expect((await visit(to, kept)).status).toBe('booked');
+    expect(await visit(to, back)).toBeUndefined();
+    expect(r.changes.map((c) => c.what)).toEqual(expect.arrayContaining(['changed', 'erased_patient']));
+    expect(await count('platform.business_event', to)).toBe(0);
+    expect(await count('platform.erasure_ledger', to)).toBe(1);
+
+    const calls = fake.count('/gateway/getallappointments');
+    await reopen(to);
+    await t.db.withTenant(to, async (tx) => {
+      for (const kind of ['near', 'nightly'] as const) {
+        const w2 = await tx.db
+          .insertInto('platform.unite_window_state')
+          .values({
+            unite_connection_id: w.connectionId,
+            location_id: locationId,
+            window_kind: kind,
+            next_due_at: clock.now(),
+          })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+        await enqueueWindowPoll(
+          tx,
+          registry,
+          clock,
+          { id: w2.id, connectionId: w.connectionId, locationId, kind },
+          clock.now(),
+        );
+      }
+    });
+    await poll();
+    expect(fake.count('/gateway/getallappointments')).toBeGreaterThan(calls);
+    expect(await visit(to, back)).toBeUndefined();
+    expect(await count('contact.contact', to)).toBe(contacts);
+  }, 120_000);
+
+  it('the target of a move that has not finished is not read', async () => {
+    const { tenantId: source } = await makeTenant(t.db, `Unite read half source ${++seq}`, 'AE');
+    const { tenantId } = await makeTenant(t.db, `Unite read half ${++seq}`, 'AE');
+    await enter(tenantId);
+    await root.query('update platform.tenant set move_source = $1 where id = $2', [source, tenantId]);
+    expect(await codeOf(read(tenantId))).toBe('move_unfinished');
+  });
+});
