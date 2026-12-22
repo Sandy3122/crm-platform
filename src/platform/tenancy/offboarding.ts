@@ -595,8 +595,7 @@ export async function recordWebhookRemovedByHand(
   db: Database,
   a: OffboardingActor & { connectionId: string },
 ): Promise<void> {
-  checkActor(a);
-  await refuseUnlessDeleting(db, a.tenantId);
+  await refuseUnlessDeleting(db, a);
   await db.withProvisioner(a.tenantId, async (tx) => {
     await recordEvent(tx, {
       at: (a.clock ?? systemClock).now(),
@@ -618,8 +617,10 @@ export async function recordWebhookRemovedByHand(
   });
 }
 
-/** Refuses unless the tenant's deletion (step 5) has begun and not finished. */
-export async function refuseUnlessDeleting(db: Database, tenantId: string): Promise<void> {
+/** Refuses unless the operator and the ticket are given and the tenant's deletion (step 5) has begun and not finished. */
+export async function refuseUnlessDeleting(db: Database, a: OffboardingActor): Promise<void> {
+  checkActor(a);
+  const { tenantId } = a;
   const s = await liveStatus(db, tenantId);
   if (s.state !== 'offboarding' || s.step !== 5) throw new OffboardingRefused('out_of_order');
   if (await hasOpenHold(db, tenantId)) throw new OffboardingRefused('retention_hold');

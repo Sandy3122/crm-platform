@@ -198,7 +198,7 @@ export async function webhookRemovedByHand(
   o: Pick<OffboardingOutsideOptions, 'db' | 'clock' | 'secrets'>,
   a: OffboardingActor & { connectionId: string },
 ): Promise<void> {
-  await refuseUnlessDeleting(o.db, a.tenantId);
+  await refuseUnlessDeleting(o.db, a);
   const secrets = o.secrets;
   if (!secrets || !isUuid(a.connectionId)) throw new OffboardingRefused('not_by_hand');
   const done = await removeConnectionByHand(o, a.tenantId, a.connectionId, {
