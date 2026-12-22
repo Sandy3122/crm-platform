@@ -751,32 +751,50 @@ describe('(h) idempotence and atomicity', () => {
   });
 });
 
-describe('(i) a paused tenant holds the item until the pause ends', () => {
-  it.each([
-    ['suspended', 'suspended', 'normal'],
-    ['maintenance', 'active', 'maintenance'],
-  ])(
-    'a %s tenant: nothing is processed while paused, it runs once when the pause ends',
-    async (_l, state, mode) => {
-      const tn = await newTenant(`Inbound ${_l}`);
-      const from = '971500000091';
-      await setTenant(tn.tenantId, state, mode);
-      try {
-        const inboxId = await send(tn, { from, name: 'Paused Synthetic' });
-        expect(await drain()).toBe(0);
-        expect((await inboxState(tn, inboxId)).processed).toBe(false);
-        expect(await contactCount(tn)).toBe(0);
-        expect(await convCount(tn)).toBe(0);
-        await setTenant(tn.tenantId, 'active', 'normal');
-        expect(await drain()).toBe(1);
-        expect((await inboxState(tn, inboxId)).processed).toBe(true);
-        expect(await contactsOn(tn, from)).toHaveLength(1);
-        expect(await drain()).toBe(0);
-      } finally {
-        await setTenant(tn.tenantId, 'active', 'normal');
-      }
-    },
-  );
+describe('(i) a paused tenant', () => {
+  // M11-07 (PADR-098 point 1): maintenance holds the item; a SUSPENDED tenant's item runs (STOP, booking replies and the
+  // holding reply must work), without starting an automation (no message.received event).
+  it('a maintenance tenant: nothing is processed while paused, it runs once when the pause ends', async () => {
+    const tn = await newTenant('Inbound maintenance');
+    const from = '971500000091';
+    await setTenant(tn.tenantId, 'active', 'maintenance');
+    try {
+      const inboxId = await send(tn, { from, name: 'Paused Synthetic' });
+      expect(await drain()).toBe(0);
+      expect((await inboxState(tn, inboxId)).processed).toBe(false);
+      expect(await contactCount(tn)).toBe(0);
+      expect(await convCount(tn)).toBe(0);
+      await setTenant(tn.tenantId, 'active', 'normal');
+      expect(await drain()).toBe(1);
+      expect((await inboxState(tn, inboxId)).processed).toBe(true);
+      expect(await contactsOn(tn, from)).toHaveLength(1);
+      expect(await drain()).toBe(0);
+    } finally {
+      await setTenant(tn.tenantId, 'active', 'normal');
+    }
+  });
+
+  it('a suspended tenant: the item is processed at once (STOP applied), once, and no message.received event is made', async () => {
+    const tn = await newTenant('Inbound suspended');
+    const from = '971500000092';
+    await setTenant(tn.tenantId, 'suspended', 'normal');
+    try {
+      const inboxId = await send(tn, { from, name: 'Suspended Synthetic', text: 'STOP' });
+      expect(await drain()).toBe(1); // a held item would give 0
+      expect((await inboxState(tn, inboxId)).processed).toBe(true);
+      expect(await contactsOn(tn, from)).toHaveLength(1);
+      expect(await convCount(tn)).toBe(1);
+      expect(await t.db.withTenant(tn.tenantId, (x) => isOptedOut(x, tn.connId, from))).toBe(true);
+      expect(await events(tn)).toHaveLength(0); // nothing that starts an automation
+      expect(await drain()).toBe(0);
+      // control: the same message once active is a normal one with its event
+      await setTenant(tn.tenantId, 'active', 'normal');
+      await receive(tn, { from: '971500000093', name: 'Active Synthetic' });
+      expect(await events(tn)).toHaveLength(1);
+    } finally {
+      await setTenant(tn.tenantId, 'active', 'normal');
+    }
+  });
 });
 
 describe('(j) the exit criterion', () => {

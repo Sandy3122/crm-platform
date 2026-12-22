@@ -74,18 +74,52 @@ const workItems = (tenantId: string) =>
     return r as unknown as { state: string; kind: string }[];
   });
 
-describe.each([
-  ['suspended', 'suspended', 'normal'],
-  ['maintenance', 'active', 'maintenance'],
-])('A10 (f) a %s tenant', (_label, state, mode) => {
-  const page = `page-${_label}`;
+// M11-07 (PADR-098 point 1): a SUSPENDED tenant's inbox item RUNS (opt-out, booking replies and the holding reply must
+// work while suspended); only maintenance holds it. The suspended row below used to assert the item was held.
+describe('A10 (f) a suspended tenant (PADR-098 point 1, M11-07): stored AND processed, no automation trigger', () => {
+  const page = 'page-suspended';
   let tenantId: string;
 
   beforeAll(async () => {
-    const tn = await makeTenant(t.db, `Clinic ${_label}`, 'AE');
+    const tn = await makeTenant(t.db, 'Clinic suspended', 'AE');
     tenantId = tn.tenantId;
     await t.db.withConnector(tenantId, (tx) => connectRoute(tx, 'meta_leadgen', page));
-    await setTenant(tenantId, state, mode);
+    await setTenant(tenantId, 'suspended', 'normal');
+  });
+  afterAll(() => setTenant(tenantId, 'active', 'normal'));
+
+  it('its webhook is accepted and stored, and the worker processes it while suspended (never held)', async () => {
+    expect((await send(lead(page, 'lead-s1'))).status).toBe(200);
+    expect((await entry(tenantId, 'lead-s1'))?.processed).toBe(false); // stored first
+    expect((await workItems(tenantId)).filter((w) => w.state === 'ready')).toHaveLength(1);
+    expect(await pool.runOnce()).toHaveLength(1); // claimed: a held item would give 0
+    expect((await entry(tenantId, 'lead-s1'))?.processed).toBe(true);
+    // no business event (the thing that starts an automation) came out of it
+    const events = await t.db.withTenant(tenantId, (tx) =>
+      tx.db.selectFrom('platform.business_event').select('type').execute(),
+    );
+    expect(events.filter((e) => e.type === 'message.received')).toHaveLength(0);
+    expect(await pool.runOnce()).toHaveLength(0); // once only
+  });
+
+  it('a vendor retry adds no second item, and nothing is left to run when the suspension ends', async () => {
+    await send(lead(page, 'lead-s1')); // retry
+    expect((await workItems(tenantId)).filter((w) => w.state === 'ready')).toHaveLength(0);
+    await setTenant(tenantId, 'active', 'normal');
+    expect(await pool.runOnce()).toHaveLength(0);
+    expect((await entry(tenantId, 'lead-s1'))?.processed).toBe(true);
+  });
+});
+
+describe('A10 (f) a maintenance tenant', () => {
+  const page = 'page-maintenance';
+  let tenantId: string;
+
+  beforeAll(async () => {
+    const tn = await makeTenant(t.db, 'Clinic maintenance', 'AE');
+    tenantId = tn.tenantId;
+    await t.db.withConnector(tenantId, (tx) => connectRoute(tx, 'meta_leadgen', page));
+    await setTenant(tenantId, 'active', 'maintenance');
   });
   afterAll(() => setTenant(tenantId, 'active', 'normal'));
 
