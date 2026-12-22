@@ -55,7 +55,9 @@
 // uses platform.feed_state.feed_id. Schema 73 has neither, so every business write would fail (42703) on 73.
 // M12-16: both move to 75. The usage counts of service clients are written to and read from platform.service_client_usage,
 // which schema 74 does not have, so GET /v1/service-clients/{id}/usage would fail (42P01) on 74.
-export const SUPPORTED_SCHEMA = { min: 75, latest: 75 } as const;
+// M12-08: only latest moves to 76. It tightens what may be inserted into platform.tenant; this build reads and writes nothing
+// that schema 75 lacks.
+export const SUPPORTED_SCHEMA = { min: 75, latest: 76 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
