@@ -8,7 +8,8 @@
 //   npm run ops:restore-tenant -- move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref>
 //       [--confirm]
 //       loads tenant S's export into tenant N: N is a NEW tenant made with `npm run ops:create-tenant` and put in
-//       maintenance; never S itself. S must be in maintenance (refused source_live, or source_suspended: a suspended
+//       maintenance; never S itself. N must be new and empty: never opened since, no records, nothing restored into it. N
+//       cannot be opened before its whole load has finished. S must be in maintenance (refused source_live, or source_suspended: a suspended
 //       clinic still sends reminders). With --confirm, S is marked as moved out before anything is written in N: it can
 //       then only be offboarded, and its reminders and unsent messages for coming visits are ended (M12-02a)
 //   npm run ops:restore-tenant -- cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]
@@ -48,6 +49,7 @@ import {
   restoreTenant,
 } from '../../src/platform/restore/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
+import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
 
 const USAGE =
   'usage: node tools/ops/restore-tenant.ts restore --tenant <uuid> --export <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
@@ -111,12 +113,52 @@ const HINTS: Readonly<Record<string, string>> = {
     'This tenant was moved out, or its own move was cancelled: it can only be offboarded. Use another tenant.',
   move_cancelled: 'The move was cancelled while it ran. To move the clinic, make a new tenant.',
   work_in_flight:
-    'A worker still holds work of the old clinic (a message may be on its way). Run the same command again in a few minutes. Until then the old clinic sends nothing new.',
+    'A worker still holds work of the old clinic (a message may be on its way). Run the same command again in a few minutes (after a worker died: about 20). Until then the old clinic sends nothing new.',
   not_moved: 'The old clinic is not marked as moved to this tenant: there is nothing to cancel.',
   target_opened:
-    'The new tenant left maintenance after the move, so it may have sent messages. The move stays.',
+    'The new tenant left maintenance after the move began, so it may have sent messages. The move stays, and nothing more is loaded.',
+  target_not_new:
+    'A clinic moves only into a new, empty tenant that was never opened since it was put in maintenance. Check --to: it may be another clinic. Make a new tenant and use that one.',
+  wrong_way_round: '--from is the old clinic and --to the new tenant. Here they are the other way round.',
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
 };
+
+/** The visits whose reminder or message the move ended: booking ids only, the same ids in both tenants. */
+function printEnded(bookings: readonly string[]): void {
+  console.log(
+    `coming visits whose reminder or message was ended by the move, or may not have arrived: ${bookings.length}`,
+  );
+  for (const id of bookings) console.log(`  ${id}`);
+  if (bookings.length > 0)
+    console.log('No reminder goes out for these by itself: staff must check each one.');
+}
+
+/** Where both tenants of a move stand (ids and codes only). */
+async function printMarks(): Promise<void> {
+  for (const [name, id] of [
+    ['--from', args.from as string],
+    ['--to', args.to as string],
+  ] as const) {
+    const m = await moveMarkOf(db, id);
+    if (m)
+      console.error(
+        `${name} ${id}: ${m.state}, ${m.mode}; moved to: ${m.movedTo ?? 'none'}; loaded from: ${m.moveSource ?? 'none'}` +
+          `${m.moveSource && !m.moveLoadedAt ? ' (not finished)' : ''}`,
+      );
+  }
+}
+
+/** After a move stopped: whether the old clinic is already closed, and the two ways out. */
+async function printClosed(): Promise<void> {
+  const from = await moveMarkOf(db, args.from as string);
+  if (from?.movedTo !== args.to) return;
+  console.error(
+    'The old clinic is now CLOSED: it is marked as moved out, cannot be reopened, and its reminders for coming visits are ended or held.\n' +
+      'Two ways out: (1) fix the cause and run the same move again until it says Done; or (2) give up the move with\n' +
+      `  cancel-move --from ${args.from} --to ${args.to}\n` +
+      'and then reopen the old clinic. Until one of them is done the clinic lives in neither tenant.',
+  );
+}
 
 async function runCancel(): Promise<void> {
   const r = await cancelMove(
@@ -129,16 +171,19 @@ async function runCancel(): Promise<void> {
   else console.log('Done: the move is cancelled. The new tenant can now only be offboarded.');
   if (!r.dryRun)
     console.log(
-      'WARNING: the reminders and unsent messages the move ended do NOT come back. Before you reopen the old clinic, it must check every coming booking by hand (runbook, "Cancel a move").',
+      'WARNING: the reminders and unsent messages the move ended do NOT come back. Before you reopen the old clinic, it must check these bookings by hand (runbook, "Cancel a move").',
     );
+  printEnded(r.bookings);
 }
 
 function print(r: RestoreReport): void {
-  if (r.sourceEnded)
+  if (r.sourceEnded) {
     console.log(
       `old clinic: marked as moved out; ended for coming visits: ${r.sourceEnded.runs} waiting automation(s), ` +
         `${r.sourceEnded.sends} unsent message(s); ${r.sourceEnded.unknownSends} message(s) with an unknown result`,
     );
+    printEnded(r.sourceEnded.bookings);
+  }
   for (const [entity, n] of Object.entries(r.perEntity)) {
     const extra = r.dryRun
       ? ''
@@ -205,6 +250,13 @@ try {
   } else {
     console.error(`Failed (${e instanceof Error ? e.constructor.name : 'unknown'}).`);
     process.exitCode = 1;
+  }
+  // a second failure (the database is gone) must not hide the first
+  try {
+    if (command === 'move' && actor.confirm) await printClosed();
+    if (command === 'cancel-move') await printMarks();
+  } catch {
+    console.error('The state of the two tenants could not be read. Check it before you do anything else.');
   }
   if (actor.confirm && command !== 'cancel-move')
     console.error(
