@@ -133,7 +133,11 @@ export interface WorkKind {
    * - **Dedupe by the person too.** A `dedupeKey` must include the Membership and the Location, or a second
    *   person's request merges into the first item and the fence then answers for the FIRST person's scope.
    */
-  deliverPermission?: string;
+  /**
+   * A list means ALL of them must still be held (M11-11: the whole-tenant export also needs every field-read right).
+   * An empty list is refused by validateKind.
+   */
+  deliverPermission?: string | readonly string[];
   /**
    * PADR-074 Decision 3, last part: "a result holding patient data is deleted". Declare it on a kind that stores
    * its result anywhere a person could later reach (a file row, an export table, a cached answer); leave it unset
@@ -193,6 +197,8 @@ export function validateKind(k: WorkKind): string[] {
   if (k.expiry.kind === 'never' && k.expiry.reason.trim().length < 10)
     p.push(`${k.name}: say why it never expires`);
   if (k.pool === 'e' && k.pause.maintenance === 'run') p.push(`${k.name}: AI work never runs in maintenance`);
+  if (Array.isArray(k.deliverPermission) && k.deliverPermission.length === 0)
+    p.push(`${k.name}: deliverPermission lists no permission`);
   return p;
 }
 
