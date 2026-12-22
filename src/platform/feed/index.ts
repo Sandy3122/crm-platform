@@ -172,6 +172,8 @@ export interface FeedPage {
   hasMore: boolean;
   /** the position to go on from: the page's last entry, or where the read started when nothing came after it */
   resume: FeedPosition;
+  /** the tenant has no feed row, which provisioning always makes: somebody must look */
+  feedMissing: boolean;
 }
 
 /** The feed id of a tenant without a feed row. No row ever gets it, so a position with it is refused once there is one. */
@@ -224,6 +226,7 @@ export async function readFeedPage(
     entries,
     hasMore: found.length > limit,
     resume: { feedId: start.feedId, seq: entries.at(-1)?.seq ?? start.seq },
+    feedMissing: r.rows.length === 0,
   };
 }
 

@@ -3,6 +3,7 @@
 // A6 drill-down gap), recorded in docs/status/PROOFS.md.
 import type { FastifyInstance } from 'fastify';
 import { CursorExpired, type FeedPosition, readFeedPage } from '../../feed/index.ts';
+import type { BoundLogger } from '../../log/index.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 
@@ -40,7 +41,7 @@ function encodeCursor(p: FeedPosition): string {
   return Buffer.from(`${p.feedId}.${p.seq}`, 'utf8').toString('base64url');
 }
 
-export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipeline): void {
+export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipeline, log: BoundLogger): void {
   app.get<{ Querystring: { limit?: number; cursor?: string } }>(
     '/v1/changes',
     {
@@ -73,6 +74,7 @@ export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipelin
         if (!grants.hasAny('changes.view')) throw new ProblemError('forbidden');
         const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
         const page = await readFeedPage(tx, after, limit);
+        if (page.feedMissing) log.warn('feed.missing', { ref_type: 'tenant', ref_id: tx.tenantId });
         const resume = encodeCursor(page.resume);
         return {
           data: page.entries.map((r) => ({
