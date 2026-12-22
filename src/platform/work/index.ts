@@ -114,6 +114,22 @@ export async function dropWaiting(
   return Number(r.numUpdatedRows);
 }
 
+/**
+ * Whether a worker holds an item of this tenant that maintenance pauses, with its lease still alive (M12-02a). Entering
+ * maintenance stops new claims only: work claimed just before goes on until it ends or its lease does.
+ */
+export async function pausedWorkInProgress(tx: TenantTx, now: Date): Promise<boolean> {
+  const r = await tx.db
+    .selectFrom('platform.work_item')
+    .select('id')
+    .where('state', '=', 'claimed')
+    .where('runs_in_maintenance', '=', false)
+    .where('lease_until', '>', now)
+    .limit(1)
+    .executeTakeFirst();
+  return r !== undefined;
+}
+
 export interface ClaimOptions {
   pool: Pool;
   workerId: string;
