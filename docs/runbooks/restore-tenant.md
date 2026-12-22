@@ -97,7 +97,19 @@ npm run ops:restore-tenant -- cancel-move --from <old id> --to <new id> --operat
 - If the command stops half way, neither tenant can be opened. Run the same command again.
 - Never clear the mark by SQL: the database cannot see whether the new tenant is still closed.
 
-## 6. Restoring the database itself from a logical backup
+## 6. Restoring the database itself
+
+After **any** restore of the whole database to an earlier point (a snapshot, a point in time or a logical backup), and before the
+API is opened again, give every change feed a new id. Without this, partners silently miss changes; with it, each one is told to
+read in full once:
+
+```
+npm run ops:renew-feed -- --all --operator <you> --ticket <OPS-1234> --confirm
+```
+
+A restore or move of one tenant (steps 1 to 5) does not need it.
+
+From a logical backup:
 
 A data-only restore of `platform.tenant` (`pg_restore --data-only`) needs `--disable-triggers`, run as a superuser. The insert guard
 of migration 000073 refuses every tenant row that is not new, so without it moved clinics and most existing ones do not load.

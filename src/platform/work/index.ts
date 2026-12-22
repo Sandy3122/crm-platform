@@ -120,6 +120,21 @@ export async function releaseForMovedOut(tx: TenantTx, registry: WorkRegistry, k
 }
 
 /**
+ * For work the worker arms every hour but that needs one run a day: is a run of this kind waiting or running, did one end
+ * well in the last day, or did one die in the last day? Without the last part a run that always fails would be armed, die
+ * and raise its alert again every hour. A dead item has no `finished_at`; `claimed_at` is the start of its last attempt.
+ */
+export const ranWithinADay = (kind: string, now: Date) => {
+  const dayAgo = new Date(now.getTime() - 86_400_000);
+  return sql<boolean>`exists (
+    select 1 from platform.work_item
+     where kind = ${kind}
+       and (state in ('ready', 'claimed')
+            or (state = 'done' and finished_at > ${dayAgo})
+            or (state = 'dead' and claimed_at > ${dayAgo})))`;
+};
+
+/**
  * Drop the waiting (ready, not claimed) item of a kind with this dedupe key, in the caller's (business) transaction:
  * the work it stood for has ended (a removed Page's sweep). A claimed item is left to its handler, which sees the
  * same change. Answers how many items were dropped; `reason` is a fixed code, recorded as the item's last error code.

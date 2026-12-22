@@ -575,13 +575,23 @@ describe('search, typed index, feed and audit', () => {
     const feed = await t.db.withTenant(A.tenantId, (tx) =>
       tx.db
         .selectFrom('platform.change_entry')
-        .select(['entity_type', 'entity_id', 'op'])
+        .select(['entity_type', 'entity_id', 'op', 'merged_into'])
         .where('entity_id', 'in', [dup.id, keep.id, m.id])
         .orderBy('id')
         .execute(),
     );
-    expect(feed).toContainEqual({ entity_type: 'contact', entity_id: dup.id, op: 'merged' });
-    expect(feed).toContainEqual({ entity_type: 'contact', entity_id: keep.id, op: 'updated' });
+    expect(feed).toContainEqual({
+      entity_type: 'contact',
+      entity_id: dup.id,
+      op: 'merged',
+      merged_into: keep.id,
+    });
+    expect(feed).toContainEqual({
+      entity_type: 'contact',
+      entity_id: keep.id,
+      op: 'updated',
+      merged_into: null,
+    });
     expect(feed.filter((f) => f.entity_type === 'contact_merge').map((f) => f.op)).toEqual([
       'created',
       'updated',

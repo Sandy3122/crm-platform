@@ -33,7 +33,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | A moved clinic cannot connect its WhatsApp number or Meta Page until the old tenant is deleted, 30 days later or more | M12-02a preparation | M12-02e |
 | **Live privacy gap:** erasing a person leaves the raw WhatsApp messages in `inbound.inbox` for good (number, name, text) and a queued message in `inbound.message_outbox` for days | Plan review | M12-21 |
 | The tenant export leaves out 11 groups of clinic data | M11 review | M12-03 to M12-06b |
-| A moved clinic's old tenant keeps its raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
+| A moved clinic's old tenant keeps its processed raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
 | Secrets of pending WhatsApp and Meta setup requests survive offboarding | M11-14 | M12-07 |
 | `provisioner_create` lets the provisioning role insert a tenant in any state | M11-08 | M12-08 |
 | Identities and e-mail addresses of a deleted tenant's people stay | M11-14 | M12-09 |
@@ -461,10 +461,10 @@ stops a reminder for an appointment that is gone in Unite. Closing them on load 
 Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
-Status: built 2026-12-23, in review (branch `m12-07-offboarding-secrets`) · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
+Status: done 2026-12-23 (branch `m12-07-offboarding-secrets`) · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
 Steps: at step 5, delete the secrets named by `inbound.connection_request` and `inbound.meta_page_request` before their rows
 go; also delete the tenant's files folder when no export row exists, or refuse if no files helper is there.
-Also clear the raw messages of a moved-out source (`moved_out_at` set) on the same 30-day rule as everywhere else, in maintenance and
+Also clear the processed raw messages of a moved-out source (`moved_out_at` set) on the same 30-day rule as everywhere else, in maintenance and
 during offboarding: today `inbound/raw-purge.ts` waits in both, so they stay until the deletion. Every other tenant keeps today's rule.
 Finding for a moved-out source, checked in the code on 2026-12-22 (`src/app/offboarding.ts`):
 - WhatsApp: `removeConnection` deletes the webhook at Gallabox by the source connection's own `provider_webhook_id`, with its own
@@ -479,7 +479,12 @@ Tests: X = `test/offboarding-outside.test.ts`, P = `test/raw-message-purge.test.
 - [x] A clinic with a pending WhatsApp and a pending Meta request leaves no secret behind; a crash and second run finish it.
   (X "a store that fails half way", "a store that removed the secret but never answered")
 - [x] A failing secret store stops the deletion and says so; no row is deleted before its secret. (X the same tests; "a request
-  made while the deletion runs", "a setup that completes at the moment its secret is removed")
+  made while the deletion runs", "a connection saved while its request is being ended")
+- [x] A setup worker that comes back late leaves nothing behind unsaid: it saves nothing in a deleted clinic, takes back a webhook or
+  Page subscription made while the clinic was frozen, and reports by id what it can no longer take back. (X "a connect worker that
+  comes back late", for WhatsApp and Meta)
+- [x] A deletion stuck on a WhatsApp connection whose keys are gone can be finished: one named connection, only in step 5, only when
+  the store itself says the keys do not exist, with two records. (X "webhook removed by hand")
 - [x] Another tenant's pending request and secret stay. (X "a store that fails half way")
 - [x] A moved-out source, in maintenance and while offboarding, has no **processed** raw message older than 30 days; newer ones
   stay, and those of a tenant in ordinary maintenance are not touched. (P the three M12-07 tests) A message never processed
@@ -499,8 +504,15 @@ Decided while building:
 - The clearing runs per item for a marked tenant (`runsWhenMovedOut`) and stops when the deletion begins (step 5), so no work item is
   left behind a tombstone. After a cancelled move the clinic is an ordinary one again.
 - Without a files helper step 5 is now always refused; before, a tenant without an export row passed.
-Known limit: a connection whose provider webhook is still there but whose secret is already gone cannot be removed by the command
-(`outside_failed`, whatsapp): remove the webhook at Gallabox by hand. Not new.
+- A late setup worker asks whether it may go on (its claim, and the clinic open and not moved out) under the lifecycle lock: before it
+  saves, right after, and when the provider has answered. The saving role `crm_connector` may read neither the clinic's row nor the work
+  queue, so the question is a transaction of its own and not part of the one that saves.
+- No other work kind may carry the moved-out flag (P "no other kind"), and a queued send stays held beside the clearing in both states
+  (`test/moved-out.test.ts`, "with a queued message, a due reminder").
+Known limit: a worker process that dies in the moment after it saved and before it asks again, with the whole deletion finished between
+its two questions, leaves a connection row without a webhook in a deleted clinic. Closing that needs a migration: `crm_connector` may
+read `id, state, moved_out_at` of `platform.tenant` and `id, state, attempt` of `platform.work_item`, so the check can be in the saving
+transaction. Not built: this task had no migration.
 Reviewers: isolation-auditor.
 
 ## M12-08 The provisioning role can only insert a tenant in the first state
@@ -521,14 +533,47 @@ the database helper, no `SECURITY DEFINER`.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-10 Feed: merge target, resume position, scheduled purge
-Status: todo · Depends on: M12-01 · Migration: yes · Decisions: PADR-043, 049
+Status: done 2026-12-23 (Claude Code; branch `m12-10-feed-merge-resume-purge`; migration 000074; migration review and isolation audit passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-043, 049
 Steps: a nullable `merged_into` on `platform.change_entry`, written by the contact merge; `merged_into` and `resume_cursor` in
 the answer of `GET /v1/changes`; a daily work kind that purges entries older than 30 days in batches, on the platform clock.
-- [ ] A merge entry names the survivor; older merge entries show null; other entries never carry the field.
-- [ ] A client that has caught up continues from `resume_cursor` and misses nothing written later, late commits included.
-- [ ] The purge removes only entries past 30 days, for its own tenant; a cursor older than that answers 410
-  `cursor_expired`; one at the edge continues. It keeps running while the tenant is suspended.
-- [ ] An empty feed and a fully purged feed both give a usable `resume_cursor`. oasdiff reports no breaking change.
+Tests: F = `test/feed-resume-purge.test.ts`, C = `test/contact-merge.test.ts`, A5 = `test/proofs/a5-change-feed.test.ts`.
+- [x] A merge entry names the survivor; older merge entries show null; other entries never carry the field. (F "a merge entry
+  names the survivor"; C the feed check of a real merge)
+- [x] A client that has caught up continues from `resume_cursor` and misses nothing written later, late commits included. (F
+  "in the middle it is next_cursor", "a change that started before the client caught up")
+- [x] The purge removes only entries past 30 days, for its own tenant; a cursor older than that answers 410
+  `cursor_expired`; one at the edge continues. It keeps running while the tenant is suspended. (F "removes only entries past
+  30 days", "never deletes past a younger entry", "a purge that commits while a client reads", "runs for a suspended tenant")
+- [x] An empty feed and a fully purged feed both give a usable `resume_cursor`. (F "an empty feed gives one", "a fully purged feed")
+- [x] oasdiff reports no breaking change, with two new lines in `api/oasdiff-ignore.txt` (below). No test: the check run locally
+  with the command of GitHub CI.
+
+Choices made while building:
+- First read without a cursor: starts at the oldest entry still kept. Before, it counted as position 0, so after the first purge
+  every new client would have got 410 for good.
+- A cursor ahead of the feed (a moved clinic, a database put back to an earlier point): 410 `cursor_expired`. Before, it answered an
+  empty page and silently skipped every entry until the numbers caught up.
+- The purge point and the entries are read in one statement: with two, a purge that commits in between hides entries.
+- The age counts from the moment an entry got its number, because only then could a client read it. The purge goes from the front and
+  stops at the first young entry. In maintenance it waits, as a restore or move may be using the feed.
+- `api/oasdiff-ignore.txt` has two new lines, for `resume_cursor` and `merged_into`: the check calls every new answer field breaking,
+  because our answers are closed (`additionalProperties: false`). Added under the owner's instruction of 2026-12-22 not to stop for
+  approvals; the coordinator reports that the lines were shown to the owner in chat. The owner has not answered on them separately.
+- A cursor belongs to one feed (isolation audit). Each feed has a random id, made by the database (`feed_state.feed_id`), and the cursor
+  carries it; another tenant's cursor, one from before a renewal, and an old cursor with only a number are 410. (F "the feed id in the cursor")
+- After the whole database was put back to an earlier point, an operator runs `npm run ops:renew-feed -- --all` before the API opens
+  (`docs/runbooks/restore-tenant.md` section 6). A tenant restore in place needs no renewal: it only adds entries with new
+  numbers. (`test/restore.test.ts`, the restore of a lost contact)
+- Recovery after 410, as the contract now says it: page until `next_cursor` is null, keep that last `resume_cursor`, read in full, go
+  on from it. (F "the documented recovery after 410", with an open change and a purge during the full read)
+- The CHECK on `merged_into` is validated in the same migration because nothing is live yet. Rule for later: a CHECK on an existing,
+  filled table is added NOT VALID and validated in the next migration.
+- Rule for later: once a feed client is live, a new cursor format takes two releases. The first accepts both formats and still gives the
+  old one; only the next gives the new one. Else an old copy of the app refuses a cursor a new copy gave.
+- A tenant without a feed row (provisioning always makes one) reads an empty page, and the log says `feed.missing` with the tenant id.
+- The feed of a tenant in offboarding, or of a moved-out one (it stays in maintenance), is not purged: its entries stay past 30 days,
+  ids and codes only, until the tenant's deletion.
+- Known limit: the hourly loop in `worker.ts` that arms the purge is not run by a test (as for the other daily kinds); the function it calls is.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-11 Feed: a client sees only what it may see
@@ -542,6 +587,10 @@ with no rule is hidden, and a test fails when a new type has none. Last step (ow
 - [ ] A page where everything is hidden still moves the cursor on and says there is more; reading to the end always ends.
 - [ ] `erased`, `merged` and `removed_from_scope` reach a client with a tenant-wide view of the type and a Location client,
   with the id only. The guide says so.
+- [ ] `merged_into` never tells a client the id of a survivor it may not see: the entry then carries null. (Found in M12-10: the
+  survivor can be at a Location the client has no view of.)
+- [ ] The contract's `change_type` list names `removed_from_scope`, which the feed already writes. (Found in M12-10; it may need one
+  more line in `api/oasdiff-ignore.txt`.)
 - [ ] Taking a role away applies to the next request. Tenant B's entries never appear.
 - [ ] Known limit, written in the guide: a record moved out of a client's Location gives that client no entry. Clients that
   copy data should have tenant-wide view roles.
@@ -643,17 +692,41 @@ bundle first (owner's yes 4 only if that fails).
 Reviewers: ui-reviewer.
 
 ## M12-16 Usage per client, and deprecation notices
-Status: todo · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013
+Status: done 2026-12-23 (Claude Code; branch `m12-16-usage-deprecation`; migration 000075; migration review and isolation audit passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013
 Steps: one small tenant table with counts per client, day and stable error code (`05d:684`: 412, 429 and 409 `request_in_progress` are
 codes), plus all requests, idempotency replays and calls to deprecated parts, written in batches and not once per request; `GET /v1/service-clients/{id}/usage`; one table of
 deprecated routes and fields that sets `Deprecation`, `Sunset` and `Link` and must match `deprecated: true` in the contract.
-- [ ] A client's calls appear in its own usage; another tenant's client answers 404; no path, id or query value is stored.
-- [ ] Only codes from the contract's list are counted, so the table cannot grow without limit.
-- [ ] Losing a counter write never fails or slows the request.
-- [ ] A route marked deprecated in a test sends all three headers in the RFC formats, with `Sunset` at least 12 months after
-  `Deprecation`; a mark in only one of the two places fails a test.
-- [ ] Counts are kept for 90 days and then purged.
+Tests: S = `test/client-usage-store.test.ts`, U = `test/client-usage.test.ts`, D = `test/http-deprecation.test.ts`, A1 =
+`test/proofs/a1-m12-client-usage.test.ts`.
+- [x] A client's calls appear in its own usage; another tenant's client answers 404; no path, id or query value is stored. (S "shows a
+  client's own calls per day and code", "another tenant's client answers exactly like an unknown one"; A1)
+- [x] Only codes from the contract's list are counted, so the table cannot grow without limit. (U "adds up per tenant"; S "the rows of a
+  client and day have a limit")
+- [x] Losing a counter write never fails or slows the request. (S "holds no call back and fails none", "a stop writes the last counts";
+  U "a failed write is kept", "a write that hangs", "memory is bounded")
+- [x] A route marked deprecated in a test sends all three headers in the RFC formats, with `Sunset` at least 12 months after
+  `Deprecation`; a mark in only one of the two places fails a test. (D)
+- [x] Counts are kept for 90 days and then purged. (S "the 90-day purge")
 Reviewers: migration-reviewer, isolation-auditor.
+
+Choices made while building:
+- The code is read from the answer that goes out, not from the error handler: some routes send a 412, 403 or 301 problem without
+  throwing it.
+- Requests to the token endpoint are not counted: the caller types the client id there, so anyone could raise a client's numbers.
+  A call to an address that is no route is not counted either: no token is checked there.
+- We cannot see whether a client reads a deprecated answer field, so every successful answer of that route sends the headers and
+  counts. A query or body field counts only when the call sent it.
+- The list of codes is held in the code (`PROBLEMS`). The database checks only the shape, so a new code needs no migration.
+- The counts are approximate, and the contract says so: a killed process loses about a minute; a connection that breaks at the commit
+  can count twice. Each API process holds at most 10,000 client-days in memory; above that, or for counts older than yesterday that
+  could not be written, they are dropped and the log says how many.
+- `Link` needs a public address for the docs, which only the owner has. It is needed with the first deprecated part; today there is none.
+- Counts are written in maintenance and suspension, never for an offboarding or deleted tenant. The purge runs in suspension and
+  waits in maintenance. The counts are not exported (`not-exported.ts`, technical state); a deletion removes them.
+- A write that waited too long (statement or lock timeout) ends that round, so a locked table costs one wait and not one per tenant;
+  the tenant that waited goes last in the next round. (U "a write that waited too long")
+- A daily purge that died is armed again a day later, not every hour, so its alert is not repeated each hour. One helper,
+  `ranWithinADay`, now holds this for the usage counts, the feed (M12-10) and the raw messages (M12-21). (S "a run that died")
 
 ## M12-17 Stage 06 test list: map it and fill the gaps
 Status: todo · Depends on: M12-11, M12-16 · Migration: no · Decisions: PADR-013, 036, 043, 044, 019

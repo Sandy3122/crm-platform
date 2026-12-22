@@ -2,7 +2,8 @@
 // permission gates the whole feed; per-entity-type and per-record visibility is a later gap (same shape as the
 // A6 drill-down gap), recorded in docs/status/PROOFS.md.
 import type { FastifyInstance } from 'fastify';
-import { readFeed } from '../../feed/index.ts';
+import { CursorExpired, type FeedPosition, readFeedPage } from '../../feed/index.ts';
+import type { BoundLogger } from '../../log/index.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 
@@ -19,24 +20,28 @@ const entrySchema = {
     version: { type: 'string' },
     occurred_at: { type: 'string' },
     origin: { type: 'string' },
+    merged_into: { type: ['string', 'null'] },
   },
 } as const;
 
 const MAX_BIGINT = 9_223_372_036_854_775_807n;
 
-function decodeCursor(cursor: string): bigint {
+/** `<feed id>.<number>`. A number alone is a cursor from before feeds had an id: nobody can tell which feed gave it. */
+function decodeCursor(cursor: string): FeedPosition {
   const decoded = Buffer.from(cursor, 'base64url').toString('utf8');
-  if (!/^[0-9]+$/.test(decoded) || BigInt(decoded) > MAX_BIGINT) {
+  const [, feedId, seq] = /^(?:([0-9a-f-]{36})\.)?([0-9]{1,30})$/.exec(decoded) ?? [];
+  if (seq === undefined || BigInt(seq) > MAX_BIGINT) {
     throw new ProblemError('bad_request', { errors: [{ field: 'cursor', code: 'invalid' }] });
   }
-  return BigInt(decoded);
+  if (feedId === undefined) throw new CursorExpired();
+  return { feedId, seq };
 }
 
-function encodeCursor(seq: string): string {
-  return Buffer.from(seq, 'utf8').toString('base64url');
+function encodeCursor(p: FeedPosition): string {
+  return Buffer.from(`${p.feedId}.${p.seq}`, 'utf8').toString('base64url');
 }
 
-export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipeline): void {
+export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipeline, log: BoundLogger): void {
   app.get<{ Querystring: { limit?: number; cursor?: string } }>(
     '/v1/changes',
     {
@@ -52,10 +57,11 @@ export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipelin
         response: {
           200: {
             type: 'object',
-            required: ['data', 'next_cursor'],
+            required: ['data', 'next_cursor', 'resume_cursor'],
             properties: {
               data: { type: 'array', items: entrySchema },
               next_cursor: { type: ['string', 'null'] },
+              resume_cursor: { type: 'string' },
             },
           },
         },
@@ -66,20 +72,23 @@ export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipelin
       return pipeline.run(req, async ({ tx, access }) => {
         const grants = await access.grants();
         if (!grants.hasAny('changes.view')) throw new ProblemError('forbidden');
-        const after = req.query.cursor === undefined ? 0n : decodeCursor(req.query.cursor);
-        const rows = await readFeed(tx, after, limit + 1);
-        const page = rows.slice(0, limit);
-        const last = page.at(-1);
+        const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
+        const page = await readFeedPage(tx, after, limit);
+        if (page.feedMissing) log.warn('feed.missing', { ref_type: 'tenant', ref_id: tx.tenantId });
+        const resume = encodeCursor(page.resume);
         return {
-          data: page.map((r) => ({
+          data: page.entries.map((r) => ({
             resource_type: r.entity_type,
             id: r.entity_id,
             change_type: r.op,
             version: r.entity_version,
             occurred_at: new Date(r.occurred_at).toISOString(),
             origin: r.origin,
+            // only a merge entry carries the field; one written before the column existed says null
+            ...(r.op === 'merged' ? { merged_into: r.merged_into } : {}),
           })),
-          next_cursor: rows.length > limit && last ? encodeCursor(last.seq) : null,
+          next_cursor: page.hasMore ? resume : null,
+          resume_cursor: resume,
         };
       });
     },

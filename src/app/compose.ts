@@ -77,7 +77,9 @@ import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
+import { registerFeedPurge } from '../platform/feed/index.ts';
 import { filesFromConfig } from '../platform/files/index.ts';
+import { clientUsageWriter, registerClientUsagePurge } from '../platform/http/client-usage-store.ts';
 import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
 import { type ApiServer, buildServer, passkeySite } from '../platform/http/server.ts';
@@ -299,6 +301,10 @@ export function composeRuntime(
   registerHostedAnswersPurge(registry, { clock, db });
   // M12-21: the 30-day clearing of raw WhatsApp messages; the worker arms and runs it, with the real alert
   registerRawMessagePurge(registry, { clock });
+  // M12-10: the feed keeps entries for 30 days; the worker arms and runs the purge, with the real alert
+  registerFeedPurge(registry, { clock });
+  // M12-16: the usage counts of service clients are kept for 90 days; the worker arms and runs the purge
+  registerClientUsagePurge(registry, { clock });
   // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
   registerFieldIndexBackfill(registry);
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
@@ -432,6 +438,8 @@ export function composeApi(deps: {
     registry,
     permissions,
     ...(files ? { files } : {}),
+    // M12-16: calls per service client, counted in memory and written once a minute
+    clientUsage: clientUsageWriter(db, clock),
     ...(tokens
       ? {
           serviceTokens: tokens,

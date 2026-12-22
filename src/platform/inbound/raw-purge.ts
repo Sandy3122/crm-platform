@@ -8,7 +8,8 @@
 //    warning with the tenant and a count, and a gauge), until somebody deals with it.
 //  * The entry stays (its id, message id and times), so a webhook that is repeated later still stores nothing new.
 //  * One item per tenant and day. The worker arms it every hour when the tenant has an old raw message and no run in the
-//    last day, so a new tenant, a restart or a dead item needs nothing else. A full batch comes back in five minutes.
+//    last day (a dead one counts), so a new tenant, a restart or a dead item needs nothing else. A full
+//    batch comes back in five minutes.
 //  * Suspended: runs (messages keep arriving and being processed then; keeping them longer helps nobody). Maintenance:
 //    waits, and catches up afterwards. Offboarding: does not run; the tenant's rows are deleted as a whole.
 //  * Moved to another tenant (`moved_out_at`, M12-07): runs in maintenance and while offboarding, because that tenant never
@@ -20,7 +21,13 @@ import { sql, type TenantTx } from '../db/index.ts';
 import type { Logger, MetricsRegistry } from '../log/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
 import { clearingStandingIn } from '../tenancy/suspension.ts';
-import { enqueue, releaseForMovedOut, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import {
+  enqueue,
+  ranWithinADay,
+  releaseForMovedOut,
+  type WorkKind,
+  type WorkRegistry,
+} from '../work/index.ts';
 import { blankRawMessages, STILL_RAW } from './raw-messages.ts';
 
 export const RAW_MESSAGE_PURGE_KIND = 'inbound.purge_raw_messages';
@@ -98,12 +105,7 @@ export async function ensureRawMessagePurge(
   if (movedOut) await releaseForMovedOut(tx, registry, RAW_MESSAGE_PURGE_KIND);
   const due = await sql<{ due: boolean }>`
     select exists (select 1 from inbound.inbox where ${STILL_RAW} and received_at < ${cutoffOf(now)})
-       and not exists (select 1 from platform.work_item
-                        where kind = ${RAW_MESSAGE_PURGE_KIND}
-                          and (state in ('ready', 'claimed')
-                               or (state = 'done' and finished_at > ${new Date(now.getTime() - DAY_MS)}))) as due`.execute(
-    tx.db,
-  );
+       and not ${ranWithinADay(RAW_MESSAGE_PURGE_KIND, now)} as due`.execute(tx.db);
   if (!due.rows[0]?.due) return false;
   await enqueue(tx, registry, clock, {
     kind: RAW_MESSAGE_PURGE_KIND,

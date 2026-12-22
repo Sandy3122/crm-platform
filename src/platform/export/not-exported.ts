@@ -186,6 +186,8 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'platform.feed_state',
   'platform.idempotency_record',
   'platform.processed_event',
+  // M12-16: how often a partner's client called the API, kept 90 days; the clients themselves are exported
+  'platform.service_client_usage',
   'platform.slot_reservation',
   'platform.tenant_export',
   'platform.unite_window_state',

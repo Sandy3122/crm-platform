@@ -595,7 +595,24 @@ describe('criterion 2: no business event, no sending or automation work item, an
     await undoMove(s.tenantId, target.tenantId);
     await wipeContacts(s.tenantId, [s.contactIds[2] as string]);
     await maintenance(s.tenantId);
+    // M12-10: a restore in place keeps the feed: same id, same numbers, every old entry; so clients' cursors stay good
+    const feedOf = async () =>
+      (
+        await root.query(
+          `select f.feed_id, f.last_seq, f.purged_through_seq,
+                  (select md5(string_agg(c.id::text || ':' || coalesce(c.seq::text, ''), ',' order by c.id))
+                     from platform.change_entry c where c.tenant_id = f.tenant_id and c.id = any($2)) as entries
+             from platform.feed_state f where f.tenant_id = $1`,
+          [s.tenantId, oldEntries],
+        )
+      ).rows[0];
+    const oldEntries = (
+      await root.query('select id from platform.change_entry where tenant_id = $1', [s.tenantId])
+    ).rows.map((r: { id: string }) => r.id);
+    expect(oldEntries.length).toBeGreaterThan(0);
+    const feedState = await feedOf();
     await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
+    expect(await feedOf()).toEqual(feedState);
 
     const afterCounts = await Promise.all(
       watch.map(async (x) => [await events(x), await outbox(x), await work(x)]),

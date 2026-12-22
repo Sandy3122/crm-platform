@@ -11,6 +11,9 @@ import type { ChangeOp, FeedOrigin } from '../db/schema.ts';
 import { ProblemError } from '../http/problems.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 
+export * from './purge.ts';
+export * from './renew.ts';
+
 export const FEED_SEQUENCE_KIND = 'platform.feed_sequence';
 
 /** Every value the change_entry.entity_type CHECK allows (migrations 000028, 000031, 000034). A new one needs the CHECK widened first. */
@@ -39,6 +42,8 @@ export interface ChangeInput {
   entityId: string;
   entityVersion: number | bigint;
   op: ChangeOp;
+  /** the surviving record's id; only with op `merged` (the database refuses it on any other) */
+  mergedInto?: string;
   origin: FeedOrigin;
   correlationId: string;
 }
@@ -64,6 +69,7 @@ export async function recordChange(
       entity_version: c.entityVersion,
       op: c.op,
       origin: c.origin,
+      merged_into: c.mergedInto ?? null,
     })
     .execute();
   await enqueue(tx, registry, clock, {
@@ -95,6 +101,7 @@ export async function recordChanges(
         entity_version: c.entityVersion,
         op: c.op,
         origin: c.origin,
+        merged_into: c.mergedInto ?? null,
       })),
     )
     .execute();
@@ -137,7 +144,7 @@ export async function sequence(
 export class CursorExpired extends ProblemError {
   constructor() {
     super('cursor_expired', {
-      detail: 'The cursor is older than the feed retention; restart from a full read.',
+      detail: 'The feed can no longer continue from this cursor; restart from a full read.',
     });
   }
 }
@@ -150,34 +157,87 @@ export interface FeedEntry {
   op: string;
   origin: string;
   occurred_at: string;
+  merged_into: string | null;
 }
 
+/** A place in ONE feed: the number alone means nothing in another feed, or in this one after its numbers were put back. */
+export interface FeedPosition {
+  feedId: string;
+  seq: string;
+}
+
+export interface FeedPage {
+  entries: FeedEntry[];
+  /** entries after this page are already numbered */
+  hasMore: boolean;
+  /** the position to go on from: the page's last entry, or where the read started when nothing came after it */
+  resume: FeedPosition;
+  /** the tenant has no feed row, which provisioning always makes: somebody must look */
+  feedMissing: boolean;
+}
+
+/** The feed id of a tenant without a feed row. No row ever gets it, so a position with it is refused once there is one. */
+const NO_FEED = '00000000-0000-0000-0000-000000000000';
+
+/**
+ * One page after `after`, and the position to go on from. Without `after` the read starts at the oldest entry still kept:
+ * a new reader has missed nothing yet, so a purge must not lock it out.
+ *
+ * A given position is refused (`CursorExpired`) when
+ *  * it belongs to another feed (another tenant, or this one before `renewFeeds`): its number says nothing here;
+ *  * entries after it are purged;
+ *  * it is ahead of the last number given out: waiting there would silently skip every entry until the numbers catch up.
+ *
+ * The purge point and the entries come from ONE statement, so from one snapshot: a purge that commits during the read
+ * can never remove entries the check has just called safe. A late commit is numbered after `resume` (see the rule at
+ * the top), so going on from there misses nothing.
+ */
+export async function readFeedPage(
+  tx: TenantTx,
+  after: FeedPosition | undefined,
+  limit: number,
+): Promise<FeedPage> {
+  const r = await sql<
+    { feed_id: string; last: string; purged: string } & { [K in keyof FeedEntry]: FeedEntry[K] | null }
+  >`
+    select s.feed_id, s.last_seq::text as last, s.purged_through_seq::text as purged, e.*
+      from platform.feed_state s
+      left join lateral (
+        select c.seq::text as seq, c.entity_type, c.entity_id, c.entity_version::text as entity_version, c.op,
+               c.origin, c.created_at::text as occurred_at, c.merged_into
+          from platform.change_entry c
+         where c.seq > coalesce(${after?.seq ?? null}::bigint, s.purged_through_seq)
+         order by c.seq limit ${limit + 1}
+      ) e on true
+     order by e.seq::bigint`.execute(tx.db);
+  const state = r.rows[0] ?? { feed_id: NO_FEED, last: '0', purged: '0' };
+  const start = after ?? { feedId: state.feed_id, seq: state.purged };
+  if (
+    start.feedId !== state.feed_id ||
+    BigInt(start.seq) < BigInt(state.purged) ||
+    BigInt(start.seq) > BigInt(state.last)
+  )
+    throw new CursorExpired();
+  const found = r.rows.flatMap(({ feed_id: _feed, last: _last, purged: _purged, ...e }) =>
+    e.seq === null ? [] : [e as FeedEntry],
+  );
+  const entries = found.slice(0, limit);
+  return {
+    entries,
+    hasMore: found.length > limit,
+    resume: { feedId: start.feedId, seq: entries.at(-1)?.seq ?? start.seq },
+    feedMissing: r.rows.length === 0,
+  };
+}
+
+/**
+ * The entries after a number of the tenant's feed as it is NOW. Only for a caller that reads and forgets: a position that
+ * is stored must keep its feed id, so it goes through `readFeedPage`.
+ */
 export async function readFeed(tx: TenantTx, afterSeq: bigint, limit = 500): Promise<FeedEntry[]> {
-  const st = await sql<{
-    purged: string;
-  }>`select purged_through_seq::text as purged from platform.feed_state`.execute(tx.db);
-  if (afterSeq < BigInt(st.rows[0]?.purged ?? '0')) throw new CursorExpired();
-  const r = await sql<FeedEntry>`
-    select c.seq::text as seq, c.entity_type, c.entity_id, c.entity_version::text as entity_version, c.op,
-           c.origin, c.created_at::text as occurred_at
-      from platform.change_entry c
-     where c.seq > ${afterSeq.toString()}::bigint
-     order by c.seq limit ${limit}`.execute(tx.db);
-  return r.rows;
-}
-
-/** Purge entries older than the retention; later cursors before that point get 410. */
-export async function purgeFeed(tx: TenantTx, before: Date): Promise<void> {
-  const r = await sql<{ max: string | null }>`
-    with gone as (
-      delete from platform.change_entry where seq is not null and sequenced_at < ${before} returning seq
-    ) select max(seq)::text as max from gone`.execute(tx.db);
-  const max = r.rows[0]?.max;
-  if (max) {
-    await sql`update platform.feed_state set purged_through_seq = greatest(purged_through_seq, ${max}::bigint)`.execute(
-      tx.db,
-    );
-  }
+  const state = await tx.db.selectFrom('platform.feed_state').select('feed_id').executeTakeFirst();
+  const after = { feedId: state?.feed_id ?? NO_FEED, seq: afterSeq.toString() };
+  return (await readFeedPage(tx, after, limit)).entries;
 }
 
 /** The sequencer as a work kind: pool (b), runs while the tenant is paused (PADR-043, PADR-031). */

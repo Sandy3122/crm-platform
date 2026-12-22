@@ -49,3 +49,5 @@ POST /v1/operator-access-requests/{id}/approve added the optional property `requ
 POST /v1/operator-access-requests/{id}/deny added the optional property `requested_location` to the response with the `200` status
 POST /v1/operator-access-requests/{id}/revoke added the optional property `requested_location` to the response with the `200` status
 GET /v1/roles added the required property `data/items/is_system` to the response with the `200` status
+GET /v1/changes added the optional property `data/items/merged_into` to the response with the `200` status
+GET /v1/changes added the required property `resume_cursor` to the response with the `200` status
