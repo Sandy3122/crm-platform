@@ -3256,6 +3256,8 @@ Rights stay in one place, a receiver never holds a key that can forge a message,
 - Some receivers cannot verify `v2a` yet and must ask for `v1`.
 - A partner with two clients needs two endpoints, and each counts against the plan's cap (3 or 10).
 - A sandbox shares the production database and its capacity.
+- The delivery history keeps the number of attempts and the last attempt only (time, code, duration), not every attempt. PADR-050
+  asks for state and recent deliveries; one row per attempt would multiply the largest table of this part.
 
 ### Risks
 - A Location client learns that a record with some id existed and is gone, though it may never have seen it. The id alone
