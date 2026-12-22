@@ -342,12 +342,22 @@ signed in. No personal data in URLs or logs.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M11-16 Signup, billing and suspension screens
-Status: todo · Depends on: M11-15 · Migration: no
+Status: in progress (Claude Code; part A billing screen merged) · Depends on: M11-15 · Migration: no
 Steps: public signup pages (details, country with the hosting country shown, code), the first-run checklist (add a
 Location through a new `POST /v1/locations` (permission `locations.manage`) over the capped `createLocation` of M11-03, invite staff, connect WhatsApp through the existing screen, send a first message); Settings > Billing (bundle,
 days left, invoices); a suspended-tenant banner and read-only state for admins; maintenance notice.
 - [ ] Unit tests for signup form validation and the checklist state; browser specs written for signup and billing.
 Reviewers: ui-reviewer.
+Part A (2026-12-22, branch `m11-16a-billing-screen`): Settings > Billing (`/settings/workspace/billing`, permission
+`billing.view`): bundle term, last covered day, days left and phase from the server, payment state in words, renew and
+ended notes in the warning look, invoices (number, period, amount via the locale money helper, Issued/Void); no card
+field, no pay button. Unit tests `billing-rules.test.ts`; browser spec `tests/settings-billing.spec.ts` (3, run at the
+milestone close). Bundle: `cn()` now uses `src/lib/class-merge.ts` in place of tailwind-merge (-4.35 kB), checked
+against tailwind-merge on every class string in the app, template and multi-line strings included, plus the
+reviewer's edge cases (`class-merge.test.ts`; tailwind-merge stays a dev dependency for that test). All JS 556.39 of
+560 kB: the remaining screens have 3.6 kB, so the signup pages and checklist must be small and reuse what exists.
+ui-reviewer: MERGE AFTER FIXES, all fixed (last covered day, server days_left, deterministic spec, class-merge
+groups, propertyReadSideEffects flag removed, bundle wording, warning look, polish).
 
 ## M11-17 Exit: signup-to-first-message, proofs and close
 Status: todo · Depends on: M11-16 · Migration: no
