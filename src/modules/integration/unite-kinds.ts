@@ -49,10 +49,13 @@ export interface UniteKindOptions {
     | undefined;
 }
 
-export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions): void {
+/** The Unite client of a connection, from the secret store and the configured hosts; `UniteNotConfigured` without them. */
+export function uniteClients(
+  o: Pick<UniteKindOptions, 'clock' | 'secrets' | 'hosts' | 'pacerGapMs' | 'fetch'>,
+): (conn: UniteConnectionRef) => UniteApi {
   // one client per connection and credential reference: it keeps its token between polls (a token lives 240 minutes)
   const clients = new Map<string, UniteApi>();
-  const apiFor = (conn: UniteConnectionRef): UniteApi => {
+  return (conn) => {
     const baseUrl = conn.environment === 'sandbox' ? o.hosts?.sandboxUrl : o.hosts?.productionUrl;
     if (!o.secrets || !baseUrl) throw new UniteNotConfigured();
     const key = `${conn.id}:${conn.credentialRef}:${baseUrl}`;
@@ -73,6 +76,10 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
     }
     return api;
   };
+}
+
+export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions): void {
+  const apiFor = uniteClients(o);
   registry.register(
     unitePollKind({
       clock: o.clock,
