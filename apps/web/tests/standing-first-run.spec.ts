@@ -5,6 +5,9 @@ import { expect, SESSION, test } from './fixtures';
 import { forbidden, json, location, mockApi, page1, refuse } from './support/synthetic';
 
 const SESSION_URL = '**/v1/auth/session';
+const STANDING_URL = '**/v1/auth/session/standing';
+const standing = (state: string, mode: string) => (route: import('@playwright/test').Route) =>
+  route.fulfill({ json: { tenant_state: state, tenant_mode: mode } });
 const MEMBERS = '/v1/members';
 const WHATSAPP = '/v1/integrations/whatsapp/connections';
 
@@ -14,21 +17,13 @@ test.describe('workspace standing and first run', () => {
     context,
   }) => {
     await mockApi(page, { [MEMBERS]: forbidden, [WHATSAPP]: json({ data: [] }) });
-    await context.route(SESSION_URL, (route) =>
-      route.request().method() === 'GET'
-        ? route.fulfill({ json: { ...SESSION, tenant_state: 'suspended' } })
-        : route.fallback(),
-    );
+    await context.route(STANDING_URL, standing('suspended', 'normal'));
     await page.goto('/today');
     const bar = page.getByRole('status').filter({ hasText: 'This workspace is suspended' });
     await expect(bar).toContainText('changes are turned off');
     await expect(bar).toContainText('platform operator');
 
-    await context.route(SESSION_URL, (route) =>
-      route.request().method() === 'GET'
-        ? route.fulfill({ json: { ...SESSION, tenant_mode: 'maintenance' } })
-        : route.fallback(),
-    );
+    await context.route(STANDING_URL, standing('active', 'maintenance'));
     await page.reload();
     await expect(page.getByRole('status').filter({ hasText: 'Maintenance in progress' })).toContainText(
       'changes are paused',
