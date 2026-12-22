@@ -1028,3 +1028,10 @@ Owner decisions recorded:
     back into the same tenant (in maintenance) or into a new empty one: configuration, contacts and companies with the
     same ids; erased people stay erased; no events or sends; every file checked before any write; a second run changes
     nothing. The rest of the data and the derived data follow in M11-13.
+85. **M11-15 done 2026-12-22 (branch `m11-15-signup`, migration in current.sql, schema 70, numbered at merge).** A clinic
+    can sign itself up: `GET /v1/signup/options` shows the countries and where the data is hosted, `POST
+    /v1/signup/start` mails a code (the same answer for any address; 429 per address, per client address and when 50
+    clinics were already made today), and `POST /v1/signup/verify` makes the clinic with the same provisioning command
+    the operator uses (plan1, the country's locale, one Location) and signs its admin in. One code, one clinic, even
+    with parallel requests. The countries, the daily cap and the hosting country are configuration, not a settings table
+    (recorded deviation). Nothing about the clinic is stored before the code is right.
