@@ -23,6 +23,17 @@ export class OutboxMailer implements Mailer {
   async sendLoginCode(mail: LoginCodeMail): Promise<void> {
     this.sent.push(mail);
   }
+  /** M11-15: signup codes (their own template), kept apart from the sign-in codes */
+  readonly signupSent: LoginCodeMail[] = [];
+  async sendSignupCode(mail: LoginCodeMail): Promise<void> {
+    this.signupSent.push(mail);
+  }
+  /** the newest signup code sent to an address */
+  signupCodeFor(to: string): string {
+    const m = [...this.signupSent].reverse().find((x) => x.to === to);
+    if (!m) throw new Error('no signup mail was sent to that address');
+    return m.code;
+  }
   async sendInvite(mail: InviteMail): Promise<void> {
     this.invites.push(mail);
   }

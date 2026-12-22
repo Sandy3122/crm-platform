@@ -1040,3 +1040,10 @@ Owner decisions recorded:
     erased person's rows stay out, and an erased Unite patient's booking and link stay out too (otherwise the poll
     failed on every run). Open: booking doctor links and occupancy are not in the export; on a move the Unite
     links wait for a reconnect (owner's list).
+86. **M11-15 done 2026-12-22 (branch `m11-15-signup`, migration 000070).** A clinic
+    can sign itself up: `GET /v1/signup/options` shows the countries and where the data is hosted, `POST
+    /v1/signup/start` mails a code (the same answer for any address; 429 per address, per client address and when 50
+    clinics were already made today), and `POST /v1/signup/verify` makes the clinic with the same provisioning command
+    the operator uses (plan1, the country's locale, one Location) and signs its admin in. One code, one clinic, even
+    with parallel requests. The countries, the daily cap and the hosting country are configuration, not a settings table
+    (recorded deviation). Nothing about the clinic is stored before the code is right.

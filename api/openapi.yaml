@@ -67,6 +67,12 @@ tags:
       Staff sign-in with an e-mailed one-time code (PADR-071), sign-out and tenant switch. These actions take no
       Idempotency-Key: their responses carry a session secret, which is never stored for replay, and a code
       works once.
+  - name: Signup
+    description: >
+      Self-serve signup of a new clinic (PADR-021, 060): the countries offered and the hosting country, an e-mailed
+      one-time code, and the check of that code, which provisions the clinic (tenant, one Location named after it,
+      plan 1, the country's locale settings) and signs its first admin in. Public, no session; JSON bodies only. No
+      Idempotency-Key: a code works once and the answer carries a session secret.
   - name: Memberships
     description: >
       Staff Memberships of the tenant. An invite is safe to repeat without an Idempotency-Key: the same address
@@ -4622,6 +4628,82 @@ paths:
       responses:
         '201':
           description: Signed in
+          headers:
+            Set-Cookie:
+              description: The session cookie.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionStarted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/signup/options:
+    get:
+      operationId: readSignupOptions
+      tags: [Signup]
+      summary: Read the signup countries and the hosting country
+      description: >
+        The countries a clinic may sign up in (ISO 3166 alpha-2 codes; each has a locale pack) and the country its
+        data is hosted in, shown before signup (PADR-060). Public; never cached (`Cache-Control: no-store`).
+      security: []
+      responses:
+        '200':
+          description: The signup options
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignupOptions' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/signup/start:
+    post:
+      operationId: startSignup
+      tags: [Signup]
+      summary: Ask for a signup code by e-mail
+      description: >
+        Mails a 6-digit code to the address (it works once, for 10 minutes; a newer code voids the older one) and
+        answers 202 with an empty body, the same whether or not the address is already known. Nothing is stored about
+        the clinic yet: `/v1/signup/verify` sends the clinic name and country again. A country that is not offered is
+        400 with `errors: [{field: country, code: not_offered}]`. 429 with Retry-After when the platform's daily
+        signup limit is reached (until the next UTC day), or when the address or the client address asked too often
+        (5 per address and 20 per client address in 15 minutes).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignupStartRequest' }
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: false }
+        '400': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/signup/verify:
+    post:
+      operationId: verifySignup
+      tags: [Signup]
+      summary: Create the clinic with the code and sign its admin in
+      description: >
+        With the right code, creates the clinic (tenant in the given country with its locale settings, plan 1, one
+        Location named after the clinic) with the caller as its first admin, and answers exactly like a code sign-in:
+        201 sets the `__Host-crm_session` cookie and returns the session's `csrf_token`. Every refusal (wrong, used,
+        voided or expired code, 5 wrong tries on a code) is the same 401; two requests with one code make one clinic.
+        A country that is not offered is 400 `not_offered`. 429 with Retry-After after 10 failed tries per address in
+        15 minutes, or when the platform's daily signup limit was reached meanwhile (the code stays usable).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignupVerifyRequest' }
+      responses:
+        '201':
+          description: Clinic created and its admin signed in
           headers:
             Set-Cookie:
               description: The session cookie.
@@ -10415,6 +10497,36 @@ components:
       additionalProperties: false
       properties:
         email: { type: string, minLength: 3, maxLength: 254 }
+    SignupOptions:
+      type: object
+      required: [countries, hosting_country]
+      additionalProperties: false
+      properties:
+        countries:
+          type: array
+          description: The ISO 3166 alpha-2 codes a clinic may sign up in.
+          items: { type: string, pattern: '^[A-Z]{2}$' }
+        hosting_country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          description: The ISO 3166 alpha-2 code of the country the clinic's data is hosted in (PADR-060).
+    SignupStartRequest:
+      type: object
+      required: [email, clinic_name, country]
+      additionalProperties: false
+      properties:
+        email: { type: string, minLength: 3, maxLength: 254 }
+        clinic_name: { type: string, minLength: 1, maxLength: 120 }
+        country: { type: string, pattern: '^[A-Z]{2}$', description: One of the signup options' countries. }
+    SignupVerifyRequest:
+      type: object
+      required: [email, code, clinic_name, country]
+      additionalProperties: false
+      properties:
+        email: { type: string, minLength: 3, maxLength: 254 }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+        clinic_name: { type: string, minLength: 1, maxLength: 120, description: The same name as at start. }
+        country: { type: string, pattern: '^[A-Z]{2}$', description: The same country as at start. }
     InviteRequest:
       type: object
       required: [email]

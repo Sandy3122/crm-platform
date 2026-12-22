@@ -512,19 +512,72 @@ keys); an invoice stores no snapshot of whom it was for and identifies only by `
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M11-15 Self-serve signup (backend)
-Status: todo · Depends on: M11-14 · Migration: yes · Decisions: PADR-060, 021
-Steps: `platform.setting` (platform table, operator-only writes; NON_TENANT_TABLES) with `self_serve_countries` (default:
-every country with a locale pack) and `signup_daily_cap` (50); a signup code table (non-tenant); the hosting country from
-configuration, shown in the answer. `POST /v1/signup/start` (e-mail, clinic name, country; sends an e-mail code;
-rate-limited per e-mail and per address; enumeration-safe) and `POST /v1/signup/verify` (code) which runs the SAME
-provisioning command (`provisionTenantForEmailAdmin`): tenant `provisioning`, active when the checks pass, plan1, admin
-signed in. No personal data in URLs or logs.
-- [ ] A country not on the list is refused; one with a pack is provisioned with its locale and tenant country; the
-  answer shows the hosting country.
-- [ ] Concurrent verify requests with one code create one tenant; a wrong or expired code is refused; rate limit 429;
-  the daily platform cap refuses the next signup.
-- [ ] Answers are identical for a known and an unknown e-mail.
-Reviewers: isolation-auditor, migration-reviewer.
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-14 · Migration: yes (committed as 000070) ·
+Decisions: PADR-060, 021, 071
+Steps: `GET /v1/signup/options` (countries and the hosting country, PADR-060), `POST /v1/signup/start` (e-mail, clinic
+name, country; mails a code; rate-limited per address and per client address; enumeration-safe) and
+`POST /v1/signup/verify` (code, with the clinic name and country sent again) which runs the SAME provisioning command
+(`provisionTenantForEmailAdmin`): tenant `provisioning` -> active, plan1, the country's locale pack, one Location named
+after the clinic, the admin by e-mail and signed in (same body and cookie as `POST /v1/auth/session`). No personal data
+in URLs or logs. Built as the plan amendments say (`.orchestration/M11-15/03-plan.md`): no new code table, no settings
+table.
+- [x] A country not on the list is refused; one with a pack is provisioned with its locale and tenant country; the
+  answer shows the hosting country. Evidence: `test/signup.test.ts:73` (options: countries + hosting country, no-store;
+  a listed country without a pack stops the start), `:84` (400 `not_offered` at start and verify, no mail; text body
+  refused), `:107` (tenant AE active, Location in Asia/Dubai, `tenant_plan` plan1, locale seeded, `tenant.provisioned`
+  audit with operator `self_serve` and no address, the cookie is a working admin session).
+- [x] Concurrent verify requests with one code create one tenant; a wrong or expired code is refused; rate limit 429;
+  the daily platform cap refuses the next signup. Evidence: `:154` (5 parallel verifies x 3 rounds: one 201, four 401,
+  one tenant), `:197` (wrong, expired, voided and a right code after 5 wrong tries: the same 401; no clinic name in any
+  table afterwards), `:224` (6th request per address 429 + Retry-After), `:234` (21st per client address 429), `:240`
+  (cap 2: three codes sent, two tenants made, the third verify 429 with Retry-After to the next UTC midnight and no
+  tenant, the next start 429; the next day it works), `:167` (a half-made signup is repaired by `--resume`; a repeat
+  with the claimed tenant id makes no second tenant).
+- [x] Answers are identical for a known and an unknown e-mail. Evidence: `:269` (status, headers and body byte-identical,
+  both mailed; a signup code does not sign in; a known person still gets a NEW clinic), `:298` (no address or clinic
+  name in any log line; no address in clear in any table).
+How it works: the e-mail code machinery was moved out of `createEmailCodeProvider` into `src/platform/identity/codes.ts`
+and is used by sign-in and signup alike (code, keyed hashes, the `iam.login_attempt` counters, the sweep, the code check);
+`iam.login_challenge` gained `purpose` ('sign_in' | 'signup', default 'sign_in') and `signup_tenant_id`. Verify claims
+the code in one platform transaction (row lock on the newest signup challenge, the daily cap re-checked under a
+transaction advisory lock, then `consumed_at` and a new tenant id set in one update guarded by `consumed_at is null`),
+then provisions outside it with that tenant id (`ProvisionInput.tenantId`, new and optional) and `by: {operator:
+'self_serve', ticket: <challenge id>}`, then starts the session through the one helper `startSession` (shared with sign-in).
+The service is built in `src/app/main.ts` (`src/app/signup.ts`; composeApi takes it as a dep: building it inside
+compose.ts would be an import cycle through provision.ts). Signup counters use their own HMAC domain, so sign-in and
+signup tries never mix. The public routes also spend the pre-auth bucket per client address.
+Decisions (taken as recommended under the owner's no-approvals instruction of 2026-12-22):
+- RECORDED DEVIATION: self-serve countries, the daily cap and the hosting country are CONFIGURATION, not a
+  `platform.setting` table (`CRM_SELF_SERVE_COUNTRIES` default every locale-pack country, `CRM_SIGNUP_DAILY_CAP` default
+  50, `CRM_HOSTING_COUNTRY` default IN): a change is a deploy. The task text asked for an operator-written table; the
+  plan review replaced it (no new non-tenant table, no catalog change, no new write path).
+- No signup code table and no stored clinic name: the code reuses `iam.login_challenge` (purpose column); the clinic
+  name and country are sent again at verify, so a failed or abandoned signup leaves no personal data.
+- The daily cap counts tenants MADE by signup (challenge rows with `signup_tenant_id` set today, UTC), checked at start
+  and at verify; codes sent do not count. A capped verify leaves the code unused. Those rows are kept 48 h (not 24 h) so
+  the count holds across midnight.
+- A signup is always a new clinic, also for an address that already works somewhere (same answer either way).
+Gaps (not done here):
+- If provisioning fails after the code is claimed (database error), the code is used up and the place counts toward the
+  day's cap; the API logs `signup.provision_failed` with the tenant id only, and the operator repairs it with
+  `create-tenant --resume`. No automatic retry.
+- The `tenant.provisioned` audit row says actor type `operator` with handle `self_serve` (the shared provisioning helper);
+  a distinct actor type for self-serve is not added.
+- `apps/web/src/api/schema.gen.ts` was not regenerated here (the M11-16 frontend agent owns that file); the backend
+  `api-types.gen.ts` was.
+Review fixes (migration-reviewer COMMIT, isolation-auditor MERGE; low findings fixed): the daily cap is also checked
+before the code check, so a full day answers 429 whether the code is right or not (L1, `test/signup.test.ts` daily-cap
+test); signup has its own code mail text (`Mailer.sendSignupCode`: the code and the product name only) and a platform-wide
+hourly cap on signup mails, `CRM_SIGNUP_MAILS_PER_HOUR` (default 200), above which every start is the same 429 (L2,
+"signup mail" test); the signup session of a person who already works elsewhere reads only the new clinic's Location
+(L4).
+Runbook note (L3): the guarantee is ONE TENANT PER CODE, not one per person: a person may sign up several clinics with
+several codes (each counts toward the daily cap). A verify whose provisioning failed after the code was used leaves a
+tenant id in the log (`signup.provision_failed`, ids only); repair it with `npm run ops:create-tenant -- --operator
+<handle> --ticket <OPS-n> --resume <tenant id>` and the admin address on stdin.
+Release note: deploy with `CRM_SIGNUP_DAILY_CAP=0` (signup closed) and raise it only when no copy of the previous release
+is running (an older copy does not know the code's purpose).
+Reviewers: isolation-auditor, migration-reviewer (run by the coordinator before `db:commit`).
 
 ## M11-16 Signup, billing and suspension screens
 Status: in progress (Claude Code; parts A and B merged, signup pages left) · Depends on: M11-15 · Migration: no

@@ -9,6 +9,7 @@ import { type Database, isRetryableConflict } from '../db/index.ts';
 import type { Files } from '../files/index.ts';
 import type { IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
+import type { SignupService } from '../identity/signup.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
@@ -39,6 +40,7 @@ import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.
 import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
 import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes/service-clients.ts';
 import { registerSignInPolicyRoutes } from './routes/sign-in-policy.ts';
+import { registerSignupRoutes } from './routes/signup.ts';
 import { registerUsageRoutes } from './routes/usage.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
@@ -104,6 +106,8 @@ export function buildServer(deps: {
   identity?: IdentityProvider;
   /** staff invites; POST /v1/memberships/invites and /v1/auth/invite exist only when given */
   invites?: InviteService;
+  /** M11-15: self-serve signup; /v1/signup/* exist only when given (the composition root wires the provisioning) */
+  signup?: SignupService;
   /**
    * M6-08: called in the transaction that removes a Membership, so the automations that person published - which
    * keep running - reach the tenant's administrators. The composition root wires it
@@ -263,6 +267,7 @@ export function buildServer(deps: {
     ...(deps.reports?.referrerNames ? { referrerNames: deps.reports.referrerNames } : {}),
   });
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
+  if (deps.signup) registerSignupRoutes(app, { db, clock, pipeline, signup: deps.signup, limiter });
   if (deps.invites) registerInviteRoutes(app, { db, clock, pipeline, invites: deps.invites, limiter });
   // Team and roles; the sign-in e-mail of a member is read through the invite service's keys (null without it)
   registerMemberRoutes(app, {
