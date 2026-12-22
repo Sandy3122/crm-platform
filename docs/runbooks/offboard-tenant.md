@@ -26,7 +26,7 @@ npm run ops:offboard-tenant -- request --tenant <id> --operator <you> --ticket <
 npm run ops:offboard-tenant -- freeze  --tenant <id> --operator <you> --ticket <OPS-1234> --confirm
 npm run ops:offboard-tenant -- export  --tenant <id> --admin <membership id> --operator <you> --ticket <OPS-1234> --confirm
 npm run ops:offboard-tenant -- confirm --tenant <id> --sha256 <hex> --operator <you> --ticket <OPS-1234> --confirm
-npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234> --accept-data-not-in-export --confirm
+npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234>   # prints what will be lost; read step 5 before you confirm
 ```
 
 1. **request**: records the verified request. Refused (`retention_hold`) while any retention hold is open: the hold's
