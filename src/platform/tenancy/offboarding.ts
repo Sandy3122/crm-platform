@@ -60,6 +60,13 @@ export const KEPT_TABLES: readonly string[] = [
 export const SETUP_REQUESTS = 'setup_requests';
 /** M12-07: tables whose rows are the only place that names a secret. A row goes only once it names none. */
 const NAMES_A_SECRET = ['inbound.connection_request', 'inbound.meta_page_request'] as const;
+/** Looked at again just before the tombstone: a worker that stood still can write these after their table was emptied. */
+const WRITTEN_LATE = [
+  ['inbound.connection_request', SETUP_REQUESTS],
+  ['inbound.meta_page_request', SETUP_REQUESTS],
+  ['inbound.whatsapp_connection', 'whatsapp'],
+  ['inbound.meta_page_connection', 'meta_pages'],
+] as const;
 
 export type OffboardingRefusal =
   | 'unknown_tenant'
@@ -803,9 +810,9 @@ export async function deleteTenant(
   report.identitiesPending = (await identitiesLeftWithoutTenant(db, a.tenantId)).length;
   await event('offboarding.identities_pending', { pending: report.identitiesPending });
 
-  // a setup request that came in after its table was emptied: its secret is not lost with the tombstone, a new run ends it
-  for (const table of NAMES_A_SECRET)
-    if ((await rowsWithoutSecret(db, a.tenantId, table)) !== 0) return outsideFailed(SETUP_REQUESTS);
+  // a setup request or a connection that came in after its table was emptied: a new run removes it, with its secret
+  for (const [table, system] of WRITTEN_LATE)
+    if ((await rowsWithoutSecret(db, a.tenantId, table)) !== 0) return outsideFailed(system);
 
   // (5) caches: no shared cache store exists (src/platform/cache is the key helper only)
   // (6) the tombstone: state deleted, the id never used again, every request 404 / unknown

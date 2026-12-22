@@ -30,6 +30,7 @@ import { graphLeadAdsFromSecret, registerLeadSweep, removeMetaPage } from '../sr
 import { createPageRequest, registerPageRequestKinds } from '../src/platform/leadads/requests.ts';
 import { createLogger } from '../src/platform/log/index.ts';
 import {
+  type ConnectDeps,
   connectGallaboxStored,
   createConnectionRequest,
   registerConnectionRequestKind,
@@ -99,6 +100,9 @@ const registry = runtime.registry;
 registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
 const secrets = new FlakySecrets();
 let seq = 0;
+let lateWa: ConnectDeps | undefined;
+let latePage: PageDeps['openChannel'] | undefined;
+const alerts: { event: string; connectionId: string }[] = [];
 
 const graph = () =>
   graphLeadAdsFromSecret(secrets, 'unused', {
@@ -150,10 +154,17 @@ beforeAll(async () => {
     registry,
     clock,
     logger: createLogger({ clock, destination: { write: () => true } as never }),
-    connectDeps: undefined,
-    displayPhoneOf: async () => undefined,
+    // set by the late-worker tests only: elsewhere this worker cannot reach the provider
+    get connectDeps() {
+      return lateWa;
+    },
+    displayPhoneOf: async () => '+971 4 000 7000',
   });
-  registerPageRequestKinds(registry, pageDeps());
+  registerPageRequestKinds(registry, {
+    ...pageDeps(),
+    openChannel: (ref) => (latePage ?? pageDeps().openChannel)(ref),
+    alert: (e) => alerts.push(e),
+  });
   dir = mkdtempSync(join(tmpdir(), 'crm-offboarding-outside-'));
   gallabox = new GallaboxFake();
   await gallabox.start();
@@ -718,7 +729,7 @@ describe('M12-07: a setup that never finished leaves no secret behind', () => {
     expect(await request('connection_request', r.id)).toEqual({ status: 'failed', secret_ref: null });
   });
 
-  it('a setup that completes at the moment its secret is removed: refused, and the next run removes the connection', async () => {
+  it('a connection saved while its request is being ended is never left behind: the run is refused, the next one removes it', async () => {
     const a = await tenantAt5('Pending Theta');
     const r = await seedWa(a);
     let made = '';
@@ -980,4 +991,299 @@ describe('M12-07: deleting a moved-out clinic does not cut off its number and Pa
     },
     60_000,
   );
+});
+
+// =====================================================================================================================
+// M12-07: a connect worker that stood still past its lease. The worker is the real one, held inside its call to the provider
+// (or just before it saves) and let go after the clinic was frozen or deleted, or after another worker took its claim.
+describe('M12-07: a connect worker that comes back late', () => {
+  const gate = () => {
+    let open = () => {};
+    let arrive = () => {};
+    const opened = new Promise<void>((ok) => {
+      open = ok;
+    });
+    const arrived = new Promise<void>((ok) => {
+      arrive = ok;
+    });
+    return {
+      open,
+      arrived,
+      stop: async () => {
+        arrive();
+        await opened;
+      },
+    };
+  };
+  const waDeps = (): ConnectDeps => {
+    const deps = connectionDeps({
+      db: t.db,
+      clock,
+      registry,
+      secrets,
+      publicBaseUrl: BASE,
+      gallaboxBaseUrl: gallabox.baseUrl,
+    });
+    if (!deps) throw new Error('no connection deps');
+    return { ...deps, alert: (e) => alerts.push(e) };
+  };
+  const pool = (workerId: string) =>
+    new WorkerPool(t.db, registry, clock, {
+      pool: 'a',
+      workerId,
+      concurrency: 1,
+      holdsPermission: async () => true,
+    });
+  /** Starts the real worker on a fresh request and answers when it stands still. */
+  async function startLate(
+    kind: 'wa' | 'meta',
+    tenantId: string,
+    at: 'check' | 'save' | 'provider',
+  ): Promise<{ requestId: string; ref: string; target: string; finish(): Promise<void> }> {
+    lateWa = undefined;
+    latePage = undefined;
+    await drain(); // what other tests left due
+    const g = gate();
+    const n = ++seq;
+    let requestId: string;
+    let ref: string;
+    let target: string;
+    if (kind === 'wa') {
+      target = `chan-late-worker-${n}`;
+      gallabox.channelId = target;
+      gallabox.clearTemplates();
+      gallabox.addTemplate('hello_world', 'en', 'UTILITY', 'approved');
+      ref = await secrets.put('gallabox_keys', JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }));
+      const base = waDeps();
+      lateWa = {
+        ...base,
+        db: at === 'save' ? stopAtSave(g) : base.db,
+        openChannel: (r, to) => {
+          const c = base.openChannel(r, to);
+          return {
+            ...c,
+            health: async () => {
+              const h = await c.health();
+              if (at === 'check') await g.stop();
+              return h;
+            },
+            registerWebhook: async (x) => {
+              const w = await c.registerWebhook(x); // the provider has it; the answer comes late
+              if (at === 'provider') await g.stop();
+              return w;
+            },
+          };
+        },
+      };
+      requestId = (
+        await t.db.withTenant(tenantId, (tx) =>
+          createConnectionRequest(tx, registry, clock, {
+            kind: 'connect',
+            idempotencyKey: `late-${n}`,
+            secretRef: ref,
+            accountId: FAKE_ACCOUNT,
+            channelId: target,
+            correlationId: tenantId,
+          }),
+        )
+      ).id;
+    } else {
+      target = `17700${String(n).padStart(3, '0')}`;
+      meta.harness(graph()).seedForm({ pageId: target, formId: `2${target}` });
+      ref = await secrets.put('meta_page_token', FAKE_TOKEN);
+      latePage = (r) => {
+        const c = pageDeps().openChannel(r);
+        return {
+          ...c,
+          checkLeadAccess: async (p) => {
+            const ok = await c.checkLeadAccess(p);
+            if (at === 'check') await g.stop();
+            return ok;
+          },
+          subscribePage: async (p) => {
+            await c.subscribePage(p);
+            if (at === 'provider') await g.stop();
+          },
+        };
+      };
+      requestId = (
+        await t.db.withTenant(tenantId, (tx) =>
+          createPageRequest(tx, registry, clock, {
+            kind: 'connect',
+            idempotencyKey: `late-${n}`,
+            secretRef: ref,
+            pageId: target,
+            pageName: 'Synthetic Late Page',
+            correlationId: tenantId,
+          }),
+        )
+      ).id;
+    }
+    const running = pool('late').runOnce();
+    await Promise.race([
+      g.arrived,
+      running.then(() => Promise.reject(new Error('the worker never stood still'))),
+    ]);
+    lateWa = undefined; // every other worker is an ordinary one
+    latePage = undefined;
+    return {
+      requestId,
+      ref,
+      target,
+      finish: async () => {
+        g.open();
+        await running;
+      },
+    };
+  }
+  /** The database of a worker that stands still after it was told to go on and before it saves the connection. */
+  const stopAtSave = (g: ReturnType<typeof gate>) =>
+    new Proxy(t.db, {
+      get: (db, p) => {
+        const v = Reflect.get(db, p, db);
+        if (p === 'withConnector')
+          return async (...a: Parameters<typeof db.withConnector>) => {
+            await g.stop();
+            return db.withConnector(...a);
+          };
+        return typeof v === 'function' ? v.bind(db) : v;
+      },
+    }) as typeof t.db;
+  const rowsOf = async (tenantId: string) =>
+    (
+      await root.query(
+        `select status from inbound.whatsapp_connection where tenant_id = $1
+         union all select status from inbound.meta_page_connection where tenant_id = $1`,
+        [tenantId],
+      )
+    ).rows.map((r) => r.status as string);
+  const active = async (label: string) => (await makeTenant(t.db, label, 'AE')).tenantId;
+  const freeze = async (tenantId: string) => {
+    await requestOffboarding(t.db, { tenantId, ...OPS, clock });
+    await freezeTenant(t.db, { tenantId, ...OPS, clock });
+  };
+
+  it.each(['wa', 'meta'] as const)(
+    '%s: the clinic was deleted before it saved: nothing is saved, nothing is made at the provider',
+    async (kind) => {
+      const a = await active('Late Alpha');
+      const w = await startLate(kind, a, 'check');
+      await toStepFive(a);
+      await del(a);
+      const hooks = gallabox.webhooks.size;
+      await w.finish();
+      expect(await rowsOf(a)).toEqual([]);
+      expect(await routes(a)).toEqual([]);
+      expect(gallabox.webhooks.size).toBe(hooks);
+      if (kind === 'meta') expect(await subscribed(w.target)).toBe(false);
+      expect(alive(w.ref)).toBe(false);
+    },
+  );
+
+  it('wa: it was told to go on and saved only after the outside systems were done: it undoes that itself, no webhook is made, the deletion is not stuck', async () => {
+    const a = await active('Late Beta');
+    const w = await startLate('wa', a, 'save');
+    await toStepFive(a);
+    const hooks = gallabox.webhooks.size;
+    const late: OutsideSystemStep = {
+      system: 'test_late_worker',
+      run: async () => {
+        await w.finish();
+        return 0;
+      },
+    };
+    await del(a, [...steps(), late]);
+    expect(await stateOf(a)).toBe('deleted');
+    expect(await rowsOf(a)).toEqual([]);
+    expect(gallabox.webhooks.size).toBe(hooks);
+    expect(alive(w.ref)).toBe(false);
+  });
+
+  it.each(['wa', 'meta'] as const)(
+    '%s: the clinic was frozen while the provider was told: the webhook or subscription is taken back, and the deletion passes',
+    async (kind) => {
+      const a = await active('Late Gamma');
+      const b = await seedOutside(await active('Late Gamma Other'));
+      const before = gallabox.webhooks.size;
+      const w = await startLate(kind, a, 'provider');
+      if (kind === 'wa') expect(gallabox.webhooks.size).toBe(before + 1);
+      else expect(await subscribed(w.target)).toBe(true);
+      await freeze(a);
+      await w.finish();
+      expect(gallabox.webhooks.size).toBe(before);
+      if (kind === 'meta') expect(await subscribed(w.target)).toBe(false);
+      expect(await rowsOf(a)).toEqual(['removed']);
+      expect(alive(w.ref)).toBe(false);
+      expect((await routes(a)).every((r) => r.status === 'disconnected')).toBe(true);
+      for (const step of steps()) await step.run(a);
+      // another clinic keeps its own
+      expect(gallabox.webhooks.has(b.webhookId) && (await subscribed(b.pageId))).toBe(true);
+    },
+  );
+
+  it.each(['wa', 'meta'] as const)(
+    '%s: the clinic was deleted while the provider was told: the keys are gone, so what is left there is reported by id',
+    async (kind) => {
+      const a = await active('Late Delta');
+      const w = await startLate(kind, a, 'provider');
+      const table = kind === 'wa' ? 'whatsapp_connection' : 'meta_page_connection';
+      const id = (await root.query(`select id from inbound.${table} where tenant_id = $1`, [a])).rows[0].id;
+      await toStepFive(a);
+      await del(a);
+      alerts.length = 0;
+      await w.finish();
+      expect(alerts).toEqual([
+        {
+          event: kind === 'wa' ? 'messaging.webhook_left_behind' : 'leadads.unsubscribe_unconfirmed',
+          connectionId: id,
+        },
+      ]);
+      expect(await rowsOf(a)).toEqual([]);
+      expect(await stateOf(a)).toBe('deleted');
+    },
+  );
+
+  it('meta: another worker took the claim and finished the connect: the late one takes nothing away', async () => {
+    const a = await active('Late Epsilon');
+    const w = await startLate('meta', a, 'provider');
+    clock.advance(3_600_000);
+    await drain();
+    expect(await request('meta_page_request', w.requestId)).toMatchObject({ status: 'done' });
+    await w.finish();
+    expect(await rowsOf(a)).toEqual(['active']);
+    expect(await subscribed(w.target)).toBe(true);
+    expect(alive(w.ref)).toBe(true);
+  });
+
+  it('wa: another worker took the claim and ended the request: the late one saves nothing', async () => {
+    const a = await active('Late Zeta');
+    const w = await startLate('wa', a, 'check');
+    const hooks = gallabox.webhooks.size;
+    lateWa = waDeps(); // the second worker can reach the provider too
+    clock.advance(3_600_000);
+    await drain();
+    lateWa = undefined;
+    expect(await request('connection_request', w.requestId)).toMatchObject({ status: 'failed' });
+    await w.finish();
+    expect(await rowsOf(a)).toEqual([]);
+    expect(gallabox.webhooks.size).toBe(hooks);
+  });
+
+  it('wa: a webhook recorded while the connection is being removed is removed with it', async () => {
+    const a = await active('Late Eta');
+    const before = gallabox.webhooks.size;
+    const w = await startLate('wa', a, 'provider');
+    const id = (await root.query('select id from inbound.whatsapp_connection where tenant_id = $1', [a]))
+      .rows[0].id as string;
+    const g = gate();
+    const removing = removeConnection({ ...waDeps(), db: stopAtSave(g) }, a, id); // it read "no webhook"
+    await g.arrived;
+    await w.finish();
+    expect(gallabox.webhooks.size).toBe(before + 1);
+    g.open();
+    await removing;
+    expect(gallabox.webhooks.size).toBe(before);
+    expect(await rowsOf(a)).toEqual(['removed']);
+    expect(alive(w.ref)).toBe(false);
+  });
 });
