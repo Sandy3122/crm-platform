@@ -440,8 +440,9 @@ reviewer's edge cases (`class-merge.test.ts`; tailwind-merge stays a dev depende
 560 kB: the remaining screens have 3.6 kB, so the signup pages and checklist must be small and reuse what exists.
 ui-reviewer: MERGE AFTER FIXES, all fixed (last covered day, server days_left, deterministic spec, class-merge
 groups, propertyReadSideEffects flag removed, bundle wording, warning look, polish).
-Part B (2026-12-22, branch `m11-16b-standing-locations`): GET /v1/auth/session carries `tenant_state` and `tenant_mode`
-(optional, additive) and answers 200 for every member while suspended, so a suspended non-admin can sign out with
+Part B (2026-12-22, branch `m11-16b-standing-locations`): new GET /v1/auth/session/standing gives `tenant_state` and
+`tenant_mode` (a separate read: adding them to the session answer failed the breaking-change check because SessionInfo
+allows no extra fields); both session reads answer 200 for every member while suspended, so a suspended non-admin can sign out with
 CSRF; `POST /v1/locations` (tenant-wide `locations.manage`, CSRF, Idempotency-Key, plan cap under the
 createLocation lock, audit `location.created` with the country only); tests `test/locations-api.test.ts` (6, incl. a
 Location-scoped manager refused), session standing and suspended sign-out in `http-csrf` / `suspension`. Screens: the
