@@ -771,7 +771,9 @@ Notes from M12-11: for each delivery load the client's grants fresh, check `chan
 grants do not say that), ask `visibleEntries`, and send the entry it returns (`merged_into` already nulled), never the input.
 Notes from M12-12a: `post` returns a 3xx as an answer, and it is still a failure here. `signWebhook` throws if one key is bad:
 one bad key must not stop signing with the good ones. From M12-12b: a client may subscribe to types it cannot see, so each
-delivery is filtered by the client's rights at that moment; a disabled client's endpoint has no key and is skipped. The work kind's timeout must be longer than 15 s. Pass a signal to
+delivery is filtered by the client's rights at that moment; a disabled client's endpoint has no key and is skipped. The fan-out joins
+the endpoint and skips deleted, paused and disabled ones. Delivery ids come from the platform clock (`uuidv7()` of the database is only
+the default), or the history sorts by `created_at`. The work kind's timeout must be longer than 15 s. Pass a signal to
 `post` and abort it when the lease is lost or the worker stops.
 - [ ] A receiver that takes 25 s is cut at 15 s and after 5 in a row is `failing`, with one notice; another endpoint of the same
   tenant and other tenants are not slowed. (A3)
@@ -794,6 +796,8 @@ Steps: routes for state with recent deliveries (time, code, duration), replay of
 ping, and enable again after pause or 410; a slow-endpoint value (95th percentile) in the state.
 Note from M12-12b: `platform.webhook_delivery` keeps the number of attempts and the last attempt (time, code, duration), not each
 attempt (PADR-099).
+The purge deletes the deliveries first, then the rows of deleted endpoints; an endpoint that still has a key is skipped until the key
+sweep is done with it (foreign keys).
 - [ ] Replay sends the same `webhook-id` and works once per request; a delivery past 30 days is refused.
 - [ ] The ping is signed like a real one, is rate limited and cannot reach a private address.
 - [ ] Each route: works with `webhooks.manage`, refused without it, 404 for another tenant.
