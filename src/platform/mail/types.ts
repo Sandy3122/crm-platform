@@ -28,7 +28,9 @@ export interface SecondFactorChangedMail {
 export type UsageNoticeKind = 'usage_80' | 'usage_95' | 'usage_100';
 /** M11-06 (PADR-097 point 5): a bundle ends in 30, 7 or 1 days and no following bundle is recorded */
 export type RenewalNoticeKind = 'renewal_30' | 'renewal_7' | 'renewal_1';
-export type AdminNoticeKind = UsageNoticeKind | RenewalNoticeKind;
+/** M11-08 (PADR-031): the tenant was suspended or reactivated, or its maintenance ended (a start is not mailed) */
+export type LifecycleNoticeKind = 'tenant_suspended' | 'tenant_reactivated' | 'maintenance_ended';
+export type AdminNoticeKind = UsageNoticeKind | RenewalNoticeKind | LifecycleNoticeKind;
 
 export interface UsageNoticeFacts {
   /** the limit's code, e.g. `automation_actions_month` (the mail turns it into words) */
@@ -49,17 +51,24 @@ export interface RenewalNoticeFacts {
   link: string;
 }
 
-export type AdminNoticeFacts = UsageNoticeFacts | RenewalNoticeFacts;
+/** M11-08: a link only (no tenant name, no reason, no phone, no person) */
+export interface LifecycleNoticeFacts {
+  /** where an administrator signs in (the staff web app) */
+  link: string;
+}
+
+export type AdminNoticeFacts = UsageNoticeFacts | RenewalNoticeFacts | LifecycleNoticeFacts;
 
 export type AdminNoticeMail =
   | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
-  | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts };
+  | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
+  | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts };
 
 export interface Mailer {
   sendLoginCode(mail: LoginCodeMail): Promise<void>;
   sendInvite(mail: InviteMail): Promise<void>;
   /** The security notice for a changed second factor; a failed send is an event code, never an address. */
   sendSecondFactorChanged(mail: SecondFactorChangedMail): Promise<void>;
-  /** A notice to an administrator (usage, renewal; lifecycle later); a failed send is an event code only. */
+  /** A notice to an administrator (usage, renewal, lifecycle); a failed send is an event code only. */
   sendAdminNotice(mail: AdminNoticeMail): Promise<void>;
 }

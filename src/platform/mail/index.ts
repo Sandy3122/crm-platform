@@ -9,6 +9,8 @@ export type {
   AdminNoticeKind,
   AdminNoticeMail,
   InviteMail,
+  LifecycleNoticeFacts,
+  LifecycleNoticeKind,
   LoginCodeMail,
   Mailer,
   RenewalNoticeFacts,
