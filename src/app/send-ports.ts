@@ -20,9 +20,8 @@
 //  * outbox: a small tenant table `inbound.message_outbox` (RLS, crm_app only), one row per attempt, deleted when the
 //    provider call is over or the send is dropped. The recipient and the text are personal data the database already
 //    holds for the Conversation; keeping them in a table keeps them out of the work item, the attempt row and any
-//    log. Erasure does NOT reach this table (`crm_eraser` has no access to it): for an erased Contact the send is
-//    dropped at run time (the consent port refuses an erased Contact) and the row is deleted with it, and whatever is
-//    left is bounded by time: the send path deletes the row when the attempt ends (sent, failed, unknown), and the
+//    log. An erasure deletes the person's rows in its own transaction, as crm_app (M12-21, message-erasure.ts;
+//    `crm_eraser` has no access to this table). Otherwise a row is bounded by time: the send path deletes the row when the attempt ends (sent, failed, unknown), and the
 //    sweep (`messaging.send_sweep`) deletes the row of an attempt whose item never ran and every row past its
 //    `expires_at` (the attempt's drop time, at most 7 days when none is given). Backups keep a row until they age out.
 //  * staff task: the existing `admin_alert` type (the task module's tenant-admin alert), one per failed attempt
@@ -52,7 +51,7 @@ import {
 } from '../modules/task/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { isProductionEnv } from '../platform/config/index.ts';
-import type { TenantTx } from '../platform/db/index.ts';
+import { sql, type TenantTx } from '../platform/db/index.ts';
 import { isUuid } from '../platform/ids.ts';
 import type { Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
@@ -188,6 +187,31 @@ function parsePayload(raw: unknown): OutboxLoaded {
     ...(typeof p.contactPointId === 'string' ? { contactPointId: p.contactPointId } : {}),
     ...(typeof p.contactId === 'string' ? { contactId: p.contactId } : {}),
   };
+}
+
+/**
+ * The queued sends to an erased person (M12-21): rows that name one of the Contacts, one of the points that were theirs
+ * alone, or a sender key that was. Attempt ids only; the payload is never returned.
+ */
+export async function outboxAttemptsTo(
+  tx: TenantTx,
+  p: { contactIds: readonly string[]; pointIds: readonly string[]; keys: readonly string[] },
+): Promise<string[]> {
+  const r = await sql<{ attempt_id: string }>`
+    select attempt_id from inbound.message_outbox
+     where payload ->> 'contactId' = any(${[...p.contactIds]}::text[])
+        or payload ->> 'contactPointId' = any(${[...p.pointIds]}::text[])
+        or payload ->> 'senderKey' = any(${[...p.keys]}::text[])
+        or payload #>> '{to,digits}' = any(${[...p.keys]}::text[])`.execute(tx.db);
+  return r.rows.map((x) => x.attempt_id);
+}
+
+export async function deleteOutboxRows(tx: TenantTx, attemptIds: readonly string[]): Promise<void> {
+  if (attemptIds.length > 0)
+    await tx.db
+      .deleteFrom('inbound.message_outbox')
+      .where('attempt_id', 'in', [...attemptIds])
+      .execute();
 }
 
 export function staffTaskPort(clock: Clock, registry: WorkRegistry) {
