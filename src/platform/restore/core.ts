@@ -14,9 +14,11 @@
 //    naming an erased id is skipped (the erased record and every row it owns).
 //  * `feed`: the change-feed entity type of the rows, when they have one; the runner records one entry per row actually
 //    inserted, origin `restore`. No business event is ever emitted (PADR-021 Stage 06/08 notes).
+import type { Clock } from '../clock/index.ts';
 import { type RawBuilder, sql, type TenantTx } from '../db/index.ts';
 import type { ExportKey, ExportSource } from '../export/core.ts';
 import type { FeedEntityType } from '../feed/index.ts';
+import type { WorkRegistry } from '../work/index.ts';
 
 export type RestoreRefusal =
   /** no such tenant (source or target) */
@@ -74,6 +76,11 @@ export interface RestoreSink {
   stage: number;
   /** columns whose ids are checked against the erasure ledger (a row naming an erased id is skipped) */
   erasedRefs: readonly string[];
+  /**
+   * M11-13: loaded only by an in-place restore. A move skips it and the report says so (role assignments name the
+   * source's people: in the new tenant they are invited again).
+   */
+  inPlaceOnly?: boolean;
   /** a column naming another row of the same entity (merged_into): rows are ordered so the named row loads first */
   selfRef?: string;
   /** the change-feed entity type of these rows; absent: no feed entry (configuration) */
@@ -114,6 +121,8 @@ export function tableSink(
      * recorded, verified, revoked or created) mean nothing in the new tenant. An in-place restore keeps them.
      */
     clearOnMove?: readonly string[];
+    /** M11-13: loaded by an in-place restore only; a move skips the entity (see RestoreSink.inPlaceOnly) */
+    inPlaceOnly?: boolean;
   },
 ): RestoreSink {
   const { table, columns } = source;
@@ -154,6 +163,7 @@ export function tableSink(
     erasedRefs,
     ...(opts.selfRef ? { selfRef: opts.selfRef } : {}),
     ...(opts.feed ? { feed: opts.feed } : {}),
+    ...(opts.inPlaceOnly ? { inPlaceOnly: true } : {}),
     columns,
     async load(tx, rows, ctx) {
       if (rows.length === 0) return { eligible: 0, inserted: 0, changed: [] };
@@ -206,3 +216,32 @@ export function checkSinks(sinks: readonly RestoreSink[]): RestoreSink[] {
     a.stage !== b.stage ? a.stage - b.stage : a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0,
   );
 }
+
+/**
+ * M11-13 (PADR-021 step 4: "derived data is rebuilt"): one rebuild of derived data, run once after the last batch in the
+ * target tenant's transaction (relationship projection, search rows, the typed field index, reporting rollups, the Unite
+ * confirmation sweep). It writes derived rows or queues the owning module's existing rebuild work kind; never a business
+ * event, never a send. `kinds`: every work kind it may queue, checked against the registry before the first write, so a
+ * restore never stops between its last batch and its marker for a kind nobody registered.
+ */
+export interface RestoreRebuild {
+  /** a short code, listed in the report */
+  name: string;
+  kinds: readonly string[];
+  run(tx: TenantTx, ctx: RebuildCtx): Promise<void>;
+}
+
+export interface RebuildCtx {
+  registry: WorkRegistry;
+  clock: Clock;
+  correlationId: string;
+  move: boolean;
+}
+
+/**
+ * M11-13: exported entity types a restore never loads, and why (listed in the report, never silently dropped):
+ *  - `invite_again`: people. A Membership's identity link never leaves (the export), so it cannot be written back; on a
+ *    move the role assignments and service clients of the source's people stay behind too. People are invited again.
+ *  - `reconnect`: connections whose secrets never leave (WhatsApp connections; service client keys). Connected again.
+ */
+export type NotRestoredReason = 'invite_again' | 'reconnect';
