@@ -333,6 +333,31 @@ export async function isErasedValue(
   return false;
 }
 
+/**
+ * When this value was erased in the caller's tenant (the first time: a value erased twice keeps its first entry), or
+ * undefined when it never was. Used to tell a message sent before the erasure from one the person wrote afterwards.
+ */
+export async function erasedValueAt(
+  tx: TenantTx,
+  keys: FingerprintKeys,
+  kind: FingerprintKind,
+  normalized: string,
+): Promise<Date | undefined> {
+  let latest: Date | undefined;
+  for (const v of keys.versions) {
+    const r = await tx.db
+      .selectFrom('platform.erasure_fingerprint as f')
+      .innerJoin('platform.erasure_ledger as l', 'l.id', 'f.ledger_id')
+      .select('l.erased_at')
+      .where('f.kind', '=', kind)
+      .where('f.key_version', '=', v)
+      .where('f.fingerprint', '=', fingerprint(keys.forTenant(tx.tenantId, v), kind, normalized))
+      .executeTakeFirst();
+    if (r && (latest === undefined || r.erased_at > latest)) latest = r.erased_at;
+  }
+  return latest;
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Erasure ledger
 // ---------------------------------------------------------------------------------------------------------
