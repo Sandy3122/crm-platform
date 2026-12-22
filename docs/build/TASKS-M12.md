@@ -546,7 +546,7 @@ Choices made while building:
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-11 Feed: a client sees only what it may see
-Status: done 2026-12-23 except the A5 (2) re-run (Claude Code; branch `m12-11-feed-visibility`; isolation audit findings fixed) · Depends on: M12-10 · Migration: no · Decisions: PADR-043, 040, 036, 019
+Status: done 2026-12-23 (Claude Code; branch `m12-11-feed-visibility`; isolation audit findings fixed; A5 (2) PASS) · Depends on: M12-10 · Migration: no · Decisions: PADR-043, 040, 036, 019
 Steps: one table from record type to view permission; a batch visibility read per type from each module's public interface,
 through the one enforcement point (as `visibleInquiryIds` does today); owner decision 5 for records that are gone. A type
 with no rule is hidden, and a test fails when a new type has none. Last step (owner's yes of
@@ -567,7 +567,8 @@ Tests: V = `test/feed-visibility.test.ts`, A5 = `test/proofs/a5-change-feed.test
 - [x] Taking a role away applies to the next request. Tenant B's entries never appear. (V "taking the role away", "another tenant's entries")
 - [x] Known limit, written in the text of `GET /v1/changes`: a record moved out of a client's Location gives that client no entry.
   Clients that copy data should have tenant-wide view roles.
-- [ ] A5 (2) re-run by proof-runner: PASS or the exact remaining gap named.
+- [x] A5 (2) re-run by proof-runner: PASS or the exact remaining gap named. (PASS 2026-12-23, five runs of 54 tests, `docs/status/PROOFS.md`;
+  A5 as a whole stays PARTIAL: independent review and the M14 B11 re-check)
 
 Choices made while building:
 - The check is `visibleEntries` (`src/platform/feed/visibility.ts`); it takes a page or one entry. Each module gives the rules of its
