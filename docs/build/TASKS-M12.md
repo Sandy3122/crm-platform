@@ -32,6 +32,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | An opt-out or message that reaches the source of a move after its export is not known to the target | M12-02a preparation | M12-02c |
 | A moved clinic cannot connect its WhatsApp number or Meta Page until the old tenant is deleted, 30 days later or more | M12-02a preparation | M12-02e |
 | **Live privacy gap:** erasing a person leaves the raw WhatsApp messages in `inbound.inbox` for good (number, name, text) and a queued message in `inbound.message_outbox` for days | Plan review | M12-21 |
+| A load that stopped is not fully repaired by the next run: custom roles can stay without permissions, reported as present | M12-02g review | M12-02h |
 | The tenant export leaves out 11 groups of clinic data | M11 review | M12-03 to M12-06b |
 | A moved clinic's old tenant keeps its raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
 | Secrets of pending WhatsApp and Meta setup requests survive offboarding | M11-14 | M12-07 |
@@ -40,7 +41,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | A5 (2): visibility filtering, `merged_into`, scheduled purge | `PROOFS.md` | M12-10, M12-11 |
 | A3 (2): outbound webhook endpoint marked failing after the 15 s timeout, on the real sender | `PROOFS.md` | M12-13 |
 
-Until M12-02a to 02e and M12-06b are merged: no restore, move or deletion of a real clinic. Until M12-21 is merged: an erasure
+Until M12-02a to 02e, M12-02h and M12-06b are merged: no restore, move or deletion of a real clinic. Until M12-21 is merged: an erasure
 of a real person who wrote on WhatsApp is not complete.
 
 ## Decisions this milestone carries out (precedence 05f > 05e > Part 2 > 05a-05d)
@@ -172,7 +173,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 
 | Lane | Tasks in order | Owns |
 |---|---|---|
-| A | M12-02a, 02g, 02b, 02e, 02c, 02d, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
+| A | M12-02a, 02g, 02b, 02e, 02h, 02c, 02d, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
 | B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
 | C | M12-21, 08, 07, 19, then 09 (08 moved forward by the coordinator, 2026-12-23) | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
@@ -271,14 +272,14 @@ Choices made while building:
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-02g Two loads into one tenant take turns
-Status: in review 2026-12-23 (Claude Code; branch `m12-02g-one-load-at-a-time`) · Depends on: M12-02a · Migration: no · Decisions: PADR-021
+Status: done 2026-12-23 (Claude Code; branch `m12-02g-one-load-at-a-time`; code review passed) · Depends on: M12-02a · Migration: no · Decisions: PADR-021
 Follow-up of M12-02a. GitHub found it on PR #255 (which changes no restore code): the test "two operators at once" failed once with
 `load_failed (booking_attendees 23505)`.
 
 Cause: the insert says `on conflict (tenant_id, id) do nothing`, and that names one key. Two loads that write the same row at the
 same moment both pass that check; the later one then fails on the table's second unique key. Shown by slowing the index on a test
-copy of the table: the same error 3 times out of 3 before the change, 0 out of 3 after it. The batch is one transaction, so the
-second command is refused and nothing is lost or doubled.
+copy of the table: the same error 3 times out of 3 before the change, 0 out of 3 after it. The batch is one transaction, so no
+row of it is half written or doubled; but the refused command is then a stopped load (see the last two points).
 
 - [x] Every transaction of a confirmed load in the target (batch, data step, rebuild) first takes one lock per target tenant
   (`holdMaintenance` in `restore/run.ts`). The second load then finds the rows committed and counts them as already present.
@@ -288,8 +289,14 @@ second command is refused and nothing is lost or doubled.
 - `on conflict` was not widened to any key: that would hide a real conflict.
 - No deadlock: the load lock is always the first lock of its transaction and is taken nowhere else. Lifecycle commands, the
   claim, the seal and the marker take the lifecycle lock only; the source is closed before the first batch, in its own transactions.
-- A load that waits longer than the statement limit (5 seconds by default) for the other one's transaction stops with an error;
-  run it again. The same already holds for the lifecycle lock.
+- A load that waits longer than the statement limit (5 seconds by default) for the other one's transaction stops with a raw
+  database error. The same already holds for the lifecycle lock. A named refusal: M12-02h.
+- **Running a stopped load again does not repair everything** (found in the review; older than this task). The permissions of a
+  custom role go only into roles the same run inserted. If the first run stopped after the roles, the next run leaves their
+  permissions out and still counts them as already present. The data steps for an older export have the same gap. Until M12-02h
+  is done: after any stopped load, check the custom roles by hand (`docs/runbooks/restore-tenant.md` section 2).
+- The marker and the call list are outside the load lock. When two loads interleave, each one's audit row counts only the rows it
+  inserted itself, so the counts of one run alone are partial.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02b Read Unite once before a restored clinic reopens
@@ -346,6 +353,18 @@ Gallabox for messages of that time and handles each STOP and cancellation by han
 - [ ] After a release and a cancelled move the source has no connection and can connect the same number and Page again.
 - [ ] Only the named source's connections are released and only the named target's are made; another tenant's route, connection and
   secret never change, and a number held by a third tenant is refused as unavailable.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-02h A load that stopped is finished by the next run
+Status: todo · Depends on: M12-02b, M12-02g · Migration: no · Decisions: PADR-021
+Why: found in the review of M12-02g. Role permissions (`onlyInto`, `restore/core.ts`) and the data steps for an older export work only on
+the ids the same run inserted. After a stopped load the next run finds the roles present, never inserts their permissions, and
+reports them as already present (`restore/run.ts`). The clinic then opens with custom roles that allow nothing, and nobody is told.
+- [ ] `onlyInto` entities and data steps also finish what a stopped earlier run of the same export left.
+- [ ] Rows that `onlyInto` left out are reported as left out, never as already present.
+- [ ] Role permissions that the clinic changed on purpose after the export are not overwritten and not added back.
+- [ ] A lock wait that times out (57014) is a named refusal that says to run the command again, not a raw error.
+- [ ] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02c Reminders set up again after a restore or move
