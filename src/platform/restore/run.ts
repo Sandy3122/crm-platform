@@ -52,7 +52,7 @@ import { type Files, FilesError } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
-import { moveMarkOf } from '../tenancy/moved-out.ts';
+import { type MoveMark, moveMarkOf, NEW_IN_MAINTENANCE } from '../tenancy/moved-out.ts';
 import { markRestored, tenantStateAndMode } from '../tenancy/restore-marker.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import {
@@ -162,7 +162,7 @@ export interface RestoreReport {
    * Null on a dry run.
    */
   callList: BookingToCall[] | null;
-  /** M12-02a: what a confirmed move ended in the source (counts); null for a restore and a dry run */
+  /** M12-02a: what a confirmed move ended in the source (counts and booking ids); null for a restore and a dry run */
   sourceEnded: SourceEnded | null;
   /** the restore marker was written (false on a dry run) */
   marked: boolean;
@@ -191,7 +191,13 @@ interface Run extends Actor {
   exportId: string;
 }
 
-async function checkTenants(db: Database, clock: Clock, r: Run): Promise<void> {
+/** A move's checks give the target's count of maintenance changes, which the source remembers (M12-02a); a restore: null. */
+async function checkTenants(
+  db: Database,
+  clock: Clock,
+  r: Run,
+  sinks: readonly RestoreSink[],
+): Promise<number | null> {
   if (r.mode === 'move' && r.source === r.target) throw new RestoreRefused('same_tenant');
   const source = await tenantStateAndMode(db, r.source);
   const target = r.mode === 'move' ? await tenantStateAndMode(db, r.target) : source;
@@ -204,12 +210,43 @@ async function checkTenants(db: Database, clock: Clock, r: Run): Promise<void> {
   // still go out (PADR-098), so it is refused with its own code (M12-02a)
   if (r.mode === 'move' && source.state === 'suspended') throw new RestoreRefused('source_suspended');
   if (r.mode === 'move' && source.mode !== 'maintenance') throw new RestoreRefused('source_live');
-  if ((await moveMarkOf(db, r.target))?.movedTo) throw new RestoreRefused('moved_out');
-  if (r.mode === 'move') {
-    const movedTo = (await moveMarkOf(db, r.source))?.movedTo;
-    if (movedTo && movedTo !== r.target) throw new RestoreRefused('source_moved');
-    await db.withTenant(r.source, (tx) => refuseWorkInFlight(tx, clock));
-  }
+  const to = await moveMarkOf(db, r.target);
+  if (to?.movedTo) throw new RestoreRefused('moved_out');
+  if (r.mode !== 'move') return null;
+  const from = await moveMarkOf(db, r.source);
+  if (!from || !to) throw new RestoreRefused('unknown_tenant');
+  if (from.movedTo && from.movedTo !== r.target) throw new RestoreRefused('source_moved');
+  if (from.movedTo && to.moveSource === r.source) {
+    // the same move again: what the target holds is this move's own, unless it was opened meanwhile
+    if (to.modeChanges !== from.movedTargetChanges) throw new RestoreRefused('target_opened');
+  } else await refuseUsedTarget(db, r, to, sinks);
+  await db.withTenant(r.source, (tx) => refuseWorkInFlight(tx, clock));
+  return to.modeChanges;
+}
+
+/**
+ * M12-02a: a move only goes into a new and empty tenant; anything else could be another clinic in maintenance, and its
+ * records would be mixed for good. Counted in the target's own transaction. Nothing can be added between this and the
+ * claim: the claim needs the same count of maintenance changes, and staff cannot write in maintenance.
+ */
+async function refuseUsedTarget(
+  db: Database,
+  r: Run,
+  to: MoveMark,
+  sinks: readonly RestoreSink[],
+): Promise<void> {
+  if (to.modeChanges !== NEW_IN_MAINTENANCE || (to.moveSource !== null && to.moveSource !== r.source))
+    throw new RestoreRefused('target_not_new');
+  await db.withTenant(r.target, async (tx) => {
+    const row = await tx.db.selectFrom('platform.tenant').select('last_restore_at').executeTakeFirst();
+    if (!row || row.last_restore_at !== null) throw new RestoreRefused('target_not_new');
+    for (const s of sinks)
+      if (s.hasAny && (await s.hasAny(tx))) throw new RestoreRefused('target_not_new', s.entity);
+    const messages = await sql<{ any: boolean }>`
+      select exists (select 1 from inbound.message_attempt) or exists (select 1 from inbound.inbox)
+          or exists (select 1 from inbound.whatsapp_conversation) as any`.execute(tx.db);
+    if (messages.rows[0]?.any !== false) throw new RestoreRefused('target_not_new', 'messages');
+  });
 }
 
 /**
@@ -361,7 +398,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const sinks = deps.sinks ? checkSinks(deps.sinks) : registeredSinks;
   if (sinks.length === 0) throw new Error('no restore sinks: the composition root calls useRestoreSinks');
 
-  await checkTenants(db, deps.clock, r);
+  const targetChanges = await checkTenants(db, deps.clock, r, sinks);
   if (!deps.files) throw new RestoreRefused('files_unavailable');
   const { rows, exportSchema, targetSchema } = await checkExport(db, deps.files, r);
   const move = r.mode === 'move';
@@ -385,12 +422,13 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const correlationId = uuidv7();
   // M12-02a: the source is closed for good, and its coming reminders ended, before anything is written in the target
   let sourceEnded: SourceEnded | null = null;
-  if (move && r.confirm) {
+  if (targetChanges !== null && r.confirm) {
     const discardOutbox = registeredDiscard;
     if (!discardOutbox) throw new Error('no outbox discard: the composition root calls useOutboxDiscard');
     sourceEnded = await closeMoveSource(db, {
       source: r.source,
       target: r.target,
+      targetChanges,
       operator: r.operator,
       ticket: r.ticket,
       correlationId,
