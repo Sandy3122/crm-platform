@@ -13,6 +13,7 @@
 //
 // The platform never reads a module's table here: each module hands its sources to the composition root
 // (src/app/tenant-export.ts), the same way the field-index backfill gets its sources.
+import { createHash } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import { type RawBuilder, sql, type TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
@@ -213,6 +214,16 @@ export async function requestExport(
     membershipId: input.membershipId,
   });
   return { id: row.id, requestedAt: now };
+}
+
+/**
+ * M11-14 (PADR-031 step 4): the SHA-256 (hex) of an export's manifest exactly as GET /v1/exports/{id}/files/manifest.json
+ * serves it (the row's own copy as JSON text). The tenant admin confirms receiving the export with this checksum.
+ */
+export function manifestDigest(manifest: ExportManifest): string {
+  return createHash('sha256')
+    .update(Buffer.from(JSON.stringify(manifest), 'utf8'))
+    .digest('hex');
 }
 
 const iso = (d: Date | string | null): string | null => (d ? new Date(d).toISOString() : null);
