@@ -96,7 +96,12 @@ export interface WorkKind {
   orderingKey: 'required' | 'none';
   /** how items expire: the caller must give drop_after, a default age, or never (justify it) */
   expiry: { kind: 'caller' } | { kind: 'after'; ms: number } | { kind: 'never'; reason: string };
-  pause: { maintenance: PauseBehaviour; suspended: PauseBehaviour };
+  /**
+   * `suspended` is the kind's answer while its tenant is suspended. A kind that also sets `suspendedByItem` (PADR-098
+   * point 2: messaging.send) lets each item decide instead: `enqueue` then requires `runsWhenSuspended`, stored on the
+   * item, and `suspended` is only the declared default. The claim rule reads the item's stored answer either way.
+   */
+  pause: { maintenance: PauseBehaviour; suspended: PauseBehaviour; suspendedByItem?: true };
   retry: { maxAttempts: number; baseDelayMs: number; maxDelayMs: number };
   leaseMs: number;
   timeoutMs: number;
