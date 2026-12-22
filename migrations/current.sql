@@ -5,8 +5,9 @@
 -- (src/platform/http/client-usage-store.ts), kept 90 days. Ids, codes, days and counts only: no path, record id or query.
 --  * The CHECK holds the shape of a measure. The closed list of codes is PROBLEMS in the code, so a new code needs no
 --    migration; the row count is bounded by clients x 90 days x that list.
---  * Expand only: a new table that an older release neither reads nor writes. The foreign key takes a short lock on
---    iam.service_client (a handful of rows per tenant), which every partner call reads: give up loudly rather than queue.
+--  * Expand only: a new table that an older release neither reads nor writes. The foreign keys lock
+--    iam.service_client and platform.tenant until the commit: measured, writes to both wait and reads do not. Give up
+--    loudly rather than queue.
 set local lock_timeout = '5s';
 
 do $m12_16$
@@ -19,7 +20,7 @@ begin
     service_client_id  uuid not null,
     day                date not null,
     measure            text not null
-      check (measure ~ '^(requests|idempotency_replays|deprecated_calls|error\.[a-z][a-z0-9_]{1,62})$'),
+      check (measure ~ '^(requests|idempotency_replays|deprecated_calls|error\.[a-z][a-z_]{1,62})$'),
     n                  bigint not null check (n > 0),
     updated_at         timestamptz not null,
     primary key (tenant_id, service_client_id, day, measure),
