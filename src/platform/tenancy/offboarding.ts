@@ -556,6 +556,25 @@ async function recordedCandidates(db: Database, tenantId: string): Promise<strin
 }
 
 /**
+ * The recorded people of this tenant who have no sign-in link to any other tenant: the identities the M12 cleanup will
+ * remove. A person who also belongs to another tenant keeps their identity and is not counted. Ids only.
+ */
+async function identitiesLeftWithoutTenant(db: Database, tenantId: string): Promise<string[]> {
+  const candidates = await recordedCandidates(db, tenantId);
+  if (candidates.length === 0) return [];
+  const linked = await db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('iam.identity_tenant')
+      .select('identity_id')
+      .where('identity_id', 'in', candidates)
+      .where('sign_in_tenant', '<>', tenantId)
+      .execute(),
+  );
+  const elsewhere = new Set(linked.map((r) => r.identity_id));
+  return candidates.filter((id) => !elsewhere.has(id));
+}
+
+/**
  * Step 5: the deletion. Refused before the wait ends, while a hold is open, before step 4, or while a work item of the
  * tenant is still leased. Resumable and idempotent: a run that stopped anywhere is simply run again and reaches the same
  * end; a run on a tenant already deleted changes nothing. Order: (1) outside systems, (2) the tenant's files, (3) every
@@ -675,7 +694,7 @@ export async function deleteTenant(
   // role can be given DELETE on them without being able to remove another tenant's (or an operator's) rows, and the
   // gates forbid a SECURITY DEFINER function (tools/checks). Identities of a deleted tenant stay until M12; the people
   // were recorded at the start (ids only). Their sign-in to this tenant is refused (it is deleted).
-  report.identitiesPending = (await recordedCandidates(db, a.tenantId)).length;
+  report.identitiesPending = (await identitiesLeftWithoutTenant(db, a.tenantId)).length;
   await event('offboarding.identities_pending', { pending: report.identitiesPending });
 
   // (5) caches: no shared cache store exists (src/platform/cache is the key helper only)

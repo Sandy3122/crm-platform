@@ -145,7 +145,8 @@ try {
     else
       console.log(
         `Step 5 done: outside ${JSON.stringify(r.outside)}, files ${r.files}, tables ${r.tables}, rows ${r.rows}, ` +
-          `identities pending ${r.identitiesPending}. The tenant is a tombstone.`,
+          `identities pending ${r.identitiesPending} (people with no other tenant: they need the M12 identity cleanup). ` +
+          'The tenant is a tombstone.',
       );
   }
 } catch (e) {
