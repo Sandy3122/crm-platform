@@ -1,6 +1,6 @@
 // Sign-in, sign-out and tenant switch (PADR-039, 071). The code request answers 202 whatever the address;
 // every refusal at the code check answers the same 401. The cookie is the only place a session secret travels.
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
 import { type IdentityProvider, InvalidEmail } from '../../identity/index.ts';
@@ -19,6 +19,38 @@ export async function requireJson(req: FastifyRequest): Promise<void> {
   const type = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
   if (type !== 'application/json')
     throw new ProblemError('bad_request', { errors: [{ field: 'content-type', code: 'json_required' }] });
+}
+
+/**
+ * The one way a verified person gets a session cookie from a code (sign-in, and M11-15 self-serve signup): the session is
+ * created in the tenant (its Membership checked there), then 201 with the cookie and the SessionStarted body. No
+ * Membership there answers 401. M11-07: a tenant admin may still sign in (read-only) while the tenant is suspended.
+ */
+export async function startSession(
+  reply: FastifyReply,
+  deps: { db: Database; clock: Clock; pipeline: Pipeline },
+  input: { tenantId: string; identityId: string; correlationId: string },
+): Promise<FastifyReply> {
+  const { pipeline } = deps;
+  const session = await deps.db.withTenant(input.tenantId, (tx) =>
+    createSession(tx, {
+      identityId: input.identityId,
+      now: deps.clock.now(),
+      correlationId: input.correlationId,
+      admitsWhileSuspended: pipeline.admitsWhileSuspended?.bind(pipeline),
+    }),
+  );
+  if (!session) throw new ProblemError('unauthenticated');
+  return reply
+    .code(201)
+    .header('cache-control', 'no-store')
+    .header('set-cookie', sessionCookie(session.cookie))
+    .send({
+      status: 'signed_in',
+      tenant_id: input.tenantId,
+      expires_at: session.expiresAt.toISOString(),
+      csrf_token: session.csrfToken,
+    });
 }
 
 export function registerAuthRoutes(
@@ -78,22 +110,15 @@ export function registerAuthRoutes(
       if (r.status === 'refused') throw new ProblemError('unauthenticated');
       if (r.status === 'choose_tenant')
         return reply.code(200).send({ status: 'choose_tenant', tenant_ids: r.tenantIds });
-      const session = await db.withTenant(r.tenantId, (tx) =>
-        createSession(tx, {
+      return startSession(
+        reply,
+        { db, clock, pipeline },
+        {
+          tenantId: r.tenantId,
           identityId: r.identityId,
-          now: clock.now(),
           correlationId: req.id,
-          // M11-07: a tenant admin may still sign in (read-only) while the tenant is suspended
-          admitsWhileSuspended: pipeline.admitsWhileSuspended?.bind(pipeline),
-        }),
+        },
       );
-      if (!session) throw new ProblemError('unauthenticated');
-      return reply.code(201).header('set-cookie', sessionCookie(session.cookie)).send({
-        status: 'signed_in',
-        tenant_id: r.tenantId,
-        expires_at: session.expiresAt.toISOString(),
-        csrf_token: session.csrfToken,
-      });
     },
   );
 

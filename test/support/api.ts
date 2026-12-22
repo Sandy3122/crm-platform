@@ -12,6 +12,7 @@ import type { ReferrerNameLookup } from '../../src/platform/http/routes/reports.
 import type { SecondFactorNotices } from '../../src/platform/http/routes/second-factor.ts';
 import type { IdentityProvider } from '../../src/platform/identity/index.ts';
 import type { InviteService } from '../../src/platform/identity/invite.ts';
+import type { SignupService } from '../../src/platform/identity/signup.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
 import type { PermissionCatalogue } from '../../src/platform/policy/index.ts';
@@ -66,6 +67,8 @@ export interface StartOptions {
   identity?: IdentityProvider;
   /** staff invite routes */
   invites?: InviteService;
+  /** M11-15: the self-serve signup routes (/v1/signup/*) */
+  signup?: SignupService;
   trustProxyHops?: number;
   /** Meta webhook receiver (/webhooks/meta) */
   webhooks?: { appSecret: string; verifyToken?: string };
@@ -142,6 +145,7 @@ export async function startApi(
     ...(opts.registry ? { registry: opts.registry } : {}),
     ...(opts.identity ? { identity: opts.identity } : {}),
     ...(opts.invites ? { invites: opts.invites } : {}),
+    ...(opts.signup ? { signup: opts.signup } : {}),
     ...(opts.webhooks ? { webhooks: opts.webhooks } : {}),
     ...(opts.gallabox ? { gallabox: opts.gallabox } : {}),
     ...(opts.permissions ? { permissions: opts.permissions } : {}),

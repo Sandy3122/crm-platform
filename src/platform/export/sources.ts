@@ -5,6 +5,7 @@
 //    identity is platform-wide, not the tenant's record;
 //  * service clients: every key column (the public keys too; the thumbprint names the key without holding it);
 //  * WhatsApp connections: the webhook token digest, the secret reference, the routes and the provider webhook id;
+//  * Unite booking links: the free-text visit type (M11-13);
 //  * operational and derived tables (work items, idempotency, the change feed, rollups, search, the typed index).
 import { type ExportSource, tableSource } from './core.ts';
 
@@ -166,6 +167,30 @@ export const platformExportSources: readonly ExportSource[] = [
       'cancel_reason_code',
       'rebooked_attendee_id',
       'created_at',
+      'updated_at',
+    ],
+  }),
+  // M11-13: a booking's link to its Unite appointment (ids, external ids, Unite's raw times and status code and the
+  // sync's fingerprint; the free-text visit type stays out). Without it a restored booking has no link, and the next
+  // Unite poll would load the same appointment again as a NEW booking (isolation review of M11-13, finding 1).
+  tableSource({
+    entity: 'booking_external_links',
+    table: 'platform.booking_external_link',
+    columns: [
+      'id',
+      'booking_id',
+      'unite_connection_id',
+      'clinic_id',
+      'appointment_id',
+      'doctor_id',
+      'raw_start',
+      'raw_end',
+      'raw_status',
+      'fingerprint',
+      'sync_state',
+      'first_seen_at',
+      'last_seen_at',
+      'version',
       'updated_at',
     ],
   }),

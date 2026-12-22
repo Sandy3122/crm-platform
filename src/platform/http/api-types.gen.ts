@@ -2138,6 +2138,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/signup/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the signup countries and the hosting country
+         * @description The countries a clinic may sign up in (ISO 3166 alpha-2 codes; each has a locale pack) and the country its data is hosted in, shown before signup (PADR-060). Public; never cached (`Cache-Control: no-store`).
+         */
+        get: operations["readSignupOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signup/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for a signup code by e-mail
+         * @description Mails a 6-digit code to the address (it works once, for 10 minutes; a newer code voids the older one) and answers 202 with an empty body, the same whether or not the address is already known. Nothing is stored about the clinic yet: `/v1/signup/verify` sends the clinic name and country again. A country that is not offered is 400 with `errors: [{field: country, code: not_offered}]`. 429 with Retry-After when the platform's daily signup limit is reached (until the next UTC day), or when the address or the client address asked too often (5 per address and 20 per client address in 15 minutes).
+         */
+        post: operations["startSignup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signup/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the clinic with the code and sign its admin in
+         * @description With the right code, creates the clinic (tenant in the given country with its locale settings, plan 1, one Location named after the clinic) with the caller as its first admin, and answers exactly like a code sign-in: 201 sets the `__Host-crm_session` cookie and returns the session's `csrf_token`. Every refusal (wrong, used, voided or expired code, 5 wrong tries on a code) is the same 401; two requests with one code make one clinic. A country that is not offered is 400 `not_offered`. 429 with Retry-After after 10 failed tries per address in 15 minutes, or when the platform's daily signup limit was reached meanwhile (the code stays usable).
+         */
+        post: operations["verifySignup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/memberships/invites": {
         parameters: {
             query?: never;
@@ -5168,6 +5228,26 @@ export interface components {
     schemas: {
         SignInCodeRequest: {
             email: string;
+        };
+        SignupOptions: {
+            /** @description The ISO 3166 alpha-2 codes a clinic may sign up in. */
+            countries: string[];
+            /** @description The ISO 3166 alpha-2 code of the country the clinic's data is hosted in (PADR-060). */
+            hosting_country: string;
+        };
+        SignupStartRequest: {
+            email: string;
+            clinic_name: string;
+            /** @description One of the signup options' countries. */
+            country: string;
+        };
+        SignupVerifyRequest: {
+            email: string;
+            code: string;
+            /** @description The same name as at start. */
+            clinic_name: string;
+            /** @description The same country as at start. */
+            country: string;
         };
         InviteRequest: {
             email: string;
@@ -12969,6 +13049,85 @@ export interface operations {
         };
         responses: {
             /** @description Signed in */
+            201: {
+                headers: {
+                    /** @description The session cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionStarted"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    readSignupOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signup options */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupOptions"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    startSignup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            400: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    verifySignup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Clinic created and its admin signed in */
             201: {
                 headers: {
                     /** @description The session cookie. */

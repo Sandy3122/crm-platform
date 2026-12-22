@@ -24,6 +24,10 @@ const ROLES = [
   // connection setup (PADR-081, M4-03; owner-approved 2026-11-21): the only role that may write the routing table and
   // the messaging connection; used only by the connect-WhatsApp command, inside the tenant's own context
   { name: 'crm_connector', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  // tenant deletion (PADR-031 step 5, M11-14; owner-authorised 2026-12-22): deletes the rows of one offboarded tenant,
+  // under RLS inside that tenant's context; DELETE only (no reads of tenant columns), never the kept invoice records.
+  // Used only by the offboarding tool (src/platform/tenancy/offboarding.ts)
+  { name: 'crm_deleter', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
 ] as const;
 
 export async function bootstrapRoles(rootUrl: string, password: string): Promise<void> {
@@ -73,7 +77,7 @@ export async function prepareDatabase(rootUrl: string, name: string): Promise<vo
     const db = pg.escapeIdentifier(name);
     await c.query(`revoke all on database ${db} from public`);
     await c.query(
-      `grant connect on database ${db} to crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser, crm_connector`,
+      `grant connect on database ${db} to crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser, crm_connector, crm_deleter`,
     );
     await c.query('revoke all on schema public from public');
   } finally {

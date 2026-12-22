@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-22 (after M11-12 and M11-16 part B were merged, PRs #237 and #236).
+Last updated: 2026-12-22 (M11 released: tag `release/M11`; M12 is next).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -10,8 +10,8 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 
 ## Summary
 
-**10 of 15 milestones are built and released to `prod` (M1 to M10, plus the M10.1 follow-ups). M11 is in progress:
-11 of its 17 tasks are merged.** Four milestones (M12 to M15) have not started.
+**11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
+Four milestones (M12 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -34,7 +34,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M8 Search | One search box: names in Arabic and Indian scripts, phone numbers, Unite PIN | Released | 2026-12-11 |
 | M9 Gaps, IP limits, catalogue | Workflow proof gaps (A4), IP address restrictions, product catalogue | Released | 2026-12-21 |
 | M10 Admin and access | Operator access, second factor (TOTP), service clients, field visibility, data classification; follow-ups as M10.1 | Released | 2026-12-21 |
-| M11 Signup, plans, lifecycle | Plans and limits, usage page, billing, suspension, maintenance, export, restore, offboarding, self-serve signup | In progress | — |
+| M11 Signup, plans, lifecycle | Plans and limits, usage page, billing, suspension, maintenance, export, restore, offboarding, self-serve signup | Released | 2026-12-22 |
 | M12 Public API | Published API docs, partner change feed, sandbox tenant per partner | Not started | — |
 | M13 Import tooling | Bulk import, including the Ledsak data of the first clinic | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
@@ -44,56 +44,48 @@ Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after 
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
 Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are merged.
 
-## Current milestone: M11 in detail
+## Current milestone: M12 is next, not planned yet
 
-Task file: `docs/build/TASKS-M11.md`. Started 2026-12-22. Eleven tasks are merged into `main`, one is partly done,
-four are still to do, and the own-words check (M11-01) was waived by the owner.
+M12 is the public API: published API docs, a change feed for partners and a sandbox clinic per partner. It has no task
+file yet; planning is the next step (`/plan-milestone M12`). Already known to belong to it:
 
-| Task | What it does | Status |
-|---|---|---|
-| M11-01 | Own-words check before the build | Waived |
-| M11-02 | Plans stored as data; each clinic has a plan (migration 000063) | Merged |
-| M11-03 | Caps on Locations and staff seats, checked before work starts | Merged |
-| M11-04 | Usage numbers, daily notices at 100%, WhatsApp volume (000064) | Merged |
-| M11-05 | Usage and plan screen | Merged |
-| M11-06 | Billing: 3/6/12-month bundles, invoices, renewal reminders (000065) | Merged |
-| M11-07 | Suspension: patient reminders keep going, one holding reply a day (000066) | Merged |
-| M11-08 | Commands to suspend, reactivate, extend, set maintenance (000067) | Merged |
-| M11-09 | What the system does during maintenance | Merged |
-| M11-10 | Files helper with local encryption | Merged |
-| M11-11 | Export of a clinic's data (000068) | Merged |
-| M11-12 | Restore and move, part 1: configuration, contacts, companies (000069), PR #237 | Merged |
-| M11-13 | Restore and move, part 2: everything else | To do |
-| M11-14 | Offboarding a clinic, with a person approving | To do |
-| M11-15 | Self-serve signup (backend) | To do |
-| M11-16 | Signup, billing and suspension screens: parts A and B merged (PR #236), signup pages left | Partly done |
-| M11-17 | Exit: signup-to-first-message demo, proofs, close | To do |
+| Item | Why |
+|---|---|
+| Set reminders up again after a restore or move | Today the system only prints a call list (patient safety); do this first |
+| Complete the clinic export: messages, workflows, audit values | Deleting a clinic would lose this data; do this first |
+| Remove a deleted clinic's sign-in identities and leftover setup secrets | They stay after offboarding today |
+| Mark a failing partner webhook; filter the partner feed by visibility | Open gaps of proofs A3 and A5 |
+
+M11, the last released milestone: task file `docs/build/TASKS-M11.md`, close note `docs/status/M11-CLOSE.md`.
 
 ## What is pending
 
-The code for M1 to M10 is finished, but the product is not live: going live needs AWS, live vendor tests and the
+The code for M1 to M11 is finished, but the product is not live: going live needs AWS, live vendor tests and the
 owner's settings.
 
 | Pending item | Why it matters | Who acts |
 |---|---|---|
-| M11-13, 14, 15, 17 and the signup pages of M11-16 | M11 cannot close without them | Build |
+| M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
+| Reminders after a restore or a tenant move (patient safety) | The system prints a call list, but a person must check every booking until the automatic step is built (first in M12) | Build |
+| Complete the clinic export (messages, workflows, audit values) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (first in M12) | Build |
+| Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
+| S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
 | AWS accounts and the first deployment | Nothing runs on AWS yet; `prod` is only a git marker | Owner |
 | AWS proofs B1 to B13 | All NOT RUN: they need the AWS accounts (planned in M15) | Owner, then build |
 | Live Unite proofs (Q-046 B) | Unite sync is proven only on the simulator; required before go-live | Owner |
 | Live Meta lead ads and a real WhatsApp number | Built and tested on simulators only | Owner |
 | Revenue reports (Q-018) | Built but hidden until the Unite finance link is verified | Owner |
 | Go-live settings: SMTP mail, identity keys, operator issuers | Set at deployment; production refuses to start without some of them | Owner |
-| Web bundle size | 557.7 of 560 kB at the M10 close; new screens may cross the limit | Build |
+| Web bundle size | 556.6 of 560 kB at the M11 close; new screens may cross the limit | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
 unowned failure. Details: `docs/status/PROOFS.md`.
 
 ## What comes next
 
-1. M11-13 Restore and move, part 2: the rest, derived data and A5 (1).
-2. Then M11-14, M11-15, the signup pages of M11-16, and M11-17, which closes M11 and tags `release/M11`.
-3. Then M12 Public API docs, partner feed and sandbox.
-4. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
+1. Plan M12 Public API docs, partner feed and sandbox.
+2. Build it, starting with the reminder step after a restore and the complete clinic export.
+3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
    held up.
 
 ## How to update this file

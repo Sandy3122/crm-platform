@@ -1028,3 +1028,55 @@ Owner decisions recorded:
     back into the same tenant (in maintenance) or into a new empty one: configuration, contacts and companies with the
     same ids; erased people stay erased; no events or sends; every file checked before any write; a second run changes
     nothing. The rest of the data and the derived data follow in M11-13.
+85. **M11-13 done 2026-12-22 (branch `m11-13-restore-part2`, no migration; merged as PR #238 on 2026-12-22).** A restore or
+    move now loads every exported entity type: Leads and their history, Deals, Tasks, Conversations (no message is
+    sent), bookings with their attendees and Unite links, role assignments (in place only) and the audit history
+    (append-only). People are invited again and WhatsApp and service-client keys connected again (the report says so).
+    Afterwards the derived data is rebuilt: doctor-patient links at once; search, the custom-field index and reports
+    are queued and run when maintenance ends. A5 (1) PASS (proof-runner, 5 of 5 runs). Isolation review fixes (same
+    day): no Unite sweep after a restore (the restored links stop the next poll from re-adding bookings and messaging
+    patients); a restore never gives back access taken away (grants only to active members with no role and no change
+    since the export, the rest listed for review, each grant audited; permissions only into roles it put back); an
+    erased person's rows stay out, and an erased Unite patient's booking and link stay out too (otherwise the poll
+    failed on every run). Open: booking doctor links and occupancy are not in the export; on a move the Unite
+    links wait for a reconnect (owner's list).
+86. **M11-15 done 2026-12-22 (branch `m11-15-signup`, migration 000070).** A clinic
+    can sign itself up: `GET /v1/signup/options` shows the countries and where the data is hosted, `POST
+    /v1/signup/start` mails a code (the same answer for any address; 429 per address, per client address and when 50
+    clinics were already made today), and `POST /v1/signup/verify` makes the clinic with the same provisioning command
+    the operator uses (plan1, the country's locale, one Location) and signs its admin in. One code, one clinic, even
+    with parallel requests. The countries, the daily cap and the hosting country are configuration, not a settings table
+    (recorded deviation). Nothing about the clinic is stored before the code is right.
+87. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; merged as PR #240, follow-ups #244 and #248; M11-16 done).** The public
+    signup pages: `/signup` takes the clinic name, e-mail and country (names from the browser over the server's codes; the
+    hosting country in words), then the 6-digit code, then the app with the first-run checklist. A link joins sign-in and
+    signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
+    gzip off; All JS 555.90 of 560 kB, signup chunk 3.63 kB; no budget changed. The three calls use the generated types of the M11-15 contract. Unit tests 12; browser spec
+    written for the milestone close (3). Built on the merged M11-15 contract.
+88. **M11-14 done 2026-12-22 (branch `m11-14-offboarding`, migration 000071).** A clinic that leaves is
+    offboarded in five operator steps (`npm run ops:offboard-tenant`), each refused until the one before it is done: the
+    request (a retention hold blocks), the freeze (only admins, only the export), the export, the admin's checksum, then
+    after 30 days the deletion. Deletion disconnects WhatsApp, Meta Pages and Unite, deletes the files and every tenant
+    row except invoices and the offboarding record, can be run again after a crash, and leaves a tombstone that answers
+    like an unknown tenant. Webhooks that arrive later are parked. Sign-in identities are kept until the owner decides
+    how they are removed. Deploy: the role bootstrap must run before the migration.
+    Catalog entries are in (abd1ca8b) and the migration is committed as 000071; no catalog test is red. Follow-up
+    2026-12-22: `test/offboarding-outside.test.ts` (8 tests) proves the outside messaging removal against the local
+    Gallabox and Meta fakes (webhook, Page unsubscribe, every secret, a crash re-run, tenant B untouched); the live
+    providers are not exercised.
+89. **M11-17 built 2026-12-22 (branch `m11-17-exit`, no migration).** The exit test
+    `test/m11-exit-signup-to-first-message.test.ts` runs a new clinic from signup to its first message on the real API
+    and worker compositions: signup through the real routes, WhatsApp on the Gallabox fake, a patient added, the first
+    template message refused without consent and sent with it (status `sent` by webhook); plan 1's Location cap applies;
+    a second clinic sees none of it. Plan-limit, suspension and A5 re-runs green (11 files, 158 tests). `PROOFS.md`:
+    the A3 "webhook marked failing" and A5 (2) gaps are relabelled to M12. Close note `docs/status/M11-CLOSE.md`
+    (owner actions: deploy with `CRM_SIGNUP_DAILY_CAP=0` until no old copy runs; role bootstrap before migrate). New gap
+    from the milestone review (patient safety): restore and move do not re-arm skipped reminders (PADR-058 D, B11), so
+    a moved tenant and restored bookings get no reminders; the call list of M11-18 (entry 90) stands in until the re-arm is built (M12). M11-14 is done (PRs
+    #242 and #245). `npm run ci` after merging `main`: every gate green (366 files, 5,947 tests). Closed by the independent review (pass
+    with follow-ups, answered by M11-18) and the green browser run GitHub run 51058682120.
+90. **M11-18 done 2026-12-22 (PR #247, no migration): fixes from the independent milestone review.** A restore or move
+    prints a call list of every future active booking (ids and times only) and warns that reminders are not set up
+    again; deleting a clinic refuses until the operator accepts what the export lacks; a full signup cap is logged and
+    one client address can open at most 10 clinics in 24 hours. First M12 build tasks: the reminder re-arm of PADR-058
+    D 4 and the missing parts of the tenant export.

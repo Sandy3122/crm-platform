@@ -1,8 +1,15 @@
 // Proof A5 — change feed late commit (claude/14 section 2a; PADR-043, PADR-049, PADR-016).
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { registerRestoreRebuildKinds, registerTenantExport } from '../../src/app/tenant-export.ts';
+import { createContact } from '../../src/modules/contact/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { Database, sql } from '../../src/platform/db/index.ts';
 import { consumeOnce, EventBus } from '../../src/platform/events/index.ts';
+import { requestExport } from '../../src/platform/export/index.ts';
 import {
   CursorExpired,
   feedSequencerKind,
@@ -11,11 +18,16 @@ import {
   recordChange,
   sequence,
 } from '../../src/platform/feed/index.ts';
+import { createFiles, type Files } from '../../src/platform/files/index.ts';
+import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
-import { platformPermissions } from '../../src/platform/policy/index.ts';
+import { createAccess, platformPermissions } from '../../src/platform/policy/index.ts';
+import { applyDataMigration, type DataMigrationStep, moveTenant } from '../../src/platform/restore/index.ts';
+import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
-import { makeSession, startApi, withSession } from '../support/api.ts';
+import { grantPermissions, makeSession, startApi, withSession } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
+import { testKeys } from '../support/identity.ts';
 
 let t: TestDb;
 let A: string;
@@ -382,5 +394,143 @@ describe('outbox: events and their consumers', () => {
 
     await new WorkerPool(t.db, reg, clock, { pool: 'b', workerId: 'c', concurrency: 4 }).runOnce();
     expect(effects).toEqual([eventId]);
+  });
+});
+
+// ---- A5 (1), M11-13: the real write paths of the restore and migration origins ------------------------------------------
+// The platform-level proof above writes the entries itself. These two run the real tools: the tenant move
+// (src/platform/restore, origin `restore`) and the migration-origin writer (applyDataMigration, origin `migration`).
+// Synthetic data only; their own tenants, files folder and runtime, so the tenants above are untouched.
+describe('A5 (1): real restore and migration write paths (M11-13)', () => {
+  const rt = buildRuntime(clock);
+  const keys = testKeys();
+  const catalogue = platformPermissions();
+  let dir = '';
+  let files: Files;
+  let S = '';
+  let N = '';
+  let sourceMember = '';
+  const contactIds: string[] = [];
+  const restoreDeps = () => ({ db: t.db, clock, registry: rt.registry, files });
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'crm-a5-restore-'));
+    files = createFiles({ dir, encryptionKey: randomBytes(32) });
+    registerTenantExport(rt.registry, { db: t.db, clock, files });
+    registerRestoreRebuildKinds(rt.registry);
+    const s = await makeTenant(t.db, 'A5 move source');
+    S = s.tenantId;
+    N = (await makeTenant(t.db, 'A5 move target')).tenantId;
+    const m = await addStaffMember(t.db, keys, { tenantId: S, email: `a5-move-${uuidv7()}@example.invalid` });
+    sourceMember = m.membershipId;
+    await grantPermissions(t.db, S, { kind: 'membership', id: sourceMember }, [
+      'export.run',
+      'health_data.view',
+      'sensitive_data.view',
+      'revenue.view',
+    ]);
+    await t.db.withTenant(S, async (tx) => {
+      for (const name of ['Wrenfield Testperson', 'Ostrava Sampleton'])
+        contactIds.push(
+          (
+            await createContact(
+              {
+                tx,
+                clock,
+                registry: rt.registry,
+                actor: { actorType: 'system', actorId: null, correlationId: uuidv7() },
+                origin: 'user',
+              },
+              { name, locationId: s.locationIds[0] as string },
+            )
+          ).id,
+        );
+    });
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const events = (tenantId: string) =>
+    t.db.withTenant(tenantId, async (tx) =>
+      Number(
+        (await sql<{ n: number }>`select count(*)::int as n from platform.business_event`.execute(tx.db))
+          .rows[0]?.n,
+      ),
+    );
+  const contactEntries = (tenantId: string) =>
+    t.db.withTenant(tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.change_entry')
+        .select(['entity_id', 'origin'])
+        .where('entity_type', '=', 'contact')
+        .orderBy('entity_id')
+        .orderBy('origin')
+        .execute(),
+    );
+
+  it('a tenant move writes one feed entry per moved row with origin restore, and no business event', async () => {
+    const { id } = await t.db.withTenant(S, (tx) =>
+      requestExport(
+        tx,
+        { registry: rt.registry, clock },
+        { membershipId: sourceMember, correlationId: uuidv7() },
+      ),
+    );
+    for (let i = 0; i < 5; i++)
+      await new WorkerPool(t.db, rt.registry, clock, {
+        pool: 'd',
+        workerId: 'a5-export',
+        concurrency: 2,
+        holdsPermission: (tx, membershipId, permission, locationId) =>
+          createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }).can(
+            permission,
+            locationId ?? undefined,
+          ),
+      }).runOnce();
+    // an operator put both tenants in maintenance (the move's precondition)
+    const root = await t.raw('postgres');
+    await root.query(
+      "update platform.tenant set mode = 'maintenance', maintenance_since = $1 where id = any($2)",
+      [clock.now(), [S, N]],
+    );
+    const before = await events(N);
+    await moveTenant(restoreDeps(), { fromTenantId: S, exportId: id, toTenantId: N, confirm: true });
+    const entries = await contactEntries(N);
+    expect(entries.map((e) => [e.entity_id, e.origin])).toEqual(
+      [...contactIds].sort().map((c) => [c, 'restore']),
+    );
+    expect(await events(N)).toBe(before);
+  });
+
+  it('the migration-origin writer writes one feed entry per changed row with origin migration, and no business event', async () => {
+    const step: DataMigrationStep = {
+      name: 'a5.contact_touch',
+      since: 1,
+      entity: 'contacts',
+      feed: 'contact',
+      async apply(tx, ids) {
+        const r = await tx.db
+          .updateTable('contact.contact')
+          .set((eb) => ({ version: eb('version', '+', 1) }))
+          .where('id', 'in', [...ids])
+          .returning(['id', 'version'])
+          .execute();
+        return r.map((x) => ({ id: x.id, version: Number(x.version) }));
+      },
+    };
+    const before = await events(N);
+    expect(
+      await applyDataMigration(restoreDeps(), {
+        tenantId: N,
+        step,
+        ids: contactIds,
+        correlationId: uuidv7(),
+      }),
+    ).toBe(contactIds.length);
+    const entries = await contactEntries(N);
+    expect(entries.filter((e) => e.origin === 'migration').map((e) => e.entity_id)).toEqual(
+      [...contactIds].sort(),
+    );
+    expect(entries.filter((e) => e.origin === 'restore')).toHaveLength(contactIds.length);
+    expect(await events(N)).toBe(before);
   });
 });

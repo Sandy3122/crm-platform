@@ -74,8 +74,12 @@ export async function provisionTenantForEmailAdmin(
 ): Promise<Provisioned & { adminMembershipId: string }> {
   if (input.by) checkBy(input.by);
   // no issuer/subject admin: the admin is the e-mail staff member added below
-  const { name, countryCode, locations } = input.tenant;
-  const made = await provisionTenant(db, { name, countryCode, locations }, clock);
+  const { name, countryCode, locations, tenantId } = input.tenant;
+  const made = await provisionTenant(
+    db,
+    { name, countryCode, locations, ...(tenantId !== undefined ? { tenantId } : {}) },
+    clock,
+  );
   try {
     if (input.by)
       await auditProvisioning(db, made.tenantId, 'tenant.provisioned', input.by, {
@@ -121,6 +125,9 @@ const REFUSAL_TEXT: Record<ResumeRefusal, string> = {
  * removed or non-staff Membership there. Otherwise the reason code.
  */
 async function resumeRefusal(tx: TenantTx, identityId: string | null): Promise<ResumeRefusal | null> {
+  // M11-14 (PADR-031): an offboarding or deleted tenant (a tombstone) is never provisioned again; same answer as unknown
+  const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
+  if (!tenant || tenant.state === 'offboarding' || tenant.state === 'deleted') return 'not_resumable';
   const provisioned = await tx.db
     .selectFrom('platform.audit_log')
     .select('id')

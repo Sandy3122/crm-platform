@@ -1,14 +1,26 @@
-// The restore and the move of a tenant export, part 1 (M11-12; PADR-021, PADR-030). core.ts: the sinks (one per exported
-// entity type, built from its export source) and the refusals; run.ts: restoreTenant and moveTenant; sinks.ts: the
-// platform's own configuration sinks. Each module declares its sinks next to its export sources; the composition root
-// (src/app/tenant-export.ts) hands them all over with useRestoreSinks.
+// The restore and the move of a tenant export (M11-12, M11-13; PADR-021, PADR-030). core.ts: the sinks (one per
+// exported entity type, built from its export source), the rebuild seam and the refusals; run.ts: restoreTenant and
+// moveTenant; sinks.ts: the platform's own sinks; migrate.ts: the migration-origin writer (data steps for an export of an
+// older schema). Each module declares its sinks next to its export sources; the composition root
+// (src/app/tenant-export.ts) hands them all over with useRestoreSinks, and the derived-data rebuilds with
+// useRestoreRebuilds.
+export { callListLines } from './call-list.ts';
 export * from './core.ts';
+export {
+  applyDataMigration,
+  type DataMigrationDeps,
+  type DataMigrationStep,
+  dataMigrationsFor,
+  useDataMigrations,
+} from './migrate.ts';
 export {
   moveTenant,
   RESTORE_BATCH_SIZE,
   type RestoreDeps,
   type RestoreReport,
   restoreTenant,
+  useNotRestored,
+  useRestoreRebuilds,
   useRestoreSinks,
 } from './run.ts';
-export { platformRestoreSinks } from './sinks.ts';
+export { platformNotRestored, platformRestoreSinks } from './sinks.ts';

@@ -165,6 +165,13 @@ export const routes: RouteObject[] = [
         handle: title('title.signIn', 'Sign in'),
       },
       {
+        // self-serve signup (M11-16): public, like sign-in; someone already signed in goes to the app
+        path: 'signup',
+        loader: signInLoader,
+        lazy: () => import('./pages/signup.tsx'),
+        handle: title('title.signup', 'Create your workspace'),
+      },
+      {
         // the staff invite link (M10-13b): no session needed and no sign-in redirect; the page redeems the link
         path: 'invite',
         lazy: () => import('./pages/invite.tsx'),

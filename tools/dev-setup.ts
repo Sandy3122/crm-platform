@@ -66,7 +66,7 @@ try {
 
 await bootstrapRoles(rootUrl, process.env.CRM_DB_PASSWORD ?? 'dev-only-not-secret');
 ok(
-  'database roles (crm_owner, crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser, crm_connector)',
+  'database roles (crm_owner, crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser, crm_connector, crm_deleter)',
 );
 
 for (const name of ['crm_dev', 'crm_shadow']) {

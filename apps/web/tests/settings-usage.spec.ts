@@ -82,13 +82,14 @@ test.describe('usage and plan', () => {
     await mockApi(page, {
       [KEY]: (route) => {
         calls += 1;
-        return calls === 1 ? serverError(route) : json(USAGE)(route);
+        // the query client retries a 5xx twice, so the first three calls fail before the error shows
+        return calls <= 3 ? serverError(route) : json(USAGE)(route);
       },
     });
     await page.goto(PAGE);
     await page.getByRole('button', { name: 'Try again' }).click();
     await expect(page.locator('[data-limit="ai_requests_month"]')).toBeVisible();
-    expect(calls).toBe(2);
+    expect(calls).toBe(4);
   });
 
   test('has no serious accessibility violation, light and left-to-right', async ({ page }) => {

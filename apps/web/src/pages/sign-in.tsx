@@ -4,14 +4,17 @@
 import { i18n } from '@lingui/core';
 import { useMutation } from '@tanstack/react-query';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { requestCode, signIn } from '@/api/auth';
 import { ApiError, problemMessage } from '@/api/errors';
 import { signInContext } from '@/api/session';
+import { useAnnouncer } from '@/components/patterns/announcer';
+import { authLinkClass } from '@/components/patterns/auth-link';
 import { FormErrorSummary, FormField } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import { useSecondsLeft } from '@/lib/use-seconds-left';
 
 const t = (id: string, message: string, values?: Record<string, unknown>) => i18n._(id, values, { message });
 
@@ -51,31 +54,29 @@ export function Component() {
   const [code, setCode] = useState('');
   const [fieldError, setFieldError] = useState<{ email?: string; code?: string }>({});
   const [resent, setResent] = useState(false);
-  const [waitS, setWaitS] = useState(0);
   const [resendAt, setResendAt] = useState(0);
   const codeInput = useRef<HTMLInputElement>(null);
+  const emailInput = useRef<HTMLInputElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const { announce, region } = useAnnouncer();
+  // counts the times a field must take the focus; the move runs after the page has drawn the new error
+  const [focus, setFocus] = useState<{ n: number; to: 'email' | 'code' }>({ n: 0, to: 'code' });
+  const focusField = (to: 'email' | 'code') => setFocus((f) => ({ n: f.n + 1, to }));
 
-  // Count down to a fixed time with one interval, so a delayed or throttled tick never stretches the wait.
-  useEffect(() => {
-    if (!resendAt) return;
-    const tick = () => {
-      const left = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
-      setWaitS(left);
-      if (left === 0) clearInterval(timer);
-    };
-    const timer = setInterval(tick, 1000);
-    tick();
-    return () => clearInterval(timer);
-  }, [resendAt]);
+  const waitS = useSecondsLeft(resendAt);
 
   const sendCode = useMutation({
     mutationFn: () => requestCode(email.trim()),
+    onError: () => {
+      if (step.kind === 'code') verify.reset(); // the old wrong-code message is not the news any more
+    },
     onSuccess: () => {
       setResendAt(Date.now() + RESEND_WAIT_S * 1000);
       if (step.kind === 'code') {
         verify.reset();
         setResent(true);
+        focusField('code'); // the resend button is disabled for a while: the code input takes the focus
       } else setStep({ kind: 'code' });
       setCode('');
     },
@@ -91,9 +92,24 @@ export function Component() {
   });
 
   const codeRefused = verify.error instanceof ApiError && verify.error.status === 401;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on a new answer to the code, nothing else
   useEffect(() => {
-    if (codeRefused) codeInput.current?.select(); // typing again replaces the wrong code
-  }, [codeRefused]);
+    if (!codeRefused) return;
+    // after Enter the focus is already in the input and nothing would be read: say it. After a button press the focus
+    // moves to the input, which reads its own error: not said twice
+    if (document.activeElement === codeInput.current) announce(messageFor(verify.error, 'code'));
+    codeInput.current?.select(); // typing again replaces the wrong code
+  }, [verify.error]);
+  // any other refusal (a rate limit, offline, a failed resend or request) goes to the summary and takes the focus
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as above
+  useEffect(() => {
+    if (step.kind === 'choose') return;
+    if (verify.error || sendCode.error) summaryRef.current?.focus();
+  }, [verify.error, sendCode.error]);
+  useEffect(() => {
+    if (focus.n === 0) return;
+    (focus.to === 'email' ? emailInput : codeInput).current?.focus();
+  }, [focus]);
   useEffect(() => {
     if (step.kind === 'choose') firstChoice.current?.focus();
   }, [step.kind]);
@@ -101,16 +117,26 @@ export function Component() {
   const submitEmail = (e: FormEvent) => {
     e.preventDefault();
     if (sendCode.isPending) return;
-    if (!/^[^\s@]+@[^\s@]+$/.test(email.trim()))
-      return setFieldError({ email: t('signIn.email.required', 'Enter your work e-mail address.') });
+    if (!/^[^\s@]+@[^\s@]+$/.test(email.trim())) {
+      const message = t('signIn.email.required', 'Enter your work e-mail address.');
+      // Enter in the input: focus is already there, so nothing would be read; the focus move covers a button press
+      if (document.activeElement === emailInput.current) announce(message);
+      focusField('email');
+      return setFieldError({ email: message });
+    }
     setFieldError({});
     sendCode.mutate();
   };
   const submitCode = (e: FormEvent) => {
     e.preventDefault();
     if (verify.isPending) return;
-    if (!/^[0-9]{6}$/.test(code))
-      return setFieldError({ code: t('signIn.code.required', 'Enter the 6-digit code from the e-mail.') });
+    if (!/^[0-9]{6}$/.test(code)) {
+      const message = t('signIn.code.required', 'Enter the 6-digit code from the e-mail.');
+      // Enter in the input: focus is already there, so nothing would be read; the focus move below covers a button press
+      if (document.activeElement === codeInput.current) announce(message);
+      focusField('code');
+      return setFieldError({ code: message });
+    }
     setFieldError({});
     setResent(false);
     verify.mutate(undefined);
@@ -125,8 +151,11 @@ export function Component() {
   };
 
   const notice = noticeFor(context.reason);
+  // a refused code is said on the Code field itself; the summary is for the other failures
   const codeStepError = verify.isError
-    ? messageFor(verify.error, 'code')
+    ? codeRefused
+      ? null
+      : messageFor(verify.error, 'code')
     : sendCode.isError
       ? messageFor(sendCode.error, 'email')
       : null;
@@ -164,6 +193,7 @@ export function Component() {
             )}
           </div>
         </div>
+        {region}
 
         {notice && step.kind === 'email' && (
           <p
@@ -176,7 +206,10 @@ export function Component() {
 
         {step.kind === 'email' && (
           <form className="flex flex-col gap-4" onSubmit={submitEmail} noValidate>
-            <FormErrorSummary message={sendCode.isError ? messageFor(sendCode.error, 'email') : null} />
+            <FormErrorSummary
+              ref={summaryRef}
+              message={sendCode.isError ? messageFor(sendCode.error, 'email') : null}
+            />
             <FormField
               name="email"
               label={t('signIn.email.label', 'Work e-mail')}
@@ -191,18 +224,30 @@ export function Component() {
               validationBehavior="aria"
               autoFocus
             >
-              <Input dir="ltr" autoComplete="username" inputMode="email" spellCheck={false} />
+              <Input
+                ref={emailInput}
+                dir="ltr"
+                autoComplete="username"
+                inputMode="email"
+                spellCheck={false}
+              />
             </FormField>
             <Button type="submit" isDisabled={sendCode.isPending}>
               <Pending busy={sendCode.isPending} />
               {t('signIn.email.submit', 'Send code')}
             </Button>
+            <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+              {t('signIn.toSignup.lead', 'Setting up a new clinic?')}{' '}
+              <Link to="/signup" className={authLinkClass}>
+                {t('signIn.toSignup.link', 'Create a workspace')}
+              </Link>
+            </p>
           </form>
         )}
 
         {step.kind === 'code' && (
           <form className="flex flex-col gap-4" onSubmit={submitCode} noValidate>
-            <FormErrorSummary message={codeStepError} />
+            <FormErrorSummary ref={summaryRef} message={codeStepError} />
             {resent && !codeStepError && (
               <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
                 {t('signIn.code.resent', 'We sent a new code. Earlier codes no longer work.')}
@@ -216,7 +261,7 @@ export function Component() {
                 setCode(v.replace(/\D/g, '').slice(0, 6));
                 setFieldError({});
               }}
-              error={fieldError.code}
+              error={fieldError.code ?? (codeRefused ? messageFor(verify.error, 'code') : undefined)}
               isInvalid={Boolean(fieldError.code) || codeRefused}
               isRequired
               validationBehavior="aria"

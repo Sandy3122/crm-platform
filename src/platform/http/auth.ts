@@ -104,6 +104,18 @@ function allowedWhileSuspended(req: FastifyRequest): boolean {
   return allowedWhileRestricted(req) || leavingTenant(req);
 }
 
+/**
+ * What a tenant admin may still do while the tenant is offboarding (M11-14, PADR-031 step 3): read the offboarding export
+ * and download its files, plus sign-out, switching tenant, the second-factor routes and "am I signed in?". Nothing
+ * else, not even other reads: normal activity stopped at the freeze. Route patterns, never raw URLs.
+ */
+const OFFBOARDING_READS: ReadonlySet<string> = new Set(['/v1/exports/:id', '/v1/exports/:id/files/:name']);
+function allowedWhileOffboarding(req: FastifyRequest): boolean {
+  if ((req.method === 'GET' || req.method === 'HEAD') && OFFBOARDING_READS.has(req.routeOptions.url ?? ''))
+    return true;
+  return allowedWhileRestricted(req) || leavingTenant(req) || readingOwnSession(req);
+}
+
 /** M11-09: the Retry-After of a 503 tenant_maintenance when configuration gives none (seconds) */
 export const DEFAULT_MAINTENANCE_RETRY_AFTER_SECONDS = 300;
 
@@ -402,12 +414,19 @@ export function createPipeline(deps: {
         const { principal, session } = await authenticate(tx, cred, identity);
         const tenant = await tx.db.selectFrom('platform.tenant').select(['state', 'mode']).executeTakeFirst();
         if (!tenant) throw new ProblemError('unauthenticated');
+        // M11-14 (PADR-031): a deleted tenant answers like an unknown one, for every caller
+        if (tenant.state === 'deleted') throw new ProblemError('unauthenticated');
         // M11-07: a suspended tenant keeps its admins, read-only plus the allow-list (the admin tier is checked below,
-        // once the grants are loaded); any other state, a service client and any other write are refused here
+        // once the grants are loaded); M11-14: an offboarding one keeps them for its export only. Any other state, a
+        // service client and any other request are refused here
         const suspended = tenant.state === 'suspended';
+        const offboarding = tenant.state === 'offboarding';
         if (
           tenant.state !== 'active' &&
-          !(suspended && principal.kind === 'membership' && allowedWhileSuspended(req))
+          !(
+            principal.kind === 'membership' &&
+            ((suspended && allowedWhileSuspended(req)) || (offboarding && allowedWhileOffboarding(req)))
+          )
         )
           throw new ProblemError('tenant_suspended');
         // M9-08 (PADR-017): the tenant's IP allow-list, read under this tenant's row level security, so one tenant's
@@ -430,7 +449,7 @@ export function createPipeline(deps: {
         // allow-list; every other request is 403 tenant_suspended. Any Membership may still leave, and (M11-16) read its
         // own session, so it can sign out with its CSRF token.
         if (
-          suspended &&
+          (suspended || offboarding) &&
           !leavingTenant(req) &&
           !readingOwnSession(req) &&
           !(await isAdminTierMembership(access))

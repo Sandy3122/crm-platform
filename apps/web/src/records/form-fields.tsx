@@ -7,6 +7,7 @@ import type { Key } from 'react-aria-components';
 import { useFieldError } from '@/components/patterns/form-pattern';
 import { Icon } from '@/components/ui/icon';
 import { Select, SelectItem } from '@/components/ui/select';
+import { t } from '@/records/t';
 
 /** The error text under a control, in the style of the text fields' own error. */
 export function FieldErrorText({ id, children }: { id?: string; children: ReactNode }) {
@@ -41,6 +42,7 @@ export function SelectField({
   options,
   onChange,
   isDisabled,
+  isRequired,
   placeholder,
   error: localError,
 }: {
@@ -51,6 +53,8 @@ export function SelectField({
   options: SelectOption[];
   onChange: (value: string) => void;
   isDisabled?: boolean;
+  /** the form will not accept an empty choice: said to assistive technology (the trigger is a button, which has no `required` of its own) */
+  isRequired?: boolean;
   placeholder?: string;
   /** a check the form itself made (nothing was sent): shown like the server's error and tied to the select */
   error?: string;
@@ -58,6 +62,7 @@ export function SelectField({
   const labelId = useId();
   const descriptionId = useId();
   const errorId = useId();
+  const requiredId = useId();
   const { error: serverError, clear } = useFieldError(name);
   const error = localError ?? serverError;
   return (
@@ -70,11 +75,18 @@ export function SelectField({
           {description}
         </span>
       ) : null}
+      {isRequired ? (
+        <span id={requiredId} className="sr-only">
+          {t('form.required', 'Required')}
+        </span>
+      ) : null}
       <Select
         name={name}
         aria-labelledby={labelId}
         aria-describedby={
-          [description ? descriptionId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined
+          [description ? descriptionId : '', isRequired ? requiredId : '', error ? errorId : '']
+            .filter(Boolean)
+            .join(' ') || undefined
         }
         selectedKey={value}
         isInvalid={Boolean(error)}

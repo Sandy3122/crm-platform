@@ -5,10 +5,11 @@ import { systemClock } from '../platform/clock/index.ts';
 import { assertApiProductionConfig, loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { createEmailCodeProvider } from '../platform/identity/index.ts';
-import { createLogger } from '../platform/log/index.ts';
+import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { composeApi } from './compose.ts';
 import { configuredMailer } from './mailer.ts';
+import { createSignupService, signupCapAlert, signupSettings } from './signup.ts';
 import { messagingConfigWarnings } from './template-ports.ts';
 
 const config = loadConfig();
@@ -30,6 +31,25 @@ const identity = config.identity
       mailer,
       // an event code only: never the address or the code
       onMailFailure: () => log.error('identity.mail_failed', { error_code: 'mail_failed' }),
+    })
+  : undefined;
+// M11-15 (PADR-021): self-serve signup, served with the same keys and mailer as sign-in (a listed country without a
+// locale pack stops the start). Failures are event codes and ids only, never the address or the clinic name.
+const signup = config.identity
+  ? createSignupService({
+      db,
+      clock: systemClock,
+      mailer,
+      keys: config.identity,
+      settings: signupSettings(config),
+      onMailFailure: () => log.error('signup.mail_failed', { error_code: 'mail_failed' }),
+      onCapReached: signupCapAlert(log, new MetricsRegistry(), systemClock),
+      onProvisionFailure: (tenantId) =>
+        log.error('signup.provision_failed', {
+          error_code: 'provision_failed',
+          ref_type: 'tenant',
+          ref_id: tenantId,
+        }),
     })
   : undefined;
 if (config.devMailFile) log.warn('app.dev_mail_enabled'); // so it is visible in the log that this is a dev process
@@ -56,6 +76,7 @@ const { server } = composeApi({
   logger,
   clock: systemClock,
   ...(identity ? { identity } : {}),
+  ...(signup ? { signup } : {}),
   ...(secrets ? { secrets } : {}),
   mailer,
 });

@@ -20,12 +20,21 @@
 //      stable id (never an update or a delete), one change-feed entry per row actually inserted, of a feed entity type,
 //      with origin `restore`, and one feed-sequencer item per batch. No business event, no send, no automation item.
 //      A second run inserts nothing, so it writes no feed entry either; a stopped run is simply run again;
-//   5. the restore marker on the target tenant and one audit row (`tenant.restored`, ids and counts only).
+//   5. M11-13: an export of an older schema gets the modules' data steps (migrate.ts; feed origin `migration`);
+//   6. M11-13: the derived data is rebuilt once, in one target transaction under the same maintenance check: each
+//      rebuild the composition root gave useRestoreRebuilds (the service relationship projection directly; search rows,
+//      the typed field index and reporting rollups by queueing the owning module's existing work kind, which holds
+//      while the tenant is in maintenance and runs when it ends). No Unite poll is queued: the bookings' Unite links
+//      are restored with them, so the next scheduled poll finds every restored appointment already linked;
+//   7. M11-18: the call list. PADR-058 D 4 asks to set a skipped reminder up again (at most once, while its time is still
+//      ahead) and to list the rest. ONLY THE LIST IS BUILT: nothing sets a reminder up again, so every booking of the
+//      target still to come is reported by id and start time for the clinic to check, the ones this run put back marked;
+//   8. the restore marker on the target tenant and one audit row (`tenant.restored`, ids and counts only).
 // A dry run (confirm false) does 1-3 and counts the rows each entity would load (less the erased ones); it writes nothing.
-//
-// Derived data (search rows, the typed index, rollups, the service relationship projection) is not rebuilt here: part 2
-// (M11-13) rebuilds it.
+// Entity types a restore never loads are named in the report with the reason (NotRestoredReason): people are invited
+// again, connections whose secrets never leave are connected again; a move also leaves the in-place-only entities.
 import { createHash } from 'node:crypto';
+import { type BookingToCall, bookingsToCall } from '../booking/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import {
@@ -43,13 +52,23 @@ import { erasedRootsAmong } from '../retention/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { markRestored, tenantStateAndMode } from '../tenancy/restore-marker.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import { checkSinks, type LoadResult, RestoreRefused, type RestoreSink } from './core.ts';
+import {
+  checkSinks,
+  type LoadResult,
+  type NotRestoredReason,
+  type RestoreRebuild,
+  RestoreRefused,
+  type RestoreSink,
+} from './core.ts';
+import { applyDataMigration, type DataMigrationStep, dataMigrationsFor } from './migrate.ts';
 
 export const RESTORE_BATCH_SIZE = 500;
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const ENTITY = /^[a-z][a-z0-9_]{0,62}$/;
 
 let registeredSinks: RestoreSink[] = [];
+let registeredRebuilds: RestoreRebuild[] = [];
+let registeredNotRestored: Record<string, NotRestoredReason> = {};
 
 /**
  * The composition root hands the restore every entity type it loads (the platform's and each module's sinks), the same
@@ -57,6 +76,25 @@ let registeredSinks: RestoreSink[] = [];
  */
 export function useRestoreSinks(sinks: readonly RestoreSink[]): void {
   registeredSinks = checkSinks(sinks);
+}
+
+/** M11-13: the derived-data rebuilds run after the last batch (each name once), from the composition root. */
+export function useRestoreRebuilds(rebuilds: readonly RestoreRebuild[]): void {
+  registeredRebuilds = checkRebuilds(rebuilds);
+}
+
+/** M11-13: the exported entity types no restore loads, with the reason the report gives (from the composition root). */
+export function useNotRestored(entities: Readonly<Record<string, NotRestoredReason>>): void {
+  registeredNotRestored = { ...entities };
+}
+
+function checkRebuilds(rebuilds: readonly RestoreRebuild[]): RestoreRebuild[] {
+  const seen = new Set<string>();
+  for (const r of rebuilds) {
+    if (!ENTITY.test(r.name) || seen.has(r.name)) throw new Error(`restore rebuild ${r.name}: bad or twice`);
+    seen.add(r.name);
+  }
+  return [...rebuilds];
 }
 
 export interface RestoreDeps {
@@ -70,6 +108,10 @@ export interface RestoreDeps {
   sinks?: readonly RestoreSink[];
   /** rows per transaction, at most 500 */
   batchSize?: number;
+  /** the derived-data rebuilds; default: those the composition root gave `useRestoreRebuilds` */
+  rebuilds?: readonly RestoreRebuild[];
+  /** the data steps for an export of an older schema; default: those given `useDataMigrations` (none today) */
+  dataMigrations?: readonly DataMigrationStep[];
 }
 
 interface Actor {
@@ -91,8 +133,25 @@ export interface RestoreReport {
   alreadyPresent: Record<string, number>;
   /** per entity code: rows not loaded because a record they reference is not in the target */
   missingReferences: Record<string, number>;
-  /** entity types in the export that this part does not load (M11-13) */
+  /**
+   * per entity code: ids of rows deliberately not loaded, for an administrator to review (ids only). M11-13 review: a
+   * role assignment comes back only to an active member with no live role and no access change since the export.
+   */
+  heldForReview: Record<string, string[]>;
+  /** entity types in the export that no sink loads and that are not named in `notRestored` (none expected) */
   notLoaded: string[];
+  /** entity types in the export a restore never loads, with the reason (people invited again, reconnections) */
+  notRestored: Record<string, NotRestoredReason>;
+  /** per data step (an export of an older schema): rows changed, each with a feed entry of origin `migration` */
+  migrated: Record<string, number>;
+  /** the derived-data rebuilds run (empty on a dry run) */
+  rebuilt: string[];
+  /**
+   * M11-18: every booking of the target still to come, first to last (ids and start times only, never cut), for the clinic
+   * to check and call: a restored one has no reminder. More than the restored ones, never fewer (see bookingsToCall).
+   * Null on a dry run.
+   */
+  callList: BookingToCall[] | null;
   /** the restore marker was written (false on a dry run) */
   marked: boolean;
 }
@@ -156,7 +215,7 @@ async function checkExport(
   db: Database,
   files: Files,
   r: Run,
-): Promise<Map<string, Record<string, unknown>[]>> {
+): Promise<{ rows: Map<string, Record<string, unknown>[]>; exportSchema: number; targetSchema: number }> {
   const record = isUuid(r.exportId)
     ? await db.withTenant(r.source, (tx) => readExport(tx, r.exportId))
     : undefined;
@@ -221,7 +280,7 @@ async function checkExport(
       throw new RestoreRefused('export_mismatch');
     }
   }
-  return rows;
+  return { rows, exportSchema: manifest.schema_version, targetSchema: schema };
 }
 
 /** JSON with object keys in order: the manifest stored as jsonb comes back with its keys reordered. */
@@ -281,7 +340,17 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
 
   await checkTenants(db, r);
   if (!deps.files) throw new RestoreRefused('files_unavailable');
-  const rows = await checkExport(db, deps.files, r);
+  const { rows, exportSchema, targetSchema } = await checkExport(db, deps.files, r);
+  const move = r.mode === 'move';
+  const rebuilds = deps.rebuilds ? checkRebuilds(deps.rebuilds) : registeredRebuilds;
+  const steps = dataMigrationsFor(exportSchema, targetSchema, deps.dataMigrations);
+  // every kind a rebuild may queue, and every data step's entity, are checked before the first write: a run never
+  // stops between its last batch and its marker for something the composition root forgot
+  for (const rb of rebuilds) for (const k of rb.kinds) deps.registry.get(k);
+  for (const step of steps) {
+    const sink = sinks.find((x) => x.entity === step.entity);
+    if (!sink?.feed || sink.feed !== step.feed) throw new Error(`data step ${step.name}: entity not loaded`);
+  }
   // a row may carry only its entity's exported columns (never tenant_id or anything else): checked before any write
   for (const sink of sinks) {
     if (!sink.columns) continue;
@@ -290,7 +359,6 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       for (const k of Object.keys(row)) if (!allowed.has(k)) throw new RestoreRefused('export_mismatch');
   }
 
-  const move = r.mode === 'move';
   const correlationId = uuidv7();
   /** the erased records met (ledger record ids); counted, never reported */
   const erasedRecords = new Set<string>();
@@ -299,15 +367,38 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const perEntity: Record<string, number> = {};
   const alreadyPresent: Record<string, number> = {};
   const missingReferences: Record<string, number> = {};
+  const heldForReview: Record<string, string[]> = {};
+  /** ids of the rows each id-keyed entity type actually inserted (data steps upgrade these; `onlyInto` sinks load into these) */
+  const insertedIds = new Map<string, string[]>();
+  const notRestored: Record<string, NotRestoredReason> = {};
   for (const sink of sinks) {
+    if (move && sink.inPlaceOnly) {
+      // the source's people: invited again in the new tenant (nothing of the entity is written)
+      if (rows.has(sink.entity)) notRestored[sink.entity] = 'invite_again';
+      continue;
+    }
     let all = rows.get(sink.entity) ?? [];
     if (sink.selfRef) all = parentFirst(all, sink.selfRef);
     let written = 0;
     let present = 0;
     let missing = 0;
+    // the people each row belongs to through another exported entity (a booking's attendees), from the export
+    const via = sink.erasedVia;
+    const people = new Map<string, string[]>();
+    if (via)
+      for (const p of rows.get(via.entity) ?? []) {
+        const parent = p[via.parentColumn];
+        const person = p[via.personColumn];
+        if (typeof parent === 'string' && typeof person === 'string' && isUuid(person))
+          people.set(parent, [...(people.get(parent) ?? []), person]);
+      }
+    const peopleOf = (row: Record<string, unknown>): string[] => {
+      const v = via ? row[via.column] : undefined;
+      return typeof v === 'string' ? (people.get(v) ?? []) : [];
+    };
     for (let i = 0; i < all.length; i += batchSize) {
       const batch = all.slice(i, i + batchSize);
-      const ids = idsIn(batch, sink.erasedRefs);
+      const ids = [...new Set([...idsIn(batch, sink.erasedRefs), ...batch.flatMap(peopleOf)])];
       // the source's ledger first, in its own transaction (never one inside another)
       const sourceErased =
         move && ids.length > 0
@@ -327,6 +418,17 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
               erasedRecords.add(root);
             }
           }
+          if (via) {
+            const own = peopleOf(row);
+            const roots = own.flatMap((id) => {
+              const root = erased.get(id);
+              return root === undefined ? [] : [root];
+            });
+            if (via.when === 'all' ? own.length > 0 && roots.length === own.length : roots.length > 0) {
+              hit = true;
+              for (const root of roots) erasedRecords.add(root);
+            }
+          }
           if (!hit) keep.push(row);
         }
         if (!r.confirm) {
@@ -336,17 +438,32 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         await holdMaintenance(tx, r.target);
         let loaded: LoadResult;
         try {
-          loaded = await sink.load(tx, keep, { move });
+          loaded = await sink.load(tx, keep, {
+            move,
+            inserted: insertedIds,
+            exportRows: rows,
+            now: deps.clock.now(),
+            correlationId,
+          });
         } catch (e) {
           // the database refused the batch: the SQLSTATE and the entity code only, never its message, detail or row
           const state = sqlstateOf(e);
           if (state) throw new RestoreRefused('load_failed', sink.entity, state);
           throw e;
         }
-        if (move) for (const id of idsIn(keep, sink.erasedRefs)) loadedRefs.add(id);
+        if (move)
+          for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)]) loadedRefs.add(id);
         written += loaded.inserted;
+        const newIds = loaded.ids ?? loaded.changed.map((c) => c.id);
+        if (newIds.length > 0) {
+          const list = insertedIds.get(sink.entity) ?? [];
+          list.push(...newIds);
+          insertedIds.set(sink.entity, list);
+        }
+        const held = loaded.held ?? [];
+        if (held.length > 0) heldForReview[sink.entity] = [...(heldForReview[sink.entity] ?? []), ...held];
         present += loaded.eligible - loaded.inserted;
-        missing += keep.length - loaded.eligible;
+        missing += keep.length - loaded.eligible - held.length;
         const entityType = sink.feed;
         if (entityType)
           await recordChanges(
@@ -369,8 +486,16 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     missingReferences[sink.entity] = missing;
   }
 
+  for (const e of rows.keys())
+    if (registeredNotRestored[e] !== undefined && notRestored[e] === undefined)
+      notRestored[e] = registeredNotRestored[e];
   const loadedEntities = new Set(sinks.map((s) => s.entity));
-  const notLoaded = [...rows.keys()].filter((e) => !loadedEntities.has(e)).sort();
+  const notLoaded = [...rows.keys()]
+    .filter((e) => !loadedEntities.has(e) && notRestored[e] === undefined)
+    .sort();
+  const migrated: Record<string, number> = {};
+  const rebuilt: string[] = [];
+  let callList: BookingToCall[] | null = null;
   let marked = false;
   if (r.confirm) {
     // a move: the source's ledger is read once more after the last batch (the source's ledger cannot be read inside the
@@ -383,6 +508,31 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         if (late.size > 0) throw new RestoreRefused('source_erased_during_move');
       }
     }
+    // an export of an older schema: the modules' data steps over the rows this run inserted (feed origin `migration`)
+    for (const step of steps)
+      migrated[step.name] = await applyDataMigration(deps, {
+        tenantId: r.target,
+        step,
+        ids: insertedIds.get(step.entity) ?? [],
+        correlationId,
+        guard: (tx) => holdMaintenance(tx, r.target),
+      });
+    // the derived data, once, after the last batch: in one target transaction under the maintenance check
+    if (rebuilds.length > 0)
+      await db.withTenant(r.target, async (tx) => {
+        await holdMaintenance(tx, r.target);
+        for (const rb of rebuilds) {
+          await rb.run(tx, { registry: deps.registry, clock: deps.clock, correlationId, move });
+          rebuilt.push(rb.name);
+        }
+      });
+    // before the marker: a run that cannot make the list is not a finished restore, and is run again
+    callList = await db.withTenant(r.target, (tx) =>
+      bookingsToCall(tx, deps.clock, {
+        bookingIds: insertedIds.get('bookings') ?? [],
+        attendeeIds: insertedIds.get('booking_attendees') ?? [],
+      }),
+    );
     marked = await markRestored(db, {
       tenantId: r.target,
       exportId: r.exportId,
@@ -390,7 +540,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       mode: r.mode,
       ...(r.operator !== undefined ? { operator: r.operator } : {}),
       ...(r.ticket !== undefined ? { ticket: r.ticket } : {}),
-      counts: { ...perEntity, erased_records_skipped: erasedRecords.size },
+      counts: { ...perEntity, erased_records_skipped: erasedRecords.size, bookings_to_call: callList.length },
       clock: deps.clock,
     });
     // the marker is written only while the target is still active in maintenance
@@ -406,7 +556,12 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     skippedErasedIds: erasedRecords.size,
     alreadyPresent,
     missingReferences,
+    heldForReview,
     notLoaded,
+    notRestored,
+    migrated,
+    rebuilt,
+    callList,
     marked,
   };
 }

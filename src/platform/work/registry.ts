@@ -100,8 +100,15 @@ export interface WorkKind {
    * `suspended` is the kind's answer while its tenant is suspended. A kind that also sets `suspendedByItem` (PADR-098
    * point 2: messaging.send) lets each item decide instead: `enqueue` then requires `runsWhenSuspended`, stored on the
    * item, and `suspended` is only the declared default. The claim rule reads the item's stored answer either way.
+   * `offboarding` (M11-14, PADR-031 Stage 08): whether the kind runs while its tenant is offboarding. Left out = hold
+   * (normal activity stops at the freeze); only the export and its cleanup say `run`.
    */
-  pause: { maintenance: PauseBehaviour; suspended: PauseBehaviour; suspendedByItem?: true };
+  pause: {
+    maintenance: PauseBehaviour;
+    suspended: PauseBehaviour;
+    suspendedByItem?: true;
+    offboarding?: PauseBehaviour;
+  };
   retry: { maxAttempts: number; baseDelayMs: number; maxDelayMs: number };
   leaseMs: number;
   timeoutMs: number;

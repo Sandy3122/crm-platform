@@ -1,5 +1,6 @@
 // The Task module's entity type in the tenant export (M11-11, PADR-030): Tasks, allow-listed columns.
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
+import { type RestoreSink, sourceOf, tableSink } from '../../platform/restore/index.ts';
 
 export const taskExportSources: readonly ExportSource[] = [
   tableSource({
@@ -25,5 +26,24 @@ export const taskExportSources: readonly ExportSource[] = [
       'created_at',
       'updated_at',
     ],
+  }),
+];
+
+/**
+ * The restore sink (M11-13): a Task after its Contact, Lead and Booking. A Task of an erased Contact is skipped; on a
+ * move the source's Membership ids (assignee, who completed it) are not carried. A restored Task sends nothing.
+ */
+export const taskRestoreSinks: readonly RestoreSink[] = [
+  tableSink(sourceOf(taskExportSources, 'tasks'), {
+    stage: 5,
+    erasedRefs: ['contact_id'],
+    requires: [
+      { column: 'location_id', table: 'platform.location' },
+      { column: 'contact_id', table: 'contact.contact' },
+      { column: 'inquiry_id', table: 'inquiry.inquiry' },
+      { column: 'booking_id', table: 'platform.booking' },
+    ],
+    clearOnMove: ['assignee_membership_id', 'done_by'],
+    feed: 'task',
   }),
 ];

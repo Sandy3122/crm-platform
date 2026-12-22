@@ -1,3 +1,4 @@
+export { type BookingToCall, bookingsToCall } from './bookings-ahead.ts';
 export * from './commands.ts';
 export * from './erasure.ts';
 export * from './expiry.ts';

@@ -7,7 +7,6 @@
 // live in PostgreSQL (every API copy sees them). "Request a code" answers the same, with the same work,
 // whether or not the address is known. The address is encrypted at rest and found by HMAC; it never
 // appears in logs, URLs, audit rows or the change feed.
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { operatorIssuers } from '../config/index.ts';
@@ -16,19 +15,29 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import { isPlainAddress, type Mailer } from '../mail/index.ts';
 import { isLocationLabel, listOperatorAccessLocations, locationAllowedBy } from '../security/index.ts';
 import { open, seal } from '../security/seal.ts';
+import {
+  attemptKeys,
+  CODE_TTL_MS,
+  checkCode,
+  codeHash,
+  emailHash,
+  limitedFor,
+  mac,
+  newCode,
+  recordAttempt,
+  refuseCode,
+  sweepStale,
+} from './codes.ts';
 
 export const LOCAL_ISSUER = 'crm-local';
-export const CODE_TTL_MS = 10 * 60_000;
-export const MAX_WRONG_ATTEMPTS = 5;
-export const LIMIT_WINDOW_MS = 15 * 60_000;
-/** how long attempts and challenges are kept; longer than any window or code lifetime */
-export const RETENTION_MS = 24 * 3_600_000;
-export const LIMITS = {
-  requestPerAccount: 5,
-  requestPerSource: 20,
-  verifyFailedPerAccount: 10,
-  verifyFailedPerSource: 30,
-} as const;
+// the code rules live in codes.ts (M11-15: shared with self-serve signup); re-exported for existing callers
+export {
+  CODE_TTL_MS,
+  LIMIT_WINDOW_MS,
+  LIMITS,
+  MAX_WRONG_ATTEMPTS,
+  RETENTION_MS,
+} from './codes.ts';
 
 export interface VerifiedIdentity {
   issuer: string;
@@ -75,19 +84,12 @@ export function normalizeEmail(raw: string): string {
   return email;
 }
 
-const mac = (keys: IdentityKeys, label: string, value: string): Buffer =>
-  createHmac('sha256', keys.hmacKey).update(`${label}:${value}`).digest();
-
-const emailHash = (keys: IdentityKeys, email: string) => mac(keys, 'email', email);
 /**
  * M10-04 (PADR-091 point 3): the iam.login_attempt key of a person's wrong second-factor codes. The same table and window
  * as the e-mail code's counter, in its own HMAC domain, so the two counts never mix.
  */
 export const secondFactorAttemptKey = (hmacKey: Buffer, identityId: string): Buffer =>
-  mac({ hmacKey, encryptionKey: Buffer.alloc(0) }, 'second_factor', identityId);
-const sourceHash = (keys: IdentityKeys, source: string) => mac(keys, 'source', source);
-const codeHash = (keys: IdentityKeys, emailH: Buffer, code: string) =>
-  mac(keys, 'code', `${emailH.toString('hex')}:${code}`);
+  mac({ hmacKey }, 'second_factor', identityId);
 
 // the stored address: the one seal helper (src/platform/security/seal.ts) under the identity's own key, no AAD (the
 // layout is unchanged from before the helper existed, so addresses already stored still open)
@@ -189,7 +191,6 @@ export interface EmailCodeProviderDeps {
 
 export function createEmailCodeProvider(deps: EmailCodeProviderDeps): IdentityProvider {
   const { db, clock, mailer, keys } = deps;
-  const ZERO = Buffer.alloc(32);
 
   return {
     issuer: LOCAL_ISSUER,
@@ -197,51 +198,14 @@ export function createEmailCodeProvider(deps: EmailCodeProviderDeps): IdentityPr
     async beginSignIn({ email: raw, source }) {
       const email = normalizeEmail(raw);
       const emailH = emailHash(keys, email);
-      const sourceH = sourceHash(keys, source);
-      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      const attempts = attemptKeys(keys, 'sign_in', email, source);
+      const code = newCode();
       const now = clock.now();
-      const since = new Date(now.getTime() - LIMIT_WINDOW_MS);
 
       const send = await db.withPlatform(async ({ db: tx }) => {
-        const count = async (scope: 'account' | 'source', key: Buffer) => {
-          const r = await tx
-            .selectFrom('iam.login_attempt')
-            .select((eb) => eb.fn.countAll<string>().as('n'))
-            .where('kind', '=', 'request')
-            .where('scope', '=', scope)
-            .where('key_hash', '=', key)
-            .where('at', '>', since)
-            .executeTakeFirstOrThrow();
-          return Number(r.n);
-        };
-        const limited =
-          (await count('account', emailH)) >= LIMITS.requestPerAccount ||
-          (await count('source', sourceH)) >= LIMITS.requestPerSource;
-        await tx
-          .insertInto('iam.login_attempt')
-          .values([
-            { kind: 'request', scope: 'account', key_hash: emailH, at: now },
-            { kind: 'request', scope: 'source', key_hash: sourceH, at: now },
-          ])
-          .execute();
-        // Bounded housekeeping on the way through: rows older than a day are of no use to any rule above.
-        const stale = new Date(now.getTime() - RETENTION_MS);
-        await tx
-          .deleteFrom('iam.login_attempt')
-          .where(
-            'id',
-            'in',
-            tx.selectFrom('iam.login_attempt').select('id').where('at', '<', stale).limit(200),
-          )
-          .execute();
-        await tx
-          .deleteFrom('iam.login_challenge')
-          .where(
-            'id',
-            'in',
-            tx.selectFrom('iam.login_challenge').select('id').where('created_at', '<', stale).limit(200),
-          )
-          .execute();
+        const limited = (await limitedFor(tx, 'request', attempts, now)) !== null;
+        await recordAttempt(tx, 'request', attempts, now);
+        await sweepStale(tx, now);
         const known = await tx
           .selectFrom('iam.identity_email')
           .select('identity_id')
@@ -275,70 +239,28 @@ export function createEmailCodeProvider(deps: EmailCodeProviderDeps): IdentityPr
         return { status: 'refused' };
       }
       const emailH = emailHash(keys, email);
-      const sourceH = sourceHash(keys, source);
+      const attempts = attemptKeys(keys, 'sign_in', email, source);
       const supplied = codeHash(keys, emailH, code);
       const now = clock.now();
-      const since = new Date(now.getTime() - LIMIT_WINDOW_MS);
 
       return db.withPlatform(async ({ db: tx }): Promise<SignInResult> => {
-        const failures = async (scope: 'account' | 'source', key: Buffer) =>
-          tx
-            .selectFrom('iam.login_attempt')
-            .select((eb) => [eb.fn.countAll<string>().as('n'), eb.fn.min('at').as('oldest')])
-            .where('kind', '=', 'verify_failed')
-            .where('scope', '=', scope)
-            .where('key_hash', '=', key)
-            .where('at', '>', since)
-            .executeTakeFirstOrThrow();
-        const [acct, src] = [await failures('account', emailH), await failures('source', sourceH)];
-        const blocked =
-          (Number(acct.n) >= LIMITS.verifyFailedPerAccount ? acct.oldest : null) ??
-          (Number(src.n) >= LIMITS.verifyFailedPerSource ? src.oldest : null);
-        if (blocked) {
-          const free = new Date(blocked).getTime() + LIMIT_WINDOW_MS;
-          return {
-            status: 'rate_limited',
-            retryAfterSeconds: Math.max(1, Math.ceil((free - now.getTime()) / 1000)),
-          };
+        const retryAfterSeconds = await limitedFor(tx, 'verify_failed', attempts, now);
+        if (retryAfterSeconds !== null) return { status: 'rate_limited', retryAfterSeconds };
+
+        const challenge = await checkCode(tx, { purpose: 'sign_in', emailH, supplied, attempts, now });
+        if (!challenge) return { status: 'refused' };
+        if (challenge.identityId === null) {
+          // the right code for an address we do not know (no identity): refused and counted like a wrong one
+          await refuseCode(tx, {
+            challenge: { id: challenge.id, consumed_at: null },
+            equal: true,
+            attempts,
+            now,
+          });
+          return { status: 'refused' };
         }
 
-        const challenge = await tx
-          .selectFrom('iam.login_challenge')
-          .selectAll()
-          .where('email_hash', '=', emailH)
-          .orderBy('created_at', 'desc')
-          .orderBy('id', 'desc')
-          .limit(1)
-          .forUpdate()
-          .executeTakeFirst();
-        const live =
-          challenge !== undefined &&
-          challenge.consumed_at === null &&
-          challenge.identity_id !== null &&
-          new Date(challenge.expires_at).getTime() > now.getTime() &&
-          challenge.wrong_attempts < MAX_WRONG_ATTEMPTS;
-        const equal = timingSafeEqual(supplied, challenge?.code_hash ?? ZERO);
-
-        const refuse = async (): Promise<SignInResult> => {
-          if (challenge && challenge.consumed_at === null && !equal) {
-            await tx
-              .updateTable('iam.login_challenge')
-              .set((eb) => ({ wrong_attempts: eb('wrong_attempts', '+', 1) }))
-              .where('id', '=', challenge.id)
-              .execute();
-          }
-          await tx
-            .insertInto('iam.login_attempt')
-            .values([
-              { kind: 'verify_failed', scope: 'account', key_hash: emailH, at: now },
-              { kind: 'verify_failed', scope: 'source', key_hash: sourceH, at: now },
-            ])
-            .execute();
-          return { status: 'refused' };
-        };
-        if (!live || !equal) return refuse();
-
-        const identityId = challenge.identity_id as string;
+        const identityId = challenge.identityId;
         const links = await tx
           .selectFrom('iam.identity_tenant')
           .select('sign_in_tenant')

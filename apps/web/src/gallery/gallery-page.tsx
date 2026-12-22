@@ -93,7 +93,7 @@ import {
 } from '@/components/ui/table';
 import { Tab, TabList, TabPanel, Tabs } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { Toaster, toast } from '@/components/ui/toast';
+import { toast } from '@/components/ui/toast';
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 
 type Density = 'comfortable' | 'compact';
@@ -159,7 +159,6 @@ export function Component() {
       className={`min-h-dvh bg-[var(--color-canvas)] text-[color:var(--color-ink)] ${density === 'compact' ? 'density-compact' : 'density-comfortable'}`}
       dir={dir}
     >
-      <Toaster />
       <header className="sticky top-0 z-50 border-b border-[var(--color-line)] bg-[color-mix(in_srgb,var(--color-surface)_85%,transparent)] px-6 py-3 backdrop-blur-xl">
         <div className="flex items-center justify-between">
           <h1 className="text-[length:var(--text-2xl)] font-semibold tracking-tight">Component Gallery</h1>

@@ -26,6 +26,7 @@ export type {
  */
 export const unconfiguredMailer: Mailer = {
   sendLoginCode: () => Promise.reject(new Error('no mail sender configured')),
+  sendSignupCode: () => Promise.reject(new Error('no mail sender configured')),
   sendInvite: () => Promise.reject(new Error('no mail sender configured')),
   sendSecondFactorChanged: () => Promise.reject(new Error('no mail sender configured')),
   sendAdminNotice: () => Promise.reject(new Error('no mail sender configured')),
