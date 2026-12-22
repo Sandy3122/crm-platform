@@ -53,6 +53,11 @@ export interface EnqueueInput {
    * `pause.suspendedByItem`, refused for every other kind (their kind-wide answer stands).
    */
   runsWhenSuspended?: boolean;
+  /**
+   * M12-07: the item's tenant was moved out, so it runs in maintenance and while offboarding. Refused for a kind that does
+   * not declare `pause.movedOutByItem`.
+   */
+  runsWhenMovedOut?: boolean;
 }
 
 /** Insert a work item in the caller's (business) transaction. Returns null when coalesced. */
@@ -69,6 +74,9 @@ export async function enqueue(
     throw new Error(`${k.name} needs runsWhenSuspended`);
   if (!k.pause.suspendedByItem && input.runsWhenSuspended !== undefined)
     throw new Error(`${k.name} decides suspension per kind`);
+  if (input.runsWhenMovedOut && !k.pause.movedOutByItem)
+    throw new Error(`${k.name} does not run in a tenant that was moved out`);
+  const movedOut = input.runsWhenMovedOut === true;
   const runsWhenSuspended = input.runsWhenSuspended ?? k.pause.suspended === 'run';
   const notBefore = input.notBefore ?? clock.now();
   let dropAfter = input.dropAfter ?? null;
@@ -80,7 +88,8 @@ export async function enqueue(
        runs_when_offboarding, not_before, drop_after, ref_type, ref_id, membership_id, deliver_location_id,
        correlation_id)
     values (${k.name}, ${k.pool}, ${k.priority}, ${input.orderingKey ?? null}, ${input.dedupeKey ?? null},
-            ${k.pause.maintenance === 'run'}, ${runsWhenSuspended}, ${k.pause.offboarding === 'run'},
+            ${k.pause.maintenance === 'run' || movedOut}, ${runsWhenSuspended},
+            ${k.pause.offboarding === 'run' || movedOut},
             ${notBefore}, ${dropAfter},
             ${input.refType ?? null}, ${input.refId ?? null}, ${input.membershipId ?? null},
             ${input.deliverLocationId ?? null}, ${input.correlationId})
@@ -92,6 +101,22 @@ export async function enqueue(
     }
     returning id`.execute(tx.db);
   return r.rows[0]?.id ?? null;
+}
+
+/**
+ * The items of a kind that were enqueued before their tenant was moved out, and are held since: from now on they run as if
+ * enqueued with `runsWhenMovedOut` (M12-07). The caller has checked the mark in the same transaction.
+ */
+export async function releaseForMovedOut(tx: TenantTx, registry: WorkRegistry, kind: string): Promise<void> {
+  if (!registry.get(kind).pause.movedOutByItem)
+    throw new Error(`${kind} does not run in a tenant that was moved out`);
+  await tx.db
+    .updateTable('platform.work_item')
+    .set({ runs_in_maintenance: true, runs_when_offboarding: true })
+    .where('kind', '=', kind)
+    .where('state', 'in', ['ready', 'claimed'])
+    .where((eb) => eb.or([eb('runs_in_maintenance', '=', false), eb('runs_when_offboarding', '=', false)]))
+    .execute();
 }
 
 /**
