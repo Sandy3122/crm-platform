@@ -23,13 +23,14 @@ import { audit } from '../audit/index.ts';
 import { type Clock, systemClock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import {
+  EXPORT_FORMAT_VERSION,
   EXPORT_PERMISSIONS,
   type ExportManifest,
   manifestDigest,
   readExport,
   requestExport,
 } from '../export/core.ts';
-import { NOT_EXPORTED } from '../export/not-exported.ts';
+import { type NotExportedCategory, notExportedIn } from '../export/not-exported.ts';
 import type { Files } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import {
@@ -490,7 +491,7 @@ export interface OutsideSystemStep {
 
 export interface DeletionDeps {
   /**
-   * M11-18: the operator accepts that everything in NOT_EXPORTED is deleted although the export does not hold it.
+   * M11-18: the operator accepts that everything the confirmed export does not hold (notInConfirmedExport) is deleted.
    * Without it the deletion is refused (export_incomplete), unless an earlier run of this deletion recorded it.
    */
   acceptNotExported?: boolean;
@@ -649,8 +650,41 @@ async function identityCandidates(db: Database, tenantId: string): Promise<strin
   });
 }
 
-/** The codes of what the export does not carry (src/platform/export/not-exported.ts), as the record keeps them. */
-const notExportedCodes = (): string[] => NOT_EXPORTED.map((c) => c.code);
+/**
+ * The format of the export this offboarding stands on: from the manifest of the step 3 export, or, once the deletion began
+ * (it empties that table too), from its record. Unknown counts as the oldest format, so the operator is asked too much
+ * rather than too little. Before step 3 there is no export yet: the one to come has today's format.
+ */
+async function confirmedExportFormat(db: Database, tenantId: string, s: OffboardingStatus): Promise<number> {
+  if (s.step === 5) {
+    const started = await db.withTenant(tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.tenant_offboarding_event')
+        .select('data')
+        .where('action', '=', 'offboarding.deletion_started')
+        .executeTakeFirst(),
+    );
+    const recorded = (started?.data as { export_format?: unknown } | undefined)?.export_format;
+    if (typeof recorded === 'number') return recorded;
+  }
+  const exportId = s.exportId;
+  if (!exportId) return s.step === 5 ? 1 : EXPORT_FORMAT_VERSION;
+  const record = await db.withTenant(tenantId, (tx) => readExport(tx, exportId));
+  if (record && !record.manifest && s.step === 3) return EXPORT_FORMAT_VERSION; // still being written
+  const format = (record?.manifest as ExportManifest | null | undefined)?.format_version;
+  return typeof format === 'number' ? format : 1;
+}
+
+/**
+ * What the export of this offboarding does not hold and the deletion removes for good (M12-03): judged by the export the
+ * clinic confirmed, never by what this release exports. An export of an older format holds less.
+ */
+export async function notInConfirmedExport(
+  db: Database,
+  tenantId: string,
+): Promise<readonly NotExportedCategory[]> {
+  return notExportedIn(await confirmedExportFormat(db, tenantId, await liveStatus(db, tenantId)));
+}
 
 /** The codes earlier runs of this deletion recorded as accepted (deleted although the export does not carry them). */
 async function acceptedBefore(db: Database, tenantId: string): Promise<Set<string>> {
@@ -757,7 +791,9 @@ export async function deleteTenant(
 
   // M11-18: the export does not hold everything this deletes. The operator says so by a separate flag. A resumed deletion
   // goes on without it only when everything missing today is in what was recorded: a category added since is asked again
-  const missing = notExportedCodes();
+  // and it is the confirmed export that counts: one of an older format holds less than today's (M12-03)
+  const exportFormat = await confirmedExportFormat(db, a.tenantId, s);
+  const missing = notExportedIn(exportFormat).map((c) => c.code);
   const before = s.step === 5 ? await acceptedBefore(db, a.tenantId) : new Set<string>();
   const accepted = missing.every((c) => before.has(c));
   if (!accepted && a.acceptNotExported !== true) throw new OffboardingRefused('export_incomplete');
@@ -785,7 +821,7 @@ export async function deleteTenant(
           action: 'offboarding.deletion_started',
           operator: a.operator,
           ticket: a.ticket,
-          data: { identities, accepted_not_exported: missing },
+          data: { identities, accepted_not_exported: missing, export_format: exportFormat },
         });
       })
       .catch(asRefusal);

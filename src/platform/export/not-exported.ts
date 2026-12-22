@@ -1,7 +1,8 @@
 // What the tenant export does NOT carry (M11-18, from the M11 review; PADR-030, PADR-031 step 5). Offboarding deletes
 // every tenant row for good, so the deletion refuses until the operator accepts this list by a separate flag
-// (src/platform/tenancy/offboarding.ts). One place: when an entity type joins the export, take its table out here
-// (test/offboarding.test.ts fails while a table is in both lists, or a new tenant table is in none).
+// (src/platform/tenancy/offboarding.ts). One place: when an entity type joins the export, move its table from
+// NOT_EXPORTED to EXPORTED_SINCE with a new format number (M12-03: a clinic may have confirmed an older export).
+// test/offboarding.test.ts fails while a table is in both lists, or a new tenant table is in none.
 
 export interface NotExportedCategory {
   /** a short code: printed, and stored in the offboarding record when the operator accepts it */
@@ -123,6 +124,42 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
       'platform.tenant_operator_access_location',
     ],
   },
+];
+
+/** What the export carries today and did not carry before format `since`. */
+export interface AddedCategory extends NotExportedCategory {
+  since: number;
+}
+
+/**
+ * What joined the export, and with which format (M12-03). An export a clinic confirmed earlier does not hold it, so its
+ * deletion still asks (`notExportedIn`). When a group, or a part of one, leaves NOT_EXPORTED: raise EXPORT_FORMAT_VERSION
+ * and put its tables and columns here with that number. test/offboarding.test.ts fails when either is forgotten.
+ */
+export const EXPORTED_SINCE: readonly AddedCategory[] = [
+  {
+    since: 2,
+    code: 'workflows',
+    what: 'workflows, notification settings, message templates and the history of what the automation did',
+    tables: [
+      'platform.workflow',
+      'platform.workflow_version',
+      'platform.workflow_run',
+      'platform.workflow_run_step',
+      'platform.workflow_action_log',
+      'platform.notification_type',
+      'platform.notification_type_location',
+      'platform.notification_duplicate_flag',
+      'inbound.whatsapp_template',
+    ],
+    columns: ['task.task.workflow_run_id'],
+  },
+];
+
+/** What an export of this format does not hold: today's list, and everything that joined with a later format. */
+export const notExportedIn = (formatVersion: number): readonly NotExportedCategory[] => [
+  ...NOT_EXPORTED,
+  ...EXPORTED_SINCE.filter((c) => !(formatVersion >= c.since)),
 ];
 
 /** Columns the export leaves out of a table it carries that hold no clinic data, each with the reason. */
