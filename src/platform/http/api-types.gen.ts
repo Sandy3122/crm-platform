@@ -3003,7 +3003,7 @@ export interface paths {
         put?: never;
         /**
          * Disable a service client
-         * @description One way: there is no route that enables a client again (create a new one). Needs `service_clients.manage`, a signed-in staff member and `If-Match`; no second factor. Its tokens stop at their next request and it gets no new one. A client that is already disabled is answered unchanged. Another tenant's client, an unknown and a malformed id all answer the same 404. Audited as `service_client.disabled`.
+         * @description One way: there is no route that enables a client again (create a new one). Needs `service_clients.manage`, a signed-in staff member and `If-Match`; no second factor. Its tokens stop at their next request and it gets no new one. Its webhook endpoints stop and their signing keys are removed at once; the endpoints stay until they are deleted. A client that is already disabled is answered unchanged. Another tenant's client, an unknown and a malformed id all answer the same 404. Audited as `service_client.disabled`.
          */
         post: operations["disableServiceClient"];
         delete?: never;
@@ -5770,7 +5770,7 @@ export interface components {
             /** Format: uuid */
             service_client_id: string;
             /**
-             * @description Nothing is sent for a disabled client. Disabling is final: delete the endpoint and make one for another client.
+             * @description Nothing is sent for a disabled client, and `keys` is empty: its signing keys are gone. Disabling is final, so the endpoint can only be deleted; make a new one, with a new key, for another client.
              * @enum {string}
              */
             service_client_status: "active" | "disabled";
