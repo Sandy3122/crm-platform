@@ -125,6 +125,9 @@ const REFUSAL_TEXT: Record<ResumeRefusal, string> = {
  * removed or non-staff Membership there. Otherwise the reason code.
  */
 async function resumeRefusal(tx: TenantTx, identityId: string | null): Promise<ResumeRefusal | null> {
+  // M11-14 (PADR-031): an offboarding or deleted tenant (a tombstone) is never provisioned again; same answer as unknown
+  const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
+  if (!tenant || tenant.state === 'offboarding' || tenant.state === 'deleted') return 'not_resumable';
   const provisioned = await tx.db
     .selectFrom('platform.audit_log')
     .select('id')

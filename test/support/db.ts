@@ -20,7 +20,8 @@ export interface TestDb {
       | 'crm_owner'
       | 'crm_provisioner'
       | 'crm_eraser'
-      | 'crm_connector',
+      | 'crm_connector'
+      | 'crm_deleter',
   ): Promise<pg.Client>;
   dispose(): Promise<void>;
 }
@@ -44,6 +45,7 @@ export async function createTestDb(opts: { appPoolSize?: number } = {}): Promise
     provisioner: role('crm_provisioner', 1),
     eraser: role('crm_eraser', 1),
     connector: role('crm_connector', 1),
+    deleter: role('crm_deleter', 1),
   };
   const db = new Database(config);
   const clients: pg.Client[] = [];

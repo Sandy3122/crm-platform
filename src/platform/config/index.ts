@@ -156,6 +156,8 @@ export interface Config {
     eraser: DbRoleConfig;
     /** the connection-setup role (crm_connector): only the connect-WhatsApp command uses it (PADR-081) */
     connector: DbRoleConfig;
+    /** the deletion role (crm_deleter): only the offboarding tool's step 5 uses it (PADR-031, M11-14) */
+    deleter: DbRoleConfig;
   };
 }
 
@@ -625,6 +627,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       router: { user: 'crm_router', password, poolSize: int(env.CRM_DB_ROUTER_POOL, 2) },
       eraser: { user: 'crm_eraser', password, poolSize: int(env.CRM_DB_ERASER_POOL, 1) },
       connector: { user: 'crm_connector', password, poolSize: int(env.CRM_DB_CONNECTOR_POOL, 1) },
+      deleter: { user: 'crm_deleter', password, poolSize: int(env.CRM_DB_DELETER_POOL, 1) },
     },
   };
 }

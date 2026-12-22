@@ -1053,3 +1053,10 @@ Owner decisions recorded:
     signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
     gzip off; All JS 555.90 of 560 kB, signup chunk 3.63 kB; no budget changed. The three calls use the generated types of the M11-15 contract. Unit tests 12; browser spec
     written for the milestone close (3). Built on the merged M11-15 contract.
+88. **M11-14 done 2026-12-22 (branch `m11-14-offboarding`, migration 000071).** A clinic that leaves is
+    offboarded in five operator steps (`npm run ops:offboard-tenant`), each refused until the one before it is done: the
+    request (a retention hold blocks), the freeze (only admins, only the export), the export, the admin's checksum, then
+    after 30 days the deletion. Deletion disconnects WhatsApp, Meta Pages and Unite, deletes the files and every tenant
+    row except invoices and the offboarding record, can be run again after a crash, and leaves a tombstone that answers
+    like an unknown tenant. Webhooks that arrive later are parked. Sign-in identities are kept until the owner decides
+    how they are removed. Deploy: the role bootstrap must run before the migration.

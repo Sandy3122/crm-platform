@@ -102,7 +102,7 @@ export function tenantExportCleanupKind(opts: { files: Files | undefined }): Wor
       kind: 'never',
       reason: 'the files of a failed export must go whenever the item can run; late is still right',
     },
-    pause: { maintenance: 'hold', suspended: 'run' },
+    pause: { maintenance: 'hold', suspended: 'run', offboarding: 'run' },
     retry: { maxAttempts: 10, baseDelayMs: 60_000, maxDelayMs: 3_600_000 },
     leaseMs: 300_000,
     timeoutMs: 240_000,
@@ -149,8 +149,9 @@ export function tenantExportKind(opts: {
     priority: 3,
     orderingKey: 'none',
     expiry: { kind: 'after', ms: 24 * 3_600_000 },
-    // an admin of a suspended tenant may still take its data out (PADR-031); maintenance holds every bulk job
-    pause: { maintenance: 'hold', suspended: 'run' },
+    // an admin of a suspended tenant may still take its data out (PADR-031); maintenance holds every bulk job. M11-14:
+    // the offboarding export (step 3) runs while the tenant is offboarding
+    pause: { maintenance: 'hold', suspended: 'run', offboarding: 'run' },
     retry: { maxAttempts: 5, baseDelayMs: 60_000, maxDelayMs: 1_800_000 },
     // long: a whole tenant, page by page; the lease is renewed after every page
     leaseMs: 1_800_000,

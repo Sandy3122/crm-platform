@@ -160,6 +160,7 @@ describe('A1: the lookup reads through the router role only', () => {
       provisioner: broken,
       eraser: broken,
       connector: broken,
+      deleter: broken,
     });
     try {
       expect(await lookup(only, keyB)).toMatchObject({ tenantId: B.tenantId, formId: formB });

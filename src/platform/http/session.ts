@@ -36,8 +36,9 @@ async function tenantIsActive(tx: TenantTx): Promise<boolean> {
 }
 
 /**
- * May this Membership get a session now? An active tenant: yes. A suspended one (M11-07, PADR-031): only when the
- * caller's rule admits it (the pipeline's `admitsWhileSuspended`: admin-tier only, read-only afterwards). Else no.
+ * May this Membership get a session now? An active tenant: yes. A suspended or offboarding one (M11-07, M11-14,
+ * PADR-031): only when the caller's rule admits it (the pipeline's `admitsWhileSuspended`: admin-tier only; afterwards
+ * read-only, or the export routes only while offboarding). Else no.
  */
 async function tenantAdmits(
   tx: TenantTx,
@@ -46,7 +47,9 @@ async function tenantAdmits(
 ): Promise<boolean> {
   const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
   if (tenant?.state === 'active') return true;
-  return tenant?.state === 'suspended' && admitsWhileSuspended !== undefined
+  // M11-14: an offboarding tenant's admin signs in the same way, to take the export out (then only the export routes)
+  return (tenant?.state === 'suspended' || tenant?.state === 'offboarding') &&
+    admitsWhileSuspended !== undefined
     ? admitsWhileSuspended(tx, membershipId)
     : false;
 }
