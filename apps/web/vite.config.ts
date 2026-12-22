@@ -1,11 +1,28 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+import lingui from './lingui.config.ts';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { resolve } from 'node:path';
 
+// react-aria ships the words of its own controls (Dismiss, Clear search, ...) in 34 languages and bundles all of them.
+// The app speaks the languages in lingui.config.ts only, and react-aria already falls back to English for one it has
+// no words for (Hindi), so the other languages are empty modules here: about 10 kB gzipped off the bundle. A language
+// added to lingui.config.ts that react-aria does have words for is kept automatically.
+const ARIA_WORDS = /node_modules\/react-aria(?:-components)?\/dist\/.*\/intl\/(?:.*\/)?([a-z]{2,3})-[A-Z]{2}\.mjs$/;
+const appLanguages = new Set(['en', ...(lingui.locales as string[])]);
+const onlyOurAriaWords: Plugin = {
+  name: 'only-our-aria-words',
+  enforce: 'pre',
+  transform(_code, id) {
+    const language = ARIA_WORDS.exec(id)?.[1];
+    return language && !appLanguages.has(language) ? { code: 'export default {};', map: null } : null;
+  },
+};
+
 export default defineConfig({
   plugins: [
+    onlyOurAriaWords,
     tailwindcss(),
     react(),
     // Static files only (PADR-070 §7): the precache is the build output; there is no runtime caching, so API

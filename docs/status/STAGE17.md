@@ -987,3 +987,7 @@ Owner decisions recorded:
     answers the plan, every limit with its used amount, warning level and grace end, the caps and this month's
     WhatsApp volume. 80% and 95% send one e-mail notice each; at 100% a daily notice (one Task and one e-mail) runs
     until the limit is raised or the month turns. No personal data in the notices, work items or audit rows.
+76. **M11-05 done 2026-12-22 (branch `m11-05-usage-screen`).** Settings > Workspace > Usage and plan shows each
+    allowance and cap as a native meter with the numbers as text and a state word, the WhatsApp volume and how to
+    raise a limit. The JS bundle stays under its unchanged 560 kB budget (556.5 kB) by dropping react-aria's words for
+    languages the app does not offer.
