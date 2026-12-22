@@ -98,11 +98,11 @@ of a real person who wrote on WhatsApp is not complete.
 
 ## Needs the owner's yes
 
-**The owner answered on 2026-12-22; no task is blocked any more.** Later that day the owner also said to work without
-stopping for approvals. The answers:
+**The owner answered on 2026-12-22; no task is blocked any more.** The answers:
 
 1. M12-08 may tighten `provisioner_create` in `tools/checks/db-catalog.ts`.
-2. M12-09 may be built; its exact lines in `db-catalog.ts` are shown to the owner in the pull request.
+2. M12-09 may be built. The owner first asked to see its exact `db-catalog.ts` lines before the merge; later on 2026-12-22 the owner
+   said not to stop for any approval. So the lines are shown in the pull request and in chat, and the merge does not wait.
 3. M12-11: `erased`, `merged` and `removed_from_scope` (id only) also go to clients limited to a Location. PADR-099 (drafted in
    M12-12b) records it as an exception to PADR-043.
 4. Raw WhatsApp messages in `inbound.inbox` are cleared 30 days after they arrive, for every tenant (built in M12-21).
@@ -123,7 +123,7 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
 - The public address for the API docs, and the contact address for partners.
 - The production secret store (AWS). Webhook signing keys need it, so webhooks cannot run in production before it exists.
 - How long Meta lead entries (a pointer and ids) and website form entries (an id) stay in `inbound.inbox`. The owner's answer
-  of 2026-12-22 names WhatsApp messages only (30 days, M12-21), so these are not cleared.
+  of 2026-12-22 names WhatsApp messages only (30 days, M12-21), so these are kept for good today. Recommended: 30 days too.
 - Whether partners need one fixed sending IP address (AWS network; the code leaves one place for it).
 
 ## Left out, and where it belongs
@@ -335,7 +335,7 @@ Steps: replace the policy check with `state = 'provisioning'`; the matching line
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-09 Remove sign-in identities nobody uses any more
-Status: todo (owner's yes given 2026-12-22; show the exact `db-catalog.ts` lines in the pull request) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
+Status: todo (owner's yes given 2026-12-22; the exact `db-catalog.ts` lines are shown in the pull request and in chat, the merge does not wait) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
 Steps: after a tenant is deleted, remove each identity (with its e-mail, credentials and open codes) that has no other
 tenant, is not an operator and is named by no operator access request. Idempotent; prints counts only. One narrow path in
 the database helper, no `SECURITY DEFINER`.
@@ -373,7 +373,7 @@ with no rule is hidden, and a test fails when a new type has none. Last step (ow
 Reviewers: isolation-auditor, proof-runner.
 
 ## M12-12a Webhooks: the address check and the signature
-Status: todo · Depends on: M12-01 (it touches neither the feed nor the database, so it is built in parallel) · Migration: no · Decisions: PADR-050, 043, 020, 041
+Status: todo · Depends on: M12-01 (coordinator's choice of 2026-12-22, not an owner answer: it touches neither the feed nor the database, so it is built in parallel) · Migration: no · Decisions: PADR-050, 043, 020, 041
 Steps: one egress helper, the only way to a webhook address. HTTPS on port 443 with a host name. It asks for every A and AAAA
 answer and refuses the request if any of them is not a global unicast address by the IANA special-purpose lists (v4 and v6,
 with mapped, NAT64 and 6to4 forms unpacked); connects to exactly the address it checked; TLS verifies the host name; no
@@ -533,21 +533,37 @@ Tests: E = `test/erasure-raw-messages.test.ts` (real API and worker), P = `test/
 - [x] Any new payload other than the fixed erased value is refused by the database, and so is blanking an entry that is not
   WhatsApp. (E "crm_app cannot write another value")
 - [x] A number shared with another active contact keeps that contact's messages. (E "a number another active Contact also uses")
-- [x] A message that arrives or is being processed during the erasure, or is delivered late, does not bring the data back; a
-  repeated webhook stays a duplicate; a message written after the erasure is a new person. (E the "races" and "a repeated webhook" tests)
+- [x] A message being processed when the erasure starts is finished first, and the erasure then clears what it made. A message
+  that arrives during the erasure waits, is stored after it, and is blanked when the worker handles it, not made into a person; the
+  same for one sent before the (latest) erasure and delivered later. A repeated webhook stays a duplicate; a message written after
+  the erasure is a new person. (E the first two "races" tests, "sent before the erasure", "erased twice", "a sender without a phone",
+  "a repeated webhook")
+- [x] An erasure and a staff reply, or a send asked for by a caller that already holds the contact, cannot block each other. (E "a
+  staff reply holding its thread", "a send asked for by a caller that already holds the Contact")
 - [x] The run for earlier erasures is a dry run first, safe to repeat and prints counts only. Another tenant's rows stay. (E part 5)
 - [x] A processed WhatsApp message older than 30 days is blanked and its row stays; younger ones, Meta leads, website entries and
   other tenants' rows are untouched. (P "blanks processed messages older than 30 days")
-- [x] A message never processed is not cleared: it stays and is reported once a day (warning and counter). (P "a message never processed")
+- [x] A message never processed is not cleared: it stays and is reported once a day (a warning, and a gauge with the number now). (P "a message never processed")
 - [x] Small batches; armed once a day per tenant; runs while suspended, waits in maintenance. (P the last three tests before the runtime one)
 
 Choices made while building:
 - One lock per sender and tenant: storing a message, processing it and asking for a send share it; the erasure takes it alone,
-  before it locks the contact. If a new number was added at that very moment the request answers 409 and is simply repeated.
-- A message is the person's by their own numbers (linked, or used for a consent) or by a WhatsApp thread linked to them.
-- The command for earlier erasures is `npm run ops:clear-erased-messages`. **Run it once after the deployment.** It finds people by the
+  before it locks the contact. The staff reply takes it before the contact too. `requestSend` itself never waits for it: a caller that
+  meets an erasure gets 409 `request_in_progress` (a route) or is tried again (a work item). So does an erasure whose person got a new
+  number at that very moment.
+- A message is the person's by their own numbers (linked, or used for a consent) or by a WhatsApp thread linked to them. A number
+  they only gave a consent on counts as shared when somebody else has a live thread on it, also a thread held for staff.
+- A sender without a phone is remembered by a fingerprint of the provider's id, and a value erased again gets a further fingerprint
+  row, so the latest date counts. Both use the existing table.
+- The command for earlier erasures is `npm run ops:clear-erased-messages`. **Run it once after the deployment, only
+  after every old copy of the app has stopped** (an old copy still erases without clearing). It finds people by the
   erasure fingerprint; somebody erased while no key was configured is covered by the 30-day clearing only.
 Known limits: a number that another patient typed in their own message stays up to 30 days; a WhatsApp thread row of a linked
 sender whose number is no longer the person's contact point stays (the erasure role cannot reach it without a change of the
-release gate); a message already handed to the provider cannot be recalled.
+release gate); a message already handed to the provider cannot be recalled; a number the person only gave a consent on, with no
+thread on it, is taken as theirs, because nothing shows who writes from it now; for a number erased twice before this task only the
+first date is known.
+Notes for later: the direct Meta WhatsApp route (`webhooks.ts`, system `whatsapp`) is connected only in tests; it must take the sender
+lock before it is ever enabled. The index was built in the migration because nothing is deployed; a later index change on a filled
+`inbound.inbox` is built concurrently, in its own migration.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.

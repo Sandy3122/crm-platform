@@ -90,7 +90,8 @@ owner's settings.
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
 | Reminders after a restore or a tenant move (patient safety) | The system prints a call list, but a person must check every booking until the automatic step is built (M12-02a to 02c) | Build |
 | Complete the clinic export (messages, workflows, forms, settings and more) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-03 to M12-06b) | Build |
-| Erasing a person leaves their raw WhatsApp messages in the incoming store | Built in M12-21 (in review). After the deployment, run `npm run ops:clear-erased-messages` once for people erased earlier | Build, then operator |
+| Erasing a person leaves their raw WhatsApp messages in the incoming store | Built in M12-21 (in review). After the deployment, when no old copy of the app runs, run `npm run ops:clear-erased-messages` once for people erased earlier | Build, then operator |
+| How long to keep raw Meta lead ads and website form entries | WhatsApp messages are cleared after 30 days (owner, 2026-12-22); these two are kept for good today. Recommended: 30 days | Owner |
 | First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store | Owner |
 | Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
@@ -108,7 +109,8 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 ## What comes next
 
 1. Build M12, starting with M12-02a to 02c (reminders after a restore), M12-21 (erasure) and the complete clinic export.
-2. Owner: nothing is waiting. The four questions of M12 were answered on 2026-12-22 (`docs/build/TASKS-M12.md`).
+2. Owner: no M12 task waits for an answer (the four questions were answered on 2026-12-22, `docs/build/TASKS-M12.md`). Still open:
+   how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
    held up.
 
