@@ -495,7 +495,7 @@ Gap (patient safety, found by the M11 independent review, 2026-12-22): restore a
 reminders. Follow-up for the B11 drill (M14) and on the owner list (`docs/status/M11-CLOSE.md`).
 
 ## M11-14 Offboarding with the human gate
-Status: done (Claude Code, branch `m11-14-offboarding`; catalog entries in commit abd1ca8b, migration committed as 000071) · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
+Status: done 2026-12-22 (Claude Code, branch `m11-14-offboarding`; merged as PRs #242 and #245; catalog entries in commit abd1ca8b, migration committed as 000071) · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
 Steps: the work queue gains a declared `runs_when_offboarding` (claim and `runnableTenantIds` serve `offboarding`
 tenants only for kinds that declare it: export and purge), with fencing tests. A deletion role with its grants
 (db-catalog change, authorised). `tools/ops/offboard-tenant.ts`, five steps, each refused until the previous one is
@@ -702,7 +702,8 @@ browser gate (`npm run ci -- --browser` or the dispatched GitHub run); release `
 - [x] Re-runs on the controllable clock: caps, plans, usage, limits, suspension, lifecycle, maintenance, billing, the
   A5 proof, restore-full, signup: 11 files, 158 tests green. `PROOFS.md`: A3 and A5 (2) gaps relabelled to M12.
   Close note `docs/status/M11-CLOSE.md`.
-- [ ] Independent review: no critical or high gap open; milestone done (orchestrator, after PR #242 and this branch
-  are merged).
+- [ ] Independent review: no critical or high gap open; milestone done (orchestrator, after this branch is merged;
+  M11-14 merged as #242 and #245; M11-16 waits for a green milestone browser run: run 51025099903 had 8 spec
+  failures, fixed in #246, re-run dispatched).
 Not done here: the browser gate (the milestone-close run is the orchestrator's) and `release/M11`.
 Reviewers: independent-reviewer.

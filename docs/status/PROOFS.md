@@ -405,6 +405,8 @@ Relabelled, no label change: the A3 gap "outbound webhook endpoint marked failin
 visibility filtering on the feed, `merged_into` on merge entries, a scheduled purge job) now close in **M12**, the
 partner-API milestone (the snapshot's M11; owner decision 2 of `docs/build/TASKS-M11.md`). Older rows above that say
 "M11 exit item" for these gaps are history. A3 and A5 stay **PARTIAL – criteria met except milestone-bound gaps**.
+M11-14 (offboarding) is merged (PRs #242 and #245, migration 000071): its A1 evidence is in the A1 row above
+(`a1-m11-offboarding`, `offboarding-outside`); no label changes from it.
 
 | Check | Result | Evidence |
 |---|---|---|
