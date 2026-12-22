@@ -39,9 +39,9 @@
 // platform.tenant_invoice (PADR-097), which schema 64 does not have, so this build would fail (42P01) on 64.
 // M11-07: both move to 66. The send path and inbound processing read platform.tenant.clinic_phone and
 // inbound.whatsapp_conversation.holding_reply_at (PADR-098), which schema 65 does not have (42703 on 65).
-// M11-08: both move to 67. The lifecycle commands and the decision-due list read and write
-// platform.tenant.decision_due_on and maintenance_since, which schema 66 does not have (42703 on 66).
-export const SUPPORTED_SCHEMA = { min: 67, latest: 67 } as const;
+// M11-08 adds schema 67 (lifecycle commands). M11-11: both move to 68. The export routes and the usage answer read
+// platform.tenant_export (PADR-030), which schema 67 does not have, so this build would fail (42P01) on 67.
+export const SUPPORTED_SCHEMA = { min: 68, latest: 68 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
