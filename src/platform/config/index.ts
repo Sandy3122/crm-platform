@@ -59,6 +59,12 @@ export interface Config {
    */
   devSecrets?: { dir: string; nodeEnv: 'development' | 'test' } | undefined;
   /**
+   * M12-12a (PADR-050): CRM_WEBHOOK_LOCAL_RECEIVERS, comma-separated plain-http origins on this machine
+   * (`http://localhost:4010`) that webhooks may also be sent to. Everything else still needs https and a public address.
+   * Accepted only when NODE_ENV is `development` or `test`; every other value stops the start of the API and the worker.
+   */
+  webhookLocalReceivers?: string[] | undefined;
+  /**
    * The Unite API hosts (UNITE_SANDBOX_URL, UNITE_PRODUCTION_URL). No default: a host is named on purpose, and
    * without one the polls hold quietly (the sandbox host is in the research notes; production is given at go-live).
    */
@@ -440,6 +446,24 @@ function devSecrets(env: NodeJS.ProcessEnv): Config['devSecrets'] {
 
 export const DEFAULT_GRAPH_VERSION = 'v27.0';
 
+function webhookLocalReceivers(env: NodeJS.ProcessEnv): string[] | undefined {
+  const raw = (env.CRM_WEBHOOK_LOCAL_RECEIVERS ?? '').trim();
+  if (raw === '') return undefined;
+  if (env.NODE_ENV !== 'development' && env.NODE_ENV !== 'test')
+    throw new Error(
+      'CRM_WEBHOOK_LOCAL_RECEIVERS is a development setting and is refused unless NODE_ENV is development or test',
+    );
+  return raw.split(',').map((entry) => {
+    const url = URL.parse(entry.trim());
+    const loopback = url?.hostname === 'localhost' || url?.hostname === '127.0.0.1';
+    if (url?.protocol !== 'http:' || !loopback || url.href !== `${url.origin}/`)
+      throw new Error(
+        'CRM_WEBHOOK_LOCAL_RECEIVERS must be a comma-separated list of http://localhost:<port> origins',
+      );
+    return url.origin;
+  });
+}
+
 function metaApp(env: NodeJS.ProcessEnv): Config['meta'] {
   const appSecret = env.CRM_META_APP_SECRET || undefined;
   const verifyToken = env.CRM_META_VERIFY_TOKEN || undefined;
@@ -586,6 +610,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     devMailFile: devMailFile(env),
     smtp: smtpSender(env),
     devSecrets: devSecrets(env),
+    webhookLocalReceivers: webhookLocalReceivers(env),
     unite: {
       sandboxUrl: env.UNITE_SANDBOX_URL || undefined,
       productionUrl: env.UNITE_PRODUCTION_URL || undefined,
