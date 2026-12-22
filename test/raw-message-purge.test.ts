@@ -17,7 +17,7 @@ import {
 } from '../src/platform/inbound/raw-purge.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { offboardingTenantIds } from '../src/platform/tenancy/index.ts';
-import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
+import { enqueue, WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 const DAY = 86_400_000;
@@ -267,6 +267,29 @@ describe('the 30-day clearing of raw WhatsApp messages', () => {
       [a],
     );
     expect(items.rows[0].n).toBe(0);
+  });
+
+  it('no other kind can be let into a moved-out clinic: the composed runtime has one that may, every other refuses the flag', async () => {
+    const all = composeRuntime(t.db, clock).registry;
+    const others = all.all().filter((k) => k.name !== RAW_MESSAGE_PURGE_KIND);
+    expect(others.map((k) => k.name)).toContain('messaging.send');
+    const a = await tenant('flag');
+    for (const k of others)
+      await expect(
+        t.db.withTenant(a, (tx) =>
+          enqueue(tx, all, clock, {
+            kind: k.name,
+            refType: 'synthetic',
+            refId: a,
+            correlationId: a,
+            runsWhenMovedOut: true,
+            ...(k.orderingKey === 'none' ? {} : { orderingKey: 'x' }),
+            ...(k.pause.suspendedByItem ? { runsWhenSuspended: false } : {}),
+          }),
+        ),
+        k.name,
+      ).rejects.toThrow('does not run in a tenant that was moved out');
+    expect((await pg.query('select 1 from platform.work_item where tenant_id = $1', [a])).rowCount).toBe(0);
   });
 
   it('the composed runtime knows the kind', () => {
