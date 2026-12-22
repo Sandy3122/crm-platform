@@ -16,7 +16,8 @@ import {
   registerRawMessagePurge,
 } from '../src/platform/inbound/raw-purge.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
-import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
+import { offboardingTenantIds } from '../src/platform/tenancy/index.ts';
+import { enqueue, WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 const DAY = 86_400_000;
@@ -176,6 +177,119 @@ describe('the 30-day clearing of raw WhatsApp messages', () => {
     clock.advance(DAY);
     await drain();
     expect(await isRaw(inM)).toBe(false);
+  });
+
+  // M12-07: a clinic that was moved to another tenant never opens again, so its clearing cannot wait for that
+  const set = async (id: string, what: string) =>
+    expect((await pg.query(`update platform.tenant set ${what} where id = $1`, [id])).rowCount).toBe(1);
+  const MAINTENANCE = "mode = 'maintenance', maintenance_since = now()";
+  const MOVED = `moved_out_at = now(), moved_to = '${uuidv7()}'`;
+  const FROZEN = "state = 'offboarding', mode = 'normal', maintenance_since = null, offboarding_step = 2";
+
+  it('a moved-out clinic is cleared in maintenance and while offboarding; an ordinary one in either state is not touched', async () => {
+    const moved = await tenant('moved');
+    const leaving = await tenant('moved leaving');
+    const closed = await tenant('ordinary maintenance');
+    const offboarded = await tenant('ordinary offboarding');
+    await set(moved, `${MAINTENANCE}, ${MOVED}`);
+    await set(leaving, `${FROZEN}, ${MOVED}`);
+    await set(closed, MAINTENANCE);
+    await set(offboarded, FROZEN);
+    const old: Record<string, string> = {};
+    for (const id of [moved, leaving, closed, offboarded]) old[id] = await add(id, { days: 31 });
+    const young = [await add(moved, { days: 29 }), await add(leaving, { days: 29 })];
+    const lead = await add(leaving, { days: 90, system: 'meta_leadgen' });
+    const unseen = await add(moved, { days: 40, processed: false });
+    // the worker asks every offboarding tenant; only the moved-out one is armed
+    expect(await offboardingTenantIds(t.db)).toEqual(expect.arrayContaining([leaving, offboarded]));
+    expect(await arm(moved)).toBe(true);
+    expect(await arm(leaving)).toBe(true);
+    expect(await arm(offboarded)).toBe(false);
+    await arm(closed);
+    await drain();
+    expect(await isRaw(old[moved] as string)).toBe(false);
+    expect(await isRaw(old[leaving] as string)).toBe(false);
+    for (const id of [...young, lead, old[closed] as string, old[offboarded] as string])
+      expect(await isRaw(id)).toBe(true);
+    // the same rule as everywhere: one never processed stays, and is said
+    expect(await row(unseen)).toMatchObject({ processed: false, payload: { whatsapp: {} } });
+    expect(said('inbound.raw_messages_unprocessed', moved)[0]).toMatchObject({ count: 1 });
+  });
+
+  it("an item armed before the move is released by the next hourly check, a dead worker's too; after a cancelled move it waits again", async () => {
+    const a = await tenant('armed before');
+    const b = await tenant('dead worker');
+    const c = await tenant('cancelled');
+    const inA = await add(a, { days: 31 });
+    const inB = await add(b, { days: 31 });
+    const inC = await add(c, { days: 31 });
+    await arm(a);
+    await arm(b);
+    await pg.query(
+      `update platform.work_item set state = 'claimed', attempt = 1, claimed_by = 'gone', claimed_at = $2, lease_until = $2 where tenant_id = $1`,
+      [b, new Date(clock.now().getTime() - 60_000)],
+    );
+    for (const id of [a, b, c]) await set(id, `${MAINTENANCE}, ${MOVED}`);
+    await drain();
+    expect([await isRaw(inA), await isRaw(inB)]).toEqual([true, true]); // held until the check
+    await arm(a);
+    await arm(b);
+    await arm(c);
+    await set(c, 'moved_out_at = null, moved_to = null'); // the move is cancelled before the item runs
+    await drain();
+    expect([await isRaw(inA), await isRaw(inB), await isRaw(inC)]).toEqual([false, false, true]);
+    expect(await arm(c)).toBe(true); // an ordinary clinic again: armed, and held
+    await drain();
+    expect(await isRaw(inC)).toBe(true);
+  });
+
+  it('a full batch of a moved-out clinic comes back; once its deletion has begun nothing is armed or cleared', async () => {
+    const a = await tenant('moved batches');
+    await set(a, `${FROZEN}, ${MOVED}`);
+    await add(a, { days: 31, n: RAW_MESSAGE_PURGE_BATCH + 3 });
+    const left = async () =>
+      (
+        await pg.query(
+          `select count(*)::int as n from inbound.inbox where tenant_id = $1 and payload <> '{"erased": true}'`,
+          [a],
+        )
+      ).rows[0].n;
+    await arm(a);
+    await drain();
+    expect(await left()).toBe(3);
+    await set(a, 'offboarding_step = 5');
+    clock.advance(RAW_MESSAGE_PURGE_SOON_MS + 1000);
+    await drain();
+    expect(await left()).toBe(3);
+    expect(await arm(a)).toBe(false);
+    const items = await pg.query(
+      `select count(*)::int as n from platform.work_item where tenant_id = $1 and state in ('ready', 'claimed')`,
+      [a],
+    );
+    expect(items.rows[0].n).toBe(0);
+  });
+
+  it('no other kind can be let into a moved-out clinic: the composed runtime has one that may, every other refuses the flag', async () => {
+    const all = composeRuntime(t.db, clock).registry;
+    const others = all.all().filter((k) => k.name !== RAW_MESSAGE_PURGE_KIND);
+    expect(others.map((k) => k.name)).toContain('messaging.send');
+    const a = await tenant('flag');
+    for (const k of others)
+      await expect(
+        t.db.withTenant(a, (tx) =>
+          enqueue(tx, all, clock, {
+            kind: k.name,
+            refType: 'synthetic',
+            refId: a,
+            correlationId: a,
+            runsWhenMovedOut: true,
+            ...(k.orderingKey === 'none' ? {} : { orderingKey: 'x' }),
+            ...(k.pause.suspendedByItem ? { runsWhenSuspended: false } : {}),
+          }),
+        ),
+        k.name,
+      ).rejects.toThrow('does not run in a tenant that was moved out');
+    expect((await pg.query('select 1 from platform.work_item where tenant_id = $1', [a])).rowCount).toBe(0);
   });
 
   it('the composed runtime knows the kind', () => {

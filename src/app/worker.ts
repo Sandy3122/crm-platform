@@ -68,8 +68,9 @@ import type { Runtime } from '../platform/runtime/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
-import { runnableTenantIds } from '../platform/tenancy/index.ts';
+import { offboardingTenantIds, runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
+import type { WorkRegistry } from '../platform/work/index.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
@@ -347,6 +348,24 @@ export async function keepAdminRolesCurrent(
   }
 }
 
+/** M12-21: a tenant with a raw WhatsApp message older than 30 days gets its clearing, once a day. Never throws. */
+async function armRawMessagePurge(
+  db: Database,
+  registry: WorkRegistry,
+  tenantId: string,
+  correlationId: string,
+  log: Logger,
+): Promise<void> {
+  try {
+    await db.withTenant(tenantId, (tx) => ensureRawMessagePurge(tx, registry, systemClock, correlationId));
+  } catch (e) {
+    const c = (e as { code?: unknown }).code;
+    log.with({ tenantId, correlationId }).warn('inbound.raw_message_purge_arm_failed', {
+      error_code: typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown',
+    });
+  }
+}
+
 // ---- the process (only when this file is the entry point, not when a test imports it) ----------------------------
 if (import.meta.main) {
   const config = loadConfig();
@@ -451,16 +470,7 @@ if (import.meta.main) {
           .with({ tenantId: t.id, correlationId })
           .warn('billing.renewal_arm_failed', { error_code: errorCode(e) });
       }
-      // M12-21: a tenant with a raw WhatsApp message older than 30 days gets its clearing, once a day
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureRawMessagePurge(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('inbound.raw_message_purge_arm_failed', { error_code: errorCode(e) });
-      }
+      await armRawMessagePurge(db, runtime.registry, t.id, correlationId, baseLog);
       // M12-10: a tenant whose oldest feed entry is past 30 days gets its purge, once a day
       try {
         await db.withTenant(t.id, (tx) => ensureFeedPurge(tx, runtime.registry, systemClock, correlationId));
@@ -509,6 +519,9 @@ if (import.meta.main) {
           .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
       }
     }
+    // M12-07: a clinic that was moved out still owes the 30-day clearing while it is being offboarded
+    for (const id of await offboardingTenantIds(db))
+      await armRawMessagePurge(db, runtime.registry, id, uuidv7(), baseLog);
     // M11-06 (PADR-097 point 6): once a day, the operator alert for the decision-due list: a count only (the ids come
     // from `npm run ops:decision-due`). Nothing changes any tenant's state; suspension stays the operator command.
     const today = systemClock.now().toISOString().slice(0, 10);

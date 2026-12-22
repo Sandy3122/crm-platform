@@ -1128,7 +1128,26 @@ Owner decisions recorded:
     `GET /v1/service-clients/{id}/usage`. Counting is in memory and written once a minute, so it cannot fail or slow a call. One table
     of deprecated routes and fields sends the three notice headers and must match the contract; it is empty today. A daily purge that
     died (usage, feed, raw messages) is armed again after a day, not every hour.
-99. **M12-11 done 2026-12-23 (branch `m12-11-feed-visibility`, no migration).** The change feed shows a client only the entries
+99. **M12-07 done 2026-12-23 (branch `m12-07-offboarding-secrets`, no migration; isolation audit done and its findings fixed).** Deleting a
+    clinic now also removes the stored keys and tokens of WhatsApp and Meta setups that never finished, always before their rows, and
+    its whole files folder; it is refused without a files helper. A setup worker that comes back late, after the clinic was frozen or
+    deleted, takes back what it made at the provider, or reports it by id. A deletion that is stuck because the keys of a
+    WhatsApp connection are gone has a way out: `--webhook-removed-by-hand` (runbook section 4). Processed raw WhatsApp messages of a
+    moved-out clinic are cleared after 30 days in maintenance and while it is offboarded; one never processed is kept until the deletion
+    and reported daily. Tests show that deleting the old clinic does not touch the number or Page of the new one.
+    Open: a very small gap that needs one database grant to close fully (follow-up "M12-07-F1" under M12-06b in the task file).
+101. **M12-08 done 2026-12-23 (branch `m12-08-provisioner-first-state`, migration 000076, schema 76; both reviews passed).** The database refuses
+    a new tenant row in any state but `provisioning`. The policy the owner allowed is tightened, but it does not hold this alone
+    (`tenant_self` also accepts the insert), so the insert trigger of M12-02a refuses it too. The trigger also refuses
+    a new row that carries maintenance, suspension, offboarding, deletion or restore values. The sandbox part moved to M12-19.
+    **Owner follow-up list, not built:** limit `tenant_self` to SELECT and give `crm_provisioner` its own UPDATE policy, so the
+    policies hold this rule by themselves. It needs further lines in `tools/checks/db-catalog.ts`, which the owner has not allowed
+    yet. Recommended: yes, with the next migration of that table. Nothing waits for it.
+102. **M12-02g done 2026-12-23 (branch `m12-02g-one-load-at-a-time`, no migration; code review passed).** Two restores or moves into the same clinic at
+    the same moment could make one of them stop with a database error (`load_failed`, 23505); no row was doubled. They now
+    take turns. Found by GitHub on PR #255, whose failed check this explains. The review found an older gap, now task M12-02h: after a
+    load that stopped, the next run can leave custom roles without permissions and say they are present. Until then: check them by hand.
+103. **M12-11 done 2026-12-23 (branch `m12-11-feed-visibility`, no migration).** The change feed shows a client only the entries
     of records its own GET would answer now. Erased, merged and out-of-scope records go, id only, also to clients limited to a
     Location (owner's yes 3; PADR-099 will record it). One line was added to `api/oasdiff-ignore.txt`. A held record is
     hidden from everyone in the feed; the release of the hold writes an entry. A5 (2) PASS (proof-runner, 5 of 5 runs); A5 as a whole stays PARTIAL.

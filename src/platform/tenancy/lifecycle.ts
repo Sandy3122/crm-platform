@@ -26,6 +26,9 @@ import type { LifecycleNoticeKind, Mailer } from '../mail/index.ts';
 import { SEND_KIND } from '../messaging/send.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { lifecycleLock } from './lifecycle-lock.ts';
+
+export { lifecycleLock } from './lifecycle-lock.ts';
 
 export const TENANT_LIFECYCLE_NOTICE_KIND = 'tenant.lifecycle_notice';
 /** PADR-031: a person decides about a suspended tenant this many days after the suspension began */
@@ -196,24 +199,6 @@ export async function checkTransition(
     if (!phone?.clinic_phone) throw new TransitionRefused('clinic_phone_missing');
   }
   return { from: phaseOf(now.state, now.mode), to: phaseOf(row.to.state, row.to.mode) };
-}
-
-/**
- * The per-tenant lifecycle lock, held to the end of the caller's transaction (M11-12). A lifecycle command takes it
- * exclusive before it changes the state or mode; the restore tool takes it shared in every batch and in its marker
- * transaction, then re-reads state and mode. So maintenance cannot end (nor the tenant be suspended) while a restore batch
- * writes, and a batch never writes after a change it did not see.
- */
-export async function lifecycleLock(
-  tx: TenantTx,
-  tenantId: string,
-  mode: 'exclusive' | 'shared',
-): Promise<void> {
-  const key = sql`hashtextextended(${`tenant-lifecycle:${tenantId}`}, 0)`;
-  await (mode === 'exclusive'
-    ? sql`select pg_advisory_xact_lock(${key})`
-    : sql`select pg_advisory_xact_lock_shared(${key})`
-  ).execute(tx.db);
 }
 
 async function run(

@@ -27,6 +27,7 @@ import type { Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
   type ConnectDeps,
   ConnectionError,
+  connectionAlert,
   rotateWebhookToken,
   setConnectionPaused,
 } from '../platform/messaging/connection.ts';
@@ -131,7 +132,9 @@ export interface CheckPortOptions {
  * secret store (this process cannot reach the provider for a connection).
  */
 export function connectionDeps(
-  o: Pick<CheckPortOptions, 'db' | 'clock' | 'registry' | 'secrets' | 'publicBaseUrl' | 'gallaboxBaseUrl'>,
+  o: Pick<CheckPortOptions, 'db' | 'clock' | 'registry' | 'secrets' | 'publicBaseUrl' | 'gallaboxBaseUrl'> & {
+    logger?: Logger;
+  },
 ): ConnectDeps | undefined {
   const base = o.publicBaseUrl;
   const secrets = o.secrets;
@@ -142,6 +145,7 @@ export function connectionDeps(
     clock: o.clock,
     registry: o.registry,
     callbackBase: base,
+    ...(o.logger ? { alert: connectionAlert(o.logger) } : {}),
     // credentials in hand are never used here: every connect of M4-10 reads its pair from the secret store
     channelFromCredentials: () => {
       throw new CheckPortError('not_a_connect');

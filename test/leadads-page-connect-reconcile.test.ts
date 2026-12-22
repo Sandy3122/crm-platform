@@ -232,7 +232,7 @@ describe('a connect that stopped after its claim is finished, not marked done ha
     const sim = metaFor(pageId);
     const { ref } = await rig.token(sim);
     const id = await ask(A, ref, pageId);
-    // the database fails on the read of the view at the very end of the connect (after the claim and the tenant step)
+    // the database fails on the read of the view at the very end of the connect (after the claim, the second look at the tenant and the tenant step)
     let claimed = false;
     let afterClaim = 0;
     const db = new Proxy(t.db, {
@@ -244,7 +244,7 @@ describe('a connect that stopped after its claim is finished, not marked done ha
           };
         if (p === 'withTenant')
           return (...a: Parameters<typeof target.withTenant>) =>
-            claimed && ++afterClaim === 2
+            claimed && ++afterClaim === 3
               ? Promise.reject(new Error('synthetic database failure'))
               : target.withTenant(...a);
         return Reflect.get(target, p, target);
@@ -315,7 +315,9 @@ describe('low items', () => {
         p === 'withConnector'
           ? (...a: Parameters<typeof target.withConnector>) =>
               ++connectorCalls === 2 ? Promise.reject(new Error('synthetic')) : target.withConnector(...a)
-          : Reflect.get(target, p, target),
+          : p === 'withTenant'
+            ? target.withTenant.bind(target)
+            : Reflect.get(target, p, target),
     }) as typeof t.db;
     const before = rig.alerts.length;
     const code = await connectMetaPage({ ...rig.deps, db }, A.tenantId, {

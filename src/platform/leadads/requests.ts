@@ -389,7 +389,7 @@ async function runConnect(
           pageName: req.page_name,
           defaultLocationId: req.default_location_id,
         },
-        { signal: ctx.signal },
+        { signal: ctx.signal, stillClaimed: (tx) => ctx.stillClaimedIn(tx) },
       );
       return { status: 'done', connectionId: view.id };
     } catch (e) {
@@ -399,7 +399,10 @@ async function runConnect(
     }
   }
   try {
-    await finishMetaPageConnect(deps, tenantId, held, { signal: ctx.signal });
+    await finishMetaPageConnect(deps, tenantId, held, {
+      signal: ctx.signal,
+      stillClaimed: (tx) => ctx.stillClaimedIn(tx),
+    });
     return { status: 'done', connectionId: held };
   } catch (e) {
     if (e instanceof MetaPageAborted) throw e;
@@ -631,6 +634,27 @@ export async function schedulePageRequestSweep(
     notBefore: new Date(clock.now().getTime() + PAGE_REQUEST_SWEEP_INTERVAL_MS),
   });
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Offboarding (M12-07): the Page tokens that only a pending request names
+
+/** The tenant's requests that still name a token. `live`: an active or paused connection holds the same one. */
+export async function pageRequestSecrets(
+  tx: TenantTx,
+): Promise<{ id: string; secretRef: string; live: boolean }[]> {
+  const r = await sql<{ id: string; ref: string; live: boolean }>`
+    select r.id, r.secret_ref as ref,
+           exists (select 1 from inbound.meta_page_connection c
+                    where c.status in ('active', 'paused') and c.secret_ref = r.secret_ref) as live
+      from inbound.meta_page_request r
+     where r.secret_ref is not null
+     order by r.id`.execute(tx.db);
+  return r.rows.map((x) => ({ id: x.id, secretRef: x.ref, live: x.live }));
+}
+
+/** Ends such a request once its token is gone, so the row says so: failed, no token named. */
+export const endPageRequestWithoutSecret = (tx: TenantTx, clock: Clock, id: string): Promise<void> =>
+  endRequest(tx, clock, id, failed('provider_failed'));
 
 /** Registers the request kind and its sweep (the composition root: the API enqueues them, the worker runs them). */
 export function registerPageRequestKinds(registry: WorkRegistry, deps: PageRequestDeps): void {
