@@ -1148,3 +1148,9 @@ Owner decisions recorded:
     **Owner follow-up list, not built:** limit `tenant_self` to SELECT and give `crm_provisioner` its own UPDATE policy, so the
     policies hold this rule by themselves. It needs further lines in `tools/checks/db-catalog.ts`, which the owner has not allowed
     yet. Recommended: yes, with the next migration of that table. Nothing waits for it.
+102. **M12-12b built 2026-12-23, in review (branch `m12-12b-webhook-endpoints`, migration for schema 77 not committed yet).** A clinic or a
+    partner's service client can add, change and delete webhook addresses, choose the record types, and replace the signing key (the old
+    one works 24 hours more). Nothing is sent yet: that is M12-13. The key goes only into the secret store, and no write, crash or
+    offboarding leaves one behind without a row that names it, apart from one very small gap named in the task entry. Go-live: the
+    production secret store must exist first. After a restore of the whole database, rotate all webhook keys
+    (`docs/runbooks/restore-tenant.md` section 6).
