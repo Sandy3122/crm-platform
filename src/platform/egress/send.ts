@@ -13,12 +13,14 @@ import { request } from 'node:http';
 import { connect as connectTcp, isIP, type Socket } from 'node:net';
 import { connect as connectTls } from 'node:tls';
 import type { Clock } from '../clock/index.ts';
+import { isDevelopmentEnv } from '../config/index.ts';
 import { isPublicAddress } from './address.ts';
 import type { WebhookHeaders } from './signature.ts';
 
 const TIMEOUT_MS = 15_000; // PADR-050
 const MAX_ANSWER_BYTES = 64 * 1024; // counted, never kept
 const MAX_ADDRESSES_TRIED = 4;
+const MAX_RETRY_AFTER_SECONDS = 3 * 24 * 60 * 60; // the whole retry period of PADR-050
 
 export type EgressCode =
   | 'address_invalid' // not https on 443 with a host name
@@ -27,6 +29,8 @@ export type EgressCode =
   | 'connect_failed'
   | 'tls_failed'
   | 'no_answer' // connected, but no complete HTTP answer
+  | 'request_invalid' // the headers or the body cannot be sent; nothing was
+  | 'aborted' // stopped by the caller's signal
   | 'timeout';
 
 export class EgressError extends Error {
@@ -49,15 +53,18 @@ export interface WebhookPost {
 /** What the receiver said. A redirect is just its 3xx status. The body is not returned. */
 export interface EgressAnswer {
   status: number;
-  /** from `Retry-After`, seconds or a date; undefined when absent or unreadable */
+  /** from `Retry-After`, seconds or a date, at most 3 days; undefined when absent or unreadable */
   retryAfterSeconds: number | undefined;
 }
 
 export interface WebhookEgress {
   /** The check alone (when an endpoint is saved): address form and DNS answers. Throws an EgressError. */
   check(url: string): Promise<void>;
-  /** Checks and sends. Any HTTP status is an answer; everything else throws an EgressError. */
-  post(request: WebhookPost): Promise<EgressAnswer>;
+  /**
+   * Checks and sends. Any HTTP status is an answer, a 3xx too; everything else throws an EgressError. `signal` stops it
+   * early (`aborted`). A status that has arrived is returned even when the deadline or `signal` then cuts the body.
+   */
+  post(request: WebhookPost, signal?: AbortSignal): Promise<EgressAnswer>;
 }
 
 /** The part of node's `dns/promises` Resolver used here. */
@@ -67,7 +74,7 @@ export interface HostResolver {
   cancel(): void;
 }
 
-/** TESTS ONLY, refused in production: a fake DNS, a local server behind a public address, its CA, a short deadline. */
+/** TESTS ONLY, refused unless NODE_ENV is development or test: a fake DNS, a local server behind a public address, its CA, a short deadline. */
 export interface EgressTestSeams {
   resolver?: () => HostResolver;
   dial?: (checkedAddress: string) => { host: string; port: number };
@@ -77,8 +84,6 @@ export interface EgressTestSeams {
 
 export interface WebhookEgressOptions {
   clock: Clock;
-  /** `config.production` */
-  production: boolean;
   /** `config.webhookLocalReceivers`: plain-http loopback origins of a developer's machine */
   localReceivers?: readonly string[];
   testSeams?: EgressTestSeams;
@@ -107,11 +112,13 @@ function readTarget(raw: string, localReceivers: readonly string[]): Target {
   return { ...target, hostname: url.hostname, port: 443 };
 }
 
-/** The promise, or `timeout` as soon as the deadline passes. */
-async function beforeDeadline<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+// `signal` below is always the helper's own: its reason is an EgressError, `timeout` or `aborted`.
+
+/** The promise, or the reason of `signal` as soon as it fires. */
+async function untilStopped<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   let onAbort = () => {};
   const cut = new Promise<never>((_, reject) => {
-    onAbort = () => reject(new EgressError('timeout'));
+    onAbort = () => reject(signal.reason);
     if (signal.aborted) onAbort();
     else signal.addEventListener('abort', onAbort, { once: true });
   });
@@ -125,16 +132,19 @@ async function beforeDeadline<T>(signal: AbortSignal, work: Promise<T>): Promise
 /** Every address of the name, all of them public, IPv4 first. */
 async function resolvePublic(host: string, resolver: HostResolver, signal: AbortSignal): Promise<string[]> {
   // "no record of this type" is an empty answer; any other failure means we do not know every address: refuse
-  const ask = (answers: Promise<string[]>) =>
-    answers.catch((e: unknown) => {
+  const ask = async (answers: () => Promise<string[]>): Promise<string[]> => {
+    try {
+      return await answers();
+    } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
       if (code === 'ENODATA' || code === 'ENOTFOUND') return [];
       throw new EgressError('dns_failed');
-    });
+    }
+  };
   try {
-    const [v4, v6] = await beforeDeadline(
+    const [v4, v6] = await untilStopped(
       signal,
-      Promise.all([ask(resolver.resolve4(host)), ask(resolver.resolve6(host))]),
+      Promise.all([ask(() => resolver.resolve4(host)), ask(() => resolver.resolve6(host))]),
     );
     const all = [...v4, ...v6];
     if (all.length === 0) throw new EgressError('dns_failed');
@@ -163,19 +173,19 @@ function open({ host, port, servername, ca }: Dial, ms: number, signal: AbortSig
             ALPNProtocols: ['http/1.1'],
             ...(ca === undefined ? {} : { ca }),
           });
-    const stop = (code: EgressCode) => {
+    const stop = (error: EgressError) => {
       clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);
       socket.destroy();
-      reject(new EgressError(code));
+      reject(error);
     };
-    const onAbort = () => stop('timeout');
-    const timer = setTimeout(onAbort, ms);
+    const onAbort = () => stop(signal.reason);
+    const timer = setTimeout(() => stop(new EgressError('timeout')), ms);
     signal.addEventListener('abort', onAbort, { once: true });
     if (servername !== undefined) socket.once('connect', () => (failure = 'tls_failed'));
     // stays on for the life of the socket: an error between two steps must not crash the process
-    socket.on('error', () => stop(failure));
-    socket.once('close', () => stop(failure));
+    socket.on('error', () => stop(new EgressError(failure)));
+    socket.once('close', () => stop(new EgressError(failure)));
     socket.once(servername === undefined ? 'connect' : 'secureConnect', () => {
       clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);
@@ -184,17 +194,52 @@ function open({ host, port, servername, ca }: Dial, ms: number, signal: AbortSig
   });
 }
 
-function retryAfter(value: string | undefined, now: Date): number | undefined {
-  if (value === undefined) return undefined;
-  if (/^\d{1,9}$/.test(value)) return Number(value);
-  if (!/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)) return undefined;
-  const at = Date.parse(value);
-  return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - now.getTime()) / 1000));
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const TIME = '(?<h>\\d{2}):(?<m>\\d{2}):(?<s>\\d{2})';
+/** RFC 9110 section 5.6.7: the current form, then the two old ones a receiver must still accept (RFC 850, asctime). */
+const HTTP_DATES = [
+  `[A-Z][a-z]{2}, (?<day>\\d{2}) (?<mon>[A-Z][a-z]{2}) (?<year>\\d{4}) ${TIME} GMT`,
+  `[A-Z][a-z]{5,8}, (?<day>\\d{2})-(?<mon>[A-Z][a-z]{2})-(?<year>\\d{2}) ${TIME} GMT`,
+  `[A-Z][a-z]{2} (?<mon>[A-Z][a-z]{2}) (?<day>[ \\d]\\d) ${TIME} (?<year>\\d{4})`,
+].map((form) => new RegExp(`^${form}$`));
+
+function httpDate(value: string, now: Date): number | undefined {
+  const g = HTTP_DATES.map((form) => form.exec(value)?.groups).find((groups) => groups !== undefined);
+  const month = MONTHS.indexOf(g?.mon ?? '');
+  if (g === undefined || month < 0) return undefined;
+  let year = Number(g.year);
+  if (g.year?.length === 2) {
+    year += Math.floor(now.getUTCFullYear() / 100) * 100;
+    if (year > now.getUTCFullYear() + 50) year -= 100; // the same section: more than 50 years ahead is the past
+  }
+  return Date.UTC(year, month, Number(g.day), Number(g.h), Number(g.m), Number(g.s));
 }
 
-function exchange(socket: Socket, target: Target, post: WebhookPost, clock: Clock): Promise<EgressAnswer> {
+function retryAfter(value: string | undefined, now: Date): number | undefined {
+  if (value === undefined) return undefined;
+  let seconds: number;
+  if (/^\d+$/.test(value)) seconds = Number(value);
+  else {
+    const at = httpDate(value, now);
+    if (at === undefined) return undefined;
+    seconds = Math.max(0, Math.ceil((at - now.getTime()) / 1000));
+  }
+  return Math.min(seconds, MAX_RETRY_AFTER_SECONDS);
+}
+
+function exchange(
+  socket: Socket,
+  target: Target,
+  post: WebhookPost,
+  clock: Clock,
+  signal: AbortSignal,
+): Promise<EgressAnswer> {
   return new Promise((resolve, reject) => {
+    let answer: EgressAnswer | undefined;
     const failed = () => reject(new EgressError('no_answer'));
+    signal.addEventListener('abort', () => (answer ? resolve(answer) : reject(signal.reason)), {
+      once: true,
+    });
     // createConnection without an agent: this socket, this one request, `Connection: close`
     const req = request({
       createConnection: () => socket,
@@ -214,38 +259,53 @@ function exchange(socket: Socket, target: Target, post: WebhookPost, clock: Cloc
     req.on('error', failed);
     req.on('close', failed); // after an answer this changes nothing
     req.on('response', (res) => {
-      const answer: EgressAnswer = {
+      const got: EgressAnswer = {
         status: res.statusCode ?? 0,
         retryAfterSeconds: retryAfter(res.headers['retry-after'], clock.now()),
       };
+      answer = got;
       let bytes = 0;
       res.on('data', (chunk: Buffer) => {
         bytes += chunk.byteLength;
         // the receiver has answered; reading more would only cost us
-        if (bytes > MAX_ANSWER_BYTES) resolve(answer);
+        if (bytes > MAX_ANSWER_BYTES) resolve(got);
       });
-      res.on('end', () => resolve(answer));
+      res.on('end', () => resolve(got));
       res.on('error', failed);
     });
     req.end(post.body);
   });
 }
 
+/** Node throws at once for some bad input, and its message can hold that input: only the fixed code goes on. */
+const asEgressError = (e: unknown, code: EgressCode): EgressError =>
+  e instanceof EgressError ? e : new EgressError(code);
+
 export function createWebhookEgress(options: WebhookEgressOptions): WebhookEgress {
-  const { clock, production, localReceivers = [], testSeams } = options;
-  if (production && (localReceivers.length > 0 || testSeams !== undefined))
-    throw new Error('webhook egress: local receivers and test settings are refused in production');
+  const { clock, localReceivers = [], testSeams } = options;
+  // asked of the process, not of the caller, and an allow-list: NODE_ENV unset or misspelt is refused too
+  if ((localReceivers.length > 0 || testSeams !== undefined) && !isDevelopmentEnv())
+    throw new Error(
+      'webhook egress: local receivers and test settings are refused unless NODE_ENV is development or test',
+    );
   const newResolver = testSeams?.resolver ?? (() => new Resolver());
   const timeoutMs = testSeams?.timeoutMs ?? TIMEOUT_MS;
 
-  async function withDeadline<T>(work: (signal: AbortSignal, endsAt: number) => Promise<T>): Promise<T> {
-    const deadline = new AbortController();
+  async function withDeadline<T>(
+    work: (signal: AbortSignal, endsAt: number) => Promise<T>,
+    callerSignal?: AbortSignal,
+  ): Promise<T> {
+    if (callerSignal?.aborted) throw new EgressError('aborted');
+    const stop = new AbortController();
+    const onCallerAbort = () => stop.abort(new EgressError('aborted'));
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
     const endsAt = performance.now() + timeoutMs;
-    const timer = setTimeout(() => deadline.abort(), timeoutMs);
+    const timer = setTimeout(() => stop.abort(new EgressError('timeout')), timeoutMs);
     try {
-      return await work(deadline.signal, endsAt);
+      return await work(stop.signal, endsAt);
     } finally {
       clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
     }
   }
 
@@ -263,14 +323,14 @@ export function createWebhookEgress(options: WebhookEgressOptions): WebhookEgres
     const addresses = (await resolvePublic(hostname, newResolver(), signal)).slice(0, MAX_ADDRESSES_TRIED);
     let last = new EgressError('connect_failed');
     for (const [i, address] of addresses.entries()) {
-      const to = testSeams?.dial?.(address) ?? { host: address, port };
       // a dead address may use only its share of the time that is left, so the next one still gets a turn
       const share = (endsAt - performance.now()) / (addresses.length - i);
       try {
+        signal.throwIfAborted();
+        const to = testSeams?.dial?.(address) ?? { host: address, port };
         return await open({ ...to, servername: hostname, ca: testSeams?.ca }, share, signal);
       } catch (e) {
-        if (!(e instanceof EgressError)) throw e;
-        last = e;
+        last = asEgressError(e, 'connect_failed');
         if (signal.aborted) break;
       }
     }
@@ -283,16 +343,19 @@ export function createWebhookEgress(options: WebhookEgressOptions): WebhookEgres
       if (hostname === undefined) return;
       await withDeadline((signal) => resolvePublic(hostname, newResolver(), signal));
     },
-    async post(post) {
+    async post(post, callerSignal) {
       const target = readTarget(post.url, localReceivers);
       return withDeadline(async (signal, endsAt) => {
         const socket = await connectChecked(target, signal, endsAt);
         try {
-          return await beforeDeadline(signal, exchange(socket, target, post, clock));
+          signal.throwIfAborted();
+          return await exchange(socket, target, post, clock, signal);
+        } catch (e) {
+          throw asEgressError(e, 'request_invalid');
         } finally {
           socket.destroy();
         }
-      });
+      }, callerSignal);
     },
   };
 }

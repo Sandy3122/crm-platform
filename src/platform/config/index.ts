@@ -449,7 +449,7 @@ export const DEFAULT_GRAPH_VERSION = 'v27.0';
 function webhookLocalReceivers(env: NodeJS.ProcessEnv): string[] | undefined {
   const raw = (env.CRM_WEBHOOK_LOCAL_RECEIVERS ?? '').trim();
   if (raw === '') return undefined;
-  if (env.NODE_ENV !== 'development' && env.NODE_ENV !== 'test')
+  if (!isDevelopmentEnv(env))
     throw new Error(
       'CRM_WEBHOOK_LOCAL_RECEIVERS is a development setting and is refused unless NODE_ENV is development or test',
     );
@@ -498,6 +498,11 @@ function publicBaseUrl(value: string | undefined): string | undefined {
   if (u.protocol !== 'https:' || u.search !== '' || u.hash !== '' || u.username !== '' || u.password !== '')
     throw new Error('CRM_PUBLIC_BASE_URL must be an https URL without query, fragment or credentials');
   return v;
+}
+
+/** Whether this process says it is a development or test one. An allow-list: NODE_ENV unset or misspelt is false. */
+export function isDevelopmentEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
 }
 
 /**

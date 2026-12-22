@@ -11,7 +11,7 @@ import { type AddressInfo, createServer as createTcp, type Server, type Socket }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect, promisify } from 'node:util';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
 import {
@@ -90,7 +90,6 @@ function egressTo(port: number, seams: EgressTestSeams = {}) {
   const dialled: string[] = [];
   const egress = createWebhookEgress({
     clock,
-    production: false,
     testSeams: {
       resolver: dns({ v4: [PUBLIC] }).resolver,
       dial: (address) => {
@@ -101,7 +100,11 @@ function egressTo(port: number, seams: EgressTestSeams = {}) {
       ...seams,
     },
   });
-  return { dialled, post: (url = URL_OK) => egress.post({ url, headers: HEADERS, body: BODY }), egress };
+  return {
+    dialled,
+    post: (url = URL_OK, signal?: AbortSignal) => egress.post({ url, headers: HEADERS, body: BODY }, signal),
+    egress,
+  };
 }
 
 describe('the address rule', () => {
@@ -235,8 +238,21 @@ describe('the request', () => {
     expect(got.headers).toMatchObject({ host: HOST, connection: 'close', ...HEADERS });
     retryAfter = new Date(clock.now().getTime() + 90_000).toUTCString();
     expect((await post()).retryAfterSeconds).toBe(90);
-    retryAfter = 'soon';
-    expect((await post()).retryAfterSeconds).toBeUndefined();
+    // clock: Monday 2026-01-05 09:00:00; the two old date forms of RFC 9110 5.6.7, the cap, the past, and nonsense
+    for (const [value, seconds] of [
+      ['Monday, 05-Jan-26 09:02:00 GMT', 120],
+      ['Mon Jan  5 09:03:00 2026', 180],
+      ['Sunday, 06-Nov-94 08:49:37 GMT', 0],
+      ['Sun Nov  6 08:49:37 1994', 0],
+      ['Mon, 05 Jan 2099 09:00:00 GMT', 259_200],
+      ['99999999999999999999', 259_200],
+      ['soon', undefined],
+      ['Mon, 05 Foo 2026 09:00:00 GMT', undefined],
+      ['-5', undefined],
+    ] as const) {
+      retryAfter = value;
+      expect((await post()).retryAfterSeconds, value).toBe(seconds);
+    }
   });
 
   it('tries the next checked address when one is dead', async () => {
@@ -261,6 +277,50 @@ describe('the request', () => {
       code: 'tls_failed',
     });
     expect(requests).toBe(0);
+  });
+
+  it('an input Node refuses at once still gives a fixed code only', async () => {
+    const port = await receiver((_req, res) => res.end());
+    const bad = { ...HEADERS, 'webhook-id': 'secret-marker\r\nx: y' };
+    const throwing = () => {
+      throw new Error('secret-marker');
+    };
+    const errors = [
+      await egressTo(port)
+        .egress.post({ url: URL_OK, headers: bad, body: BODY })
+        .catch((e: unknown) => e),
+      await egressTo(port, { dial: throwing })
+        .post()
+        .catch((e: unknown) => e),
+      await egressTo(port, { dial: () => ({ host: '127.0.0.1', port: 99_999 }) })
+        .post()
+        .catch((e: unknown) => e),
+      await egressTo(port, { resolver: () => ({ ...dns({}).resolver(), resolve4: throwing }) })
+        .post()
+        .catch((e: unknown) => e),
+    ];
+    expect(errors.map((e) => (e as { code: string }).code)).toEqual([
+      ...['request_invalid', 'connect_failed', 'connect_failed', 'dns_failed'],
+    ]);
+    expect(inspect(errors, { depth: 9, showHidden: true })).not.toMatch(/secret-marker|99999/);
+  });
+
+  it("the caller's signal stops it in every phase, with its own code", async () => {
+    const silentTcp = await listen(createTcp(() => {}));
+    const silent = await receiver(() => {});
+    const never = (): HostResolver => ({
+      resolve4: () => new Promise(() => {}),
+      resolve6: () => new Promise(() => {}),
+      cancel: () => {},
+    });
+    for (const { post } of [egressTo(1, { resolver: never }), egressTo(silentTcp), egressTo(silent)]) {
+      const from = performance.now();
+      await expect(post(URL_OK, AbortSignal.timeout(100))).rejects.toMatchObject({ code: 'aborted' });
+      expect(performance.now() - from).toBeLessThan(5000);
+    }
+    const { post, dialled } = egressTo(silent);
+    await expect(post(URL_OK, AbortSignal.abort())).rejects.toMatchObject({ code: 'aborted' });
+    expect(dialled).toEqual([]);
   });
 
   it('does not follow a redirect to a private address', async () => {
@@ -313,7 +373,7 @@ describe('the request', () => {
     // its own process: node reads these variables once, at the start
     const script = `
       const { createWebhookEgress } = await import(process.env.T_MODULE);
-      const post = (port) => createWebhookEgress({ clock: { now: () => new Date() }, production: false, testSeams: {
+      const post = (port) => createWebhookEgress({ clock: { now: () => new Date() }, testSeams: {
         resolver: () => ({ resolve4: async () => ['${PUBLIC}'], resolve6: async () => [], cancel() {} }),
         dial: () => ({ host: '127.0.0.1', port }), ca: process.env.T_CA,
       } }).post({ url: '${URL_OK}', headers: ${JSON.stringify(HEADERS)}, body: Buffer.from('{}') });
@@ -324,6 +384,7 @@ describe('the request', () => {
     const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], {
       env: {
         PATH: process.env.PATH,
+        NODE_ENV: 'test',
         T_MODULE: new URL('../src/platform/egress/index.ts', import.meta.url).href,
         T_CA: `${pem('good.crt')}\n${pem('other.crt')}`,
         NODE_USE_ENV_PROXY: '1',
@@ -364,7 +425,7 @@ describe('the request', () => {
 
 describe('the deadline: 15 seconds for everything, DNS included', () => {
   // the real, unshortened limit; the cases run at the same time, so this costs 15 seconds once
-  it('cuts a slow DNS answer, a slow connection, a slow answer and a slow body', async () => {
+  it('cuts a slow DNS answer, a slow TLS start, a slow answer and a slow body', async () => {
     const silentDns = createSocket('udp4');
     silentDns.bind(0, '127.0.0.1');
     await once(silentDns, 'listening');
@@ -389,7 +450,7 @@ describe('the deadline: 15 seconds for everything, DNS included', () => {
     const timed = async (run: Promise<unknown>) => {
       const from = performance.now();
       const code = await run.then(
-        () => 'answered',
+        (a) => (a as { status: number }).status,
         (e: { code: string }) => e.code,
       );
       return { code, ms: performance.now() - from };
@@ -401,8 +462,9 @@ describe('the deadline: 15 seconds for everything, DNS included', () => {
       timed(egressTo(slowBody).post()),
       timed(egressTo(silent, { resolver: lateDns }).post()), // 8 s of DNS, then no answer: 15 in total, not 23
     ]);
+    // the slow body is cut too, but its status had arrived, and that is the receiver's answer
+    expect(results.map((r) => r.code)).toEqual(['timeout', 'timeout', 'timeout', 200, 'timeout']);
     for (const r of results) {
-      expect(r.code).toBe('timeout');
       expect(r.ms).toBeGreaterThan(14_900);
       expect(r.ms).toBeLessThan(18_000);
     }
@@ -418,7 +480,6 @@ describe('local receivers (development and tests only)', () => {
     });
     const egress = createWebhookEgress({
       clock,
-      production: config.production === true,
       localReceivers: config.webhookLocalReceivers ?? [],
     });
     const post = (url: string) => egress.post({ url, headers: HEADERS, body: BODY });
@@ -435,7 +496,12 @@ describe('local receivers (development and tests only)', () => {
     for (const value of ['http://10.0.0.5:80', 'https://localhost:4010', 'http://localhost:4010/x', '*', ','])
       expect(() => load('test', value)).toThrow(/CRM_WEBHOOK_LOCAL_RECEIVERS/);
     const local = { localReceivers: ['http://localhost:4010'] };
-    expect(() => createWebhookEgress({ clock, production: true, ...local })).toThrow(/production/);
-    expect(() => createWebhookEgress({ clock, production: true, testSeams: {} })).toThrow(/production/);
+    for (const env of ['production', 'staging', '']) {
+      vi.stubEnv('NODE_ENV', env);
+      expect(() => createWebhookEgress({ clock, ...local })).toThrow(/NODE_ENV/);
+      expect(() => createWebhookEgress({ clock, testSeams: {} })).toThrow(/NODE_ENV/);
+      expect(() => createWebhookEgress({ clock, localReceivers: [] })).not.toThrow();
+    }
+    vi.unstubAllEnvs();
   });
 });
