@@ -398,12 +398,10 @@ async function emptyTarget(label: string): Promise<{ tenantId: string; membershi
     `Restore full target ${label} ${randomBytes(3).toString('hex')}`,
     'AE',
   );
-  const member = await addStaffMember(t.db, keys, {
-    tenantId: tenant.tenantId,
-    email: `restore-full-target-${++seq}@example.invalid`,
-  });
-  await grantPermissions(t.db, tenant.tenantId, { kind: 'membership', id: member.membershipId }, FULL);
-  return { tenantId: tenant.tenantId, membershipId: member.membershipId };
+  // its first admin, and nobody else: a move refuses a tenant with a second person (M12-02a)
+  const membershipId = tenant.adminMembershipId as string;
+  await grantPermissions(t.db, tenant.tenantId, { kind: 'membership', id: membershipId }, FULL);
+  return { tenantId: tenant.tenantId, membershipId };
 }
 
 // ---- states, worker, export, counters -----------------------------------------------------------------------------------

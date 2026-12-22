@@ -111,7 +111,8 @@ const HINTS: Readonly<Record<string, string>> = {
     'The old clinic was already moved to another tenant. Cancel that move first, if it may be cancelled.',
   moved_out:
     'This tenant was moved out, or its own move was cancelled: it can only be offboarded. Use another tenant.',
-  move_cancelled: 'The move was cancelled while it ran. To move the clinic, make a new tenant.',
+  move_cancelled: 'The move was cancelled while it ran.',
+  cancel_unfinished: 'A cancel of this move stopped half way.',
   work_in_flight:
     'A worker still holds work of the old clinic (a message may be on its way). Run the same command again in a few minutes (after a worker died: about 20). Until then the old clinic sends nothing new.',
   not_moved: 'The old clinic is not marked as moved to this tenant: there is nothing to cancel.',
@@ -151,7 +152,20 @@ async function printMarks(): Promise<void> {
 /** After a move stopped: whether the old clinic is already closed, and the two ways out. */
 async function printClosed(): Promise<void> {
   const from = await moveMarkOf(db, args.from as string);
-  if (from?.movedTo !== args.to) return;
+  const to = await moveMarkOf(db, args.to as string);
+  const sealed = to?.movedTo === args.from;
+  if (from?.movedTo !== args.to) {
+    if (sealed)
+      console.error('The old clinic is not marked as moved. To move it again, make another new tenant.');
+    return;
+  }
+  if (sealed) {
+    console.error(
+      'Both tenants are closed until the cancel is finished. Do not make a new tenant. Run the cancel again:\n' +
+        `  cancel-move --from ${args.from} --to ${args.to}`,
+    );
+    return;
+  }
   console.error(
     'The old clinic is now CLOSED: it is marked as moved out, cannot be reopened, and its reminders for coming visits are ended or held.\n' +
       'Two ways out: (1) fix the cause and run the same move again until it says Done; or (2) give up the move with\n' +
@@ -253,7 +267,7 @@ try {
   }
   // a second failure (the database is gone) must not hide the first
   try {
-    if (command === 'move' && actor.confirm) await printClosed();
+    if (command === 'move') await printClosed();
     if (command === 'cancel-move') await printMarks();
   } catch {
     console.error('The state of the two tenants could not be read. Check it before you do anything else.');

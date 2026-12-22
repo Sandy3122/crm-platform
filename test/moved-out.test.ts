@@ -870,6 +870,8 @@ describe('cancelling a move', () => {
       expect(await codeOf(requestOffboarding(t.db, { tenantId: x, ...OPS, clock }))).toBe('move_cancelled');
     }
     expect(await asProvisioner(to, 'moved_out_at = null, moved_to = null')).toBe('tenant_moved_out');
+    // the move run again says to finish the cancel
+    expect(await codeOf(move(w, uuidv7(), to))).toBe('cancel_unfinished');
     expect(await cancel(w.tenantId, to)).toMatchObject({ dryRun: false, repeated: false });
     expect(await codeOf(reopen(w.tenantId))).toBe('ok');
     expect(await codeOf(requestOffboarding(t.db, { tenantId: to, ...OPS, clock }))).toBe('ok');
@@ -1074,6 +1076,65 @@ describe('a move goes only into a new and empty tenant', () => {
     expect((await move(w, exportId, await target())).marked).toBe(true); // control
   });
 
+  it('a clinic in use without any record yet (a WhatsApp number, a Meta Page, a published workflow, a second person) is refused; a new tenant with its first admin is not', async () => {
+    const w = await world('source-2');
+    const exportId = await exported(w);
+    const route = (to: string, system: 'gallabox' | 'meta_leadgen') =>
+      t.db.withConnector(to, (tx) => connectRoute(tx, system, `used-${uuidv7()}`));
+    const use: [string, (to: string) => Promise<unknown>][] = [
+      [
+        'connections',
+        async (to) => {
+          const routeId = await route(to, 'gallabox');
+          return t.db.withConnector(to, (tx) =>
+            createWhatsAppConnection(tx, {
+              routeId,
+              phoneNumberId: `pn_used_${seq}`,
+              displayPhone: '+971500000001',
+              wabaId: 'waba_used',
+            }),
+          );
+        },
+      ],
+      [
+        'connections',
+        async (to) =>
+          root.query(
+            `insert into inbound.meta_page_connection (tenant_id, route_id, page_id, page_name, secret_ref)
+             values ($1, $2, '100000000000001', 'Synthetic page', $3)`,
+            [to, await route(to, 'meta_leadgen'), `meta/${to}/${uuidv7()}`],
+          ),
+      ],
+      [
+        'workflows',
+        (to) =>
+          root.query(
+            `insert into platform.workflow (tenant_id, name, trigger_event, definition, status, created_at)
+             values ($1, 'Used', 'booking.created', '{"steps":[]}', 'active', now())`,
+            [to],
+          ),
+      ],
+      [
+        'people',
+        (to) => addStaffMember(t.db, testKeys(), { tenantId: to, email: `target-${++seq}@example.invalid` }),
+      ],
+    ];
+    for (const [what, make] of use) {
+      const to = await target(); // with its first admin
+      await make(to);
+      for (const dry of [true, false])
+        await expect(move(w, exportId, to, { dry }), what).rejects.toMatchObject({
+          code: 'target_not_new',
+          entity: what,
+        });
+      expect((await moveMarkOf(t.db, to))?.moveSource).toBeNull();
+    }
+    expect((await moveMarkOf(t.db, w.tenantId))?.movedTo).toBeNull();
+    const fresh = await target();
+    expect(await count('iam.membership', fresh)).toBe(1);
+    expect((await move(w, exportId, fresh)).marked).toBe(true); // control
+  });
+
   it('a new tenant row never carries a mark, a claim or a count; the count is the database’s own', async () => {
     const insert = async (columns: string, values: string): Promise<string> => {
       const p = await t.raw('crm_provisioner');
@@ -1180,6 +1241,37 @@ describe('the source while its work is ended (S2)', () => {
     expect((await attempts(w)).map((a) => a.status)).toEqual(['queued']);
     clock.advance(HOUR);
     expect(await close(w, to)).toMatchObject({ runs: 1, sends: 1 });
+  });
+
+  it('a cancel that seals the target between the claim and the mark: the mark is taken off again, nothing is ended, and the source can be opened', async () => {
+    const w = await world('late-seal');
+    await queueSend(w, await book(w, 48), new Date(clock.now().getTime() + HOUR));
+    await enter(w.tenantId);
+    const to = await target();
+    const holder = await t.raw('postgres');
+    await holder.query('begin');
+    await holder.query("select pg_advisory_xact_lock(hashtextextended('tenant-lifecycle:' || $1, 0))", [
+      w.tenantId,
+    ]);
+    const closing = codeOf(close(w, to)); // has claimed the target, waits to mark the source
+    await waiting(1);
+    const claimed = await root.query('select move_source from platform.tenant where id = $1', [to]);
+    expect(claimed.rows[0].move_source).toBe(w.tenantId);
+    // the first half of a cancel, from another process (the provisioning connection of this one is waiting)
+    await root.query('update platform.tenant set moved_out_at = $1, moved_to = $2 where id = $3', [
+      clock.now(),
+      w.tenantId,
+      to,
+    ]);
+    await holder.query('commit');
+    await holder.end();
+    expect(await closing).toBe('move_cancelled');
+    expect(await audits(w.tenantId, 'tenant.moved_out')).toBe(1); // it was marked, and then cleared
+    expect(await moveMarkOf(t.db, w.tenantId)).toMatchObject({ movedTo: null, movedTargetChanges: null });
+    expect((await runs(w)).map((r) => r.state)).toEqual(['waiting']);
+    expect((await attempts(w)).map((a) => a.status)).toEqual(['queued']);
+    expect(await codeOf(reopen(w.tenantId))).toBe('ok');
+    expect(await codeOf(reopen(to))).toBe('moved_out');
   });
 
   it('against an erasure of the same person, in both orders: no deadlock, both finish, no message, number or text is left', async () => {
