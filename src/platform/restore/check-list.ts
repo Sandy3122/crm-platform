@@ -1,0 +1,33 @@
+// What a restore or move loaded that a person must check (M12-03), in plain words, for the operator's screen and the ticket.
+// Ids, codes and times only. The whole list, never cut.
+import type { RestoreAttention } from './core.ts';
+
+const WHAT: Readonly<Record<string, string>> = {
+  waiting_runs_ended:
+    'automation runs that were waiting and are now ended. Their next step (a reminder, a recall, a Task) will NOT happen',
+  workflow_role_missing:
+    'workflows with a step for a role that is not in this tenant (choose the role again)',
+  notification_type_switched_off:
+    'standard messages loaded switched OFF, because a Location or the workflow behind it is missing or not active',
+  notification_type_without_template:
+    'standard messages that are ON but have no approved template here: they send nothing until the template is there',
+  task_overdue_not_raised:
+    'Tasks already overdue at the load: no alert and no workflow starts for them. Somebody must look at each one',
+};
+
+export function checkLines(attention: Readonly<Record<string, RestoreAttention>>): string[] {
+  return Object.entries(attention).flatMap(([code, a]) => {
+    const head = `CHECK ${WHAT[code] ?? code}: ${a.count}`;
+    const list = a.runs
+      ? [
+          '  record, workflow, step, when that step was due (UTC); the earliest first',
+          ...a.runs.map(
+            (r) =>
+              `  ${r.recordType} ${r.recordId}  workflow ${r.workflowId}  step ${r.stepId ?? 'not known'}  ` +
+              `${r.dueAt ? r.dueAt.toISOString() : 'due time not known'}${r.alreadyDue ? '  ALREADY DUE' : ''}`,
+          ),
+        ]
+      : a.ids.map((id) => `  ${id}`);
+    return [head, ...list, `  end of this list: ${a.count}`];
+  });
+}

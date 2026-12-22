@@ -43,6 +43,7 @@ import { isUuid } from '../../src/platform/ids.ts';
 import {
   callListLines,
   cancelMove,
+  checkLines,
   moveTenant,
   RestoreRefused,
   type RestoreReport,
@@ -122,16 +123,6 @@ const HINTS: Readonly<Record<string, string>> = {
     'A clinic moves only into a new, empty tenant that was never opened since it was put in maintenance. Check --to: it may be another clinic. Make a new tenant and use that one.',
   wrong_way_round: '--from is the old clinic and --to the new tenant. Here they are the other way round.',
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
-};
-
-/** M12-03: what was loaded but needs a person, in plain words. */
-const ATTENTION: Readonly<Record<string, string>> = {
-  waiting_runs_ended:
-    'automation runs that were waiting and are now ended; their next step (a reminder, a recall, a Task) will NOT happen. Number, then the workflow ids',
-  workflow_role_missing:
-    'workflows with a step for a role that is not in this tenant (choose the role again)',
-  notification_type_switched_off:
-    'standard messages loaded switched OFF, because a Location or the workflow behind it is missing or not active',
 };
 
 /** The visits whose reminder or message the move ended: booking ids only, the same ids in both tenants. */
@@ -221,8 +212,7 @@ function print(r: RestoreReport): void {
     );
   if (r.notInExport.length > 0)
     console.log(`this export does not hold (older format, nothing loaded): ${r.notInExport.join(', ')}`);
-  for (const [code, a] of Object.entries(r.attention))
-    console.log(`CHECK ${ATTENTION[code] ?? code}: ${a.count}: ${a.ids.join(', ')}`);
+  for (const line of checkLines(r.attention)) console.log(line);
   if (r.notLoaded.length > 0) console.log(`not loaded: ${r.notLoaded.join(', ')}`);
   for (const [entity, ids] of Object.entries(r.heldForReview))
     console.log(`${entity} held for an administrator to review (${ids.length}): ${ids.join(', ')}`);
