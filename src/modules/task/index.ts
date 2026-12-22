@@ -34,6 +34,8 @@ export {
   type UpdateTaskInput,
   updateTask,
 } from './commands.ts';
+// M11-11: this module's entity types in the tenant export (the composition root hands them to the export kind)
+export { taskExportSources } from './export-sources.ts';
 export {
   ensureTaskOverdueSweep,
   raiseOverdueTasks,
