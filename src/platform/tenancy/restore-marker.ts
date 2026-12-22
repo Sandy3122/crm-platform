@@ -42,7 +42,7 @@ export interface RestoreMarkerInput {
 
 /**
  * Writes the restore marker on the tenant and ONE audit row, in one provisioning transaction. Answers false when the row
- * could not be written (the tenant is no longer active in maintenance): the caller refuses.
+ * could not be written (the tenant is no longer active in maintenance, or its move was cancelled): the caller refuses.
  */
 export async function markRestored(db: Database, input: RestoreMarkerInput): Promise<boolean> {
   const now = input.clock.now();
@@ -50,7 +50,7 @@ export async function markRestored(db: Database, input: RestoreMarkerInput): Pro
     await lifecycleLock(tx, input.tenantId, 'shared');
     const r = await sql`
       update platform.tenant set last_restore_at = ${now}, last_restore_export = ${input.exportId}::uuid
-       where id = ${input.tenantId} and state = 'active' and mode = 'maintenance'
+       where id = ${input.tenantId} and state = 'active' and mode = 'maintenance' and moved_out_at is null
       returning id`.execute(tx.db);
     if (r.rows.length !== 1) return false;
     const data: Record<string, AuditValue> = {

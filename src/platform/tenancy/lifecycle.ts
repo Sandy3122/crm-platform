@@ -39,6 +39,8 @@ const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const E164 = /^\+[1-9][0-9]{6,14}$/;
 /** the guard trigger's name for "suspended without a clinic phone" (migration 000067), re-checked in the write */
 const CLINIC_PHONE_REQUIRED = 'tenant_clinic_phone_required';
+/** the guard trigger's name for a change of a tenant that was moved out (migration of M12-02a) */
+const MOVED_OUT = 'tenant_moved_out';
 const NOTICE_KEY = /^(tenant_suspended|tenant_reactivated|maintenance_ended):([0-9a-f-]{36})$/;
 
 export type LifecycleCommand = 'suspend' | 'reactivate' | 'extend' | 'start_maintenance' | 'end_maintenance';
@@ -53,7 +55,10 @@ interface Row {
   action: string;
   notice: LifecycleNoticeKind | null;
 }
-/** The allowed-transition matrix: each command from exactly one (state, mode), to exactly one. */
+/**
+ * The allowed-transition matrix: each command from exactly one (state, mode), to exactly one. None of them runs on a tenant
+ * that was moved out (M12-02a): it leaves maintenance only through its offboarding (offboarding.ts).
+ */
 export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
   suspend: {
     from: { state: 'active', mode: 'normal' },
@@ -89,7 +94,12 @@ export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
   },
 };
 
-export type TransitionRefusal = 'illegal_transition' | 'clinic_phone_missing' | 'unknown_tenant';
+/** `moved_out` (M12-02a): the clinic's records were moved to another tenant; this one can only be offboarded */
+export type TransitionRefusal =
+  | 'illegal_transition'
+  | 'clinic_phone_missing'
+  | 'unknown_tenant'
+  | 'moved_out';
 
 export class TransitionRefused extends Error {
   readonly code: TransitionRefusal;
@@ -142,9 +152,17 @@ async function currentOf(db: Database, tenantId: string): Promise<{ state: State
   return row ? { state: row.state, mode: row.mode } : null;
 }
 
+/** M12-02a: whether the tenant is marked as moved out (read as the tenant: the dispatcher sees id, state and mode only). */
+async function isMovedOut(db: Database, tenantId: string): Promise<boolean> {
+  const r = await db.withTenant(tenantId, (tx) =>
+    tx.db.selectFrom('platform.tenant').select('moved_out_at').executeTakeFirst(),
+  );
+  return r?.moved_out_at != null;
+}
+
 /**
  * Whether `command` may run now (the dry run's answer and every command's first step); writes nothing. Refused
- * `unknown_tenant` (no such tenant), `illegal_transition` (not in the matrix) or, for suspend, `clinic_phone_missing`
+ * `unknown_tenant` (no such tenant), `moved_out` (M12-02a), `illegal_transition` (not in the matrix) or, for suspend, `clinic_phone_missing`
  * (the holding reply needs the clinic's phone, PADR-031 recorded change).
  */
 export async function checkTransition(
@@ -156,6 +174,7 @@ export async function checkTransition(
   const row = LIFECYCLE_MATRIX[command];
   const now = await currentOf(db, tenantId);
   if (!now) throw new TransitionRefused('unknown_tenant');
+  if (await isMovedOut(db, tenantId)) throw new TransitionRefused('moved_out');
   if (now.state !== row.from.state || now.mode !== row.from.mode)
     throw new TransitionRefused('illegal_transition');
   if (command === 'suspend') {
@@ -232,7 +251,9 @@ async function run(
       throw new TransitionRefused(
         (e as { constraint?: unknown }).constraint === CLINIC_PHONE_REQUIRED
           ? 'clinic_phone_missing'
-          : 'illegal_transition',
+          : (e as { constraint?: unknown }).constraint === MOVED_OUT
+            ? 'moved_out'
+            : 'illegal_transition',
       );
     throw e;
   }
