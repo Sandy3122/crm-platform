@@ -20,6 +20,7 @@ import {
   registerTaskKinds,
 } from '../modules/task/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
+import { ensureUsageDailyNotice } from '../platform/automation/usage-notice.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
@@ -27,6 +28,7 @@ import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { fieldIndexBackfillAlert } from '../platform/fields/backfill.ts';
 import { checkReadiness } from '../platform/http/index.ts';
+import { passkeySite } from '../platform/http/server.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import { purgeAlert, registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import { inboxDeadLetterAlert } from '../platform/inbound/lead-attention.ts';
@@ -39,6 +41,7 @@ import {
 } from '../platform/leadads/index.ts';
 import type { Logger } from '../platform/log/index.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
+import type { Mailer } from '../platform/mail/index.ts';
 import {
   assertConnectionRequestKindRegistered,
   assertMessagingKindsRegistered,
@@ -61,8 +64,10 @@ import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
+import { configuredMailer } from './mailer.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
+import { registerUsageNotices } from './usage-notices.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
@@ -79,6 +84,8 @@ export interface WorkerDeps {
   readonly secrets?: SecretStore;
   /** a Gallabox base address for tests (the local fake); production always talks to Gallabox itself */
   readonly gallaboxBaseUrl?: string;
+  /** M11-04: the mail sender of the usage notices (the process passes the configured one); absent = they end dead */
+  readonly mailer?: Mailer;
 }
 
 /**
@@ -108,6 +115,13 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerTaskKinds(runtime.registry, { clock, bus: runtime.bus });
   // the same notice sink as the API process (M6-07): a trip seen by the worker tells the tenant admin too
   runtime.notices.notify = engineNoticeTasks({ clock, registry: runtime.registry });
+  // M11-04: the usage notices: the daily 100 % sweep and the e-mail items, sent here (addresses read at send time)
+  registerUsageNotices(runtime, {
+    clock,
+    mailer: d.mailer,
+    keys: config.identity,
+    appOrigin: passkeySite(config.webauthn, config.production).origin,
+  });
   // the workflow send_message action (M6-10): through the one send path (set just below by registerSendPath)
   registerWorkflowAssign(runtime.automation, { clock, registry: runtime.registry });
   // the workflow tag_or_list action (M6-10 slice 3): the same declaration and implementation as the API process
@@ -297,6 +311,7 @@ if (import.meta.main) {
     clock: systemClock,
     logger: rootLogger,
     ...(secrets ? { secrets } : {}),
+    mailer: configuredMailer(config),
   });
   // PADR-074 Decision 3, the permission half: the delivery fence asks the ONE enforcement point whether the person
   // who started a work item still holds the permission its kind declares. Built here, at the composition root,
@@ -359,6 +374,16 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('task.overdue_arm_failed', { error_code: errorCode(e) });
+      }
+      // M11-04: a tenant with an allowance at 100 % gets its notice of the day (armed only when one is due)
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureUsageDailyNotice(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('usage.daily_notice_arm_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

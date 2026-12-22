@@ -123,6 +123,7 @@ import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { publisherRemovedNotices } from './publisher-removed.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
+import { registerUsageNotices } from './usage-notices.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
@@ -307,6 +308,8 @@ export function composeRuntime(
   runtime.notices.notify = engineNoticeTasks({ clock, registry });
   // M6-08: and the member route's own notice, for the automations a removed publisher leaves running
   runtime.notices.publisherRemoved = publisherRemovedNotices({ clock, registry });
+  // M11-04: the usage notices; the API only queues them (the engine's crossing, the daily sweep), the worker sends
+  registerUsageNotices(runtime, { clock });
   // the workflow send_message action (M6-10): through the one send path; the worker registers the same declaration
   registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // the workflow assign action (M6-10): round-robin within a role and Location; the worker registers the same
