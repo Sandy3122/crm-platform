@@ -1067,14 +1067,24 @@ describe('review (a): the tenant changes state while a restore runs', () => {
         [target.tenantId],
       ),
     ).toBe(0);
-    // control: the same export with the maintenance left alone runs through in batches of one
+    // M12-02a: a target that was opened gets nothing more, also when it is back in maintenance
     await maintenance(target.tenantId);
-    const full = await moveTenant(
-      { ...deps(), batchSize: 1 },
-      { fromTenantId: s.tenantId, exportId: id, toTenantId: target.tenantId, confirm: true },
+    const again = (to: string) =>
+      moveTenant(
+        { ...deps(), batchSize: 1 },
+        { fromTenantId: s.tenantId, exportId: id, toTenantId: to, confirm: true },
+      );
+    expect(await refusedWith(again(target.tenantId))).toBe('target_opened');
+    expect(await idsOf(target.tenantId, 'contacts')).toHaveLength(0);
+    // control: the same export with the maintenance left alone runs through in batches of one. Only a superuser can open a
+    // half loaded target as this test did, so the source's mark is taken off the same way
+    await root.query(
+      'update platform.tenant set moved_out_at = null, moved_to = null, moved_target_changes = null where id = $1',
+      [s.tenantId],
     );
-    expect(full.perEntity.contacts).toBe(s.contactIds.length);
-    expect((await marker(target.tenantId)).last_restore_export).toBe(id);
+    const fresh = await emptyTarget('midrun-fresh');
+    expect((await again(fresh.tenantId)).perEntity.contacts).toBe(s.contactIds.length);
+    expect((await marker(fresh.tenantId)).last_restore_export).toBe(id);
   });
 });
 
