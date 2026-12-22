@@ -108,7 +108,8 @@ describe('sweep that keeps failing', () => {
     // it names the Page's route and the count, never the vendor's error text
     expect(alerts()[1]).toContain(routeId);
     expect(alerts()[1]).toContain('"count":4');
-    expect(lines.join('\n')).not.toMatch(/971|ahmed|vendor down/);
+    // the route id is random and may hold "971" by chance: take it out, then nothing else may match
+    expect(lines.join('\n').replaceAll(routeId, '')).not.toMatch(/971|ahmed|vendor down/);
   });
 
   it('a success resets the count: the next failure chain is silent again until its third', async () => {

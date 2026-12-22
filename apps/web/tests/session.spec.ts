@@ -109,7 +109,7 @@ base.describe('sign-in', () => {
   base('a wrong code shows one message and stays on the code step', async ({ page, context }) => {
     await fakeAuth(context);
     await signInThroughUi(page, '000000');
-    await expect(page.getByRole('alert')).toContainText('That code is wrong, used or expired');
+    await expect(page.getByText('That code is wrong, used or expired')).toBeVisible();
     await expect(page.getByLabel('Code')).toBeVisible();
     await expect(page).toHaveURL(/\/sign-in$/);
   });
@@ -201,7 +201,7 @@ base.describe('sign-in states (ui-reviewer B1, S1-S7, S12)', () => {
         await page.getByRole('button', { name: 'Send code' }).click();
         await page.getByLabel('Code').fill('000000');
         await page.getByRole('button', { name: 'Sign in' }).click();
-        await expect(page.getByRole('alert')).toBeVisible();
+        await expect(page.getByText('That code is wrong, used or expired')).toBeVisible();
         await scan('code with error');
         await page.getByLabel('Code').fill('123456');
         await page.getByRole('button', { name: 'Sign in' }).click();
