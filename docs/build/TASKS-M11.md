@@ -627,6 +627,7 @@ Tests: `signup-rules.test.ts` (12); `tests/signup.spec.ts` (3, run once locally 
 milestone close). Gap: the server gives one 401 for wrong, used and expired codes, so "expired" has no own state.
 ui-reviewer: MERGE AFTER FIXES (2026-12-22), fixed: toast queue (nothing dropped, last three shown), toast region a top layer and landmark (F6/Alt+T, Escape, focus returns), toast store test, bad code said on the Code field (also sign-in), focus after refusals/resend/empty submit, per-field server errors with an options re-read after `not_offered`, toasts cleared on sign-out, one Toaster in the gallery; All JS 555.87 kB. M11-16 stays in progress until the re-review and and the browser spec of parts A to C passed at the
 milestone close.
+Follow-up m11-16d (2026-12-22): a refused "Send a new code" on the code step (country no longer offered, field errors, rate limit) now clears the old wrong-code message, says the refusal in the summary with the way back ("Change details") and focuses it; field errors that come with `not_offered` are kept; tests: 1 unit case, `signup.spec.ts` now 4 (passed locally once); All JS 556.19 kB (limit 560).
 
 ## M11-17 Exit: signup-to-first-message, proofs and close
 Status: todo · Depends on: M11-16 · Migration: no
