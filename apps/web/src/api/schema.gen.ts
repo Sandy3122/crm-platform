@@ -3006,6 +3006,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/service-clients/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How a service client used the API, per day
+         * @description M12-16. Needs `service_clients.manage` and a signed-in staff member. Per UTC day: all calls made with the client's access tokens, answers replayed from an `Idempotency-Key`, calls that used a deprecated route or field, and the calls that ended in each stable error code. Token requests are not counted. The counts are kept for 90 days, are written about once a minute and are approximate: a restart can lose up to a minute, and a broken connection can count a call twice. They are not a bill. A disabled client still answers. Another tenant's client, an unknown and a malformed id all answer the same 404.
+         */
+        get: operations["getServiceClientUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/service-clients/{id}/grants": {
         parameters: {
             query?: never;
@@ -5586,6 +5606,32 @@ export interface components {
                 /** Format: uuid */
                 location_id: string;
             })[];
+        };
+        ServiceClientUsage: {
+            /**
+             * Format: date
+             * @description The first UTC day asked for.
+             */
+            from: string;
+            /**
+             * Format: date
+             * @description Today (UTC).
+             */
+            to: string;
+            data: components["schemas"]["ServiceClientUsageDay"][];
+        };
+        ServiceClientUsageDay: {
+            /** Format: date */
+            day: string;
+            /** @description All calls, the refused ones included. */
+            requests: number;
+            idempotency_replays: number;
+            deprecated_calls: number;
+            errors: {
+                /** @description A code of `Problem.code`; new codes may appear. */
+                code: string;
+                count: number;
+            }[];
         };
         ServiceClientGrantList: {
             data: components["schemas"]["ServiceClientGrant"][];
@@ -14623,6 +14669,37 @@ export interface operations {
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getServiceClientUsage: {
+        parameters: {
+            query?: {
+                /** @description How many UTC days, today included. */
+                days?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The days with at least one call, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceClientUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
