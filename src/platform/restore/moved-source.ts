@@ -16,7 +16,13 @@ import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { bookingsOfEndedSends, endSendsOfComingBookings } from '../messaging/moved-out.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
-import { claimMoveTarget, type MarkInput, markMovedOut, moveMarkOf } from '../tenancy/moved-out.ts';
+import {
+  claimMoveTarget,
+  clearMovedOut,
+  type MarkInput,
+  markMovedOut,
+  moveMarkOf,
+} from '../tenancy/moved-out.ts';
 import { pausedWorkInProgress } from '../work/index.ts';
 import { RestoreRefused } from './core.ts';
 
@@ -48,6 +54,10 @@ export async function refuseWorkInFlight(tx: TenantTx, clock: Clock): Promise<vo
   if (await pausedWorkInProgress(tx, clock.now())) throw new RestoreRefused('work_in_flight');
 }
 
+/** The target is sealed: whether the cancel has freed the source too, or stopped before that. */
+const cancelledOrHalf = async (db: Database, source: string, target: string) =>
+  (await moveMarkOf(db, source))?.movedTo === target ? 'cancel_unfinished' : 'move_cancelled';
+
 export async function closeMoveSource(
   db: Database,
   i: Omit<MarkInput, 'tenantId' | 'otherTenantId'> & {
@@ -62,7 +72,7 @@ export async function closeMoveSource(
   // the claim; it stays when S1 is refused below: that target can then only go on with this move or be cancelled
   if (!(await claimMoveTarget(db, { ...actor, tenantId: target, otherTenantId: source }))) {
     const now = await moveMarkOf(db, target);
-    if (now?.movedTo) throw new RestoreRefused('move_cancelled');
+    if (now?.movedTo) throw new RestoreRefused(await cancelledOrHalf(db, source, target));
     if (now?.moveSource !== source) throw new RestoreRefused('target_not_new');
     if (now.modeChanges !== targetChanges) throw new RestoreRefused('target_opened');
   }
@@ -71,6 +81,11 @@ export async function closeMoveSource(
     const now = await moveMarkOf(db, source);
     if (now?.movedTo && now.movedTo !== target) throw new RestoreRefused('source_moved');
     if (!now?.movedTo) throw new RestoreRefused('source_live'); // reopened since the first check
+  }
+  // a cancel may have sealed the target between the claim and S1, and found no mark to clear: take ours off again
+  if ((await moveMarkOf(db, target))?.movedTo === source) {
+    await clearMovedOut(db, { ...actor, tenantId: source, otherTenantId: target });
+    throw new RestoreRefused('move_cancelled');
   }
   // S2
   return db.withTenant(source, async (tx) => {

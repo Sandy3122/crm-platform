@@ -211,9 +211,14 @@ async function checkTenants(
   if (r.mode === 'move' && source.state === 'suspended') throw new RestoreRefused('source_suspended');
   if (r.mode === 'move' && source.mode !== 'maintenance') throw new RestoreRefused('source_live');
   const to = await moveMarkOf(db, r.target);
-  if (to?.movedTo) throw new RestoreRefused('moved_out');
+  const from = r.mode === 'move' ? await moveMarkOf(db, r.source) : to;
+  if (to?.movedTo)
+    throw new RestoreRefused(
+      r.mode === 'move' && to.movedTo === r.source && from?.movedTo === r.target
+        ? 'cancel_unfinished'
+        : 'moved_out',
+    );
   if (r.mode !== 'move') return null;
-  const from = await moveMarkOf(db, r.source);
   if (!from || !to) throw new RestoreRefused('unknown_tenant');
   if (from.movedTo && from.movedTo !== r.target) throw new RestoreRefused('source_moved');
   if (from.movedTo && to.moveSource === r.source) {
@@ -246,6 +251,15 @@ async function refuseUsedTarget(
       select exists (select 1 from inbound.message_attempt) or exists (select 1 from inbound.inbox)
           or exists (select 1 from inbound.whatsapp_conversation) as any`.execute(tx.db);
     if (messages.rows[0]?.any !== false) throw new RestoreRefused('target_not_new', 'messages');
+    // signs of a clinic in use that has no records yet. A new tenant has its first admin and starter workflows as drafts
+    const used = await sql<{ connections: boolean; workflows: boolean; people: boolean }>`
+      select exists (select 1 from inbound.whatsapp_connection)
+          or exists (select 1 from inbound.meta_page_connection) as connections,
+             exists (select 1 from platform.workflow_version)
+          or exists (select 1 from platform.workflow where status <> 'draft') as workflows,
+             (select count(*) from iam.membership) > 1 as people`.execute(tx.db);
+    for (const what of ['connections', 'workflows', 'people'] as const)
+      if (used.rows[0]?.[what] !== false) throw new RestoreRefused('target_not_new', what);
   });
 }
 

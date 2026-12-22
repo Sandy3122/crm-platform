@@ -47,11 +47,14 @@ export type RestoreRefusal =
   | 'moved_out'
   /** M12-02a: the move was cancelled while it ran */
   | 'move_cancelled'
+  /** M12-02a: a cancel of this move stopped half way (both tenants are marked): run the cancel again */
+  | 'cancel_unfinished'
   /** M12-02a: a worker still holds work of the source (a send may be with the provider); run again in a few minutes */
   | 'work_in_flight'
   /**
    * M12-02a: a move only goes into a new and empty tenant: never opened since it was put in maintenance, not the target of
-   * another move, nothing restored into it, no records of its own (the entity code says which)
+   * another move, nothing restored into it, no records, connection, published workflow or second person of its own (the
+   * entity code says which)
    */
   | 'target_not_new'
   /** M12-02a, cancel: the two tenants are given the wrong way round (nothing changed) */
