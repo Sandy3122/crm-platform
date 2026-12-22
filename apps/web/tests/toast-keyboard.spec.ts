@@ -1,5 +1,5 @@
 // M11-16 part C: the toast's keyboard and screen-reader behaviour, on the component gallery (dev server only), where
-// buttons raise a toast and one opens a dialog. Two tests. Written for the milestone close; run once locally.
+// buttons raise a toast and one opens a dialog. Three tests. Written for the milestone close; run once locally.
 import { expect, test } from './fixtures';
 
 // the gallery's own Toast section (other sections have buttons with the same names)
@@ -35,5 +35,18 @@ test.describe('toast: keyboard and screen readers', () => {
     const region = page.getByRole('region', { name: 'Notifications' });
     await expect(region).toBeVisible();
     await expect(region.getByText('New appointment request pending')).toBeVisible();
+  });
+
+  test('the text of a notice is on screen at once, once in the page, before screen readers are told', async ({ page }) => {
+    await page.clock.install({ time: new Date('2030-01-01T10:00:00Z') });
+    await page.goto('/_gallery');
+    await page.clock.pauseAt(new Date('2030-01-01T10:05:00Z')); // no timer runs until we say so
+    await toastSection(page).getByRole('button', { name: 'Default', exact: true }).click();
+    await expect(page.locator('[data-title]', { hasText: 'Default toast notification' })).toBeVisible();
+    await expect(page.getByText('Default toast notification')).toHaveCount(1); // one element, no hidden copy
+    await expect(page.locator('[data-title] .sr-only')).toHaveCount(0); // the announcing space is not added yet
+    await page.clock.runFor(500);
+    await expect(page.locator('[data-title] .sr-only')).toHaveCount(1);
+    await expect(page.getByText('Default toast notification')).toHaveCount(1);
   });
 });
