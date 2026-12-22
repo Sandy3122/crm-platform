@@ -980,7 +980,7 @@ describe('isolation: roles, links and routes', () => {
           .where('vendor_event_id', '=', 'rewrite-1')
           .execute(),
       ),
-    ).rejects.toThrow(/permission denied/i);
+    ).rejects.toThrow(/only be replaced by the fixed erased value/);
     await expect(
       t.db.withTenant(A.tenantId, (tx) =>
         tx.db

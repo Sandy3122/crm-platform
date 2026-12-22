@@ -47,7 +47,9 @@
 // signup_tenant_id), which schema 69 does not have, so this build would fail (42703) on 69.
 // M11-14: both move to 71 (after 000070). Offboarding reads and writes the platform.tenant offboarding columns and the
 // work queue reads work_item.runs_when_offboarding, which schema 70 does not have, so this build would fail (42703) on 70.
-export const SUPPORTED_SCHEMA = { min: 71, latest: 71 } as const;
+// M12-21: both move to 72. An erasure and the 30-day clearing blank inbound.inbox.payload, which crm_app may not update on
+// schema 71, so this build would fail (42501) on 71.
+export const SUPPORTED_SCHEMA = { min: 72, latest: 72 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
