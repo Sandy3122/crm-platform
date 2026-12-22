@@ -469,7 +469,23 @@ Decisions taken in the fixes (safest option; owner may revisit):
    not a patient message. Listed for the owner.
 9. A grant held back for review is not re-granted by any later step: an administrator gives it again by hand.
 10. Two exported grants of one member in different batches of 500: the second is held (the first made a live one).
-Gaps (open, for the owner's list): booking resource links (`platform.booking_resource`) and resource occupancy are not
+Re-audit of PR #238 (2026-12-22, MERGE AFTER FIXES), fixed on the same branch:
+- New high: a Unite link loads only when its booking has an attendee in the target, and never when any of the booking's
+  exported attendees is an erased person (new `erasedVia` and `requiresRow` sink options; people judged from the
+  export's attendee rows and the live erasure ledger). Without this an erased patient's booking came back without its
+  attendee, the poll's change path failed on every run and the Location stopped syncing. The pre-erasure fingerprint
+  (a hash of the Unite PIN) is therefore never written back.
+- Medium: same fix (no link, so no fingerprint, for a booking with an erased attendee).
+- Test: restore-full "an erased Unite patient": one patient erased before the export, one after; restore in place;
+  Unite changes all three appointments; the real poll completes (no failure, no dead item), moves the other booking and
+  brings back no booking, link or active Contact of the erased people. With the new options removed, the poll never
+  completes after the restore.
+- The poll-after-restore test now has its check: with the links deleted, the same poll adds both bookings again.
+11. A booking whose exported attendees are ALL erased people stays out (nothing of it is left to restore) and the people
+    are counted in `skippedErasedIds`; a booking with other attendees comes back (its erased seat does not).
+Gaps (open, for the owner's list): a restore stopped after the roles batch and run again leaves a restored role with
+fewer permissions (the re-run sees the role as live, so `onlyInto` adds none; accepted as low by the re-audit; an
+administrator adds them); booking resource links (`platform.booking_resource`) and resource occupancy are not
 exported, so a restored booking has no doctor and no double-booking slot; on a move the Unite links wait for a
 reconnect (decision 8); message bodies are not exported (M11-11 accepted gap); a data step exists only as a test step
 (no export format change yet).

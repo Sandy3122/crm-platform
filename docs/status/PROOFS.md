@@ -396,4 +396,5 @@ purge job are still open (row above). Run: `npx vitest run test/restore-full.tes
 11 + 15 tests passed on 2026-12-22 (with restore, export and a1-m11-export: 60 of 60). proof-runner 2026-12-22, 5/5 runs of 26 tests on cada1701; mutations: restore origin 4 tests fail, migration origin 3 fail; A5 (1) PASS, A5 stays PARTIAL. After the
 isolation-review fixes (2026-12-22): restore-full 13 tests (the Unite sweep test replaced by the poll-after-restore
 test; access and erasure tests added); with restore, the A5 proof, export, the Unite poll, sync, watch and erasure
-composition, the booking tests and every A1 file: 40 files, 648 tests passed.
+composition, the booking tests and every A1 file: 40 files, 648 tests passed. Re-audit fixes (same day): restore-full 14 tests (an erased
+Unite patient's booking and link stay out; the poll after the restore completes and moves the other booking).

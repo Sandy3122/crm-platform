@@ -1037,5 +1037,6 @@ Owner decisions recorded:
     day): no Unite sweep after a restore (the restored links stop the next poll from re-adding bookings and messaging
     patients); a restore never gives back access taken away (grants only to active members with no role and no change
     since the export, the rest listed for review, each grant audited; permissions only into roles it put back); an
-    erased person's rows stay out. Open: booking doctor links and occupancy are not in the export; on a move the Unite
+    erased person's rows stay out, and an erased Unite patient's booking and link stay out too (otherwise the poll
+    failed on every run). Open: booking doctor links and occupancy are not in the export; on a move the Unite
     links wait for a reconnect (owner's list).
