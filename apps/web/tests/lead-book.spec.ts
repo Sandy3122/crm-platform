@@ -184,7 +184,7 @@ test.describe('the happy path', () => {
     expect(calls.some((c) => c.includes('slot-reservations'))).toBe(false);
 
     // the same words as the button, said in a live region
-    await expect(page.locator('section[aria-live="polite"]')).toContainText('Appointment booked');
+    await expect(page.getByRole('region', { name: 'Notifications' })).toContainText('Appointment booked');
     await expect.poll(() => s.leadReads()).toBeGreaterThan(readsBefore);
     // nothing personal in the address or the browser's storage
     expect(page.url()).not.toContain('Test');
