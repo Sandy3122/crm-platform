@@ -404,8 +404,8 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
       kind: 'never',
       reason: 'a poll that runs late is still correct: it reads the window as it is now',
     },
-    // a paused or suspended tenant is not polled: Unite is not asked while the tenant is on hold
-    pause: { maintenance: 'hold', suspended: 'hold' },
+    // a paused tenant is not polled; a suspended one is (PADR-098): the read poll keeps reminders true to Unite
+    pause: { maintenance: 'hold', suspended: 'run' },
     retry: { maxAttempts: 10, baseDelayMs: 2_000, maxDelayMs: 5 * 60_000 },
     leaseMs: 120_000,
     timeoutMs: 90_000,

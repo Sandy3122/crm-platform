@@ -7,6 +7,8 @@ import { uuidv7 } from '../ids.ts';
 import { findPack, insertSeededLocale } from '../locale/index.ts';
 import { insertStartingPlan } from './plan.ts';
 
+export { type TenantStanding, tenantStandingIn } from './suspension.ts';
+
 export interface ProvisionInput {
   name: string;
   countryCode: string;

@@ -57,7 +57,7 @@ describe('M4-05 rules', () => {
     ])
       expect(kind, field).toHaveProperty(field);
     expect(validateKind(kind)).toEqual([]);
-    expect(kind.pause).toEqual({ maintenance: 'hold', suspended: 'hold' });
+    expect(kind.pause).toEqual({ maintenance: 'hold', suspended: 'run' }); // M11-07 (PADR-098): processed while suspended
   });
 
   it('the composition root passes the real identity port to both compose.ts and worker.ts', () => {

@@ -15,6 +15,10 @@ export interface TenantTable {
   mode: Generated<'normal' | 'maintenance'>;
   created_at: Generated<Date>;
   state_changed_at: Generated<Date>;
+  /** M11-07: when the current suspension began; null when not suspended (written by the lifecycle command) */
+  suspended_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** M11-07: the clinic's own phone (E.164) the holding reply names; null = no holding reply */
+  clinic_phone: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface LocationTable {
@@ -1367,6 +1371,8 @@ export interface WhatsAppConversationTable {
   automation_flagged_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** why it was flagged: a fixed code (`automation_cap_hour`, `automation_cap_day`), never free text */
   automation_flag_code: ColumnType<string | null, string | null | undefined, string | null>;
+  /** M11-07: when the last holding reply was queued while the tenant was suspended (one per 24 h) */
+  holding_reply_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 export interface WhatsAppConsentTable {

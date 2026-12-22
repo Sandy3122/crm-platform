@@ -20,6 +20,7 @@ export {
   PACK_IN,
   type ReviewStatus,
 } from './packs.ts';
+export { type PatientTextKey, patientLanguage, patientText } from './patient-text.ts';
 export {
   countryDashNumber,
   formatPhone,

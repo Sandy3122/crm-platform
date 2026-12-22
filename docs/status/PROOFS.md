@@ -367,3 +367,10 @@ Runs, all with `CRM_TEMPLATE_DB=crm_test_template_proof_a7 npx vitest run --maxW
 | Local p95 at or under 300 ms (an M8 EXIT item, claude/14:159, NOT an A7 criterion) | PASS for `findCandidates` (not re-measured today; 2026-11-18 figures above); the route p95 has never been measured on a realistic corpus (the 2026-12-05 bench is a worst case with no Contact records) and free text is not measured: B8 must measure the route | bench `test/bench/search-bench.ts`; route p95 1.5 to 2.6 s (2026-12-05) |
 
 Gaps of `docs/status/M8-CLOSE.md` section 4: 1 no critical gap; 2, 3, 5, 6, 7 closed; 8 notice built, who reviews is owner item 12; 4 open (owner item 6 open); 9 open (B8). **A7 stays PARTIAL for one A7 criterion only: the word-character proof on the managed database (go-live, AWS).** The typo misses, the p95, the seed review and PADR-080 are not A7 criteria; they are M8 exit or go-live items, tracked in `docs/status/M8-CLOSE.md`. The independent review of the close ran on 2026-12-07.
+
+### A10 (f) suspended row changed under PADR-098 (M11-07, 2026-12-22)
+A10 (f) in `test/proofs/a10-pause-and-optout.test.ts` used to assert that a suspended tenant's stored inbound item is
+held. The accepted PADR-098 (point 1) reverses that: a suspended tenant's inbox is processed (stored, STOP applied,
+booking replies applied) and starts no automation. The suspended row now asserts exactly one item claimed and processed,
+no `message.received` event, nothing claimed twice and no second item on a vendor retry; the maintenance row is
+unchanged (held). The status of A10 does not change (PARTIAL for its recorded milestone-bound gaps).

@@ -48,6 +48,11 @@ export interface EnqueueInput {
    * instead of ignoring the new one. For self-arming maintenance work whose next due time can only get sooner.
    */
   keepEarliest?: boolean;
+  /**
+   * PADR-098 point 2: whether this item runs while its tenant is suspended. Required for a kind that declares
+   * `pause.suspendedByItem`, refused for every other kind (their kind-wide answer stands).
+   */
+  runsWhenSuspended?: boolean;
 }
 
 /** Insert a work item in the caller's (business) transaction. Returns null when coalesced. */
@@ -60,6 +65,11 @@ export async function enqueue(
   const k = registry.get(input.kind);
   if (k.orderingKey === 'required' && !input.orderingKey) throw new Error(`${k.name} needs an ordering key`);
   if (k.orderingKey === 'none' && input.orderingKey) throw new Error(`${k.name} takes no ordering key`);
+  if (k.pause.suspendedByItem && input.runsWhenSuspended === undefined)
+    throw new Error(`${k.name} needs runsWhenSuspended`);
+  if (!k.pause.suspendedByItem && input.runsWhenSuspended !== undefined)
+    throw new Error(`${k.name} decides suspension per kind`);
+  const runsWhenSuspended = input.runsWhenSuspended ?? k.pause.suspended === 'run';
   const notBefore = input.notBefore ?? clock.now();
   let dropAfter = input.dropAfter ?? null;
   if (k.expiry.kind === 'caller' && !dropAfter) throw new Error(`${k.name} needs drop_after`);
@@ -69,7 +79,7 @@ export async function enqueue(
       (kind, pool, priority, ordering_key, dedupe_key, runs_in_maintenance, runs_when_suspended,
        not_before, drop_after, ref_type, ref_id, membership_id, deliver_location_id, correlation_id)
     values (${k.name}, ${k.pool}, ${k.priority}, ${input.orderingKey ?? null}, ${input.dedupeKey ?? null},
-            ${k.pause.maintenance === 'run'}, ${k.pause.suspended === 'run'}, ${notBefore}, ${dropAfter},
+            ${k.pause.maintenance === 'run'}, ${runsWhenSuspended}, ${notBefore}, ${dropAfter},
             ${input.refType ?? null}, ${input.refId ?? null}, ${input.membershipId ?? null},
             ${input.deliverLocationId ?? null}, ${input.correlationId})
     on conflict (tenant_id, kind, dedupe_key) where state = 'ready' and dedupe_key is not null

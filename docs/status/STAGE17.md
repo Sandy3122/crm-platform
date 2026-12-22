@@ -1000,3 +1000,8 @@ Owner decisions recorded:
     is stored under its tenant, encrypted with AES-256-GCM, and a tenant can never read another tenant's file. Only
     this helper may touch the disk. Local disk is for development and test only; production needs the S3 adapter
     (owner infrastructure) before exports can run there.
+79. **M11-07 done 2026-12-22 (branch `m11-07-suspension`, migration 000066).** While a tenant is suspended, patients
+    stay protected (PADR-098 and its amendment 1): reminders and other transactional sends still go, marketing waits,
+    inbound messages are processed with no automation, STOP and consent still work, the Unite poll keeps reading, and
+    a patient who writes gets at most one holding reply a day naming the clinic phone. Admins can sign in read-only;
+    other staff and service clients are refused. A send for an appointment that has already started is dropped.

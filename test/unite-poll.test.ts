@@ -238,12 +238,12 @@ beforeEach(async () => {
 });
 
 describe('the work kind', () => {
-  it('declares every PADR-049 field: pool b, ordering key, holds while paused, lease above the timeout', () => {
+  it('declares every PADR-049 field: pool b, ordering key, holds in maintenance, runs while suspended, lease above the timeout', () => {
     const k = registry.get(UNITE_POLL_KIND);
     expect(k).toMatchObject({
       pool: 'b',
       orderingKey: 'required',
-      pause: { maintenance: 'hold', suspended: 'hold' },
+      pause: { maintenance: 'hold', suspended: 'run' }, // M11-07 (PADR-098): the read poll runs while suspended
     });
     expect(k.leaseMs).toBeGreaterThan(k.timeoutMs);
     expect(k.expiry.kind).toBe('never');

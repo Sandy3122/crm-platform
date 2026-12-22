@@ -30,7 +30,12 @@ import {
   listContactPoints,
   recordConsent,
 } from '../modules/contact/index.ts';
-import { createConversation, getConversation, recordInboundMessage } from '../modules/conversation/index.ts';
+import {
+  createConversation,
+  getConversation,
+  recordInboundMessage,
+  recordReply,
+} from '../modules/conversation/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
 import type { EventBus } from '../platform/events/index.ts';
@@ -248,5 +253,14 @@ export function createInboundIdentity(deps: {
     resolveThread: (req) => resolveThread(deps.clock, req, deps.bus),
     recordKeyword: (req) => recordKeyword(deps.clock, req),
     recordMessage: (req) => recordMessage(deps.clock, req),
+    // M11-07: the holding reply, recorded on the thread like a staff reply (with its send attempt)
+    recordSystemReply: async (req) => {
+      await recordReply(
+        ctxOf(deps.clock, req),
+        req.conversationId,
+        { body: req.body, sentAt: req.sentAt },
+        req.send,
+      );
+    },
   };
 }

@@ -92,6 +92,20 @@ export interface InboundIdentityPort {
    * unknown one is refused (throws) and writes nothing.
    */
   recordMessage(req: MessageRecordRequest): Promise<MessageRecorded | undefined>;
+  /**
+   * M11-07 (PADR-098): writes an outbound message of OURS (the holding reply) on the staff thread, recorded exactly as
+   * a staff reply is: `send` hands it to the one send path in the same transaction and answers the attempt id; a throw
+   * from `send` records nothing. Optional only so narrower test ports still fit; without it no holding reply is sent.
+   */
+  recordSystemReply?(req: SystemReplyRequest): Promise<void>;
+}
+
+export interface SystemReplyRequest extends InboundCall {
+  readonly conversationId: string;
+  /** our fixed words (never anything a patient or a person typed) */
+  readonly body: string;
+  readonly sentAt: Date;
+  readonly send: () => Promise<string>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

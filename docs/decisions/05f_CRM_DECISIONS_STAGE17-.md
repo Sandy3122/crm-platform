@@ -3142,3 +3142,16 @@ None needed; a later per-tenant "protection ends" date would be a new decision.
 Part 2:467-469; 05b:364-390; `src/platform/work/index.ts:122-185`; `src/platform/messaging/send.ts`;
 `src/platform/automation/engine.ts`; `src/platform/messaging/silence.ts`; `src/platform/messaging/consent-mirror.ts`;
 `src/platform/unite/poll.ts`; `src/platform/unite/watch.ts`.
+
+### Amendment 1 (2026-12-22, M11-07 review) — ACCEPTED under the owner's instruction of 2026-12-22
+**Decision.** "Inbound processing keeps running, with no automations" (point 1) means: an inbound patient message
+received while the tenant is suspended starts no automation (no `message.received` trigger). Workflows started by
+other events during the suspension (a booking synced from Unite, a booking reply, a hosted form entry, an opt-out) do
+start, and only their transactional steps run (point 2); every non-transactional step is skipped with outcome
+`tenant_suspended`. **Problem.** Read literally, point 1 would also stop the workflow that schedules the reminder for a
+booking made during the suspension, which contradicts point 2 and the M11-07 criterion that a reminder queued during
+the suspension is sent. **Alternatives.** Start no workflow at all while suspended (rejected: patients booked during a
+suspension would get no reminder). **Risks.** A transactional step of a tenant-configured workflow runs while nobody
+at the clinic is watching; bounded by the transactional category and the template rules. **Sources.**
+`src/platform/inbound/process.ts` (trigger suppressed while suspended), `src/platform/automation/engine.ts`
+(`tenant_suspended` skip), `test/suspension.test.ts`.

@@ -22,7 +22,7 @@ import type { LeadWiring } from '../inbound/lead-processing.ts';
 import type { InboundIdentityPort } from '../inbound/port.ts';
 import { inboundProcessKind } from '../inbound/process.ts';
 import { limitsIn } from '../limits/resolver.ts';
-import { type BoundLogger, MetricsRegistry } from '../log/index.ts';
+import { type BoundLogger, type Logger, MetricsRegistry } from '../log/index.ts';
 import type { SendPath } from '../messaging/send.ts';
 import {
   createReporting,
@@ -85,6 +85,8 @@ export interface Runtime {
      * (src/app/booking-reply.ts). Unset, a quick-reply tap is only a message on the staff thread.
      */
     bookingReply?: BookingReplyWiring | undefined;
+    /** where the inbox processor logs the holding reply's outcome (M11-07); the worker sets it with its logger */
+    logger?: Logger | undefined;
   };
   /**
    * The one outbound send path (M4-07). The composition root registers its work kind and sets it (src/app/send-ports.ts,
@@ -128,6 +130,8 @@ export function buildRuntime(clock: Clock): Runtime {
   registry.register(feedSequencerKind(clock, () => registry));
   registry.register(reservationExpireKind(clock));
   const inbound: Runtime['inbound'] = { port: undefined };
+  // the one send path, set by the composition root; the inbox processor reads it at run time (the holding reply)
+  const messaging: Runtime['messaging'] = { send: undefined };
   registry.register(
     inboundProcessKind(clock, {
       port: () => inbound.port,
@@ -136,6 +140,8 @@ export function buildRuntime(clock: Clock): Runtime {
       registry: () => registry,
       deadLetter: () => inbound.deadLetter,
       bookingReply: () => inbound.bookingReply,
+      send: () => messaging.send,
+      logger: () => inbound.logger,
     }),
   );
   const reporting = createReporting({
@@ -169,7 +175,7 @@ export function buildRuntime(clock: Clock): Runtime {
       throw new Error(`action ${String(req.action)} has no implementation yet`);
     },
   });
-  return { registry, bus, reporting, automation, inbound, messaging: { send: undefined }, workflow, notices };
+  return { registry, bus, reporting, automation, inbound, messaging, workflow, notices };
 }
 
 const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 2, d: 2, e: 1 };

@@ -25,6 +25,7 @@ import { ProblemError } from '../http/problems.ts';
 import { PLANS, type PlanLimits } from '../limits/index.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Access, Actor } from '../policy/index.ts';
+import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import {
   type ConditionStep,
@@ -1192,7 +1193,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     priority: 1,
     orderingKey: 'none',
     expiry: { kind: 'never', reason: 'a business event must be seen by the engine, however late' },
-    pause: { maintenance: 'hold', suspended: 'hold' },
+    // PADR-098: runs while suspended; the engine then runs transactional steps only (tenant_suspended)
+    pause: { maintenance: 'hold', suspended: 'run' },
     retry: { maxAttempts: 10, baseDelayMs: 1000, maxDelayMs: 60_000 },
     leaseMs: 60_000,
     timeoutMs: 20_000,
@@ -1227,7 +1229,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     orderingKey: 'none',
     // the handler applies each run's deadline itself, so a late step is recorded as dropped, not silently lost
     expiry: { kind: 'never', reason: 'the handler drops an expired step and records it on the run' },
-    pause: { maintenance: 'hold', suspended: 'hold' },
+    // PADR-098: runs while suspended; the engine then runs transactional steps only (tenant_suspended)
+    pause: { maintenance: 'hold', suspended: 'run' },
     retry: { maxAttempts: 10, baseDelayMs: 1000, maxDelayMs: 60_000 },
     leaseMs: 60_000,
     timeoutMs: 20_000,
@@ -1564,6 +1567,24 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           const seen =
             await sql`select 1 from platform.workflow_action_log where execution_key = ${key}`.execute(tx.db);
           if (seen.rows.length === 0) {
+            const kindDefs = automation.actions().filter((a) => a.kind === step.action);
+            // Patient safety first: a kind with ANY transactional action registered is never held, so a reminder cannot
+            // be held (and then expire unsent) because a marketing action shares its kind. The send action (M6-10)
+            // decides per template category; until then the budget still counts these, it just never stops them.
+            const transactional = kindDefs.some((a) =>
+              typeof a.transactional === 'function'
+                ? a.transactional(step.params ?? {})
+                : a.transactional === true,
+            );
+            // PADR-098: while the tenant is suspended only transactional steps run (a reminder, a confirmation); any
+            // other step is skipped with `tenant_suspended`, like a message guard on a non-transactional step, and the
+            // run goes on to its next step (the send path re-checks the effective category itself). Checked BEFORE the
+            // circuit breaker, so a skipped step never counts towards, trips or warns about it.
+            if (!transactional && (await tenantStandingIn(tx)).suspended) {
+              await recordStep(tx, run.id, step.id, 'tenant_suspended');
+              deps.log?.info('automation.step_skipped', { reason_code: 'tenant_suspended', ref_id: wf.id });
+              continue;
+            }
             const used = await sql<{ n: number }>`
               select count(*)::int as n from platform.workflow_action_log
               where workflow_id = ${wf.id} and created_at > ${new Date(now.getTime() - HOUR)}`.execute(tx.db);
@@ -1646,15 +1667,6 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             // refused. Any other waits once the month's budget is used up AND its 7-day grace is over: the run keeps
             // its deadline, so it goes when the allowance returns (a new month, a bigger plan) before it expires, and
             // is dropped as `expired` when it does not. Held, never failed and never lost.
-            const kindDefs = automation.actions().filter((a) => a.kind === step.action);
-            // Patient safety first: a kind with ANY transactional action registered is never held, so a reminder cannot
-            // be held (and then expire unsent) because a marketing action shares its kind. The send action (M6-10)
-            // decides per template category; until then the budget still counts these, it just never stops them.
-            const transactional = kindDefs.some((a) =>
-              typeof a.transactional === 'function'
-                ? a.transactional(step.params ?? {})
-                : a.transactional === true,
-            );
             const plan = await planFor(tx);
             const allowance = await checkAutomationAllowance(tx, plan, now, transactional);
             if (!allowance.ok) {

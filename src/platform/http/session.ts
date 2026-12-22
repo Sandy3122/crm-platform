@@ -36,6 +36,22 @@ async function tenantIsActive(tx: TenantTx): Promise<boolean> {
 }
 
 /**
+ * May this Membership get a session now? An active tenant: yes. A suspended one (M11-07, PADR-031): only when the
+ * caller's rule admits it (the pipeline's `admitsWhileSuspended`: admin-tier only, read-only afterwards). Else no.
+ */
+async function tenantAdmits(
+  tx: TenantTx,
+  membershipId: string,
+  admitsWhileSuspended: ((tx: TenantTx, membershipId: string) => Promise<boolean>) | undefined,
+): Promise<boolean> {
+  const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
+  if (tenant?.state === 'active') return true;
+  return tenant?.state === 'suspended' && admitsWhileSuspended !== undefined
+    ? admitsWhileSuspended(tx, membershipId)
+    : false;
+}
+
+/**
  * The tenants to try for this person, in a fixed order. `iam.identity_tenant` is only an index: authority is the
  * Membership under each tenant's own row-level security and the tenant being active, which the caller checks INSIDE that
  * tenant's transaction with `usableMembership` (as at sign-in and on every request). A stale row grants nothing.
@@ -68,11 +84,18 @@ export async function usableMembership(
  */
 export async function createSession(
   tx: TenantTx,
-  input: { identityId: string; now: Date; correlationId: string; method?: 'email_otp' | 'email_link' },
+  input: {
+    identityId: string;
+    now: Date;
+    correlationId: string;
+    method?: 'email_otp' | 'email_link';
+    /** M11-07: sign-in passes the pipeline's rule, so a tenant admin can still sign in to a suspended tenant */
+    admitsWhileSuspended?: ((tx: TenantTx, membershipId: string) => Promise<boolean>) | undefined;
+  },
 ): Promise<NewSession | null> {
   const m = await activeMembership(tx, input.identityId, input.now);
   if (!m) return null;
-  if (!(await tenantIsActive(tx))) return null;
+  if (!(await tenantAdmits(tx, m.id, input.admitsWhileSuspended))) return null;
 
   const secret = randomBytes(32).toString('base64url');
   const session = await tx.db

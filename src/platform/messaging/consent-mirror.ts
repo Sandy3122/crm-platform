@@ -53,7 +53,8 @@ export function consentMirrorKind(deps: ConsentMirrorDeps): WorkKind {
     priority: 3, // a mirror: nothing waits for it
     orderingKey: 'required',
     expiry: { kind: 'after', ms: 24 * 3_600_000 },
-    pause: { maintenance: 'hold', suspended: 'hold' },
+    // PADR-098: consent mirroring keeps running while the tenant is suspended
+    pause: { maintenance: 'hold', suspended: 'run' },
     // never retried by itself: a write the provider may already have applied, and harmless to miss once
     retry: { maxAttempts: 1, baseDelayMs: 60_000, maxDelayMs: 60_000 },
     leaseMs: 90_000,

@@ -69,7 +69,8 @@ export function connectionSilenceKind(
     priority: 2,
     orderingKey: 'none',
     expiry: { kind: 'never', reason: 'a late check is still right; the next one covers the same ground' },
-    pause: { maintenance: 'hold', suspended: 'hold' },
+    // PADR-098: silence handling keeps running while the tenant is suspended
+    pause: { maintenance: 'hold', suspended: 'run' },
     retry: { maxAttempts: 8, baseDelayMs: 30_000, maxDelayMs: 900_000 },
     leaseMs: 120_000,
     timeoutMs: 60_000,
