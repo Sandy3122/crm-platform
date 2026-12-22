@@ -35,7 +35,15 @@ import { type ExportManifest, requestExport } from '../src/platform/export/index
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
-import { connectRoute, createWhatsAppConnection, registerTemplate } from '../src/platform/inbound/index.ts';
+import {
+  applyMetaCategory,
+  connectRoute,
+  createWhatsAppConnection,
+  getTemplate,
+  registerTemplate,
+  sendableTemplates,
+  updateTemplateStatus,
+} from '../src/platform/inbound/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { createSimulatedChannel, type SimulatedChannel } from '../src/platform/messaging/index.ts';
 import { createSendPath, type SendDeps, sendKind } from '../src/platform/messaging/send.ts';
@@ -47,7 +55,13 @@ import {
   switchNotificationOn,
 } from '../src/platform/notifications/index.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
-import { type LoadCtx, moveTenant, type RestoreSink, restoreTenant } from '../src/platform/restore/index.ts';
+import {
+  checkLines,
+  type LoadCtx,
+  moveTenant,
+  type RestoreSink,
+  restoreTenant,
+} from '../src/platform/restore/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
@@ -76,7 +90,7 @@ const EQUAL = {
   workflow_version: "'published_by'",
   workflow_run_step: "''",
   workflow_action_log: "''",
-  notification_type: "'old_sender_off_by'",
+  notification_type: "'old_sender_off_by' - 'backfill_armed_at' - 'backfill_armed_runs'",
   notification_type_location: "''",
 } as const;
 const clock = new TestClock('2026-12-22T06:00:00Z');
@@ -448,6 +462,10 @@ describe('a move', () => {
        values ($1, $2, $3, $4, 'open', 'call_back', 'Call back', 'user', $5, $5)`,
       [w.tenantId, task, w.loc, at(-HOUR), at(-2 * HOUR)],
     );
+    await root.query(
+      'update platform.notification_type set backfill_armed_at = $2, backfill_armed_runs = 3 where tenant_id = $1',
+      [w.tenantId, clock.now()],
+    );
     // history older than its keeping time
     await root.query(
       `insert into platform.workflow_run_step (tenant_id, run_id, step_id, outcome_code, created_at)
@@ -482,6 +500,9 @@ describe('a move', () => {
     // the staff ids of the old clinic do not travel
     expect(await count('platform.workflow_version', to, 'published_by is not null')).toBe(0);
     expect(await count('platform.notification_type', to, 'old_sender_off_by is not null')).toBe(0);
+    // the reminders the old backfill armed are ended, so it must be possible to arm it again
+    expect(await count('platform.notification_type', to, 'backfill_armed_at is null')).toBe(1);
+    expect(await count('platform.notification_type', to, 'backfill_armed_runs is not null')).toBe(0);
     // templates: approved for the old number, so never carried; said in the report
     expect(await count('inbound.whatsapp_template', to)).toBe(0);
     expect(report.notRestored.whatsapp_templates).toBe('reconnect');
@@ -497,7 +518,26 @@ describe('a move', () => {
     expect(
       await count('platform.work_item', to, "kind like 'workflow.%' and kind <> 'workflow.history_prune'"),
     ).toBe(0);
-    expect(report.attention.waiting_runs_ended).toEqual({ count: 1, ids: [w.reminder] });
+    expect(report.attention).toEqual({
+      waiting_runs_ended: {
+        count: 1,
+        ids: [w.reminder],
+        runs: [
+          {
+            runId: waiting[0].id,
+            workflowId: w.reminder,
+            recordType: 'booking',
+            recordId: coming,
+            stepId: 'wait',
+            dueAt: at(28 * HOUR),
+            alreadyDue: false,
+          },
+        ],
+      },
+      // on, but the new clinic has no connection and no template yet
+      notification_type_without_template: { count: 1, ids: ['booking_confirmation'] },
+      task_overdue_not_raised: { count: 1, ids: [task] },
+    });
     expect(await count('platform.business_event', to)).toBe(0);
     // the load changed no workflow row of the source but the run the move itself ends (M12-02a), and nobody else's
     expect(settled(await print(w.tenantId))).toBe(settled(before));
@@ -546,6 +586,52 @@ describe('a move', () => {
     expect(
       await count('platform.workflow_run', to, `entity_id = '${fresh}' and workflow_id = '${w.reminder}'`),
     ).toBe(1);
+  });
+
+  it('every ended run is listed, the earliest due first, over all batches; a Task that falls due after the load still raises its alert', async () => {
+    const w = await world('list');
+    const ids: string[] = [];
+    for (const h of [50, 5, 40, 30, 20]) ids.push(await book(w, w.member, h));
+    const [b50, b5, b40, b30, b20] = ids as [string, string, string, string, string];
+    // a run whose version the export does not hold, and one held at its send step
+    await root.query('update platform.workflow_run set workflow_version = 9 where entity_id = $1', [b40]);
+    await root.query(
+      'update platform.workflow_run set step_index = 1, updated_at = $2 where entity_id = $1',
+      [b30, at(-HOUR)],
+    );
+    const later = uuidv7();
+    await root.query(
+      `insert into task.task (tenant_id, id, location_id, due_at, state, type_code, title, origin, created_at, updated_at)
+       values ($1, $2, $3, $4, 'open', 'call_back', 'Call back', 'user', $5, $5)`,
+      [w.tenantId, later, w.loc, at(6 * HOUR), clock.now()],
+    );
+    const start = clock.now().getTime();
+    const exportId = await takeExport(w);
+    await enter(w.tenantId);
+    clock.advance(4 * HOUR);
+    const to = await target();
+    const report = await move(w, exportId, to);
+    const ended = report.attention.waiting_runs_ended;
+    const due = (h: number) => new Date(start + h * HOUR);
+    expect(ended?.count).toBe(5);
+    expect(ended?.runs?.map((r) => [r.recordId, r.stepId, r.dueAt, r.alreadyDue])).toEqual([
+      [b40, null, null, false],
+      [b30, 'send', due(-1), true],
+      [b5, 'wait', due(3), true],
+      [b20, 'wait', due(18), false],
+      [b50, 'wait', due(48), false],
+    ]);
+    const lines = checkLines(report.attention);
+    expect(lines.filter((l) => l.includes(`workflow ${w.reminder}`)).length).toBe(5);
+    expect(lines.filter((l) => l.endsWith('ALREADY DUE')).length).toBe(2);
+    expect(lines).toContain('  end of this list: 5');
+    expect(report.attention.task_overdue_not_raised).toBeUndefined();
+    clock.advance(3 * HOUR); // the Task falls due while the new clinic is still closed
+    expect((await move(w, exportId, to)).attention.task_overdue_not_raised).toBeUndefined();
+    await reopen(to);
+    expect(await t.db.withTenant(to, (tx) => raiseOverdueTasks(tx, { clock, bus: runtime.bus }, 100))).toBe(
+      1,
+    );
   });
 
   it('a run about an erased person is not written back, nor are its steps and actions', async () => {
@@ -685,10 +771,30 @@ describe('a restore in place', () => {
     });
     expect(
       await one(
-        'select meta_status, platform_category, provider_template_id from inbound.whatsapp_template where tenant_id = $1',
+        'select meta_status, meta_category, platform_category, effective_category, last_synced_at, provider_template_id from inbound.whatsapp_template where tenant_id = $1',
         w.tenantId,
       ),
-    ).toEqual({ meta_status: 'APPROVED', platform_category: 'transactional', provider_template_id: null });
+    ).toEqual({
+      meta_status: 'PENDING',
+      meta_category: 'MARKETING',
+      platform_category: 'transactional',
+      effective_category: 'marketing',
+      last_synced_at: null,
+      provider_template_id: null,
+    });
+    // not sendable until the provider's own status AND category were read back; an approval alone is not enough
+    await t.db
+      .withTenant(w.tenantId, async (tx) => {
+        const open = async () => (await sendableTemplates(tx, w.connectionId)).map((x) => x.category);
+        const id = (await getTemplate(tx, w.connectionId, 'appointment_reminder', 'en'))?.id as string;
+        const seen = [await open()];
+        await updateTemplateStatus(tx, id, 'APPROVED', clock);
+        seen.push(await open());
+        await applyMetaCategory(tx, id, 'UTILITY', clock);
+        seen.push(await open());
+        throw Object.assign(new Error('undo'), { seen });
+      })
+      .catch((e: { seen?: unknown }) => expect(e.seen).toEqual([[], [], ['transactional']]));
     expect(await fileOf(w.tenantId, exportId, 'whatsapp_templates')).not.toContain('provider-template-id-1');
     // the lost run's timer is still in the queue: it finds an ended run and does nothing
     await reopen(w.tenantId);
@@ -726,7 +832,7 @@ describe('a standard message never reaches more Locations than the clinic chose'
     expect(locations).toEqual([{ type_code: 'booking_confirmation', location_id: w.loc }]);
 
     await wipeTypes();
-    expect((await load(locations)).attention).toBeUndefined();
+    expect((await load(locations)).attention).toEqual({});
     // stopped right after the type: its Location is already there
     expect(await count('platform.notification_type_location', w.tenantId, `location_id = '${w.loc}'`)).toBe(
       1,
@@ -739,6 +845,13 @@ describe('a standard message never reaches more Locations than the clinic chose'
       off,
     );
     expect(await count('platform.notification_type', w.tenantId, 'enabled')).toBe(0);
+    // the next run writes nothing and still says it; once the clinic itself decided, it does not
+    const second = await load([{ type_code: 'booking_confirmation', location_id: uuidv7() }]);
+    expect([second.inserted, second.attention]).toEqual([0, off]);
+    await root.query('update platform.notification_type set version = version + 1 where tenant_id = $1', [
+      w.tenantId,
+    ]);
+    expect((await load(locations)).attention).toEqual({});
 
     await wipeTypes();
     await root.query(
