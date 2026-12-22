@@ -1,7 +1,9 @@
 # M11 Signup, plans, usage, lifecycle — close note (2026-12-22)
 
 **Current state: BUILT, close in progress.** Every M11 task is merged into `main` except M11-14 (offboarding, PR #242
-in review, migration 000071) and this task (M11-17, branch `m11-17-exit`). Still to do before `release/M11`: merge
+merging, migration 000071; marked done only after its follow-up test of the WhatsApp and Meta removal) and this task
+(M11-17, branch `m11-17-exit`). M11-16 is merged but stays in progress until the milestone browser run passes (GitHub
+run 51025099903). Still to do before `release/M11`: merge
 PR #242 and this branch, the independent review of the whole milestone, and the milestone-close browser run
 (`npm run ci -- --browser` or the dispatched GitHub run). Those three are the orchestrator's steps, not this
 branch's. Task file: `docs/build/TASKS-M11.md`. Everything was built under the owner's standing instruction of
@@ -25,9 +27,9 @@ decisions").
 | M11-11 | Tenant export (PADR-030 format) through the files helper, `exports_per_day`, download through the API | #235 | 000068 |
 | M11-12 | Restore and move, part 1: configuration, contacts, companies | #237 | 000069 |
 | M11-13 | Restore and move, part 2: everything else, derived data rebuilt, A5 (1) real write paths | #238 | — |
-| M11-14 | Offboarding in five steps with the human gate, the deletion role `crm_deleter` | #242 (in review) | 000071 (in the PR) |
+| M11-14 | Offboarding in five steps with the human gate, the deletion role `crm_deleter` | #242 (merging; a follow-up adds the WhatsApp/Meta removal test) | 000071 |
 | M11-15 | Self-serve signup backend (`/v1/signup/options`, `/start`, `/verify`) through the same provisioning command | #241 | 000070 |
-| M11-16 | Screens: billing (part A, #233), standing bar, `POST /v1/locations` and first-run checklist (part B, #236), signup pages (part C, #240) | #233, #236, #240 | — |
+| M11-16 | Screens: billing (part A, #233), standing bar, `POST /v1/locations` and first-run checklist (part B, #236), signup pages (part C, #240); in progress until the browser run passes | #233, #236, #240 | — |
 | M11-17 | Exit test signup-to-first-message, re-runs, status files, this note | this branch | — |
 
 ## 2. The exit test and the proofs
@@ -42,11 +44,26 @@ data in any log line.
 Re-runs (one run, all green): the plan-limit, usage, billing, suspension, lifecycle and maintenance tests on the
 controllable clock, the A5 proof, restore-full and signup: 11 files, 158 tests.
 
+Full `npm run ci` on this branch (2026-12-22): lint, types, boundaries, repo rules, knowledge index, dependency audit,
+tests (363 files, 5,918 tests), web build, bundle budget, telemetry privacy and OpenAPI lint green. One red, not caused
+by this branch: "migrations + catalog" checks the SHARED development database `crm_dev`, which already holds M11-14's
+migration 000071 (applied from the M11-14 work: "Already up to date"), while this branch's `tools/checks/db-catalog.ts`
+does not yet list M11-14's `provisioner_lifecycle` policy change and `work_item.runs_when_offboarding` (2 problems).
+This branch has no migration and nothing that names offboarding. It goes green once PR #242 is merged into this branch;
+re-run `npm run ci` then.
+
 Proof labels: no label changes. A3 and A5 stay PARTIAL – criteria met except milestone-bound gaps. Their gaps "webhook
 endpoint marked failing" (A3) and A5 (2) "visibility filtering, `merged_into`, scheduled purge" are relabelled to
 **M12** in `docs/status/PROOFS.md` (owner decision 2). A5 (1) is PASS (M11-13, proof-runner 5 of 5).
 
-## 3. Accepted gaps (from the task file; none critical, none high open)
+## 3. Gaps (from the task file and the milestone review)
+
+Patient safety, open (milestone review, 2026-12-22): restore and move have no "re-arm the skipped reminders once,
+else a call list" step (PADR-058 D, blueprint `09:1081` step 7, B11 in `claude/14:71`), and workflows are not
+exported. A moved tenant, and bookings brought back by a restore, get NO reminders. Follow-up for the B11 drill (M14);
+on the owner list below. Until it is built, a restore or move must be followed by a manual reminder check.
+
+Accepted gaps:
 
 - M11-02: rate limits stay on code values (read before the database); `set-plan` only after the previous release's
   copies have drained.
@@ -79,27 +96,43 @@ endpoint marked failing" (A3) and A5 (2) "visibility filtering, `merged_into`, s
 - A5 (2): per-record visibility filtering on the feed, `merged_into` on merge entries, a scheduled purge job.
 - From M11-14 (PR #242, recorded in its task-file entry): secrets held by pending WhatsApp and Meta setup requests are
   not removed at step 5; files under a tenant's folder may stay when there is no files helper and no export row; the
-  identities of a deleted tenant stay until an M12 cleanup (no role may delete `iam` rows today).
+  identities (and e-mail addresses) of a deleted tenant's people stay until an M12 cleanup (no role may delete `iam`
+  rows today).
+- From M11-08 (never tightened): the `provisioner_create` policy (000001) still lets the provisioning role insert a
+  tenant row in any state; tighten it to `provisioning` only (catalog change).
 
-## 5. Owner actions
+Follow-up for M14 (B11 drill): the reminder re-arm step after a restore or move (section 3, patient safety).
 
-1. Release note: deploy with `CRM_SIGNUP_DAILY_CAP=0` (signup closed) and raise it only when no copy of the previous
+## 5. Owner list (actions and decisions)
+
+1. **Patient safety:** a restore or a tenant move re-arms no reminders (section 3). Until the B11/M14 step is built,
+   plan a manual reminder check (or a call list) after every restore or move.
+2. Release note: deploy with `CRM_SIGNUP_DAILY_CAP=0` (signup closed) and raise it only when no copy of the previous
    release is running (an older copy does not know a code's purpose).
-2. Deploy note: run the role bootstrap (`tools/db/bootstrap.ts`; `npm run setup:dev` in development) BEFORE `migrate`
+3. Release note: run the role bootstrap (`tools/db/bootstrap.ts`; `npm run setup:dev` in development) BEFORE `migrate`
    in every environment: migration 000071 needs the role `crm_deleter` and stops without changing anything if it is
    missing. Give the role its password like the other roles.
-3. Run `set-plan` only after the previous release's copies have drained (they read plan1 from code).
-4. A tenant move makes the Location primary key `(tenant_id, id)` permanent (runbook note of M11-12).
-5. The S3 adapter for the files helper (infrastructure, AWS): until then exports are off in production.
-6. Q-052 (online payment provider) stays open; billing runs on the manual adapter (PADR-097).
-7. The holding reply's wording in Arabic and Hindi (and any other pack language).
-8. Every decision taken as recommended on 2026-12-22 (task file, "Owner decisions" 1-9 and the per-task decisions of
-   M11-13 and M11-15) can be reversed.
+4. Exports, restore and offboarding are development-only until the S3 adapter of the files helper exists in production
+   (infrastructure, AWS): the export routes answer 503 in production today.
+5. A deleted tenant's identities and e-mail addresses stay until the M12 cleanup.
+6. Secrets held by pending WhatsApp and Meta setup requests stay after offboarding (M12).
+7. **Decision needed (not decided here):** M11-15's recorded deviation: self-serve countries and the daily cap live in
+   configuration (`CRM_SELF_SERVE_COUNTRIES`, `CRM_SIGNUP_DAILY_CAP`, `CRM_HOSTING_COUNTRY`), not in the
+   operator-activated platform setting PADR-021 and PADR-060 describe. Either accept it (a 05f amendment) or ask for the
+   settings table.
+8. Run `set-plan` only after the previous release's copies have drained (they read plan1 from code).
+9. A tenant move makes the Location primary key `(tenant_id, id)` permanent (runbook note of M11-12).
+10. Q-052 (online payment provider) stays open; billing runs on the manual adapter (PADR-097).
+11. The holding reply's wording in Arabic and Hindi (and any other pack language).
+12. On a move the Unite links wait for a reconnect, and the first Unite load may make a second booking (M11-13
+    decision 8).
+13. Every decision taken as recommended on 2026-12-22 (task file, "Owner decisions" 1-9 and the per-task decisions of
+    M11-13 and M11-15) can be reversed.
 
 ## 6. Still to do for the close (orchestrator)
 
-1. Merge PR #242 (M11-14) and then this branch into `main`; update M11-14 in the task file, `STAGE17.md` and
-   `PROJECT_STATUS.md` after that merge.
+1. Merge PR #242 (M11-14) and its follow-up (the WhatsApp/Meta removal test, M11-14 status lines), then this branch;
+   mark M11-14 done after that. M11-16 done when the browser run passes.
 2. Independent review of the milestone (`independent-reviewer`): no critical or high gap open.
-3. The milestone-close browser run (not run by this task).
+3. The milestone-close browser run (GitHub run 51025099903, dispatched by the orchestrator; not run by this task).
 4. `release/M11`: fast-forward `prod` from `main` and tag, when 1-3 hold.
