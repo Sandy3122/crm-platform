@@ -1,24 +1,59 @@
-// M11-11 (PADR-030): the tenant export with each owning module's entity types, and (M11-12) the restore sinks of the
-// same entity types. The platform never reads a module's table by itself; the composition root hands it every module's
-// sources and sinks (the same pattern as the field-index backfill).
+// M11-11 (PADR-030): the tenant export with each owning module's entity types, and (M11-12, M11-13) the restore sinks of
+// the same entity types and the derived-data rebuilds a restore runs after its last batch. The platform never reads a
+// module's table by itself; the composition root hands it every module's sources, sinks and rebuilds (the same pattern
+// as the field-index backfill).
 // The API registers the kinds (POST /v1/exports enqueues the export), the worker registers the same kinds to run them.
-import { companyExportSources, companyRestoreSinks } from '../modules/company/index.ts';
-import { contactExportSources, contactRestoreSinks } from '../modules/contact/index.ts';
-import { conversationExportSources } from '../modules/conversation/index.ts';
-import { dealExportSources } from '../modules/deal/index.ts';
-import { inquiryExportSources } from '../modules/inquiry/index.ts';
-import { taskExportSources } from '../modules/task/index.ts';
+import {
+  COMPANY_SEARCH_REBUILD_KIND,
+  companyExportSources,
+  companyRestoreSinks,
+  companySearchRebuildKind,
+  enqueueCompanySearchRebuild,
+} from '../modules/company/index.ts';
+import {
+  CONTACT_SEARCH_REBUILD_KIND,
+  contactExportSources,
+  contactRestoreSinks,
+  contactSearchRebuildKind,
+  enqueueContactSearchRebuild,
+} from '../modules/contact/index.ts';
+import { conversationExportSources, conversationRestoreSinks } from '../modules/conversation/index.ts';
+import { dealExportSources, dealRestoreSinks } from '../modules/deal/index.ts';
+import {
+  enqueueInquirySearchRebuild,
+  INQUIRY_SEARCH_REBUILD_KIND,
+  inquiryExportSources,
+  inquiryRestoreSinks,
+  inquirySearchRebuildKind,
+} from '../modules/inquiry/index.ts';
+import { registerUniteKinds } from '../modules/integration/index.ts';
+import { taskExportSources, taskRestoreSinks } from '../modules/task/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
+import type { EventBus } from '../platform/events/index.ts';
 import {
   type ExportSource,
   platformExportSources,
   tenantExportCleanupKind,
   tenantExportKind,
 } from '../platform/export/index.ts';
+import { FIELD_INDEX_BACKFILL_KIND, requestFieldIndexRebuild } from '../platform/fields/index.ts';
 import type { Files } from '../platform/files/index.ts';
-import { platformRestoreSinks, type RestoreSink, useRestoreSinks } from '../platform/restore/index.ts';
+import { rebuildServiceRelationships } from '../platform/relationship/index.ts';
+import { enqueueRollupRebuild, ROLLUP_REBUILD_KIND } from '../platform/reporting/index.ts';
+import {
+  platformNotRestored,
+  platformRestoreSinks,
+  type RestoreRebuild,
+  type RestoreSink,
+  useDataMigrations,
+  useNotRestored,
+  useRestoreRebuilds,
+  useRestoreSinks,
+} from '../platform/restore/index.ts';
+import { requestConfirmationSweep, UNITE_POLL_KIND } from '../platform/unite/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
+import { registerFieldIndexBackfill } from './field-index.ts';
 
 export { TENANT_EXPORT_CLEANUP_KIND, TENANT_EXPORT_KIND } from '../platform/export/index.ts';
 
@@ -34,18 +69,90 @@ export const EXPORT_SOURCES: readonly ExportSource[] = [
 ];
 
 /**
- * M11-12: the entity types the restore and move tool loads back (part 1: configuration, contacts, companies), each
- * declared by its owner next to its export source.
+ * M11-12, M11-13: the entity types the restore and move tool loads back, each declared by its owner next to its export
+ * source. Every exported entity type is either here or in platformNotRestored (people invited again, reconnections).
  */
 export const RESTORE_SINKS: readonly RestoreSink[] = [
   ...platformRestoreSinks,
   ...contactRestoreSinks,
   ...companyRestoreSinks,
+  ...inquiryRestoreSinks,
+  ...dealRestoreSinks,
+  ...taskRestoreSinks,
+  ...conversationRestoreSinks,
 ];
 
-/** Hands the restore its sinks (the restore tool; registerTenantExport does it too, so export and restore go together). */
+/**
+ * M11-13 (PADR-021 step 4): the derived data a restore rebuilds after its last batch, each through its owner's existing
+ * rebuild: the service relationship projection directly (one SQL, from the bookings), and by queueing the owner's
+ * existing work kind the search rows of Contacts, Companies and Leads, the typed custom-field index, the reporting
+ * rollups (every key) and the Unite confirmation sweep (Unite-owned booking fields read again). The queued kinds hold
+ * while the tenant is in maintenance and run when it ends. No business event, no send.
+ */
+export const RESTORE_REBUILDS: readonly RestoreRebuild[] = [
+  {
+    name: 'service_relationships',
+    kinds: [],
+    run: (tx, c) => rebuildServiceRelationships(tx, c.clock),
+  },
+  {
+    name: 'search',
+    kinds: [CONTACT_SEARCH_REBUILD_KIND, COMPANY_SEARCH_REBUILD_KIND, INQUIRY_SEARCH_REBUILD_KIND],
+    async run(tx, c) {
+      await enqueueContactSearchRebuild(tx, c.registry, c.clock, c.correlationId);
+      await enqueueCompanySearchRebuild(tx, c.registry, c.clock, c.correlationId);
+      await enqueueInquirySearchRebuild(tx, c.registry, c.clock, c.correlationId);
+    },
+  },
+  {
+    name: 'field_index',
+    kinds: [FIELD_INDEX_BACKFILL_KIND],
+    async run(tx, c) {
+      await requestFieldIndexRebuild(tx, c.registry, c.clock, c.correlationId);
+    },
+  },
+  {
+    name: 'reporting',
+    kinds: [ROLLUP_REBUILD_KIND],
+    run: (tx, c) => enqueueRollupRebuild(tx, c.registry, c.clock, 'all', c.correlationId),
+  },
+  {
+    name: 'unite_confirmation_sweep',
+    kinds: [UNITE_POLL_KIND],
+    async run(tx, c) {
+      await requestConfirmationSweep(tx, c.registry, c.clock, c.correlationId);
+    },
+  },
+];
+
+/**
+ * Hands the restore its sinks, rebuilds and the entity types it never loads (the restore tool; registerTenantExport does
+ * it too, so export and restore go together). No module declares a data step for an older export yet (M11-13).
+ */
 export function registerTenantRestore(): void {
   useRestoreSinks(RESTORE_SINKS);
+  useRestoreRebuilds(RESTORE_REBUILDS);
+  useNotRestored(platformNotRestored);
+  useDataMigrations([]);
+}
+
+/**
+ * For a process that runs a restore but not the worker (the restore tool, tests): registers the work kinds the rebuilds
+ * queue that the registry does not hold yet, so they can be queued (the worker registers the same kinds to run them).
+ * The reporting rebuild kind comes with buildRuntime. The Unite kinds are registered without a host or a secret store:
+ * this process only queues them.
+ */
+export function registerRestoreRebuildKinds(
+  registry: WorkRegistry,
+  opts: { clock: Clock; bus: EventBus },
+): void {
+  const has = (name: string) => registry.all().some((k) => k.name === name);
+  if (!has(CONTACT_SEARCH_REBUILD_KIND)) registry.register(contactSearchRebuildKind());
+  if (!has(COMPANY_SEARCH_REBUILD_KIND)) registry.register(companySearchRebuildKind());
+  if (!has(INQUIRY_SEARCH_REBUILD_KIND)) registry.register(inquirySearchRebuildKind());
+  if (!has(FIELD_INDEX_BACKFILL_KIND)) registerFieldIndexBackfill(registry);
+  if (!has(UNITE_POLL_KIND)) registerUniteKinds(registry, { clock: opts.clock, bus: opts.bus });
+  if (!has(ROLLUP_REBUILD_KIND)) throw new Error('the reporting kinds come with buildRuntime');
 }
 
 export function registerTenantExport(
