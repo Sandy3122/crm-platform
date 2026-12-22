@@ -6,6 +6,7 @@ import {
   type IdentityKeys,
 } from '../../src/platform/identity/index.ts';
 import type {
+  AdminNoticeMail,
   InviteMail,
   LoginCodeMail,
   Mailer,
@@ -17,6 +18,8 @@ export class OutboxMailer implements Mailer {
   readonly sent: LoginCodeMail[] = [];
   readonly invites: InviteMail[] = [];
   readonly secondFactorNotices: SecondFactorChangedMail[] = [];
+  /** M11-04: the usage / renewal / lifecycle notices to tenant administrators (Mailer.sendAdminNotice) */
+  readonly adminNotices: AdminNoticeMail[] = [];
   async sendLoginCode(mail: LoginCodeMail): Promise<void> {
     this.sent.push(mail);
   }
@@ -25,6 +28,9 @@ export class OutboxMailer implements Mailer {
   }
   async sendSecondFactorChanged(mail: SecondFactorChangedMail): Promise<void> {
     this.secondFactorNotices.push(mail);
+  }
+  async sendAdminNotice(mail: AdminNoticeMail): Promise<void> {
+    this.adminNotices.push(mail);
   }
   /** the newest code sent to an address */
   codeFor(to: string): string {
