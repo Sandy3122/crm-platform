@@ -36,6 +36,7 @@ import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.
 import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
 import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes/service-clients.ts';
 import { registerSignInPolicyRoutes } from './routes/sign-in-policy.ts';
+import { registerUsageRoutes } from './routes/usage.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
 export const LIVENESS_PATH = '/livez';
@@ -298,6 +299,8 @@ export function buildServer(deps: {
   registerOperatorAccessLocationRoutes(app, { pipeline, clock });
   // The tenant's sign-in policy (M10-04b); the pipeline's sign-in second-factor gate enforces it on every request
   registerSignInPolicyRoutes(app, { pipeline, clock });
+  // M11-04: the plan's limits, this month's usage and WhatsApp volume (usage.view)
+  registerUsageRoutes(app, { pipeline, clock });
   // Custom field definitions (UI1-12)
   registerCustomFieldRoutes(app, {
     pipeline,
