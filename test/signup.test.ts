@@ -30,7 +30,7 @@ beforeAll(async () => {
   mail = new OutboxMailer();
   keys = testKeys();
   const clock = new TestClock();
-  settings = { countries: ['AE', 'IN'], dailyCap: 50, hostingCountry: 'IN' };
+  settings = { countries: ['AE', 'IN'], dailyCap: 50, hostingCountry: 'IN', mailsPerHour: 200 };
   const signup = createSignupService({ db: t.db, clock, mailer: mail, keys, settings });
   const identity = createEmailCodeProvider({ db: t.db, clock, mailer: mail, keys });
   api = await startApi(t.db, clock, { signup, identity, logSink: (line) => logLines.push(line) });
@@ -77,20 +77,22 @@ describe('options and the country rule', () => {
     expect(await res.json()).toEqual({ countries: ['AE', 'IN'], hosting_country: 'IN' });
     // configuration: a listed country without a locale pack stops the start
     expect(() =>
-      signupSettings({ signup: { countries: ['US'], dailyCap: 50, hostingCountry: 'IN' } }),
+      signupSettings({
+        signup: { countries: ['US'], dailyCap: 50, hostingCountry: 'IN', mailsPerHour: 200 },
+      }),
     ).toThrow(/locale pack/);
   });
 
   it('a country that is not offered is refused at start and at verify, and no code is mailed', async () => {
     const email = address('far');
-    const before = mail.sent.length;
+    const before = mail.signupSent.length;
     const res = await start(email, clinic('Far'), 'US');
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({
       code: 'bad_request',
       errors: [{ field: 'country', code: 'not_offered' }],
     });
-    expect(mail.sent.length).toBe(before);
+    expect(mail.signupSent.length).toBe(before);
     const v = await verify(email, '123456', 'Far Clinic', 'US');
     expect(v.status).toBe(400);
     // login CSRF: a form or text body is refused before anything runs
@@ -110,7 +112,7 @@ describe('verify provisions the clinic with the same command an operator uses', 
     const s = await start(email, name, 'AE');
     expect(s.status).toBe(202);
     expect(await s.json()).toEqual({});
-    const res = await verify(email, mail.codeFor(email), name, 'AE');
+    const res = await verify(email, mail.signupCodeFor(email), name, 'AE');
     expect(res.status).toBe(201);
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = (await res.json()) as {
@@ -156,7 +158,7 @@ describe('verify provisions the clinic with the same command an operator uses', 
       const email = address('race');
       const name = clinic('Race');
       await start(email, name);
-      const code = mail.codeFor(email);
+      const code = mail.signupCodeFor(email);
       const answers = await Promise.all(Array.from({ length: 5 }, () => verify(email, code, name)));
       const statuses = answers.map((r) => r.status).sort();
       expect(statuses).toEqual([201, 401, 401, 401, 401]);
@@ -198,7 +200,7 @@ describe('refusals are one answer', () => {
     const email = address('tries');
     const name = clinic('Tries');
     await start(email, name);
-    const first = mail.codeFor(email);
+    const first = mail.signupCodeFor(email);
     const bodies: string[] = [];
     const refused = async (res: Response) => {
       expect(res.status).toBe(401);
@@ -210,7 +212,7 @@ describe('refusals are one answer', () => {
 
     api.clock.advance(16 * 60_000);
     await start(email, name);
-    const code = mail.codeFor(email);
+    const code = mail.signupCodeFor(email);
     for (let i = 0; i < 4; i++) await refused(await verify(email, wrong(code), name));
     await refused(await verify(email, code === first ? wrong(code) : first, name)); // the voided older code
     await refused(await verify(email, code, name)); // five wrong tries killed it
@@ -244,12 +246,16 @@ describe('limits', () => {
       const people = [address('capa'), address('capb'), address('capc')];
       const names = [clinic('CapA'), clinic('CapB'), clinic('CapC')];
       for (const [i, p] of people.entries()) expect((await start(p, names[i] as string)).status).toBe(202);
-      const codes = people.map((p) => mail.codeFor(p));
+      const codes = people.map((p) => mail.signupCodeFor(p));
       expect((await verify(people[0] as string, codes[0] as string, names[0] as string)).status).toBe(201);
       expect((await verify(people[1] as string, codes[1] as string, names[1] as string)).status).toBe(201);
       const capped = await verify(people[2] as string, codes[2] as string, names[2] as string);
       expect(capped.status).toBe(429);
       expect(Number(capped.headers.get('retry-after'))).toBe(14 * 3600); // to 2026-01-21T00:00Z
+      // review L1: a full day answers the same 429 for a wrong code (the cap is checked before the code)
+      const wrongWhileFull = await verify(people[2] as string, wrong(codes[2] as string), names[2] as string);
+      expect(wrongWhileFull.status).toBe(429);
+      expect(Number(wrongWhileFull.headers.get('retry-after'))).toBe(14 * 3600);
       expect(await tenantsNamed(names[2] as string)).toEqual([]);
       const next = await start(address('capd'), clinic('CapD'));
       expect(next.status).toBe(429);
@@ -257,12 +263,47 @@ describe('limits', () => {
       api.clock.set('2026-01-21T00:01:00Z');
       expect((await start(people[2] as string, names[2] as string)).status).toBe(202);
       expect(
-        (await verify(people[2] as string, mail.codeFor(people[2] as string), names[2] as string)).status,
+        (await verify(people[2] as string, mail.signupCodeFor(people[2] as string), names[2] as string))
+          .status,
       ).toBe(201);
     } finally {
       settings.dailyCap = 50;
     }
   });
+});
+
+describe('signup mail', () => {
+  it('uses its own template, and above the hourly platform cap every start is the same 429', async () => {
+    const loginBefore = mail.sent.length;
+    const email = address('tmpl');
+    expect((await start(email, clinic('Tmpl'))).status).toBe(202);
+    expect(mail.signupCodeFor(email)).toMatch(/^[0-9]{6}$/);
+    expect(mail.sent.length).toBe(loginBefore); // never the sign-in template
+    api.clock.advance(61 * 60_000); // an empty hour
+    settings.mailsPerHour = 3;
+    try {
+      for (let i = 0; i < 3; i++) expect((await start(address('hour'), clinic('Hour'))).status).toBe(202);
+      const signupBefore = mail.signupSent.length;
+      const answers = [
+        await capture(`${api.base}/v1/signup/start`, startBody(address('hourx'), 'Hour X')),
+        await capture(`${api.base}/v1/signup/start`, startBody(address('houry'), 'Hour Y')),
+      ].map(stable);
+      expect(answers[0]?.status).toBe(429);
+      expect(answers[1]).toEqual(answers[0]);
+      expect(Number(answers[0]?.headers.find(([k]) => k === 'retry-after')?.[1])).toBe(3600);
+      expect(mail.signupSent.length).toBe(signupBefore);
+      api.clock.advance(60 * 60_000 + 1000); // the hour passed
+      expect((await start(address('hourz'), clinic('Hour'))).status).toBe(202);
+    } finally {
+      settings.mailsPerHour = 200;
+    }
+  });
+});
+
+const startBody = (email: string, clinic_name: string, country = 'IN') => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ email, clinic_name, country }),
 });
 
 describe('enumeration and privacy', () => {
@@ -272,7 +313,7 @@ describe('enumeration and privacy', () => {
     await addStaffMember(t.db, keys, { tenantId: owner.tenantId, email: known });
     const unknown = address('unknown');
     const name = clinic('Twin');
-    const before = mail.sent.length;
+    const before = mail.signupSent.length;
     const body = (email: string) => ({
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -282,17 +323,24 @@ describe('enumeration and privacy', () => {
     const b = stable(await capture(`${api.base}/v1/signup/start`, body(unknown)));
     expect(a.status).toBe(202);
     expect(b).toEqual(a);
-    expect(mail.sent.length).toBe(before + 2); // both are mailed: a signup makes a new clinic for anyone
+    expect(mail.signupSent.length).toBe(before + 2); // both are mailed: a signup makes a new clinic for anyone
 
     // the signup code is not a sign-in code
     expect(
-      (await post(api.base, '/v1/auth/session', { email: known, code: mail.codeFor(known) })).status,
+      (await post(api.base, '/v1/auth/session', { email: known, code: mail.signupCodeFor(known) })).status,
     ).toBe(401);
     // a person who already works somewhere still gets a NEW clinic
-    const res = await verify(known, mail.codeFor(known), name, 'IN');
+    const res = await verify(known, mail.signupCodeFor(known), name, 'IN');
     expect(res.status).toBe(201);
     const made = ((await res.json()) as { tenant_id: string }).tenant_id;
     expect(made).not.toBe(owner.tenantId);
+    // review L4: that session reads only the new clinic, never the person's existing tenant
+    const cookie = cookieFrom(res);
+    const locs = (await (await fetch(`${api.base}/v1/locations`, { headers: { cookie } })).json()) as {
+      data: { id: string; name: string }[];
+    };
+    expect(locs.data.map((l) => l.name)).toEqual([name]);
+    expect(locs.data.map((l) => l.id)).not.toContain(owner.locationIds[0]);
   });
 
   it('no address or clinic name in any log line; addresses are stored only as hashes or sealed', async () => {
