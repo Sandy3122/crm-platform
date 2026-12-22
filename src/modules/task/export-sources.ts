@@ -1,6 +1,7 @@
 // The Task module's entity type in the tenant export (M11-11, PADR-030): Tasks, allow-listed columns.
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
 import { type RestoreSink, sourceOf, tableSink } from '../../platform/restore/index.ts';
+import { markOverdueRaised } from './overdue.ts';
 
 export const taskExportSources: readonly ExportSource[] = [
   tableSource({
@@ -19,6 +20,7 @@ export const taskExportSources: readonly ExportSource[] = [
       'completion_note',
       'origin',
       'booking_id',
+      'workflow_run_id',
       'done_at',
       'done_by',
       'cancelled_at',
@@ -29,21 +31,31 @@ export const taskExportSources: readonly ExportSource[] = [
   }),
 ];
 
+const base: RestoreSink = tableSink(sourceOf(taskExportSources, 'tasks'), {
+  stage: 5,
+  erasedRefs: ['contact_id'],
+  requires: [
+    { column: 'location_id', table: 'platform.location' },
+    { column: 'contact_id', table: 'contact.contact' },
+    { column: 'inquiry_id', table: 'inquiry.inquiry' },
+    { column: 'booking_id', table: 'platform.booking' },
+  ],
+  clearOnMove: ['assignee_membership_id', 'done_by'],
+  feed: 'task',
+});
+
 /**
  * The restore sink (M11-13): a Task after its Contact, Lead and Booking. A Task of an erased Contact is skipped; on a
- * move the source's Membership ids (assignee, who completed it) are not carried. A restored Task sends nothing.
+ * move the source's Membership ids (assignee, who completed it) are not carried. A restored Task sends nothing, and one
+ * already past its due time does not raise `task.overdue` after the reopening (M12-03): that would start workflows.
  */
 export const taskRestoreSinks: readonly RestoreSink[] = [
-  tableSink(sourceOf(taskExportSources, 'tasks'), {
-    stage: 5,
-    erasedRefs: ['contact_id'],
-    requires: [
-      { column: 'location_id', table: 'platform.location' },
-      { column: 'contact_id', table: 'contact.contact' },
-      { column: 'inquiry_id', table: 'inquiry.inquiry' },
-      { column: 'booking_id', table: 'platform.booking' },
-    ],
-    clearOnMove: ['assignee_membership_id', 'done_by'],
-    feed: 'task',
-  }),
+  {
+    ...base,
+    async load(tx, rows, ctx) {
+      const loaded = await base.load(tx, rows, ctx);
+      await markOverdueRaised(tx, loaded.ids ?? [], ctx.now);
+      return loaded;
+    },
+  },
 ];

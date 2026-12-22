@@ -56,6 +56,22 @@ interface Due {
   key: string;
 }
 
+/** The event key of a Task (`t`) and its due time: computed in SQL, once, so a read and a write never disagree on it. */
+const DUE_KEY = sql<string>`md5('task.overdue:' || t.id::text || ':' || (extract(epoch from t.due_at) * 1000)::bigint::text)::uuid::text`;
+
+/**
+ * Marks the due times of these Tasks that have passed as already raised, without an event (M12-03: a restore writes a Task
+ * with the origin it had, so the origin rule above cannot see it). In the transaction that loads them.
+ */
+export async function markOverdueRaised(tx: TenantTx, ids: readonly string[], now: Date): Promise<void> {
+  if (ids.length === 0) return;
+  const r = await sql<{ key: string }>`
+    select ${DUE_KEY} as key from task.task t
+     where t.id = any(${[...ids]}::uuid[]) and t.state = 'open' and t.due_at <= ${now}
+       and t.due_at > ${new Date(now.getTime() - TASK_OVERDUE_LOOKBACK_MS)}`.execute(tx.db);
+  for (const { key } of r.rows) await consumeOnce(tx, TASK_OVERDUE_CONSUMER, key, async () => {});
+}
+
 /**
  * One pass: raise `task.overdue` for up to `batch` open Tasks whose due time has passed and was not raised yet. In the
  * caller's tenant transaction. Answers how many were raised.
@@ -67,13 +83,11 @@ export async function raiseOverdueTasks(
 ): Promise<number> {
   const now = deps.clock.now();
   const since = new Date(now.getTime() - TASK_OVERDUE_LOOKBACK_MS);
-  // the key is computed in SQL, once, so the read and the write can never disagree on it
   const r = await sql<Due>`
     select t.id, t.version, t.origin, r.chain_depth as run_depth, d.key
       from task.task t
       cross join lateral (
-        select md5('task.overdue:' || t.id::text || ':' || (extract(epoch from t.due_at) * 1000)::bigint::text)::uuid::text
-          as key) d
+        select ${DUE_KEY} as key) d
       left join platform.workflow_run r on r.id = t.workflow_run_id
      where t.state = 'open'
        and t.due_at is not null
