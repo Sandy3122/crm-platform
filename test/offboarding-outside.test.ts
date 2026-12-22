@@ -351,6 +351,7 @@ describe('step 5 removes the tenant at the outside messaging systems and nothing
       clock,
       files: filesHelper,
       outside: steps(),
+      acceptNotExported: true,
     });
     expect(report.alreadyDeleted).toBe(false);
     // the report counts what each outside system removed: two WhatsApp connections, one Page, no Unite credential

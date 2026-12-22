@@ -26,7 +26,9 @@ npm run ops:offboard-tenant -- request --tenant <id> --operator <you> --ticket <
 npm run ops:offboard-tenant -- freeze  --tenant <id> --operator <you> --ticket <OPS-1234> --confirm
 npm run ops:offboard-tenant -- export  --tenant <id> --admin <membership id> --operator <you> --ticket <OPS-1234> --confirm
 npm run ops:offboard-tenant -- confirm --tenant <id> --sha256 <hex> --operator <you> --ticket <OPS-1234> --confirm
-npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234> --confirm
+npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234>
+    # prints what will be lost; nothing is deleted. Read step 5, get the clinic's written yes, and only then:
+npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234> --accept-data-not-in-export --confirm
 ```
 
 1. **request**: records the verified request. Refused (`retention_hold`) while any retention hold is open: the hold's
@@ -41,7 +43,15 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    allowed.
 5. **delete**: refused (`waiting_period`) before that day, again if a retention hold was placed meanwhile, if the
    receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured while
-   exports exist (`files_unavailable`). It drops the tenant's queued work, disconnects WhatsApp (Gallabox webhook and
+   exports exist (`files_unavailable`).
+   - **The export is not complete.** It does not hold message bodies, workflows, forms and some other data, and this
+     step deletes them for good. Run `delete` without `--confirm` first: it prints the list. Send that list to the clinic
+     in the ticket and wait for a written yes. Only then run it with `--accept-data-not-in-export --confirm`;
+     without the first flag the command refuses (`export_incomplete`) and deletes nothing. What was accepted is kept in the offboarding record. To continue
+     a deletion that stopped half way you do not need the flag again, unless the list has grown since (a newer release):
+     then it refuses until the clinic agreed to the new list too.
+
+   It drops the tenant's queued work, disconnects WhatsApp (Gallabox webhook and
    secret), unsubscribes the Meta Pages and removes their tokens, removes the Unite credentials, deletes the tenant's
    files and every row of the tenant except invoices, bundles, payments, holds and the offboarding record (PADR-097).
    The tenant row stays as a tombstone (`deleted`): its id is never used again and every request for it answers like

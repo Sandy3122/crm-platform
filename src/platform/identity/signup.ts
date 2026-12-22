@@ -15,8 +15,10 @@ import {
   emailHash,
   type HmacKeys,
   limitedFor,
+  mac,
   newCode,
   type PlatformDb,
+  recent,
   recordAttempt,
   sweepStale,
 } from './codes.ts';
@@ -54,7 +56,16 @@ export interface SignupCodeDeps {
   keys: HmacKeys;
   /** called with no detail when a mail could not be sent (log an event code; never the address) */
   onMailFailure?: () => void;
+  /** called when a signup limit below refused a signup (M11-18): which one only, never who asked */
+  onCapReached?: (cap: SignupCap) => void;
 }
+
+/**
+ * The limits an operator must hear about: clinics made per UTC day and code mails per hour (both platform-wide), and
+ * clinics made from one client address per day (with a wrong proxy-hop setting every caller looks like one address, and
+ * this limit would lock out the whole platform).
+ */
+export type SignupCap = 'daily_cap' | 'mail_cap' | 'address_cap';
 
 /** A clinic name the request schema let through but that is not a name: blank after trimming, or a control character. */
 export class InvalidClinicName extends Error {
@@ -93,6 +104,22 @@ async function madeToday(tx: PlatformDb, now: Date): Promise<number> {
 }
 
 /**
+ * M11-18: clinics one client address may make in 24 hours, so one person with many mail addresses cannot use up the
+ * platform's day. Ten leaves room for clinics behind one shared address. Counted in iam.login_attempt (kept 24 hours)
+ * under its own keyed hash; a claim adds one row.
+ */
+export const SIGNUPS_PER_SOURCE_PER_DAY = 10;
+const DAY_MS = 86_400_000;
+const madeKey = (keys: HmacKeys, source: string): Buffer => mac(keys, 'signup_made_source', source);
+
+/** Seconds until this client address may make a clinic again, or null when it may now. */
+async function sourceCapped(tx: PlatformDb, key: Buffer, now: Date): Promise<number | null> {
+  const made = await recent(tx, 'request', 'source', key, new Date(now.getTime() - DAY_MS));
+  if (made.n < SIGNUPS_PER_SOURCE_PER_DAY || made.oldest === null) return null;
+  return Math.max(1, Math.ceil((made.oldest.getTime() + DAY_MS - now.getTime()) / 1000));
+}
+
+/**
  * M11-15 review L2: the platform-wide hourly cap on signup code mails: when the codes issued in the last hour reached
  * it, the seconds until the oldest of them leaves the hour (at least 1); else null. Counts challenge rows (kept 24 h).
  */
@@ -112,7 +139,8 @@ const HOUR_MS = 3_600_000;
 
 /**
  * POST /v1/signup/start, the code half: refuses when today's cap of made tenants is reached or the platform's hourly
- * cap of signup mails is (both platform-wide answers, the same for every caller), or when the address or the client
+ * cap of signup mails is (both platform-wide answers, the same for every caller), when the client address
+ * made its clinics of the day (SIGNUPS_PER_SOURCE_PER_DAY; these three are reported to onCapReached), or when the address or the client
  * address asked too often; otherwise stores a signup challenge and mails the code (its own fixed text). Known and unknown addresses get the same work and the same answer (a signup makes a NEW
  * clinic, so a person who already works somewhere gets a code too). `email` must already be normalised.
  */
@@ -123,14 +151,26 @@ export async function beginSignupCode(
   const { db, clock, keys } = deps;
   const emailH = emailHash(keys, input.email);
   const attempts = attemptKeys(keys, 'signup', input.email, input.source);
+  const madeBySource = madeKey(keys, input.source);
   const code = newCode();
   const now = clock.now();
+  let cap: SignupCap | null = null;
 
   const out = await db.withPlatform(async ({ db: tx }): Promise<SignupStart> => {
-    if ((await madeToday(tx, now)) >= input.dailyCap)
+    if ((await madeToday(tx, now)) >= input.dailyCap) {
+      cap = 'daily_cap';
       return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
+    }
     const mailsWait = await mailsCapped(tx, now, input.mailsPerHour);
-    if (mailsWait !== null) return { status: 'rate_limited', retryAfterSeconds: mailsWait };
+    if (mailsWait !== null) {
+      cap = 'mail_cap';
+      return { status: 'rate_limited', retryAfterSeconds: mailsWait };
+    }
+    const sourceWait = await sourceCapped(tx, madeBySource, now);
+    if (sourceWait !== null) {
+      cap = 'address_cap';
+      return { status: 'rate_limited', retryAfterSeconds: sourceWait };
+    }
     const retryAfterSeconds = await limitedFor(tx, 'request', attempts, now);
     await recordAttempt(tx, 'request', attempts, now);
     await sweepStale(tx, now);
@@ -148,6 +188,7 @@ export async function beginSignupCode(
       .execute();
     return { status: 'accepted' };
   });
+  if (cap !== null) deps.onCapReached?.(cap);
   if (out.status === 'accepted')
     void deps.mailer.sendSignupCode({ to: input.email, code }).catch(() => deps.onMailFailure?.());
   return out;
@@ -167,27 +208,44 @@ export type SignupClaim =
  * others find the code used and are refused. A cap reached at verify leaves the code unused. `email` must be normalised.
  */
 export async function claimSignupCode(
-  deps: Pick<SignupCodeDeps, 'db' | 'clock' | 'keys'>,
+  deps: Pick<SignupCodeDeps, 'db' | 'clock' | 'keys' | 'onCapReached'>,
   input: { email: string; code: string; source: string; dailyCap: number },
 ): Promise<SignupClaim> {
   const { db, clock, keys } = deps;
   const emailH = emailHash(keys, input.email);
   const attempts = attemptKeys(keys, 'signup', input.email, input.source);
   const supplied = codeHash(keys, emailH, input.code);
+  const madeBySource = madeKey(keys, input.source);
   const now = clock.now();
+  let cap: SignupCap | null = null;
 
-  return db.withPlatform(async ({ db: tx }): Promise<SignupClaim> => {
+  const out = await db.withPlatform(async ({ db: tx }): Promise<SignupClaim> => {
     const retryAfterSeconds = await limitedFor(tx, 'verify_failed', attempts, now);
     if (retryAfterSeconds !== null) return { status: 'rate_limited', retryAfterSeconds };
     // review L1: a full day answers the same 429 for a right and a wrong code (and counts no failed try)
-    if ((await madeToday(tx, now)) >= input.dailyCap)
+    if ((await madeToday(tx, now)) >= input.dailyCap) {
+      cap = 'daily_cap';
       return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
+    }
+    // the client address's own day, also before the code is looked at
+    const sourceWait = await sourceCapped(tx, madeBySource, now);
+    if (sourceWait !== null) {
+      cap = 'address_cap';
+      return { status: 'rate_limited', retryAfterSeconds: sourceWait };
+    }
     const challenge = await checkCode(tx, { purpose: 'signup', emailH, supplied, attempts, now });
     if (!challenge) return { status: 'refused' };
 
     await sql`select pg_advisory_xact_lock(${CAP_LOCK})`.execute(tx);
-    if ((await madeToday(tx, now)) >= input.dailyCap)
+    if ((await madeToday(tx, now)) >= input.dailyCap) {
+      cap = 'daily_cap';
       return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
+    }
+    const sourceFull = await sourceCapped(tx, madeBySource, now);
+    if (sourceFull !== null) {
+      cap = 'address_cap';
+      return { status: 'rate_limited', retryAfterSeconds: sourceFull };
+    }
 
     const tenantId = uuidv7();
     const used = await tx
@@ -197,6 +255,12 @@ export async function claimSignupCode(
       .where('consumed_at', 'is', null)
       .executeTakeFirst();
     if (used.numUpdatedRows !== 1n) return { status: 'refused' };
+    await tx
+      .insertInto('iam.login_attempt')
+      .values({ kind: 'request', scope: 'source', key_hash: madeBySource, at: now })
+      .execute();
     return { status: 'claimed', tenantId, challengeId: challenge.id };
   });
+  if (cap !== null) deps.onCapReached?.(cap);
+  return out;
 }

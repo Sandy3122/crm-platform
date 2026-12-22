@@ -19,10 +19,12 @@ import {
   beginSignupCode,
   claimSignupCode,
   cleanClinicName,
+  type SignupCap,
   type SignupService,
   type SignupVerify,
 } from '../platform/identity/signup.ts';
 import { findPack, packCountries } from '../platform/locale/index.ts';
+import type { BoundLogger, MetricsRegistry } from '../platform/log/index.ts';
 import type { Mailer } from '../platform/mail/index.ts';
 import { provisionTenantForEmailAdmin } from './provision.ts';
 
@@ -57,6 +59,30 @@ export function signupSettings(config: Pick<Config, 'signup'>): SignupSettings {
   };
 }
 
+const CAP_LOG_EVERY_MS = 3_600_000;
+
+/**
+ * M11-18: the operator's signal that a signup limit turned somebody away (real clinics may be locked out): an event code
+ * with the limit that was reached (PADR-059). The counter counts every refusal; the log has at most one line per limit
+ * per hour and process, so a flood of refused signups is not a flood of lines. Never an address, a clinic or a sender.
+ */
+export function signupCapAlert(
+  log: BoundLogger,
+  metrics: MetricsRegistry,
+  clock: Clock,
+): (cap: SignupCap) => void {
+  const lastLogged = new Map<SignupCap, number>();
+  const refused = metrics.counter('signup_cap_refused_total', ['kind']);
+  return (cap) => {
+    refused.inc({ kind: cap });
+    const now = clock.now().getTime();
+    const last = lastLogged.get(cap);
+    if (last !== undefined && now - last < CAP_LOG_EVERY_MS) return;
+    lastLogged.set(cap, now);
+    log.error('signup.cap_reached', { reason_code: cap });
+  };
+}
+
 export function createSignupService(deps: {
   db: Database;
   clock: Clock;
@@ -65,6 +91,8 @@ export function createSignupService(deps: {
   settings: SignupSettings;
   /** an event code only (never the address or the code) when the code mail could not be sent */
   onMailFailure?: () => void;
+  /** a signup limit refused a signup (signupCapAlert): which limit only */
+  onCapReached?: (cap: SignupCap) => void;
   /** an event code and the tenant id only, when provisioning a claimed signup failed (repair: create-tenant --resume) */
   onProvisionFailure?: (tenantId: string, error: unknown) => void;
 }): SignupService {
@@ -85,6 +113,7 @@ export function createSignupService(deps: {
           mailer: deps.mailer,
           keys,
           ...(deps.onMailFailure ? { onMailFailure: deps.onMailFailure } : {}),
+          ...(deps.onCapReached ? { onCapReached: deps.onCapReached } : {}),
         },
         { email, source, dailyCap: settings.dailyCap, mailsPerHour: settings.mailsPerHour },
       );
@@ -102,7 +131,7 @@ export function createSignupService(deps: {
         throw e;
       }
       const claim = await claimSignupCode(
-        { db, clock, keys },
+        { db, clock, keys, ...(deps.onCapReached ? { onCapReached: deps.onCapReached } : {}) },
         { email, code, source, dailyCap: settings.dailyCap },
       );
       if (claim.status !== 'claimed') return claim;

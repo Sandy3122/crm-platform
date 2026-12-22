@@ -26,11 +26,15 @@
 //      the typed field index and reporting rollups by queueing the owning module's existing work kind, which holds
 //      while the tenant is in maintenance and runs when it ends). No Unite poll is queued: the bookings' Unite links
 //      are restored with them, so the next scheduled poll finds every restored appointment already linked;
-//   7. the restore marker on the target tenant and one audit row (`tenant.restored`, ids and counts only).
+//   7. M11-18: the call list. PADR-058 D 4 asks to set a skipped reminder up again (at most once, while its time is still
+//      ahead) and to list the rest. ONLY THE LIST IS BUILT: nothing sets a reminder up again, so every booking of the
+//      target still to come is reported by id and start time for the clinic to check, the ones this run put back marked;
+//   8. the restore marker on the target tenant and one audit row (`tenant.restored`, ids and counts only).
 // A dry run (confirm false) does 1-3 and counts the rows each entity would load (less the erased ones); it writes nothing.
 // Entity types a restore never loads are named in the report with the reason (NotRestoredReason): people are invited
 // again, connections whose secrets never leave are connected again; a move also leaves the in-place-only entities.
 import { createHash } from 'node:crypto';
+import { type BookingToCall, bookingsToCall } from '../booking/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import {
@@ -142,6 +146,12 @@ export interface RestoreReport {
   migrated: Record<string, number>;
   /** the derived-data rebuilds run (empty on a dry run) */
   rebuilt: string[];
+  /**
+   * M11-18: every booking of the target still to come, first to last (ids and start times only, never cut), for the clinic
+   * to check and call: a restored one has no reminder. More than the restored ones, never fewer (see bookingsToCall).
+   * Null on a dry run.
+   */
+  callList: BookingToCall[] | null;
   /** the restore marker was written (false on a dry run) */
   marked: boolean;
 }
@@ -485,6 +495,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     .sort();
   const migrated: Record<string, number> = {};
   const rebuilt: string[] = [];
+  let callList: BookingToCall[] | null = null;
   let marked = false;
   if (r.confirm) {
     // a move: the source's ledger is read once more after the last batch (the source's ledger cannot be read inside the
@@ -515,6 +526,13 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           rebuilt.push(rb.name);
         }
       });
+    // before the marker: a run that cannot make the list is not a finished restore, and is run again
+    callList = await db.withTenant(r.target, (tx) =>
+      bookingsToCall(tx, deps.clock, {
+        bookingIds: insertedIds.get('bookings') ?? [],
+        attendeeIds: insertedIds.get('booking_attendees') ?? [],
+      }),
+    );
     marked = await markRestored(db, {
       tenantId: r.target,
       exportId: r.exportId,
@@ -522,7 +540,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       mode: r.mode,
       ...(r.operator !== undefined ? { operator: r.operator } : {}),
       ...(r.ticket !== undefined ? { ticket: r.ticket } : {}),
-      counts: { ...perEntity, erased_records_skipped: erasedRecords.size },
+      counts: { ...perEntity, erased_records_skipped: erasedRecords.size, bookings_to_call: callList.length },
       clock: deps.clock,
     });
     // the marker is written only while the target is still active in maintenance
@@ -543,6 +561,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     notRestored,
     migrated,
     rebuilt,
+    callList,
     marked,
   };
 }
