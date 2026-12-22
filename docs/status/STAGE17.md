@@ -1117,3 +1117,8 @@ Owner decisions recorded:
     was opened. Found on the way and added as tasks: M12-02d (the
     export of a move is made before the freeze) and M12-02e (the new tenant cannot connect the number or Page). Until M12-02b
     to 02e and M12-06b are merged: no move of a real clinic.
+97. **M12-07 built 2026-12-23, in review (branch `m12-07-offboarding-secrets`, no migration).** Deleting a clinic now also removes the
+    stored keys and tokens of WhatsApp and Meta setups that never finished, always before their rows, and its whole files folder; it is
+    refused without a files helper. Raw WhatsApp messages of a moved-out clinic are cleared after 30 days in maintenance and while it is
+    offboarded. A message never processed is kept until the deletion and reported daily, as for every clinic. Tests show that
+    deleting the old clinic does not touch the number or Page of the new one.
