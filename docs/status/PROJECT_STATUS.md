@@ -102,6 +102,7 @@ owner's settings.
 | Live Meta lead ads and a real WhatsApp number | Built and tested on simulators only | Owner |
 | Revenue reports (Q-018) | Built but hidden until the Unite finance link is verified | Owner |
 | Go-live settings: SMTP mail, identity keys, operator issuers | Set at deployment; production refuses to start without some of them | Owner |
+| Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
 | Web bundle size | 556.6 of 560 kB at the M11 close; new screens may cross the limit | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
