@@ -1019,6 +1019,11 @@ Owner decisions recorded:
     checksums; files download only through the API and are re-checked. It needs export rights plus every field-read
     right, at most 10 a day (plan1), works while suspended, waits in maintenance. Production has no file storage yet
     (S3 adapter), so there the routes answer 503 until it exists.
+83. **M11-16 part B done 2026-12-22 (branch `m11-16b-standing-locations`, no migration).** Staff see a bar when the
+    workspace is suspended or in maintenance, and refused changes say why in plain words. Admins get a first-run
+    checklist on Today: add a second Location (new `POST /v1/locations`, plan-capped), invite staff, connect WhatsApp,
+    open the Inbox. A new read, GET /v1/auth/session/standing, says the tenant's standing. Bundle 559.15 of 560 kB: the signup pages
+    (after M11-15) need room found first.
 84. **M11-12 done 2026-12-22 (branch `m11-12-restore`, migration 000069).** The operator can load a tenant's export
     back into the same tenant (in maintenance) or into a new empty one: configuration, contacts and companies with the
     same ids; erased people stay erased; no events or sends; every file checked before any write; a second run changes

@@ -14,13 +14,18 @@ import { DashboardGrid, DashboardSection, StatCard } from '@/components/patterns
 import { Badge } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
 import { t } from '@/records/t';
+import { FirstRunChecklist } from './first-run';
 
 export function Component() {
   return (
     <div className="flex flex-col gap-6 p-6">
       {/* Greeting */}
       <div>
-        <h1 className="text-[length:var(--text-2xl)] font-semibold text-[var(--color-ink)]">
+        <h1
+          id="today-title"
+          tabIndex={-1}
+          className="text-[length:var(--text-2xl)] font-semibold text-[var(--color-ink)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+        >
           {t('today.title', 'Today')}
         </h1>
         <p className="mt-0.5 text-[length:var(--text-sm)] text-[var(--color-muted)]">
@@ -30,6 +35,8 @@ export function Component() {
           )}
         </p>
       </div>
+
+      <FirstRunChecklist />
 
       {/* Stat cards */}
       <DashboardGrid>

@@ -26,7 +26,8 @@ const HOLIDAY_DATE = /^(\d{4}-)?(\d{2})-(\d{2})$/;
 const MAX_HOLIDAYS = 200;
 const MAX_RANGES_PER_DAY = 4;
 
-function isTimeZone(zone: unknown): boolean {
+/** An IANA time zone the runtime knows (the one check for every time zone a tenant gives). */
+export function isTimeZone(zone: unknown): boolean {
   if (typeof zone !== 'string' || zone === '') return false;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: zone });

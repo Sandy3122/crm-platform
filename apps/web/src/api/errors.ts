@@ -203,6 +203,17 @@ export function fieldMessage(code: string): string {
   }
 }
 
+/** The one set of words for a suspended workspace: the bar, a refused change and the session check use it (M11-16). */
+export const suspendedWords = (): string =>
+  t(
+    'api.problem.suspended',
+    'This workspace is suspended. You can read and export your data; changes are turned off. Ask your platform operator to reactivate it.',
+  );
+
+/** The one set of words for maintenance: the bar and a refused change (503 tenant_maintenance) use it (M11-16). */
+export const maintenanceWords = (): string =>
+  t('api.problem.maintenance', 'Maintenance in progress. You can read; changes are paused until it ends.');
+
 /** The one sentence for 412 (someone else saved first), everywhere it is shown: forms, the Archive message, form-pattern. */
 export const CONFLICT = (): string =>
   t(
@@ -232,7 +243,9 @@ export function problemMessage(e: ApiError): string {
         'Your workspace asks for a second factor before you can go on. Confirm it’s you, then try again.',
       );
     case 'tenant_suspended':
-      return t('api.problem.suspended', 'This organisation’s account is suspended.');
+      return suspendedWords();
+    case 'tenant_maintenance':
+      return maintenanceWords();
     case 'not_found':
       return t('api.problem.notFound', 'This record does not exist or you cannot see it.');
     case 'csrf_token_invalid':

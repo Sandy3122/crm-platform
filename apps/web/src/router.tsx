@@ -10,11 +10,13 @@ import {
   useRevalidator,
   useRouteError,
 } from 'react-router';
-import { loadSession } from '@/api/auth';
-import { ApiError, problemMessage } from '@/api/errors';
+import { loadSession, logout } from '@/api/auth';
+import { ApiError, problemMessage, suspendedWords } from '@/api/errors';
 import { sessionStore, signInContext } from '@/api/session';
+import { isSuspendedSessionCheck } from '@/api/standing';
 import { AppShell } from '@/components/layout/app-shell';
 import { ErrorState } from '@/components/patterns/states';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { label } from '@/nav/labels';
 import { appRoutes, type RouteHandle } from '@/nav/routes';
@@ -64,6 +66,27 @@ function SessionCheck() {
 function SessionCheckError() {
   const error = useRouteError();
   const { revalidate, state } = useRevalidator();
+  // a member who is not an administrator of a suspended workspace: say so and offer sign-out, never a retry loop
+  if (isSuspendedSessionCheck(error)) {
+    const signOut = () => {
+      void logout()
+        .catch(() => undefined)
+        .finally(() => window.location.assign('/sign-in'));
+    };
+    return (
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-2 bg-[var(--color-canvas)] p-4">
+        <ErrorState
+          variant="full-page"
+          title={t('session.suspended', 'This workspace is suspended')}
+          description={suspendedWords()}
+          className="min-h-0"
+        />
+        <Button variant="outline" onPress={signOut}>
+          {t('session.signOut', 'Sign out')}
+        </Button>
+      </main>
+    );
+  }
   const description =
     error instanceof ApiError
       ? problemMessage(error)

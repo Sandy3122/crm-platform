@@ -12,6 +12,7 @@ import createClient, { type Middleware } from 'openapi-fetch';
 import { ApiError, apiErrorFrom } from './errors';
 import type { paths } from './schema.gen';
 import { sessionStore } from './session';
+import { isChange, noteAccepted, noteRefusal } from './standing';
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 /**
@@ -114,6 +115,12 @@ export function createApiClient(opts: ApiClientOptions = {}) {
     async onResponse({ request, response, schemaPath }) {
       if (response.status === 401 && !SIGN_IN.has(schemaPath)) opts.onSessionEnded?.();
       if (response.ok && VERIFY.has(schemaPath)) opts.onPolicyHold?.(false);
+      // the workspace's standing (suspended, maintenance): a refused change shows the bar, an accepted one removes it
+      if (response.ok && isChange(request.method, schemaPath)) noteAccepted();
+      if ((response.status === 403 || response.status === 503) && !SAFE.has(request.method)) {
+        const refused = await apiErrorFrom(response);
+        noteRefusal(response.status, refused.code, refused.retryAfter);
+      }
       // a read that is answered means the session is not held (any more): another tab verified, or an admin loosened
       // the policy. Without this a late or polling read could keep the dialog open after the hold is over.
       if (response.ok && request.method === 'GET' && !HELD_OK.some((p) => schemaPath.startsWith(p)))

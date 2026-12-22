@@ -448,7 +448,7 @@ signed in. No personal data in URLs or logs.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M11-16 Signup, billing and suspension screens
-Status: in progress (Claude Code; part A billing screen merged) · Depends on: M11-15 · Migration: no
+Status: in progress (Claude Code; parts A and B merged, signup pages left) · Depends on: M11-15 · Migration: no
 Steps: public signup pages (details, country with the hosting country shown, code), the first-run checklist (add a
 Location through a new `POST /v1/locations` (permission `locations.manage`) over the capped `createLocation` of M11-03, invite staff, connect WhatsApp through the existing screen, send a first message); Settings > Billing (bundle,
 days left, invoices); a suspended-tenant banner and read-only state for admins; maintenance notice.
@@ -464,6 +464,22 @@ reviewer's edge cases (`class-merge.test.ts`; tailwind-merge stays a dev depende
 560 kB: the remaining screens have 3.6 kB, so the signup pages and checklist must be small and reuse what exists.
 ui-reviewer: MERGE AFTER FIXES, all fixed (last covered day, server days_left, deterministic spec, class-merge
 groups, propertyReadSideEffects flag removed, bundle wording, warning look, polish).
+Part B (2026-12-22, branch `m11-16b-standing-locations`): new GET /v1/auth/session/standing gives `tenant_state` and
+`tenant_mode` (a separate read: adding them to the session answer failed the breaking-change check because SessionInfo
+allows no extra fields); both session reads answer 200 for every member while suspended, so a suspended non-admin can sign out with
+CSRF; `POST /v1/locations` (tenant-wide `locations.manage`, CSRF, Idempotency-Key, plan cap under the
+createLocation lock, audit `location.created` with the country only); tests `test/locations-api.test.ts` (6, incl. a
+Location-scoped manager refused), session standing and suspended sign-out in `http-csrf` / `suspension`. Screens: the
+standing bar (suspended warning, maintenance info, role=status; refusals 403 `tenant_suspended` / 503
+`tenant_maintenance` show the same words; one re-read after Retry-After); the first-run checklist on Today (second
+Location with name + time zone from `Intl.supportedValuesOf`, country taken from the existing Location — no country
+list in the client; invite staff; connect WhatsApp; Inbox, counted done once opened from the card), hidden in memory
+only. Unit tests `first-run-rules.test.ts`, `standing.test.ts`; browser spec `tests/standing-first-run.spec.ts` (3, run
+at the milestone close). All JS 559.15 of 560 kB. Reviews: isolation-auditor MERGE (low: Location-scoped test, added);
+ui-reviewer MERGE AFTER FIXES, all fixed. Accepted gaps: Locations have no address lines and make no change-feed
+entry (configuration, no column); "Add a Location" shows to every admin who can read Members because the client has no
+permission list (owner decision 2026-11-10) and a refusal reads as a permission message. Signup pages wait for M11-15
+and need bundle room (0.85 kB left).
 
 ## M11-17 Exit: signup-to-first-message, proofs and close
 Status: todo · Depends on: M11-16 · Migration: no

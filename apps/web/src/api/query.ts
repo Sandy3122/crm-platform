@@ -10,7 +10,9 @@ export function createQueryClient(): QueryClient {
       queries: {
         staleTime: 30_000,
         gcTime: 5 * 60_000,
-        retry: (failures, error) => failures < 2 && !(error instanceof ApiError && error.status < 500),
+        retry: (failures, error) =>
+          failures < 2 &&
+          !(error instanceof ApiError && (error.status < 500 || error.code === 'tenant_maintenance')),
       },
       mutations: { retry: false },
     },

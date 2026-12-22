@@ -23,6 +23,10 @@ export async function mockSignedIn(context: BrowserContext): Promise<void> {
   await context.route('**/v1/auth/session', (route) =>
     route.request().method() === 'GET' ? route.fulfill({ json: SESSION }) : route.fallback(),
   );
+  // the workspace's standing: open (no bar), unless a spec answers otherwise
+  await context.route('**/v1/auth/session/standing', (route) =>
+    route.fulfill({ json: { tenant_state: 'active', tenant_mode: 'normal' } }),
+  );
 }
 
 export const test = base.extend<{ _closeLeakedContexts: void }>({

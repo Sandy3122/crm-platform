@@ -902,6 +902,39 @@ paths:
         '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createLocation
+      tags: [Locations]
+      summary: Add a Location
+      description: >
+        Needs `locations.manage` for the whole tenant. The country must have a country pack (the Location's phone
+        country and locale settings start from it); an unknown country answers 400 `bad_request` with errors[]
+        field `country_code` code `unsupported`, a time zone that is not an IANA zone field `time_zone` code
+        `invalid`. When the plan's `locations` cap is already used the answer is 403 `plan_limit_reached` and nothing
+        is created. Refused while the tenant is suspended (403 `tenant_suspended`) or in maintenance (503
+        `tenant_maintenance`). The answer is never cached (`Cache-Control: no-store`).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LocationCreate' }
+      responses:
+        '201':
+          description: The new Location
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Location' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/locations/{id}:
     get:
       operationId: getLocation
@@ -4534,7 +4567,8 @@ paths:
       summary: Read the current session
       description: >
         Tells the staff client whether it is signed in (the cookie is HttpOnly) and gives it the CSRF token
-        again after a page load. No personal data. It counts as activity, so clients must not poll it.
+        again after a page load. No personal data. It counts as activity, so clients must not poll it. Every
+        Membership session may read it while its tenant is suspended, so it can still sign out with its CSRF token.
       security:
         - sessionCookie: []
       responses:
@@ -4543,6 +4577,28 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SessionInfo' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/auth/session/standing:
+    get:
+      operationId: readSessionStanding
+      tags: [Authentication]
+      summary: Read the standing of the session's own tenant
+      description: >
+        Whether the signed-in session's own tenant is suspended or in maintenance, for the staff client's notice
+        bar. Two codes only, nothing else about the tenant. Staff sessions only (a bearer token gets 403). Every
+        Membership session may read it while its tenant is suspended or in maintenance. Never cached
+        (`Cache-Control: no-store`); it counts as activity, so clients must not poll it.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The tenant's standing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantStanding' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -11142,6 +11198,19 @@ components:
           type: string
           format: uuid
           description: The signed-in person's own Membership id (an id only), for actions on oneself such as assigning a conversation to me.
+    TenantStanding:
+      type: object
+      required: [tenant_state, tenant_mode]
+      additionalProperties: false
+      properties:
+        tenant_state:
+          type: string
+          enum: [active, suspended]
+          description: The session's own tenant is active or suspended (suspended means read-only for its admins).
+        tenant_mode:
+          type: string
+          enum: [normal, maintenance]
+          description: The session's own tenant is in maintenance (reads work, changes answer 503 tenant_maintenance).
     Problem:
       type: object
       required: [type, title, status, code]
@@ -12170,6 +12239,18 @@ components:
           type: [integer, 'null']
           description: Age in years at which a person is an adult at this Location (guardian rules, minor flag). Null only when neither the Location nor its country pack has a value.
         created_at: { type: string, format: date-time }
+    LocationCreate:
+      type: object
+      required: [name, country_code, time_zone]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        country_code:
+          type: string
+          minLength: 2
+          maxLength: 2
+          description: ISO 3166-1 alpha-2 code of a country that has a country pack (IN, AE).
+        time_zone: { type: string, minLength: 1, maxLength: 64, description: 'IANA time zone, for example Asia/Kolkata.' }
     LocationPage:
       type: object
       required: [data, next_cursor]
