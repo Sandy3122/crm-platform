@@ -528,6 +528,17 @@ Choices made while building:
 - `api/oasdiff-ignore.txt` has two new lines, for `resume_cursor` and `merged_into`: the check calls every new answer field breaking,
   because our answers are closed (`additionalProperties: false`). Added under the owner's instruction of 2026-12-22 not to stop for
   approvals; the coordinator reports that the lines were shown to the owner in chat. The owner has not answered on them separately.
+- A cursor belongs to one feed (isolation audit). Each feed has a random id, made by the database (`feed_state.feed_id`), and the cursor
+  carries it; another tenant's cursor, one from before a renewal, and an old cursor with only a number are 410. (F "the feed id in the cursor")
+- After the whole database was put back to an earlier point, an operator runs `npm run ops:renew-feed -- --all` before the API opens
+  (`docs/runbooks/restore-tenant.md` section 6). A tenant restore in place needs no renewal: it only adds entries with new
+  numbers. (`test/restore.test.ts`, the restore of a lost contact)
+- Recovery after 410, as the contract now says it: page until `next_cursor` is null, keep that last `resume_cursor`, read in full, go
+  on from it. (F "the documented recovery after 410", with an open change and a purge during the full read)
+- The CHECK on `merged_into` is validated in the same migration because nothing is live yet. A later CHECK on a filled table is added
+  NOT VALID and validated in the next migration.
+- The feed of a tenant in offboarding, or of a moved-out one (it stays in maintenance), is not purged: its entries stay past 30 days,
+  ids and codes only, until the tenant's deletion.
 - Known limit: the hourly loop in `worker.ts` that arms the purge is not run by a test (as for the other daily kinds); the function it calls is.
 Reviewers: migration-reviewer, isolation-auditor.
 
