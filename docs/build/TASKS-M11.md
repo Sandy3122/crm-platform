@@ -212,7 +212,7 @@ amount, the notice table's proof made unconditional. Noted, not changed: one pla
 tenant estimate platform volume from gaps (PADR-097 point 2); invoice survival after offboarding is noted in M11-14.
 
 ## M11-07 Suspension behaviour: patient protection and the holding reply
-Status: todo · Depends on: M11-06 · Migration: yes · Decisions: PADR-031 (Part 2 :467-469), 098, 045, 035
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-06 · Migration: yes (000066) · Decisions: PADR-031 (Part 2 :467-469), 098, 045, 035
 Steps: tests put a tenant into `suspended` directly (the command is M11-08). `platform.tenant` gets `suspended_at` and
 the per-tenant clinic phone setting. Work queue: whether an item runs while suspended is decided per item from its
 effective category (transactional runs) and re-checked at claim time, so items queued before the suspension are
@@ -223,14 +223,33 @@ patient assistant, Unite writes. The holding reply: at most ONE per conversation
 Access while suspended: tenant admins (`isAdminTierMembership`) sign in read-only with an allow-list (sign-out, second
 factor, export routes once they exist); other staff refused; service clients 403 `tenant_suspended`. On reactivation
 held sends go out only if the appointment is still in the future, at most once.
-- [ ] Suspension exit test (controllable clock): a reminder queued BEFORE the suspension and one queued during it are
+- [x] Suspension exit test (controllable clock): a reminder queued BEFORE the suspension and one queued during it are
   sent; a marketing step is not; two inbound messages within 24 h get one holding reply, a third after 24 h a second.
-- [ ] A patient who replies STOP while suspended gets no further non-transactional message and the opt-out is recorded;
+- [x] A patient who replies STOP while suspended gets no further non-transactional message and the opt-out is recorded;
   an appointment cancelled in Unite during the suspension gets no reminder.
-- [ ] A tenant admin can read; every non-allow-listed write answers 403; other staff cannot sign in; service clients 403.
-- [ ] On reactivation a held send for a past appointment is dropped and logged; a future one is sent once.
-- [ ] Isolation: tenant B's suspension changes nothing for tenant A.
+- [x] A tenant admin can read; every non-allow-listed write answers 403; other staff cannot sign in; service clients 403.
+- [x] On reactivation a held send for a past appointment is dropped and logged; a future one is sent once.
+- [x] Isolation: tenant B's suspension changes nothing for tenant A.
+Evidence: `test/suspension.test.ts` (20 tests on real PostgreSQL, real pools, the send path, inbound processing, the
+engine and the Unite poll on the simulator): criterion 1 `:528`, `:560`, `:582`, `:604`, `:629`; criterion 2 `:645`,
+`:673`; criterion 3 `:951`-`:1045`; criterion 4 `:753`, `:797`; criterion 5 `:875`, `:1045`; concurrency `:823`
+(two messages at once -> one holding reply, 3 rounds); kinds `:840`. Updated for PADR-098 point 1 (suspended inbox
+now runs; maintenance rows unchanged): A10 (f) in `test/proofs/a10-pause-and-optout.test.ts` and row (i) in
+`test/inbound-processing.test.ts`. Mutation checks: letting marketing run while suspended fails 5 tests; dropping the
+suspended access rules fails 2.
+As built: `messaging.send` decides per item (transactional and replies run, marketing holds) and re-checks at run
+time; inbox, opt-out, consent mirror, silence check, Unite poll and watch, the send sweep and the workflow engine run
+while suspended, the engine running only transactional steps; no automation from an inbound message (PADR-098
+amendment 1); one holding reply per conversation per 24 h, English text from `src/platform/locale/patient-text.ts`
+(other languages need the owner's wording); admins read-only, sign-out and switch for every member.
+Accepted gaps: work items queued before this release keep their old "hold while suspended" flag (a migration cannot
+see tenant rows under FORCE row security; no production deployment exists yet); a dropped past-appointment send ends
+`failed` with code `appointment_passed`, like every other dropped send.
 Reviewers: isolation-auditor, migration-reviewer.
+Review 2026-12-22: migration-reviewer COMMIT AFTER FIXES (lock timeout added); isolation-auditor MERGE AFTER FIXES:
+the concurrency test added, PADR-098 amendment 1 recorded for automations started by other events, sign-out and
+switch allowed for every member, the circuit-breaker skipped for suspended steps, the holding reply's outcome logged
+with ids only.
 
 ## M11-08 Lifecycle commands: suspend, reactivate, extend, maintenance
 Status: todo · Depends on: M11-07 · Migration: yes · Decisions: PADR-031, 021, 098
