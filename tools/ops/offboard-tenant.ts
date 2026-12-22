@@ -13,8 +13,8 @@
 //   npm run ops:offboard-tenant -- confirm --tenant <uuid> --sha256 <hex> --operator <handle> --ticket <ref> [--confirm]
 //       step 4: the admin's confirmation of receipt, with the checksum they sent; starts the 30-day wait
 //   npm run ops:offboard-tenant -- delete  --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]
-//       step 5: refused before the wait ends; removes the outside connections, files, every tenant row and the
-//       identities nobody else uses, then leaves the tombstone. Safe to run again after a failure: it continues.
+//       step 5: refused before the wait ends (and without the files helper while exports exist); removes the outside
+//       connections, files and every tenant row, then leaves the tombstone. Safe to run again after a failure: it continues.
 //
 // Without --confirm it only shows where the tenant stands; nothing is written. Each step is refused until the previous
 // one is recorded. Prints codes, ids and counts only. Exit codes: 0 done (or dry run); 2 refused (code only); 1 failed.
@@ -145,7 +145,7 @@ try {
     else
       console.log(
         `Step 5 done: outside ${JSON.stringify(r.outside)}, files ${r.files}, tables ${r.tables}, rows ${r.rows}, ` +
-          `identities deleted ${r.identitiesDeleted}, kept ${r.identitiesKept}. The tenant is a tombstone.`,
+          `identities pending ${r.identitiesPending}. The tenant is a tombstone.`,
       );
   }
 } catch (e) {

@@ -43,27 +43,34 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
     {
       system: 'whatsapp',
       async run(tenantId) {
-        const ids = await db.withTenant(tenantId, (tx) =>
+        const rows = await db.withTenant(tenantId, (tx) =>
           tx.db
             .selectFrom('inbound.whatsapp_connection')
-            .select('id')
-            .where('provider', '=', 'gallabox')
-            .where('status', '!=', 'removed')
+            .select(['id', 'provider', 'status', 'secret_ref'])
             .where('secret_ref', 'is not', null)
             .execute(),
         );
-        if (ids.length === 0) return 0;
-        const deps = connectionDeps({
-          db,
-          clock,
-          registry: o.registry,
-          secrets,
-          publicBaseUrl: o.publicBaseUrl,
-          gallaboxBaseUrl: o.gallaboxBaseUrl,
-        });
-        if (!deps) throw new Unreachable('whatsapp');
-        for (const { id } of ids) await removeConnection(deps, tenantId, id);
-        return ids.length;
+        if (rows.length === 0) return 0;
+        // Gallabox: webhook deleted at the provider, routes released, secret removed (the adapter's own removal)
+        const live = rows.filter((r) => r.provider === 'gallabox' && r.status !== 'removed');
+        if (live.length > 0) {
+          const deps = connectionDeps({
+            db,
+            clock,
+            registry: o.registry,
+            secrets,
+            publicBaseUrl: o.publicBaseUrl,
+            gallaboxBaseUrl: o.gallaboxBaseUrl,
+          });
+          if (!deps) throw new Unreachable('whatsapp');
+          for (const { id } of live) await removeConnection(deps, tenantId, id);
+        }
+        // the rest: a Gallabox connection a crashed run already marked removed (its secret may be left), and a Meta
+        // Cloud connection (no adapter yet, PADR-081 item 1: its provider webhook is removed by hand, runbook)
+        const rest = rows.filter((r) => !live.includes(r));
+        if (rest.length > 0 && !secrets) throw new Unreachable('whatsapp');
+        for (const r of rest) await removeSecret(secrets as SecretStore, r.secret_ref as string);
+        return rows.length;
       },
     },
     {
@@ -76,22 +83,33 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
             .where('status', 'in', ['active', 'paused'])
             .execute(),
         );
-        if (ids.length === 0) return 0;
-        const meta = o.meta;
-        if (!secrets || !meta) throw new Unreachable('meta_pages');
-        const deps = {
-          db,
-          clock,
-          registry: o.registry,
-          secrets,
-          openChannel: (secretRef: string) =>
-            graphLeadAdsFromSecret(secrets, secretRef, {
-              version: meta.graphVersion,
-              appId: meta.appId,
-              clock,
-            }),
-        };
-        for (const { id } of ids) await removeMetaPage(deps, tenantId, id);
+        if (ids.length > 0) {
+          const meta = o.meta;
+          if (!secrets || !meta) throw new Unreachable('meta_pages');
+          const deps = {
+            db,
+            clock,
+            registry: o.registry,
+            secrets,
+            openChannel: (secretRef: string) =>
+              graphLeadAdsFromSecret(secrets, secretRef, {
+                version: meta.graphVersion,
+                appId: meta.appId,
+                clock,
+              }),
+          };
+          for (const { id } of ids) await removeMetaPage(deps, tenantId, id);
+        }
+        // a Page a crashed run already marked removed may still have its token in the store
+        const done = await db.withTenant(tenantId, (tx) =>
+          tx.db
+            .selectFrom('inbound.meta_page_connection')
+            .select('secret_ref')
+            .where('status', 'in', ['removed', 'unsubscribe_unconfirmed'])
+            .execute(),
+        );
+        if (done.length > 0 && !secrets) throw new Unreachable('meta_pages');
+        for (const r of done) await removeSecret(secrets as SecretStore, r.secret_ref);
         return ids.length;
       },
     },
@@ -103,16 +121,18 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         );
         if (refs.length === 0) return 0;
         if (!secrets) throw new Unreachable('unite');
-        for (const { credential_ref } of refs) {
-          try {
-            await secrets.remove(credential_ref as Parameters<SecretStore['remove']>[0]);
-          } catch (e) {
-            // removed by an earlier run: nothing left to revoke
-            if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
-          }
-        }
+        for (const { credential_ref } of refs) await removeSecret(secrets, credential_ref);
         return refs.length;
       },
     },
   ];
+}
+
+/** Removes one stored secret; one an earlier run already removed is fine (a re-run after a crash). */
+async function removeSecret(secrets: SecretStore, ref: string): Promise<void> {
+  try {
+    await secrets.remove(ref as Parameters<SecretStore['remove']>[0]);
+  } catch (e) {
+    if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
+  }
 }
