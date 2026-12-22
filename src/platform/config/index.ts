@@ -1,4 +1,5 @@
 // The only place that reads the environment (repo rule). Everything else receives a Config.
+import { isAbsolute } from 'node:path';
 import { isPlainAddress } from '../mail/address.ts';
 import type { SmtpConfig } from '../mail/smtp.ts';
 
@@ -71,6 +72,14 @@ export interface Config {
   meta?:
     | { appSecret: string; verifyToken: string; appId: string | undefined; graphVersion: string }
     | undefined;
+  /**
+   * M11-10 (PADR-030, 058): the one files helper (src/platform/files). FILES_ROOT is the absolute folder of the local-disk
+   * adapter (development and tests); FILES_ENCRYPTION_KEY the 32-byte AES-256-GCM key (base64) that encrypts every stored
+   * file. Both together or neither. No default anywhere: absent = no files helper (an export cannot be written).
+   * FILES_ROOT is refused unless NODE_ENV is development or test: production has no files helper until the S3 adapter
+   * and the key in the secret store exist (infrastructure, owner).
+   */
+  files?: { root: string; encryptionKey: Buffer } | undefined;
   retention: {
     /** root of the per-tenant erasure fingerprint keys (base64, 32+ bytes); absent = erasure refuses to fingerprint */
     fingerprintRootKey: Buffer | undefined;
@@ -266,6 +275,29 @@ function identityKeys(env: NodeJS.ProcessEnv): Config['identity'] {
   if (encryptionKey.length !== 32)
     throw new Error('CRM_IDENTITY_ENCRYPTION_KEY must be exactly 32 bytes, base64');
   return { hmacKey, encryptionKey };
+}
+
+/** M11-10: FILES_ROOT and FILES_ENCRYPTION_KEY together or not at all. Throws naming the setting, never its value. */
+function filesStore(env: NodeJS.ProcessEnv): Config['files'] {
+  const root = (env.FILES_ROOT ?? '').trim();
+  const rawKey = env.FILES_ENCRYPTION_KEY ?? '';
+  if (root === '' && rawKey === '') return undefined;
+  if (root === '' || rawKey === '')
+    throw new Error('FILES_ROOT and FILES_ENCRYPTION_KEY must be set together');
+  // the local-disk adapter is for development and tests only (as CRM_DEV_SECRETS_DIR): production gets the S3 adapter
+  if (env.NODE_ENV !== 'development' && env.NODE_ENV !== 'test')
+    throw new Error(
+      'FILES_ROOT is a development setting and is refused unless NODE_ENV is development or test',
+    );
+  if (!isAbsolute(root)) throw new Error('FILES_ROOT must be an absolute path');
+  const trimmed = rawKey.trim();
+  const encryptionKey = Buffer.from(trimmed, 'base64');
+  // strict base64: a typo that Node would silently skip must not shorten or change the key
+  if (encryptionKey.toString('base64') !== trimmed)
+    throw new Error('FILES_ENCRYPTION_KEY must be exactly 32 bytes, base64');
+  // AES-256-GCM takes exactly 32 bytes
+  if (encryptionKey.length !== 32) throw new Error('FILES_ENCRYPTION_KEY must be exactly 32 bytes, base64');
+  return { root, encryptionKey };
 }
 
 function secondFactorKey(env: NodeJS.ProcessEnv): Buffer | undefined {
@@ -512,6 +544,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       productionUrl: env.UNITE_PRODUCTION_URL || undefined,
     },
     meta: metaApp(env),
+    files: filesStore(env),
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },
     http: {
       host: env.CRM_HTTP_HOST ?? '127.0.0.1',
