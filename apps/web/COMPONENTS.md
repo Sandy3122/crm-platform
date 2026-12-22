@@ -295,7 +295,8 @@ File: `src/components/patterns/states.tsx`
 - **ExternallyOwnedField**: read-only value with lock icon, reason and optional source badge.
 - **OmittedFieldGuard**: renders nothing only for `undefined`; `null` and `''` reach the child.
 - **OfflineBanner**: sticky, `navigator.onLine` plus online/offline events, says what still works.
-- **SuspendedTenantBanner**: read-only notice with optional reason.
+- **SuspendedTenantBanner** (M11-16): persistent warning bar in the app shell, `role="status"`, words from `api/errors.ts` (`suspendedWords`, also the answer to a refused change). **MaintenanceBanner** (M11-16): the same bar in the info look for maintenance. Which one shows comes from the session (`tenant_state`, `tenant_mode`) and from refusals (`api/standing.ts`). Project code on the existing `Banner`; no new package.
+- **FirstRunChecklist** (`pages/first-run.tsx`, M11-16): four-step card on Today for administrators; reuses `RecordSection`, `SheetForm`, `FormField`, `SelectField`; "Hide" is in memory only. Project code, no new package.
 - **VersionConflict**: inline alert banner for 412 with reload and optional dismiss (a banner, not a modal, so edits stay visible).
 - **PendingSyncState**: "Saved, waiting for {target}" badge.
 
