@@ -34,10 +34,12 @@ import { createSimulatedChannel, type SimulatedChannel } from '../src/platform/m
 import { createSendPath, type SendDeps, sendKind } from '../src/platform/messaging/send.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
+  abandonRestore,
   moveTenant,
   readUniteBeforeReopen,
   restoreTenant,
   type UniteReadDeps,
+  unfinishedRestores,
   uniteChangesSinceRestore,
   uniteReadState,
 } from '../src/platform/restore/index.ts';
@@ -45,8 +47,12 @@ import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
-import { beginRestoreRun, stillThisRun } from '../src/platform/tenancy/restore-marker.ts';
-import { quietAfterRestore, recordQuietPoll } from '../src/platform/unite/after-restore.ts';
+import { beginRestoreRun, stillThisRun, unfinishedRuns } from '../src/platform/tenancy/restore-marker.ts';
+import {
+  quietAfterRestore,
+  recordQuietPoll,
+  recordVisitsLoaded,
+} from '../src/platform/unite/after-restore.ts';
 import { enqueueWindowPoll, type UniteAppointment, UniteSimulator } from '../src/platform/unite/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
@@ -74,6 +80,8 @@ const uniteFetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch;
 /** set by a test: the poll's apply fails after it has changed the booking */
 let failFollow = false;
+const quietAlerts: { tenantId: string; locationId: string; hours: number }[] = [];
+const quietly = () => undefined;
 const secrets = new InMemorySecretStore();
 const channels = new Map<string, SimulatedChannel>();
 const sink = {
@@ -113,6 +121,14 @@ registerUniteKinds(registry, {
     failFollow ? Promise.reject(new Error('refused')) : runtime.workflow.followBooking(...a),
   pacerGapMs: 0,
   fetch: uniteFetch,
+  alerts: {
+    massAbsence: quietly,
+    windowFailed: quietly,
+    absenceOfSuccess: quietly,
+    absenceCleared: quietly,
+    contractCheck: quietly,
+    quietTooLong: (i) => quietAlerts.push(i),
+  },
 });
 
 /** the operator tool's own composition: only the kinds it registers, no workflow trigger, no send path */
@@ -327,7 +343,18 @@ async function world(label: string, nLocations = 1): Promise<World> {
   const w = { tenantId, member, channel, ...(await connectUnite(tenantId, ids)) };
   await publish(w, 'booking.created', 'appointment_reminder', -2 * HOUR);
   await publish(w, 'booking.cancelled', 'visit_cancelled');
-  await poll(); // the first load: what comes after it is news
+  // the first load of every window at every Location: what comes after it is news. Windows share the connection's turn, so how
+  // many polls that takes is not fixed
+  for (let i = 0; ; i++) {
+    await poll();
+    const open = await count(
+      'platform.unite_window_state',
+      tenantId,
+      "window_kind <> 'sweep' and first_load_completed_at is null",
+    );
+    if (open === 0) break;
+    if (i > 20) throw new Error('the first load did not finish');
+  }
   return w;
 }
 
@@ -358,6 +385,15 @@ async function poll(): Promise<void> {
     clock.advance(5 * 60_000);
     await drain();
   }
+}
+/** the clock runs until each of these appointments is a visit here */
+async function arrive(w: Pick<World, 'tenantId'>, ...appointments: UniteAppointment[]): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    await poll();
+    const seen = await Promise.all(appointments.map((a) => visit(w.tenantId, a)));
+    if (seen.every((v) => v !== undefined)) return;
+  }
+  throw new Error('an appointment did not arrive');
 }
 async function live(hours: number): Promise<void> {
   for (let i = 0; i < hours * 2; i++) {
@@ -513,11 +549,10 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
       const later = appoint(clinic, 50);
       const kept = appoint(clinic, 40);
       const gone = appoint(clinic, 45);
-      await poll();
+      await arrive(x, told, later, kept, gone);
       const exportId = await takeExport(x);
       cancelInUnite(told);
-      await poll();
-      await poll(); // the grace hold of a cancellation is over: the patient is told
+      for (let i = 0; i < 10 && sentTo(x, told).length === 0; i++) await poll(); // after the grace hold: the patient is told
       expect(sentTo(x, told)).toEqual(['cancelled']);
       moveInUnite(later, 70);
       await poll();
@@ -640,7 +675,7 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
     const { clinic } = w.locations[0] as Place;
     const early = appoint(clinic, 72);
     const off = appoint(clinic, 30);
-    await poll();
+    await arrive(w, early, off);
     await enter(w.tenantId);
     moveInUnite(early, 26);
     cancelInUnite(off);
@@ -660,7 +695,7 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
     const w = await world('rebook');
     const { id: locationId, clinic } = w.locations[0] as Place;
     const old = appoint(clinic, 48);
-    await poll();
+    await arrive(w, old);
     const o = await visit(w.tenantId, old);
     const inquiry = await t.db.withTenant(w.tenantId, async (tx) => {
       const c = {
@@ -707,7 +742,7 @@ describe('a read that cannot be trusted changes nothing for that Location', () =
       const [one, two] = w.locations as [Place, Place];
       const a = appoint(one.clinic, 48);
       const b = appoint(two.clinic, 48);
-      await poll();
+      await arrive(w, a, b);
       await enter(w.tenantId);
       cancelInUnite(a);
       cancelInUnite(b);
@@ -745,7 +780,7 @@ describe('a read that cannot be trusted changes nothing for that Location', () =
     const { id, clinic } = w.locations[0] as Place;
     const all = Array.from({ length: 8 }, (_, i) => appoint(clinic, 48 + i));
     const last = all[7] as UniteAppointment;
-    await poll();
+    await arrive(w, ...all);
     await enter(w.tenantId);
     cancelInUnite(last);
     const before = await picture(w.tenantId, id);
@@ -782,7 +817,7 @@ describe('a Location that was not read before the reopening is corrected quietly
       second: appoint(two.clinic, 60),
       stale: appoint(one.clinic, 58),
     };
-    await poll();
+    await arrive(w, visits.first, visits.second, visits.stale);
     const exportId = await takeExport(w);
     cancelInUnite(visits.stale);
     await live(4);
@@ -803,6 +838,7 @@ describe('a Location that was not read before the reopening is corrected quietly
     const { w } = x;
     cancelInUnite(x.first); // real changes, after the reopening
     cancelInUnite(x.second);
+    const fresh = appoint(x.first.ClinicId, 62); // and a new visit
     await live(4); // Unite does not answer for the first Location
     expect(sentTo(w, x.second)).toEqual(['cancelled']);
     expect((await visit(w.tenantId, x.stale)).status).toBe('booked');
@@ -819,10 +855,34 @@ describe('a Location that was not read before the reopening is corrected quietly
       [
         [w.locations[0]?.id, (await visit(w.tenantId, x.first)).id, true, true],
         [w.locations[0]?.id, (await visit(w.tenantId, x.stale)).id, false, true],
+        [w.locations[0]?.id, (await visit(w.tenantId, fresh)).id, true, true],
       ].sort(),
     );
+    // staff are told in the app: one item for each booking, saying whether a reminder is missing
+    const told = await rows<{ booking_id: string; what: string }>(
+      `select i.booking_id, a.data ->> 'after_restore' as what
+         from platform.sync_attention_item i
+         join platform.audit_log a on a.entity_type = 'sync_attention_item' and a.entity_id = i.id
+          and a.action = 'unite.sync.attention.opened'
+        where i.tenant_id = $1 and i.kind = 'operation_conflict' and i.state = 'open'`,
+      [w.tenantId],
+    );
+    expect(told.map((x) => [x.booking_id, x.what]).sort()).toEqual(
+      [
+        [(await visit(w.tenantId, x.first)).id, 'changed'],
+        [(await visit(w.tenantId, x.stale)).id, 'changed'],
+        [(await visit(w.tenantId, fresh)).id, 'new'],
+      ].sort(),
+    );
+    expect(
+      await count(
+        'platform.workflow_run',
+        w.tenantId,
+        `entity_id = '${(await visit(w.tenantId, fresh)).id}'`,
+      ),
+    ).toBe(0);
     const later = appoint(x.first.ClinicId, 40);
-    await poll();
+    await arrive(w, later);
     cancelInUnite(later);
     await live(4);
     expect(sentTo(w, x.stale)).toEqual(['cancelled']);
@@ -830,9 +890,87 @@ describe('a Location that was not read before the reopening is corrected quietly
     expect(sentTo(w, later)).toEqual(['cancelled']);
   }, 120_000);
 
+  it('still quiet a day after the reopening: one ops alert for that Location, none for the one that was read', async () => {
+    const { w, one } = await reopened('late');
+    const mine = () => quietAlerts.filter((a) => a.tenantId === w.tenantId);
+    await live(23);
+    expect(mine()).toEqual([]);
+    await live(4);
+    expect(mine()).toEqual([{ tenantId: w.tenantId, locationId: one.id, hours: 24 }]);
+    await live(6);
+    expect(mine()).toHaveLength(1);
+  }, 120_000);
+
+  it('proofs and starts that do not fit together, a proof from before the last load, and a Location no load wrote visits into', async () => {
+    const w = await world('rows');
+    const locationId = w.locations[0]?.id as string;
+    const a = appoint(w.locations[0]?.clinic as string, 60);
+    await arrive(w, a);
+    const inTenant = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.withTenant(w.tenantId, fn);
+    const range = { from: '2027-01-01 00:00', to: '2027-01-15 23:59' };
+    const quiet = () => inTenant((tx) => quietAfterRestore(tx, { locationId, window: 'near', range }));
+    const prove = () =>
+      inTenant((tx) =>
+        recordQuietPoll(tx, {
+          locationId,
+          window: 'near',
+          range,
+          restores: 1,
+          correlationId: uuidv7(),
+          askedAt: clock.now(),
+          appointments: 1,
+        }),
+      );
+    const audited = async (sql: string) => {
+      const force = await t.raw('postgres');
+      await force.query('set session_replication_role = replica');
+      await force.query(sql, [w.tenantId]);
+    };
+    const run = { runId: uuidv7(), exportId: uuidv7(), sourceTenantId: w.tenantId };
+    const mark = await inTenant((tx) => beginRestoreRun(tx, run));
+    expect(await quiet()).toBeNull(); // the load wrote no visit here
+    const booking = (await visit(w.tenantId, a)).id;
+    await inTenant((tx) => recordVisitsLoaded(tx, mark, [booking], clock.now(), run.runId));
+    expect(await quiet()).toBe(1);
+    await prove();
+    expect(await quiet()).toBeNull();
+    // the same number of loads, but the proof is of an earlier stay than the load: rows were lost and came back
+    await audited(
+      `update platform.audit_log set data = jsonb_set(data, '{mode_changes}', '5')
+        where tenant_id = $1 and action = 'unite.restore_loaded'`,
+    );
+    expect(await quiet()).toBe(1);
+    await audited(
+      `update platform.audit_log set data = jsonb_set(data, '{mode_changes}', '0')
+        where tenant_id = $1 and action = 'unite.restore_loaded'`,
+    );
+    expect(await quiet()).toBeNull();
+    // the tenant's own row knows of a restore the audit log does not
+    clock.advance(1000);
+    await root.query('update platform.tenant set last_restore_at = $1 where id = $2', [
+      clock.now(),
+      w.tenantId,
+    ]);
+    expect(await quiet()).toBe(1);
+    await prove();
+    expect(await quiet()).toBeNull();
+    // every start row is gone
+    clock.advance(1000);
+    await root.query('update platform.tenant set last_restore_at = $1 where id = $2', [
+      clock.now(),
+      w.tenantId,
+    ]);
+    await audited(
+      `delete from platform.audit_log where tenant_id = $1 and action = 'tenant.restore_started'`,
+    );
+    expect(await quiet()).toBe(0);
+  }, 60_000);
+
   it('a window is ordinary only once everything in its range was compared: the next day is quiet again until a wide window was applied', async () => {
     const w = await world('days');
     const locationId = w.locations[0]?.id as string;
+    const a = appoint(w.locations[0]?.clinic as string, 60);
+    await arrive(w, a);
     const inTenant = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.withTenant(w.tenantId, fn);
     const today = { from: '2027-01-01 00:00', to: '2027-01-15 23:59' };
     const tomorrow = { from: '2027-01-02 00:00', to: '2027-01-16 23:59' };
@@ -852,7 +990,13 @@ describe('a Location that was not read before the reopening is corrected quietly
       );
     expect(await quiet('near')).toBeNull(); // nothing was ever loaded
     const run = { runId: uuidv7(), exportId: uuidv7(), sourceTenantId: w.tenantId };
-    await inTenant((tx) => beginRestoreRun(tx, run));
+    const load = async () => {
+      const booking = (await visit(w.tenantId, a)).id;
+      await inTenant(async (tx) =>
+        recordVisitsLoaded(tx, await beginRestoreRun(tx, run), [booking], clock.now(), run.runId),
+      );
+    };
+    await load();
     expect(await quiet('near')).toBe(1);
     await applied('near', 1);
     expect(await quiet('near')).toBeNull();
@@ -861,14 +1005,14 @@ describe('a Location that was not read before the reopening is corrected quietly
     await applied('nightly', 1);
     expect(await quiet('near', tomorrow)).toBeNull();
     expect(await quiet('far')).toBe(1); // each window has its own first poll
-    await inTenant((tx) => beginRestoreRun(tx, run));
+    await load();
     expect(await quiet('near')).toBe(2); // loaded again: all of it is old again
   });
 
   it('a clinic that was in maintenance and never restored is polled as before: a cancellation made meanwhile is messaged', async () => {
     const w = await world('never');
     const a = appoint(w.locations[0]?.clinic as string, 60);
-    await poll();
+    await arrive(w, a);
     await enter(w.tenantId);
     cancelInUnite(a);
     clock.advance(HOUR);
@@ -883,8 +1027,7 @@ describe('stopped, repeated, or crossed by another command', () => {
   it('a restore that began makes the result stale and refuses the read until it has finished; so does a batch of an older run', async () => {
     const w = await world('begun');
     const { id, clinic } = w.locations[0] as Place;
-    appoint(clinic, 48);
-    await poll();
+    await arrive(w, appoint(clinic, 48));
     const exportId = await takeExport(w);
     await lose(w.tenantId);
     await enter(w.tenantId);
@@ -911,6 +1054,25 @@ describe('stopped, repeated, or crossed by another command', () => {
     ).rejects.toThrow('the process died');
     expect(await state(w.tenantId)).toBeNull();
     expect(await codeOf(read(w.tenantId))).toBe('restore_unfinished');
+    // it may be given up instead: named, on purpose, and only once
+    const [open] = await unfinishedRestores(t.db, w.tenantId);
+    const give = (runId: string, confirm = true) =>
+      abandonRestore(t.db, { tenantId: w.tenantId, runId, confirm, ...OPS });
+    expect(open?.exportId).toBe(exportId);
+    expect(await codeOf(give(uuidv7()))).toBe('run_not_found');
+    await give(open?.runId as string, false);
+    expect(await codeOf(read(w.tenantId))).toBe('restore_unfinished');
+    await give(open?.runId as string);
+    expect(await state(w.tenantId)).toBeNull(); // counts as a load: the earlier read is not valid again
+    await read(w.tenantId);
+    expect(await state(w.tenantId)).toEqual({ [id]: 'complete' });
+    expect(await codeOf(give(open?.runId as string))).toBe('run_not_found');
+    expect(
+      await rows(
+        "select data ->> 'ticket' as t from platform.audit_log where tenant_id = $1 and action = 'tenant.restore_abandoned'",
+        [w.tenantId],
+      ),
+    ).toEqual([{ t: OPS.ticket }]);
     await restore(w, exportId);
     expect(await state(w.tenantId)).toBeNull(); // finished, but not compared since
     await read(w.tenantId);
@@ -932,7 +1094,7 @@ describe('stopped, repeated, or crossed by another command', () => {
     const w = await world('unbound');
     const { id, clinic } = w.locations[0] as Place;
     const a = appoint(clinic, 48);
-    await poll();
+    await arrive(w, a);
     await enter(w.tenantId);
     cancelInUnite(a);
     onList = async () => {
@@ -960,7 +1122,7 @@ describe('stopped, repeated, or crossed by another command', () => {
     const [one, two] = w.locations as [Place, Place];
     const a = appoint(one.clinic, 48);
     const b = appoint(two.clinic, 48);
-    await poll();
+    await arrive(w, a, b);
     await enter(w.tenantId);
     cancelInUnite(a);
     cancelInUnite(b);
@@ -997,7 +1159,7 @@ describe('stopped, repeated, or crossed by another command', () => {
     const w = await world('cross');
     const { id, clinic } = w.locations[0] as Place;
     const a = appoint(clinic, 48);
-    await poll();
+    await arrive(w, a);
     expect(await codeOf(read(w.tenantId))).toBe('not_in_maintenance');
     expect(await codeOf(read(uuidv7()))).toBe('unknown_tenant');
     const exportId = await takeExport(w);
@@ -1042,7 +1204,7 @@ describe('stopped, repeated, or crossed by another command', () => {
     const w = await world('lock');
     const { clinic } = w.locations[0] as Place;
     const a = appoint(clinic, 48);
-    await poll();
+    await arrive(w, a);
     await enter(w.tenantId);
     cancelInUnite(a);
     // started outside the read's transaction, as another operator's command is
@@ -1107,7 +1269,7 @@ describe('an erased person does not come back', () => {
     const { id: locationId, clinic } = w.locations[0] as Place;
     const a = appoint(clinic, 48);
     const other = appoint(clinic, 49);
-    await poll();
+    await arrive(w, a, other);
     const exportId = await takeExport(w);
     await erase(w, (await visit(w.tenantId, a)).contact_id);
     await lose(w.tenantId);
@@ -1128,14 +1290,13 @@ describe('an erased person does not come back', () => {
 
   it('a move: not done until the new tenant is connected; refused for a Location whose visits have no link; after the same move again it is read, nothing is there twice, and a person erased in the old tenant stays away, also in the polls after the reopening', async () => {
     const other = await world('bystander');
-    appoint(other.locations[0]?.clinic as string, 60);
-    await poll();
+    await arrive(other, appoint(other.locations[0]?.clinic as string, 60));
     const w = await world('move');
     const { id: locationId, clinic } = w.locations[0] as Place;
     const gone = appoint(clinic, 60);
     const kept = appoint(clinic, 61);
     const off = appoint(clinic, 62);
-    await poll();
+    await arrive(w, gone, kept, off);
     await erase(w, (await visit(w.tenantId, gone)).contact_id);
     const exportId = await takeExport(w);
     await enter(w.tenantId);
@@ -1244,5 +1405,11 @@ describe('an erased person does not come back', () => {
     await enter(tenantId);
     await root.query('update platform.tenant set move_source = $1 where id = $2', [source, tenantId]);
     expect(await codeOf(read(tenantId))).toBe('move_unfinished');
+    const run = { runId: uuidv7(), exportId: uuidv7(), sourceTenantId: source };
+    await t.db.withTenant(tenantId, (tx) => beginRestoreRun(tx, run));
+    expect(await codeOf(abandonRestore(t.db, { tenantId, runId: run.runId, confirm: true, ...OPS }))).toBe(
+      'move_unfinished',
+    );
+    expect((await t.db.withTenant(tenantId, unfinishedRuns)).length).toBe(1);
   });
 });

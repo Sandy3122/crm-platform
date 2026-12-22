@@ -16,6 +16,7 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../src/platform/secrets/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { beginRestoreRun } from '../src/platform/tenancy/restore-marker.ts';
 import { UniteSimulator } from '../src/platform/unite/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
@@ -144,6 +145,16 @@ describe('restore-tenant read-unite, as an operator runs it', () => {
     expect(live).toMatchObject({ code: 2, out: expect.stringContaining('Refused (not_in_maintenance)') });
     expect(fake.calls).toEqual([]);
     await startMaintenance(t.db, command());
+
+    const give = ['abandon-restore', '--tenant', tenantId, ...OPS];
+    expect((await run(give)).code).toBe(2);
+    const runId = uuidv7();
+    await t.db.withTenant(tenantId, (tx) =>
+      beginRestoreRun(tx, { runId, exportId: uuidv7(), sourceTenantId: tenantId }),
+    );
+    const stopped = await run([...read, '--confirm']);
+    expect(stopped).toMatchObject({ code: 2, out: expect.stringContaining(`unfinished: --run ${runId}`) });
+    expect((await run([...give, '--run', runId, '--confirm'])).code).toBe(0);
 
     const dry = await run(read);
     expect(dry.code, dry.out).toBe(0);
