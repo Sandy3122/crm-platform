@@ -12,9 +12,9 @@ import {
   type Grants,
   holdsBreakGlass,
 } from '../../platform/policy/index.ts';
-import { treatingScopeOf, treats } from '../../platform/relationship/index.ts';
+import { treatedAmong, treatingScopeOf, treats } from '../../platform/relationship/index.ts';
 import type { ContactRecord } from './commands.ts';
-import { type HeldRule, passesHold } from './retention.ts';
+import { type HeldRule, heldFrom, passesHold } from './retention.ts';
 
 type Principal = { kind: 'membership' | 'service_client'; id: string };
 
@@ -87,4 +87,35 @@ async function doorFor(
     grants: breakGlassGrants(grants),
     heldGrants: grants,
   };
+}
+
+/**
+ * `contactReadable` for many Contacts at once, in a fixed number of statements: break-glass off, a held Contact for
+ * holders only, nothing audited. `treating: false` leaves the treating scope out, as routes that do not know it do.
+ */
+export async function readableAmong(
+  tx: TenantTx,
+  clock: Clock,
+  grants: Grants,
+  principal: Principal,
+  recs: readonly Pick<ContactRecord, 'id' | 'locationId'>[],
+  opts: { treating?: boolean } = {},
+): Promise<Set<string>> {
+  const scope = opts.treating === false ? null : treatingScopeOf(grants, principal, 'contacts.view');
+  const treated = new Set(
+    scope
+      ? await treatedAmong(
+          tx,
+          scope.membershipId,
+          recs.map((r) => r.id),
+          clock.now(),
+        )
+      : [],
+  );
+  const reached = recs.filter(
+    (r) => treated.has(r.id) || grants.has('contacts.view', r.locationId ?? undefined),
+  );
+  const asTreating = grants.asTreating();
+  const hidden = await heldFrom(tx, reached, (r) => (treated.has(r.id) ? asTreating : grants));
+  return new Set(reached.filter((r) => !hidden.has(r.id)).map((r) => r.id));
 }
