@@ -505,6 +505,10 @@ and its active route in a deleted clinic. Closing it needs two read grants for `
 `platform.tenant` and `id, state, attempt` of `platform.work_item`, so the check can be made in the transaction that saves.
 - [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
   new grants show `crm_connector` nothing of another clinic.
+Follow-up **M12-12b-F1, a webhook secret that no row names** (from M12-12b, not built): a request that dies in the moment between a
+secret store that answered after its row was gone and the request's own removal leaves one secret in the store. It signs nothing. Fix: one
+prefix per tenant in the store, so the offboarding clears everything under it.
+- [ ] After an offboarding the store holds nothing under the tenant's prefix, also when a secret had no row.
 Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
@@ -745,11 +749,13 @@ that stops half way"). No DNS question and no secret-store call happens inside a
 Offboarding: the step `webhook_keys` removes each secret, then its row, and stops the deletion under that name if the store fails. Every
 write takes the shared lifecycle lock of M12-07, so no key is reserved after the freeze; a request whose store answered after its
 row was gone removes the secret itself. Remaining gap: that request's process dying in the moment between the two (or the
-store refusing the removal, logged as `webhook.key_left_in_store`) leaves one secret that signs nothing.
+store refusing the removal, logged as `webhook.key_left_in_store`) leaves one secret that signs nothing: follow-up M12-12b-F1,
+under M12-06b.
 Choices: staff need a fresh second factor to add, rotate or change the address; a second rotation inside the 24 hours is 409
-`key_overlap_active`, and `POST .../previous-key/revoke` ends them early; a deleted endpoint keeps a row without its address until its
-deliveries are purged. A disabled service client cannot come back, so its endpoints are shown, count against the cap and can only be
-deleted; nothing is sent for them (M12-13 must check the client's status). The export and the audit log hold the host name only; a
+`key_overlap_active`, and `POST .../previous-key/revoke` ends them early; changing subscriptions asks for no second factor (ids only;
+open choice in PADR-099); a deleted endpoint keeps a row without its address until its
+deliveries are purged. A disabled service client cannot come back (PADR-092), so its endpoints' keys are removed at once, and the
+endpoints are shown without a key, count against the cap and can only be deleted; nothing is sent for them (M12-13 must check the client's status). The export and the audit log hold the host name only; a
 restore or move does not load endpoints ("connect again").
 Limits: adding an endpoint or rotating uses three of the caller's rate-limit calls. A repeated request never shows the HMAC secret
 again: whoever lost the first answer rotates the key.
@@ -764,7 +770,8 @@ retries with jitter over about 3 days, then `dead`; states healthy, failing (5 f
 Notes from M12-11: for each delivery load the client's grants fresh, check `changes.view` and that the client is not disabled (the
 grants do not say that), ask `visibleEntries`, and send the entry it returns (`merged_into` already nulled), never the input.
 Notes from M12-12a: `post` returns a 3xx as an answer, and it is still a failure here. `signWebhook` throws if one key is bad:
-one bad key must not stop signing with the good ones. The work kind's timeout must be longer than 15 s. Pass a signal to
+one bad key must not stop signing with the good ones. From M12-12b: a client may subscribe to types it cannot see, so each
+delivery is filtered by the client's rights at that moment; a disabled client's endpoint has no key and is skipped. The work kind's timeout must be longer than 15 s. Pass a signal to
 `post` and abort it when the lease is lost or the worker stops.
 - [ ] A receiver that takes 25 s is cut at 15 s and after 5 in a row is `failing`, with one notice; another endpoint of the same
   tenant and other tenants are not slowed. (A3)

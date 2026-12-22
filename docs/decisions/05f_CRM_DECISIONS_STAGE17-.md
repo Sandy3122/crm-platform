@@ -3224,7 +3224,9 @@ Refines PADR-043, 044, 050 and 060; everything else in them stands.
    endpoint has its own key. A replaced key signs beside the new one for 24 hours and is then removed.
 3. **An endpoint belongs to one service client.** That client's roles, read at each delivery, decide what is sent, by the same
    check as the feed. Disabling the client stops its webhooks. A staff member with `webhooks.manage` names the client; a service
-   client with that permission can make and change endpoints of its own only.
+   client with that permission can make and change endpoints of its own only. **Open choice:** staff need a fresh second factor to add
+   an endpoint, change its address or rotate its key, but not to change its subscriptions, because a message carries ids only and
+   the client's rights still filter it. Recommended: leave it so.
 4. **HTTPS on port 443 with a host name only.** No other port, no IP address, no user info. Every address of the name must be public, at save
    time and at every delivery.
 5. **Exception to PADR-043.** PADR-043 says entries a client cannot see are skipped. Entries `erased`, `merged` and
