@@ -1,0 +1,49 @@
+# Runbook: offboard a tenant (clinic) with the human gate (M11-14, PADR-031, PADR-097)
+
+A clinic that leaves gets its data back and then deleted, in five steps. Each step is one operator command,
+`npm run ops:offboard-tenant`, and each is refused until the step before it is recorded. Nothing here needs SQL.
+Every command is a dry run (it only shows where the tenant stands) until you add `--confirm`.
+
+## 1. Who may ask, and what you need
+
+- The clinic's owner, in writing, through a support ticket (`OPS-1234`). Check the request against the contact in the
+  operations register, never only against the ticket.
+- The tenant id, your operator handle and the ticket. For step 3: the Membership id of the clinic admin who receives
+  the export (they must hold export and every field-read right). Run on an operations host with the API's
+  `CRM_DB_*`, file storage and secret store settings.
+
+## 2. The five steps
+
+```
+npm run ops:offboard-tenant -- status  --tenant <id>
+npm run ops:offboard-tenant -- request --tenant <id> --operator <you> --ticket <OPS-1234> --confirm
+npm run ops:offboard-tenant -- freeze  --tenant <id> --operator <you> --ticket <OPS-1234> --confirm
+npm run ops:offboard-tenant -- export  --tenant <id> --admin <membership id> --operator <you> --ticket <OPS-1234> --confirm
+npm run ops:offboard-tenant -- confirm --tenant <id> --sha256 <hex> --operator <you> --ticket <OPS-1234> --confirm
+npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234> --confirm
+```
+
+1. **request**: records the verified request. Refused (`retention_hold`) while any retention hold is open: the hold's
+   owner must release it first.
+2. **freeze**: the tenant goes to `offboarding`. Service clients are disabled and every staff session except the
+   admins' is ended. From now on admins can only read and download the export and sign out; everyone else is refused.
+   Reminders, sends and automation stop (only the export work runs).
+3. **export**: queues the full export for that admin. When the worker has written it, the admin downloads the files
+   in the app (or `GET /v1/exports/{id}` and its files) and computes the SHA-256 of `manifest.json`.
+4. **confirm**: the admin sends you that checksum in the ticket. A different checksum is refused
+   (`checksum_mismatch`) and recorded. A match starts the 30-day wait; the output shows the first day deletion is
+   allowed.
+5. **delete**: refused (`waiting_period`) before that day, and refused again if a retention hold was placed meanwhile.
+   It disconnects WhatsApp (Gallabox webhook and secret), unsubscribes the Meta Pages and removes their tokens,
+   removes the Unite credentials, deletes the tenant's files, every row of the tenant except invoices, bundles,
+   payments, holds and the offboarding record (PADR-097), and the sign-in identities nobody else uses. The tenant row
+   stays as a tombstone (`deleted`): its id is never used again and every request for it answers like an unknown tenant.
+   Later webhooks for its Pages or numbers are parked.
+
+## 3. When something fails
+
+- Exit 2 prints `Refused (<code>)`: nothing changed; fix the cause and run the same step again.
+- Exit 1 prints `Failed (<kind>)` and step 5 may have stopped half way. Run `delete` again: it continues where it
+  stopped and finishes with the same result. If an outside system fails (`outside_failed`), check that provider's
+  status and run again; the tenant stays frozen meanwhile.
+- There is no undo after step 5. Before step 5 there is no cancel command yet: ask engineering.

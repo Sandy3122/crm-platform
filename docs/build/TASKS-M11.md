@@ -412,7 +412,7 @@ writer of A5 (1).
 Reviewers: isolation-auditor, migration-reviewer if a migration; proof-runner for A5.
 
 ## M11-14 Offboarding with the human gate
-Status: todo · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
+Status: done (Claude Code, branch `m11-14-offboarding`; catalog entries and the migration number wait for the coordinator) · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
 Steps: the work queue gains a declared `runs_when_offboarding` (claim and `runnableTenantIds` serve `offboarding`
 tenants only for kinds that declare it: export and purge), with fencing tests. A deletion role with its grants
 (db-catalog change, authorised). `tools/ops/offboard-tenant.ts`, five steps, each refused until the previous one is
@@ -422,11 +422,40 @@ step 3 manifest, then the 30-day wait; (5) deletion, resumable and idempotent: t
 through the deletion role), export files, identity rows linked only to that tenant, caches and search entries;
 WhatsApp connection removed (Gallabox webhook and secret); Unite credentials revoked; routing entries removed (later
 inbound parked); invoice records kept (PADR-097); tombstone (state deleted, id never reused), 404 for everything.
-- [ ] Each step refuses to run out of order or before the wait ends (controllable clock).
-- [ ] A crash halfway through step 5 and a re-run finishes with the same result.
-- [ ] After step 5 no tenant-scoped table holds a row of that tenant (catalogue-driven) except kept invoices, and its id
+- [x] Each step refuses to run out of order or before the wait ends (controllable clock).
+- [x] A crash halfway through step 5 and a re-run finishes with the same result.
+- [x] After step 5 no tenant-scoped table holds a row of that tenant (catalogue-driven) except kept invoices, and its id
   cannot be provisioned again; another tenant's data is untouched.
-- [ ] An inbound webhook for the deleted tenant is parked, not processed.
+- [x] An inbound webhook for the deleted tenant is parked, not processed.
+Done 2026-12-22. Evidence: `test/offboarding.test.ts` (9 tests, failed before the code, green after): steps out of order
+and one second before the wait refused, the database guard refuses a skipped step; a retention hold blocks steps 1 and 5;
+while offboarding an admin reads and downloads the export and is refused everything else (403 `tenant_suspended`), a
+non-admin's session ended and a service client disabled; a kind without `runs_when_offboarding` is not claimed, the export
+kind is; a fault after 40 tables then a re-run (and a third run) leaves only the kept rows, by every table with
+`tenant_id` and by every foreign key to `platform.tenant` in `pg_constraint`; the other tenant's rows, files and Meta
+route unchanged; a Meta webhook for the deleted tenant's Page parked, no inbox row or work; the tombstone refuses
+provisioning the id again (unique), `--resume`, restore and move (`tenant_deleted`), and its cookie gets the same answer
+as an unknown tenant's. `test/proofs/a1-m11-offboarding.test.ts` (A1 for the new table). Neighbours green: lifecycle,
+suspension, maintenance, export, restore, A3, A1 (api, M11), A10 webhook, service-client lifecycle, dev seed. Full suite
+(360 files, 5880 tests) green except the catalog check's own test, which waits for the two catalog entries below; `npm
+run ci`: every other gate PASS (the catalog failure stops the test setup, so tests and telemetry show FAIL with it).
+The deletion refuses to start if any table with `tenant_id` lacks forced row security (a DELETE without WHERE relies on it).
+Built: migration (schema 70): offboarding columns on `platform.tenant` (step, ticket, export id, receipt checksum, wait
+end, deleted_at), the lifecycle guard extended to the five steps and the two new state changes (freeze, tombstone), the
+`provisioner_lifecycle` policy widened to `offboarding` and `deleted`; `platform.tenant_offboarding_event` (tenant table,
+app SELECT, provisioner INSERT); `work_item.runs_when_offboarding`; role `crm_deleter` (bootstrap, no bypass, DELETE on
+every tenant table except the kept list, identity deletes). `src/platform/tenancy/offboarding.ts` (the steps, deletion
+order from `pg_constraint`, children first), `src/app/offboarding.ts` (Gallabox `removeConnection`, Meta `removeMetaPage`,
+Unite secret removal), `withDeleter` in `src/platform/db`, `tools/ops/offboard-tenant.ts`, runbook
+`docs/runbooks/offboard-tenant.md`.
+Decisions taken (no accepted decision changed): progress lives in columns on `platform.tenant` (no new non-tenant
+table); deletion runs in the operator command, not as a work kind, so `runnableTenantIds` is unchanged; the offboarding
+refusal reuses 403 `tenant_suspended` (a new Problem code would trip the breaking-change check); a deleted tenant
+answers 401 like an unknown one; kept: invoices, bundles, payments, retention holds, the offboarding record; an identity
+with a Membership in another tenant is kept; there is no cache store to clear and search rows are tenant rows.
+Gaps: no cancel of an offboarding before step 5; each table is deleted in one statement (no batching, fine at today's
+sizes); the Gallabox and Meta removals are proven through their adapters' existing tests, not against the live
+providers; catalog entries (policy text, dispatcher column, the deleter role rules) are applied by the coordinator.
 Note from the M11-06 migration review: `platform.tenant_invoice` keeps foreign keys to `platform.tenant` and to
 `platform.tenant_bundle`, so offboarding must keep the tenant row and the bundles (or a later migration relaxes those
 keys); an invoice stores no snapshot of whom it was for and identifies only by `tenant_id` after deletion.
