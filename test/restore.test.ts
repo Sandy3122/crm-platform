@@ -49,6 +49,7 @@ import { addStaffMember, type IdentityKeys } from '../src/platform/identity/inde
 import { uuidv7 } from '../src/platform/ids.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
+  cancelMove,
   moveTenant,
   RestoreRefused,
   type RestoreSink,
@@ -212,6 +213,9 @@ async function emptyTarget(label: string, o: { maintenance?: boolean } = {}): Pr
 }
 
 // ---- states, export, snapshots -----------------------------------------------------------------------------------------
+/** M12-02a: a moved clinic is never restored in place, or moved elsewhere, before its move is cancelled */
+const undoMove = (from: string, to: string) =>
+  cancelMove({ db: t.db, clock }, { fromTenantId: from, toTenantId: to, confirm: true });
 const maintenance = (tenantId: string) =>
   root.query(
     "update platform.tenant set state = 'active', mode = 'maintenance', maintenance_since = $1, state_changed_at = $1 where id = $2",
@@ -588,6 +592,7 @@ describe('criterion 2: no business event, no sending or automation work item, an
       toTenantId: target.tenantId,
       confirm: true,
     });
+    await undoMove(s.tenantId, target.tenantId);
     await wipeContacts(s.tenantId, [s.contactIds[2] as string]);
     await maintenance(s.tenantId);
     await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
@@ -872,6 +877,7 @@ describe('a second run changes nothing', () => {
     expect(first.perEntity.contacts).toBe(s.contactIds.length);
 
     // the same in place: a restore of an untouched tenant (nothing was lost) changes no row
+    await undoMove(s.tenantId, target.tenantId);
     await maintenance(s.tenantId);
     const sourceFingerprint = await fingerprint(s.tenantId);
     await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
@@ -904,6 +910,7 @@ describe("isolation: a third tenant, and another tenant's export", () => {
       toTenantId: target.tenantId,
       confirm: true,
     });
+    await undoMove(s.tenantId, target.tenantId);
     await wipeContacts(s.tenantId, [s.contactIds[1] as string]);
     await maintenance(s.tenantId);
     await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
@@ -934,6 +941,7 @@ describe("isolation: a third tenant, and another tenant's export", () => {
     }
 
     // another tenant's export is unknown to the tenant that asks: in place and as the source of a move
+    const fresh = await emptyTarget('iso-fresh'); // the first target's move was cancelled: nothing may be loaded there
     const moved = await fingerprint(target.tenantId);
     expect(
       await refusedWith(
@@ -945,7 +953,7 @@ describe("isolation: a third tenant, and another tenant's export", () => {
         moveTenant(deps(), {
           fromTenantId: s.tenantId,
           exportId: thirdExport.id,
-          toTenantId: target.tenantId,
+          toTenantId: fresh.tenantId,
           confirm: true,
         }),
       ),
@@ -956,6 +964,7 @@ describe("isolation: a third tenant, and another tenant's export", () => {
       'export_not_found', // the identical answer for an id nobody has
     );
     expect(await fingerprint(target.tenantId)).toEqual(moved);
+    expect(await idsOf(fresh.tenantId, 'contacts')).toHaveLength(0);
     expect(await fingerprint(third.tenantId)).toEqual(thirdRows);
   });
 });
@@ -1100,6 +1109,32 @@ describe('review (b): a move needs a source that is no longer live', () => {
     await maintenance(s.tenantId);
     expect((await move()).perEntity.contacts).toBe(s.contactIds.length);
   });
+
+  it('M12-02a: a suspended source is refused source_suspended (its reminders still go out), dry run and confirmed, and nothing is written in either tenant', async () => {
+    const s = await world('susp-source');
+    const { id } = await takeExport(s);
+    const target = await emptyTarget('susp-source');
+    await root.query("update platform.tenant set state = 'suspended', suspended_at = $1 where id = $2", [
+      clock.now(),
+      s.tenantId,
+    ]);
+    const before = { source: await fingerprint(s.tenantId), target: await fingerprint(target.tenantId) };
+    for (const confirm of [false, true])
+      expect(
+        await refusedWith(
+          moveTenant(deps(), {
+            fromTenantId: s.tenantId,
+            exportId: id,
+            toTenantId: target.tenantId,
+            confirm,
+          }),
+        ),
+        `confirm ${confirm}`,
+      ).toBe('source_suspended');
+    expect(await fingerprint(s.tenantId)).toEqual(before.source);
+    expect(await fingerprint(target.tenantId)).toEqual(before.target);
+    expect((await marker(target.tenantId)).last_restore_export).toBeNull();
+  });
 });
 
 describe('review (c): a load error carries no value', () => {
@@ -1134,6 +1169,7 @@ describe('review (c): a load error carries no value', () => {
       for (const v of secrets) expect(text, `${entity}: the error shows ${v}`).not.toContain(v);
       expect((await marker(target.tenantId)).last_restore_export, entity).toBeNull();
       expect(await idsOf(target.tenantId, 'contacts'), entity).toHaveLength(0);
+      await undoMove(s.tenantId, target.tenantId); // the source is marked even when the load failed
       await undo();
     }
     // control: the untouched export moves, so the refusals above were the corrupt values and nothing else
@@ -1265,6 +1301,7 @@ describe('review (e): who recorded it does not travel to another tenant', () => 
 
     // in place the people are the same tenant's own: a lost contact comes back with its consent and relationship as they were
     const lost = s.contactIds[2] as string;
+    await undoMove(s.tenantId, target.tenantId);
     await wipeContacts(s.tenantId, [lost]);
     await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
     expect(

@@ -51,6 +51,7 @@ import { createAccess, Grants, platformPermissions } from '../src/platform/polic
 import {
   applyDataMigration,
   callListLines,
+  cancelMove,
   type DataMigrationStep,
   moveTenant,
   type RestoreReport,
@@ -1058,6 +1059,11 @@ describe('isolation: a third tenant', () => {
     ];
     const before = await snapshot();
     await move(s, id, target.tenantId);
+    // M12-02a: a moved clinic is restored in place only after its move is cancelled
+    await cancelMove(
+      { db: t.db, clock },
+      { fromTenantId: s.tenantId, toTenantId: target.tenantId, confirm: true },
+    );
     await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
     expect(await snapshot()).toEqual(before);
     // and no row of the target carries one of the third tenant's ids
