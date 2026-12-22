@@ -971,15 +971,19 @@ paths:
       tags: [Changes]
       summary: Read the change feed
       description: >
-        Entries in sequence order, after the cursor. A cursor older than the retention window answers
-        410 `cursor_expired`; restart from a full read through the list routes.
+        Entries in sequence order, after the cursor. Without a cursor the read starts at the oldest entry still kept
+        (entries are kept for 30 days). When `next_cursor` is null you have caught up: store `resume_cursor` and send
+        it as `cursor` next time to get everything written since. Going on from it misses nothing, also when a change
+        started earlier and was saved later. A cursor the feed can no longer continue from (older than the retention
+        window, or from another copy of the feed) answers 410 `cursor_expired`: read the feed once without a cursor and
+        keep its `resume_cursor`, do a full read through the list routes, then go on from the kept position.
       parameters:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
         - name: cursor
           in: query
-          description: Opaque cursor from a previous page.
+          description: Opaque cursor from a previous page (`next_cursor` or `resume_cursor`).
           schema: { type: string, minLength: 1, maxLength: 200 }
       responses:
         '200':
@@ -12387,13 +12391,16 @@ components:
           enum: [user, integration, automation, assistant, sync, system, restore, migration, import, parameter_change]
     ChangePage:
       type: object
-      required: [data, next_cursor]
+      required: [data, next_cursor, resume_cursor]
       additionalProperties: false
       properties:
         data:
           type: array
           items: { $ref: '#/components/schemas/ChangeEntry' }
-        next_cursor: { type: [string, 'null'] }
+        next_cursor: { type: [string, 'null'], description: The position of the next page; null when this page is the last. }
+        resume_cursor:
+          type: string
+          description: Always present. The position after everything this answer covers, also when it holds no entry. Send it as `cursor` to continue.
     ResourceType:
       type: object
       required: [id, name]

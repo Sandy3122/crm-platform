@@ -506,7 +506,7 @@ export interface paths {
         };
         /**
          * Read the change feed
-         * @description Entries in sequence order, after the cursor. A cursor older than the retention window answers 410 `cursor_expired`; restart from a full read through the list routes.
+         * @description Entries in sequence order, after the cursor. Without a cursor the read starts at the oldest entry still kept (entries are kept for 30 days). When `next_cursor` is null you have caught up: store `resume_cursor` and send it as `cursor` next time to get everything written since. Going on from it misses nothing, also when a change started earlier and was saved later. A cursor the feed can no longer continue from (older than the retention window, or from another copy of the feed) answers 410 `cursor_expired`: read the feed once without a cursor and keep its `resume_cursor`, do a full read through the list routes, then go on from the kept position.
          */
         get: operations["listChanges"];
         put?: never;
@@ -6753,7 +6753,10 @@ export interface components {
         };
         ChangePage: {
             data: components["schemas"]["ChangeEntry"][];
+            /** @description The position of the next page; null when this page is the last. */
             next_cursor: string | null;
+            /** @description Always present. The position after everything this answer covers, also when it holds no entry. Send it as `cursor` to continue. */
+            resume_cursor: string;
         };
         ResourceType: {
             id: string;
@@ -9173,7 +9176,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Opaque cursor from a previous page. */
+                /** @description Opaque cursor from a previous page (`next_cursor` or `resume_cursor`). */
                 cursor?: string;
             };
             header?: never;
