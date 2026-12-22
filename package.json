@@ -78,6 +78,7 @@
     "js-yaml": "4.3.2",
     "openapi-typescript": "7.13.0",
     "smtp-server": "3.22.1",
+    "standardwebhooks": "1.4.2",
     "typescript": "5.9.3",
     "vitest": "5.0.5"
   }

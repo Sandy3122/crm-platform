@@ -57,8 +57,8 @@ of a real person who wrote on WhatsApp is not complete.
 - **Standard Webhooks 1.0.0**, `spec/standard-webhooks.md`, changed on 2026-11-18: the Ed25519 signature id is now
   **`v2a`**, over the SHA-256 hash of `endpoint_id.msg_id.timestamp.payload`. The older `v1a` is deprecated and must not be
   built. HMAC-SHA256 stays `v1` over `msg_id.timestamp.payload`. Prefixes `whsec_`, `whsk_` (never shown), `whpk_`. HMAC
-  secrets are 24 to 64 bytes. The spec publishes an example key, message and signature for both schemes: these are "the
-  test vectors". Timeout 15 to 30 s, no redirects, 410 disables, `Retry-After` respected: all match PADR-050.
+  secrets are 24 to 64 bytes. The spec publishes a full example (key, message, signature) for `v2a` only; for `v1` it shows a
+  signature without its key, so the `v1` test vector is the one of the reference library in the same repository. Timeout 15 to 30 s, no redirects, 410 disables, `Retry-After` respected: all match PADR-050.
 - `standardwebhooks` 1.4.2 (npm, 2026-12-04) verifies `v2a`. It is used in tests only, as an independent verifier.
 - RFC 9457 (problems), 9745 (`Deprecation`, a structured date such as `@1688169599`), 7396, 7523: proposed standards.
   RFC 8594 (`Sunset`, an HTTP date, never before the deprecation date): informational. RFC 9110: standard.
@@ -272,6 +272,9 @@ Steps: sources and sinks for `messages` (with `conversation.first_touch`) and `m
 Erased people: `whatsapp_consent` and `whatsapp_conversation` are keyed by the number, so each number is also checked against
 `platform.erasure_fingerprint` (with the source's own key in a move). `conversation_identifier` holds advert ids, no number: it is
 checked through its conversation and the ledger.
+Fingerprints (from M12-21, PADR-042 amendment 1): one row is not one person. A value erased again has further rows, and WhatsApp user
+ids are stored under kind `phone`. Never count these rows or show them as persons; only ask whether a value is there, through
+`src/platform/retention`.
 - [ ] Message bodies, statuses and order are equal after a move; nothing is sent; the unsent list is right.
 - [ ] An opt-out made after the export was taken still holds after a restore in place: the live row wins.
 - [ ] An erased person's messages, number and consent rows are not loaded back from an older export, in a restore and a move.
@@ -373,17 +376,37 @@ with no rule is hidden, and a test fails when a new type has none. Last step (ow
 Reviewers: isolation-auditor, proof-runner.
 
 ## M12-12a Webhooks: the address check and the signature
-Status: todo · Depends on: M12-01 (coordinator's choice of 2026-12-22, not an owner answer: it touches neither the feed nor the database, so it is built in parallel) · Migration: no · Decisions: PADR-050, 043, 020, 041
+Status: done 2026-12-22 (Claude Code; PR #250) · Depends on: M12-01 (coordinator's choice of 2026-12-22, not an owner answer: it touches neither the feed nor the database, so it was built in parallel) · Migration: no · Decisions: PADR-050, 043, 020, 041
 Steps: one egress helper, the only way to a webhook address. HTTPS on port 443 with a host name. It asks for every A and AAAA
 answer and refuses the request if any of them is not a global unicast address by the IANA special-purpose lists (v4 and v6,
 with mapped, NAT64 and 6to4 forms unpacked); connects to exactly the address it checked; TLS verifies the host name; no
 redirects; proxy settings of the environment are ignored; 15 s for everything, DNS included; the answer is capped and not
 kept. Signing with `node:crypto`: `v2a` and `v1`. Local receivers only by a test and development setting production refuses.
-- [ ] Both published example signatures are reproduced byte for byte, and `standardwebhooks` 1.4.2 verifies ours.
-- [ ] A table of addresses, one or more per special-purpose block and per disguised form, is refused; public ones pass.
-- [ ] One private answer among public ones: refused. Public when checked, private at the next lookup: never reached.
-- [ ] A certificate for another host name fails. A redirect to a private address is not followed. A proxy variable changes nothing.
-- [ ] A slow DNS answer, a slow connection and a slow body are each cut at 15 s in total.
+- [x] The published `v2a` example and the reference library's `v1` example are reproduced byte for byte, and `standardwebhooks` 1.4.2 verifies ours.
+  (`test/webhook-signature.test.ts`: "reproduces the published v2a / v1 example", the v1 one also computed with openssl;
+  "is verified by standardwebhooks")
+- [x] A table of addresses, one or more per special-purpose block and per disguised form, is refused; public ones pass.
+  (`test/webhook-egress.test.ts`: "the address rule")
+- [x] One private answer among public ones: refused. Public when checked, private at the next lookup: never reached.
+  ("one private answer among public ones", "public when checked, private at the next lookup")
+- [x] A certificate for another host name fails. A redirect to a private address is not followed. A proxy variable changes nothing.
+  ("a certificate for another host name", "does not follow a redirect", "proxy and TLS variables of the environment")
+- [x] A slow DNS answer, a slow connection and a slow body are each cut at 15 s in total.
+  ("the deadline: 15 seconds for everything", with the real 15 s. The slow connection is a server that never starts TLS. A
+  TCP connect that never completes is under the same timer but is not tested.)
+Built: `src/platform/egress` (`address.ts`, `signature.ts`, `send.ts`): `signWebhook`, and `createWebhookEgress` with `check`
+(for M12-12b, at save time) and `post` (for M12-13). An answer is the status and `Retry-After`; everything else is a fixed
+code. Setting `CRM_WEBHOOK_LOCAL_RECEIVERS` (plain http on this machine), refused at start unless NODE_ENV is development or
+test. A boundary rule keeps DNS and TLS calls in `src/platform/egress`. No route or worker uses the helper yet.
+Choices: every block of the lists is refused, also the few marked globally reachable; mapped and 6to4 forms are refused
+whatever they carry, only NAT64 is judged by the address inside; if one of the two DNS questions fails, the request is
+refused; an answer over 64 kB is cut and its status counts; so does a status that
+arrived before the 15 s ran out or the connection broke in the body; `Retry-After` is capped at 3 days.
+After the reviews: test settings work only with NODE_ENV development or test; `post` takes a signal (`aborted`); the boundary
+rules cover http and net too, and `test/outbound-boundary.test.ts` the global `fetch`; the connection as production makes it
+is proven in `test/webhook-egress-production.test.ts`.
+Known limit: an address in public space that only our own network can reach (IPv6 of a cloud network) looks public. The
+network rules of the worker must cover it (go-live item 93 in `docs/status/STAGE17.md`).
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-12b Webhook endpoints: tables, permission, keys, routes
@@ -392,6 +415,7 @@ Steps: one migration with tenant tables for endpoints, their subscriptions (reco
 permission `webhooks.manage`; routes to create, list, read, change, rotate the key and delete; plan cap through
 `src/platform/limits`; keys in the secret store, the HMAC secret shown once, the Ed25519 public key shown with its key id;
 the address check of M12-12a at save time; export source for the settings; keys removed at offboarding; draft PADR-099.
+Note from M12-12a: a name with no DNS answer is refused at save time, on purpose.
 - [ ] An endpoint subscribes to chosen record types and change types; an unknown one is refused.
 - [ ] Any address other than HTTPS on 443 with a host name is refused, as is user info in the address and a private host.
 - [ ] The 4th endpoint on plan 1 (cap 3) is refused `plan_limit_reached`, also with two requests at once.
@@ -407,6 +431,9 @@ Steps: when an entry is numbered, one delivery per endpoint subscribed to it (sm
 work kind in pool (c) that sends through M12-12a; at most 2 at once and a rate limit per endpoint, and a cap per tenant;
 retries with jitter over about 3 days, then `dead`; states healthy, failing (5 failures in a row), paused (failing for the whole
 3 days: no new deliveries are made until an admin enables it again); notices to the tenant admin.
+Notes from M12-12a: `post` returns a 3xx as an answer, and it is still a failure here. `signWebhook` throws if one key is bad:
+one bad key must not stop signing with the good ones. The work kind's timeout must be longer than 15 s. Pass a signal to
+`post` and abort it when the lease is lost or the worker stops.
 - [ ] A receiver that takes 25 s is cut at 15 s and after 5 in a row is `failing`, with one notice; another endpoint of the same
   tenant and other tenants are not slowed. (A3)
 - [ ] After about 3 days of failures the endpoint is `paused` with one notice, and new entries make no delivery for it.
@@ -512,7 +539,7 @@ still missing: they move to M13 by name.
 Reviewers: independent-reviewer, proof-runner.
 
 ## M12-21 Erasing a person also clears raw and queued WhatsApp messages
-Status: in review (built 2026-12-22, branch `m12-21-erase-raw-messages`) · Depends on: M12-01 · Migration: yes · Decisions: PADR-012, 029, 042
+Status: done 2026-12-23 (Claude Code; PR #251) · Depends on: M12-01 · Migration: yes · Decisions: PADR-012, 029, 042
 Built early (lane C, first); numbered last because it was found in the plan review. Facts checked in the code on 2026-12-22:
 `gallabox-webhook.ts` stores the whole webhook body (number, name, text) in `inbound.inbox`; no code deletes or changes that row and no
 role may; the erasure clears `whatsapp_consent`, `whatsapp_conversation` and message bodies only. `inbound.message_outbox` holds number
@@ -544,6 +571,8 @@ Tests: E = `test/erasure-raw-messages.test.ts` (real API and worker), P = `test/
 - [x] A processed WhatsApp message older than 30 days is blanked and its row stays; younger ones, Meta leads, website entries and
   other tenants' rows are untouched. (P "blanks processed messages older than 30 days")
 - [x] A message never processed is not cleared: it stays and is reported once a day (a warning, and a gauge with the number now). (P "a message never processed")
+- [x] A workflow step that meets an erasure of one attendee sends nothing, is tried again, and then each attendee gets exactly one
+  message. (`test/workflow-send-message.test.ts` "a step that meets the erasure of attendee")
 - [x] Small batches; armed once a day per tenant; runs while suspended, waits in maintenance. (P the last three tests before the runtime one)
 
 Choices made while building:
@@ -562,7 +591,11 @@ Known limits: a number that another patient typed in their own message stays up 
 sender whose number is no longer the person's contact point stays (the erasure role cannot reach it without a change of the
 release gate); a message already handed to the provider cannot be recalled; a number the person only gave a consent on, with no
 thread on it, is taken as theirs, because nothing shows who writes from it now; for a number erased twice before this task only the
-first date is known.
+first date is known; a thread held for staff can be the erased person's own, so those raw messages stay up to 30 days; an import can
+bring back a person known only by a number they gave a consent on, when somebody else has a live thread on it (no fingerprint is
+kept for it); one blocked recipient delays the whole workflow step, so the other attendees of that visit wait for the next try too.
+Not proven by a test: the hourly call in the worker that arms the daily clearing, the alert when the clearing gives up, and the 409
+when a number is added during an erasure.
 Notes for later: the direct Meta WhatsApp route (`webhooks.ts`, system `whatsapp`) is connected only in tests; it must take the sender
 lock before it is ever enabled. The index was built in the migration because nothing is deployed; a later index change on a filled
 `inbound.inbox` is built concurrently, in its own migration.
