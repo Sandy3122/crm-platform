@@ -1028,7 +1028,7 @@ Owner decisions recorded:
     back into the same tenant (in maintenance) or into a new empty one: configuration, contacts and companies with the
     same ids; erased people stay erased; no events or sends; every file checked before any write; a second run changes
     nothing. The rest of the data and the derived data follow in M11-13.
-85. **M11-13 done 2026-12-22 (branch `m11-13-restore-part2`, no migration; PR #238 open, not merged).** A restore or
+85. **M11-13 done 2026-12-22 (branch `m11-13-restore-part2`, no migration; merged as PR #238 on 2026-12-22).** A restore or
     move now loads every exported entity type: Leads and their history, Deals, Tasks, Conversations (no message is
     sent), bookings with their attendees and Unite links, role assignments (in place only) and the audit history
     (append-only). People are invited again and WhatsApp and service-client keys connected again (the report says so).
@@ -1047,7 +1047,7 @@ Owner decisions recorded:
     the operator uses (plan1, the country's locale, one Location) and signs its admin in. One code, one clinic, even
     with parallel requests. The countries, the daily cap and the hosting country are configuration, not a settings table
     (recorded deviation). Nothing about the clinic is stored before the code is right.
-87. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; reviewer pending).** The public
+87. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; merged as PR #240, follow-ups #244 and #248; M11-16 done).** The public
     signup pages: `/signup` takes the clinic name, e-mail and country (names from the browser over the server's codes; the
     hosting country in words), then the 6-digit code, then the app with the first-run checklist. A link joins sign-in and
     signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
@@ -1064,3 +1064,19 @@ Owner decisions recorded:
     2026-12-22: `test/offboarding-outside.test.ts` (8 tests) proves the outside messaging removal against the local
     Gallabox and Meta fakes (webhook, Page unsubscribe, every secret, a crash re-run, tenant B untouched); the live
     providers are not exercised.
+89. **M11-17 built 2026-12-22 (branch `m11-17-exit`, no migration).** The exit test
+    `test/m11-exit-signup-to-first-message.test.ts` runs a new clinic from signup to its first message on the real API
+    and worker compositions: signup through the real routes, WhatsApp on the Gallabox fake, a patient added, the first
+    template message refused without consent and sent with it (status `sent` by webhook); plan 1's Location cap applies;
+    a second clinic sees none of it. Plan-limit, suspension and A5 re-runs green (11 files, 158 tests). `PROOFS.md`:
+    the A3 "webhook marked failing" and A5 (2) gaps are relabelled to M12. Close note `docs/status/M11-CLOSE.md`
+    (owner actions: deploy with `CRM_SIGNUP_DAILY_CAP=0` until no old copy runs; role bootstrap before migrate). New gap
+    from the milestone review (patient safety): restore and move do not re-arm skipped reminders (PADR-058 D, B11), so
+    a moved tenant and restored bookings get no reminders; the call list of M11-18 (entry 90) stands in until the re-arm is built (M12). M11-14 is done (PRs
+    #242 and #245). `npm run ci` after merging `main`: every gate green (366 files, 5,947 tests). Closed by the independent review (pass
+    with follow-ups, answered by M11-18) and the green browser run GitHub run 51058682120.
+90. **M11-18 done 2026-12-22 (PR #247, no migration): fixes from the independent milestone review.** A restore or move
+    prints a call list of every future active booking (ids and times only) and warns that reminders are not set up
+    again; deleting a clinic refuses until the operator accepts what the export lacks; a full signup cap is logged and
+    one client address can open at most 10 clinics in 24 hours. First M12 build tasks: the reminder re-arm of PADR-058
+    D 4 and the missing parts of the tenant export.

@@ -230,7 +230,7 @@ held sends go out only if the appointment is still in the future, at most once.
 - [x] A tenant admin can read; every non-allow-listed write answers 403; other staff cannot sign in; service clients 403.
 - [x] On reactivation a held send for a past appointment is dropped and logged; a future one is sent once.
 - [x] Isolation: tenant B's suspension changes nothing for tenant A.
-Evidence: `test/suspension.test.ts` (20 tests on real PostgreSQL, real pools, the send path, inbound processing, the
+Evidence: `test/suspension.test.ts` (21 tests on real PostgreSQL, real pools, the send path, inbound processing, the
 engine and the Unite poll on the simulator): criterion 1 `:528`, `:560`, `:582`, `:604`, `:629`; criterion 2 `:645`,
 `:673`; criterion 3 `:951`-`:1045`; criterion 4 `:753`, `:797`; criterion 5 `:875`, `:1045`; concurrency `:823`
 (two messages at once -> one holding reply, 3 rounds); kinds `:840`. Updated for PADR-098 point 1 (suspended inbox
@@ -403,7 +403,7 @@ references, inquiries, deals, tasks, conversations, bookings, audit rows and the
 that clash by name with the target's are left out.
 
 ## M11-13 Restore and move, part 2: the rest, derived data and A5 (1)
-Status: done (Claude Code, 2026-12-22; PR #238 open, not merged; isolation review MERGE AFTER FIXES: fixes below; proof-runner A5 (1) PASS) · Depends on: M11-12 · Migration: none · Decisions: PADR-021, 030
+Status: done (Claude Code, 2026-12-22; merged as PR #238 on 2026-12-22; isolation review MERGE AFTER FIXES: fixes below; proof-runner A5 (1) PASS) · Depends on: M11-12 · Migration: none · Decisions: PADR-021, 030
 Steps: inquiries, deals, tasks, conversations, bookings, audit (append-only); derived data rebuilt (relationships,
 reporting); the bookings' Unite links restored with them (no confirmation sweep, see review fixes); feed entries origin
 `restore`; the migration-origin writer of A5 (1).
@@ -489,9 +489,13 @@ administrator adds them); booking resource links (`platform.booking_resource`) a
 exported, so a restored booking has no doctor and no double-booking slot; on a move the Unite links wait for a
 reconnect (decision 8); message bodies are not exported (M11-11 accepted gap); a data step exists only as a test step
 (no export format change yet).
+Gap (patient safety, found by the M11 independent review, 2026-12-22): restore and move (M11-12 and M11-13) have no
+"re-arm the skipped reminders once, else a call list" step (PADR-058 D, blueprint `09:1081` step 7, B11 in
+`claude/14:71`), and workflows are not exported. A moved tenant, and bookings brought back by a restore, get no
+reminders. M11-18 adds a call list; the re-arm itself is a named M12 task (`docs/status/M11-CLOSE.md`).
 
 ## M11-14 Offboarding with the human gate
-Status: done (Claude Code, branch `m11-14-offboarding`; catalog entries in commit abd1ca8b, migration committed as 000071) · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
+Status: done 2026-12-22 (Claude Code, branch `m11-14-offboarding`; merged as PRs #242 and #245; catalog entries in commit abd1ca8b, migration committed as 000071) · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
 Steps: the work queue gains a declared `runs_when_offboarding` (claim and `runnableTenantIds` serve `offboarding`
 tenants only for kinds that declare it: export and purge), with fencing tests. A deletion role with its grants
 (db-catalog change, authorised). `tools/ops/offboard-tenant.ts`, five steps, each refused until the previous one is
@@ -506,7 +510,7 @@ inbound parked); invoice records kept (PADR-097); tombstone (state deleted, id n
 - [x] After step 5 no tenant-scoped table holds a row of that tenant (catalogue-driven) except kept invoices, and its id
   cannot be provisioned again; another tenant's data is untouched.
 - [x] An inbound webhook for the deleted tenant is parked, not processed.
-Done 2026-12-22. Evidence: `test/offboarding.test.ts` (9 tests, failed before the code, green after): steps out of order
+Done 2026-12-22. Evidence: `test/offboarding.test.ts` (9 tests at first, 12 when merged as #242, more with M11-18; failed before the code, green after): steps out of order
 and one second before the wait refused, the database guard refuses a skipped step; a retention hold blocks steps 1 and 5;
 while offboarding an admin reads and downloads the export and is refused everything else (403 `tenant_suspended`), a
 non-admin's session ended and a service client disabled; a kind without `runs_when_offboarding` is not claimed, the export
@@ -571,19 +575,19 @@ after the clinic, the admin by e-mail and signed in (same body and cookie as `PO
 in URLs or logs. Built as the plan amendments say (`.orchestration/M11-15/03-plan.md`): no new code table, no settings
 table.
 - [x] A country not on the list is refused; one with a pack is provisioned with its locale and tenant country; the
-  answer shows the hosting country. Evidence: `test/signup.test.ts:73` (options: countries + hosting country, no-store;
-  a listed country without a pack stops the start), `:84` (400 `not_offered` at start and verify, no mail; text body
-  refused), `:107` (tenant AE active, Location in Asia/Dubai, `tenant_plan` plan1, locale seeded, `tenant.provisioned`
+  answer shows the hosting country. Evidence (line numbers as merged in #241; M11-18 adds tests to the file): `test/signup.test.ts:73` (options: countries + hosting country, no-store;
+  a listed country without a pack stops the start), `:86` (400 `not_offered` at start and verify, no mail; text body
+  refused), `:109` (tenant AE active, Location in Asia/Dubai, `tenant_plan` plan1, locale seeded, `tenant.provisioned`
   audit with operator `self_serve` and no address, the cookie is a working admin session).
 - [x] Concurrent verify requests with one code create one tenant; a wrong or expired code is refused; rate limit 429;
-  the daily platform cap refuses the next signup. Evidence: `:154` (5 parallel verifies x 3 rounds: one 201, four 401,
-  one tenant), `:197` (wrong, expired, voided and a right code after 5 wrong tries: the same 401; no clinic name in any
-  table afterwards), `:224` (6th request per address 429 + Retry-After), `:234` (21st per client address 429), `:240`
+  the daily platform cap refuses the next signup. Evidence: `:156` (5 parallel verifies x 3 rounds: one 201, four 401,
+  one tenant), `:199` (wrong, expired, voided and a right code after 5 wrong tries: the same 401; no clinic name in any
+  table afterwards), `:226` (6th request per address 429 + Retry-After), `:236` (21st per client address 429), `:242`
   (cap 2: three codes sent, two tenants made, the third verify 429 with Retry-After to the next UTC midnight and no
-  tenant, the next start 429; the next day it works), `:167` (a half-made signup is repaired by `--resume`; a repeat
+  tenant, the next start 429; the next day it works), `:169` (a half-made signup is repaired by `--resume`; a repeat
   with the claimed tenant id makes no second tenant).
-- [x] Answers are identical for a known and an unknown e-mail. Evidence: `:269` (status, headers and body byte-identical,
-  both mailed; a signup code does not sign in; a known person still gets a NEW clinic), `:298` (no address or clinic
+- [x] Answers are identical for a known and an unknown e-mail. Evidence: `:310` (status, headers and body byte-identical,
+  both mailed; a signup code does not sign in; a known person still gets a NEW clinic), `:346` (no address or clinic
   name in any log line; no address in clear in any table).
 How it works: the e-mail code machinery was moved out of `createEmailCodeProvider` into `src/platform/identity/codes.ts`
 and is used by sign-in and signup alike (code, keyed hashes, the `iam.login_attempt` counters, the sweep, the code check);
@@ -629,11 +633,11 @@ is running (an older copy does not know the code's purpose).
 Reviewers: isolation-auditor, migration-reviewer (run by the coordinator before `db:commit`).
 
 ## M11-16 Signup, billing and suspension screens
-Status: in progress (Claude Code; parts A and B merged, part C built, reviewer pending) · Depends on: M11-15 · Migration: no
+Status: done 2026-12-22 (Claude Code; PRs #233, #236, #240, #244, #248; browser run GitHub run 51058682120) · Depends on: M11-15 · Migration: no
 Steps: public signup pages (details, country with the hosting country shown, code), the first-run checklist (add a
 Location through a new `POST /v1/locations` (permission `locations.manage`) over the capped `createLocation` of M11-03, invite staff, connect WhatsApp through the existing screen, send a first message); Settings > Billing (bundle,
 days left, invoices); a suspended-tenant banner and read-only state for admins; maintenance notice.
-- [ ] Unit tests for signup form validation and the checklist state; browser specs written for signup and billing.
+- [x] Unit tests for signup form validation and the checklist state; browser specs written for signup and billing.
 Reviewers: ui-reviewer.
 Part A (2026-12-22, branch `m11-16a-billing-screen`): Settings > Billing (`/settings/workspace/billing`, permission
 `billing.view`): bundle term, last covered day, days left and phase from the server, payment state in words, renew and
@@ -674,16 +678,48 @@ sign-in and signup. The three calls use the generated types of M11-15 (`schema.g
 shared as `useSecondsLeft`; All JS 559.48 -> 555.90 of 560 kB with the page (chunk 3.63 kB); no size-limit change.
 Tests: `signup-rules.test.ts` (12); `tests/signup.spec.ts` (3, run once locally as a smoke check, pass; the full run is at the
 milestone close). Gap: the server gives one 401 for wrong, used and expired codes, so "expired" has no own state.
-ui-reviewer: MERGE AFTER FIXES (2026-12-22), fixed: toast queue (nothing dropped, last three shown), toast region a top layer and landmark (F6/Alt+T, Escape, focus returns), toast store test, bad code said on the Code field (also sign-in), focus after refusals/resend/empty submit, per-field server errors with an options re-read after `not_offered`, toasts cleared on sign-out, one Toaster in the gallery; All JS 555.87 kB. M11-16 stays in progress until the re-review and and the browser spec of parts A to C passed at the
-milestone close.
+ui-reviewer: MERGE AFTER FIXES (2026-12-22), fixed: toast queue (nothing dropped, last three shown), toast region a top layer and landmark (F6/Alt+T, Escape, focus returns), toast store test, bad code said on the Code field (also sign-in), focus after refusals/resend/empty submit, per-field server errors with an options re-read after `not_offered`, toasts cleared on sign-out, one Toaster in the gallery; All JS 555.87 kB. Re-review 2026-12-22: the fixes are in; its new findings are fixed in m11-16f.
 Follow-up m11-16d (2026-12-22): a refused "Send a new code" on the code step (country no longer offered, field errors, rate limit) now clears the old wrong-code message, says the refusal in the summary with the way back ("Change details") and focuses it; field errors that come with `not_offered` are kept; tests: 1 unit case, `signup.spec.ts` now 4 (passed locally once); All JS 556.19 kB (limit 560).
+Follow-up m11-16f (2026-12-22, PR #248): a refused or empty code, e-mail or clinic name sent with Enter is announced
+(`components/patterns/announcer.tsx`), sign-in has the same focus handling as signup, a country refused at the last step
+points to "Change details", Country says it is required, a held toast is not pushed out. ui-reviewer: merge, after its
+blocker on the toast announcement was undone (`toast.tsx` is as before). All JS 556.63 kB (limit 560).
 
 ## M11-17 Exit: signup-to-first-message, proofs and close
-Status: todo · Depends on: M11-16 · Migration: no
+Status: done 2026-12-22 (Claude Code, PR #243; close steps in `docs/status/M11-CLOSE.md` section 6) · Depends on: M11-16 · Migration: no
 Steps: a backend end-to-end test (signup -> verify -> Gallabox connection on the simulator -> first template message
 sent); re-run the plan-limit and suspension tests on the controllable clock; A5 re-run; `PROOFS.md` (relabel A3 and
 A5 (2) gaps to M12), `STAGE17.md`, close note `docs/status/M11-CLOSE.md`; independent review of the milestone; the
 browser gate (`npm run ci -- --browser` or the dispatched GitHub run); release `release/M11`.
-- [ ] Signup-to-first-message test green.
-- [ ] Independent review: no critical or high gap open; milestone done.
+- [x] Signup-to-first-message test green. Evidence: `test/m11-exit-signup-to-first-message.test.ts` (7 tests, 3 runs
+  in a row green) on the real `composeApi` (identity, signup and one mailer as main.ts builds them) and
+  `composeWorkerRuntime`, Gallabox fake, a fetch guard so nothing leaves the machine: signup -> verify -> admin session
+  -> WhatsApp connected over HTTP, Location mapped, the marketing template categorized and made sendable -> a patient
+  added over HTTP writes in -> the first template message is refused `consent_missing` without consent (nothing
+  recorded or sent) and, after the opt-in, accepted, sent by the worker through the fake and moved to `sent` by the
+  status webhook, counted in `GET /v1/usage`. Plan 1: the 4th Location is 403 `plan_limit_reached`. A second signed-up
+  clinic gets 404 or empty lists for every record of the first. No personal data, code, key or token in any log line.
+  Mutation: the consent recorded as an opt-out fails the send step. Consent is recorded with the contact module's
+  command (no staff route records consent; forms and inbound do).
+- [x] Re-runs on the controllable clock: caps, plans, usage, limits, suspension, lifecycle, maintenance, billing, the
+  A5 proof, restore-full, signup: 11 files, 158 tests green. `PROOFS.md`: A3 and A5 (2) gaps relabelled to M12.
+  Close note `docs/status/M11-CLOSE.md`.
+- [x] Independent review 2026-12-22: PASS WITH FOLLOW-UPS; its two high findings are answered by M11-18 (below).
+- [x] Milestone browser run green: GitHub run 51058682120.
 Reviewers: independent-reviewer.
+
+## M11-18 Fixes from the independent milestone review
+Status: done 2026-12-22 (Claude Code, branch `m11-18-review-fixes`, PR #247) · Depends on: M11-17 · Migration: no · Decisions: PADR-021, 058 D, 030, 031
+Steps: a call list after a restore or move; the offboarding deletion refuses until the operator accepts what the export
+lacks; an operator signal and a per-address daily limit for signup.
+- [x] Every restore or move lists all future active bookings of that tenant only, ids and start times, with the ones put
+  back marked. Evidence: `test/restore-full.test.ts` (the list; an attendee-only loss with a crash and a second run).
+  Each clause of the query was removed by hand and a test failed.
+- [x] Step 5 refuses `export_incomplete` without `--accept-data-not-in-export` and deletes nothing; a resumed run asks
+  again when the list has grown. Evidence: `test/offboarding.test.ts` (also: every table and column is either exported
+  or listed in `src/platform/export/not-exported.ts`).
+- [x] A cap that refuses a signup raises `signup.cap_reached` (`daily_cap`, `mail_cap`, `address_cap`), no address in it;
+  at most 10 clinics per client address in 24 hours. Evidence: `test/signup.test.ts`.
+Gaps: the reminder re-arm of PADR-058 D 4 is not built (named M12 task); accepting a grown list and then finishing is
+read, not tested; the signup counter is not exported anywhere yet.
+Reviewers: isolation-auditor (safe to merge), independent-reviewer (merge, after fixes).
