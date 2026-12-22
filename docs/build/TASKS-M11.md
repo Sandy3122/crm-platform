@@ -541,8 +541,14 @@ table); deletion runs in the operator command, not as a work kind, so `runnableT
 refusal reuses 403 `tenant_suspended` (a new Problem code would trip the breaking-change check); a deleted tenant
 answers 401 like an unknown one; kept: invoices, bundles, payments, retention holds, the offboarding record; identity rows
 wait for the owner (see Gaps); there is no cache store to clear and search rows are tenant rows.
-Gaps: identity rows (iam) are not deleted (owner decision: an approved SECURITY DEFINER exception or row security on
-iam); no cancel of an offboarding before step 5; each table is deleted in one statement (no batching, fine at today's
+Gaps: identities of a deleted tenant stay until M12; the clinic's data is gone, the people's sign-in e-mails remain
+(iam.identity, identity_tenant, identity_email, identity_credential, webauthn_challenge). No role holds DELETE on those
+tables today (only crm_app on login_challenge, for expired codes), and the shared iam tables have no row security, so a
+grant would reach every tenant; a SECURITY DEFINER function or row security on iam was ruled out for this task
+(coordinator, 2026-12-22). The people concerned are recorded at step 5 (ids only, `offboarding.deletion_started`).
+**Follow-up for M12:** remove a deleted tenant's identity links and the identities left with no tenant (with their
+e-mails, credentials and challenges; operators untouched), through row security on iam or another reviewed path.
+No cancel of an offboarding before step 5; each table is deleted in one statement (no batching, fine at today's
 sizes); the Gallabox and Meta removals are proven through their adapters' existing tests, not against the live
 providers; catalog entries (policy text, dispatcher column, the deleter role rules) are applied by the coordinator.
 Note from the M11-06 migration review: `platform.tenant_invoice` keeps foreign keys to `platform.tenant` and to

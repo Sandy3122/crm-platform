@@ -673,8 +673,8 @@ export async function deleteTenant(
 
   // (4) identity rows: NOT deleted here. The iam tables are shared by every tenant and have no row level security, so no
   // role can be given DELETE on them without being able to remove another tenant's (or an operator's) rows, and the
-  // gates forbid a SECURITY DEFINER function (tools/checks). The people to remove were recorded at the start (ids
-  // only); they are removed once the owner approves a path. Their sign-in to this tenant is refused (it is deleted).
+  // gates forbid a SECURITY DEFINER function (tools/checks). Identities of a deleted tenant stay until M12; the people
+  // were recorded at the start (ids only). Their sign-in to this tenant is refused (it is deleted).
   report.identitiesPending = (await recordedCandidates(db, a.tenantId)).length;
   await event('offboarding.identities_pending', { pending: report.identitiesPending });
 

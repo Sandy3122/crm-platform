@@ -48,8 +48,9 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    an unknown tenant. Later webhooks for its Pages or numbers are parked.
    - **By hand:** a WhatsApp number on Meta Cloud (no adapter yet): its stored secret is removed, but remove the
      webhook in the Meta app yourself.
-   - **Not yet:** the people's sign-in identities (e-mail, second factor) stay until the owner decides how they are
-     removed; the output counts them (`identities pending`). They can no longer sign in to this tenant.
+   - **Not yet:** identities of a deleted tenant stay until M12; the clinic's data is gone, the people's sign-in
+     e-mails remain (with their second factors). The output counts them (`identities pending`). They can no longer
+     sign in to this tenant.
 
 ## 4. When something fails
 
