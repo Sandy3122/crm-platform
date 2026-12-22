@@ -112,7 +112,7 @@ beforeAll(async () => {
   registry.register(contactErasureKind(t.db)); // eraseContact queues its follow-up as work
   registerTenantExport(registry, { db: t.db, clock, files });
   // M11-13: the kinds the restore's derived-data rebuilds queue (the restore checks them before it writes)
-  registerRestoreRebuildKinds(registry, { clock, bus: runtime.bus });
+  registerRestoreRebuildKinds(registry);
 }, 90_000);
 afterAll(async () => {
   await t?.dispose();

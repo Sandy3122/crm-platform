@@ -7,12 +7,17 @@
 // Criteria (TASKS-M11.md, M11-13):
 //   1. full round trip: every entity type's count matches (export -> move into an empty tenant -> export the target);
 //   2. A5 (1): every restored row has a feed entry with origin `restore`; a migration-origin write has origin `migration`.
-// Plus the plan's claims: the Unite confirmation sweep is queued after a restore; restoring a conversation sends nothing;
+// Plus the plan's claims: restoring a conversation sends nothing;
 // audit rows are append-only (in place: same id; on a move: a derived id, the same on every run); role assignments come
 // back in place and a move skips the source's people (report: invite again / reconnect); derived data (search rows, the
 // typed field index, reporting, the service relationship projection) is rebuilt; a third tenant is untouched.
-// Not covered: message bodies (not exported), booking resource links, occupancy and Unite booking links (not exported:
-// a gap of the task), a real bucket, more than one batch of 500 rows (part 1 covers the batch loop).
+// Isolation review of PR #238 (2026-12-22): (1) the bookings' Unite links are restored, so the next real poll against
+// a stub Unite adds no booking, no event and no work; (2) a restore never gives back access taken away: a role
+// assignment only to an active member with no live role and no access change since the export (others listed for
+// review, one audit row per grant), a role's permissions only into a role the restore itself inserted; (3) a contact
+// erased after the export: none of its lead, referrer, deal party, task, conversation or attendee rows come back.
+// Not covered: message bodies (not exported), booking resource links and occupancy, a real bucket, more than one batch
+// of 500 rows (part 1 covers the batch loop).
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,17 +32,22 @@ import { createCompany, linkContact } from '../src/modules/company/index.ts';
 import {
   addContactPoint,
   type ContactCtx,
+  contactErasureKind,
   createContact,
+  eraseContact,
   recordConsent,
 } from '../src/modules/contact/index.ts';
+import { bindLocation, createConnection } from '../src/modules/integration/connections.ts';
+import { createUniteSyncApplier } from '../src/modules/integration/index.ts';
+import { audit } from '../src/platform/audit/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
 import { type ExportManifest, requestExport } from '../src/platform/export/index.ts';
 import { createFieldDefinition } from '../src/platform/fields/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
-import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
-import { uuidv7 } from '../src/platform/ids.ts';
-import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
+import { addStaffMember, type IdentityKeys, removeMembership } from '../src/platform/identity/index.ts';
+import { isUuid, uuidv7 } from '../src/platform/ids.ts';
+import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
   applyDataMigration,
   type DataMigrationStep,
@@ -46,7 +56,15 @@ import {
   restoreTenant,
   useDataMigrations,
 } from '../src/platform/restore/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import {
+  simulatedUniteApi,
+  type UniteAppointment,
+  UniteSimulator,
+  unitePollKind,
+  uniteWatchKind,
+} from '../src/platform/unite/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
@@ -118,6 +136,8 @@ const registry = runtime.registry;
 const catalogue = platformPermissions();
 let seq = 0;
 const deps = () => ({ db: t.db, clock, registry, files });
+/** the stub Unite of the poll-after-restore test (the simulator; no network, no live endpoint) */
+const sim = new UniteSimulator();
 
 beforeAll(async () => {
   t = await createTestDb({ appPoolSize: 8 });
@@ -127,7 +147,19 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'crm-restore-full-test-'));
   files = createFiles({ dir, encryptionKey: randomBytes(32) });
   registerTenantExport(registry, { db: t.db, clock, files });
-  registerRestoreRebuildKinds(registry, { clock, bus: runtime.bus });
+  registerRestoreRebuildKinds(registry);
+  registry.register(contactErasureKind(t.db)); // eraseContact queues its follow-up as work
+  // the real Unite poll and sync applier, against the simulator
+  registry.register(
+    unitePollKind({
+      clock,
+      apiFor: () => simulatedUniteApi(sim),
+      applier: createUniteSyncApplier({ clock, registry, bus: runtime.bus }),
+      hasPendingWrite: async () => false,
+      pacerGapMs: 0,
+    }),
+  );
+  registry.register(uniteWatchKind({ clock, apiFor: () => simulatedUniteApi(sim), pacerGapMs: 0 }));
 }, 90_000);
 afterAll(async () => {
   useDataMigrations([]);
@@ -702,31 +734,7 @@ describe('criterion 2 / A5 (1): restore and migration origins', () => {
 });
 
 // ====================================================================================================================
-describe('in place: Unite sweep, conversations, audit, role assignments, relationships', () => {
-  it('after a restore the Unite confirmation sweep is due now and queued; it holds while the tenant is in maintenance', async () => {
-    const s = await world('sweep');
-    const { id } = await takeExport({ tenantId: s.tenantId, membershipId: s.membershipId });
-    await maintenance(s.tenantId);
-    const polls = () =>
-      root.query(
-        "select state, not_before from platform.work_item where tenant_id = $1 and kind = 'unite.poll' and ref_id = $2",
-        [s.tenantId, s.windowId],
-      );
-    expect((await polls()).rows).toHaveLength(0);
-    await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
-    const items = (await polls()).rows as { state: string; not_before: Date }[];
-    expect(items).toHaveLength(1);
-    expect(items[0]?.state).toBe('ready');
-    expect(items[0]?.not_before.getTime()).toBeLessThanOrEqual(clock.now().getTime());
-    const due = (
-      await root.query('select next_due_at from platform.unite_window_state where id = $1', [s.windowId])
-    ).rows[0].next_due_at as Date;
-    expect(due.getTime()).toBeLessThanOrEqual(clock.now().getTime());
-    // still in maintenance: the worker does not run it
-    await drain();
-    expect(((await polls()).rows as { state: string }[]).map((r) => r.state)).toEqual(['ready']);
-  });
-
+describe('in place: conversations, audit, role assignments, relationships', () => {
   it('a lost conversation and task come back with their ids and send nothing: no outbox row, no message, no event, no other work', async () => {
     const s = await world('quiet');
     const { id } = await takeExport({ tenantId: s.tenantId, membershipId: s.membershipId });
@@ -814,6 +822,13 @@ describe('in place: Unite sweep, conversations, audit, role assignments, relatio
     const inPlace = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
     expect(await idsOf(s.tenantId, 'role_assignments')).toEqual(assignments);
     expect(inPlace.perEntity.role_assignments).toBe(1);
+    // one audit row for the grant given back (ids and codes only)
+    expect(
+      await n(
+        "select count(*)::int as n from platform.audit_log where tenant_id = $1 and action = 'access.role_restored' and data->>'assignment_id' = $2",
+        [s.tenantId, assignments[0]],
+      ),
+    ).toBe(1);
     expect(inPlace.notRestored).toEqual({
       memberships: 'invite_again',
       service_clients: 'reconnect',
@@ -933,5 +948,371 @@ describe('isolation: a third tenant', () => {
       const theirs = new Set(await idsOf(third.tenantId, e));
       for (const k of await idsOf(target.tenantId, e)) expect(theirs.has(k), `${e} ${k}`).toBe(false);
     }
+  });
+});
+
+// ====================================================================================================================
+// Isolation review of PR #238 (2026-12-22)
+// ====================================================================================================================
+const ALL = new Grants(
+  [
+    'contacts.erase',
+    'retention_hold.view',
+    'retention.manage',
+    'health_data.view',
+    'sensitive_data.view',
+  ].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
+);
+const erase = (tenantId: string, contactId: string) =>
+  t.db.withTenant(tenantId, (tx) =>
+    eraseContact(ctxOf(tx), contactId, { keys: fingerprintKeys(randomBytes(32)), grants: ALL }),
+  );
+const assignmentsOf = async (tenantId: string, membershipId: string): Promise<string[]> =>
+  (
+    await root.query(
+      'select id::text as id from iam.role_assignment where tenant_id = $1 and membership_id = $2 order by id',
+      [tenantId, membershipId],
+    )
+  ).rows.map((r: { id: string }) => r.id);
+const permissionsOfRole = async (tenantId: string, roleId: string): Promise<string[]> =>
+  (
+    await root.query(
+      'select permission from iam.role_permission where tenant_id = $1 and role_id = $2 order by 1',
+      [tenantId, roleId],
+    )
+  ).rows.map((r: { permission: string }) => r.permission);
+
+describe('finding 2: an in-place restore never gives back access taken away', () => {
+  it('a role taken away since the export stays away, a removed member gets nothing, a live role keeps its live permissions; only a lost grant of an active member with no role comes back, audited; the rest is listed for review', async () => {
+    const s = await world('access');
+    const member = async (label: string, roles: string[][]) => {
+      const m = await addStaffMember(t.db, keys, {
+        tenantId: s.tenantId,
+        email: `restore-full-access-${label}-${++seq}@example.invalid`,
+      });
+      for (const r of roles)
+        await grantPermissions(t.db, s.tenantId, { kind: 'membership', id: m.membershipId }, r);
+      return m.membershipId;
+    };
+    const changed = await member('changed', [['export.run']]);
+    const removed = await member('removed', [['export.run']]);
+    const lost = await member('lost', [['export.run']]);
+    const partial = await member('partial', [['export.run', 'health_data.view'], ['revenue.view']]);
+    const [changedA] = await assignmentsOf(s.tenantId, changed);
+    const [removedA] = await assignmentsOf(s.tenantId, removed);
+    const [lostA] = await assignmentsOf(s.tenantId, lost);
+    const roleOf = async (assignmentId: string) =>
+      (await root.query('select role_id::text as r from iam.role_assignment where id = $1', [assignmentId]))
+        .rows[0].r as string;
+    const partialAs = await assignmentsOf(s.tenantId, partial);
+    const partialRoles = await Promise.all(partialAs.map(roleOf));
+    const wideRole = (
+      await Promise.all(
+        partialRoles.map(async (r) => ((await permissionsOfRole(s.tenantId, r)).length === 2 ? r : null)),
+      )
+    ).find((r) => r !== null) as string;
+    const otherPartial = partialAs[partialRoles.indexOf(wideRole) === 0 ? 1 : 0] as string;
+    // a role nobody holds, deleted after the export: it may come back whole (the restore inserts it)
+    const goneRole = uuidv7();
+    await root.query('insert into iam.role (tenant_id, id, name) values ($1, $2, $3)', [
+      s.tenantId,
+      goneRole,
+      `gone-${s.tag}`,
+    ]);
+    await root.query(
+      "insert into iam.role_permission (tenant_id, role_id, permission) values ($1, $2, 'export.run')",
+      [s.tenantId, goneRole],
+    );
+    const { id } = await takeExport({ tenantId: s.tenantId, membershipId: s.membershipId });
+
+    // after the export: an admin takes a role away (as the members route does: the change and its audit row)
+    await t.db.withTenant(s.tenantId, async (tx) => {
+      await tx.db.deleteFrom('iam.role_assignment').where('membership_id', '=', changed).execute();
+      await audit(tx, {
+        actorType: 'membership',
+        actorId: s.membershipId,
+        action: 'membership.roles_changed',
+        entityType: 'membership',
+        entityId: changed,
+        correlationId: uuidv7(),
+        data: { role_ids: [] },
+      });
+      // a member removed (status removed, roles dropped)
+      await removeMembership(tx, removed, clock.now());
+      // a permission taken from a live role
+      await tx.db
+        .deleteFrom('iam.role_permission')
+        .where('role_id', '=', wideRole)
+        .where('permission', '=', 'health_data.view')
+        .execute();
+    });
+    // the disaster: a lost grant (no audit), one of two grants of another member lost, and the unused role
+    await wipe.query('delete from iam.role_assignment where id = any($1)', [[lostA, otherPartial]]);
+    await wipe.query('delete from iam.role_permission where tenant_id = $1 and role_id = $2', [
+      s.tenantId,
+      goneRole,
+    ]);
+    await wipe.query('delete from iam.role where id = $1', [goneRole]);
+    const liveBefore = (
+      await root.query('select id::text as id from iam.role_assignment where tenant_id = $1', [s.tenantId])
+    ).rows.map((r: { id: string }) => r.id);
+
+    await maintenance(s.tenantId);
+    const report = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
+
+    // only the lost grant of an active member with no live role comes back
+    expect(report.perEntity.role_assignments).toBe(1);
+    expect(await assignmentsOf(s.tenantId, lost)).toEqual([lostA]);
+    expect(await assignmentsOf(s.tenantId, changed)).toEqual([]);
+    expect(await assignmentsOf(s.tenantId, removed)).toEqual([]);
+    expect(await assignmentsOf(s.tenantId, partial)).toEqual(partialAs.filter((a) => a !== otherPartial));
+    // nothing live was taken away or changed (the last-admin and mirror rules have nothing to guard): only one added
+    const liveAfter = (
+      await root.query('select id::text as id from iam.role_assignment where tenant_id = $1', [s.tenantId])
+    ).rows.map((r: { id: string }) => r.id);
+    expect(liveAfter.sort()).toEqual([...liveBefore, lostA as string].sort());
+    // the others are listed for an administrator, ids only
+    expect([...(report.heldForReview.role_assignments ?? [])].sort()).toEqual(
+      [changedA, removedA, otherPartial].sort(),
+    );
+    for (const x of report.heldForReview.role_assignments ?? []) expect(isUuid(x)).toBe(true);
+    // one audit row per grant restored
+    const audits = (
+      await root.query(
+        "select entity_id::text as m, data->>'assignment_id' as a from platform.audit_log where tenant_id = $1 and action = 'access.role_restored'",
+        [s.tenantId],
+      )
+    ).rows as { m: string; a: string }[];
+    expect(audits).toEqual([{ m: lost, a: lostA }]);
+    // a live role keeps its live permissions; the role the restore put back has its exported ones
+    expect(await permissionsOfRole(s.tenantId, wideRole)).toEqual(['export.run']);
+    expect(await permissionsOfRole(s.tenantId, goneRole)).toEqual(['export.run']);
+    // a second run gives nothing more
+    const again = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
+    expect(again.perEntity.role_assignments).toBe(0);
+    expect(again.perEntity.role_permissions).toBe(0);
+  });
+});
+
+describe('finding 3: a contact erased after the export', () => {
+  it('none of its lead, referrer, deal party, task, conversation or booking attendee rows come back, in place or on a move; the erased person is counted', async () => {
+    const s = await world('erased');
+    const loc = s.tenant.locationIds[0] as string;
+    let x = '';
+    await t.db.withTenant(s.tenantId, async (tx) => {
+      x = (await createContact(ctxOf(tx), { name: `Quillfeather ${s.tag} Erased`, locationId: loc })).id;
+    });
+    const one = async (text: string) => (await root.query(text, [s.tenantId])).rows[0].id as string;
+    const stage = await one('select id from inquiry.stage where tenant_id = $1 and is_initial');
+    const deal = await one('select id from deal.deal where tenant_id = $1 limit 1');
+    const service = await one('select id from platform.booking_service where tenant_id = $1 limit 1');
+    const rows = {
+      inquiries: uuidv7(),
+      referrers: uuidv7(),
+      deal_parties: uuidv7(),
+      tasks: uuidv7(),
+      conversations: uuidv7(),
+      booking_attendees: uuidv7(),
+    };
+    const booking = uuidv7();
+    const at = clock.now();
+    const q = (text: string, args: unknown[]) => root.query(text, [s.tenantId, ...args]);
+    await q(
+      `insert into inquiry.inquiry (tenant_id, id, contact_id, location_id, stage_id, outcome, patient_kind, last_activity_at, custom_values, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, 'open', 'new', $6, '{}', $6, $6)`,
+      [rows.inquiries, x, loc, stage, at],
+    );
+    await q(
+      `insert into inquiry.referrer (tenant_id, id, contact_id, status, created_at) values ($1, $2, $3, 'active', $4)`,
+      [rows.referrers, x, at],
+    );
+    await q(
+      `insert into deal.deal_party (tenant_id, id, deal_id, contact_id, role, visibility, created_at) values ($1, $2, $3, $4, 'payer', 'none', $5)`,
+      [rows.deal_parties, deal, x, at],
+    );
+    await q(
+      `insert into task.task (tenant_id, id, location_id, contact_id, due_at, state, type_code, title, origin, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, 'open', 'call_back', 'Call back', 'user', $5, $5)`,
+      [rows.tasks, loc, x, at],
+    );
+    await q(
+      `insert into conversation.conversation (tenant_id, id, channel, contact_id, identity_state, location_id, status, created_at, updated_at)
+       values ($1, $2, 'whatsapp', $3, 'resolved', $4, 'open', $5, $5)`,
+      [rows.conversations, x, loc, at],
+    );
+    await q(
+      `insert into platform.booking (tenant_id, id, location_id, service_id, starts_at, ends_at, capacity, status, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, $6, 1, 'booked', $7, $7)`,
+      [booking, loc, service, new Date(at.getTime() + 86_400_000), new Date(at.getTime() + 88_200_000), at],
+    );
+    await q(
+      `insert into platform.booking_attendee (tenant_id, id, booking_id, contact_id, status, created_at, updated_at)
+       values ($1, $2, $3, $4, 'booked', $5, $5)`,
+      [rows.booking_attendees, booking, x, at],
+    );
+    const { id, manifest } = await takeExport({ tenantId: s.tenantId, membershipId: s.membershipId });
+    expect(manifest.files.length).toBeGreaterThan(0);
+
+    await erase(s.tenantId, x);
+    await drain(); // the erasure's own follow-up work
+    // the disaster after the erasure: whatever of the person's rows the erasure left is lost too
+    const tables: Record<keyof typeof rows, string> = {
+      inquiries: 'inquiry.inquiry',
+      referrers: 'inquiry.referrer',
+      deal_parties: 'deal.deal_party',
+      tasks: 'task.task',
+      conversations: 'conversation.conversation',
+      booking_attendees: 'platform.booking_attendee',
+    };
+    for (const [e, table] of Object.entries(tables))
+      await wipe.query(`delete from ${table} where tenant_id = $1 and id = $2`, [
+        s.tenantId,
+        rows[e as keyof typeof rows],
+      ]);
+    const present = async (tenantId: string) => {
+      const out: string[] = [];
+      for (const [e, table] of Object.entries(tables))
+        if (
+          (await n(`select count(*)::int as n from ${table} where tenant_id = $1 and id = $2`, [
+            tenantId,
+            rows[e as keyof typeof rows],
+          ])) > 0
+        )
+          out.push(e);
+      return out;
+    };
+
+    await maintenance(s.tenantId);
+    const inPlace = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
+    expect(await present(s.tenantId)).toEqual([]);
+    expect(inPlace.skippedErasedIds).toBe(1);
+    expect(JSON.stringify(inPlace)).not.toContain(x);
+
+    const target = await emptyTarget('erased');
+    await maintenance(target.tenantId);
+    const moved = await move(s, id, target.tenantId);
+    expect(await present(target.tenantId)).toEqual([]);
+    expect(
+      await n('select count(*)::int as n from contact.contact where tenant_id = $1 and id = $2', [
+        target.tenantId,
+        x,
+      ]),
+    ).toBe(0);
+    expect(moved.skippedErasedIds).toBe(1);
+    // not vacuous: the rest of the tenant came across
+    expect((await idsOf(target.tenantId, 'tasks')).length).toBe(1);
+    expect((await idsOf(target.tenantId, 'conversations')).length).toBe(1);
+  });
+});
+
+describe('finding 1: the Unite poll after a restore', () => {
+  it('the restored bookings keep their Unite links: the next poll against Unite returning the same appointments adds no booking, no business event and no sending or automation work', async () => {
+    const tag = randomBytes(3).toString('hex');
+    const tenant = await makeTenant(t.db, `Restore Unite ${tag}`, 'AE');
+    const tenantId = tenant.tenantId;
+    const loc = tenant.locationIds[0] as string;
+    const m = await addStaffMember(t.db, keys, {
+      tenantId,
+      email: `restore-full-unite-${++seq}@example.invalid`,
+    });
+    await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, FULL);
+    const clinic = `C-R${tag}`;
+    const appt = (aid: string, start: string): UniteAppointment => ({
+      AppointmentId: aid,
+      ClinicId: clinic,
+      DoctorId: `D-R${tag}`,
+      PatientPIN: `P-${aid}`,
+      PatientName: `Quillfeather ${aid}`,
+      PatientMobile: `+97150778${String(9000 + ++seq).slice(-4)}`,
+      StartTime: start,
+      EndTime: start.replace(/:00$/, ':30'),
+      StatusCode: 'AAC',
+      VisitType: 'Check-up',
+    });
+    sim.seedClinics([{ ClinicId: clinic, Name: 'Clinic R' }]);
+    sim.seedDoctors([{ DoctorId: `D-R${tag}`, ClinicId: clinic, Name: 'Dr R' }]);
+    sim.seed(clinic, [appt(`R1-${tag}`, '2026-12-22 16:00'), appt(`R2-${tag}`, '2026-12-22 17:00')]);
+    await t.db.withTenant(tenantId, async (tx) => {
+      const c = {
+        ...ctxOf(tx),
+        actor: { actorType: 'system' as const, actorId: null, correlationId: uuidv7() },
+      };
+      const conn = await createConnection(c, {
+        name: `Restore Unite ${tag}`,
+        environment: 'sandbox',
+        credentialRef: `sec_unite_connection_${'0'.repeat(32)}`,
+      });
+      await bindLocation(c, conn.id, { locationId: loc, externalClinicId: clinic });
+    });
+    const polls = async () => {
+      for (let i = 0; i < 4; i++) {
+        clock.advance(5 * 60_000);
+        await drain();
+      }
+    };
+    const count = (table: string) =>
+      n(`select count(*)::int as n from ${table} where tenant_id = $1`, [tenantId]);
+    const links = async () =>
+      (
+        await root.query(
+          'select id::text as id, booking_id::text as b from platform.booking_external_link where tenant_id = $1 order by id',
+          [tenantId],
+        )
+      ).rows as { id: string; b: string }[];
+    await polls(); // the first load: two bookings, each linked to its appointment
+    const linked = await links();
+    expect(linked).toHaveLength(2);
+    const { id } = await takeExport({ tenantId, membershipId: m.membershipId });
+
+    // the disaster: the bookings, their attendees and their Unite links are lost
+    await wipe.query('delete from platform.booking_external_link where tenant_id = $1', [tenantId]);
+    await wipe.query('delete from platform.booking_attendee where tenant_id = $1', [tenantId]);
+    await wipe.query('delete from platform.booking where tenant_id = $1', [tenantId]);
+    await maintenance(tenantId);
+    const report = await restoreTenant(deps(), { tenantId, exportId: id, confirm: true });
+    expect(report.perEntity.booking_external_links).toBe(2);
+    expect(report.rebuilt).not.toContain('unite_confirmation_sweep');
+    expect(await links()).toEqual(linked);
+    await normal(tenantId);
+    await drain(); // the rebuilds the restore queued
+    const before = {
+      bookings: await count('platform.booking'),
+      events: await events(tenantId),
+      outbox: await outbox(tenantId),
+      work: (
+        await root.query('select id::text as id from platform.work_item where tenant_id = $1', [tenantId])
+      ).rows.map((r: { id: string }) => r.id),
+      complete: await n(
+        'select count(*)::int as n from platform.unite_window_state where tenant_id = $1 and last_complete_at is not null',
+        [tenantId],
+      ),
+      lastComplete: (
+        await root.query(
+          'select max(last_complete_at) as at from platform.unite_window_state where tenant_id = $1',
+          [tenantId],
+        )
+      ).rows[0].at as Date,
+    };
+    expect(before.bookings).toBe(2);
+
+    await polls(); // the next scheduled polls read the same two appointments from Unite
+    const lastComplete = (
+      await root.query(
+        'select max(last_complete_at) as at from platform.unite_window_state where tenant_id = $1',
+        [tenantId],
+      )
+    ).rows[0].at as Date;
+    expect(lastComplete.getTime()).toBeGreaterThan(before.lastComplete.getTime()); // the poll really ran
+    expect(await count('platform.booking')).toBe(2);
+    expect(await links()).toEqual(linked);
+    expect(await events(tenantId)).toBe(before.events);
+    expect(await outbox(tenantId)).toBe(before.outbox);
+    const newKinds = (
+      await root.query(
+        'select distinct kind from platform.work_item where tenant_id = $1 and not (id::text = any($2)) order by 1',
+        [tenantId, before.work],
+      )
+    ).rows.map((r: { kind: string }) => r.kind);
+    for (const k of newKinds) expect(['platform.feed_sequence', 'unite.poll', 'unite.watch']).toContain(k);
   });
 });

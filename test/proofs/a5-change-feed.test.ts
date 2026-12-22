@@ -417,7 +417,7 @@ describe('A5 (1): real restore and migration write paths (M11-13)', () => {
     dir = mkdtempSync(join(tmpdir(), 'crm-a5-restore-'));
     files = createFiles({ dir, encryptionKey: randomBytes(32) });
     registerTenantExport(rt.registry, { db: t.db, clock, files });
-    registerRestoreRebuildKinds(rt.registry, { clock, bus: rt.bus });
+    registerRestoreRebuildKinds(rt.registry);
     const s = await makeTenant(t.db, 'A5 move source');
     S = s.tenantId;
     N = (await makeTenant(t.db, 'A5 move target')).tenantId;
