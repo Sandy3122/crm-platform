@@ -87,8 +87,13 @@ export interface Runtime {
     bookingReply?: BookingReplyWiring | undefined;
     /** where the inbox processor logs the holding reply's outcome (M11-07); the worker sets it with its logger */
     logger?: Logger | undefined;
-    /** when a phone number was erased in the tenant (M12-21); the worker sets it when the fingerprint key is configured */
-    erasedAt?: ((tx: TenantTx, phone: string) => Promise<Date | undefined>) | undefined;
+    /** when a WhatsApp sender was last erased in the tenant (M12-21); the worker sets it when the fingerprint key is configured */
+    erasedAt?:
+      | ((
+          tx: TenantTx,
+          sender: { kind: 'phone' | 'provider_user'; key: string },
+        ) => Promise<Date | undefined>)
+      | undefined;
   };
   /**
    * The one outbound send path (M4-07). The composition root registers its work kind and sets it (src/app/send-ports.ts,

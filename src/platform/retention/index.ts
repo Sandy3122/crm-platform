@@ -333,9 +333,12 @@ export async function isErasedValue(
   return false;
 }
 
+/** A value erased again gets a further row, so its latest date is known (the first row alone blocks re-import). */
+const nth = (value: string, n: number): string => (n === 1 ? value : `${value}#again:${n}`);
+
 /**
- * When this value was erased in the caller's tenant (the first time: a value erased twice keeps its first entry), or
- * undefined when it never was. Used to tell a message sent before the erasure from one the person wrote afterwards.
+ * When this value was LAST erased in the caller's tenant, or undefined when it never was. Used to tell a message sent
+ * before the erasure from one the person wrote afterwards. (Erasures repeated before M12-21 kept only the first date.)
  */
 export async function erasedValueAt(
   tx: TenantTx,
@@ -345,17 +348,76 @@ export async function erasedValueAt(
 ): Promise<Date | undefined> {
   let latest: Date | undefined;
   for (const v of keys.versions) {
-    const r = await tx.db
-      .selectFrom('platform.erasure_fingerprint as f')
-      .innerJoin('platform.erasure_ledger as l', 'l.id', 'f.ledger_id')
-      .select('l.erased_at')
-      .where('f.kind', '=', kind)
-      .where('f.key_version', '=', v)
-      .where('f.fingerprint', '=', fingerprint(keys.forTenant(tx.tenantId, v), kind, normalized))
-      .executeTakeFirst();
-    if (r && (latest === undefined || r.erased_at > latest)) latest = r.erased_at;
+    const key = keys.forTenant(tx.tenantId, v);
+    for (let n = 1; ; n++) {
+      const r = await tx.db
+        .selectFrom('platform.erasure_fingerprint as f')
+        .innerJoin('platform.erasure_ledger as l', 'l.id', 'f.ledger_id')
+        .select('l.erased_at')
+        .where('f.kind', '=', kind)
+        .where('f.key_version', '=', v)
+        .where('f.fingerprint', '=', fingerprint(key, kind, nth(normalized, n)))
+        .executeTakeFirst();
+      if (!r) break;
+      if (latest === undefined || r.erased_at > latest) latest = r.erased_at;
+    }
   }
   return latest;
+}
+
+async function addFingerprints(
+  tx: TenantTx,
+  keys: FingerprintKeys,
+  ledgerId: string,
+  now: Date,
+  values: readonly { kind: FingerprintKind; value: string }[],
+): Promise<void> {
+  const key = keys.forTenant(tx.tenantId);
+  for (const v of values)
+    for (let n = 1; ; n++) {
+      const r = await tx.db
+        .insertInto('platform.erasure_fingerprint')
+        .values({
+          kind: v.kind,
+          fingerprint: fingerprint(key, v.kind, nth(v.value, n)),
+          key_version: keys.current,
+          ledger_id: ledgerId,
+          created_at: now,
+        })
+        // the same value erased before (the first row already blocks re-import): the next free one keeps this date
+        .onConflict((oc) => oc.doNothing())
+        .executeTakeFirst();
+      if (r.numInsertedOrUpdatedRows === 1n) break;
+    }
+}
+
+/**
+ * A WhatsApp sender with no phone number (the provider's user id only) in the fingerprint table: kept as a `phone` value
+ * with a prefix no phone number has, so it can never match one. Written with the erasure of the person it was linked to.
+ */
+export const providerSenderValue = (id: string): string => `wa-user:${id}`;
+
+/** Adds the erased person's senders without a phone to the erasure already recorded for this Contact (M12-21). */
+export async function recordErasedProviderSenders(
+  c: Pick<RetentionCtx, 'tx' | 'clock'>,
+  keys: FingerprintKeys,
+  contactId: string,
+  providerIds: readonly string[],
+): Promise<void> {
+  if (providerIds.length === 0) return;
+  const ledger = await c.tx.db
+    .selectFrom('platform.erasure_ledger')
+    .select('id')
+    .where('entity_type', '=', 'contact')
+    .where('record_id', '=', contactId)
+    .executeTakeFirstOrThrow();
+  await addFingerprints(
+    c.tx,
+    keys,
+    ledger.id,
+    c.clock.now(),
+    providerIds.map((id) => ({ kind: 'phone', value: providerSenderValue(id) })),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -472,23 +534,7 @@ export async function recordErasure(
     })
     .returning(['id'])
     .executeTakeFirstOrThrow();
-  if (values.length > 0 && keys) {
-    const key = keys.forTenant(c.tx.tenantId);
-    await c.tx.db
-      .insertInto('platform.erasure_fingerprint')
-      .values(
-        values.map((v) => ({
-          kind: v.kind,
-          fingerprint: fingerprint(key, v.kind, v.value),
-          key_version: keys.current,
-          ledger_id: r.id,
-          created_at: now,
-        })),
-      )
-      // the same value erased before (another person, long ago) is already blocked
-      .onConflict((oc) => oc.doNothing())
-      .execute();
-  }
+  if (values.length > 0 && keys) await addFingerprints(c.tx, keys, r.id, now, values);
   await audit(c.tx, {
     ...c.actor,
     action: 'retention.erasure_recorded',

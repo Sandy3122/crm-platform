@@ -31,7 +31,7 @@ import { keywordOf } from './keywords.ts';
 import type { InboxDeadLetterAlert } from './lead-attention.ts';
 import { type LeadWiring, processMetaLead } from './lead-processing.ts';
 import type { InboundIdentityPort } from './port.ts';
-import { blankRawMessages, isErasedPayload, lockSender, phoneOfKey, senderOf } from './raw-messages.ts';
+import { blankRawMessages, isErasedPayload, lockSender, senderOf } from './raw-messages.ts';
 
 export const INBOUND_PROCESS_KIND = 'inbound.process_inbox';
 export const MESSAGE_RECEIVED = 'message.received';
@@ -74,10 +74,12 @@ export interface InboundWiring {
   /** the one send path, for the holding reply while the tenant is suspended (M11-07); unset, none is sent */
   send?: () => HoldingReplySender | undefined;
   /**
-   * When this phone number (E.164) was erased in the tenant, by the erasure fingerprints (M12-21). Set where the
+   * When this sender (a phone, or a provider user id) was last erased in the tenant, by the erasure fingerprints (M12-21). Set where the
    * fingerprint key is configured: a message sent before the erasure and handled after it is blanked, not processed.
    */
-  erasedAt?: () => ((tx: TenantTx, phone: string) => Promise<Date | undefined>) | undefined;
+  erasedAt?: () =>
+    | ((tx: TenantTx, sender: { kind: 'phone' | 'provider_user'; key: string }) => Promise<Date | undefined>)
+    | undefined;
   /** where the holding reply's outcome code is logged (ids and a code only); the worker sets it */
   logger?: () => Logger | undefined;
 }
@@ -176,8 +178,8 @@ async function processGallabox(
   const sender = senderOf(event);
   if (!sender) return dead('sender_unreadable');
   // written before the person was erased, handled only now: it belongs to what was erased (M12-21)
-  if (erasedAt && sender.ref.kind === 'phone') {
-    const erased = await erasedAt(s.tx, phoneOfKey(sender.key));
+  if (erasedAt) {
+    const erased = await erasedAt(s.tx, { kind: sender.ref.kind, key: sender.key });
     if (
       erased &&
       Math.min((event.at ?? s.entry.receivedAt).getTime(), clock.now().getTime()) <= erased.getTime()
