@@ -6,7 +6,7 @@
 // useRestoreRebuilds.
 
 export { callListLines } from './call-list.ts';
-export { type CancelMoveInput, cancelMove } from './cancel-move.ts';
+export { type CancelMoveInput, type CancelMoveResult, cancelMove } from './cancel-move.ts';
 export * from './core.ts';
 export {
   applyDataMigration,
@@ -15,7 +15,7 @@ export {
   dataMigrationsFor,
   useDataMigrations,
 } from './migrate.ts';
-export type { DiscardOutbox, SourceEnded } from './moved-source.ts';
+export { closeMoveSource, type DiscardOutbox, type SourceEnded } from './moved-source.ts';
 export {
   moveTenant,
   RESTORE_BATCH_SIZE,
