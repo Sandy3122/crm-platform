@@ -1005,3 +1005,8 @@ Owner decisions recorded:
     inbound messages are processed with no automation, STOP and consent still work, the Unite poll keeps reading, and
     a patient who writes gets at most one holding reply a day naming the clinic phone. Admins can sign in read-only;
     other staff and service clients are refused. A send for an appointment that has already started is dropped.
+80. **M11-08 done 2026-12-22 (branch `m11-08-lifecycle`, migration 000067).** The operator can suspend, reactivate,
+    extend a suspension and start or end maintenance with `npm run ops:tenant-lifecycle` (dry run first, then
+    `--confirm`): a counts-only preview, one audit row per command, admins told on suspend, reactivate and the end of
+    maintenance. The database itself refuses any other state change by the provisioning role, and a suspension needs a
+    clinic phone. A tenant suspended for 30 days appears on the decision-due list; nothing changes by itself.

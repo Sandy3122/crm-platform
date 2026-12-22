@@ -252,17 +252,40 @@ switch allowed for every member, the circuit-breaker skipped for suspended steps
 with ids only.
 
 ## M11-08 Lifecycle commands: suspend, reactivate, extend, maintenance
-Status: todo · Depends on: M11-07 · Migration: yes · Decisions: PADR-031, 021, 098
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-07 · Migration: yes (000067) · Decisions: PADR-031, 021, 098
 Steps: `src/platform/tenancy/lifecycle.ts` under the provisioner path: `suspend(reason)`, `reactivate`,
 `extendSuspension(days)`, `startMaintenance`, `endMaintenance`; an allowed-transition matrix; new `platform.tenant`
 policies for these transitions (db-catalog change, authorised); `decision_due_on` = suspended_at + 30 days (extend
 moves it); audited with operator and reason. Impact preview first (reminders due in 7 days and open conversations,
 counts only). Tenant admins notified (Task + `sendAdminNotice`). `tools/ops/tenant-lifecycle.ts` (preview, then
 `--confirm`). Suspend is refused while the clinic phone is missing. `decision-due` lists suspended tenants past day 30.
-- [ ] Every illegal transition is refused (matrix test); every legal one writes one audit row with the reason.
-- [ ] The preview shows counts only.
-- [ ] After 30 days the tenant is on the decision-due list and nothing changes by itself; reminders still send.
+- [x] Every illegal transition is refused (matrix test); every legal one writes one audit row with the reason.
+- [x] The preview shows counts only.
+- [x] After 30 days the tenant is on the decision-due list and nothing changes by itself; reminders still send.
+Evidence: `test/lifecycle.test.ts` (10 tests, real PostgreSQL): the command matrix `:443` (25 illegal pairs refused
+`illegal_transition`, nothing written); the database matrix through the provisioner role `:478` (17 illegal state
+pairs refused, 3 legal, plus the illegal mode pairs: maintenance only from and back to active); one audit row per
+legal command with operator, ticket and reason code, free text refused `:572`; dates `:612`; clinic phone `:649`;
+the preview's counts only `:672`; admin notices `:718`; maintenance `:753`; isolation `:787`; day 30+ on the
+decision-due list, still suspended, a transactional reminder still sent `:841`. Mutation check: letting the guard
+trigger allow every pair fails the database-matrix test.
+As built: `src/platform/tenancy/lifecycle.ts` (commands, preview, notices queued as the tenant after the change),
+`tools/ops/tenant-lifecycle.ts` (`npm run ops:tenant-lifecycle`, dry run by default, `--confirm`, `clinic-phone`
+subcommand), migration 000067: `decision_due_on`, `maintenance_since`, the restrictive `provisioner_lifecycle` policy
+(approved in `tools/checks/db-catalog.ts` under the owner's instruction of 2026-12-22) and the `tenant_lifecycle_guard`
+trigger that pairs old and new state and mode for the provisioning role and refuses a suspension with no clinic phone.
+Maintenance is the tenant's `mode` column (state stays `active`). The preview's conversation count comes from the
+Conversation module through an injected port.
+Decisions: no notice when maintenance starts (a Task written during maintenance would land in a tenant being
+restored; the M11-16 maintenance banner tells admins); extend sends no notice; notices go to holders of `roles.manage`.
+Accepted gaps: if queuing the admin notice fails after the change, the command logs `tenant.lifecycle_notice_failed`
+and returns `notified: false` (no resend command); `provisioner_create` (000001) still lets the provisioning role insert
+a tenant row in any state - to tighten with M11-14 or M11-15 (catalog change).
 Reviewers: isolation-auditor, migration-reviewer.
+Review 2026-12-22: migration-reviewer COMMIT (lows: guard by role membership - done; insert policy - recorded above);
+isolation-auditor MERGE AFTER FIXES: no start-of-maintenance notice, `pg_has_role` in the guard, the clinic phone
+re-checked in the same transaction (trigger), the conversation count through a port, `where id` on the decision-due
+read, mode pairs tested at the database level.
 
 ## M11-09 Maintenance behaviour
 Status: todo · Depends on: M11-08 · Migration: no · Decisions: PADR-021, 031
