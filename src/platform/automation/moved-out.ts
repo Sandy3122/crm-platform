@@ -29,3 +29,14 @@ export async function endRunsOfComingBookings(tx: TenantTx, clock: Clock): Promi
      where kind = ${WORKFLOW_TIMER_KIND} and state = 'ready' and ref_id = any(${ids}::uuid[])`.execute(tx.db);
   return ids.length;
 }
+
+/** The coming bookings whose reminder run a move ended (ids only), for the list staff act on. */
+export async function bookingsOfEndedRuns(tx: TenantTx, clock: Clock): Promise<string[]> {
+  const r = await sql<{ id: string }>`
+    select distinct b.id
+      from platform.workflow_run r
+      join platform.booking b on b.tenant_id = r.tenant_id and b.id = r.entity_id
+     where r.state = 'exited' and r.reason = ${TENANT_MOVED} and r.entity_type = 'booking'
+       and b.status = 'booked' and b.starts_at > ${clock.now()}`.execute(tx.db);
+  return r.rows.map((x) => x.id);
+}

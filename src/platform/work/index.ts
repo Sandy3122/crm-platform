@@ -114,9 +114,13 @@ export async function dropWaiting(
   return Number(r.numUpdatedRows);
 }
 
+/** How long after its lease ended an item still counts as held: a move runs on an operator's host, whose clock may be wrong. */
+export const LEASE_MARGIN_MS = 15 * 60_000;
+
 /**
- * Whether a worker holds an item of this tenant that maintenance pauses, with its lease still alive (M12-02a). Entering
- * maintenance stops new claims only: work claimed just before goes on until it ends or its lease does.
+ * Whether a worker may hold an item of this tenant that maintenance pauses (M12-02a). Entering maintenance stops new claims
+ * only: work claimed just before goes on until it ends or its lease does. A dead worker's item is waited for until its
+ * lease ended LEASE_MARGIN_MS ago; a clock that is more than that ahead is not covered.
  */
 export async function pausedWorkInProgress(tx: TenantTx, now: Date): Promise<boolean> {
   const r = await tx.db
@@ -124,7 +128,7 @@ export async function pausedWorkInProgress(tx: TenantTx, now: Date): Promise<boo
     .select('id')
     .where('state', '=', 'claimed')
     .where('runs_in_maintenance', '=', false)
-    .where('lease_until', '>', now)
+    .where('lease_until', '>', new Date(now.getTime() - LEASE_MARGIN_MS))
     .limit(1)
     .executeTakeFirst();
   return r !== undefined;

@@ -49,3 +49,14 @@ export async function endSendsOfComingBookings(
      where id = any(${items.rows.map((w) => w.id)}::uuid[])`.execute(tx.db);
   return { stopped: queued.length, unknown: pending.length };
 }
+
+/** The coming bookings with a message a move ended, or one whose outcome is unknown (ids only). */
+export async function bookingsOfEndedSends(tx: TenantTx, clock: Clock): Promise<string[]> {
+  const r = await sql<{ id: string }>`
+    select distinct b.id
+      from inbound.message_attempt a
+      join platform.booking b on b.tenant_id = a.tenant_id and b.id = a.booking_id
+     where (a.error_code = 'tenant_moved' or a.status = 'outcome_unknown')
+       and b.status = 'booked' and b.starts_at > ${clock.now()}`.execute(tx.db);
+  return r.rows.map((x) => x.id);
+}
