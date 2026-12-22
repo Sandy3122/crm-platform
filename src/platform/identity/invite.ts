@@ -20,6 +20,7 @@ import {
   normalizeEmail,
   staffSignInEmails,
 } from './index.ts';
+import { takeStaffSeat } from './seats.ts';
 
 export const INVITE_TTL_MS = 7 * 24 * 3_600_000;
 const LINK = /^i1\.([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$/;
@@ -69,6 +70,8 @@ export function createInviteService(deps: InviteDeps): InviteService {
       // the Membership row lock, so two invites at once run one after the other and only the newest link works.
       const membershipId = await db.withTenant(tenantId, async (tx) => {
         const { membershipId, outcome } = await joinTenant(tx, identityId);
+        // PADR-097: a new or reactivated Membership takes a seat; inviting someone who already has one does not
+        if (outcome !== 'existing') await takeStaffSeat(tx, now, membershipId);
         await tx.db
           .updateTable('iam.membership_invite')
           .set({ voided_at: now })

@@ -21,6 +21,7 @@ import type { Clock } from '../../clock/index.ts';
 import type { TenantTx } from '../../db/index.ts';
 import { joinTenant, removeMembership } from '../../identity/index.ts';
 import type { InviteService } from '../../identity/invite.ts';
+import { takeStaffSeat } from '../../identity/seats.ts';
 import { isUuid } from '../../ids.ts';
 import {
   addPermissionToRole,
@@ -517,7 +518,9 @@ export function registerMemberRoutes(
             status = 'removed';
           } else if (b.status === 'active' && cur.status !== 'active') {
             // PADR-039: a removed Membership comes back with no roles (joinTenant drops any leftover assignment)
-            await joinTenant(tx, cur.identity_id);
+            const joined = await joinTenant(tx, cur.identity_id);
+            // PADR-097: reactivating takes a seat (the plan's staff cap blocks the addition, never the existing members)
+            await takeStaffSeat(tx, clock.now(), joined.membershipId);
             await audit(tx, {
               actorType: actor.kind,
               actorId: actor.id,
