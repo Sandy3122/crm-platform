@@ -3155,3 +3155,55 @@ suspension would get no reminder). **Risks.** A transactional step of a tenant-c
 at the clinic is watching; bounded by the transactional category and the template rules. **Sources.**
 `src/platform/inbound/process.ts` (trigger suppressed while suspended), `src/platform/automation/engine.ts`
 (`tenant_suspended` skip), `test/suspension.test.ts`.
+
+## 33. Amendment 1 to PADR-042: erasure fingerprints also record a repeated erasure and WhatsApp user ids, under kind `phone` (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-23 under the owner's M12 instruction of 2026-12-22 (recommended option taken; not a
+separate owner answer). On the owner-decision list (`docs/status/STAGE17.md`, entry 95). Built in M12-21. The rest of PADR-042 stands.
+
+### Decision
+1. `platform.erasure_fingerprint` keeps one row for the first erasure of a value, and one further row each time the same value is
+   erased again (phone and e-mail). The further row is the fingerprint of the value with a counter (`<value>#again:<n>`). The
+   latest date of these rows is the erasure date.
+2. A WhatsApp sender without a phone is remembered by the fingerprint of the provider's user id (`wa-user:<id>`), stored
+   under kind `phone`.
+3. One row is therefore not one person and not always a phone. Nothing may count these rows or show them as persons. Code asks only
+   "is this value there, and since when", through `src/platform/retention`.
+
+### Problem/Context
+PADR-042 keeps a minimal record after an erasure so that nobody is contacted again. The table was built for one question: was this
+phone or e-mail erased (import check). M12-21 needs two more answers. A message sent before the erasure and delivered later must be
+blanked, so the latest erasure date is needed; the table's key allows one row per value and its first date stays. And
+some WhatsApp senders have only a user id, while the table accepts the kinds `phone` and `email` only.
+
+### Alternatives
+- An own kind for WhatsApp ids and an own column for the latest date: the cleanest shape. It changes a constraint and the
+  table's meaning for the import check, so it needs a migration and its review. Left for later, not rejected.
+- Update the date of the existing row: loses the first date and makes a record that is only added to rewritable.
+- Do not remember senders without a phone: a late message would make the erased person new again.
+
+### Reason
+It closes the privacy gap with the table, the key and the access rules that exist. The values are hashed before they are
+stored, so the prefix and the counter cannot be mistaken for a real phone.
+
+### Trade-offs
+The name `phone` is no longer exact, and a reader must know the rule in point 3.
+
+### Risks
+A later report or export that counts rows would overstate the number of erased people: written as a rule in M12-04. A value
+erased twice before M12-21 has its first date only.
+
+### Operational Impact
+None for daily work. The one-time command `npm run ops:clear-erased-messages` reads the same rows.
+
+### Security/Scalability Impact
+No new personal data: only keyed hashes (HMAC-SHA-256 with the tenant's key), under the same tenant policy. One small row per
+repeated erasure; a lookup reads one more row for each repeat.
+
+### Future Migration Path
+When a migration next touches this table: add a kind for provider user ids and a number or date for repeats. The provider
+id cannot be read back from a hash, so old rows stay valid under `phone` and lookups check both kinds.
+
+### Sources (read 2026-12-23)
+05c:192-215; `migrations/committed/000018-*.sql:68-79`; `src/platform/retention/index.ts:336-382`; `src/app/message-erasure.ts`;
+`test/erasure-raw-messages.test.ts` ("erased twice", "a sender without a phone").
