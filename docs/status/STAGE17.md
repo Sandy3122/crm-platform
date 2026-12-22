@@ -1143,3 +1143,7 @@ Owner decisions recorded:
     **Owner follow-up list, not built:** limit `tenant_self` to SELECT and give `crm_provisioner` its own UPDATE policy, so the
     policies hold this rule by themselves. It needs further lines in `tools/checks/db-catalog.ts`, which the owner has not allowed
     yet. Recommended: yes, with the next migration of that table. Nothing waits for it.
+102. **M12-03 in review 2026-12-23 (branch `m12-03-export-workflows-settings-templates`, no migration).** The export (format 2) now holds
+    workflows, their history and the standard-message settings, and a restore or move loads them. Runs that were waiting come back as ended.
+    WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Reminders of a
+    moved clinic still need M12-02c.

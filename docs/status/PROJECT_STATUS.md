@@ -58,7 +58,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-02e | Free the old clinic's WhatsApp number and Meta Page in a move, and connect them in the new one | A | To do |
 | M12-02c | Set reminders up again after a restore or move (patient safety) | A | To do |
 | M12-02d | A move uses an export made after the old clinic was frozen, so no late change is lost | A | To do |
-| M12-03 | Export and restore: workflows, notification settings, templates | A | To do |
+| M12-03 | Export and restore: workflows, notification settings, templates | A | In review |
 | M12-04 | Export and restore: messages and messaging choices | A | To do |
 | M12-05 | Export and restore: forms, lead history, record links | A | To do |
 | M12-06a | Export and restore: booking details, settings, access history | A | To do |
