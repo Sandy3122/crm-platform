@@ -4,7 +4,7 @@
 import { audit } from '../../platform/audit/index.ts';
 import { ATTENTION_HOLD_KINDS } from '../../platform/automation/engine.ts';
 import type { Clock } from '../../platform/clock/index.ts';
-import type { Selectable, TenantTx } from '../../platform/db/index.ts';
+import { type Selectable, sql, type TenantTx } from '../../platform/db/index.ts';
 import type { FeedOrigin, SyncAttentionItemTable } from '../../platform/db/schema.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
@@ -83,6 +83,8 @@ export async function openAttention(
   deps: Deps,
   a: AttentionInput,
   correlationId = uuidv7(),
+  /** found by a quiet poll after a restore (M12-02b): no message went out, and a `new` visit has no reminder */
+  afterRestore?: 'new' | 'changed',
 ): Promise<string | null> {
   const now = deps.clock.now();
   const row = await tx.db
@@ -122,7 +124,7 @@ export async function openAttention(
     entityType: 'sync_attention_item',
     entityId: row.id,
     correlationId,
-    data: { kind: a.kind },
+    data: { kind: a.kind, ...(afterRestore ? { after_restore: afterRestore } : {}) },
   });
   return row.id;
 }
@@ -240,6 +242,21 @@ export async function listAttention(
       ]),
     );
   return (await b.limit(q.limit).execute()).map(toRecord);
+}
+
+/** Which of these items a quiet poll after a restore opened (it is in the audit row of the opening). */
+export async function afterRestoreOf(
+  tx: TenantTx,
+  ids: readonly string[],
+): Promise<Map<string, 'new' | 'changed'>> {
+  if (ids.length === 0) return new Map();
+  const r = await sql<{ id: string; what: 'new' | 'changed' }>`
+    select entity_id as id, data ->> 'after_restore' as what from platform.audit_log
+     where entity_type = 'sync_attention_item' and entity_id = any(${[...ids]}::uuid[])
+       and action = 'unite.sync.attention.opened' and data ->> 'after_restore' in ('new', 'changed')`.execute(
+    tx.db,
+  );
+  return new Map(r.rows.map((x) => [x.id, x.what]));
 }
 
 /** One item of the queue (any state), or null when unknown, malformed or another tenant's. */

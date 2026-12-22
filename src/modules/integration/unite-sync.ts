@@ -141,6 +141,8 @@ class Applier {
   readonly #doctors = new Map<string, string>();
   readonly #visitTypes = new Map<string, string | null>();
   #fallbackServiceId = '';
+  /** the bookings this run made or changed */
+  readonly #written: { id: string; appointmentId: string; what: 'new' | 'changed' }[] = [];
 
   constructor(tx: TenantTx, deps: UniteSyncDeps, input: ApplyInput) {
     this.#tx = tx;
@@ -257,13 +259,31 @@ class Applier {
     if (added.length + changed.length === 0) return;
     const follow = this.#deps.followBooking;
     if (!follow) throw new Error('unite applier: followBooking is needed for an apply with origin restore');
-    const updated = await sql<{ id: string }>`
-      select distinct entity_id as id from platform.audit_log
-       where entity_type = 'booking' and entity_id = any(${changed.map((c) => c.link.bookingId)}::uuid[])
-         and action = 'unite.sync.booking.updated' and correlation_id = ${this.#correlationId}
-       order by entity_id`.execute(this.#tx.db);
-    for (const { id } of updated.rows) await follow(this.#tx, id, this.#correlationId);
+    for (const w of this.#written.filter((x) => x.what === 'changed').sort((a, b) => (a.id < b.id ? -1 : 1)))
+      await follow(this.#tx, w.id, this.#correlationId);
+    if (this.#in.restore?.tellStaff) for (const w of this.#written) await this.#tellStaff(w);
     await enqueueRollupRebuild(this.#tx, this.#deps.registry, this.#deps.clock, 'all', this.#correlationId);
+  }
+
+  /**
+   * A quiet poll after a reopening: nobody was told of this change, and no reminder was set up for a new visit. The kind is the
+   * existing one for "here and in Unite are not the same, look at it" (it holds no reminder back and cancels nothing);
+   * `after_restore` in its audit row is what the queue shows staff.
+   */
+  async #tellStaff(w: { id: string; appointmentId: string; what: 'new' | 'changed' }): Promise<void> {
+    await openAttention(
+      this.#tx,
+      this.#attentionDeps,
+      {
+        connectionId: this.#in.connection.id,
+        locationId: this.#in.locationId,
+        kind: 'operation_conflict',
+        appointmentId: w.appointmentId,
+        bookingId: w.id,
+      },
+      this.#correlationId,
+      w.what,
+    );
   }
 
   /**
@@ -527,6 +547,7 @@ class Applier {
       })
       .execute();
     await this.#record(made.bookingId, made.version, 'created', 'unite.sync.booking.created');
+    this.#written.push({ id: made.bookingId, appointmentId: a.AppointmentId, what: 'new' });
     if (!status.known) await this.#attention('unknown_status', a, made.bookingId);
     if (status.booking === 'booked' && !this.#in.firstLoad)
       await this.#tryRebook(a, made.bookingId, made.attendeeId, contactId);
@@ -584,8 +605,10 @@ class Applier {
       .set((eb) => ({ version: eb('version', '+', 1) }))
       .where('id', '=', linkId)
       .execute();
-    if (result.changed)
+    if (result.changed) {
       await this.#record(bookingId, result.version, 'updated', 'unite.sync.booking.updated');
+      this.#written.push({ id: bookingId, appointmentId: a.AppointmentId, what: 'changed' });
+    }
     if (!status.known) await this.#attention('unknown_status', a, bookingId);
     for (const f of result.flags) await this.#attention(f, a, bookingId);
   }
