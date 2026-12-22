@@ -1080,3 +1080,14 @@ Owner decisions recorded:
     again; deleting a clinic refuses until the operator accepts what the export lacks; a full signup cap is logged and
     one client address can open at most 10 clinics in 24 hours. First M12 build tasks: the reminder re-arm of PADR-058
     D 4 and the missing parts of the tenant export.
+91. **M12 planned 2026-12-22 (branch `m12-plan`, documents only): `docs/build/TASKS-M12.md`.** Twenty-five tasks in four lanes: the
+    reminder re-arm and the complete tenant export first, then the offboarding and provisioning follow-ups, then the
+    partner feed, signed webhooks, API docs and a sandbox tenant per partner. This is the original plan's M11
+    (`14:171-173`). Own-words check waived as in M11. Two tasks (M12-08, M12-09) are blocked until the owner agrees to changes in
+    `tools/checks/db-catalog.ts`. Found while planning: a client that has caught up with `GET /v1/changes` gets no position
+    to continue from (M12-10); the Standard Webhooks specification changed on 2026-11-18, the Ed25519 signature is now
+    `v2a` and `v1a` is deprecated (M12-13); "audit value rows" are already in the export, nothing to add.
+    Revised after the plan review of PR #249: a moved clinic is locked in its old place (M12-02a), Unite is read once before a
+    restored clinic reopens (M12-02b), open Unite writes load as finished (M12-06b), a sandbox is reset by making a new one.
+    **Privacy gap found in the live code:** an erasure leaves the person's raw WhatsApp messages in `inbound.inbox` and a queued
+    message in `inbound.message_outbox`; M12-21 closes it and is built early.
