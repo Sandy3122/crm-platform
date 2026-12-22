@@ -243,8 +243,8 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - URL: n/a · Version / date pulled: 2026-12-22
 - Licence: project code (sonner 2.0.3, MIT, is no longer a dependency)
 - Dependencies added: none (sonner removed) · Bundle cost: ~1.5 KB gzip
-- Behaviour: `toast`, `toast.success|error|info|dismiss`, `{ duration, action }`; every toast stays queued until closed or expired, the last three are shown, one with an action or no timeout is never dropped; time stops while hovered or focused; the region is a landmark and polite live region marked `data-react-aria-top-layer` (heard while a dialog is open); F6 or Alt+T moves focus in, Escape closes the focused one, a closed one returns focus to where it was (else the main area); `clearClientState` dismisses all; the text carries `data-title`; an icon for each tone; design tokens, bottom-end corner (mirrors in right-to-left)
-- Gallery: `/_gallery` (one Toaster) · Tests: `toast-store.test.ts` (queue limit, never dropped, close, pause)
+- Behaviour: `toast`, `toast.success|error|info|dismiss`, `{ duration, action }`; every toast stays queued until closed or expired, the last three are shown, one with an action or no timeout is never dropped; time stops while hovered or focused; the region is a landmark marked `data-react-aria-top-layer` (heard while a dialog is open); only the message text is a polite live region, so the buttons are not read with it (M11-16f); a toast that holds the focus or the pointer is never pushed out of view by a newer one; F6 or Alt+T moves focus in, Escape closes the focused one, a closed one returns focus to where it was (else the main area); `clearClientState` dismisses all; the text carries `data-title`; an icon for each tone; design tokens, bottom-end corner (mirrors in right-to-left)
+- Gallery: `/_gallery` (one Toaster) · Tests: `toast-store.test.ts` (queue limit, never dropped, close, pause, a held one stays)
 - Used in: every screen that confirms a save; the update-ready notice
 
 ### Command
@@ -531,3 +531,11 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Bundle cost (gzip, production build): the page is one lazy chunk of 3.63 kB; room was made first by replacing sonner with the project's own toast (-8.7 kB). All JavaScript 555.90 of 560 kB; entry chunk 137.02 of 170 kB.
 - Rules kept: the country names come from `Intl.DisplayNames` over the server's codes, so the client holds no country list; the hosting country is shown in words ("Your data is stored in ..."); the clinic name and the address live in the component's memory only between the two steps (not in the address, title, storage, a query key or a log) and are dropped on success; one answer for every bad code (the server does not say wrong, used or expired), so the message says all three and offers a new code; a rate limit says when to try again from Retry-After; a country the server no longer offers is refused on the field.
 - Tests: `src/pages/signup-rules.test.ts` (unit, 12); `tests/signup.spec.ts` (3, run at the milestone close).
+
+### Announcer (M11-16f)
+
+- New file: `src/components/patterns/announcer.tsx` (`useAnnouncer()`: `announce(message)` and the `region` element to place once in the page). A polite live region that is in the page from the first render and is hidden from sight only (`sr-only`); it is emptied before each message, so the same message twice in a row is announced twice.
+- Used by `src/pages/sign-in.tsx` and `src/pages/signup.tsx`: a refused or empty code submitted with Enter leaves the focus in the Code input, so nothing else would be read; a button press moves the focus to the input, which reads its own error, so that case is not announced a second time.
+- Also changed: `SelectField` takes `isRequired` (a hidden "Required" text tied to the select with aria-describedby; the trigger is a button, which has no `required` of its own), used for the Country select on signup; the toast keeps a held notice in view (see Toast).
+- Source: project code. Licence: project code. Dependencies added: none. Bundle cost: under 0.3 kB gzip.
+- Tests: `tests/session.spec.ts` and `tests/signup.spec.ts` (the announcement after Enter, focus after a resend); `toast-store.test.ts`.
