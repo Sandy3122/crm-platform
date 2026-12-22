@@ -14,15 +14,29 @@
 // leave (and any other) go with the tenant's tables, so a later notification for that Page or number is parked.
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
+import { isUuid } from '../platform/ids.ts';
 import {
   endPageRequestWithoutSecret,
   graphLeadAdsFromSecret,
   pageRequestSecrets,
   removeMetaPage,
 } from '../platform/leadads/index.ts';
-import { endRequestWithoutSecret, removeConnection, requestSecrets } from '../platform/messaging/index.ts';
+import { gallaboxSecretMissing } from '../platform/messaging/gallabox.ts';
+import {
+  endRequestWithoutSecret,
+  removeConnection,
+  removeConnectionByHand,
+  requestSecrets,
+} from '../platform/messaging/index.ts';
 import { SecretError, type SecretStore } from '../platform/secrets/index.ts';
-import { type OutsideSystemStep, SETUP_REQUESTS } from '../platform/tenancy/offboarding.ts';
+import {
+  type OffboardingActor,
+  OffboardingRefused,
+  type OutsideSystemStep,
+  recordWebhookRemovedByHand,
+  refuseUnlessDeleting,
+  SETUP_REQUESTS,
+} from '../platform/tenancy/offboarding.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { connectionDeps } from './template-ports.ts';
 
@@ -172,4 +186,27 @@ async function removeSecret(secrets: SecretStore, ref: string): Promise<void> {
   } catch (e) {
     if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
   }
+}
+
+/**
+ * M12-07: an operator says the webhook of ONE named connection was removed by hand at Gallabox, because its key pair is gone
+ * and the deletion would stop at it for good. Refused, with nothing changed, unless the deletion of this tenant has begun, the
+ * connection is this tenant's, live and names a webhook, and the secret store itself says the key pair does not exist. A store
+ * or a provider that merely fails is never a reason. The deletion then goes on as usual.
+ */
+export async function webhookRemovedByHand(
+  o: Pick<OffboardingOutsideOptions, 'db' | 'clock' | 'secrets'>,
+  a: OffboardingActor & { connectionId: string },
+): Promise<void> {
+  await refuseUnlessDeleting(o.db, a.tenantId);
+  const secrets = o.secrets;
+  if (!secrets || !isUuid(a.connectionId)) throw new OffboardingRefused('not_by_hand');
+  const done = await removeConnectionByHand(o, a.tenantId, a.connectionId, {
+    secretMissing: (ref) =>
+      gallaboxSecretMissing(secrets, ref).catch(() => {
+        throw new OffboardingRefused('not_by_hand'); // the store did not answer: nobody knows
+      }),
+    record: () => recordWebhookRemovedByHand(o.db, a),
+  });
+  if (!done) throw new OffboardingRefused('not_by_hand');
 }

@@ -19,6 +19,7 @@
 // state it expects), and the database (provisioner_lifecycle and tenant_lifecycle_guard, migration of M11-14).
 // Every step writes one row into platform.tenant_offboarding_event (codes, ids and counts only), which outlives the
 // tenant's own audit trail. Nothing here logs or prints a name, an address or a number.
+import { audit } from '../audit/index.ts';
 import { type Clock, systemClock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import {
@@ -80,6 +81,8 @@ export type OffboardingRefusal =
   | 'outside_failed'
   | 'files_unavailable'
   | 'export_incomplete'
+  /** M12-07: "webhook removed by hand" was said of a connection it may not be said of (src/app/offboarding.ts) */
+  | 'not_by_hand'
   /** M12-02a: a cancelled move is half done (both tenants marked): finish the cancel first */
   | 'move_cancelled'
   /** M12-02a: this clinic was moved, but its new tenant does not hold everything yet or was never opened */
@@ -582,6 +585,45 @@ const ident = (qualified: string) => {
   const [schema, table] = qualified.split('.');
   return sql.table(`${schema}.${table}`);
 };
+
+/**
+ * M12-07: records that an operator removed the webhook of one connection in the provider's own screen. Only while this
+ * tenant's deletion is under way (step 5). Two records: the offboarding event, which outlives the tenant, and the audit
+ * trail. Ids and codes only.
+ */
+export async function recordWebhookRemovedByHand(
+  db: Database,
+  a: OffboardingActor & { connectionId: string },
+): Promise<void> {
+  checkActor(a);
+  await refuseUnlessDeleting(db, a.tenantId);
+  await db.withProvisioner(a.tenantId, async (tx) => {
+    await recordEvent(tx, {
+      at: (a.clock ?? systemClock).now(),
+      step: 5,
+      action: 'offboarding.webhook_removed_by_hand',
+      operator: a.operator,
+      ticket: a.ticket,
+      data: { connection_id: a.connectionId },
+    });
+    await audit(tx, {
+      actorType: 'operator',
+      actorId: null,
+      action: 'offboarding.webhook_removed_by_hand',
+      entityType: 'whatsapp_connection',
+      entityId: a.connectionId,
+      correlationId: uuidv7(),
+      data: { operator: a.operator, ticket: a.ticket },
+    });
+  });
+}
+
+/** Refuses unless the tenant's deletion (step 5) has begun and not finished. */
+export async function refuseUnlessDeleting(db: Database, tenantId: string): Promise<void> {
+  const s = await liveStatus(db, tenantId);
+  if (s.state !== 'offboarding' || s.step !== 5) throw new OffboardingRefused('out_of_order');
+  if (await hasOpenHold(db, tenantId)) throw new OffboardingRefused('retention_hold');
+}
 
 class RowsChanged extends Error {}
 
