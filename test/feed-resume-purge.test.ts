@@ -1,5 +1,6 @@
 // M12-10: the feed's resume position and its 30-day purge (PADR-043, PADR-049), through the real GET /v1/changes and the
 // real work queue on PostgreSQL. The platform clock runs in 2032, far from the database's own now(). Synthetic data only.
+import { spawnSync } from 'node:child_process';
 import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { composeRuntime } from '../src/app/compose.ts';
@@ -16,6 +17,7 @@ import {
   purgeFeed,
   recordChange,
   registerFeedPurge,
+  renewFeeds,
   sequence,
 } from '../src/platform/feed/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -24,6 +26,7 @@ import { platformPermissions } from '../src/platform/policy/index.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, makeSession, startApi, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { DB_PASSWORD } from './support/env.ts';
 
 const DAY = 86_400_000;
 const clock = new TestClock('2032-03-01T08:00:00Z');
@@ -94,7 +97,12 @@ async function read(s: Side, cursor?: string, limit?: number): Promise<Page> {
   return (await res.json()) as Page;
 }
 const ids = (p: Page) => p.data.map((e) => e.id);
-const at = (seq: number) => Buffer.from(String(seq), 'utf8').toString('base64url');
+const encode = (text: string) => Buffer.from(text, 'utf8').toString('base64url');
+/** a cursor of the side's own feed */
+async function at(s: Side, seq: number): Promise<string> {
+  const r = await pg.query('select feed_id from platform.feed_state where tenant_id = $1', [s.id]);
+  return encode(`${r.rows[0].feed_id}.${seq}`);
+}
 const change = (entityId: string) => ({
   entityType: 'contact' as const,
   entityId,
@@ -184,10 +192,96 @@ describe('resume_cursor', () => {
   it('a position ahead of the feed (another copy of it) is 410, never a silent wait', async () => {
     const s = await side('ahead');
     await write(s, 2);
-    expect((await get(s, at(2))).status).toBe(200);
-    const res = await get(s, at(3));
+    expect((await get(s, await at(s, 2))).status).toBe(200);
+    const res = await get(s, await at(s, 3));
     expect(res.status).toBe(410);
     expect(((await res.json()) as { code: string }).code).toBe('cursor_expired');
+  });
+});
+
+describe('the feed id in the cursor', () => {
+  const code = async (res: Response) => [res.status, ((await res.json()) as { code: string }).code];
+
+  it('a database put back to an earlier point: after the renewal an old cursor is 410, though the feed has passed its number', async () => {
+    const s = await side('put back');
+    const other = await side('not named');
+    await write(s, 5);
+    const old = (await read(s)).resume_cursor; // position 5
+    // the database goes back to entry 2, then four other changes take the numbers 3 to 6
+    await pg.query('delete from platform.change_entry where tenant_id = $1 and seq > 2', [s.id]);
+    await pg.query('update platform.feed_state set last_seq = 2 where tenant_id = $1', [s.id]);
+    await write(s, 4);
+    const kept = (await read(other)).resume_cursor;
+    const done = await renewFeeds(t.db, {
+      tenantIds: [s.id],
+      operator: 'ops',
+      ticket: 'OPS-1',
+      correlationId: uuidv7(),
+    });
+    expect(done).toEqual([{ tenantId: s.id }]);
+    expect(await code(await get(s, old))).toEqual([410, 'cursor_expired']);
+    const all = await read(s);
+    expect(all.data).toHaveLength(6);
+    expect((await read(s, all.resume_cursor)).data).toEqual([]);
+    expect((await get(other, kept)).status).toBe(200); // only the named tenant
+    const audits = await pg.query(
+      `select tenant_id, data from platform.audit_log where action = 'feed.renewed' and tenant_id = any($1)`,
+      [[s.id, other.id]],
+    );
+    expect(audits.rows).toEqual([{ tenant_id: s.id, data: { operator: 'ops', ticket: 'OPS-1' } }]);
+  });
+
+  it('the operator command changes nothing without --confirm, renews the named feed with it, and refuses an unknown tenant', async () => {
+    const s = await side('command');
+    const other = await side('command other');
+    const run = (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        ['tools/ops/renew-feed.ts', '--operator', 'ops', '--ticket', 'OPS-2', ...args],
+        {
+          encoding: 'utf8',
+          timeout: 60_000,
+          env: {
+            PATH: process.env.PATH ?? '',
+            NODE_ENV: 'test',
+            CRM_DB_HOST: t.config.host,
+            CRM_DB_PORT: String(t.config.port),
+            CRM_DB_NAME: t.name,
+            CRM_DB_PASSWORD: DB_PASSWORD,
+          },
+        },
+      ).status;
+    const [mine, theirs] = [await at(s, 0), await at(other, 0)];
+    expect(run('--tenant', s.id)).toBe(0);
+    expect(await at(s, 0)).toBe(mine);
+    expect(run('--tenant', uuidv7(), '--confirm')).toBe(2);
+    expect(run('--tenant', s.id, '--all', '--confirm')).toBe(2);
+    expect(run('--tenant', s.id, '--confirm')).toBe(0);
+    expect(await at(s, 0)).not.toBe(mine);
+    expect(await at(other, 0)).toBe(theirs);
+    expect(run('--all', '--confirm')).toBe(0);
+    expect(await at(other, 0)).not.toBe(theirs);
+  });
+
+  it("another tenant's cursor and an old bare number are 410, though the feed has passed them; nonsense is 400", async () => {
+    const a = await side('own');
+    const b = await side('foreign');
+    await write(a, 1);
+    await write(b, 3);
+    const theirs = (await read(a)).resume_cursor;
+    expect(await code(await get(b, theirs))).toEqual([410, 'cursor_expired']);
+    expect(await code(await get(b, encode('1')))).toEqual([410, 'cursor_expired']);
+    expect(await code(await get(b, encode('not.a.cursor')))).toEqual([400, 'bad_request']);
+  });
+
+  it('a tenant without a feed row reads an empty page, and its cursor is refused once there is a feed', async () => {
+    const s = await side('no row');
+    await pg.query('delete from platform.feed_state where tenant_id = $1', [s.id]);
+    const page = await read(s);
+    expect(page).toEqual({ data: [], next_cursor: null, resume_cursor: expect.any(String) });
+    expect((await read(s, page.resume_cursor)).data).toEqual([]);
+    await pg.query('insert into platform.feed_state (tenant_id) values ($1)', [s.id]);
+    expect((await get(s, page.resume_cursor)).status).toBe(410);
   });
 });
 
@@ -214,6 +308,45 @@ describe('merged_into', () => {
   });
 });
 
+describe('the documented recovery after 410', () => {
+  it('page to the end, keep the last cursor, read in full, go on: nothing changed meanwhile is missed, with a purge in between', async () => {
+    const s = await side('recovery');
+    await write(s, 5);
+    let page = await read(s, undefined, 2);
+    const first = page.resume_cursor;
+    while (page.next_cursor !== null) page = await read(s, page.next_cursor, 2);
+    const kept = page.resume_cursor;
+
+    // the full read runs now; meanwhile one change is open, another is saved, and every entry read so far is purged
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let wrote: () => void = () => undefined;
+    const written = new Promise<void>((r) => {
+      wrote = r;
+    });
+    const slowId = uuidv7();
+    const slow = t.db.withTenant(s.id, async (tx) => {
+      await recordChange(tx, registry, clock, change(slowId));
+      wrote();
+      await gate;
+    });
+    await written;
+    const fastId = uuidv7();
+    await t.db.withTenant(s.id, (tx) => recordChange(tx, registry, clock, change(fastId)));
+    clock.advance(31 * DAY);
+    expect(await arm(s)).toBe(true);
+    await drain();
+    release();
+    await slow;
+    await number(s);
+
+    expect(ids(await read(s, kept))).toEqual([slowId, fastId]);
+    expect((await get(s, first)).status).toBe(410); // the first page's cursor: the loop the contract warns about
+  });
+});
+
 describe('the 30-day purge', () => {
   it('removes only entries past 30 days of its own tenant; a cursor at the edge continues, one before it is 410', async () => {
     const s = await side('edge');
@@ -231,11 +364,13 @@ describe('the 30-day purge', () => {
 
     expect(await left(s)).toBe(2);
     expect(await left(other)).toBe(2);
-    expect((await get(s, at(2))).status).toBe(410);
-    expect(ids(await read(s, at(3)))).toEqual(young);
+    expect((await get(s, await at(s, 2))).status).toBe(410);
+    expect(ids(await read(s, await at(s, 3)))).toEqual(young);
     expect(ids(await read(s))).toEqual(young); // a new client starts at the oldest entry still kept
-    expect((await read(other, at(1))).data).toHaveLength(1);
-    const said = lines.filter((l) => l.includes('"feed.purged"')).map((l) => JSON.parse(l));
+    expect((await read(other, await at(other, 1))).data).toHaveLength(1);
+    const said = lines
+      .filter((l) => l.includes('"feed.purged"') && l.includes(s.id))
+      .map((l) => JSON.parse(l));
     expect(said).toHaveLength(1);
     expect(said[0]).toMatchObject({ count: 3, ref_id: s.id });
   });
@@ -259,7 +394,7 @@ describe('the 30-day purge', () => {
       await gate;
     });
     await isPurged;
-    const reading = get(s, at(1));
+    const reading = get(s, await at(s, 1));
     try {
       const deadline = Date.now() + 8_000;
       const waiting = async () =>
@@ -306,7 +441,7 @@ describe('the 30-day purge', () => {
     const cutoff = new Date(clock.now().getTime() + 1);
     expect(await t.db.withTenant(s.id, (tx) => purgeFeed(tx, cutoff))).toEqual({ purged: 1, more: false });
     expect(await left(s)).toBe(3);
-    expect((await read(s, at(1))).data.length).toBeGreaterThanOrEqual(2);
+    expect((await read(s, await at(s, 1))).data.length).toBeGreaterThanOrEqual(2);
   });
 
   it('works in batches: a full one comes back in a minute, and the next run is a day later', async () => {

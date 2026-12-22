@@ -72,6 +72,14 @@ const change = (entityId: string, origin: Parameters<typeof recordChange>[3]['or
   correlationId: entityId,
 });
 
+/** Cursors of a tenant's own feed, as the route writes them (they carry the feed's id, M12-10). */
+async function cursorsOf(tenantId: string): Promise<(seq: string) => string> {
+  const { feed_id } = await t.db.withTenant(tenantId, (tx) =>
+    tx.db.selectFrom('platform.feed_state').select('feed_id').executeTakeFirstOrThrow(),
+  );
+  return (seq) => Buffer.from(`${feed_id}.${seq}`, 'utf8').toString('base64url');
+}
+
 // The numbering watermark is cluster-wide (a transaction anywhere delays it, by design), so a test that
 // shares PostgreSQL with other test files waits until nothing is left waiting instead of guessing a count.
 async function sequenceUntilDrained(timeoutMs = 20_000): Promise<number> {
@@ -218,7 +226,7 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
     const api = await startApi(new Database(t.config), clock, { permissions });
     try {
       const cookie = await member(A, ['changes.view']);
-      const encode = (seq: string) => Buffer.from(seq, 'utf8').toString('base64url');
+      const encode = await cursorsOf(A);
       const expired = await fetch(`${api.base}/v1/changes?cursor=${encode('1')}`, withSession(cookie));
       expect(expired.status).toBe(410);
       expect(((await expired.json()) as { code: string }).code).toBe('cursor_expired');
@@ -261,7 +269,7 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
       expect(body.data.map((e) => e.id)).toEqual([bId]);
 
       // A's purge point is at seq 3 (set earlier in this file); B never purged, so the same cursor is not expired.
-      const encode = (seq: string) => Buffer.from(seq, 'utf8').toString('base64url');
+      const encode = await cursorsOf(B);
       const notExpiredForB = await fetch(
         `${api.base}/v1/changes?cursor=${encode('1')}`,
         withSession(cookieB),
