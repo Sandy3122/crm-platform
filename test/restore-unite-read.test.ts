@@ -47,7 +47,12 @@ import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
-import { beginRestoreRun, stillThisRun, unfinishedRuns } from '../src/platform/tenancy/restore-marker.ts';
+import {
+  beginRestoreRun,
+  restoresBegun,
+  stillThisRun,
+  unfinishedRuns,
+} from '../src/platform/tenancy/restore-marker.ts';
 import {
   quietAfterRestore,
   recordQuietPoll,
@@ -1062,7 +1067,10 @@ describe('stopped, repeated, or crossed by another command', () => {
     expect(await codeOf(give(uuidv7()))).toBe('run_not_found');
     await give(open?.runId as string, false);
     expect(await codeOf(read(w.tenantId))).toBe('restore_unfinished');
+    const begun = () => t.db.withTenant(w.tenantId, restoresBegun);
+    const n = await begun();
     await give(open?.runId as string);
+    expect(await begun()).toBe(n + 1);
     expect(await state(w.tenantId)).toBeNull(); // counts as a load: the earlier read is not valid again
     await read(w.tenantId);
     expect(await state(w.tenantId)).toEqual({ [id]: 'complete' });
