@@ -466,7 +466,11 @@ export interface paths {
         /** List the tenant's Locations */
         get: operations["listLocations"];
         put?: never;
-        post?: never;
+        /**
+         * Add a Location
+         * @description Needs `locations.manage` for the whole tenant. The country must have a country pack (the Location's phone country and locale settings start from it); an unknown country answers 400 `bad_request` with errors[] field `country_code` code `unsupported`, a time zone that is not an IANA zone field `time_zone` code `invalid`. When the plan's `locations` cap is already used the answer is 403 `plan_limit_reached` and nothing is created. Refused while the tenant is suspended (403 `tenant_suspended`) or in maintenance (503 `tenant_maintenance`). The answer is never cached (`Cache-Control: no-store`).
+         */
+        post: operations["createLocation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5809,6 +5813,16 @@ export interface components {
              * @description The signed-in person's own Membership id (an id only), for actions on oneself such as assigning a conversation to me.
              */
             membership_id?: string;
+            /**
+             * @description The session's own tenant is active or suspended (suspended means read-only for its admins).
+             * @enum {string}
+             */
+            tenant_state?: "active" | "suspended";
+            /**
+             * @description The session's own tenant is in maintenance (reads work, changes answer 503 tenant_maintenance).
+             * @enum {string}
+             */
+            tenant_mode?: "normal" | "maintenance";
         };
         Problem: {
             /** @constant */
@@ -6611,6 +6625,13 @@ export interface components {
             age_of_majority: number | null;
             /** Format: date-time */
             created_at: string;
+        };
+        LocationCreate: {
+            name: string;
+            /** @description ISO 3166-1 alpha-2 code of a country that has a country pack (IN, AE). */
+            country_code: string;
+            /** @description IANA time zone, for example Asia/Kolkata. */
+            time_zone: string;
         };
         LocationPage: {
             data: components["schemas"]["Location"][];
@@ -8979,6 +9000,43 @@ export interface operations {
             410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    createLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationCreate"];
+            };
+        };
+        responses: {
+            /** @description The new Location */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Location"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     getLocation: {

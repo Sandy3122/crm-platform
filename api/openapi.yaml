@@ -902,6 +902,39 @@ paths:
         '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createLocation
+      tags: [Locations]
+      summary: Add a Location
+      description: >
+        Needs `locations.manage` for the whole tenant. The country must have a country pack (the Location's phone
+        country and locale settings start from it); an unknown country answers 400 `bad_request` with errors[]
+        field `country_code` code `unsupported`, a time zone that is not an IANA zone field `time_zone` code
+        `invalid`. When the plan's `locations` cap is already used the answer is 403 `plan_limit_reached` and nothing
+        is created. Refused while the tenant is suspended (403 `tenant_suspended`) or in maintenance (503
+        `tenant_maintenance`). The answer is never cached (`Cache-Control: no-store`).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LocationCreate' }
+      responses:
+        '201':
+          description: The new Location
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Location' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/locations/{id}:
     get:
       operationId: getLocation
@@ -11142,6 +11175,14 @@ components:
           type: string
           format: uuid
           description: The signed-in person's own Membership id (an id only), for actions on oneself such as assigning a conversation to me.
+        tenant_state:
+          type: string
+          enum: [active, suspended]
+          description: The session's own tenant is active or suspended (suspended means read-only for its admins).
+        tenant_mode:
+          type: string
+          enum: [normal, maintenance]
+          description: The session's own tenant is in maintenance (reads work, changes answer 503 tenant_maintenance).
     Problem:
       type: object
       required: [type, title, status, code]
@@ -12170,6 +12211,18 @@ components:
           type: [integer, 'null']
           description: Age in years at which a person is an adult at this Location (guardian rules, minor flag). Null only when neither the Location nor its country pack has a value.
         created_at: { type: string, format: date-time }
+    LocationCreate:
+      type: object
+      required: [name, country_code, time_zone]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        country_code:
+          type: string
+          minLength: 2
+          maxLength: 2
+          description: ISO 3166-1 alpha-2 code of a country that has a country pack (IN, AE).
+        time_zone: { type: string, minLength: 1, maxLength: 64, description: 'IANA time zone, for example Asia/Kolkata.' }
     LocationPage:
       type: object
       required: [data, next_cursor]
