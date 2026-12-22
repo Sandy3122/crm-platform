@@ -33,7 +33,9 @@
 // iam.identity_credential (PADR-091), which schema 61 does not have, so this build would fail (42P01 / 42703) on 61.
 // M11-02: both move to 63. Provisioning writes platform.tenant_plan, and the automation engine and the tag caps read
 // it with platform.plan (PADR-097), which schema 62 does not have, so this build would fail (42P01) on 62.
-export const SUPPORTED_SCHEMA = { min: 63, latest: 63 } as const;
+// M11-04: both move to 64. The 100% usage crossing and the daily usage notice write platform.usage_counter.last_notice_on,
+// which schema 63 does not have, so this build would fail (42703) on 63.
+export const SUPPORTED_SCHEMA = { min: 64, latest: 64 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

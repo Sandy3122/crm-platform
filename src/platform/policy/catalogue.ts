@@ -149,5 +149,7 @@ export function platformPermissions(): PermissionCatalogue {
   );
   // M10-04b (PADR-071 D5/D6): Tenant admin only (ensureTenantAdminRole picks up every platform permission)
   p('sign_in_policy.manage', "Change the tenant's sign-in policy: which second factor its admins must use");
+  // M11-04 (PADR-022): the usage answer and the usage notices by e-mail; Tenant admin only through the sync
+  p('usage.view', "See the plan's limits, this month's usage and the usage notices");
   return c;
 }

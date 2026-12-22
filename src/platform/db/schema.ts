@@ -1030,6 +1030,8 @@ export interface UsageCounterTable {
   warned: Generated<0 | 80 | 95 | 100>;
   over_since: Timestamp | null;
   updated_at: Timestamp;
+  /** M11-04: UTC day (yyyy-mm-dd) of the last 100% notice for this counter; null = none yet (at most one per day) */
+  last_notice_on: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface WorkflowActionLogTable {

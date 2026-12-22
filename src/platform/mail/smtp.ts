@@ -6,7 +6,8 @@
 import { rootCertificates } from 'node:tls';
 import { createTransport } from 'nodemailer';
 import { isPlainAddress } from './address.ts';
-import type { InviteMail, LoginCodeMail, Mailer, SecondFactorChangedMail } from './types.ts';
+import { adminNoticeText } from './notice-text.ts';
+import type { AdminNoticeMail, InviteMail, LoginCodeMail, Mailer, SecondFactorChangedMail } from './types.ts';
 
 /** The deployment's one SMTP sender (from CRM_SMTP_*; see `src/platform/config`). */
 export interface SmtpConfig {
@@ -103,5 +104,10 @@ export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions 
       ),
     sendSecondFactorChanged: ({ to, change }: SecondFactorChangedMail) =>
       send(to, `${PRODUCT}: your sign-in settings changed`, `${CHANGE_TEXT[change]}\n\n${NOT_YOU}\n`),
+    // M11-04: an administrator notice (usage now); the words come from facts that hold no tenant or personal data
+    sendAdminNotice: ({ to, kind, facts }: AdminNoticeMail) => {
+      const { subject, text } = adminNoticeText(PRODUCT, { kind, facts });
+      return send(to, subject, text);
+    },
   };
 }

@@ -2,6 +2,9 @@
 // its guards, and the deadline tasks of a re-categorized template. Other modules use these, never the table.
 
 export {
+  type AdminAlert,
+  type AdminAlertSink,
+  adminAlertTasks,
   checkCreateTaskParams,
   createTaskAction,
   engineNoticeTasks,

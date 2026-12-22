@@ -108,28 +108,58 @@ export async function staffSignInEmails(
   tenantId: string,
   membershipIds: readonly string[],
 ): Promise<Map<string, string | null>> {
+  if (membershipIds.length === 0) return new Map();
+  const members = await db.withTenant(tenantId, ({ db: tx }) => staffIdentities(tx, membershipIds));
+  if (members.length === 0) return new Map();
+  const stored = await db.withPlatform(({ db: tx }) => storedAddresses(tx, members));
+  return openAddresses(keys, members, stored);
+}
+
+/**
+ * The same reader inside a tenant transaction the caller already holds (M11-04: a work item that mails the tenant's
+ * administrators runs in its own tenant transaction and may not open another). The Memberships are read under the
+ * tenant's row level security exactly as above; `iam.identity_email` is platform-scoped (no tenant_id, readable by the
+ * application role), so reading it here sees the same rows. The addresses go to the mailer only: never into logs,
+ * work items, audit data or errors.
+ */
+export async function staffSignInEmailsIn(
+  tx: TenantTx,
+  keys: IdentityKeys,
+  membershipIds: readonly string[],
+): Promise<Map<string, string | null>> {
+  if (membershipIds.length === 0) return new Map();
+  const members = await staffIdentities(tx.db, membershipIds);
+  if (members.length === 0) return new Map();
+  return openAddresses(keys, members, await storedAddresses(tx.db, members));
+}
+
+type Members = { id: string; identity_id: string }[];
+
+const staffIdentities = (tx: TenantTx['db'], membershipIds: readonly string[]): Promise<Members> =>
+  tx
+    .selectFrom('iam.membership')
+    .select(['id', 'identity_id'])
+    .where('id', 'in', [...membershipIds])
+    .where('kind', '=', 'staff')
+    .execute();
+
+const storedAddresses = (tx: TenantTx['db'], members: Members) =>
+  tx
+    .selectFrom('iam.identity_email')
+    .select(['identity_id', 'email_ciphertext'])
+    .where(
+      'identity_id',
+      'in',
+      members.map((m) => m.identity_id),
+    )
+    .execute();
+
+function openAddresses(
+  keys: IdentityKeys,
+  members: Members,
+  stored: { identity_id: string; email_ciphertext: Uint8Array }[],
+): Map<string, string | null> {
   const out = new Map<string, string | null>();
-  if (membershipIds.length === 0) return out;
-  const members = await db.withTenant(tenantId, ({ db: tx }) =>
-    tx
-      .selectFrom('iam.membership')
-      .select(['id', 'identity_id'])
-      .where('id', 'in', [...membershipIds])
-      .where('kind', '=', 'staff')
-      .execute(),
-  );
-  if (members.length === 0) return out;
-  const stored = await db.withPlatform(({ db: tx }) =>
-    tx
-      .selectFrom('iam.identity_email')
-      .select(['identity_id', 'email_ciphertext'])
-      .where(
-        'identity_id',
-        'in',
-        members.map((m) => m.identity_id),
-      )
-      .execute(),
-  );
   const byIdentity = new Map(stored.map((r) => [r.identity_id, Buffer.from(r.email_ciphertext)]));
   for (const m of members) {
     const cipher = byIdentity.get(m.identity_id);

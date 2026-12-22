@@ -983,3 +983,7 @@ Owner decisions recorded:
     plan-limit check under a per-tenant lock: inviting, re-inviting and reactivating a member take a seat; existing
     members and Locations keep working after a downgrade. No route creates a Location after provisioning yet: the
     capped `createLocation` is ready for the first-run checklist route in M11-16.
+75. **M11-04 done 2026-12-22 (branch `m11-04-usage`, migration 000064).** `GET /v1/usage` (permission `usage.view`)
+    answers the plan, every limit with its used amount, warning level and grace end, the caps and this month's
+    WhatsApp volume. 80% and 95% send one e-mail notice each; at 100% a daily notice (one Task and one e-mail) runs
+    until the limit is raised or the month turns. No personal data in the notices, work items or audit rows.
