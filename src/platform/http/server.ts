@@ -93,6 +93,8 @@ export interface ApiServer {
   readonly pipeline: Pipeline;
   /** the pipeline's rate limiter: routes with their own bucket (search) spend from the same one */
   readonly limiter: RateLimiter;
+  /** M12-16: the usage counts of service clients; undefined when no writer was given (tests write them at once) */
+  readonly usage: ClientUsage | undefined;
   /** start listening; resolves to the bound port */
   listen(): Promise<number>;
   shutdown(): Promise<void>;
@@ -413,6 +415,7 @@ export function buildServer(deps: {
     app,
     pipeline,
     limiter,
+    usage,
     async listen() {
       if (tokens) await tokens; // a service-token key that does not import stops the start, loudly
       await app.listen({ host: config.host, port: config.port });
