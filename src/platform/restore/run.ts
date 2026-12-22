@@ -2,7 +2,9 @@
 //
 //   restoreTenant: tenant T's own export back into T, which must be in maintenance (an operator put it there, M11-08).
 //   moveTenant:    tenant S's export into tenant N, a NEW tenant made by the one provisioning command and put in
-//                  maintenance; never S itself. S must be in maintenance or suspended (source_live), and its erasure
+//                  maintenance; never S itself. S must be in maintenance (source_live, source_suspended). Before the
+//                  first write in N, S is marked as moved out and its coming reminders are ended (M12-02a,
+//                  moved-source.ts), so the clinic never sends from two tenants; cancel-move.ts undoes it. S's erasure
 //                  ledger is read before each batch and once more before the marker (source_erased_during_move).
 // Every target batch takes the lifecycle lock (shared) and re-reads the target's state and mode; the marker is written
 // only while the target is still active in maintenance. A database refusal is load_failed with its SQLSTATE only. PADR-021: no tenant is ever filled from another one outside this tool.
@@ -50,6 +52,7 @@ import { type Files, FilesError } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
+import { moveMarkOf } from '../tenancy/moved-out.ts';
 import { markRestored, tenantStateAndMode } from '../tenancy/restore-marker.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import {
@@ -61,6 +64,7 @@ import {
   type RestoreSink,
 } from './core.ts';
 import { applyDataMigration, type DataMigrationStep, dataMigrationsFor } from './migrate.ts';
+import { closeMoveSource, type DiscardOutbox, refuseWorkInFlight, type SourceEnded } from './moved-source.ts';
 
 export const RESTORE_BATCH_SIZE = 500;
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -69,6 +73,7 @@ const ENTITY = /^[a-z][a-z0-9_]{0,62}$/;
 let registeredSinks: RestoreSink[] = [];
 let registeredRebuilds: RestoreRebuild[] = [];
 let registeredNotRestored: Record<string, NotRestoredReason> = {};
+let registeredDiscard: DiscardOutbox | undefined;
 
 /**
  * The composition root hands the restore every entity type it loads (the platform's and each module's sinks), the same
@@ -86,6 +91,11 @@ export function useRestoreRebuilds(rebuilds: readonly RestoreRebuild[]): void {
 /** M11-13: the exported entity types no restore loads, with the reason the report gives (from the composition root). */
 export function useNotRestored(entities: Readonly<Record<string, NotRestoredReason>>): void {
   registeredNotRestored = { ...entities };
+}
+
+/** M12-02a: how a move deletes the queued recipient and text of the source's unsent messages (the outbox's owner gives it). */
+export function useOutboxDiscard(discard: DiscardOutbox): void {
+  registeredDiscard = discard;
 }
 
 function checkRebuilds(rebuilds: readonly RestoreRebuild[]): RestoreRebuild[] {
@@ -152,6 +162,8 @@ export interface RestoreReport {
    * Null on a dry run.
    */
   callList: BookingToCall[] | null;
+  /** M12-02a: what a confirmed move ended in the source (counts); null for a restore and a dry run */
+  sourceEnded: SourceEnded | null;
   /** the restore marker was written (false on a dry run) */
   marked: boolean;
 }
@@ -179,7 +191,7 @@ interface Run extends Actor {
   exportId: string;
 }
 
-async function checkTenants(db: Database, r: Run): Promise<void> {
+async function checkTenants(db: Database, clock: Clock, r: Run): Promise<void> {
   if (r.mode === 'move' && r.source === r.target) throw new RestoreRefused('same_tenant');
   const source = await tenantStateAndMode(db, r.source);
   const target = r.mode === 'move' ? await tenantStateAndMode(db, r.target) : source;
@@ -188,9 +200,16 @@ async function checkTenants(db: Database, r: Run): Promise<void> {
   // maintenance exists only while active (M11-08), and the provisioning role marks only an active tenant
   if (target.state !== 'active' || target.mode !== 'maintenance')
     throw new RestoreRefused('not_in_maintenance');
-  // a move reads a source nobody changes meanwhile: in maintenance (writes refused) or suspended (isolation review)
-  if (r.mode === 'move' && !(source.state === 'suspended' || source.mode === 'maintenance'))
-    throw new RestoreRefused('source_live');
+  // a move reads a source nobody changes meanwhile and that sends nothing: in maintenance. A suspended tenant's reminders
+  // still go out (PADR-098), so it is refused with its own code (M12-02a)
+  if (r.mode === 'move' && source.state === 'suspended') throw new RestoreRefused('source_suspended');
+  if (r.mode === 'move' && source.mode !== 'maintenance') throw new RestoreRefused('source_live');
+  if ((await moveMarkOf(db, r.target))?.movedTo) throw new RestoreRefused('moved_out');
+  if (r.mode === 'move') {
+    const movedTo = (await moveMarkOf(db, r.source))?.movedTo;
+    if (movedTo && movedTo !== r.target) throw new RestoreRefused('source_moved');
+    await db.withTenant(r.source, (tx) => refuseWorkInFlight(tx, clock));
+  }
 }
 
 /**
@@ -199,9 +218,13 @@ async function checkTenants(db: Database, r: Run): Promise<void> {
  */
 async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
   await lifecycleLock(tx, tenantId, 'shared');
-  const now = await tx.db.selectFrom('platform.tenant').select(['state', 'mode']).executeTakeFirst();
+  const now = await tx.db
+    .selectFrom('platform.tenant')
+    .select(['state', 'mode', 'moved_to'])
+    .executeTakeFirst();
   if (!now || now.state === 'deleted') throw new RestoreRefused('tenant_deleted');
   if (now.state !== 'active' || now.mode !== 'maintenance') throw new RestoreRefused('not_in_maintenance');
+  if (now.moved_to) throw new RestoreRefused('move_cancelled'); // sealed since the first check
 }
 
 /** A database error's SQLSTATE (five characters), or undefined for anything else. */
@@ -338,7 +361,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const sinks = deps.sinks ? checkSinks(deps.sinks) : registeredSinks;
   if (sinks.length === 0) throw new Error('no restore sinks: the composition root calls useRestoreSinks');
 
-  await checkTenants(db, r);
+  await checkTenants(db, deps.clock, r);
   if (!deps.files) throw new RestoreRefused('files_unavailable');
   const { rows, exportSchema, targetSchema } = await checkExport(db, deps.files, r);
   const move = r.mode === 'move';
@@ -360,6 +383,21 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   }
 
   const correlationId = uuidv7();
+  // M12-02a: the source is closed for good, and its coming reminders ended, before anything is written in the target
+  let sourceEnded: SourceEnded | null = null;
+  if (move && r.confirm) {
+    const discardOutbox = registeredDiscard;
+    if (!discardOutbox) throw new Error('no outbox discard: the composition root calls useOutboxDiscard');
+    sourceEnded = await closeMoveSource(db, {
+      source: r.source,
+      target: r.target,
+      operator: r.operator,
+      ticket: r.ticket,
+      correlationId,
+      clock: deps.clock,
+      discardOutbox,
+    });
+  }
   /** the erased records met (ledger record ids); counted, never reported */
   const erasedRecords = new Set<string>();
   /** every id a loaded row names in an erasure-checked column (a move re-checks them against the source at the end) */
@@ -545,7 +583,8 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     });
     // the marker is written only while the target is still active in maintenance
     if (!marked) {
-      const now = await tenantStateAndMode(db, r.target);
+      const now = await moveMarkOf(db, r.target);
+      if (now?.movedTo) throw new RestoreRefused('move_cancelled');
       throw new RestoreRefused(now?.state === 'deleted' ? 'tenant_deleted' : 'not_in_maintenance');
     }
   }
@@ -562,6 +601,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     migrated,
     rebuilt,
     callList,
+    sourceEnded,
     marked,
   };
 }
