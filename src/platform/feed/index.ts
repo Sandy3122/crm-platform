@@ -73,6 +73,34 @@ export async function recordChange(
   });
 }
 
+/**
+ * Record many change entries of one transaction at once (the restore tool's batches, M11-12) and make sure the tenant's
+ * sequencer will run: the same entries as `recordChange` one by one, with ONE sequencer item for the batch. IDs and codes
+ * only. No entries: nothing is written.
+ */
+export async function recordChanges(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  changes: readonly Omit<ChangeInput, 'correlationId'>[],
+  correlationId: string,
+): Promise<void> {
+  if (changes.length === 0) return;
+  await tx.db
+    .insertInto('platform.change_entry')
+    .values(
+      changes.map((c) => ({
+        entity_type: c.entityType,
+        entity_id: c.entityId,
+        entity_version: c.entityVersion,
+        op: c.op,
+        origin: c.origin,
+      })),
+    )
+    .execute();
+  await enqueue(tx, registry, clock, { kind: FEED_SEQUENCE_KIND, correlationId, orderingKey: 'feed' });
+}
+
 /** Number every entry that can no longer be overtaken. Returns how many were numbered and how many wait. */
 export async function sequence(
   tx: TenantTx,

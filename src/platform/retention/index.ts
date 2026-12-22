@@ -375,18 +375,26 @@ export async function ledgerEntry(
 
 /** Which of these ids are in the ledger (any age): the restore copy-back skips them (PADR-021 step 4). */
 export async function erasedAmong(tx: TenantTx, ids: string[]): Promise<Set<string>> {
+  return new Set((await erasedRootsAmong(tx, ids)).keys());
+}
+
+/**
+ * Which of these ids are in the ledger (any age), each with the erased record it belongs to (the ledger entry's own
+ * record id: the id itself, or the record it was erased with). The restore counts erased people, not their rows.
+ */
+export async function erasedRootsAmong(tx: TenantTx, ids: string[]): Promise<Map<string, string>> {
   const list = ids.filter(isUuid);
-  if (list.length === 0) return new Set();
+  if (list.length === 0) return new Map();
   const rows = await tx.db
     .selectFrom('platform.erasure_ledger')
     .select(['record_id', 'related_ids'])
     .where(sql<boolean>`(record_id = any(${list}::uuid[]) or related_ids && ${list}::uuid[])`)
     .execute();
   const wanted = new Set(list);
-  const out = new Set<string>();
+  const out = new Map<string, string>();
   for (const r of rows) {
-    if (wanted.has(r.record_id)) out.add(r.record_id);
-    for (const id of r.related_ids) if (wanted.has(id)) out.add(id);
+    if (wanted.has(r.record_id)) out.set(r.record_id, r.record_id);
+    for (const id of r.related_ids) if (wanted.has(id) && !out.has(id)) out.set(id, r.record_id);
   }
   return out;
 }
