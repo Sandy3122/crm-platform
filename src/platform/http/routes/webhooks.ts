@@ -67,6 +67,8 @@ export function extractEvents(body: unknown): WebhookEvent[] {
       } else if (change.field === 'messages') {
         const phoneId = isObj(value.metadata) ? str(value.metadata.phone_number_id) : undefined;
         if (!phoneId) continue;
+        // Before this source is ever enabled: storing one of these must take the sender lock first (raw-messages.ts), or
+        // a message can arrive in the middle of an erasure of its sender and stay (M12-21).
         for (const m of Array.isArray(value.messages) ? value.messages : []) {
           const id = isObj(m) ? str(m.id) : undefined;
           if (id)

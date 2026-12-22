@@ -34,6 +34,11 @@ import { passkeySite } from '../platform/http/server.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import { purgeAlert, registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import { inboxDeadLetterAlert } from '../platform/inbound/lead-attention.ts';
+import {
+  ensureRawMessagePurge,
+  rawPurgeAlert,
+  registerRawMessagePurge,
+} from '../platform/inbound/raw-purge.ts';
 import { sweepAlert } from '../platform/inbound/sweep.ts';
 import {
   notConnectedResolver,
@@ -69,6 +74,7 @@ import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { configuredMailer } from './mailer.ts';
+import { senderErasedAt } from './message-erasure.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
 import { registerTenantExport } from './tenant-export.ts';
@@ -171,6 +177,15 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     // the root logger: each line is written with the purged tenant's id
     alert: purgeAlert(rootLogger, new MetricsRegistry()),
   });
+  // M12-21: raw WhatsApp messages are cleared 30 days after they arrived; one never processed stays and is said
+  registerRawMessagePurge(runtime.registry, {
+    clock,
+    alert: rawPurgeAlert(rootLogger, new MetricsRegistry()),
+  });
+  // M12-21: a message sent before its sender was erased and handled afterwards is blanked, never processed
+  if (config.retention.fingerprintRootKey) {
+    runtime.inbound.erasedAt = senderErasedAt(fingerprintKeys(config.retention.fingerprintRootKey));
+  } else log.warn('inbound.erasure_check_disabled', { reason_code: 'fingerprint_key_missing' });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
     // a dead backfill leaves its field's readers blocked: said on the tenant's line (ids and codes only)
@@ -419,6 +434,16 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('billing.renewal_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-21: a tenant with a raw WhatsApp message older than 30 days gets its clearing, once a day
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureRawMessagePurge(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('inbound.raw_message_purge_arm_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

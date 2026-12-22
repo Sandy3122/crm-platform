@@ -17,6 +17,7 @@ import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
 import { parkNotification, resolveRoute, storeInboxEntry } from '../../inbound/index.ts';
 import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from '../../inbound/process.ts';
+import { lockSender, senderOf } from '../../inbound/raw-messages.ts';
 import type { BoundLogger } from '../../log/index.ts';
 import {
   type ConnectionFacts,
@@ -190,12 +191,16 @@ export function registerGallaboxWebhookRoute(
 
         const payload =
           Buffer.byteLength(JSON.stringify(body), 'utf8') > MAX_PAYLOAD_BYTES ? { oversize: true } : body;
+        // an erasure of this sender running now either sees this message (and blanks it) or has finished before it
+        const sender = senderOf(event);
+        if (sender) await lockSender(tx, sender.key);
         const entry = await storeInboxEntry(tx, {
           routeId: ctx.routeId,
           system: 'gallabox',
           vendorEventId: event.providerMessageId,
           eventType: 'message',
           payload,
+          receivedAt: clock.now(),
         });
         // the time WE received it (never the provider's), for the silence alert
         await tx.db

@@ -21,7 +21,6 @@ import type { EventBus } from '../events/index.ts';
 import type { Logger } from '../log/index.ts';
 import { enqueueConsentMirror } from '../messaging/consent-mirror.ts';
 import { parseGallaboxInbound } from '../messaging/gallabox-inbound.ts';
-import type { ContactRef } from '../messaging/types.ts';
 import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { applyBookingReply, type BookingReplyDeps } from './booking-reply.ts';
@@ -32,6 +31,7 @@ import { keywordOf } from './keywords.ts';
 import type { InboxDeadLetterAlert } from './lead-attention.ts';
 import { type LeadWiring, processMetaLead } from './lead-processing.ts';
 import type { InboundIdentityPort } from './port.ts';
+import { blankRawMessages, isErasedPayload, lockSender, senderOf } from './raw-messages.ts';
 
 export const INBOUND_PROCESS_KIND = 'inbound.process_inbox';
 export const MESSAGE_RECEIVED = 'message.received';
@@ -73,6 +73,13 @@ export interface InboundWiring {
   bookingReply?: () => Omit<BookingReplyDeps, 'clock' | 'registry' | 'bus'> | undefined;
   /** the one send path, for the holding reply while the tenant is suspended (M11-07); unset, none is sent */
   send?: () => HoldingReplySender | undefined;
+  /**
+   * When this sender (a phone, or a provider user id) was last erased in the tenant, by the erasure fingerprints (M12-21). Set where the
+   * fingerprint key is configured: a message sent before the erasure and handled after it is blanked, not processed.
+   */
+  erasedAt?: () =>
+    | ((tx: TenantTx, sender: { kind: 'phone' | 'provider_user'; key: string }) => Promise<Date | undefined>)
+    | undefined;
   /** where the holding reply's outcome code is logged (ids and a code only); the worker sets it */
   logger?: () => Logger | undefined;
 }
@@ -84,6 +91,7 @@ interface Entry {
   hostedFormId: string | null;
   processed: boolean;
   payload: unknown;
+  receivedAt: Date;
 }
 
 interface Step {
@@ -100,7 +108,7 @@ const dead = (errorCode: string): Outcome => ({ status: 'dead', errorCode });
 async function lockEntry(tx: TenantTx, id: string): Promise<Entry | undefined> {
   const r = await tx.db
     .selectFrom('inbound.inbox')
-    .select(['id', 'system', 'route_id', 'hosted_form_id', 'processed', 'payload'])
+    .select(['id', 'system', 'route_id', 'hosted_form_id', 'processed', 'payload', 'received_at'])
     .where('id', '=', id)
     .forUpdate()
     .executeTakeFirst();
@@ -112,8 +120,25 @@ async function lockEntry(tx: TenantTx, id: string): Promise<Entry | undefined> {
       hostedFormId: r.hosted_form_id,
       processed: r.processed,
       payload: r.payload,
+      receivedAt: r.received_at,
     }
   );
+}
+
+/**
+ * The sender lock of a WhatsApp entry, taken before the entry and everything else (raw-messages.ts): an erasure of the
+ * same sender runs before this or after it, never in between. The entry is read again, locked, right after.
+ */
+async function lockSenderOfEntry(tx: TenantTx, id: string): Promise<void> {
+  const r = await tx.db
+    .selectFrom('inbound.inbox')
+    .select('payload')
+    .where('id', '=', id)
+    .where('system', '=', 'gallabox')
+    .executeTakeFirst();
+  const event = r && parseGallaboxInbound(r.payload);
+  const sender = event?.kind === 'message_received' ? senderOf(event) : undefined;
+  if (sender) await lockSender(tx, sender.key);
 }
 
 async function markProcessed(tx: TenantTx, clock: Clock, id: string): Promise<void> {
@@ -135,17 +160,6 @@ async function connectionOf(tx: TenantTx, routeId: string): Promise<string | und
   return r?.id;
 }
 
-/** The key of the platform row: the digits of a phone (no "+"), or the provider's user id exactly. */
-function senderOf(
-  from: ContactRef | undefined,
-  providerUserId: string | undefined,
-): { ref: ContactRef; key: string } | undefined {
-  if (from?.kind === 'phone') return { ref: from, key: from.digits };
-  if (providerUserId !== undefined)
-    return { ref: { kind: 'provider_user', id: providerUserId }, key: providerUserId };
-  return undefined;
-}
-
 async function processGallabox(
   s: Step,
   clock: Clock,
@@ -154,12 +168,26 @@ async function processGallabox(
   reply: InboundWiring['bookingReply'],
   send: HoldingReplySender | undefined,
   logger: Logger | undefined,
+  erasedAt: ReturnType<NonNullable<InboundWiring['erasedAt']>>,
 ): Promise<Outcome | undefined> {
+  // blanked by an erasure while it waited: nothing is left to process
+  if (isErasedPayload(s.entry.payload)) return undefined;
   const event = parseGallaboxInbound(s.entry.payload);
   // the route stores only accepted messages; anything else here is a stored entry we cannot read (fixed codes only)
   if (event.kind !== 'message_received') return dead('payload_unreadable');
-  const sender = senderOf(event.from, event.providerUserId);
+  const sender = senderOf(event);
   if (!sender) return dead('sender_unreadable');
+  // written before the person was erased, handled only now: it belongs to what was erased (M12-21)
+  if (erasedAt) {
+    const erased = await erasedAt(s.tx, { kind: sender.ref.kind, key: sender.key });
+    if (
+      erased &&
+      Math.min((event.at ?? s.entry.receivedAt).getTime(), clock.now().getTime()) <= erased.getTime()
+    ) {
+      await blankRawMessages(s.tx, clock, [s.entry.id]);
+      return undefined;
+    }
+  }
   const connectionId = s.entry.routeId ? await connectionOf(s.tx, s.entry.routeId) : undefined;
   if (!connectionId) return dead('connection_missing');
 
@@ -304,6 +332,7 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
       const leadWiring = wiring?.leads?.();
       const registryOf = wiring?.registry;
       const first = await ctx.inTenant(async (tx): Promise<Outcome | 'lead'> => {
+        await lockSenderOfEntry(tx, id);
         const entry = await lockEntry(tx, id);
         // "record not found" is an error, not "nothing to do" (PADR-019); already processed is fine
         if (!entry) return dead('inbox_entry_missing');
@@ -336,6 +365,7 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
             wiring.bookingReply,
             wiring.send?.(),
             wiring.logger?.(),
+            wiring.erasedAt?.(),
           );
           if (stop) return stop;
         }

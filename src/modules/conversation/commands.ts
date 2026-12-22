@@ -1031,6 +1031,38 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
   return { conversations: rows.length, message_bodies: bodies.length, identifiers: gone.length };
 };
 
+/** The ids of these Contacts' threads (M12-21: the erasure finds the WhatsApp senders linked to them). Ids only. */
+export async function conversationIdsOfContacts(
+  tx: TenantTx,
+  contactIds: readonly string[],
+): Promise<string[]> {
+  if (contactIds.length === 0) return [];
+  const rows = await tx.db
+    .selectFrom('conversation.conversation')
+    .select('id')
+    .where('contact_id', 'in', [...contactIds])
+    .execute();
+  return rows.map((r) => r.id);
+}
+
+/** Which of these threads are live and belong to nobody among these Contacts (someone else's, or held for staff). */
+export async function threadsOfOthers(
+  tx: TenantTx,
+  conversationIds: readonly string[],
+  contactIds: readonly string[],
+): Promise<Set<string>> {
+  if (conversationIds.length === 0) return new Set();
+  const rows = await tx.db
+    .selectFrom('conversation.conversation')
+    .select(['id', 'contact_id'])
+    .where('id', 'in', [...conversationIds])
+    .where('identity_state', '<>', 'detached')
+    .execute();
+  return new Set(
+    rows.filter((r) => r.contact_id === null || !contactIds.includes(r.contact_id)).map((r) => r.id),
+  );
+}
+
 /**
  * How many of the tenant's Conversations are open: a number only (M11-08, the suspension impact preview). The platform's
  * lifecycle command receives this through the composition root; it never reads this module's tables itself.
