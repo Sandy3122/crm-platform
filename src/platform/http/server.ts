@@ -19,6 +19,8 @@ import { createPlatformSigner } from '../security/jwt.ts';
 import type { WebAuthnSite } from '../security/webauthn.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { createPipeline, type Pipeline, rejectQueryCredentials } from './auth.ts';
+import { ClientUsage, problemCodeOf, type UsageFlushPort } from './client-usage.ts';
+import { createDeprecations, type DeprecatedPart } from './deprecation.ts';
 import { checkReadiness } from './health.ts';
 import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
@@ -91,6 +93,8 @@ export interface ApiServer {
   readonly pipeline: Pipeline;
   /** the pipeline's rate limiter: routes with their own bucket (search) spend from the same one */
   readonly limiter: RateLimiter;
+  /** M12-16: the usage counts of service clients; undefined when no writer was given (tests write them at once) */
+  readonly usage: ClientUsage | undefined;
   /** start listening; resolves to the bound port */
   listen(): Promise<number>;
   shutdown(): Promise<void>;
@@ -158,6 +162,10 @@ export function buildServer(deps: {
    * before the S3 adapter): the export routes still exist, and starting or downloading an export answers 503.
    */
   files?: Files;
+  /** M12-16: where the usage counts of service clients are written; absent: nothing is counted */
+  clientUsage?: UsageFlushPort;
+  /** M12-16: the deprecated routes and fields (default: the one table in deprecation.ts); tests pass their own */
+  deprecations?: readonly DeprecatedPart[];
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -182,6 +190,24 @@ export function buildServer(deps: {
   // hold shutdown open.
   app.addHook('onSend', async (_req, reply) => {
     if (shuttingDown) reply.header('connection', 'close');
+  });
+
+  // M12-16: the deprecation notice of every answer, then the count of a service client's call. Read from the answer that
+  // goes out, because some routes send a problem without throwing it. A fault in the count never reaches the caller.
+  const deprecations = createDeprecations(deps.deprecations);
+  const usage = deps.clientUsage ? new ClientUsage({ clock, port: deps.clientUsage, log }) : undefined;
+  app.addHook('onSend', async (req, reply, payload) => {
+    const notice = deprecations.headersFor(req, reply.statusCode);
+    if (notice) {
+      const link = reply.getHeader('link');
+      reply.header('deprecation', notice.deprecation);
+      reply.header('sunset', notice.sunset);
+      reply.header('link', link ? `${String(link)}, ${notice.link}` : notice.link);
+    }
+    usage?.finish(req, {
+      problemCode: () => problemCodeOf(reply.getHeader('content-type'), payload),
+      deprecated: notice !== undefined,
+    });
   });
 
   // Every response carries a correlation id in a header (not in the body: a cross-tenant 404 must stay
@@ -252,6 +278,7 @@ export function buildServer(deps: {
     ...(deps.bearer ? { bearer: deps.bearer } : {}),
     ...(deps.registry ? { registry: deps.registry } : {}),
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
+    ...(usage ? { usage } : {}),
   });
   registerLocationRoutes(app, pipeline, clock);
   registerChangeFeedRoutes(app, pipeline, log);
@@ -388,11 +415,13 @@ export function buildServer(deps: {
     app,
     pipeline,
     limiter,
+    usage,
     async listen() {
       if (tokens) await tokens; // a service-token key that does not import stops the start, loudly
       await app.listen({ host: config.host, port: config.port });
       const addr = app.server.address();
       const port = typeof addr === 'object' && addr ? addr.port : config.port;
+      usage?.start();
       log.info('http.listening', { count: port });
       return port;
     },
@@ -409,6 +438,7 @@ export function buildServer(deps: {
           await app.close(); // stops accepting; resolves when in-flight requests are done
         } finally {
           clearTimeout(timer);
+          await usage?.stop(); // the last counts, for a bounded time; never rejects
           await db.close();
         }
         log.info('http.shutdown_finished', { outcome });

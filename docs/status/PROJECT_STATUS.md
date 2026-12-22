@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-23 (M11 released; M12 in progress, 4 of 26 build tasks done).
+Last updated: 2026-12-23 (M11 released; M12 in progress, 5 of 26 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 4 of 26 build tasks done (M12-12a, M12-21, M12-02a and M12-10). Three milestones (M13 to M15) have not started.
+M12 is in progress: 5 of 26 build tasks done (M12-12a, M12-21, M12-02a, M12-10 and M12-16). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -73,7 +73,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | To do |
 | M12-14 | Webhook history, replay, test ping | B | To do |
 | M12-15 | Settings screen for webhooks and partner usage | B | To do |
-| M12-16 | Usage per partner, deprecation notices | D | To do |
+| M12-16 | Usage per partner, deprecation notices | D | Done 2026-12-23 |
 | M12-17 | Partner API test list: map it and fill the gaps | D | To do |
 | M12-18 | API docs, style guide, partner guides, changelog | D | To do |
 | M12-19 | Sandbox clinic per partner | C | To do |

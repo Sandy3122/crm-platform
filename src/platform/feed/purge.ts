@@ -5,13 +5,13 @@
 //  * Entries go from the front, in number order, and the purge stops at the first one that is young enough. The purge
 //    point is therefore exact: a cursor at it continues, a cursor before it has really lost an entry and gets 410.
 //  * One item per tenant and day, armed by the worker's hourly check when the oldest entry is due. A full batch comes back
-//    a minute later. A dead item is said, and the next check arms a fresh one.
+//    a minute later. A dead item is said, and a fresh one is armed a day after it.
 //  * Suspended: runs. Maintenance: waits (a restore or a move may be reading or writing the feed) and catches up after.
 // Alerts, logs and the work item hold ids and counts only.
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import type { Logger, MetricsRegistry } from '../log/index.ts';
-import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { enqueue, ranWithinADay, type WorkKind, type WorkRegistry } from '../work/index.ts';
 
 export const FEED_PURGE_KIND = 'platform.feed_purge';
 export const FEED_RETENTION_DAYS = 30;
@@ -93,12 +93,7 @@ export async function ensureFeedPurge(
   const due = await sql<{ due: boolean }>`
     select coalesce((select sequenced_at < ${cutoffOf(now)} from platform.change_entry
                       where seq is not null order by seq limit 1), false)
-       and not exists (select 1 from platform.work_item
-                        where kind = ${FEED_PURGE_KIND}
-                          and (state in ('ready', 'claimed')
-                               or (state = 'done' and finished_at > ${new Date(now.getTime() - DAY_MS)}))) as due`.execute(
-    tx.db,
-  );
+       and not ${ranWithinADay(FEED_PURGE_KIND, now)} as due`.execute(tx.db);
   if (!due.rows[0]?.due) return false;
   await enqueue(tx, registry, clock, { kind: FEED_PURGE_KIND, correlationId, dedupeKey: DEDUPE_KEY });
   return true;
