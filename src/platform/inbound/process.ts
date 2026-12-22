@@ -1,6 +1,7 @@
 // Inbox processing (PADR-045, 049; M4-05): the webhook route only STORES; processing is a work item enqueued in the
-// same transaction. While the tenant is suspended or in maintenance the item is held (the retry clock stops) and it
-// runs when the pause ends, so a paused tenant's notifications are accepted, never lost and never processed early.
+// same transaction. While the tenant is in maintenance the item is held (the retry clock stops) and it runs when the
+// pause ends. While it is suspended the item RUNS (PADR-098, M11-07): stored, opt-out and booking replies applied, no
+// automation trigger, and the holding reply (holding-reply.ts).
 //
 // A Gallabox message becomes, in ONE transaction with the completion of the item: the platform conversation row (the
 // 24-hour window and the first-touch referral), the staff thread and the identity decision (through the injected
@@ -12,15 +13,19 @@
 // and a website form entry (hosted-processing.ts) become a Contact and an Inquiry; without it (tests of the pipeline
 // alone, the A10 proofs) they are only marked processed, as before M5.
 //
-// Nothing here logs, and no error carries a value from the payload: the sender, the name and the text are personal.
+// Nothing here logs a value from the payload, and no error carries one: the sender, the name and the text are personal.
+// The one log line (the holding reply's outcome) carries a code and ids only.
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import type { EventBus } from '../events/index.ts';
+import type { Logger } from '../log/index.ts';
 import { enqueueConsentMirror } from '../messaging/consent-mirror.ts';
 import { parseGallaboxInbound } from '../messaging/gallabox-inbound.ts';
 import type { ContactRef } from '../messaging/types.ts';
+import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { applyBookingReply, type BookingReplyDeps } from './booking-reply.ts';
+import { type HoldingReplySender, maybeHoldingReply } from './holding-reply.ts';
 import { processHostedEntry } from './hosted-processing.ts';
 import { clearOptOut, linkConversation, optOut, upsertConversation } from './index.ts';
 import { keywordOf } from './keywords.ts';
@@ -66,6 +71,10 @@ export interface InboundWiring {
    * no bookings, and the pipeline tests), a quick-reply tap is only a message on the staff thread, as before M6.
    */
   bookingReply?: () => Omit<BookingReplyDeps, 'clock' | 'registry' | 'bus'> | undefined;
+  /** the one send path, for the holding reply while the tenant is suspended (M11-07); unset, none is sent */
+  send?: () => HoldingReplySender | undefined;
+  /** where the holding reply's outcome code is logged (ids and a code only); the worker sets it */
+  logger?: () => Logger | undefined;
 }
 
 interface Entry {
@@ -143,6 +152,8 @@ async function processGallabox(
   port: InboundIdentityPort,
   bus: EventBus,
   reply: InboundWiring['bookingReply'],
+  send: HoldingReplySender | undefined,
+  logger: Logger | undefined,
 ): Promise<Outcome | undefined> {
   const event = parseGallaboxInbound(s.entry.payload);
   // the route stores only accepted messages; anything else here is a stored entry we cannot read (fixed codes only)
@@ -213,6 +224,38 @@ async function processGallabox(
       },
     );
 
+  // PADR-098 (M11-07): while the tenant is suspended nobody reads the inbox. The message is stored and the opt-out and
+  // booking reply above still apply, but no automation starts from it (no event), and the patient gets the holding
+  // reply (at most one per conversation per 24 h, inside the window, only when a clinic phone is set)
+  const standing = await tenantStandingIn(s.tx);
+  if (standing.suspended) {
+    if (recorded !== undefined) {
+      const result = await maybeHoldingReply(s.tx, {
+        clock,
+        clinicPhone: standing.clinicPhone,
+        rowId: row.id,
+        conversationId: thread.conversationId,
+        connectionId,
+        senderKey: sender.key,
+        sender: sender.ref,
+        windowExpiresAt: row.windowExpiresAt,
+        correlationId: s.correlationId,
+        registry: bus.registry,
+        port,
+        send,
+      });
+      // the outcome as a code, with ids only (never the number, the text or the clinic phone)
+      logger
+        ?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId })
+        .info('inbound.holding_reply', {
+          reason_code: result,
+          ref_type: 'conversation',
+          ref_id: thread.conversationId,
+        });
+    }
+    return undefined;
+  }
+
   // the event says a message is on the thread, at the version that holds it; nothing recorded (a provider id already
   // stored), no event
   if (recorded !== undefined)
@@ -239,7 +282,8 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
     priority: 1,
     orderingKey: 'none',
     expiry: { kind: 'never', reason: 'a stored notification must be processed however late' },
-    pause: { maintenance: 'hold', suspended: 'hold' },
+    // PADR-098: processed while suspended (opt-out, booking replies, the holding reply); no automation trigger then
+    pause: { maintenance: 'hold', suspended: 'run' },
     retry: { maxAttempts: 10, baseDelayMs: 1000, maxDelayMs: 60_000 },
     leaseMs: 60_000,
     timeoutMs: 20_000,
@@ -290,6 +334,8 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
             port,
             wiring.bus(),
             wiring.bookingReply,
+            wiring.send?.(),
+            wiring.logger?.(),
           );
           if (stop) return stop;
         }
