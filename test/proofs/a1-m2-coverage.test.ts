@@ -14,6 +14,7 @@
 // Synthetic data only.
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { feedRules } from '../../src/app/feed-rules.ts';
 import {
   registerBreakGlassRoutes,
   registerContactPermissions,
@@ -625,6 +626,7 @@ beforeAll(async () => {
   api = await startApi(t.db, clock, {
     registry,
     permissions,
+    feedRules,
     configure: (s) => {
       registerContactRoutes(s.app, s.pipeline, { clock, registry, permissions, breakGlassAlert: alert });
       registerBreakGlassRoutes(s.app, s.pipeline, { clock, alert });

@@ -54,6 +54,7 @@ export {
 } from './commands.ts';
 // M11-11: this module's entity types in the tenant export (the composition root hands them to the export kind)
 export { inquiryExportSources, inquiryRestoreSinks } from './export-sources.ts';
+export { inquiryFeedRules } from './feed-rules.ts';
 export {
   applyInactivity,
   backlogBatch,

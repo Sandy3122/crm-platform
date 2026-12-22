@@ -635,24 +635,50 @@ Choices made while building:
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-11 Feed: a client sees only what it may see
-Status: todo · Depends on: M12-10 · Migration: no · Decisions: PADR-043, 040, 036, 019
+Status: done 2026-12-23 (Claude Code; branch `m12-11-feed-visibility`; isolation audit findings fixed; A5 (2) PASS) · Depends on: M12-10 · Migration: no · Decisions: PADR-043, 040, 036, 019
 Steps: one table from record type to view permission; a batch visibility read per type from each module's public interface,
 through the one enforcement point (as `visibleInquiryIds` does today); owner decision 5 for records that are gone. A type
 with no rule is hidden, and a test fails when a new type has none. Last step (owner's yes of
 2026-12-22): gone records also to Location clients, id only; PADR-099 records the exception to PADR-043.
-- [ ] A client without `contacts.view` sees no contact entry; a client for Location 1 sees no entry of a Location 2 record.
-- [ ] A treating-doctor scope and a held record are handled as in the record's own GET: visible in the feed only if GET works.
-- [ ] A page where everything is hidden still moves the cursor on and says there is more; reading to the end always ends.
-- [ ] `erased`, `merged` and `removed_from_scope` reach a client with a tenant-wide view of the type and a Location client,
-  with the id only. The guide says so.
-- [ ] `merged_into` never tells a client the id of a survivor it may not see: the entry then carries null. (Found in M12-10: the
-  survivor can be at a Location the client has no view of.)
-- [ ] The contract's `change_type` list names `removed_from_scope`, which the feed already writes. (Found in M12-10; it may need one
-  more line in `api/oasdiff-ignore.txt`.)
-- [ ] Taking a role away applies to the next request. Tenant B's entries never appear.
-- [ ] Known limit, written in the guide: a record moved out of a client's Location gives that client no entry. Clients that
-  copy data should have tenant-wide view roles.
-- [ ] A5 (2) re-run by proof-runner: PASS or the exact remaining gap named.
+Tests: V = `test/feed-visibility.test.ts`, A5 = `test/proofs/a5-change-feed.test.ts`.
+- [x] A client without `contacts.view` sees no contact entry; a client for Location 1 sees no entry of a Location 2 record. (V "noContacts",
+  "location1", "the callers really differ"; A5 "a client for one Location pages the whole feed")
+- [x] A treating-doctor scope and a held record are handled as in the record's own GET: visible in the feed only if GET works. (V "the
+  same records, for every record type": ten kinds of caller, every record in the feed asked over HTTP)
+- [x] A page where everything is hidden still moves the cursor on and says there is more; reading to the end always ends. (V "a page
+  where everything is hidden"; A5 as above)
+- [x] `erased`, `merged` and `removed_from_scope` reach a client with a tenant-wide view of the type and a Location client,
+  with the id only. (V "reach a tenant-wide and a Location client with the id only".) The text of `GET /v1/changes` in the
+  contract says so; the partner guide of M12-18 takes it over.
+- [x] `merged_into` never tells a client the id of a survivor it may not see: the entry then carries null. (V "merged_into is null")
+- [x] The contract's `change_type` list names `removed_from_scope`, which the feed already writes. No test: the check of GitHub CI
+  run locally is clean with one new line in `api/oasdiff-ignore.txt` (below).
+- [x] Taking a role away applies to the next request. Tenant B's entries never appear. (V "taking the role away", "another tenant's entries")
+- [x] Known limit, written in the text of `GET /v1/changes`: a record moved out of a client's Location gives that client no entry.
+  Clients that copy data should have tenant-wide view roles.
+- [x] A5 (2) re-run by proof-runner: PASS or the exact remaining gap named. (PASS 2026-12-23, five runs of 54 tests, `docs/status/PROOFS.md`;
+  A5 as a whole stays PARTIAL: independent review and the M14 B11 re-check)
+
+Choices made while building:
+- The check is `visibleEntries` (`src/platform/feed/visibility.ts`); it takes a page or one entry. Each module gives the rules of its
+  types (`feed-rules.ts`), and `src/app/feed-rules.ts` joins them; a type without a rule does not compile there. At run time such a
+  type is hidden and the log says `feed.type_without_rule`.
+- A request reads at most `limit` entries, seen or not, and asks once per record type. So a page can be short or empty.
+- Gone entries follow the owner's yes 3 of 2026-12-22, an exception to PADR-043 that PADR-099 (M12-12b) will record. It covers Location
+  clients. A treating doctor gets one only for a record they can still read.
+- Break-glass does not open the feed: it is for one named Contact, audited each time.
+- A held record is hidden from everyone in the feed, holders of `retention_hold.view` included, though their GET works (isolation
+  audit): every read of a held record is audited, and the feed and webhooks write no audit rows. `removed_from_scope` still goes, and
+  the release of the hold writes `updated`. (V "a held Contact and its records are hidden from holders too")
+- The Deals, tasks, threads and Inquiries of a held Contact go and come back without entries of their own, and entries left out are
+  not sent again after a role is widened. The contract text says both, and what a client does then. No test: text only.
+- Accepted: the number in the cursor, and a `next_cursor` on an empty page, show a limited client how many changes there were, not which.
+- Types without a read of their own: a consent follows its Contact, a relationship needs both Contacts, a referrer follows the
+  referrer list. `external_operation` is hidden from everyone; nothing writes it.
+- `deleted` is allowed by the database and written by nothing. If it is ever written, only tenant-wide holders get it.
+- `api/oasdiff-ignore.txt` has one new line, for the new `change_type` value: a new value in an answer counts as breaking. Added under
+  the owner's instruction of 2026-12-22 not to stop for approvals; the owner has not answered on it separately.
+- The older cursor and purge tests use made-up ids, so they now run with rules that show every entry (`test/support/feed.ts`).
 Reviewers: isolation-auditor, proof-runner.
 
 ## M12-12a Webhooks: the address check and the signature
@@ -711,6 +737,8 @@ Steps: when an entry is numbered, one delivery per endpoint subscribed to it (sm
 work kind in pool (c) that sends through M12-12a; at most 2 at once and a rate limit per endpoint, and a cap per tenant;
 retries with jitter over about 3 days, then `dead`; states healthy, failing (5 failures in a row), paused (failing for the whole
 3 days: no new deliveries are made until an admin enables it again); notices to the tenant admin.
+Notes from M12-11: for each delivery load the client's grants fresh, check `changes.view` and that the client is not disabled (the
+grants do not say that), ask `visibleEntries`, and send the entry it returns (`merged_into` already nulled), never the input.
 Notes from M12-12a: `post` returns a 3xx as an answer, and it is still a failure here. `signWebhook` throws if one key is bad:
 one bad key must not stop signing with the good ones. The work kind's timeout must be longer than 15 s. Pass a signal to
 `post` and abort it when the lease is lost or the worker stops.

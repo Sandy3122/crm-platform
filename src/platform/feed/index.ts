@@ -10,32 +10,14 @@ import { sql, type TenantTx } from '../db/index.ts';
 import type { ChangeOp, FeedOrigin } from '../db/schema.ts';
 import { ProblemError } from '../http/problems.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import type { FeedEntityType, FeedEntry } from './types.ts';
 
 export * from './purge.ts';
 export * from './renew.ts';
+export * from './types.ts';
+export * from './visibility.ts';
 
 export const FEED_SEQUENCE_KIND = 'platform.feed_sequence';
-
-/** Every value the change_entry.entity_type CHECK allows (migrations 000028, 000031, 000034). A new one needs the CHECK widened first. */
-export type FeedEntityType =
-  | 'contact'
-  | 'consent'
-  | 'relationship'
-  | 'contact_merge'
-  | 'company'
-  | 'inquiry'
-  | 'referrer'
-  | 'task'
-  | 'deal'
-  | 'conversation'
-  | 'booking'
-  | 'booking_service'
-  | 'bookable_resource'
-  | 'resource_type'
-  | 'location_schedule'
-  | 'unite_connection'
-  | 'sync_attention_item'
-  | 'external_operation';
 
 export interface ChangeInput {
   entityType: FeedEntityType;
@@ -149,17 +131,6 @@ export class CursorExpired extends ProblemError {
   }
 }
 
-export interface FeedEntry {
-  seq: string;
-  entity_type: string;
-  entity_id: string;
-  entity_version: string;
-  op: string;
-  origin: string;
-  occurred_at: string;
-  merged_into: string | null;
-}
-
 /** A place in ONE feed: the number alone means nothing in another feed, or in this one after its numbers were put back. */
 export interface FeedPosition {
   feedId: string;
@@ -231,7 +202,8 @@ export async function readFeedPage(
 }
 
 /**
- * The entries after a number of the tenant's feed as it is NOW. Only for a caller that reads and forgets: a position that
+ * The entries after a number of the tenant's feed as it is NOW, not filtered for any client. Only for a
+ * caller that reads and forgets: a position that
  * is stored must keep its feed id, so it goes through `readFeedPage`.
  */
 export async function readFeed(tx: TenantTx, afterSeq: bigint, limit = 500): Promise<FeedEntry[]> {
