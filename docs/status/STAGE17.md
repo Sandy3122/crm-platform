@@ -1128,6 +1128,14 @@ Owner decisions recorded:
     `GET /v1/service-clients/{id}/usage`. Counting is in memory and written once a minute, so it cannot fail or slow a call. One table
     of deprecated routes and fields sends the three notice headers and must match the contract; it is empty today. A daily purge that
     died (usage, feed, raw messages) is armed again after a day, not every hour.
+99. **M12-07 done 2026-12-23 (branch `m12-07-offboarding-secrets`, no migration; isolation audit done and its findings fixed).** Deleting a
+    clinic now also removes the stored keys and tokens of WhatsApp and Meta setups that never finished, always before their rows, and
+    its whole files folder; it is refused without a files helper. A setup worker that comes back late, after the clinic was frozen or
+    deleted, takes back what it made at the provider, or reports it by id. A deletion that is stuck because the keys of a
+    WhatsApp connection are gone has a way out: `--webhook-removed-by-hand` (runbook section 4). Processed raw WhatsApp messages of a
+    moved-out clinic are cleared after 30 days in maintenance and while it is offboarded; one never processed is kept until the deletion
+    and reported daily. Tests show that deleting the old clinic does not touch the number or Page of the new one.
+    Open: a very small gap that needs one database grant to close fully (follow-up "M12-07-F1" under M12-06b in the task file).
 100. **Owner-decision list, for the owner to look at: PADR-099 (`05f` §34), PROPOSED, drafted 2026-12-23 in M12-12b under the owner's M12
     instruction.** Five choices for the partner API: a sandbox is a marked tenant in the one deployment; webhooks are signed `v2a`, or
     `v1` on request; an endpoint belongs to one service client and sends only what that client may see; https on port 443 only;
