@@ -3,7 +3,16 @@
 // required (PADR-094, `createSmtpMailer` in smtp.ts); tests use an in-memory outbox with synthetic addresses.
 import type { Mailer } from './types.ts';
 
-export type { InviteMail, LoginCodeMail, Mailer, SecondFactorChangedMail } from './types.ts';
+export { adminNoticeText } from './notice-text.ts';
+export type {
+  AdminNoticeFacts,
+  AdminNoticeKind,
+  AdminNoticeMail,
+  InviteMail,
+  LoginCodeMail,
+  Mailer,
+  SecondFactorChangedMail,
+} from './types.ts';
 
 /**
  * Outside production only, when no sender is configured: failing loudly beats silently never sending a code. Production
@@ -13,6 +22,7 @@ export const unconfiguredMailer: Mailer = {
   sendLoginCode: () => Promise.reject(new Error('no mail sender configured')),
   sendInvite: () => Promise.reject(new Error('no mail sender configured')),
   sendSecondFactorChanged: () => Promise.reject(new Error('no mail sender configured')),
+  sendAdminNotice: () => Promise.reject(new Error('no mail sender configured')),
 };
 
 export { isPlainAddress } from './address.ts';
