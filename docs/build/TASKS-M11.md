@@ -629,11 +629,26 @@ ui-reviewer: MERGE AFTER FIXES (2026-12-22), fixed: toast queue (nothing dropped
 milestone close.
 
 ## M11-17 Exit: signup-to-first-message, proofs and close
-Status: todo · Depends on: M11-16 · Migration: no
+Status: built 2026-12-22 (Claude Code, branch `m11-17-exit`); the independent review, the browser run and the release
+are the close steps (`docs/status/M11-CLOSE.md` section 6) · Depends on: M11-16 · Migration: no
 Steps: a backend end-to-end test (signup -> verify -> Gallabox connection on the simulator -> first template message
 sent); re-run the plan-limit and suspension tests on the controllable clock; A5 re-run; `PROOFS.md` (relabel A3 and
 A5 (2) gaps to M12), `STAGE17.md`, close note `docs/status/M11-CLOSE.md`; independent review of the milestone; the
 browser gate (`npm run ci -- --browser` or the dispatched GitHub run); release `release/M11`.
-- [ ] Signup-to-first-message test green.
-- [ ] Independent review: no critical or high gap open; milestone done.
+- [x] Signup-to-first-message test green. Evidence: `test/m11-exit-signup-to-first-message.test.ts` (7 tests, 3 runs
+  in a row green) on the real `composeApi` (identity, signup and one mailer as main.ts builds them) and
+  `composeWorkerRuntime`, Gallabox fake, a fetch guard so nothing leaves the machine: signup -> verify -> admin session
+  -> WhatsApp connected over HTTP, Location mapped, the marketing template categorized and made sendable -> a patient
+  added over HTTP writes in -> the first template message is refused `consent_missing` without consent (nothing
+  recorded or sent) and, after the opt-in, accepted, sent by the worker through the fake and moved to `sent` by the
+  status webhook, counted in `GET /v1/usage`. Plan 1: the 4th Location is 403 `plan_limit_reached`. A second signed-up
+  clinic gets 404 or empty lists for every record of the first. No personal data, code, key or token in any log line.
+  Mutation: the consent recorded as an opt-out fails the send step. Consent is recorded with the contact module's
+  command (no staff route records consent; forms and inbound do).
+- [x] Re-runs on the controllable clock: caps, plans, usage, limits, suspension, lifecycle, maintenance, billing, the
+  A5 proof, restore-full, signup: 11 files, 158 tests green. `PROOFS.md`: A3 and A5 (2) gaps relabelled to M12.
+  Close note `docs/status/M11-CLOSE.md`.
+- [ ] Independent review: no critical or high gap open; milestone done (orchestrator, after PR #242 and this branch
+  are merged).
+Not done here: the browser gate (the milestone-close run is the orchestrator's) and `release/M11`.
 Reviewers: independent-reviewer.

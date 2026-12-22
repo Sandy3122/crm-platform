@@ -1053,3 +1053,12 @@ Owner decisions recorded:
     signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
     gzip off; All JS 555.90 of 560 kB, signup chunk 3.63 kB; no budget changed. The three calls use the generated types of the M11-15 contract. Unit tests 12; browser spec
     written for the milestone close (3). Built on the merged M11-15 contract.
+88. **M11-17 built 2026-12-22 (branch `m11-17-exit`, no migration).** The exit test
+    `test/m11-exit-signup-to-first-message.test.ts` runs a new clinic from signup to its first message on the real API
+    and worker compositions: signup through the real routes, WhatsApp on the Gallabox fake, a patient added, the first
+    template message refused without consent and sent with it (status `sent` by webhook); plan 1's Location cap applies;
+    a second clinic sees none of it. Plan-limit, suspension and A5 re-runs green (11 files, 158 tests). `PROOFS.md`:
+    the A3 "webhook marked failing" and A5 (2) gaps are relabelled to M12. Close note `docs/status/M11-CLOSE.md`
+    (owner actions: deploy with `CRM_SIGNUP_DAILY_CAP=0` until no old copy runs; role bootstrap before migrate). M11-14
+    (offboarding) is in review as PR #242. Still to close M11: merge #242 and this branch, the independent review, the
+    milestone browser run, `release/M11`.
