@@ -548,6 +548,9 @@ grant would reach every tenant; a SECURITY DEFINER function or row security on i
 (coordinator, 2026-12-22). The people concerned are recorded at step 5 (ids only, `offboarding.deletion_started`).
 **Follow-up for M12:** remove a deleted tenant's identity links and the identities left with no tenant (with their
 e-mails, credentials and challenges; operators untouched), through row security on iam or another reviewed path.
+**Follow-ups for M12 (re-check, 2026-12-22):** secrets held by pending WhatsApp and Meta setup requests (the request
+tables of 000039 and 000040) are not removed at step 5; with no files helper and no export rows, other files under the
+tenant's folder may stay. The step-5 output counts only people with no other tenant as pending (`identities pending`).
 No cancel of an offboarding before step 5; each table is deleted in one statement (no batching, fine at today's
 sizes); the Gallabox and Meta removals are proven through their adapters' existing tests, not against the live
 providers; catalog entries (policy text, dispatcher column, the deleter role rules) are applied by the coordinator.
