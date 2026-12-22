@@ -491,10 +491,10 @@ sign-in and signup. The three calls are typed locally in `src/api/signup.ts` unt
 regenerate `schema.gen.ts` and delete `SignupPaths`); the two POSTs are in `NO_KEY` and `SIGN_IN` of `api/client.ts`
 (no Idempotency-Key, a 401 is a refused code). Bundle: made room first by replacing sonner with a small project toast
 (`components/ui/toast.tsx`, same API, close button, hover/focus pause, icon per tone; -8.7 kB), the resend countdown
-shared as `useSecondsLeft`; All JS 559.48 -> 554.96 of 560 kB with the page (chunk 3.63 kB); no size-limit change.
+shared as `useSecondsLeft`; All JS 559.48 -> 555.87 of 560 kB with the page (chunk 3.63 kB); no size-limit change.
 Tests: `signup-rules.test.ts` (12); `tests/signup.spec.ts` (3, run once locally as a smoke check, pass; the full run is at the
 milestone close). Gap: the server gives one 401 for wrong, used and expired codes, so "expired" has no own state.
-ui-reviewer: pending. M11-16 stays in progress until it has run and the browser spec of parts A to C passed at the
+ui-reviewer: MERGE AFTER FIXES (2026-12-22), fixed: toast queue (nothing dropped, last three shown), toast region a top layer and landmark (F6/Alt+T, Escape, focus returns), toast store test, bad code said on the Code field (also sign-in), focus after refusals/resend/empty submit, per-field server errors with an options re-read after `not_offered`, toasts cleared on sign-out, one Toaster in the gallery; All JS 555.87 kB. M11-16 stays in progress until the re-review and and the browser spec of parts A to C passed at the
 milestone close.
 
 ## M11-17 Exit: signup-to-first-message, proofs and close

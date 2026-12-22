@@ -1032,6 +1032,6 @@ Owner decisions recorded:
     signup pages: `/signup` takes the clinic name, e-mail and country (names from the browser over the server's codes; the
     hosting country in words), then the 6-digit code, then the app with the first-run checklist. A link joins sign-in and
     signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
-    gzip off; All JS 554.96 of 560 kB, signup chunk 3.63 kB; no budget changed. The three calls are typed locally until the
+    gzip off; All JS 555.87 of 560 kB, signup chunk 3.63 kB; no budget changed. The three calls are typed locally until the
     M11-15 pull request merges (then regenerate `schema.gen.ts` and delete `SignupPaths`). Unit tests 12; browser spec
     written for the milestone close (3). Depends on the M11-15 pull request for the contract.
