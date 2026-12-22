@@ -1028,7 +1028,7 @@ Owner decisions recorded:
     back into the same tenant (in maintenance) or into a new empty one: configuration, contacts and companies with the
     same ids; erased people stay erased; no events or sends; every file checked before any write; a second run changes
     nothing. The rest of the data and the derived data follow in M11-13.
-85. **M11-13 done 2026-12-22 (branch `m11-13-restore-part2`, no migration; PR #238 open, not merged).** A restore or
+85. **M11-13 done 2026-12-22 (branch `m11-13-restore-part2`, no migration; merged as PR #238 on 2026-12-22).** A restore or
     move now loads every exported entity type: Leads and their history, Deals, Tasks, Conversations (no message is
     sent), bookings with their attendees and Unite links, role assignments (in place only) and the audit history
     (append-only). People are invited again and WhatsApp and service-client keys connected again (the report says so).
@@ -1047,7 +1047,7 @@ Owner decisions recorded:
     the operator uses (plan1, the country's locale, one Location) and signs its admin in. One code, one clinic, even
     with parallel requests. The countries, the daily cap and the hosting country are configuration, not a settings table
     (recorded deviation). Nothing about the clinic is stored before the code is right.
-87. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; reviewer pending).** The public
+87. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; merged as PR #240; a ui-reviewer re-check of its fixes is running; M11-16 stays in progress until the milestone browser run passes).** The public
     signup pages: `/signup` takes the clinic name, e-mail and country (names from the browser over the server's codes; the
     hosting country in words), then the 6-digit code, then the app with the first-run checklist. A link joins sign-in and
     signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
@@ -1059,6 +1059,10 @@ Owner decisions recorded:
     template message refused without consent and sent with it (status `sent` by webhook); plan 1's Location cap applies;
     a second clinic sees none of it. Plan-limit, suspension and A5 re-runs green (11 files, 158 tests). `PROOFS.md`:
     the A3 "webhook marked failing" and A5 (2) gaps are relabelled to M12. Close note `docs/status/M11-CLOSE.md`
-    (owner actions: deploy with `CRM_SIGNUP_DAILY_CAP=0` until no old copy runs; role bootstrap before migrate). M11-14
-    (offboarding) is in review as PR #242. Still to close M11: merge #242 and this branch, the independent review, the
+    (owner actions: deploy with `CRM_SIGNUP_DAILY_CAP=0` until no old copy runs; role bootstrap before migrate). New gap
+    from the milestone review (patient safety): restore and move do not re-arm skipped reminders (PADR-058 D, B11), so
+    a moved tenant and restored bookings get no reminders; follow-up for M14 and the owner list. M11-14 (offboarding)
+    is merging as PR #242; M11-16 stays in progress until the milestone browser run (GitHub run 51025099903). `npm run ci`: every gate green except "migrations + catalog", which reads the shared `crm_dev` that already holds
+    M11-14's 000071 (this branch's catalog does not list it yet; green once #242 is merged in). Still to close M11:
+    merge #242 and this branch, the independent review, the
     milestone browser run, `release/M11`.

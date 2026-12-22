@@ -403,7 +403,7 @@ references, inquiries, deals, tasks, conversations, bookings, audit rows and the
 that clash by name with the target's are left out.
 
 ## M11-13 Restore and move, part 2: the rest, derived data and A5 (1)
-Status: done (Claude Code, 2026-12-22; PR #238 open, not merged; isolation review MERGE AFTER FIXES: fixes below; proof-runner A5 (1) PASS) · Depends on: M11-12 · Migration: none · Decisions: PADR-021, 030
+Status: done (Claude Code, 2026-12-22; merged as PR #238 on 2026-12-22; isolation review MERGE AFTER FIXES: fixes below; proof-runner A5 (1) PASS) · Depends on: M11-12 · Migration: none · Decisions: PADR-021, 030
 Steps: inquiries, deals, tasks, conversations, bookings, audit (append-only); derived data rebuilt (relationships,
 reporting); the bookings' Unite links restored with them (no confirmation sweep, see review fixes); feed entries origin
 `restore`; the migration-origin writer of A5 (1).
@@ -489,6 +489,10 @@ administrator adds them); booking resource links (`platform.booking_resource`) a
 exported, so a restored booking has no doctor and no double-booking slot; on a move the Unite links wait for a
 reconnect (decision 8); message bodies are not exported (M11-11 accepted gap); a data step exists only as a test step
 (no export format change yet).
+Gap (patient safety, found by the M11 independent review, 2026-12-22): restore and move (M11-12 and M11-13) have no
+"re-arm the skipped reminders once, else a call list" step (PADR-058 D, blueprint `09:1081` step 7, B11 in
+`claude/14:71`), and workflows are not exported. A moved tenant, and bookings brought back by a restore, get no
+reminders. Follow-up for the B11 drill (M14) and on the owner list (`docs/status/M11-CLOSE.md`).
 
 ## M11-14 Offboarding with the human gate
 Status: todo · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
