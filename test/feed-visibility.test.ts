@@ -1,5 +1,5 @@
 // M12-11 (PADR-043, 036, 040): the change feed shows a caller the entries of the records their own GET answers, and no
-// other. The main test asks both, over HTTP on the real composed API, for every record in the feed and nine kinds of
+// other. (A held record is hidden from holders too.) The main test asks both, over HTTP on the real composed API, for every record in the feed and nine kinds of
 // caller. Then: gone records, the survivor of a merge, pages with nothing visible, a role taken away, the fixed number of
 // statements, and one entry at a time as webhook delivery will ask (M12-13). Synthetic data only.
 import { randomBytes } from 'node:crypto';
@@ -17,6 +17,7 @@ import {
   placeContactHold,
   proposeMerge,
   recordConsent,
+  releaseContactHold,
 } from '../src/modules/contact/index.ts';
 import { createConversation } from '../src/modules/conversation/index.ts';
 import { createDeal } from '../src/modules/deal/index.ts';
@@ -481,7 +482,32 @@ describe('the feed shows what the own GET answers', () => {
     const shown = (await feed(cookie))
       .filter((e) => !GONE.includes(e.change_type))
       .map((e) => key(e.resource_type, e.id));
-    expect([...new Set(shown)].sort()).toEqual(byGet.sort());
+    // a holder of retention_hold.view reads held records by GET, audited; the feed shows them what it shows without that right
+    const withoutHold = { tenantHolder: 'tenantWide', location1Holder: 'location1', doctorHolder: 'doctor' }[
+      name
+    ];
+    if (withoutHold) {
+      expect(byGet).toEqual(expect.arrayContaining(shown));
+      expect(byGet.length).toBeGreaterThan(new Set(shown).size);
+      expect(await feed(cookie)).toEqual(await feed(cookieOf(withoutHold)));
+    } else expect([...new Set(shown)].sort()).toEqual(byGet.sort());
+  });
+
+  it('a held Contact and its records are hidden from holders too; the release writes an entry and all come back', async () => {
+    const holder = cookieOf('tenantHolder');
+    const p = await contact('Person released', loc1);
+    id.released = p;
+    const task = await run((c) => createTask(c as never, { typeCode: 'call_back', contactId: p }));
+    const mine = async (cookie: string) =>
+      (await feed(cookie)).filter((e) => e.id === p || e.id === task.id).map((e) => e.change_type);
+    await run((c) => placeContactHold(c, p, { reason: 'dispute', reviewOn: '2027-06-01' }));
+    await number(A);
+    for (const cookie of [holder, cookieOf('location1')])
+      expect(await mine(cookie)).toEqual(['removed_from_scope']);
+    await run((c) => releaseContactHold(c, p, 'resolved'));
+    await number(A);
+    for (const cookie of [holder, cookieOf('location1')])
+      expect(await mine(cookie)).toEqual(['created', 'created', 'removed_from_scope', 'updated']);
   });
 
   it('the callers really differ: Location, treating scope, hold and permission each change what is seen', async () => {
@@ -490,16 +516,16 @@ describe('the feed shows what the own GET answers', () => {
     const wide = await seen('tenantWide');
     for (const n of ['one', 'two', 'nowhere', 'treated']) expect(wide).toContain(id[n]);
     for (const n of ['held1', 'gone1']) expect(wide).not.toContain(id[n]);
-    expect(await seen('tenantHolder')).toContain(id.held1);
+    expect(await seen('tenantHolder')).not.toContain(id.held1);
     const here = await seen('location1');
     expect(here).toContain(id.one);
     for (const n of ['two', 'nowhere', 'held1', 'treated']) expect(here).not.toContain(id[n]);
-    expect(await seen('location1Holder')).toContain(id.held1);
+    expect(await seen('location1Holder')).not.toContain(id.held1);
     expect(await seen('location1Holder')).not.toContain(id.held2);
     expect(await seen('doctor')).toEqual(
       new Set([id.treated, id.treatedMerged, ...(await consentsOf('treated'))]),
     );
-    expect(await seen('doctorHolder')).toContain(id.treatedHeld);
+    expect(await seen('doctorHolder')).not.toContain(id.treatedHeld);
     expect(await seen('noContacts')).not.toContain(id.one);
     expect((await seen('noContacts')).size).toBeGreaterThan(0);
     expect(await seen('feedOnly')).toEqual(new Set());
@@ -533,6 +559,7 @@ describe('records that are gone', () => {
       'treatedHeld',
       'gone1',
       'gone2',
+      'released',
     ];
     for (const name of ['tenantWide', 'location1', 'location2']) {
       const entries = await gone(name);
