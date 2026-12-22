@@ -4,6 +4,7 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import type { Config } from '../../src/platform/config/index.ts';
 import type { Database } from '../../src/platform/db/index.ts';
+import type { Files } from '../../src/platform/files/index.ts';
 import { CSRF_HEADER, csrfToken, hashSecret, SESSION_COOKIE } from '../../src/platform/http/auth.ts';
 import { createJoseVerifier } from '../../src/platform/http/identity.ts';
 import { type ApiServer, buildServer } from '../../src/platform/http/index.ts';
@@ -87,6 +88,8 @@ export interface StartOptions {
   publisherRemoved?: MembershipRemovedNotice;
   /** M10-04c: the e-mail notice of a changed second factor (the address keys, a mailer, a failure callback) */
   secondFactor?: { notices?: SecondFactorNotices };
+  /** M11-11: the one files helper; the export routes (POST /v1/exports and the download) exist only when it is given */
+  files?: Files;
 }
 
 export async function startApi(
@@ -145,6 +148,7 @@ export async function startApi(
     ...(opts.reports ? { reports: opts.reports } : {}),
     ...(opts.publisherRemoved ? { publisherRemoved: opts.publisherRemoved } : {}),
     ...(opts.secondFactor ? { secondFactor: opts.secondFactor } : {}),
+    ...(opts.files ? { files: opts.files } : {}),
   });
   opts.configure?.(server);
   const port = await server.listen();
