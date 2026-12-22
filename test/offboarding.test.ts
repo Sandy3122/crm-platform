@@ -39,6 +39,7 @@ import { placeHold, releaseHold } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { reactivate } from '../src/platform/tenancy/lifecycle.ts';
+import { claimMoveTarget, markMovedOut } from '../src/platform/tenancy/moved-out.ts';
 import {
   confirmReceipt,
   deleteTenant,
@@ -323,6 +324,77 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
         tenant.tenantId,
       ]),
     ).toBe('23514');
+  });
+
+  it('M12-02a: a tenant in maintenance that was not moved out cannot start offboarding, by the command or by direct SQL as the provisioning role', async () => {
+    const { tenantId } = await makeTenant(t.db, `Offboard maintenance ${++seq}`, 'AE');
+    const step1 = `update platform.tenant set offboarding_step = 1, offboarding_ticket = 'OPS-1',
+                          offboarding_requested_at = now() where id = $1`;
+    expect(await asProvisioner(tenantId, step1, [tenantId])).toBe('ok'); // control: normal mode (rolled back)
+    await root.query(
+      "update platform.tenant set mode = 'maintenance', maintenance_since = $1 where id = $2",
+      [clock.now(), tenantId],
+    );
+    expect(await refusal(requestOffboarding(t.db, { tenantId, ...OPS, clock }))).toBe('out_of_order');
+    expect(await asProvisioner(tenantId, step1, [tenantId])).toBe('23514');
+    // step 1 taken in normal mode, then maintenance: the freeze is refused as well
+    await root.query("update platform.tenant set mode = 'normal' where id = $1", [tenantId]);
+    await requestOffboarding(t.db, { tenantId, ...OPS, clock });
+    await root.query("update platform.tenant set mode = 'maintenance' where id = $1", [tenantId]);
+    expect(await refusal(freezeTenant(t.db, { tenantId, ...OPS, clock }))).toBe('out_of_order');
+    expect(
+      await asProvisioner(
+        tenantId,
+        `update platform.tenant set state = 'offboarding', offboarding_step = 2, mode = 'normal' where id = $1`,
+        [tenantId],
+      ),
+    ).toBe('23514');
+  });
+
+  it('M12-02a: a tenant that was moved out goes through all five steps from maintenance: the export is written and downloaded, and it ends as a tombstone', async () => {
+    const { tenantId } = await makeTenant(t.db, `Offboard moved ${++seq}`, 'AE');
+    const other = await makeTenant(t.db, `Offboard moved to ${++seq}`, 'AE');
+    const admin = await addMember(tenantId, 'moved-admin', ADMIN);
+    await root.query(
+      "update platform.tenant set mode = 'maintenance', maintenance_since = $1 where id = $2",
+      [clock.now(), tenantId],
+    );
+    const mode = (m: string) =>
+      root.query('update platform.tenant set mode = $1 where id = $2', [m, other.tenantId]);
+    await mode('maintenance');
+    const actor = { clock, correlationId: uuidv7(), ...OPS };
+    expect(await claimMoveTarget(t.db, { ...actor, tenantId: other.tenantId, otherTenantId: tenantId })).toBe(
+      true,
+    );
+    expect(
+      await markMovedOut(t.db, { ...actor, tenantId, otherTenantId: other.tenantId, targetChanges: 1 }),
+    ).toBe(true);
+    // the target holds nothing yet, and then everything but was never opened: no step (moved-out.test.ts has each case)
+    const request = () => refusal(requestOffboarding(t.db, { tenantId, ...OPS, clock }));
+    expect(await request()).toBe('move_unfinished');
+    await root.query('update platform.tenant set move_loaded_at = $1 where id = $2', [
+      clock.now(),
+      other.tenantId,
+    ]);
+    expect(await request()).toBe('move_unfinished');
+    await mode('normal');
+    const row = async () =>
+      (
+        await root.query(
+          'select state, mode, offboarding_step, moved_to from platform.tenant where id = $1',
+          [tenantId],
+        )
+      ).rows[0];
+    // the steps keep their order for it too: no freeze before the request
+    expect(await refusal(freezeTenant(t.db, { tenantId, ...OPS, clock }))).toBe('out_of_order');
+    const { waitUntil } = await toStepFour(tenantId, admin); // steps 1 to 4, the export written by the worker
+    expect(await row()).toMatchObject({ state: 'offboarding', mode: 'normal', offboarding_step: 4 });
+    const del = { tenantId, ...OPS, clock, files, outside: outside(), acceptNotExported: true };
+    expect(await refusal(deleteTenant(t.db, del))).toBe('waiting_period');
+    clock.advance(waitUntil.getTime() - clock.now().getTime() + 1000);
+    await deleteTenant(t.db, del);
+    expect(await row()).toMatchObject({ state: 'deleted', offboarding_step: 5, moved_to: other.tenantId });
+    expect(keptOnly(await rowsByTable(tenantId))).toEqual([]);
   });
 });
 

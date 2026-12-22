@@ -48,6 +48,7 @@ export {
   type ErasureResult,
   type ErasureRouteDeps,
   eraseContact,
+  type MessageErasurePort,
   rebuildContactSearch,
   registerErasureRoutes,
 } from './erasure.ts';

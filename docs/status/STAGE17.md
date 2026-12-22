@@ -1099,3 +1099,21 @@ Owner decisions recorded:
     our own cloud network, IPv4 and IPv6, and our own public endpoints; and (b) send webhooks from an outgoing IP address
     that is separate from the one Unite, Meta or Gallabox may trust. Otherwise a customer could aim a webhook at our own
     systems, or at a partner that lets our address in.
+94. **M12-21 done 2026-12-23 (PR #251, migration 000072, schema 72).** An erasure now blanks the
+    person's raw WhatsApp messages and ends their queued ones in its own transaction; raw messages of every tenant are cleared
+    30 days after they arrive; `npm run ops:clear-erased-messages` does it once for people erased earlier. A message never processed is
+    kept and reported daily. **The owner answered the four open questions of M12 on 2026-12-22:** M12-08 and M12-09 are unblocked,
+    gone records also go to Location clients (M12-11, PADR-099), raw messages 30 days. M12-12a no longer waits for M12-11 (the
+    coordinator's choice). Open for the owner: how long raw Meta lead and website form entries are kept.
+95. **Owner-decision list, for the owner to look at: amendment 1 to PADR-042 (`05f` §33), recorded 2026-12-23 under the owner's M12
+    instruction, not a separate answer.** The table of erasure fingerprints now also holds a further row each time a value is erased
+    again, and WhatsApp user ids, both under kind `phone`. Recommended: keep it; give them their own kind when a migration
+    touches that table next. Nothing waits for this.
+96. **M12-02a done 2026-12-23 (branch `m12-02a-moved-out`, migration 000073, schema 73; both reviews passed).** A move now
+    marks the old clinic as moved out before it writes anything in the new one: the old one can then only be offboarded, and its
+    reminders and unsent messages for coming visits are ended, so two tenants can never both send. A suspended source is refused.
+    `cancel-move` undoes a move while the new tenant was never opened. After the reviews: a move goes only into a new and empty
+    tenant, a half loaded one can never be opened, and the old clinic is offboarded only once the new one holds everything and
+    was opened. Found on the way and added as tasks: M12-02d (the
+    export of a move is made before the freeze) and M12-02e (the new tenant cannot connect the number or Page). Until M12-02b
+    to 02e and M12-06b are merged: no move of a real clinic.

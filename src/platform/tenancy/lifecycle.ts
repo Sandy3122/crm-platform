@@ -39,6 +39,10 @@ const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const E164 = /^\+[1-9][0-9]{6,14}$/;
 /** the guard trigger's name for "suspended without a clinic phone" (migration 000067), re-checked in the write */
 const CLINIC_PHONE_REQUIRED = 'tenant_clinic_phone_required';
+/** the guard trigger's name for a change of a tenant that was moved out (migration of M12-02a) */
+const MOVED_OUT = 'tenant_moved_out';
+/** its name for opening the target of a move whose load has not finished (the same migration) */
+const MOVE_UNFINISHED = 'tenant_move_unfinished';
 const NOTICE_KEY = /^(tenant_suspended|tenant_reactivated|maintenance_ended):([0-9a-f-]{36})$/;
 
 export type LifecycleCommand = 'suspend' | 'reactivate' | 'extend' | 'start_maintenance' | 'end_maintenance';
@@ -53,7 +57,10 @@ interface Row {
   action: string;
   notice: LifecycleNoticeKind | null;
 }
-/** The allowed-transition matrix: each command from exactly one (state, mode), to exactly one. */
+/**
+ * The allowed-transition matrix: each command from exactly one (state, mode), to exactly one. None of them runs on a tenant
+ * that was moved out (M12-02a): it leaves maintenance only through its offboarding (offboarding.ts).
+ */
 export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
   suspend: {
     from: { state: 'active', mode: 'normal' },
@@ -89,7 +96,16 @@ export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
   },
 };
 
-export type TransitionRefusal = 'illegal_transition' | 'clinic_phone_missing' | 'unknown_tenant';
+/**
+ * M12-02a. `moved_out`: the clinic's records were moved to another tenant; this one can only be offboarded.
+ * `move_unfinished`: the target of a move that holds only a part of the clinic yet; it cannot be opened.
+ */
+export type TransitionRefusal =
+  | 'illegal_transition'
+  | 'clinic_phone_missing'
+  | 'unknown_tenant'
+  | 'moved_out'
+  | 'move_unfinished';
 
 export class TransitionRefused extends Error {
   readonly code: TransitionRefusal;
@@ -142,9 +158,22 @@ async function currentOf(db: Database, tenantId: string): Promise<{ state: State
   return row ? { state: row.state, mode: row.mode } : null;
 }
 
+/** M12-02a: why a move keeps this tenant as it is, or null (read as the tenant: the dispatcher sees id, state and mode only). */
+async function heldByMove(db: Database, tenantId: string): Promise<'moved_out' | 'move_unfinished' | null> {
+  const r = await db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('platform.tenant')
+      .select(['moved_out_at', 'move_source', 'move_loaded_at'])
+      .executeTakeFirst(),
+  );
+  if (r?.moved_out_at != null) return 'moved_out';
+  return r?.move_source != null && r.move_loaded_at === null ? 'move_unfinished' : null;
+}
+
 /**
  * Whether `command` may run now (the dry run's answer and every command's first step); writes nothing. Refused
- * `unknown_tenant` (no such tenant), `illegal_transition` (not in the matrix) or, for suspend, `clinic_phone_missing`
+ * `unknown_tenant` (no such tenant), `moved_out` or `move_unfinished` (M12-02a),
+ * `illegal_transition` (not in the matrix) or, for suspend, `clinic_phone_missing`
  * (the holding reply needs the clinic's phone, PADR-031 recorded change).
  */
 export async function checkTransition(
@@ -156,6 +185,8 @@ export async function checkTransition(
   const row = LIFECYCLE_MATRIX[command];
   const now = await currentOf(db, tenantId);
   if (!now) throw new TransitionRefused('unknown_tenant');
+  const held = await heldByMove(db, tenantId);
+  if (held) throw new TransitionRefused(held);
   if (now.state !== row.from.state || now.mode !== row.from.mode)
     throw new TransitionRefused('illegal_transition');
   if (command === 'suspend') {
@@ -228,12 +259,13 @@ async function run(
     });
   } catch (e) {
     // the database's own refusal (the guard trigger or the policy's check) is the same answer as the matrix's
-    if ((e as { code?: unknown }).code === '23514')
-      throw new TransitionRefused(
-        (e as { constraint?: unknown }).constraint === CLINIC_PHONE_REQUIRED
-          ? 'clinic_phone_missing'
-          : 'illegal_transition',
-      );
+    if ((e as { code?: unknown }).code === '23514') {
+      const constraint = (e as { constraint?: unknown }).constraint;
+      if (constraint === CLINIC_PHONE_REQUIRED) throw new TransitionRefused('clinic_phone_missing');
+      if (constraint === MOVED_OUT) throw new TransitionRefused('moved_out');
+      if (constraint === MOVE_UNFINISHED) throw new TransitionRefused('move_unfinished');
+      throw new TransitionRefused('illegal_transition');
+    }
     throw e;
   }
   let notified = row.notice === null;

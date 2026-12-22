@@ -27,6 +27,18 @@ export interface TenantTable {
   last_restore_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** M11-12: the export id the last restore loaded (an id only) */
   last_restore_export: ColumnType<string | null, string | null | undefined, string | null>;
+  /** M12-02a: when the records were moved to another tenant (or a move into it was cancelled); null when not moved */
+  moved_out_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** M12-02a: the tenant that holds the clinic now (an id only); set and cleared together with moved_out_at */
+  moved_to: ColumnType<string | null, string | null | undefined, string | null>;
+  /** M12-02a: on a move's source, the target's mode_changes when the move began; null on a target sealed by a cancel */
+  moved_target_changes: ColumnType<number | null, never, number | null>;
+  /** M12-02a: on a move's target, the tenant whose records are loaded into it; set once */
+  move_source: ColumnType<string | null, never, string | null>;
+  /** M12-02a: when that whole load finished; until then the tenant cannot leave maintenance */
+  move_loaded_at: ColumnType<Date | null, never, Date | null>;
+  /** M12-02a: how often the tenant entered or left maintenance; written by the trigger only */
+  mode_changes: ColumnType<number, never, never>;
   /** M11-14: the offboarding step recorded last (1..5); null when not offboarding (written by the offboarding tool) */
   offboarding_step: ColumnType<number | null, number | null | undefined, number | null>;
   /** M11-14: the support ticket of the verified offboarding request (a code) */

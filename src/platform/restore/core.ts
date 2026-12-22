@@ -37,8 +37,34 @@ export type RestoreRefusal =
   | 'export_mismatch'
   /** the export was written by a newer schema than this build's database */
   | 'restore_schema_newer'
-  /** a move whose source is still live: it must be in maintenance or suspended, so nobody changes it meanwhile */
+  /** a move whose source is still live: it must be in maintenance, so nobody changes it meanwhile */
   | 'source_live'
+  /** M12-02a: a move whose source is suspended: its reminders still go out. Reactivate it, start maintenance, run again */
+  | 'source_suspended'
+  /** M12-02a: the source was already moved to another tenant */
+  | 'source_moved'
+  /** M12-02a: the tenant to load into is marked as moved out (or its own move was cancelled): it can only be offboarded */
+  | 'moved_out'
+  /** M12-02a: the move was cancelled while it ran */
+  | 'move_cancelled'
+  /** M12-02a: a cancel of this move stopped half way (both tenants are marked): run the cancel again */
+  | 'cancel_unfinished'
+  /** M12-02a: a worker still holds work of the source (a send may be with the provider); run again in a few minutes */
+  | 'work_in_flight'
+  /**
+   * M12-02a: a move only goes into a new and empty tenant: never opened since it was put in maintenance, not the target of
+   * another move, nothing restored into it, no records, connection, published workflow or second person of its own (the
+   * entity code says which)
+   */
+  | 'target_not_new'
+  /** M12-02a, cancel: the two tenants are given the wrong way round (nothing changed) */
+  | 'wrong_way_round'
+  /** M12-02a, cancel: the source is not marked as moved to this target */
+  | 'not_moved'
+  /** M12-02a: the target left maintenance after the move began, so it may have sent */
+  | 'target_opened'
+  /** M12-02a, cancel: the offboarding of the source has begun */
+  | 'offboarding_started'
   /** a move loaded a row of a record the source erased while the move ran: the marker is not set (PADR-029) */
   | 'source_erased_during_move'
   /** the database refused a batch (another unique key, a reference, a check): the SQLSTATE and the entity code only */
@@ -125,6 +151,8 @@ export interface RestoreSink {
   selfRef?: string;
   /** the change-feed entity type of these rows; absent: no feed entry (configuration) */
   feed?: FeedEntityType;
+  /** M12-02a: whether the tenant has a row of this entity; only for a clinic's records, never for its set-up */
+  hasAny?(tx: TenantTx): Promise<boolean>;
   /** the only columns a row of this entity may carry; a row with any other key refuses the whole restore */
   columns?: readonly string[];
   /** inserts the rows (already filtered for erased ids) in the caller's tenant transaction */
@@ -140,6 +168,9 @@ export interface Requirement {
   /** the table whose `id` it names (row level security keeps the check to the transaction's tenant) */
   table: string;
 }
+
+/** Entity types with feed entries that are set-up, not records: an empty new clinic may already have them. */
+const SET_UP_FEEDS: readonly FeedEntityType[] = ['booking_service', 'bookable_resource'];
 
 /** The sink of one exported entity type, from its export source (table, columns and key as exported). */
 export function tableSink(
@@ -229,6 +260,12 @@ export function tableSink(
     erasedRefs,
     ...(opts.selfRef ? { selfRef: opts.selfRef } : {}),
     ...(opts.feed ? { feed: opts.feed } : {}),
+    ...(opts.feed && !SET_UP_FEEDS.includes(opts.feed)
+      ? {
+          hasAny: async (tx: TenantTx) =>
+            (await sql`select 1 from ${sql.table(table)} limit 1`.execute(tx.db)).rows.length > 0,
+        }
+      : {}),
     ...(opts.inPlaceOnly ? { inPlaceOnly: true } : {}),
     ...(opts.erasedVia ? { erasedVia: opts.erasedVia } : {}),
     columns,

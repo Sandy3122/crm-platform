@@ -87,6 +87,7 @@ import { createInviteService } from '../platform/identity/invite.ts';
 import type { SignupService } from '../platform/identity/signup.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
+import { registerRawMessagePurge } from '../platform/inbound/raw-purge.ts';
 import {
   notConnectedResolver,
   pageDefaultLocation,
@@ -125,6 +126,7 @@ import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
+import { createMessageErasure } from './message-erasure.ts';
 import { publisherRemovedNotices } from './publisher-removed.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
@@ -296,6 +298,8 @@ export function composeRuntime(
   // M5 gap 6: the answers purge of website submissions that never became a Contact; the API only arms it when it
   // stores answers (no alert here), the worker runs it with the real alert
   registerHostedAnswersPurge(registry, { clock, db });
+  // M12-21: the 30-day clearing of raw WhatsApp messages; the worker arms and runs it, with the real alert
+  registerRawMessagePurge(registry, { clock });
   // M12-10: the feed keeps entries for 30 days; the worker arms and runs the purge, with the real alert
   registerFeedPurge(registry, { clock });
   // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
@@ -650,6 +654,7 @@ export function composeApi(deps: {
       contactTimeErasureHook,
       unmappedAnswerErasureHook,
     ],
+    messages: createMessageErasure(keys),
   });
   return { server, runtime, permissions };
 }

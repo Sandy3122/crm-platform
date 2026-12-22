@@ -11,6 +11,7 @@ export {
   type ConversationRecord,
   type CreateConversationInput,
   conversationErasureHook,
+  conversationIdsOfContacts,
   conversationMergeMover,
   countOpenConversations,
   createConversation,
@@ -29,6 +30,7 @@ export {
   recordMessageStub,
   recordReply,
   StaleConversationVersion,
+  threadsOfOthers,
   type UpdateConversationInput,
   updateConversation,
 } from './commands.ts';

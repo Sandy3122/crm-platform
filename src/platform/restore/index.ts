@@ -4,7 +4,9 @@
 // older schema). Each module declares its sinks next to its export sources; the composition root
 // (src/app/tenant-export.ts) hands them all over with useRestoreSinks, and the derived-data rebuilds with
 // useRestoreRebuilds.
+
 export { callListLines } from './call-list.ts';
+export { type CancelMoveInput, type CancelMoveResult, cancelMove } from './cancel-move.ts';
 export * from './core.ts';
 export {
   applyDataMigration,
@@ -13,6 +15,7 @@ export {
   dataMigrationsFor,
   useDataMigrations,
 } from './migrate.ts';
+export { closeMoveSource, type DiscardOutbox, type SourceEnded } from './moved-source.ts';
 export {
   moveTenant,
   RESTORE_BATCH_SIZE,
@@ -20,6 +23,7 @@ export {
   type RestoreReport,
   restoreTenant,
   useNotRestored,
+  useOutboxDiscard,
   useRestoreRebuilds,
   useRestoreSinks,
 } from './run.ts';
