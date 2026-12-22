@@ -199,6 +199,7 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
       'origin:text',
       'created_at:timestamp with time zone',
       'sequenced_at:timestamp with time zone',
+      'merged_into:uuid',
     ]);
     const texts = (await su.query(`select distinct entity_type, op, origin from platform.change_entry`)).rows;
     for (const r of texts) for (const v of Object.values(r)) expect(String(v)).toMatch(/^[a-z_]{1,40}$/);

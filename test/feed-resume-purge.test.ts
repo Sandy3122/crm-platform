@@ -4,7 +4,7 @@ import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { composeRuntime } from '../src/app/compose.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
-import { Database } from '../src/platform/db/index.ts';
+import { Database, sql } from '../src/platform/db/index.ts';
 import {
   ensureFeedPurge,
   FEED_PURGE_BATCH,
@@ -191,6 +191,29 @@ describe('resume_cursor', () => {
   });
 });
 
+describe('merged_into', () => {
+  it('a merge entry names the survivor, an older one says null, any other entry has no such field', async () => {
+    const s = await side('merge');
+    const survivor = uuidv7();
+    for (const c of [
+      { ...change(uuidv7()), op: 'merged' as const, mergedInto: survivor },
+      { ...change(uuidv7()), op: 'merged' as const }, // as written before the column existed
+      change(survivor),
+    ])
+      await t.db.withTenant(s.id, (tx) => recordChange(tx, registry, clock, c));
+    await number(s);
+    const [named, old, plain] = (await read(s)).data;
+    expect(named).toHaveProperty('merged_into', survivor);
+    expect(old).toHaveProperty('merged_into', null);
+    expect(plain).not.toHaveProperty('merged_into');
+    await expect(
+      t.db.withTenant(s.id, (tx) =>
+        recordChange(tx, registry, clock, { ...change(uuidv7()), mergedInto: survivor }),
+      ),
+    ).rejects.toThrow(/check constraint/);
+  });
+});
+
 describe('the 30-day purge', () => {
   it('removes only entries past 30 days of its own tenant; a cursor at the edge continues, one before it is 410', async () => {
     const s = await side('edge');
@@ -215,6 +238,46 @@ describe('the 30-day purge', () => {
     const said = lines.filter((l) => l.includes('"feed.purged"')).map((l) => JSON.parse(l));
     expect(said).toHaveLength(1);
     expect(said[0]).toMatchObject({ count: 3, ref_id: s.id });
+  });
+
+  it('a purge that commits while a client reads answers 410, never a page with entries missing', async () => {
+    const s = await side('race');
+    await write(s, 3);
+    let purged: () => void = () => undefined;
+    const isPurged = new Promise<void>((r) => {
+      purged = r;
+    });
+    let commit: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      commit = r;
+    });
+    // the purge holds the entries' table until it commits, so the read below has to wait half way
+    const purge = t.db.withTenant(s.id, async (tx) => {
+      await sql`lock table platform.change_entry in access exclusive mode`.execute(tx.db);
+      await purgeFeed(tx, new Date(clock.now().getTime() + 1), 2);
+      purged();
+      await gate;
+    });
+    await isPurged;
+    const reading = get(s, at(1));
+    try {
+      const deadline = Date.now() + 8_000;
+      const waiting = async () =>
+        (
+          await pg.query(
+            `select 1 from pg_locks where not granted and relation = 'platform.change_entry'::regclass
+                and database = (select oid from pg_database where datname = current_database())`,
+          )
+        ).rowCount;
+      while (!(await waiting())) {
+        if (Date.now() > deadline) throw new Error('the read never waited for the purge');
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    } finally {
+      commit();
+    }
+    await purge;
+    expect((await reading).status).toBe(410); // entry 2 is gone: a page starting at entry 3 would hide that
   });
 
   it('a fully purged feed still gives a usable position', async () => {
