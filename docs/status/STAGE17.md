@@ -1117,3 +1117,7 @@ Owner decisions recorded:
     was opened. Found on the way and added as tasks: M12-02d (the
     export of a move is made before the freeze) and M12-02e (the new tenant cannot connect the number or Page). Until M12-02b
     to 02e and M12-06b are merged: no move of a real clinic.
+97. **M12-02b built 2026-12-23, in review (branch `m12-02b-unite-read-before-reopen`, no migration).** `ops:restore-tenant --
+    read-unite` reads Unite once per connected Location while the clinic is in maintenance, corrects what changed since the export
+    with origin `restore` (no event, no automation, no message) and prints the visits it changed for staff. A read that cannot be
+    trusted changes nothing. A visit Unite moved takes its waiting reminder along; a person erased before a move stays away.
