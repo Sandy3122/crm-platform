@@ -675,18 +675,16 @@ export async function listInquiriesByIds(
  * their scope happen to sort ahead of them -- a cross-scope side channel, not just an incomplete page. Pass
  * this id set as `queryFieldIndex`'s `recordIds` so the cap applies only within the viewer's own scope.
  *
- * `ids` narrows the question to these Inquiries (the change feed, M12-11).
- *
  * `seen`, when given, receives how many of the returned ids belong to a held Contact (a holder's count, for the audit row
  * of a read that counts them without opening any record).
  */
 export async function visibleInquiryIds(
   tx: TenantTx,
-  q: { locations: 'all' | string[]; created?: { from: Date; before: Date }; ids?: string[] },
+  q: { locations: 'all' | string[]; created?: { from: Date; before: Date } },
   grants: Grants,
   seen?: { held: number },
 ): Promise<string[]> {
-  if ((q.locations !== 'all' && q.locations.length === 0) || q.ids?.length === 0) return [];
+  if (q.locations !== 'all' && q.locations.length === 0) return [];
   let query = tx.db
     .selectFrom('inquiry.inquiry as i')
     .innerJoin('contact.contact as c', (j) =>
@@ -694,7 +692,6 @@ export async function visibleInquiryIds(
     )
     .select(['i.id', 'i.contact_id', 'c.location_id as contact_location_id']);
   if (q.locations !== 'all') query = query.where('i.location_id', 'in', q.locations);
-  if (q.ids) query = query.where('i.id', 'in', q.ids);
   if (q.created)
     query = query.where('i.created_at', '>=', q.created.from).where('i.created_at', '<', q.created.before);
   const rows = await query.execute();
