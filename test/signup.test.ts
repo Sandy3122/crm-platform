@@ -1,0 +1,324 @@
+// M11-15: self-serve signup (PADR-021 a new entry point to the SAME provisioning command, PADR-060 the hosting country
+// shown first, PADR-071 the e-mail code rules). Synthetic addresses only (.invalid).
+import type pg from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  ProvisioningIncomplete,
+  provisionTenantForEmailAdmin,
+  resumeTenantForEmailAdmin,
+} from '../src/app/provision.ts';
+import { createSignupService, type SignupSettings, signupSettings } from '../src/app/signup.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import { createEmailCodeProvider, type IdentityKeys } from '../src/platform/identity/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { type ApiHarness, capture, stable, startApi } from './support/api.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { addStaffMember, cookieFrom, OutboxMailer, post, testKeys } from './support/identity.ts';
+
+let t: TestDb;
+let api: ApiHarness;
+let mail: OutboxMailer;
+let keys: IdentityKeys;
+let pgRoot: pg.Client;
+let settings: SignupSettings;
+const logLines: string[] = [];
+/** every address and clinic name the tests send: none may appear in a log line */
+const personal = new Set<string>();
+
+beforeAll(async () => {
+  t = await createTestDb();
+  mail = new OutboxMailer();
+  keys = testKeys();
+  const clock = new TestClock();
+  settings = { countries: ['AE', 'IN'], dailyCap: 50, hostingCountry: 'IN' };
+  const signup = createSignupService({ db: t.db, clock, mailer: mail, keys, settings });
+  const identity = createEmailCodeProvider({ db: t.db, clock, mailer: mail, keys });
+  api = await startApi(t.db, clock, { signup, identity, logSink: (line) => logLines.push(line) });
+  pgRoot = await t.raw('postgres');
+});
+afterAll(async () => {
+  await api?.stop();
+  await t?.dispose();
+});
+// a fresh 15-minute window for the per-address counters (every request comes from 127.0.0.1)
+beforeEach(() => api.clock.advance(16 * 60_000));
+
+let seq = 0;
+const address = (label: string) => {
+  const a = `${label}${++seq}.signup@example.invalid`;
+  personal.add(a);
+  return a;
+};
+const clinic = (label: string) => {
+  const n = `${label} Dental Clinic ${++seq}`;
+  personal.add(n);
+  return n;
+};
+const start = (email: string, clinic_name: string, country = 'AE') =>
+  post(api.base, '/v1/signup/start', { email, clinic_name, country });
+const verify = (email: string, code: string, clinic_name: string, country = 'AE') =>
+  post(api.base, '/v1/signup/verify', { email, code, clinic_name, country });
+const wrong = (code: string) => (code === '000000' ? '000001' : '000000');
+const problemCode = async (res: Response) => ((await res.json()) as { code: string }).code;
+
+const tenantsNamed = async (name: string) =>
+  (
+    await pgRoot.query<{ id: string; country_code: string; state: string }>(
+      'select id, country_code, state from platform.tenant where name = $1',
+      [name],
+    )
+  ).rows;
+
+describe('options and the country rule', () => {
+  it('lists the offered countries and the hosting country, never cached', async () => {
+    const res = await fetch(`${api.base}/v1/signup/options`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({ countries: ['AE', 'IN'], hosting_country: 'IN' });
+    // configuration: a listed country without a locale pack stops the start
+    expect(() =>
+      signupSettings({ signup: { countries: ['US'], dailyCap: 50, hostingCountry: 'IN' } }),
+    ).toThrow(/locale pack/);
+  });
+
+  it('a country that is not offered is refused at start and at verify, and no code is mailed', async () => {
+    const email = address('far');
+    const before = mail.sent.length;
+    const res = await start(email, clinic('Far'), 'US');
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      code: 'bad_request',
+      errors: [{ field: 'country', code: 'not_offered' }],
+    });
+    expect(mail.sent.length).toBe(before);
+    const v = await verify(email, '123456', 'Far Clinic', 'US');
+    expect(v.status).toBe(400);
+    // login CSRF: a form or text body is refused before anything runs
+    const text = await fetch(`${api.base}/v1/signup/start`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: JSON.stringify({ email, clinic_name: 'X', country: 'AE' }),
+    });
+    expect(text.status).toBe(400);
+  });
+});
+
+describe('verify provisions the clinic with the same command an operator uses', () => {
+  it('a country with a pack: tenant active in that country with its locale, plan 1, one Location, the admin signed in', async () => {
+    const email = address('owner');
+    const name = clinic('Marina');
+    const s = await start(email, name, 'AE');
+    expect(s.status).toBe(202);
+    expect(await s.json()).toEqual({});
+    const res = await verify(email, mail.codeFor(email), name, 'AE');
+    expect(res.status).toBe(201);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const body = (await res.json()) as {
+      status: string;
+      tenant_id: string;
+      csrf_token: string;
+      expires_at: string;
+    };
+    expect(body).toMatchObject({ status: 'signed_in' });
+    expect(Object.keys(body).sort()).toEqual(['csrf_token', 'expires_at', 'status', 'tenant_id']);
+
+    const [tenant] = await tenantsNamed(name);
+    expect(tenant).toMatchObject({ id: body.tenant_id, country_code: 'AE', state: 'active' });
+    const id = body.tenant_id;
+    const one = async (q: string) => (await pgRoot.query(q, [id])).rows;
+    expect(
+      await one('select name, country_code, time_zone from platform.location where tenant_id = $1'),
+    ).toEqual([{ name, country_code: 'AE', time_zone: 'Asia/Dubai' }]);
+    expect(await one('select plan_code from platform.tenant_plan where tenant_id = $1')).toEqual([
+      { plan_code: 'plan1' },
+    ]);
+    expect(
+      (await one('select count(*)::int as n from platform.location_locale where tenant_id = $1'))[0],
+    ).toEqual({ n: 1 });
+    // provisioned by the self-serve entry point: the audit row an operator repair (--resume) relies on, ids only
+    const audit = await one(
+      `select data from platform.audit_log where tenant_id = $1 and action = 'tenant.provisioned'`,
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0].data).toMatchObject({ operator: 'self_serve' });
+    expect(JSON.stringify(audit[0].data)).not.toContain(email);
+
+    // the cookie is a working admin session in the new tenant
+    const cookie = cookieFrom(res);
+    const who = await fetch(`${api.base}/v1/auth/session`, { headers: { cookie } });
+    expect(who.status).toBe(200);
+    expect(((await who.json()) as { tenant_id: string }).tenant_id).toBe(id);
+    expect((await fetch(`${api.base}/v1/locations`, { headers: { cookie } })).status).toBe(200);
+  });
+
+  it('concurrent verifies with one code create one tenant (three rounds of five)', async () => {
+    for (let round = 0; round < 3; round++) {
+      const email = address('race');
+      const name = clinic('Race');
+      await start(email, name);
+      const code = mail.codeFor(email);
+      const answers = await Promise.all(Array.from({ length: 5 }, () => verify(email, code, name)));
+      const statuses = answers.map((r) => r.status).sort();
+      expect(statuses).toEqual([201, 401, 401, 401, 401]);
+      expect(await tenantsNamed(name)).toHaveLength(1);
+    }
+  });
+
+  it('a half-made signup is repaired by resume; a repeat with the claimed id makes no second tenant', async () => {
+    const tenantId = uuidv7();
+    const name = clinic('Half');
+    const by = { operator: 'self_serve', ticket: uuidv7(), correlationId: uuidv7() };
+    const input = { tenantId, name, countryCode: 'IN', locations: [{ name, countryCode: 'IN' }] };
+    // the admin step fails after the tenant and its audit row exist
+    await expect(
+      provisionTenantForEmailAdmin(
+        t.db,
+        keys,
+        { tenant: input, adminEmail: 'not an address', by },
+        api.clock,
+      ),
+    ).rejects.toBeInstanceOf(ProvisioningIncomplete);
+    const email = address('half');
+    const { adminMembershipId } = await resumeTenantForEmailAdmin(
+      t.db,
+      keys,
+      { tenantId, adminEmail: email, by },
+      api.clock,
+    );
+    expect(adminMembershipId).toBeTruthy();
+    await expect(
+      provisionTenantForEmailAdmin(t.db, keys, { tenant: input, adminEmail: email, by }, api.clock),
+    ).rejects.toThrow();
+    expect(await tenantsNamed(name)).toHaveLength(1);
+  });
+});
+
+describe('refusals are one answer', () => {
+  it('wrong, expired and used codes are the same 401; the sixth try fails even with the right code', async () => {
+    const email = address('tries');
+    const name = clinic('Tries');
+    await start(email, name);
+    const first = mail.codeFor(email);
+    const bodies: string[] = [];
+    const refused = async (res: Response) => {
+      expect(res.status).toBe(401);
+      bodies.push(await problemCode(res));
+    };
+    await refused(await verify(email, wrong(first), name));
+    api.clock.advance(10 * 60_000 + 1);
+    await refused(await verify(email, first, name)); // expired
+
+    api.clock.advance(16 * 60_000);
+    await start(email, name);
+    const code = mail.codeFor(email);
+    for (let i = 0; i < 4; i++) await refused(await verify(email, wrong(code), name));
+    await refused(await verify(email, code === first ? wrong(code) : first, name)); // the voided older code
+    await refused(await verify(email, code, name)); // five wrong tries killed it
+    expect(new Set(bodies)).toEqual(new Set(['unauthenticated']));
+    // and no clinic name was stored anywhere by a refused or expired verify
+    expect(await rowsContaining(name)).toEqual([]);
+  });
+});
+
+describe('limits', () => {
+  it('per address: the sixth code request in 15 minutes is 429 with Retry-After', async () => {
+    const email = address('again');
+    const name = clinic('Again');
+    for (let i = 0; i < 5; i++) expect((await start(email, name)).status).toBe(202);
+    const res = await start(email, name);
+    expect(res.status).toBe(429);
+    expect(await problemCode(res)).toBe('rate_limited');
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
+  });
+
+  it('per client address: the 21st code request in 15 minutes is 429', async () => {
+    const name = clinic('Busy');
+    for (let i = 0; i < 20; i++) expect((await start(address('busy'), name)).status).toBe(202);
+    expect((await start(address('busy'), name)).status).toBe(429);
+  });
+
+  it('the daily cap counts tenants made, not codes sent; it reopens the next UTC day', async () => {
+    api.clock.set('2026-01-20T10:00:00Z');
+    settings.dailyCap = 2;
+    try {
+      const people = [address('capa'), address('capb'), address('capc')];
+      const names = [clinic('CapA'), clinic('CapB'), clinic('CapC')];
+      for (const [i, p] of people.entries()) expect((await start(p, names[i] as string)).status).toBe(202);
+      const codes = people.map((p) => mail.codeFor(p));
+      expect((await verify(people[0] as string, codes[0] as string, names[0] as string)).status).toBe(201);
+      expect((await verify(people[1] as string, codes[1] as string, names[1] as string)).status).toBe(201);
+      const capped = await verify(people[2] as string, codes[2] as string, names[2] as string);
+      expect(capped.status).toBe(429);
+      expect(Number(capped.headers.get('retry-after'))).toBe(14 * 3600); // to 2026-01-21T00:00Z
+      expect(await tenantsNamed(names[2] as string)).toEqual([]);
+      const next = await start(address('capd'), clinic('CapD'));
+      expect(next.status).toBe(429);
+      // the next UTC day the same (still unused) code works... once a new one is asked for: codes last 10 minutes
+      api.clock.set('2026-01-21T00:01:00Z');
+      expect((await start(people[2] as string, names[2] as string)).status).toBe(202);
+      expect(
+        (await verify(people[2] as string, mail.codeFor(people[2] as string), names[2] as string)).status,
+      ).toBe(201);
+    } finally {
+      settings.dailyCap = 50;
+    }
+  });
+});
+
+describe('enumeration and privacy', () => {
+  it('a known and an unknown address get identical answers and the same work; a signup code never signs in', async () => {
+    const owner = await makeTenant(t.db, 'Existing clinic', 'IN');
+    const known = address('known');
+    await addStaffMember(t.db, keys, { tenantId: owner.tenantId, email: known });
+    const unknown = address('unknown');
+    const name = clinic('Twin');
+    const before = mail.sent.length;
+    const body = (email: string) => ({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, clinic_name: name, country: 'IN' }),
+    });
+    const a = stable(await capture(`${api.base}/v1/signup/start`, body(known)));
+    const b = stable(await capture(`${api.base}/v1/signup/start`, body(unknown)));
+    expect(a.status).toBe(202);
+    expect(b).toEqual(a);
+    expect(mail.sent.length).toBe(before + 2); // both are mailed: a signup makes a new clinic for anyone
+
+    // the signup code is not a sign-in code
+    expect(
+      (await post(api.base, '/v1/auth/session', { email: known, code: mail.codeFor(known) })).status,
+    ).toBe(401);
+    // a person who already works somewhere still gets a NEW clinic
+    const res = await verify(known, mail.codeFor(known), name, 'IN');
+    expect(res.status).toBe(201);
+    const made = ((await res.json()) as { tenant_id: string }).tenant_id;
+    expect(made).not.toBe(owner.tenantId);
+  });
+
+  it('no address or clinic name in any log line; addresses are stored only as hashes or sealed', async () => {
+    expect(logLines.length).toBeGreaterThan(0);
+    for (const line of logLines) for (const value of personal) expect(line).not.toContain(value);
+    for (const value of personal) {
+      if (!value.includes('@')) continue;
+      expect(await rowsContaining(value)).toEqual([]);
+    }
+  });
+});
+
+/** every table (any schema but the system ones) with a row whose text form contains the value; read as postgres */
+async function rowsContaining(value: string): Promise<string[]> {
+  const tables = (
+    await pgRoot.query<{ s: string; n: string }>(
+      `select table_schema as s, table_name as n from information_schema.tables
+        where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema')`,
+    )
+  ).rows;
+  const hits: string[] = [];
+  for (const { s, n } of tables) {
+    const r = await pgRoot.query(`select 1 from "${s}"."${n}" x where x::text like $1 limit 1`, [
+      `%${value.replace(/[%_\\]/g, '\\$&')}%`,
+    ]);
+    if (r.rowCount) hits.push(`${s}.${n}`);
+  }
+  return hits;
+}
