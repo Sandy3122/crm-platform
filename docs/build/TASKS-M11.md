@@ -479,7 +479,6 @@ Decisions (taken as recommended under the owner's no-approvals instruction of 20
   the count holds across midnight.
 - A signup is always a new clinic, also for an address that already works somewhere (same answer either way).
 Gaps (not done here):
-- The code mail reuses the sign-in text ("Your CRM sign-in code"); a signup-specific text (PADR-094) is a later item.
 - If provisioning fails after the code is claimed (database error), the code is used up and the place counts toward the
   day's cap; the API logs `signup.provision_failed` with the tenant id only, and the operator repairs it with
   `create-tenant --resume`. No automatic retry.
@@ -487,6 +486,18 @@ Gaps (not done here):
   a distinct actor type for self-serve is not added.
 - `apps/web/src/api/schema.gen.ts` was not regenerated here (the M11-16 frontend agent owns that file); the backend
   `api-types.gen.ts` was.
+Review fixes (migration-reviewer COMMIT, isolation-auditor MERGE; low findings fixed): the daily cap is also checked
+before the code check, so a full day answers 429 whether the code is right or not (L1, `test/signup.test.ts` daily-cap
+test); signup has its own code mail text (`Mailer.sendSignupCode`: the code and the product name only) and a platform-wide
+hourly cap on signup mails, `CRM_SIGNUP_MAILS_PER_HOUR` (default 200), above which every start is the same 429 (L2,
+"signup mail" test); the signup session of a person who already works elsewhere reads only the new clinic's Location
+(L4).
+Runbook note (L3): the guarantee is ONE TENANT PER CODE, not one per person: a person may sign up several clinics with
+several codes (each counts toward the daily cap). A verify whose provisioning failed after the code was used leaves a
+tenant id in the log (`signup.provision_failed`, ids only); repair it with `npm run ops:create-tenant -- --operator
+<handle> --ticket <OPS-n> --resume <tenant id>` and the admin address on stdin.
+Release note: deploy with `CRM_SIGNUP_DAILY_CAP=0` (signup closed) and raise it only when no copy of the previous release
+is running (an older copy does not know the code's purpose).
 Reviewers: isolation-auditor, migration-reviewer (run by the coordinator before `db:commit`).
 
 ## M11-16 Signup, billing and suspension screens

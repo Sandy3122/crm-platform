@@ -31,7 +31,8 @@ begin
   end if;
 end
 $migration$;
--- checked separately, without the exclusive lock (the table holds a day of codes at most)
+-- The ADD above (NOT VALID) still takes a brief ACCESS EXCLUSIVE lock, bounded by lock_timeout, but scans nothing. The
+-- VALIDATE below scans the rows (a day of codes at most) under SHARE UPDATE EXCLUSIVE, which lets reads and writes go on.
 alter table iam.login_challenge validate constraint login_challenge_purpose_check;
 
 -- the daily cap: tenants made by signup since the start of the UTC day (a few rows a day; partial, so it stays tiny)
