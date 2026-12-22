@@ -244,7 +244,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - Licence: project code (sonner 2.0.3, MIT, is no longer a dependency)
 - Dependencies added: none (sonner removed) · Bundle cost: ~0.6 KB gzip
 - Adaptations: design tokens, bottom-end corner (mirrors in right-to-left), `toast`, `toast.success|error|info|dismiss`, `{ duration, action }`; stays while hovered or focused; a close button; the text carries `data-title`; icon for each tone
-- Gallery: `/_gallery` · Tests: `toast.test.ts` (the store)
+- Gallery: `/_gallery` · Tests: pending
 - Used in: every screen that confirms a save; the update-ready notice
 
 ### Command
