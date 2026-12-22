@@ -13,8 +13,7 @@ import { Link } from 'react-router';
 import { registerClearable } from '@/api/clear';
 import { api, unwrap } from '@/api/client';
 import { ApiError, problemMessage } from '@/api/errors';
-import { useSession } from '@/api/session';
-import { standingOf } from '@/api/standing';
+import { useStanding } from '@/api/standing';
 import { FormField } from '@/components/patterns/form-pattern';
 import { RecordSection } from '@/components/patterns/record-page';
 import { ErrorState } from '@/components/patterns/states';
@@ -174,14 +173,13 @@ export function FirstRunChecklist() {
   const locations = useLocationsQuery();
   const connections = useConnections({ quiet: true });
   const { dismissed, inboxOpened } = useLocal();
-  const session = useSession();
   const [adding, setAdding] = useState(false);
   const addRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   // where focus goes after the next render: the Add button after Cancel, the card's heading (or Today's, if the card
   // is gone) after a Location is added or the card is hidden
   const focusNext = useRef<'add' | 'heading' | null>(null);
-  const canChange = standingOf(session) === null;
+  const canChange = useStanding() === null;
   const first = locations.data?.[0];
 
   const reads: Reads = {
