@@ -50,6 +50,7 @@ import { isUuid, uuidv7 } from '../src/platform/ids.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
   applyDataMigration,
+  callListLines,
   type DataMigrationStep,
   moveTenant,
   type RestoreReport,
@@ -864,6 +865,90 @@ describe('in place: conversations, audit, role assignments, relationships', () =
       ])
     ).rows.map((r: { c: string }) => r.c);
     expect(rel).toEqual([s.contactIds[0]]);
+  });
+});
+
+// ====================================================================================================================
+describe('the call list: restored bookings get no reminder (M11-18, PADR-058 D 4)', () => {
+  /** one more booking of the world's clinic with its attendee; answers its id */
+  async function booking(w: World, startsAt: Date, status: 'booked' | 'cancelled' = 'booked') {
+    const id = uuidv7();
+    await root.query(
+      `insert into platform.booking (tenant_id, id, location_id, service_id, starts_at, ends_at, capacity, status, cancel_reason, created_at, updated_at)
+       select tenant_id, $2, location_id, service_id, $3::timestamptz, $3::timestamptz + interval '30 minutes', 1, $4, $6, created_at, updated_at
+         from platform.booking where tenant_id = $1 and id = $5`,
+      [w.tenantId, id, startsAt, status, w.bookingId, status === 'cancelled' ? 'patient' : null],
+    );
+    await root.query(
+      `insert into platform.booking_attendee (tenant_id, id, booking_id, contact_id, status, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, $6, $6)`,
+      [w.tenantId, uuidv7(), id, w.contactIds[1], status, clock.now()],
+    );
+    return id;
+  }
+  const ahead = (days: number) => new Date(clock.now().getTime() + days * 86_400_000);
+
+  it('lists every restored active booking still to come, by id and time only; not a past, cancelled or never lost one, nor another clinic; a second run gives the same list', async () => {
+    const s = await world('calls');
+    const other = await world('calls-other');
+    const soon = await booking(s, ahead(1));
+    const far = await booking(s, ahead(200));
+    const cancelled = await booking(s, ahead(2), 'cancelled');
+    const kept = await booking(s, ahead(3));
+    const theirs = await booking(other, ahead(1));
+    const expected = [
+      { bookingId: soon, startsAt: ahead(1) },
+      { bookingId: far, startsAt: ahead(200) },
+    ];
+
+    const { id } = await takeExport(s);
+    const { id: otherExport } = await takeExport(other);
+    const lose = async (w: World, ids: string[]) => {
+      for (const table of ['booking_attendee', 'booking'])
+        await wipe.query(
+          `delete from platform.${table} where tenant_id = $1 and ${table === 'booking' ? 'id' : 'booking_id'} = any($2)`,
+          [w.tenantId, ids],
+        );
+      await maintenance(w.tenantId);
+    };
+    await lose(s, [soon, far, cancelled, s.bookingId]);
+    // the other clinic restores its own booking: its list has only that one
+    await lose(other, [theirs]);
+    const theirReport = await restoreTenant(deps(), {
+      tenantId: other.tenantId,
+      exportId: otherExport,
+      confirm: true,
+    });
+    expect(theirReport.callList).toEqual([{ bookingId: theirs, startsAt: ahead(1) }]);
+
+    const dry = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: false });
+    expect(dry.callList).toBeNull();
+    const before = [await events(s.tenantId), await outbox(s.tenantId), await otherWork(s.tenantId)];
+    const report = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
+    expect(report.perEntity.bookings).toBe(4);
+    expect(report.callList).toEqual(expected);
+    expect(report.callList?.map((b) => b.bookingId)).not.toContain(kept);
+    expect([await events(s.tenantId), await outbox(s.tenantId), await otherWork(s.tenantId)]).toEqual(before);
+
+    // what the operator sees: the warning, the total, and per booking an id and a time, nothing about a person
+    const lines = callListLines(report.callList);
+    expect(lines[0]).toContain('REMINDERS WERE NOT SET UP AGAIN');
+    expect(lines[1]).toContain('2 restored booking(s)');
+    expect(lines.slice(3, -1)).toEqual(expected.map((b) => `  ${b.bookingId}  ${b.startsAt.toISOString()}`));
+    const text = lines.join('\n');
+    expect(text).not.toMatch(/Quillfeather|\+971/);
+    for (const contactId of s.contactIds) expect(text).not.toContain(contactId);
+
+    // run again (a stopped run, or a lost list): nothing is loaded and the list is whole
+    const again = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
+    expect(again.perEntity.bookings).toBe(0);
+    expect(again.callList).toEqual(expected);
+
+    // a move: every future booking of the source is new in the target, so all of them are on its list
+    const target = await emptyTarget('calls');
+    await maintenance(target.tenantId);
+    const moved = await move(s, id, target.tenantId);
+    expect(moved.callList?.map((b) => b.bookingId)).toEqual([soon, kept, far]);
   });
 });
 
