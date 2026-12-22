@@ -239,13 +239,13 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - Used in: —
 
 ### Toast (Toaster)
-- Source: project (sonner wrapper)
-- URL: https://sonner.emilkowal.ski · Version / date pulled: 2.0.3 / 2026-10-25
-- Licence: MIT (sonner, checked 2026-10-25)
-- Dependencies added: sonner 2.0.3 · Bundle cost: ~3 KB gzip
-- Adaptations: design tokens override, position bottom-right
-- Gallery: `/_gallery` · Tests: pending
-- Used in: —
+- Source: project code (a small store and a polite live region; no library). It replaced the sonner wrapper in M11-16 part C to make room in the bundle (about 8.7 kB gzip off All JS).
+- URL: n/a · Version / date pulled: 2026-12-22
+- Licence: project code (sonner 2.0.3, MIT, is no longer a dependency)
+- Dependencies added: none (sonner removed) · Bundle cost: ~0.6 KB gzip
+- Adaptations: design tokens, bottom-end corner (mirrors in right-to-left), `toast`, `toast.success|error|info|dismiss`, `{ duration, action }`; stays while hovered or focused; a close button; the text carries `data-title`; icon for each tone
+- Gallery: `/_gallery` · Tests: `toast.test.ts` (the store)
+- Used in: every screen that confirms a save; the update-ready notice
 
 ### Command
 - Source: project (React Aria Autocomplete)
