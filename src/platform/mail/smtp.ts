@@ -104,10 +104,11 @@ export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions 
       ),
     sendSecondFactorChanged: ({ to, change }: SecondFactorChangedMail) =>
       send(to, `${PRODUCT}: your sign-in settings changed`, `${CHANGE_TEXT[change]}\n\n${NOT_YOU}\n`),
-    // M11-04: an administrator notice (usage now); the words come from facts that hold no tenant or personal data
-    sendAdminNotice: ({ to, kind, facts }: AdminNoticeMail) => {
-      const { subject, text } = adminNoticeText(PRODUCT, { kind, facts });
-      return send(to, subject, text);
+    // M11-04: an administrator notice (usage; M11-06 renewal); the words come from facts that hold no tenant or
+    // personal data
+    sendAdminNotice: (mail: AdminNoticeMail) => {
+      const { subject, text } = adminNoticeText(PRODUCT, mail);
+      return send(mail.to, subject, text);
     },
   };
 }

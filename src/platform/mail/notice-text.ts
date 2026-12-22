@@ -2,7 +2,8 @@
 // every sender so the SMTP mail and the development file say the same. Built from codes, numbers and a date only: the
 // product name, the limit in words, the percentage, the grace end and a link. Never the tenant's name, a person, an
 // amount or anything a tenant typed; a limit code this file does not know is named "a plan limit", never echoed.
-import type { AdminNoticeKind, AdminNoticeMail } from './types.ts';
+// M11-06 (PADR-097 point 5): the renewal reminders say the product name, the end date and a link, nothing else.
+import type { RenewalNoticeFacts, RenewalNoticeKind, UsageNoticeFacts, UsageNoticeKind } from './types.ts';
 
 const LIMIT_WORDS: Record<string, string> = {
   automation_actions_month: 'automation actions this month',
@@ -14,19 +15,40 @@ const ACTIONS = (link: string) =>
   `What you can do: see this month's usage and your plan at\n${link}\nTo raise the limit, contact support.`;
 const KEEP_GOING = 'Booking reminders and confirmations to patients always go out, whatever the usage.';
 
-const SUBJECT: Record<AdminNoticeKind, (product: string, limit: string) => string> = {
+const SUBJECT: Record<UsageNoticeKind, (product: string, limit: string) => string> = {
   usage_80: (p, l) => `${p}: 80% of your ${l} used`,
   usage_95: (p, l) => `${p}: 95% of your ${l} used`,
   usage_100: (p, l) => `${p}: you have reached your ${l}`,
 };
 
-export function adminNoticeText(
+const RENEWAL_DAYS: Record<RenewalNoticeKind, string> = {
+  renewal_30: '30 days',
+  renewal_7: '7 days',
+  renewal_1: '1 day',
+};
+
+type NoticeContent =
+  | { kind: UsageNoticeKind; facts: UsageNoticeFacts }
+  | { kind: RenewalNoticeKind; facts: RenewalNoticeFacts };
+const isRenewal = (m: NoticeContent): m is { kind: RenewalNoticeKind; facts: RenewalNoticeFacts } =>
+  Object.hasOwn(RENEWAL_DAYS, m.kind);
+
+export function adminNoticeText(product: string, mail: NoticeContent): { subject: string; text: string } {
+  if (isRenewal(mail)) {
+    const { facts } = mail;
+    const ends = DAY.test(facts.endsOn) ? facts.endsOn : null;
+    return {
+      subject: `${product}: your subscription ends in ${RENEWAL_DAYS[mail.kind]}`,
+      text: `Your subscription ends${ends ? ` on ${ends} (UTC)` : ' soon'} and no renewal is recorded yet.\n\nNothing changes on that day by itself.\n\nWhat you can do: see your subscription and invoices at\n${facts.link}\nTo renew, contact support.\n`,
+    };
+  }
+  return usageText(product, mail);
+}
+
+function usageText(
   product: string,
-  mail: Pick<AdminNoticeMail, 'kind' | 'facts'>,
-): {
-  subject: string;
-  text: string;
-} {
+  mail: { kind: UsageNoticeKind; facts: UsageNoticeFacts },
+): { subject: string; text: string } {
   const { kind, facts } = mail;
   const limit = LIMIT_WORDS[facts.limit] ?? 'a plan limit';
   const percent = Number.isFinite(facts.percent) ? Math.max(0, Math.round(facts.percent)) : 0;
