@@ -18,7 +18,7 @@ import type { Database, TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import { connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { enqueueInboxProcessing } from '../inbound/process.ts';
-import type { SecretStore } from '../secrets/index.ts';
+import { SecretError, type SecretStore } from '../secrets/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
@@ -549,5 +549,10 @@ export async function removeConnection(
       .where('id', '=', connectionId)
       .execute();
   });
-  await deps.secrets.remove(stored.secretRef as Parameters<SecretStore['remove']>[0]);
+  try {
+    await deps.secrets.remove(stored.secretRef as Parameters<SecretStore['remove']>[0]);
+  } catch (e) {
+    // already gone: what this step is for (a stopped run, or somebody removed it by hand)
+    if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
+  }
 }

@@ -960,6 +960,27 @@ async function scheduleRequestSweep(
   });
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Offboarding (M12-07): the secrets that only a pending request names
+
+/** The tenant's requests that still name a secret. `live`: a connection that is not removed holds the same one. */
+export async function requestSecrets(
+  tx: TenantTx,
+): Promise<{ id: string; secretRef: string; live: boolean }[]> {
+  const r = await sql<{ id: string; ref: string; live: boolean }>`
+    select r.id, r.secret_ref as ref,
+           exists (select 1 from inbound.whatsapp_connection c
+                    where c.provider = 'gallabox' and c.status <> 'removed' and c.secret_ref = r.secret_ref) as live
+      from inbound.connection_request r
+     where r.secret_ref is not null
+     order by r.id`.execute(tx.db);
+  return r.rows.map((x) => ({ id: x.id, secretRef: x.ref, live: x.live }));
+}
+
+/** Ends such a request once its secret is gone, so the row says so: failed, no secret named. */
+export const endRequestWithoutSecret = (tx: TenantTx, clock: Clock, id: string): Promise<boolean> =>
+  endRequest(tx, clock, id, failed('provider_failed'));
+
 /** Register the request kind and its sweep (the composition root: the API enqueues them, the worker runs them). */
 export function registerConnectionRequestKind(registry: WorkRegistry, deps: ConnectionRequestDeps): void {
   registry.register(connectionRequestKind(deps));
