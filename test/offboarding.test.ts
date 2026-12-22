@@ -24,10 +24,14 @@ import { EXPORT_SOURCES, registerTenantExport } from '../src/app/tenant-export.t
 import { createContact } from '../src/modules/contact/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import {
+  EXPORT_FORMAT_VERSION,
+  EXPORTED_SINCE,
+  type ExportManifest,
   NOT_CLINIC_COLUMNS,
   NOT_CLINIC_RECORDS,
   NOT_EXPORTED,
   type NotExportedCategory,
+  notExportedIn,
 } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
@@ -47,6 +51,7 @@ import {
   exportForOffboarding,
   freezeTenant,
   KEPT_TABLES,
+  notInConfirmedExport,
   OFFBOARDING_WAIT_DAYS,
   type OffboardingRefusal,
   requestOffboarding,
@@ -64,6 +69,45 @@ import {
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
 
+/** FROZEN: what an export of format 1 holds. Never add to it: what joins later goes into EXPORTED_SINCE. */
+const FORMAT_ONE = [
+  'company.company',
+  'company.company_contact',
+  'contact.consent',
+  'contact.contact',
+  'contact.contact_point',
+  'contact.contact_point_link',
+  'contact.contact_tag',
+  'contact.external_ref',
+  'contact.relationship',
+  'contact.tag_definition',
+  'conversation.conversation',
+  'deal.deal',
+  'deal.deal_party',
+  'deal.product',
+  'iam.membership',
+  'iam.role',
+  'iam.role_assignment',
+  'iam.role_permission',
+  'iam.service_client',
+  'inbound.whatsapp_connection',
+  'inquiry.inquiry',
+  'inquiry.lost_reason',
+  'inquiry.referrer',
+  'inquiry.source',
+  'inquiry.stage',
+  'inquiry.stage_change',
+  'platform.audit_log',
+  'platform.bookable_resource',
+  'platform.booking',
+  'platform.booking_attendee',
+  'platform.booking_external_link',
+  'platform.booking_service',
+  'platform.field_definition',
+  'platform.location',
+  'task.task',
+];
+const FORMAT_ONE_COLUMNS = 327;
 const DAY = 86_400_000;
 const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
 const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view'];
@@ -152,8 +196,28 @@ const download = (cookie: string, id: string, name: string) =>
   fetch(`${api.base}/v1/exports/${id}/files/${name}`, { ...withSession(cookie), redirect: 'manual' });
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
+/** Makes a written export look like one of format 1 (made before M12-03): fewer files, the old number. */
+async function asFormatOne(tenantId: string, exportId: string): Promise<void> {
+  const key = `exports/${exportId}/manifest.json`;
+  const m = JSON.parse((await files.get(tenantId, key)).toString('utf8')) as ExportManifest;
+  const later = EXPORTED_SINCE.flatMap((c) => [...c.tables]);
+  const gone = EXPORT_SOURCES.filter((s) => s.table && later.includes(s.table)).map((s) => s.entity);
+  m.format_version = 1;
+  m.files = m.files.filter((f) => !gone.includes(f.entity));
+  await files.delete(tenantId, key);
+  await files.put(tenantId, key, Buffer.from(JSON.stringify(m)));
+  await root.query('update platform.tenant_export set manifest = $2::jsonb where id = $1', [
+    exportId,
+    JSON.stringify(m),
+  ]);
+}
+
 /** Steps 1-4 for a tenant, with the admin downloading the manifest through the API (the file gate). */
-async function toStepFour(tenantId: string, admin: { membershipId: string; cookie(): Promise<string> }) {
+async function toStepFour(
+  tenantId: string,
+  admin: { membershipId: string; cookie(): Promise<string> },
+  written: (tenantId: string, exportId: string) => Promise<void> = async () => {},
+) {
   const actor = { tenantId, ...OPS, clock };
   await requestOffboarding(t.db, actor);
   await freezeTenant(t.db, actor);
@@ -163,6 +227,7 @@ async function toStepFour(tenantId: string, admin: { membershipId: string; cooki
     registry,
   });
   await drain();
+  await written(tenantId, exportId);
   const cookie = await admin.cookie();
   const res = await download(cookie, exportId, 'manifest.json');
   expect(res.status).toBe(200);
@@ -795,6 +860,77 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
 
 // ====================================================================================================================
 describe('what the export does not carry is named (M11-18)', () => {
+  it('an export of format 1 the clinic confirmed: the deletion names what joined later, asks for it, and still knows it after the export row is gone (M12-03)', async () => {
+    const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
+    const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
+    await toStepFour(today.tenantId, await addMember(today.tenantId, 'format-two', ADMIN));
+    expect(await codes(today.tenantId)).toEqual(NOT_EXPORTED.map((c) => c.code));
+
+    const { tenantId } = await makeTenant(t.db, `Offboard format one ${++seq}`, 'AE');
+    const admin = await addMember(tenantId, 'format-one', ADMIN);
+    const { waitUntil } = await toStepFour(tenantId, admin, asFormatOne);
+    expect(await codes(tenantId)).toEqual([...NOT_EXPORTED.map((c) => c.code), 'workflows']);
+    clock.advance(waitUntil.getTime() - clock.now().getTime() + 1000);
+    const del = { tenantId, ...OPS, clock, files, outside: outside() };
+    // also when today's export leaves nothing out any more (after M12-06b)
+    const list = NOT_EXPORTED as NotExportedCategory[];
+    const all = list.splice(0);
+    const rows = await rowsByTable(tenantId);
+    try {
+      expect(await refusal(deleteTenant(t.db, del))).toBe('export_incomplete');
+      expect(await rowsByTable(tenantId)).toEqual(rows);
+      // accepted, and stopped after every table was emptied but before the end: the export row is gone
+      await expect(
+        deleteTenant(t.db, {
+          ...del,
+          acceptNotExported: true,
+          faultAfterTables: await t.db.withDeleter(
+            tenantId,
+            async (tx) => (await deletionOrder(tx)).length - 1,
+          ),
+        }),
+      ).rejects.toThrow('injected fault');
+      expect(await rowsByTable(tenantId)).not.toHaveProperty('platform.tenant_export');
+      expect(await codes(tenantId)).toEqual(['workflows']);
+    } finally {
+      list.push(...all);
+    }
+    const started = await root.query(
+      `select data from platform.tenant_offboarding_event where tenant_id = $1 and action = 'offboarding.deletion_started'`,
+      [tenantId],
+    );
+    expect(started.rows[0].data).toMatchObject({ export_format: 1, accepted_not_exported: ['workflows'] });
+    expect((await deleteTenant(t.db, { ...del, acceptNotExported: true })).alreadyDeleted).toBe(false);
+  });
+
+  it('whatever joins the export is recorded with its format: the tables of format 1 and EXPORTED_SINCE are all it carries', () => {
+    const now = [...new Set(EXPORT_SOURCES.flatMap((s) => (s.table ? [s.table] : [])))].sort();
+    const later = EXPORTED_SINCE.flatMap((c) => [...c.tables]);
+    expect(now).toEqual([...FORMAT_ONE, ...later].sort());
+    // FROZEN per format once released: a group that joins later has a new number, and a new line here
+    const perFormat = Object.fromEntries(
+      [...new Set(EXPORTED_SINCE.map((c) => c.since))].map((n) => [
+        n,
+        EXPORTED_SINCE.filter((c) => c.since === n).reduce(
+          (sum, c) => sum + c.tables.length + (c.columns?.length ?? 0),
+          0,
+        ),
+      ]),
+    );
+    expect(perFormat).toEqual({ 2: 10 });
+    expect(Math.max(...EXPORTED_SINCE.map((c) => c.since))).toBe(EXPORT_FORMAT_VERSION);
+    const carried = EXPORT_SOURCES.flatMap((s) => (s.columns ?? []).map((c) => `${s.table}.${c}`));
+    for (const c of EXPORTED_SINCE.flatMap((x) => [...(x.columns ?? [])])) expect(carried).toContain(c);
+    // columns of format 1 tables that joined later must be named as well
+    expect(
+      EXPORT_SOURCES.filter((s) => s.table && FORMAT_ONE.includes(s.table)).reduce(
+        (n, s) => n + (s.columns?.length ?? 0),
+        0,
+      ),
+    ).toBe(FORMAT_ONE_COLUMNS + EXPORTED_SINCE.reduce((n, c) => n + (c.columns?.length ?? 0), 0));
+    expect(notExportedIn(Number.NaN).length).toBe(NOT_EXPORTED.length + EXPORTED_SINCE.length);
+  });
+
   it('every tenant table a deletion empties is exported, listed as not exported, or listed as no clinic record: exactly one of them', async () => {
     const { tenantId } = await makeTenant(t.db, `Offboard lists ${++seq}`, 'AE');
     const purged = (await t.db.withDeleter(tenantId, (tx) => deletionOrder(tx))).filter(
