@@ -1,0 +1,178 @@
+// Self-serve signup codes (M11-15; PADR-021 "a new entry point to the same provisioning command", PADR-071). The code
+// half only: one e-mailed 6-digit code proves control of the address, with the sign-in code's rules (codes.ts: HMAC only,
+// single use, 10 minutes, 5 wrong tries, a newer code voids the older one, counters in PostgreSQL), under its own purpose
+// and its own counter domain. Nothing personal is stored: no clinic name (the verify request carries it again), the
+// address only as its keyed hash. The provisioning half is the composition's (src/app/signup.ts), behind SignupService.
+import type { Clock } from '../clock/index.ts';
+import { type Database, sql } from '../db/index.ts';
+import { uuidv7 } from '../ids.ts';
+import type { Mailer } from '../mail/index.ts';
+import {
+  attemptKeys,
+  CODE_TTL_MS,
+  checkCode,
+  codeHash,
+  emailHash,
+  type HmacKeys,
+  limitedFor,
+  newCode,
+  type PlatformDb,
+  recordAttempt,
+  sweepStale,
+} from './codes.ts';
+
+/** What the public signup routes need (implemented by the composition root, which owns provisioning). */
+export interface SignupService {
+  /** the countries a clinic may sign up in (ISO 3166 alpha-2) and the country the data is hosted in (PADR-060) */
+  options(): { countries: string[]; hostingCountry: string };
+  start(input: { email: string; clinicName: string; country: string; source: string }): Promise<SignupStart>;
+  verify(input: {
+    email: string;
+    code: string;
+    clinicName: string;
+    country: string;
+    source: string;
+    correlationId: string;
+  }): Promise<SignupVerify>;
+}
+
+export type SignupStart =
+  | { status: 'accepted' }
+  | { status: 'not_offered' }
+  | { status: 'rate_limited'; retryAfterSeconds: number };
+
+export type SignupVerify =
+  | { status: 'verified'; tenantId: string; identityId: string }
+  | { status: 'refused' }
+  | { status: 'not_offered' }
+  | { status: 'rate_limited'; retryAfterSeconds: number };
+
+export interface SignupCodeDeps {
+  db: Database;
+  clock: Clock;
+  mailer: Mailer;
+  keys: HmacKeys;
+  /** called with no detail when a mail could not be sent (log an event code; never the address) */
+  onMailFailure?: () => void;
+}
+
+/** A clinic name the request schema let through but that is not a name: blank after trimming, or a control character. */
+export class InvalidClinicName extends Error {
+  constructor() {
+    super('not a clinic name');
+  }
+}
+
+const CONTROL = /\p{Cc}/u;
+
+export function cleanClinicName(raw: string): string {
+  const name = raw.normalize('NFC').trim();
+  if (name.length < 1 || name.length > 120 || CONTROL.test(name)) throw new InvalidClinicName();
+  return name;
+}
+
+/** One transaction-scoped lock key for the daily cap (any constant; only signup takes it). */
+const CAP_LOCK = 0x5167_6e75; // "Sgnu"
+
+const startOfUtcDay = (now: Date): Date =>
+  new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+
+/** Seconds until the next UTC midnight (at least 1): when the daily cap opens again. */
+export const secondsToNextUtcDay = (now: Date): number =>
+  Math.max(1, Math.ceil((startOfUtcDay(now).getTime() + 86_400_000 - now.getTime()) / 1000));
+
+/** Tenants made by signup since the start of today (UTC): signup challenges that were used to make one. */
+async function madeToday(tx: PlatformDb, now: Date): Promise<number> {
+  const r = await tx
+    .selectFrom('iam.login_challenge')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('signup_tenant_id', 'is not', null)
+    .where('consumed_at', '>=', startOfUtcDay(now))
+    .executeTakeFirstOrThrow();
+  return Number(r.n);
+}
+
+/**
+ * POST /v1/signup/start, the code half: refuses when today's cap of made tenants is reached (the platform-wide answer,
+ * the same for every caller) or when the address or the client address asked too often; otherwise stores a signup
+ * challenge and mails the code. Known and unknown addresses get the same work and the same answer (a signup makes a NEW
+ * clinic, so a person who already works somewhere gets a code too). `email` must already be normalised.
+ */
+export async function beginSignupCode(
+  deps: SignupCodeDeps,
+  input: { email: string; source: string; dailyCap: number },
+): Promise<SignupStart> {
+  const { db, clock, keys } = deps;
+  const emailH = emailHash(keys, input.email);
+  const attempts = attemptKeys(keys, 'signup', input.email, input.source);
+  const code = newCode();
+  const now = clock.now();
+
+  const out = await db.withPlatform(async ({ db: tx }): Promise<SignupStart> => {
+    if ((await madeToday(tx, now)) >= input.dailyCap)
+      return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
+    const retryAfterSeconds = await limitedFor(tx, 'request', attempts, now);
+    await recordAttempt(tx, 'request', attempts, now);
+    await sweepStale(tx, now);
+    if (retryAfterSeconds !== null) return { status: 'rate_limited', retryAfterSeconds };
+    await tx
+      .insertInto('iam.login_challenge')
+      .values({
+        purpose: 'signup',
+        email_hash: emailH,
+        identity_id: null,
+        code_hash: codeHash(keys, emailH, code),
+        created_at: now,
+        expires_at: new Date(now.getTime() + CODE_TTL_MS),
+      })
+      .execute();
+    return { status: 'accepted' };
+  });
+  if (out.status === 'accepted')
+    void deps.mailer.sendLoginCode({ to: input.email, code }).catch(() => deps.onMailFailure?.());
+  return out;
+}
+
+export type SignupClaim =
+  | { status: 'claimed'; tenantId: string; challengeId: string }
+  | { status: 'refused' }
+  | { status: 'rate_limited'; retryAfterSeconds: number };
+
+/**
+ * POST /v1/signup/verify, the code half, in ONE platform transaction: the failure counters, the code check against the
+ * newest signup challenge (row locked), the daily cap again under a transaction advisory lock (so two verifies cannot
+ * both take the last place), then the code is used up and a NEW tenant id stored on it in one update guarded by
+ * `consumed_at is null`. Concurrent verifies with one code queue on the row lock: exactly one gets the tenant id, the
+ * others find the code used and are refused. A cap reached at verify leaves the code unused. `email` must be normalised.
+ */
+export async function claimSignupCode(
+  deps: Pick<SignupCodeDeps, 'db' | 'clock' | 'keys'>,
+  input: { email: string; code: string; source: string; dailyCap: number },
+): Promise<SignupClaim> {
+  const { db, clock, keys } = deps;
+  const emailH = emailHash(keys, input.email);
+  const attempts = attemptKeys(keys, 'signup', input.email, input.source);
+  const supplied = codeHash(keys, emailH, input.code);
+  const now = clock.now();
+
+  return db.withPlatform(async ({ db: tx }): Promise<SignupClaim> => {
+    const retryAfterSeconds = await limitedFor(tx, 'verify_failed', attempts, now);
+    if (retryAfterSeconds !== null) return { status: 'rate_limited', retryAfterSeconds };
+    const challenge = await checkCode(tx, { purpose: 'signup', emailH, supplied, attempts, now });
+    if (!challenge) return { status: 'refused' };
+
+    await sql`select pg_advisory_xact_lock(${CAP_LOCK})`.execute(tx);
+    if ((await madeToday(tx, now)) >= input.dailyCap)
+      return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
+
+    const tenantId = uuidv7();
+    const used = await tx
+      .updateTable('iam.login_challenge')
+      .set({ consumed_at: now, signup_tenant_id: tenantId })
+      .where('id', '=', challenge.id)
+      .where('consumed_at', 'is', null)
+      .executeTakeFirst();
+    if (used.numUpdatedRows !== 1n) return { status: 'refused' };
+    return { status: 'claimed', tenantId, challengeId: challenge.id };
+  });
+}

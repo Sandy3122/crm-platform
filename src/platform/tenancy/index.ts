@@ -3,7 +3,7 @@
 
 import { type Clock, systemClock } from '../clock/index.ts';
 import type { Database } from '../db/index.ts';
-import { uuidv7 } from '../ids.ts';
+import { isUuid, uuidv7 } from '../ids.ts';
 import { findPack, insertSeededLocale } from '../locale/index.ts';
 import { insertStartingPlan } from './plan.ts';
 
@@ -15,6 +15,11 @@ export interface ProvisionInput {
   // timeZone and phoneCountry start from the Location country's pack when left out (the tenant edits them later)
   locations: { name: string; countryCode: string; timeZone?: string; phoneCountry?: string }[];
   firstAdmin?: { issuer: string; subject: string };
+  /**
+   * M11-15: the new tenant's id when the caller chose it first (self-serve signup stores it on the used code before it
+   * provisions, so a repeat hits this table's primary key instead of making a second tenant). Absent: a new uuidv7.
+   */
+  tenantId?: string;
 }
 
 export interface Provisioned {
@@ -37,7 +42,8 @@ export async function provisionTenant(
       throw new Error(`no country pack for ${l.countryCode}: give timeZone and phoneCountry`);
     return { ...l, pack, timeZone, phoneCountry };
   });
-  const tenantId = uuidv7();
+  if (input.tenantId !== undefined && !isUuid(input.tenantId)) throw new Error('tenantId must be a uuid');
+  const tenantId = input.tenantId ?? uuidv7();
   const locationIds = input.locations.map(() => uuidv7());
   let adminMembershipId: string | undefined;
 
