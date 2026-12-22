@@ -138,6 +138,8 @@ let seq = 0;
 const deps = () => ({ db: t.db, clock, registry, files });
 /** the stub Unite of the poll-after-restore test (the simulator; no network, no live endpoint) */
 const sim = new UniteSimulator();
+/** one erasure fingerprint key for the test's erasures and the Unite sync applier, as the worker composes them */
+const ERASURE_KEYS = fingerprintKeys(randomBytes(32));
 
 beforeAll(async () => {
   t = await createTestDb({ appPoolSize: 8 });
@@ -154,7 +156,7 @@ beforeAll(async () => {
     unitePollKind({
       clock,
       apiFor: () => simulatedUniteApi(sim),
-      applier: createUniteSyncApplier({ clock, registry, bus: runtime.bus }),
+      applier: createUniteSyncApplier({ clock, registry, bus: runtime.bus, keys: ERASURE_KEYS }),
       hasPendingWrite: async () => false,
       pacerGapMs: 0,
     }),
@@ -964,9 +966,7 @@ const ALL = new Grants(
   ].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
 );
 const erase = (tenantId: string, contactId: string) =>
-  t.db.withTenant(tenantId, (tx) =>
-    eraseContact(ctxOf(tx), contactId, { keys: fingerprintKeys(randomBytes(32)), grants: ALL }),
-  );
+  t.db.withTenant(tenantId, (tx) => eraseContact(ctxOf(tx), contactId, { keys: ERASURE_KEYS, grants: ALL }));
 const assignmentsOf = async (tenantId: string, membershipId: string): Promise<string[]> =>
   (
     await root.query(
@@ -1205,114 +1205,203 @@ describe('finding 3: a contact erased after the export', () => {
   });
 });
 
-describe('finding 1: the Unite poll after a restore', () => {
-  it('the restored bookings keep their Unite links: the next poll against Unite returning the same appointments adds no booking, no business event and no sending or automation work', async () => {
-    const tag = randomBytes(3).toString('hex');
-    const tenant = await makeTenant(t.db, `Restore Unite ${tag}`, 'AE');
-    const tenantId = tenant.tenantId;
-    const loc = tenant.locationIds[0] as string;
-    const m = await addStaffMember(t.db, keys, {
-      tenantId,
-      email: `restore-full-unite-${++seq}@example.invalid`,
-    });
-    await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, FULL);
-    const clinic = `C-R${tag}`;
-    const appt = (aid: string, start: string): UniteAppointment => ({
-      AppointmentId: aid,
-      ClinicId: clinic,
-      DoctorId: `D-R${tag}`,
-      PatientPIN: `P-${aid}`,
-      PatientName: `Quillfeather ${aid}`,
-      PatientMobile: `+97150778${String(9000 + ++seq).slice(-4)}`,
-      StartTime: start,
-      EndTime: start.replace(/:00$/, ':30'),
-      StatusCode: 'AAC',
-      VisitType: 'Check-up',
-    });
-    sim.seedClinics([{ ClinicId: clinic, Name: 'Clinic R' }]);
-    sim.seedDoctors([{ DoctorId: `D-R${tag}`, ClinicId: clinic, Name: 'Dr R' }]);
-    sim.seed(clinic, [appt(`R1-${tag}`, '2026-12-22 16:00'), appt(`R2-${tag}`, '2026-12-22 17:00')]);
-    await t.db.withTenant(tenantId, async (tx) => {
-      const c = {
-        ...ctxOf(tx),
-        actor: { actorType: 'system' as const, actorId: null, correlationId: uuidv7() },
-      };
-      const conn = await createConnection(c, {
-        name: `Restore Unite ${tag}`,
-        environment: 'sandbox',
-        credentialRef: `sec_unite_connection_${'0'.repeat(32)}`,
-      });
-      await bindLocation(c, conn.id, { locationId: loc, externalClinicId: clinic });
-    });
-    const polls = async () => {
-      for (let i = 0; i < 4; i++) {
-        clock.advance(5 * 60_000);
-        await drain();
-      }
+// ---- a tenant whose Location is bound to a (simulated) Unite clinic, its bookings made by the real poll ----------------
+async function uniteWorld(label: string, appointments: [string, string][]) {
+  const tag = randomBytes(3).toString('hex');
+  const tenant = await makeTenant(t.db, `Restore Unite ${label} ${tag}`, 'AE');
+  const tenantId = tenant.tenantId;
+  const loc = tenant.locationIds[0] as string;
+  const m = await addStaffMember(t.db, keys, {
+    tenantId,
+    email: `restore-full-unite-${++seq}@example.invalid`,
+  });
+  await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, FULL);
+  const clinic = `C-R${tag}`;
+  const ids = appointments.map(([name]) => `${name}-${tag}`);
+  const appt = (aid: string, start: string): UniteAppointment => ({
+    AppointmentId: aid,
+    ClinicId: clinic,
+    DoctorId: `D-R${tag}`,
+    PatientPIN: `P-${aid}`,
+    PatientName: `Quillfeather ${aid}`,
+    PatientMobile: `+97150778${String(9000 + ++seq).slice(-4)}`,
+    StartTime: start,
+    EndTime: start.replace(/:00$/, ':30'),
+    StatusCode: 'AAC',
+    VisitType: 'Check-up',
+  });
+  sim.seedClinics([{ ClinicId: clinic, Name: 'Clinic R' }]);
+  sim.seedDoctors([{ DoctorId: `D-R${tag}`, ClinicId: clinic, Name: 'Dr R' }]);
+  sim.seed(
+    clinic,
+    appointments.map(([, start], i) => appt(ids[i] as string, start)),
+  );
+  await t.db.withTenant(tenantId, async (tx) => {
+    const c = {
+      ...ctxOf(tx),
+      actor: { actorType: 'system' as const, actorId: null, correlationId: uuidv7() },
     };
-    const count = (table: string) =>
-      n(`select count(*)::int as n from ${table} where tenant_id = $1`, [tenantId]);
-    const links = async () =>
-      (
-        await root.query(
-          'select id::text as id, booking_id::text as b from platform.booking_external_link where tenant_id = $1 order by id',
-          [tenantId],
-        )
-      ).rows as { id: string; b: string }[];
-    await polls(); // the first load: two bookings, each linked to its appointment
-    const linked = await links();
-    expect(linked).toHaveLength(2);
-    const { id } = await takeExport({ tenantId, membershipId: m.membershipId });
-
-    // the disaster: the bookings, their attendees and their Unite links are lost
+    const conn = await createConnection(c, {
+      name: `Restore Unite ${tag}`,
+      environment: 'sandbox',
+      credentialRef: `sec_unite_connection_${'0'.repeat(32)}`,
+    });
+    await bindLocation(c, conn.id, { locationId: loc, externalClinicId: clinic });
+  });
+  const count = (table: string, where = 'true') =>
+    n(`select count(*)::int as n from ${table} where tenant_id = $1 and ${where}`, [tenantId]);
+  const links = async () =>
+    (
+      await root.query(
+        'select id::text as id, booking_id::text as b, appointment_id as a from platform.booking_external_link where tenant_id = $1 order by id',
+        [tenantId],
+      )
+    ).rows as { id: string; b: string; a: string }[];
+  const windows = async () =>
+    (
+      await root.query(
+        'select max(last_complete_at) as at, max(consecutive_failures)::int as f from platform.unite_window_state where tenant_id = $1',
+        [tenantId],
+      )
+    ).rows[0] as { at: Date; f: number };
+  /** the booking and the Contact the poll made for an appointment */
+  const madeFor = async (aid: string) =>
+    (
+      await root.query(
+        `select l.booking_id::text as booking, a.contact_id::text as contact
+           from platform.booking_external_link l join platform.booking_attendee a on a.booking_id = l.booking_id
+          where l.tenant_id = $1 and l.appointment_id = $2`,
+        [tenantId, aid],
+      )
+    ).rows[0] as { booking: string; contact: string };
+  /** the disaster: every booking, attendee and Unite link of the tenant is lost */
+  const loseBookings = async () => {
     await wipe.query('delete from platform.booking_external_link where tenant_id = $1', [tenantId]);
     await wipe.query('delete from platform.booking_attendee where tenant_id = $1', [tenantId]);
     await wipe.query('delete from platform.booking where tenant_id = $1', [tenantId]);
-    await maintenance(tenantId);
-    const report = await restoreTenant(deps(), { tenantId, exportId: id, confirm: true });
+  };
+  return { tenantId, membershipId: m.membershipId, ids, count, links, windows, madeFor, loseBookings };
+}
+/** the next scheduled polls: 20 minutes of the clock, the worker run after each 5 */
+async function polls(): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    clock.advance(5 * 60_000);
+    await drain();
+  }
+}
+
+describe('finding 1: the Unite poll after a restore', () => {
+  it('the restored bookings keep their Unite links: the next poll against Unite returning the same appointments adds no booking, no business event and no sending or automation work; with the links deleted the same poll adds them again', async () => {
+    const u = await uniteWorld('links', [
+      ['R1', '2026-12-22 16:00'],
+      ['R2', '2026-12-22 17:00'],
+    ]);
+    await polls(); // the first load: two bookings, each linked to its appointment
+    const linked = await u.links();
+    expect(linked).toHaveLength(2);
+    const { id } = await takeExport({ tenantId: u.tenantId, membershipId: u.membershipId });
+
+    await u.loseBookings();
+    await maintenance(u.tenantId);
+    const report = await restoreTenant(deps(), { tenantId: u.tenantId, exportId: id, confirm: true });
     expect(report.perEntity.booking_external_links).toBe(2);
     expect(report.rebuilt).not.toContain('unite_confirmation_sweep');
-    expect(await links()).toEqual(linked);
-    await normal(tenantId);
+    expect(await u.links()).toEqual(linked);
+    await normal(u.tenantId);
     await drain(); // the rebuilds the restore queued
     const before = {
-      bookings: await count('platform.booking'),
-      events: await events(tenantId),
-      outbox: await outbox(tenantId),
+      bookings: await u.count('platform.booking'),
+      events: await events(u.tenantId),
+      outbox: await outbox(u.tenantId),
       work: (
-        await root.query('select id::text as id from platform.work_item where tenant_id = $1', [tenantId])
+        await root.query('select id::text as id from platform.work_item where tenant_id = $1', [u.tenantId])
       ).rows.map((r: { id: string }) => r.id),
-      complete: await n(
-        'select count(*)::int as n from platform.unite_window_state where tenant_id = $1 and last_complete_at is not null',
-        [tenantId],
-      ),
-      lastComplete: (
-        await root.query(
-          'select max(last_complete_at) as at from platform.unite_window_state where tenant_id = $1',
-          [tenantId],
-        )
-      ).rows[0].at as Date,
+      lastComplete: (await u.windows()).at,
     };
     expect(before.bookings).toBe(2);
 
     await polls(); // the next scheduled polls read the same two appointments from Unite
-    const lastComplete = (
-      await root.query(
-        'select max(last_complete_at) as at from platform.unite_window_state where tenant_id = $1',
-        [tenantId],
-      )
-    ).rows[0].at as Date;
-    expect(lastComplete.getTime()).toBeGreaterThan(before.lastComplete.getTime()); // the poll really ran
-    expect(await count('platform.booking')).toBe(2);
-    expect(await links()).toEqual(linked);
-    expect(await events(tenantId)).toBe(before.events);
-    expect(await outbox(tenantId)).toBe(before.outbox);
+    expect((await u.windows()).at.getTime()).toBeGreaterThan(before.lastComplete.getTime()); // the poll really ran
+    expect(await u.count('platform.booking')).toBe(2);
+    expect(await u.links()).toEqual(linked);
+    expect(await events(u.tenantId)).toBe(before.events);
+    expect(await outbox(u.tenantId)).toBe(before.outbox);
     const newKinds = (
       await root.query(
         'select distinct kind from platform.work_item where tenant_id = $1 and not (id::text = any($2)) order by 1',
-        [tenantId, before.work],
+        [u.tenantId, before.work],
       )
     ).rows.map((r: { kind: string }) => r.kind);
     for (const k of newKinds) expect(['platform.feed_sequence', 'unite.poll', 'unite.watch']).toContain(k);
+
+    // the check that the links are what keeps it quiet: without them the same poll adds both appointments again
+    await wipe.query('delete from platform.booking_external_link where tenant_id = $1', [u.tenantId]);
+    await polls();
+    expect(await u.count('platform.booking')).toBe(4);
+  });
+
+  it('an erased Unite patient (erased before the export, and after it): neither booking nor link comes back; after Unite changes their appointments the poll completes, moves the other booking and brings back nothing of them', async () => {
+    const u = await uniteWorld('erased', [
+      ['EB', '2026-12-22 16:00'], // erased before the export
+      ['EA', '2026-12-22 17:00'], // erased after the export
+      ['OK', '2026-12-22 18:00'], // nobody erased
+    ]);
+    const [before, after, kept] = u.ids as [string, string, string];
+    await polls();
+    expect(await u.links()).toHaveLength(3);
+    const madeBefore = await u.madeFor(before);
+    const madeAfter = await u.madeFor(after);
+    const madeKept = await u.madeFor(kept);
+    await erase(u.tenantId, madeBefore.contact);
+    await drain();
+    const { id } = await takeExport({ tenantId: u.tenantId, membershipId: u.membershipId });
+    await erase(u.tenantId, madeAfter.contact);
+    await drain();
+
+    await u.loseBookings();
+    await maintenance(u.tenantId);
+    const report = await restoreTenant(deps(), { tenantId: u.tenantId, exportId: id, confirm: true });
+    // only the booking of the person nobody erased comes back, with its link; the two erased people are counted
+    expect((await u.links()).map((l) => l.a)).toEqual([kept]);
+    expect(
+      (await root.query('select id::text as id from platform.booking where tenant_id = $1', [u.tenantId]))
+        .rows,
+    ).toEqual([{ id: madeKept.booking }]);
+    expect(report.skippedErasedIds).toBe(2);
+    for (const x of [madeBefore.contact, madeAfter.contact, madeBefore.booking, madeAfter.booking])
+      expect(JSON.stringify(report)).not.toContain(x);
+    await normal(u.tenantId);
+    await drain();
+
+    // Unite changes all three appointments; the poll must complete and keep syncing the Location
+    sim.editAppointment(before, { StartTime: '2026-12-22 19:00', EndTime: '2026-12-22 19:30' });
+    sim.editAppointment(after, { StartTime: '2026-12-22 20:00', EndTime: '2026-12-22 20:30' });
+    sim.editAppointment(kept, { StartTime: '2026-12-22 21:00', EndTime: '2026-12-22 21:30' });
+    const last = (await u.windows()).at;
+    await polls();
+    const w = await u.windows();
+    expect(w.at.getTime()).toBeGreaterThan(last.getTime());
+    expect(w.f).toBe(0);
+    expect(
+      await n('select count(*)::int as n from platform.work_item where tenant_id = $1 and state = $2', [
+        u.tenantId,
+        'dead',
+      ]),
+    ).toBe(0);
+    // the other booking moved with Unite
+    const moved = (
+      await root.query('select starts_at from platform.booking where tenant_id = $1 and id = $2', [
+        u.tenantId,
+        madeKept.booking,
+      ])
+    ).rows[0].starts_at as Date;
+    expect(moved.toISOString()).toBe('2026-12-22T17:00:00.000Z'); // 21:00 in Dubai
+    // nothing of the erased people came back: one booking, one link, no active Contact of theirs
+    expect(await u.count('platform.booking')).toBe(1);
+    expect((await u.links()).map((l) => l.a)).toEqual([kept]);
+    expect(await u.count('contact.contact', `status = 'active' and name like 'Quillfeather E%'`)).toBe(0);
+    expect(
+      await u.count('platform.booking_external_link', `appointment_id = any(array['${before}', '${after}'])`),
+    ).toBe(0);
   });
 });
