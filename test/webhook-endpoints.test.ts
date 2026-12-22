@@ -657,6 +657,20 @@ describe('a write that stops half way', () => {
     await nothingLeftOver(s, 0);
   });
 
+  it('a store so slow that the row is gone by then: the request itself removes the secret it stored', async () => {
+    const s = await side();
+    let ref = '';
+    store.before.putAt = async (r) => {
+      ref = r;
+      clock.advance(HOUR);
+      await sweep(); // its hour is over: the row goes, there is no secret yet
+    };
+    expect((await staff(s.cookie, 'POST', '', { body: wanted(s.client) })).status).toBe(503);
+    expect(ref).not.toBe('');
+    expect(await keyRows(s)).toEqual([]);
+    expect(await held(ref)).toBe(false);
+  });
+
   it('the sweep that stops between the secret and its row finishes on its next run; a store that is down loses nothing', async () => {
     const s = await side();
     const { endpoint } = await create(s);
