@@ -266,8 +266,8 @@ end
 $$;
 revoke all on procedure platform.protect_tenant_table(regclass) from public;
 
--- M11-14: the schema this migration leaves behind, the next after 000069. SUPPORTED_SCHEMA {min: 70, latest: 70}: the
--- claim reads platform.work_item.runs_when_offboarding and the offboarding tool platform.tenant's offboarding columns,
--- which schema 69 does not have (42703 on 69).
+-- M11-14: the schema this migration leaves behind, after 000070. SUPPORTED_SCHEMA {min: 71, latest: 71}: the claim reads
+-- platform.work_item.runs_when_offboarding and the offboarding tool platform.tenant's offboarding columns, which schema
+-- 70 does not have (42703 on 70).
 create or replace function platform.schema_version() returns integer
-  language sql stable parallel safe as 'select 70';
+  language sql stable parallel safe as 'select 71';

@@ -528,7 +528,7 @@ touching anything when a tenant table has a wider policy or the role cannot dele
 configured while exports exist (test), or when the receipt no longer matches; queued work is dropped first; re-runs
 remove secrets a crash left (Gallabox, Meta Pages); Meta Cloud WhatsApp secrets removed, its webhook by hand (runbook);
 work_item is locked before tenant. Deploy note: the role bootstrap runs before migrate in every environment.
-Built: migration (schema 70): offboarding columns on `platform.tenant` (step, ticket, export id, receipt checksum, wait
+Built: migration (schema 71, after 000070): offboarding columns on `platform.tenant` (step, ticket, export id, receipt checksum, wait
 end, deleted_at), the lifecycle guard extended to the five steps and the two new state changes (freeze, tombstone), the
 `provisioner_lifecycle` policy widened to `offboarding` and `deleted`; `platform.tenant_offboarding_event` (tenant table,
 app SELECT, provisioner INSERT); `work_item.runs_when_offboarding`; role `crm_deleter` (bootstrap, no bypass, DELETE on
