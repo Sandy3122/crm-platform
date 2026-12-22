@@ -448,7 +448,7 @@ signed in. No personal data in URLs or logs.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M11-16 Signup, billing and suspension screens
-Status: in progress (Claude Code; parts A and B merged, signup pages left) · Depends on: M11-15 · Migration: no
+Status: in progress (Claude Code; parts A and B merged, part C built, reviewer pending) · Depends on: M11-15 · Migration: no
 Steps: public signup pages (details, country with the hosting country shown, code), the first-run checklist (add a
 Location through a new `POST /v1/locations` (permission `locations.manage`) over the capped `createLocation` of M11-03, invite staff, connect WhatsApp through the existing screen, send a first message); Settings > Billing (bundle,
 days left, invoices); a suspended-tenant banner and read-only state for admins; maintenance notice.
@@ -480,6 +480,22 @@ ui-reviewer MERGE AFTER FIXES, all fixed. Accepted gaps: Locations have no addre
 entry (configuration, no column); "Add a Location" shows to every admin who can read Members because the client has no
 permission list (owner decision 2026-11-10) and a refusal reads as a permission message. Signup pages wait for M11-15
 and need bundle room (0.85 kB left).
+
+Part C (2026-12-22, branch `m11-16c-signup-pages`): `/signup` (public; someone signed in goes to the app): clinic name,
+work e-mail, country (names from `Intl.DisplayNames` over the codes of `GET /v1/signup/options`, no list in the client;
+"Your data is stored in <country>"), then the 6-digit code (the sign-in's input, `one-time-code`), then `/` where the
+first-run checklist shows. States: loading, options failed (retry), no country open, field errors, country no longer
+offered (on the field), rate limited with when to retry (from Retry-After), wrong/used/expired code (one answer from
+the server, one message, a new code offered), offline. Clinic name and e-mail only in component memory. Links between
+sign-in and signup. The three calls are typed locally in `src/api/signup.ts` until the M11-15 PR merges (then
+regenerate `schema.gen.ts` and delete `SignupPaths`); the two POSTs are in `NO_KEY` and `SIGN_IN` of `api/client.ts`
+(no Idempotency-Key, a 401 is a refused code). Bundle: made room first by replacing sonner with a small project toast
+(`components/ui/toast.tsx`, same API, close button, hover/focus pause, icon per tone; -8.7 kB), the resend countdown
+shared as `useSecondsLeft`; All JS 559.48 -> 554.96 of 560 kB with the page (chunk 3.63 kB); no size-limit change.
+Tests: `signup-rules.test.ts` (12); `tests/signup.spec.ts` (3, run once locally as a smoke check, pass; the full run is at the
+milestone close). Gap: the server gives one 401 for wrong, used and expired codes, so "expired" has no own state.
+ui-reviewer: pending. M11-16 stays in progress until it has run and the browser spec of parts A to C passed at the
+milestone close.
 
 ## M11-17 Exit: signup-to-first-message, proofs and close
 Status: todo · Depends on: M11-16 · Migration: no

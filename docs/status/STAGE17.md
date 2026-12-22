@@ -1028,3 +1028,10 @@ Owner decisions recorded:
     back into the same tenant (in maintenance) or into a new empty one: configuration, contacts and companies with the
     same ids; erased people stay erased; no events or sends; every file checked before any write; a second run changes
     nothing. The rest of the data and the derived data follow in M11-13.
+85. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; reviewer pending).** The public
+    signup pages: `/signup` takes the clinic name, e-mail and country (names from the browser over the server's codes; the
+    hosting country in words), then the 6-digit code, then the app with the first-run checklist. A link joins sign-in and
+    signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
+    gzip off; All JS 554.96 of 560 kB, signup chunk 3.63 kB; no budget changed. The three calls are typed locally until the
+    M11-15 pull request merges (then regenerate `schema.gen.ts` and delete `SignupPaths`). Unit tests 12; browser spec
+    written for the milestone close (3). Depends on the M11-15 pull request for the contract.
