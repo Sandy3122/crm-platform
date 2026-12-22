@@ -77,6 +77,7 @@ import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
+import { createWebhookEgress } from '../platform/egress/index.ts';
 import { registerFeedPurge } from '../platform/feed/index.ts';
 import { filesFromConfig } from '../platform/files/index.ts';
 import { clientUsageWriter, registerClientUsagePurge } from '../platform/http/client-usage-store.ts';
@@ -119,6 +120,7 @@ import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { platformKeySet } from '../platform/security/jwt.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
+import { registerWebhookKeySweep } from '../platform/webhooks/index.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
@@ -305,6 +307,8 @@ export function composeRuntime(
   registerFeedPurge(registry, { clock });
   // M12-16: the usage counts of service clients are kept for 90 days; the worker arms and runs the purge
   registerClientUsagePurge(registry, { clock });
+  // M12-12b: webhook keys whose time is over; the API queues their removal, the worker does it
+  registerWebhookKeySweep(registry, { clock });
   // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
   registerFieldIndexBackfill(registry);
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
@@ -438,6 +442,10 @@ export function composeApi(deps: {
     registry,
     permissions,
     ...(files ? { files } : {}),
+    webhookEndpoints: {
+      egress: createWebhookEgress({ clock, localReceivers: config.webhookLocalReceivers ?? [] }),
+      secrets: deps.secrets,
+    },
     // M12-16: calls per service client, counted in memory and written once a minute
     clientUsage: clientUsageWriter(db, clock),
     ...(tokens
