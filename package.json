@@ -26,6 +26,7 @@
     "ops:set-plan": "node tools/ops/set-plan.ts",
     "ops:record-bundle": "node tools/ops/record-bundle.ts",
     "ops:decision-due": "node tools/ops/decision-due.ts",
+    "ops:tenant-lifecycle": "node tools/ops/tenant-lifecycle.ts",
     "ops:create-operator-identity": "node tools/ops/create-operator-identity.ts",
     "ops:create-tenant": "node tools/ops/create-tenant.ts",
     "ops:reset-second-factor": "node tools/ops/reset-second-factor.ts",

@@ -1,0 +1,179 @@
+// Operator command (M11-08, PADR-031, PADR-021, PADR-098): suspend, reactivate, extend a suspension, start or end
+// maintenance, and set the clinic phone the holding reply names. A person's decision with a reason, never automatic and
+// never a tenant route. Not an HTTP route; run on an operations host with the API's database settings. A thin command
+// line over src/platform/tenancy/lifecycle.ts, which checks the allowed-transition matrix and writes the tenant row and
+// ONE audit row in one transaction, then queues the administrators' notice (an admin_alert Task and an e-mail).
+//
+//   npm run ops:tenant-lifecycle -- <command> --tenant <uuid> --reason <code> --operator <handle> --ticket <ref>
+//       <command>: suspend | reactivate | extend --days <1-365> | start-maintenance | end-maintenance
+//       a dry run: checks the transition and prints the impact (counts only: reminders due in the next 7 days, open
+//       conversations, queued sends); changes nothing
+//   ... --confirm
+//       makes the change, writes one audit row and tells the tenant's administrators
+//
+//   npm run ops:tenant-lifecycle -- clinic-phone --tenant <uuid> (--phone +97145550142 | --clear) --operator <handle>
+//       --ticket <ref> [--confirm]
+//       sets (or clears) the clinic phone; suspend is refused while it is missing (clinic_phone_missing)
+//
+// Suspend sets the decision day 30 days ahead: on that day the tenant appears on `npm run ops:decision-due`, and nothing
+// changes by itself; extend moves the day, reactivate clears it. Handle, ticket and reason are short codes (letters,
+// digits, . _ : -), never a name, a phone or free text: they are stored in the tenant's audit log.
+// Exit codes: 0 done (or dry run); 2 refused (nothing changed).
+// To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/tenant-lifecycle.ts ...
+import { parseArgs } from 'node:util';
+import { lifecycleImpactPorts, registerLifecycleNotices } from '../../src/app/lifecycle-notices.ts';
+import { systemClock } from '../../src/platform/clock/index.ts';
+import { loadConfig } from '../../src/platform/config/index.ts';
+import { Database } from '../../src/platform/db/index.ts';
+import { isUuid } from '../../src/platform/ids.ts';
+import {
+  checkTransition,
+  endMaintenance,
+  extendSuspension,
+  type LifecycleCommand,
+  type LifecycleInput,
+  previewImpact,
+  reactivate,
+  setClinicPhone,
+  startMaintenance,
+  suspend,
+  TransitionRefused,
+} from '../../src/platform/tenancy/lifecycle.ts';
+import { WorkRegistry } from '../../src/platform/work/index.ts';
+
+const USAGE =
+  'usage: node tools/ops/tenant-lifecycle.ts (suspend | reactivate | extend --days <n> | start-maintenance | end-maintenance) --tenant <uuid> --reason <code> --operator <handle> --ticket <ref> [--confirm]\n' +
+  '       node tools/ops/tenant-lifecycle.ts clinic-phone --tenant <uuid> (--phone <E.164> | --clear) --operator <handle> --ticket <ref> [--confirm]';
+const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const COMMANDS: Record<string, LifecycleCommand> = {
+  suspend: 'suspend',
+  reactivate: 'reactivate',
+  extend: 'extend',
+  'start-maintenance': 'start_maintenance',
+  'end-maintenance': 'end_maintenance',
+};
+
+function fail(message: string): never {
+  console.error(message);
+  console.error(USAGE);
+  process.exit(2);
+}
+
+let positionals: string[] = [];
+let args: {
+  tenant?: string;
+  reason?: string;
+  operator?: string;
+  ticket?: string;
+  days?: string;
+  phone?: string;
+  clear?: boolean;
+  confirm?: boolean;
+};
+try {
+  ({ values: args, positionals } = parseArgs({
+    options: {
+      tenant: { type: 'string' },
+      reason: { type: 'string' },
+      operator: { type: 'string' },
+      ticket: { type: 'string' },
+      days: { type: 'string' },
+      phone: { type: 'string' },
+      clear: { type: 'boolean', default: false },
+      confirm: { type: 'boolean', default: false },
+    },
+    strict: true,
+    allowPositionals: true,
+  }));
+} catch (e) {
+  fail(e instanceof Error ? e.message : 'unreadable arguments');
+}
+const name = positionals[0] ?? '';
+if (positionals.length !== 1) fail('give exactly one command');
+const phoneCommand = name === 'clinic-phone';
+const command = COMMANDS[name];
+if (!phoneCommand && !command) fail(`unknown command "${name}"`);
+if (!args.tenant || !isUuid(args.tenant)) fail('--tenant is required (the tenant id, a uuid)');
+if (!args.operator) fail('--operator is required (your operator handle, not your name)');
+if (!args.ticket) fail('--ticket is required (the support ticket that asked for this)');
+if (!CODE.test(args.operator) || !CODE.test(args.ticket))
+  fail('--operator and --ticket must be short codes (letters, digits, . _ : -)');
+if (phoneCommand) {
+  if ((args.phone === undefined) === (args.clear !== true))
+    fail('clinic-phone: give --phone <E.164> or --clear');
+} else {
+  if (!args.reason || !CODE.test(args.reason))
+    fail('--reason is required: a short code such as non_payment, paid, upgrade (never free text)');
+  if (command === 'extend' && (!args.days || !/^\d{1,3}$/.test(args.days)))
+    fail('extend: --days is required (1 to 365)');
+}
+
+// the database settings come only from the environment it is given (the API's), never from a local file
+const db = new Database(loadConfig().db);
+const clock = systemClock;
+const tenantId = args.tenant as string;
+try {
+  if (phoneCommand) {
+    const r = await setClinicPhone(db, {
+      tenantId,
+      phone: args.clear ? null : (args.phone as string),
+      operator: args.operator as string,
+      ticket: args.ticket as string,
+      confirm: args.confirm === true,
+      clock,
+    });
+    if (r.applied) console.log('Done: clinic phone updated. Audit row: action tenant.clinic_phone_set.');
+    else
+      console.log(
+        'Dry run: the clinic phone can be set. Nothing changed. Run again with --confirm to write.',
+      );
+  } else {
+    const cmd = command as LifecycleCommand;
+    const { from, to } = await checkTransition(db, cmd, tenantId);
+    console.log(`transition: ${from} -> ${to}`);
+    // the impact before confirming (PADR-031 recorded change): counts only
+    const impact = await previewImpact(db, tenantId, clock, lifecycleImpactPorts);
+    console.log(
+      `impact: ${impact.remindersDueNext7Days} reminder(s) due in the next 7 days, ${impact.openConversations} open conversation(s), ${impact.queuedSends} queued send(s)`,
+    );
+    if (args.confirm !== true) {
+      console.log('Dry run: nothing changed. Run again with --confirm to make the change.');
+    } else {
+      // the operator tool only queues the notice; the worker sends it
+      const registry = new WorkRegistry();
+      registerLifecycleNotices(registry, { clock });
+      const input: LifecycleInput = {
+        tenantId,
+        reason: args.reason as string,
+        operator: args.operator as string,
+        ticket: args.ticket as string,
+        clock,
+        registry,
+      };
+      const r =
+        cmd === 'suspend'
+          ? await suspend(db, input)
+          : cmd === 'reactivate'
+            ? await reactivate(db, input)
+            : cmd === 'extend'
+              ? await extendSuspension(db, { ...input, days: Number(args.days) })
+              : cmd === 'start_maintenance'
+                ? await startMaintenance(db, input)
+                : await endMaintenance(db, input);
+      console.log(
+        `Done: ${r.from} -> ${r.to}.${r.decisionDueOn ? ` Decision due on ${r.decisionDueOn}.` : ''}`,
+      );
+      if (!r.notified)
+        console.log(
+          'The administrators could not be told (see the log line tenant.lifecycle_notice_failed).',
+        );
+    }
+  }
+} catch (e) {
+  if (e instanceof TransitionRefused) {
+    console.error(`Refused (${e.code}). Nothing changed.`);
+    process.exitCode = 2;
+  } else throw e;
+} finally {
+  await db.close();
+}
