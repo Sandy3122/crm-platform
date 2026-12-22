@@ -12,6 +12,7 @@ export {
   ConnectionError,
   connectGallabox,
   connectGallaboxStored,
+  connectionAlert,
   getConnection,
   listConnections,
   removeConnection,
