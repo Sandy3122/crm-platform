@@ -26,14 +26,27 @@ module.exports = {
       },
       to: { dependencyTypes: ['core'], path: '^(node:)?fs(/promises)?$' },
     },
+    // A webhook address is reached only through src/platform/egress, which checks it (PADR-050, M12-12a). The global
+    // `fetch` is not an import: test/outbound-boundary.test.ts covers it.
     {
-      name: 'outbound-dns-and-tls-only-in-egress',
+      name: 'outbound-http-and-dns-only-in-egress',
       severity: 'error',
-      comment:
-        'A webhook address is reached only through src/platform/egress, which checks it (PADR-050, M12-12a). The mail ' +
-        'sender reads the system root certificates from node:tls.',
+      from: { path: '^src/', pathNot: '^src/platform/egress/' },
+      to: { dependencyTypes: ['core'], path: '^(node:)?(http|https|http2|dns(/promises)?|dgram)$' },
+    },
+    {
+      name: 'outbound-tls-only-in-egress',
+      severity: 'error',
+      comment: 'The mail sender reads the system root certificates.',
       from: { path: '^src/', pathNot: ['^src/platform/egress/', '^src/platform/mail/smtp\\.ts$'] },
-      to: { dependencyTypes: ['core'], path: '^(node:)?(dns(/promises)?|tls|https|http2)$' },
+      to: { dependencyTypes: ['core'], path: '^(node:)?tls$' },
+    },
+    {
+      name: 'outbound-net-only-in-egress',
+      severity: 'error',
+      comment: 'The rate limiter uses isIP.',
+      from: { path: '^src/', pathNot: ['^src/platform/egress/', '^src/platform/http/rate-limit\\.ts$'] },
+      to: { dependencyTypes: ['core'], path: '^(node:)?net$' },
     },
     {
       name: 'platform-does-not-import-modules',
