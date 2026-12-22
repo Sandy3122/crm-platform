@@ -1,6 +1,7 @@
 // M3-09: external writes to Unite on real PostgreSQL (PADR-047, 005, 006): operation records, `submitting` before the
 // call, reconcile before any resend, the three-outcome rule, one operation at a time per appointment, writes outrank
 // polls. The simulator stands in for Unite. Synthetic data only.
+import { randomInt } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   addContactPoint,
@@ -86,7 +87,11 @@ const writeDeps: WriteDeps = {
   pacerGapMs: 0,
   writesEnabled: true,
 };
-const pool = () => new WorkerPool(t.db, registry, clock, { pool: 'a', workerId: 'm3-09', concurrency: 1 });
+// The retry delay is random from 0 ms up. This clock stands still, so a delay of exactly 0 would run the retry at once
+// and count one failure too many: never 0 here.
+const random = (max: number) => Math.max(1, randomInt(max));
+const pool = () =>
+  new WorkerPool(t.db, registry, clock, { pool: 'a', workerId: 'm3-09', concurrency: 1, random });
 const runDue = async () => {
   const done: unknown[] = [];
   for (let i = 0; i < 30; i++) {
