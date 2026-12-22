@@ -78,7 +78,10 @@ export interface ApplyInput {
    * M12-02b: the read before a restored clinic reopens, or the quiet poll after it (`after-restore.ts`). Origin `restore`: no
    * business event at all. The audit rows carry this correlation id, so the restore tool can list what was changed.
    */
-  restore?: { correlationId: string };
+  restore?: {
+    correlationId: string /** the quiet poll: an attention item for each booking */;
+    tellStaff?: boolean;
+  };
   now: Date;
   change: SnapshotChange;
 }
@@ -643,7 +646,7 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
           // confirmation and no reminder. The nightly window covers the widest range (-30 to +365 days), so once
           // its first load is done, nothing else is a first load.
           firstLoad: restores === null && !c.window.firstLoadDone && !c.nightlyFirstLoadDone,
-          ...(restores !== null ? { restore: { correlationId } } : {}),
+          ...(restores !== null ? { restore: { correlationId, tellStaff: true } } : {}),
           now: at,
           change,
         });
