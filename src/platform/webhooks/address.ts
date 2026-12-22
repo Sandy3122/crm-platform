@@ -11,15 +11,16 @@ export type AddressRefusal =
    */
   | 'address_unusable';
 
-export type CheckedAddress = { ok: true; url: string } | { ok: false; code: AddressRefusal };
+export type CheckedAddress = { ok: true; url: string; host: string } | { ok: false; code: AddressRefusal };
 
 /** `url` in the answer is the normal form: this is what is stored and sent to. */
 export async function checkWebhookAddress(egress: WebhookEgress, raw: string): Promise<CheckedAddress> {
-  const url = URL.parse(raw)?.href;
-  if (url === undefined) return { ok: false, code: 'address_invalid' };
+  const parsed = URL.parse(raw);
+  if (parsed === null) return { ok: false, code: 'address_invalid' };
+  const url = parsed.href;
   try {
     await egress.check(url);
-    return { ok: true, url };
+    return { ok: true, url, host: parsed.hostname };
   } catch (e) {
     if (!(e instanceof EgressError)) throw e;
     return { ok: false, code: e.code === 'address_invalid' ? 'address_invalid' : 'address_unusable' };
@@ -27,10 +28,7 @@ export async function checkWebhookAddress(egress: WebhookEgress, raw: string): P
 }
 
 /**
- * The only part of an address that may be in an audit entry: the host name. The path and the query can hold a token. Null
- * when it is longer than the 64 characters the audit log takes.
+ * The host name as an audit entry takes it. The path and the query can hold a token and never go there. Null when the name is
+ * longer than the 64 characters of an audit value.
  */
-export function auditedHost(url: string): string | null {
-  const host = URL.parse(url)?.hostname ?? '';
-  return /^[a-z0-9_.-]{1,64}$/.test(host) ? host : null;
-}
+export const auditedHost = (host: string): string | null => (/^[a-z0-9_.-]{1,64}$/.test(host) ? host : null);

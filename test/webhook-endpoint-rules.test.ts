@@ -65,6 +65,7 @@ describe('the address at save time', () => {
     expect(await check('https://HOOKS.example.com:443/in/abc?k=1')).toEqual({
       ok: true,
       url: 'https://hooks.example.com/in/abc?k=1',
+      host: 'hooks.example.com',
     });
   });
 
@@ -93,9 +94,9 @@ describe('the address at save time', () => {
       });
   });
 
-  it('only the host name goes to the audit log', () => {
-    expect(auditedHost('https://hooks.example.com/in/token-abc?key=1')).toBe('hooks.example.com');
-    expect(auditedHost(`https://${'a'.repeat(60)}.example.com/in`)).toBeNull();
+  it('a host name too long for an audit value is left out of it', () => {
+    expect(auditedHost('hooks.example.com')).toBe('hooks.example.com');
+    expect(auditedHost(`${'a'.repeat(60)}.example.com`)).toBeNull();
   });
 });
 
