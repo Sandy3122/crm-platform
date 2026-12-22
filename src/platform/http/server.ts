@@ -249,7 +249,7 @@ export function buildServer(deps: {
     ...(deps.registry ? { registry: deps.registry } : {}),
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
   });
-  registerLocationRoutes(app, pipeline);
+  registerLocationRoutes(app, pipeline, clock);
   registerChangeFeedRoutes(app, pipeline);
   registerReportRoutes(app, {
     pipeline,
