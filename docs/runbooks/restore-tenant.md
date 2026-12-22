@@ -28,8 +28,15 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - **A move closes the old clinic for good.** Before anything is written in the new tenant, the old one is marked as moved
   out: it can no longer be reopened or suspended, only offboarded, and its reminders and unsent messages for coming visits
   are ended. So the two tenants can never both send. If the run stops, nobody sends: run it again.
+- **The new tenant must be new and empty** (`target_not_new`): made for this move, put in maintenance once, never opened, no
+  records of its own. If you see this, check `--to` first: it may be another clinic. Nothing was changed.
+- The new tenant cannot be opened before the move says "Done" (`move_unfinished`): until then it holds only a part of the clinic.
+- If the run stops after the old clinic was marked, the command says that the old clinic is closed. Two ways out: run the same
+  move again until it says "Done", or cancel the move (step 5).
+- The command prints the ids of the coming visits whose reminder or message it ended. Give this list to the clinic together with
+  the call list. To see it again, run the same move or, after a cancel, the same `cancel-move` again.
 - `work_in_flight`: a worker still held a message or reminder of the old clinic. Run the same command again after a few
-  minutes.
+  minutes; when a worker died, after about 20 minutes. The clock of the machine you work on must be right.
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
 - The output also names what is never restored (people are invited again, connections connected again) and role
   assignments an administrator must review.
@@ -84,5 +91,7 @@ npm run ops:restore-tenant -- cancel-move --from <old id> --to <new id> --operat
 - The new tenant can then only be offboarded. To move the clinic later, make another new tenant.
 - The old clinic stays in maintenance. **The reminders and unsent messages the move ended do not come back.** Until M12-02c
   is built, the clinic must check every coming visit by hand before you reopen it (step 4).
+- The command prints the ids of those visits. A dry run, and running it again, print the same list.
+- `wrong_way_round`: `--from` is always the old clinic, `--to` the new tenant. The command prints where both stand.
 - If the command stops half way, neither tenant can be opened. Run the same command again.
 - Never clear the mark by SQL: the database cannot see whether the new tenant is still closed.
