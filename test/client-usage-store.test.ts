@@ -201,9 +201,8 @@ describe('the writer', () => {
         every.map((measure) => ({ measure })),
       );
     expect(await rowsOf(s)).toHaveLength(every.length);
-    await expect(add(s, [{ measure: 'GET /v1/contacts/7' as never }])).rejects.toMatchObject({
-      code: '23514',
-    });
+    for (const bad of ['GET /v1/contacts/7', 'error.contact_7'])
+      await expect(add(s, [{ measure: bad as never }])).rejects.toMatchObject({ code: '23514' });
   });
 
   it('writes in maintenance and while suspended; an offboarding or deleted tenant and an unknown client take no row and no error', async () => {
@@ -297,6 +296,23 @@ describe('the 90-day purge', () => {
     await work();
     expect(await days(a)).toEqual([today(89), today()]);
     expect(await days(b)).toEqual([today(200), today(90)]);
+  });
+
+  // the shared helper `ranWithinADay`: the purges of the feed and of raw messages arm themselves through it too
+  it('a run that died is armed again after a day, not every hour', async () => {
+    const s = await side();
+    await add(s, [{ day: today(95) }]);
+    expect(await arm(s)).toBe(true);
+    await pg.query(
+      `update platform.work_item set state = 'dead', claimed_at = $2 where tenant_id = $1 and kind = $3`,
+      [s.tenant.tenantId, clock.now(), CLIENT_USAGE_PURGE_KIND],
+    );
+    clock.advance(3_600_000);
+    expect(await arm(s)).toBe(false);
+    clock.advance(DAY);
+    expect(await arm(s)).toBe(true);
+    await work();
+    expect(await days(s)).toEqual([]);
   });
 
   it('runs for a suspended tenant and waits in maintenance', async () => {

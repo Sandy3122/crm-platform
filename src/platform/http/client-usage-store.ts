@@ -5,12 +5,12 @@
 //    every process. The client is found by its client id inside the tenant; a client or tenant that is gone, or a tenant
 //    in offboarding, takes no row and gives no error (a deletion starts at least 30 days after that state begins).
 //  * Maintenance: rows are written. No restore or move reads or writes this table, and reads by clients go on.
-//  * The purge keeps today and the 89 days before it. One item per tenant, armed by the worker's hourly check when an older
-//    day exists. Suspended: runs. Maintenance: waits, like the purge of the feed.
+//  * The purge keeps today and the 89 days before it. One item per tenant and day, armed by the worker's hourly check when an
+//    older day exists. Suspended: runs. Maintenance: waits, like the purge of the feed.
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import type { Logger, MetricsRegistry } from '../log/index.ts';
-import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { enqueue, ranWithinADay, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import type { UsageFlushPort } from './client-usage.ts';
 
 export const CLIENT_USAGE_PURGE_KIND = 'platform.client_usage_purge';
@@ -121,12 +121,10 @@ export async function ensureClientUsagePurge(
   clock: Clock,
   correlationId: string,
 ): Promise<boolean> {
+  const now = clock.now();
   const due = await sql<{ due: boolean }>`
-    select exists (select 1 from platform.service_client_usage where day < ${oldestKept(clock.now())}::date)
-       and not exists (select 1 from platform.work_item
-                        where kind = ${CLIENT_USAGE_PURGE_KIND} and state in ('ready', 'claimed')) as due`.execute(
-    tx.db,
-  );
+    select exists (select 1 from platform.service_client_usage where day < ${oldestKept(now)}::date)
+       and not ${ranWithinADay(CLIENT_USAGE_PURGE_KIND, now)} as due`.execute(tx.db);
   if (!due.rows[0]?.due) return false;
   await enqueue(tx, registry, clock, {
     kind: CLIENT_USAGE_PURGE_KIND,
