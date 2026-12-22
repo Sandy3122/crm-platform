@@ -51,7 +51,10 @@ interface Page {
 beforeAll(async () => {
   t = await createTestDb({ appPoolSize: 6 });
   pg = await t.raw('postgres');
-  api = await startApi(new Database(t.config), clock, { permissions: platformPermissions() });
+  api = await startApi(new Database(t.config), clock, {
+    permissions: platformPermissions(),
+    logSink: (l) => lines.push(l),
+  });
   const logger = createLogger({ clock, destination: { write: (l: string) => lines.push(l) > 0 } as never });
   registry.register(feedSequencerKind(clock, () => registry));
   registerFeedPurge(registry, { clock, alert: feedPurgeAlert(logger, new MetricsRegistry()) });
@@ -279,6 +282,9 @@ describe('the feed id in the cursor', () => {
     await pg.query('delete from platform.feed_state where tenant_id = $1', [s.id]);
     const page = await read(s);
     expect(page).toEqual({ data: [], next_cursor: null, resume_cursor: expect.any(String) });
+    const said = lines.filter((l) => l.includes('"feed.missing"')).map((l) => JSON.parse(l));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatchObject({ level: 'warn', ref_type: 'tenant', ref_id: s.id });
     expect((await read(s, page.resume_cursor)).data).toEqual([]);
     await pg.query('insert into platform.feed_state (tenant_id) values ($1)', [s.id]);
     expect((await get(s, page.resume_cursor)).status).toBe(410);
