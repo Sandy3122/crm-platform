@@ -888,67 +888,97 @@ describe('the call list: restored bookings get no reminder (M11-18, PADR-058 D 4
   }
   const ahead = (days: number) => new Date(clock.now().getTime() + days * 86_400_000);
 
-  it('lists every restored active booking still to come, by id and time only; not a past, cancelled or never lost one, nor another clinic; a second run gives the same list', async () => {
+  /** the disaster: these bookings are gone with their attendees */
+  const lose = async (w: World, ids: string[]) => {
+    await loseSeats(w, ids);
+    await wipe.query('delete from platform.booking where tenant_id = $1 and id = any($2)', [w.tenantId, ids]);
+  };
+  const loseSeats = (w: World, ids: string[]) =>
+    wipe.query('delete from platform.booking_attendee where tenant_id = $1 and booking_id = any($2)', [
+      w.tenantId,
+      ids,
+    ]);
+
+  it('lists every active booking still to come by id and time only, the restored ones marked; no past or cancelled one, none of another clinic', async () => {
     const s = await world('calls');
     const other = await world('calls-other');
-    const soon = await booking(s, ahead(1));
+    // made out of time order, so the list's order is the query's
     const far = await booking(s, ahead(200));
+    const soon = await booking(s, ahead(1));
     const cancelled = await booking(s, ahead(2), 'cancelled');
     const kept = await booking(s, ahead(3));
+    const seatLost = await booking(s, ahead(4));
+    const noSeat = await booking(s, ahead(5)); // it had no attendee row at the export either
+    await loseSeats(s, [noSeat]);
     const theirs = await booking(other, ahead(1));
-    const expected = [
-      { bookingId: soon, startsAt: ahead(1) },
-      { bookingId: far, startsAt: ahead(200) },
-    ];
-
     const { id } = await takeExport(s);
-    const { id: otherExport } = await takeExport(other);
-    const lose = async (w: World, ids: string[]) => {
-      for (const table of ['booking_attendee', 'booking'])
-        await wipe.query(
-          `delete from platform.${table} where tenant_id = $1 and ${table === 'booking' ? 'id' : 'booking_id'} = any($2)`,
-          [w.tenantId, ids],
-        );
-      await maintenance(w.tenantId);
-    };
-    await lose(s, [soon, far, cancelled, s.bookingId]);
-    // the other clinic restores its own booking: its list has only that one
-    await lose(other, [theirs]);
-    const theirReport = await restoreTenant(deps(), {
-      tenantId: other.tenantId,
-      exportId: otherExport,
-      confirm: true,
-    });
-    expect(theirReport.callList).toEqual([{ bookingId: theirs, startsAt: ahead(1) }]);
+    await lose(s, [soon, far, cancelled, noSeat, s.bookingId]); // s.bookingId was yesterday
+    await loseSeats(s, [seatLost]);
+    await maintenance(s.tenantId);
 
     const dry = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: false });
     expect(dry.callList).toBeNull();
     const before = [await events(s.tenantId), await outbox(s.tenantId), await otherWork(s.tenantId)];
     const report = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
-    expect(report.perEntity.bookings).toBe(4);
+    expect(report.perEntity.bookings).toBe(5);
+    const expected = [
+      { bookingId: soon, startsAt: ahead(1), putBack: true },
+      { bookingId: kept, startsAt: ahead(3), putBack: false },
+      { bookingId: seatLost, startsAt: ahead(4), putBack: true },
+      { bookingId: noSeat, startsAt: ahead(5), putBack: true },
+      { bookingId: far, startsAt: ahead(200), putBack: true },
+    ];
     expect(report.callList).toEqual(expected);
-    expect(report.callList?.map((b) => b.bookingId)).not.toContain(kept);
+    expect(report.callList?.map((b) => b.bookingId)).not.toContain(theirs);
     expect([await events(s.tenantId), await outbox(s.tenantId), await otherWork(s.tenantId)]).toEqual(before);
 
-    // what the operator sees: the warning, the total, and per booking an id and a time, nothing about a person
+    // what the operator sees: the warning, the totals, and per booking an id and a time, nothing about a person
     const lines = callListLines(report.callList);
     expect(lines[0]).toContain('REMINDERS WERE NOT SET UP AGAIN');
-    expect(lines[1]).toContain('2 restored booking(s)');
-    expect(lines.slice(3, -1)).toEqual(expected.map((b) => `  ${b.bookingId}  ${b.startsAt.toISOString()}`));
+    expect(lines[1]).toContain('5 booking(s) still to come. This run put back 4 of them');
+    expect(lines[2]).toContain('bookings whose reminders are fine');
+    expect(lines.slice(4, -1)).toEqual(
+      expected.map((b) => `  ${b.bookingId}  ${b.startsAt.toISOString()}${b.putBack ? '  PUT BACK' : ''}`),
+    );
     const text = lines.join('\n');
     expect(text).not.toMatch(/Quillfeather|\+971/);
     for (const contactId of s.contactIds) expect(text).not.toContain(contactId);
 
-    // run again (a stopped run, or a lost list): nothing is loaded and the list is whole
-    const again = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
-    expect(again.perEntity.bookings).toBe(0);
-    expect(again.callList).toEqual(expected);
-
-    // a move: every future booking of the source is new in the target, so all of them are on its list
+    // a booking's seat comes back with the move too: every future booking of the source is on the target's list
     const target = await emptyTarget('calls');
     await maintenance(target.tenantId);
     const moved = await move(s, id, target.tenantId);
-    expect(moved.callList?.map((b) => b.bookingId)).toEqual([soon, kept, far]);
+    expect(moved.callList).toEqual(expected.map((b) => ({ ...b, putBack: true })));
+  });
+
+  it('a run that puts back only an attendee and then crashes: the second run still lists the booking, without change-feed entries too', async () => {
+    const s = await world('calls-crash');
+    const seatLost = await booking(s, ahead(5));
+    const whole = await booking(s, ahead(6));
+    const { id } = await takeExport(s);
+    await loseSeats(s, [seatLost]);
+    await lose(s, [whole]);
+    await maintenance(s.tenantId);
+    const crash = {
+      name: 'crash',
+      kinds: [],
+      run: async () => {
+        throw new Error('injected crash');
+      },
+    };
+    const input = { tenantId: s.tenantId, exportId: id, confirm: true };
+    await expect(restoreTenant({ ...deps(), rebuilds: [crash] }, input)).rejects.toThrow('injected crash');
+    // the seat is back, so the second run finds nothing to load; and the feed may have been purged meanwhile
+    expect(
+      await n(
+        'select count(*)::int as n from platform.booking_attendee where tenant_id = $1 and booking_id = $2',
+        [s.tenantId, seatLost],
+      ),
+    ).toBe(1);
+    await wipe.query('delete from platform.change_entry where tenant_id = $1', [s.tenantId]);
+    const report = await restoreTenant(deps(), input);
+    expect(report.perEntity.booking_attendees).toBe(0);
+    expect(report.callList?.map((b) => b.bookingId)).toEqual([seatLost, whole]);
   });
 });
 
