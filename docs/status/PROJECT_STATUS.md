@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-22 (M11 released; M12 planned and in progress, 0 of 19 build tasks done).
+Last updated: 2026-12-22 (M11 released; M12 planned and in progress, 0 of 24 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -53,24 +53,29 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | Task | What it does | Lane | Status |
 |---|---|---|---|
 | M12-01 | Own-words check | — | Waived |
-| M12-02 | Set reminders up again after a restore or move (patient safety) | A | To do |
+| M12-02a | A moved clinic can only live in one place, so no double reminders | A | To do |
+| M12-02b | Read Unite once before a restored clinic reopens | A | To do |
+| M12-02c | Set reminders up again after a restore or move (patient safety) | A | To do |
 | M12-03 | Export and restore: workflows, notification settings, templates | A | To do |
 | M12-04 | Export and restore: messages and messaging choices | A | To do |
 | M12-05 | Export and restore: forms, lead history, record links | A | To do |
-| M12-06 | Export and restore: booking details, connections, money, settings, access history | A | To do |
+| M12-06a | Export and restore: booking details, settings, access history | A | To do |
+| M12-06b | Export and restore: connected systems and money | A | To do |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups | C | To do |
 | M12-08 | A new clinic can only be created in the first state | C | Blocked: owner's yes |
 | M12-09 | Remove sign-in identities nobody uses any more | C | Blocked: owner's yes |
 | M12-10 | Feed: merge target, a position to resume from, daily clean-up | B | To do |
 | M12-11 | Feed: a partner sees only what it may see (closes a gap of A5) | B | To do |
-| M12-12 | Webhook endpoints: tables, permission, keys, routes | B | To do |
-| M12-13 | Webhook delivery: sign, send, retry, mark failing (closes a gap of A3) | B | To do |
+| M12-12a | Webhooks: the address check and the signature | B | To do |
+| M12-12b | Webhook endpoints: tables, permission, keys, routes | B | To do |
+| M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | To do |
 | M12-14 | Webhook history, replay, test ping | B | To do |
 | M12-15 | Settings screen for webhooks and partner usage | B | To do |
 | M12-16 | Usage per partner, deprecation notices | D | To do |
 | M12-17 | Partner API test list: map it and fill the gaps | D | To do |
 | M12-18 | API docs, style guide, partner guides, changelog | D | To do |
 | M12-19 | Sandbox clinic per partner | C | To do |
+| M12-21 | Erasing a person also clears raw and queued WhatsApp messages (privacy, built early) | C | To do |
 | M12-20 | Exit: partner test end to end, proofs, review, release | — | To do |
 
 M11, the last released milestone: task file `docs/build/TASKS-M11.md`, close note `docs/status/M11-CLOSE.md`.
@@ -83,9 +88,11 @@ owner's settings.
 | Pending item | Why it matters | Who acts |
 |---|---|---|
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
-| Reminders after a restore or a tenant move (patient safety) | The system prints a call list, but a person must check every booking until the automatic step is built (M12-02) | Build |
-| Complete the clinic export (messages, workflows, forms, settings and more) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-03 to M12-06) | Build |
-| Two changes to the database release gate, and the M12 migration commits | M12-08 and M12-09 wait for the first; the list is in `docs/build/TASKS-M12.md`, "Needs the owner's yes" | Owner |
+| Reminders after a restore or a tenant move (patient safety) | The system prints a call list, but a person must check every booking until the automatic step is built (M12-02a to 02c) | Build |
+| Complete the clinic export (messages, workflows, forms, settings and more) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-03 to M12-06b) | Build |
+| Erasing a person leaves their raw WhatsApp messages in the incoming store | Found in the M12 plan review; the erasure is not complete until M12-21 is built | Build |
+| How long to keep raw incoming messages once processed | Today they are kept for good; recommended 30 days | Owner |
+| Two changes to the database release gate, and one rule of the partner feed | M12-08, M12-09 and the last step of M12-11 wait for them; the list is in `docs/build/TASKS-M12.md`, "Needs the owner's yes" | Owner |
 | First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store | Owner |
 | Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
@@ -102,7 +109,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 ## What comes next
 
-1. Build M12, starting with M12-02 (reminders after a restore) and the complete clinic export.
+1. Build M12, starting with M12-02a to 02c (reminders after a restore), M12-21 (erasure) and the complete clinic export.
 2. Owner: answer "Needs the owner's yes" in `docs/build/TASKS-M12.md`.
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
    held up.
