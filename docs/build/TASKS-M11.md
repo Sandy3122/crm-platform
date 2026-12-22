@@ -403,13 +403,51 @@ references, inquiries, deals, tasks, conversations, bookings, audit rows and the
 that clash by name with the target's are left out.
 
 ## M11-13 Restore and move, part 2: the rest, derived data and A5 (1)
-Status: todo · Depends on: M11-12 · Migration: maybe · Decisions: PADR-021, 030
+Status: done (Claude Code, 2026-12-22; PR open, not merged; reviews pending: isolation-auditor, proof-runner) · Depends on: M11-12 · Migration: none · Decisions: PADR-021, 030
 Steps: inquiries, deals, tasks, conversations, bookings, audit (append-only); derived data rebuilt (relationships,
 reporting); Unite-owned fields re-fetched by the confirmation sweep; feed entries origin `restore`; the migration-origin
 writer of A5 (1).
-- [ ] Full round trip: every entity type's count matches.
-- [ ] A5 (1): every restored row has a feed entry with origin `restore`; a migration-origin write has origin `migration`.
+- [x] Full round trip: every entity type's count matches.
+  Evidence: test/restore-full.test.ts "criterion 1" (export -> move into an empty tenant -> export the target: per entity
+  the target's rows = its own + the source's, the documented skips equal its own; same SHA-256 for every entity with no
+  own rows and no cleared column; report.notLoaded empty; every part-2 entity had rows).
+- [x] A5 (1): every restored row has a feed entry with origin `restore`; a migration-origin write has origin `migration`.
+  Evidence: test/restore-full.test.ts "criterion 2 / A5 (1)" (each restored row of every feed entity type exactly one
+  `restore` entry and nothing else; an export of an older schema gets a data step: one `migration` entry per changed
+  row; a step naming a row it was not given is refused) and two real-path tests in test/proofs/a5-change-feed.test.ts
+  (a tenant move; applyDataMigration). No business event in any of them.
 Reviewers: isolation-auditor, migration-reviewer if a migration; proof-runner for A5.
+Built 2026-12-22 (branch `m11-13-restore-part2`, no migration): sinks next to each module's export sources (inquiry
+config, referrers, inquiries, stage history; products, deals, parties; tasks; conversations) and the platform's (booking
+services, resources, bookings, attendees, role assignments in place only, audit history); `RESTORE_REBUILDS` in
+src/app/tenant-export.ts run once after the last batch in one target transaction under the maintenance check: service
+relationship projection (directly), then queued through the owners' existing kinds: Contact, Company and Lead search
+rebuilds, the custom-field index backfill (new `requestFieldIndexRebuild`), the reporting rebuild `all` (new
+`enqueueRollupRebuild`), the Unite confirmation sweep (new `requestConfirmationSweep`: sweep windows due now). Every
+kind a rebuild may queue is checked before the first write. `src/platform/restore/migrate.ts`: `applyDataMigration`
+and `useDataMigrations` (no module step today). Report gains `notRestored` (memberships invite_again; service clients and
+WhatsApp connections reconnect; on a move role assignments invite_again), `migrated`, `rebuilt`. The CLI composes the
+kinds with buildRuntime + `registerRestoreRebuildKinds` and prints the new lines. Tests: restore-full 11, A5 +2;
+restore, export, a1-m11-export, lifecycle, erasure, erasure-api, a1 isolation, a1 pending, a6, unite-erasure green.
+Decisions taken (safest option; owner may revisit):
+1. Memberships are never loaded, in place either: the export leaves out the identity link (by design), and
+   `iam.membership.identity_id` is required, so a Membership cannot be written back; removal is a status, so in place
+   they are still there. Service clients are never loaded (their keys never leave). Reported, not silent.
+2. Audit rows on a move get an id derived from the target tenant and the original id (md5, as a uuid): the audit table's
+   key is the id alone, so the original id cannot exist twice; the same id on every run keeps a second move a no-op. In
+   place the original id is kept. Actor ids are kept as history (ids only).
+3. Inquiry stages, lost reasons, sources, products, booking services and resources clash on a natural key: left out like
+   roles (skipAnyConflict); Leads naming a left-out row wait as missing references (PADR-030: no invented records).
+4. The inquiry export gains `outcome_rule_version`/`outcome_rule_value` and the stage history `rule_version`/`rule_value`
+   (numbers): without them a Lead closed by inactivity breaks a CHECK and the whole restore would refuse load_failed.
+5. On a move the source's Membership ids are cleared on Leads, Deals, Tasks, Conversations (assignee), stage history
+   (who), Tasks (done_by) and Resources (the doctor's Membership), as M11-12 decided for consents and relationships.
+6. The custom-field index rebuild keeps the rows already there (the backfill upserts every stored value): deleting them
+   first could let a unique field take a duplicate between maintenance end and the backfill.
+Gaps (open, for the owner's list): booking resource links (`platform.booking_resource`), resource occupancy and the
+Unite booking links (`platform.booking_external_link`) are not exported, so a restored booking has no doctor, no
+double-booking slot and no Unite link (the confirmation sweep may then raise attention items for it); message bodies
+are not exported (M11-11 accepted gap); a data step exists only as a test step (no export format change yet).
 
 ## M11-14 Offboarding with the human gate
 Status: todo · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
