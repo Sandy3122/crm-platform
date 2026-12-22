@@ -488,7 +488,7 @@ Reviewers: isolation-auditor.
 Status: in review 2026-12-23 (Claude Code; branch `m12-08-provisioner-first-state`; schema 76, migration not committed yet; owner's yes given 2026-12-22) · Depends on: M12-02a (coordinator's choice of 2026-12-23, not an owner answer: M12-19 was only the lane order; the rule is about the database and M12-19 builds on it) · Migration: yes · Decisions: PADR-019, 021, 031
 Steps: replace the policy check with `state = 'provisioning'`; the matching line in `tools/checks/db-catalog.ts`.
 - [x] An insert in state `active`, `suspended`, `offboarding` or `deleted` by `crm_provisioner` is refused by the database.
-  (`test/tenant-first-state.test.ts`, all three tests)
+  (`test/tenant-first-state.test.ts`, the first three tests)
 - [x] Signup and `ops:create-tenant` still work. (`test/signup.test.ts`, `test/ops-create-tenant.test.ts`; the seed:
   `test/dev-seed.test.ts`.) The sandbox command does not exist yet: that part moved to M12-19.
 Reviewers: migration-reviewer, isolation-auditor.
@@ -497,6 +497,10 @@ Found while building: the policy alone does not close the gap. Policies of the s
 also accepts an insert of the row whose id is the tenant in the context, in any state. The application's helper inserts exactly
 that way. So the insert trigger of M12-02a (`tenant_insert_guard`) now refuses every other state too, for every writer. The third
 test shows both halves: what the policy holds by itself, and the case only the trigger holds.
+Added after the reviews: the trigger also refuses a new row with `mode` other than `normal` or any value for maintenance, suspension,
+decision date, offboarding, deletion or restore. Left free: `clinic_phone` (a setting), `created_at` and `state_changed_at` (they
+have defaults and decide nothing). The fourth test compares its list with the table's real columns, so a new column (`kind` of
+M12-19) must be put on one side. Follow-up for the owner (limit `tenant_self` to SELECT): `docs/status/STAGE17.md` number 101.
 
 ## M12-09 Remove sign-in identities nobody uses any more
 Status: todo (owner's yes given 2026-12-22; the exact `db-catalog.ts` lines are shown in the pull request and in chat, the merge does not wait) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
