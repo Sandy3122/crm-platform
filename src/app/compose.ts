@@ -83,6 +83,7 @@ import { RateLimiter } from '../platform/http/rate-limit.ts';
 import { type ApiServer, buildServer, passkeySite } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { createInviteService } from '../platform/identity/invite.ts';
+import type { SignupService } from '../platform/identity/signup.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import {
@@ -356,6 +357,11 @@ export function composeApi(deps: {
    * M10-13a: also the invite mail; staff invites are served only with the identity keys and a mailer.
    */
   mailer?: Mailer;
+  /**
+   * M11-15: self-serve signup (/v1/signup/*), built by main.ts (`createSignupService`: it provisions through provision.ts,
+   * which itself uses this file, so it cannot be built here); absent = the routes are not served.
+   */
+  signup?: SignupService;
 }): ComposedApi {
   const { db, config, log, clock } = deps;
   // M10-13a (review HIGH-1): production refuses to start without staff invites rather than answer 404 to every invite
@@ -455,6 +461,7 @@ export function composeApi(deps: {
     publisherRemoved: runtime.notices.publisherRemoved,
     ...(deps.identity ? { identity: deps.identity } : {}),
     ...(invites ? { invites } : {}),
+    ...(deps.signup ? { signup: deps.signup } : {}),
     // M10-04 (PADR-091): TOTP secrets under their own key; wrong codes counted under the identity HMAC key; the change
     // notice through the sign-in mailer (an event code when it fails, never the address)
     secondFactor: {
