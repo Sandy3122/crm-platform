@@ -94,6 +94,25 @@ export interface Reporting {
   ensureWeeklyRebuild(tx: TenantTx, correlationId: string): Promise<boolean>;
 }
 
+/**
+ * Queue a rebuild of every key (`all`) or of the last three months (`recent`), coalesced with one already waiting. The
+ * engine's own `enqueueRebuild`; exported for a caller that has the registry but not the engine (M11-13: a restore).
+ */
+export async function enqueueRollupRebuild(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  scope: 'all' | 'recent',
+  correlationId: string,
+): Promise<void> {
+  await enqueue(tx, registry, clock, {
+    kind: ROLLUP_REBUILD_KIND,
+    correlationId,
+    refType: `rebuild_${scope}`,
+    dedupeKey: `rebuild:${scope}`,
+  });
+}
+
 /** The next 02:00 UTC strictly after `now`. */
 export function nextNightly(now: Date): Date {
   const t = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), NIGHTLY_HOUR_UTC);
@@ -166,12 +185,7 @@ export function createReporting(deps: ReportingDeps): Reporting {
   }
 
   async function enqueueRebuild(tx: TenantTx, scope: 'all' | 'recent', correlationId: string): Promise<void> {
-    await enqueue(tx, registry, clock, {
-      kind: ROLLUP_REBUILD_KIND,
-      correlationId,
-      refType: `rebuild_${scope}`,
-      dedupeKey: `rebuild:${scope}`,
-    });
+    await enqueueRollupRebuild(tx, registry, clock, scope, correlationId);
   }
 
   // One perpetual schedule item per tenant and kind. The nightly and the weekly take the same per-tenant advisory lock,

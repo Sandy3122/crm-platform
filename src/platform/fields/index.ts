@@ -332,6 +332,38 @@ export interface FieldDefinitionChange {
   retireOptionIds?: string[];
 }
 
+/**
+ * M11-13 (PADR-021 step 4, after a restore or a move): the records' custom values were written back as exported, past
+ * the writer that keeps `platform.field_value_index`. Every active indexed field (filterable or unique) is marked "index
+ * building" and its backfill queued, exactly as when `filterable` is switched on, except that the rows already there
+ * stay (the backfill upserts every stored value, so the live rows are rewritten with what they already hold and the
+ * restored records gain theirs). Until the backfill clears the mark, readers of the field answer "not ready". A field
+ * already marked has its backfill queued or running and is left to it. Returns the field ids queued.
+ */
+export async function requestFieldIndexRebuild(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  correlationId: string,
+): Promise<string[]> {
+  const marked = await sql<{ id: string }>`
+    update platform.field_definition
+       set validation = coalesce(validation, '{}'::jsonb) || jsonb_build_object(${INDEX_BUILD_KEY}::text, jsonb_build_object('after', null))
+     where status = 'active' and (filterable or is_unique)
+       and not (coalesce(validation, '{}'::jsonb) ? ${INDEX_BUILD_KEY}::text)
+    returning id`.execute(tx.db);
+  const ids = marked.rows.map((r) => r.id).sort();
+  for (const id of ids)
+    await enqueue(tx, registry, clock, {
+      kind: FIELD_INDEX_BACKFILL_KIND,
+      refType: 'field_definition',
+      refId: id,
+      orderingKey: backfillKey(id),
+      correlationId,
+    });
+  return ids;
+}
+
 export async function updateFieldDefinition(
   tx: TenantTx,
   clock: Clock,
