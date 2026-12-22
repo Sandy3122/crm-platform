@@ -9,6 +9,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ApiError, fieldMessage, problemMessage } from '@/api/errors';
 import { signupOptions, startSignup, verifySignup } from '@/api/signup';
+import { useAnnouncer } from '@/components/patterns/announcer';
 import { authLinkClass } from '@/components/patterns/auth-link';
 import { FormErrorSummary, FormField } from '@/components/patterns/form-pattern';
 import { ErrorState } from '@/components/patterns/states';
@@ -72,7 +73,7 @@ function startMessage(f: StartFailure, locale: string, leftover: boolean): strin
 function verifyMessage(f: VerifyFailure, locale: string): string {
   switch (f.kind) {
     case 'not_offered':
-      return NOT_OFFERED();
+      return RESEND_NOT_OFFERED(); // on the code step there is no country field: point to the way back
     case 'refused':
       return t(
         'signup.code.refused',
@@ -87,17 +88,21 @@ function verifyMessage(f: VerifyFailure, locale: string): string {
   }
 }
 
+const CODE_REQUIRED = () => t('signup.code.required', 'Enter the 6-digit code from the e-mail.');
 const NOT_OFFERED = () =>
   t('signup.country.notOffered', 'We cannot open a workspace in that country yet. Choose another.');
+
+const RESEND_NOT_OFFERED = () =>
+  t(
+    'signup.resend.notOffered',
+    'We cannot open a workspace in that country yet. Choose Change details to pick another.',
+  );
 
 // a refused "send a new code" on the code step has no country field to show it on: it goes in the summary, with the way back
 function resendMessage(f: StartFailure, locale: string): string | null {
   switch (f.kind) {
     case 'not_offered':
-      return t(
-        'signup.resend.notOffered',
-        'We cannot open a workspace in that country yet. Choose Change details to pick another.',
-      );
+      return RESEND_NOT_OFFERED();
     case 'fields':
       return t(
         'signup.resend.fields',
@@ -124,6 +129,7 @@ export function Component() {
   const [resendAt, setResendAt] = useState(0);
   const waitS = useSecondsLeft(resendAt);
   const codeInput = useRef<HTMLInputElement>(null);
+  const { announce, region } = useAnnouncer();
 
   const options = useQuery({ queryKey: ['signup', 'options'], queryFn: signupOptions, staleTime: 60_000 });
   const countries = options.data ? countryOptions(options.data.countries, locale) : [];
@@ -190,7 +196,13 @@ export function Component() {
   }, [send.error]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: as above
   useEffect(() => {
-    if (verify.error && !refused) summaryRef.current?.focus();
+    if (!verify.error) return;
+    if (!refused) summaryRef.current?.focus();
+    // after Enter the focus is already in the input and nothing would be read: say it. After a button press the focus
+    // moves to the input (below), which reads its own error: not said twice
+    else if (document.activeElement === codeInput.current)
+      announce(verifyMessage({ kind: 'refused' }, locale));
+    if (verifyFailure?.kind === 'not_offered') void options.refetch(); // the list changed: read it again
   }, [verify.error]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: as above
   useEffect(() => {
@@ -233,7 +245,12 @@ export function Component() {
     if (verify.isPending) return;
     const bad = !CODE.test(code);
     setCodeProblem(bad);
-    if (bad) return nudgeTo('code');
+    if (bad) {
+      // Enter in the input: focus is already there, so nothing would be read; a button press moves focus to the
+      // input, which reads its error itself
+      if (document.activeElement === codeInput.current) announce(CODE_REQUIRED());
+      return nudgeTo('code');
+    }
     setResent(false);
     verify.mutate();
   };
@@ -254,7 +271,7 @@ export function Component() {
     return p ? required : undefined;
   };
   const codeError = codeProblem
-    ? t('signup.code.required', 'Enter the 6-digit code from the e-mail.')
+    ? CODE_REQUIRED()
     : refused
       ? verifyMessage({ kind: 'refused' }, locale)
       : undefined;
@@ -294,6 +311,7 @@ export function Component() {
             )}
           </div>
         </div>
+        {region}
 
         {step === 'details' && options.isPending && (
           <div
@@ -363,6 +381,7 @@ export function Component() {
               placeholder={t('signup.country.placeholder', 'Choose a country')}
               value={details.country}
               options={countries}
+              isRequired
               onChange={(v) => set('country', { country: v })}
               error={fieldProblem(
                 'country',
