@@ -3,6 +3,7 @@
 // milestone close; not run per task. Four tests, within the budget. Synthetic values only; nothing here is a person.
 import { type BrowserContext, test as base, expect, type Page } from '@playwright/test';
 import { SESSION } from './fixtures';
+import { announcer, heard, recordAnnouncements } from './support/announcer';
 import { mockApi } from './support/synthetic';
 
 const PROBLEM_401 = { type: 'about:blank', title: 'Unauthorized', status: 401, code: 'unauthenticated' };
@@ -146,6 +147,29 @@ base.describe('signup pages', () => {
     await expect(page.getByText('That code is wrong, used or expired')).toHaveCount(0);
     await page.getByRole('button', { name: 'Change details' }).click();
     await expect(page.getByLabel('Clinic name')).toHaveValue(CLINIC);
+  });
+
+  base('an incomplete or refused code after Enter is announced in the live region, again on the same refusal', async ({
+    page,
+    context,
+  }) => {
+    await mockApi(page, {});
+    await fakeSignup(page, context, { verify: [{ status: 401 }, { status: 401 }] });
+    await page.goto('/signup');
+    await fillDetails(page);
+    await page.getByRole('button', { name: 'Send code' }).click();
+    await expect(page.getByLabel('Code')).toBeFocused();
+    await expect(announcer(page)).toHaveCount(1); // in the page before any message arrives
+    await recordAnnouncements(page);
+    await page.keyboard.type('123');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => heard(page)).toEqual(['Enter the 6-digit code from the e-mail.']);
+    await page.keyboard.type('456');
+    await page.keyboard.press('Enter');
+    const refusal = /That code is wrong, used or expired/;
+    await expect(announcer(page)).toHaveText(refusal);
+    await page.keyboard.press('Enter'); // the same code again, refused again, said again
+    await expect.poll(async () => (await heard(page)).filter((m) => refusal.test(m))).toHaveLength(2);
   });
 
   base('sign-in and signup link to each other', async ({ page, context }) => {
