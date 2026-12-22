@@ -109,7 +109,28 @@ export interface LoadResult {
 export interface RestoreAttention {
   count: number;
   ids: string[];
+  /** waiting_runs_ended only: every one of those runs, the earliest due first; never cut */
+  runs?: EndedRun[];
 }
+
+/** An automation run that was waiting in the export and is stored as ended. Ids, codes and times only. */
+export interface EndedRun {
+  runId: string;
+  workflowId: string;
+  /** the record the run is about: booking, contact, inquiry, task or deal */
+  recordType: string;
+  recordId: string;
+  /** the step it stood on (its id in the workflow); null when the export does not hold that version */
+  stepId: string | null;
+  /** when that step was due, as the export knew it; null when it was not worked out yet */
+  dueAt: Date | null;
+  /** due before the load: what comes after the step may have happened late, or in the old clinic, or not at all */
+  alreadyDue: boolean;
+}
+
+/** The earliest due first; one without a due time before all others, because nobody can tell. */
+export const byDue = (a: EndedRun, b: EndedRun): number =>
+  (a.dueAt?.getTime() ?? 0) - (b.dueAt?.getTime() ?? 0) || (a.runId < b.runId ? -1 : 1);
 
 /** What a sink is told about the run (M11-13). */
 export interface LoadCtx {

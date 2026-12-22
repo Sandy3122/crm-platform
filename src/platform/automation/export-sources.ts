@@ -3,10 +3,19 @@
 //
 // A restore puts history back as history. A run that was waiting when the export was made is stored as ended, with the
 // reason `restored`, and no timer is queued for it: the visit may have changed since, and in a move the step may already
-// have run in the old clinic. The report counts these runs. A run that is still live in the tenant is never touched.
+// have run in the old clinic. The report lists every one of these runs. A run that is still live in the tenant is never touched.
 import { sql } from '../db/index.ts';
 import { type ExportSource, tableSource } from '../export/core.ts';
-import { type RestoreAttention, type RestoreSink, sourceOf, tableSink } from '../restore/core.ts';
+import {
+  byDue,
+  type EndedRun,
+  type LoadCtx,
+  type RestoreAttention,
+  type RestoreSink,
+  sourceOf,
+  tableSink,
+} from '../restore/core.ts';
+import { type Step, SYNC_CANCEL_GRACE_MS, type WorkflowDefinition } from './engine.ts';
 
 /** The end reason of a run that was waiting in the export. M12-02c: such a run does not count as a reminder done. */
 export const RUN_RESTORED = 'restored';
@@ -135,6 +144,58 @@ function workflowSink(): RestoreSink {
   };
 }
 
+interface Pinned {
+  steps: readonly Step[];
+  syncGraceMs: number;
+  triggerEvent: string;
+}
+
+/** The definition each run was bound to, from the export: its version's, or the live one when it is that version. */
+function pinnedDefinitions(ctx: LoadCtx): (run: Record<string, unknown>) => Pinned | undefined {
+  const byVersion = new Map<string, Record<string, unknown>>();
+  for (const w of ctx.exportRows.get('workflows') ?? []) byVersion.set(`${w.id}:${w.version}`, w);
+  for (const v of ctx.exportRows.get('workflow_versions') ?? [])
+    byVersion.set(`${v.workflow_id}:${v.version}`, v);
+  return (run) => {
+    const row = byVersion.get(`${run.workflow_id}:${run.workflow_version}`);
+    const definition = row?.definition as WorkflowDefinition | undefined;
+    if (!row || !Array.isArray(definition?.steps)) return undefined;
+    return {
+      steps: definition.steps,
+      syncGraceMs: definition.syncGraceMs ?? 0,
+      triggerEvent: String(row.trigger_event),
+    };
+  };
+}
+
+/** One ended run for the clinic's list: the step it stood on and when that was due, by the engine's own rules. */
+function endedRun(run: Record<string, unknown>, pinned: Pinned | undefined, now: Date): EndedRun {
+  const step = pinned?.steps[Number(run.step_index)];
+  const after = (from: unknown, ms: number): Date => new Date(new Date(String(from)).getTime() + ms);
+  let dueAt: Date | null = null;
+  if (pinned && step) {
+    if (run.grace_pending === true)
+      dueAt = after(
+        run.created_at,
+        Math.max(pinned.syncGraceMs, pinned.triggerEvent === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0),
+      );
+    else if (step.type === 'wait_anchor' || step.type === 'wait' || step.type === 'wait_event') {
+      const ms =
+        step.type === 'wait_anchor' ? step.offsetMs : step.type === 'wait' ? step.durationMs : step.timeoutMs;
+      if (run.anchor_value) dueAt = after(run.anchor_value, ms); // else the run had only just reached it
+    } else dueAt = after(run.updated_at, 0); // an action or a condition that was held: due when the run got there
+  }
+  return {
+    runId: String(run.id),
+    workflowId: String(run.workflow_id),
+    recordType: String(run.entity_type),
+    recordId: String(run.entity_id),
+    stepId: step?.id ?? null,
+    dueAt,
+    alreadyDue: dueAt !== null && dueAt <= now,
+  };
+}
+
 /** The runs, after the records they are about. See the note at the top of the file for a run that was waiting. */
 function runSink(): RestoreSink {
   const base = tableSink(src('workflow_runs'), {
@@ -171,21 +232,30 @@ function runSink(): RestoreSink {
         ctx,
       );
       if (waiting.length === 0) return loaded;
-      // read back, not counted from this insert: a second run of a stopped load reports the same
-      const ended = (
-        await sql<{ workflow_id: string; n: number }>`
-          select workflow_id, count(*)::int as n from platform.workflow_run
-           where id = any(${idsOf(waiting)}::uuid[]) and state = 'exited' and reason = ${RUN_RESTORED}
-           group by 1 order by 1`.execute(tx.db)
-      ).rows;
+      // read back, not taken from this insert: a second run of a stopped load reports the same
+      const ended = new Set(
+        (
+          await sql<{ id: string }>`
+            select id from platform.workflow_run
+             where id = any(${idsOf(waiting)}::uuid[]) and state = 'exited' and reason = ${RUN_RESTORED}`.execute(
+            tx.db,
+          )
+        ).rows.map((r) => r.id),
+      );
+      const definitionOf = pinnedDefinitions(ctx);
+      const runs = waiting
+        .filter((r) => ended.has(String(r.id)))
+        .map((r) => endedRun(r, definitionOf(r), ctx.now))
+        .sort(byDue);
       const attention: Record<string, RestoreAttention> =
-        ended.length === 0
+        runs.length === 0
           ? {}
           : {
               /** ids: the workflows of those runs */
               waiting_runs_ended: {
-                count: ended.reduce((sum, e) => sum + e.n, 0),
-                ids: ended.map((e) => e.workflow_id),
+                count: runs.length,
+                ids: [...new Set(runs.map((r) => r.workflowId))].sort(),
+                runs,
               },
             };
       return { ...loaded, attention };

@@ -56,6 +56,7 @@ import { type MoveMark, moveMarkOf, NEW_IN_MAINTENANCE } from '../tenancy/moved-
 import { markRestored, tenantStateAndMode } from '../tenancy/restore-marker.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import {
+  byDue,
   checkSinks,
   type LoadResult,
   type NotRestoredReason,
@@ -566,6 +567,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           attention[code] = {
             count: (so?.count ?? 0) + a.count,
             ids: [...new Set([...(so?.ids ?? []), ...a.ids])],
+            ...(a.runs || so?.runs ? { runs: [...(so?.runs ?? []), ...(a.runs ?? [])].sort(byDue) } : {}),
           };
         }
         const held = loaded.held ?? [];
