@@ -9,13 +9,15 @@ export interface NotExportedCategory {
   /** in plain words, for the operator and the clinic */
   what: string;
   tables: readonly string[];
+  /** `schema.table.column`: clinic data in a table the export does carry, in a column it leaves out */
+  columns?: readonly string[];
 }
 
 /** The clinic's own records and settings that a deletion destroys and the export does not hold. */
 export const NOT_EXPORTED: readonly NotExportedCategory[] = [
   {
     code: 'messages',
-    what: 'message bodies and history: what was sent and received on WhatsApp',
+    what: 'message bodies and history: what was sent and received on WhatsApp, and the advert a conversation came from',
     tables: [
       'conversation.message_stub',
       'conversation.conversation_identifier',
@@ -24,6 +26,7 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
       'inbound.message_outbox',
       'inbound.whatsapp_conversation',
     ],
+    columns: ['conversation.conversation.first_touch'],
   },
   {
     code: 'messaging_choices',
@@ -97,7 +100,7 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
   },
   {
     code: 'connected_system_setup',
-    what: 'Unite connection, mappings and sync history, Meta Page connections',
+    what: 'Unite connection, mappings and sync history, the visit type text of Unite appointments, Meta Page connections',
     tables: [
       'platform.unite_connection',
       'platform.location_booking_connection',
@@ -107,6 +110,7 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
       'platform.external_operation',
       'inbound.meta_page_connection',
     ],
+    columns: ['platform.booking_external_link.visit_type_raw'],
   },
   {
     code: 'money_and_referrals',
@@ -135,6 +139,31 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     ],
   },
 ];
+
+/** Columns the export leaves out of a table it carries that hold no clinic data, each with the reason. */
+export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
+  'platform.location.schedule_version': 'a counter that orders changes to the opening hours',
+  'iam.membership.identity_id':
+    "the link to the person's platform-wide sign-in, which the deletion does not remove",
+  'iam.service_client.public_jwk': 'key material',
+  'iam.service_client.previous_public_jwk': 'key material',
+  'iam.service_client.previous_key_thumbprint': 'names a replaced key',
+  'iam.service_client.previous_key_expires_at': 'when a replaced key stops working',
+  'iam.service_client.row_version': 'a change counter',
+  'inbound.whatsapp_connection.last_event_at': 'connection health',
+  'inbound.whatsapp_connection.silence_alert_open': 'connection health',
+  'inbound.whatsapp_connection.route_id': 'webhook routing inside this platform',
+  'inbound.whatsapp_connection.previous_route_id': 'webhook routing inside this platform',
+  'inbound.whatsapp_connection.provider_webhook_id': "the provider's id of this platform's webhook",
+  'inbound.whatsapp_connection.webhook_token_digest': 'secret material',
+  'inbound.whatsapp_connection.secret_ref': 'a reference to a secret',
+  'inquiry.inquiry.outcome_workflow_id':
+    'an id of a workflow run, meaningless without the workflows (listed above)',
+  'inquiry.inquiry.outcome_workflow_version': 'the version of that workflow',
+  'inquiry.stage_change.inactivity_change_id': 'an id of an inactivity change (listed above)',
+  'task.task.workflow_run_id': 'an id of a workflow run (listed above)',
+  'task.task.execution_key': 'stops an automation step from making the same Task twice',
+};
 
 /**
  * Tenant tables that are left out on purpose and that the clinic does not lose as records (PADR-030): sign-in material,

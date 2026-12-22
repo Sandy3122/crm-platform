@@ -3,5 +3,10 @@
 // export does not carry (the offboarding deletion asks the operator to accept it).
 export * from './core.ts';
 export { tenantExportCleanupKind, tenantExportKind } from './kind.ts';
-export { NOT_CLINIC_RECORDS, NOT_EXPORTED, type NotExportedCategory } from './not-exported.ts';
+export {
+  NOT_CLINIC_COLUMNS,
+  NOT_CLINIC_RECORDS,
+  NOT_EXPORTED,
+  type NotExportedCategory,
+} from './not-exported.ts';
 export { platformExportSources } from './sources.ts';
