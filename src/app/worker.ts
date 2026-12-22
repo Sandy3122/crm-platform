@@ -21,6 +21,7 @@ import {
 } from '../modules/task/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
 import { ensureUsageDailyNotice } from '../platform/automation/usage-notice.ts';
+import { ensureBillingRenewalSweep, listDecisionDue } from '../platform/billing/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
@@ -57,6 +58,7 @@ import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
+import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
@@ -117,6 +119,13 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   runtime.notices.notify = engineNoticeTasks({ clock, registry: runtime.registry });
   // M11-04: the usage notices: the daily 100 % sweep and the e-mail items, sent here (addresses read at send time)
   registerUsageNotices(runtime, {
+    clock,
+    mailer: d.mailer,
+    keys: config.identity,
+    appOrigin: passkeySite(config.webauthn, config.production).origin,
+  });
+  // M11-06: the renewal reminders: the daily sweep and the e-mail items, sent here (addresses read at send time)
+  registerBillingNotices(runtime, {
     clock,
     mailer: d.mailer,
     keys: config.identity,
@@ -347,6 +356,7 @@ if (import.meta.main) {
     const c = (e as { code?: unknown }).code;
     return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
   };
+  let decisionDueLoggedOn = '';
   const armSweeps = async () => {
     // first: the locked admin role of every tenant gets the permissions this build added (M10-12); never throws per tenant
     await keepAdminRolesCurrent(db, fencePermissions, baseLog).catch((e) =>
@@ -385,6 +395,16 @@ if (import.meta.main) {
           .with({ tenantId: t.id, correlationId })
           .warn('usage.daily_notice_arm_failed', { error_code: errorCode(e) });
       }
+      // M11-06: a tenant whose last bundle ends in 30, 7 or 1 days gets its renewal reminder (armed only when due)
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureBillingRenewalSweep(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('billing.renewal_arm_failed', { error_code: errorCode(e) });
+      }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {
         await db.withTenant(t.id, (tx) =>
@@ -413,6 +433,18 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
+      }
+    }
+    // M11-06 (PADR-097 point 6): once a day, the operator alert for the decision-due list: a count only (the ids come
+    // from `npm run ops:decision-due`). Nothing changes any tenant's state; suspension stays the operator command.
+    const today = systemClock.now().toISOString().slice(0, 10);
+    if (decisionDueLoggedOn !== today) {
+      try {
+        const due = await listDecisionDue(db, systemClock);
+        decisionDueLoggedOn = today;
+        if (due.length > 0) log.warn('billing.decision_due', { count: due.length });
+      } catch (e) {
+        log.warn('billing.decision_due_failed', { error_code: errorCode(e) });
       }
     }
     // every live messaging connection has its three check chains (a new one, or one whose item died, is armed again)

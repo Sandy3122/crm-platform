@@ -49,6 +49,7 @@ export {
   loadGrants,
   OPERATOR_SUPPORT_PERMISSIONS,
 } from './grants.ts';
+export { tenantWideHolders } from './holders.ts';
 export {
   type BackfillResult,
   backfillRoleTemplates,

@@ -184,7 +184,7 @@ react-aria's control words for languages the app does not offer (the app always 
 `main.tsx:49`), total 556.5 kB.
 
 ## M11-06 Billing: bundles, invoices, renewal reminders (manual adapter)
-Status: todo · Depends on: M11-05 · Migration: yes · Decisions: PADR-066, 097, 031
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-05 · Migration: yes (000065) · Decisions: PADR-066, 097, 031
 Steps: `src/platform/billing` (port + manual adapter); `platform.tenant_bundle` (term 3/6/12 by check, starts_on,
 ends_on, payment state) and `platform.tenant_invoice` (number from ONE platform-wide sequence with unique(tenant_id,
 number); period; amount in minor units; currency; state); tenant tables with RLS forced; app role SELECT only; written
@@ -192,11 +192,24 @@ only by `tools/ops/record-bundle.ts` (operator, dry run, audited; corrections ar
 `billing.view`; `GET /v1/billing` (bundle, days left, invoices). A daily work kind sends reminders at 30, 7 and 1 days
 before the end (Task + `sendAdminNotice`, once each under a unique key) and, when a bundle ended with no successor,
 lists the tenant as decision-due (`tools/ops/decision-due.ts`, plus a daily operator log alert). Never suspends.
-- [ ] Controllable clock: reminders on exactly days -30, -7, -1, once each; none when a renewal bundle exists.
-- [ ] Bundle end puts the tenant on the decision-due list and leaves its state `active`.
-- [ ] Isolation triple on `/v1/billing`; refused without `billing.view`; the app role cannot write bundles or invoices.
-- [ ] No card-data column exists (schema check in the test).
+- [x] Controllable clock: reminders on exactly days -30, -7, -1, once each; none when a renewal bundle exists.
+- [x] Bundle end puts the tenant on the decision-due list and leaves its state `active`.
+- [x] Isolation triple on `/v1/billing`; refused without `billing.view`; the app role cannot write bundles or invoices.
+- [x] No card-data column exists (schema check in the test).
+Evidence: `test/billing.test.ts` (16 tests: criteria 1-4, the operator command, one platform-wide invoice sequence
+under concurrency, add-only corrections and payments, refusals that write nothing, no personal data) and
+`test/proofs/a1-m11-billing.test.ts` (15 tests: bundle, invoice, payment and notice tables).
+Design as built: corrections and payments only ADD rows (the provisioner may not read tenant rows): a replaced row
+reads as void because a newer row points to it; a payment is a row in `platform.tenant_bundle_payment` and never
+re-issues the invoice. Reminders keep running while a tenant is suspended (that is how it renews) and hold in
+maintenance. A missed sweep day still sends that reminder later in the same window, once.
 Reviewers: isolation-auditor, migration-reviewer.
+Review 2026-12-22: migration-reviewer COMMIT AFTER FIXES; isolation-auditor MERGE AFTER FIXES. Fixed with tests: the
+payment table (a payment no longer re-issues an invoice), `unknown_tenant` checked first (dry run too), a correction
+naming another tenant's bundle refused with nothing written (plus the composite key), `overlapping_bundle`, no
+self-replacement, decision-due carries on past one tenant's error, the command prints the invoice number not the
+amount, the notice table's proof made unconditional. Noted, not changed: one platform-wide invoice sequence lets a
+tenant estimate platform volume from gaps (PADR-097 point 2); invoice survival after offboarding is noted in M11-14.
 
 ## M11-07 Suspension behaviour: patient protection and the holding reply
 Status: todo · Depends on: M11-06 · Migration: yes · Decisions: PADR-031 (Part 2 :467-469), 098, 045, 035
@@ -297,6 +310,9 @@ inbound parked); invoice records kept (PADR-097); tombstone (state deleted, id n
 - [ ] After step 5 no tenant-scoped table holds a row of that tenant (catalogue-driven) except kept invoices, and its id
   cannot be provisioned again; another tenant's data is untouched.
 - [ ] An inbound webhook for the deleted tenant is parked, not processed.
+Note from the M11-06 migration review: `platform.tenant_invoice` keeps foreign keys to `platform.tenant` and to
+`platform.tenant_bundle`, so offboarding must keep the tenant row and the bundles (or a later migration relaxes those
+keys); an invoice stores no snapshot of whom it was for and identifies only by `tenant_id` after deletion.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M11-15 Self-serve signup (backend)

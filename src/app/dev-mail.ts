@@ -30,7 +30,12 @@ export function createDevFileMailer(file: string): Mailer {
     sendSecondFactorChanged: ({ to, change }: SecondFactorChangedMail) =>
       write(to, `to: ${to}\nsecond factor: ${change}\n`),
     // codes and numbers only, like the real notice
-    sendAdminNotice: ({ to, kind, facts }: AdminNoticeMail) =>
-      write(to, `to: ${to}\nnotice: ${kind}\nlimit: ${facts.limit}\npercent: ${facts.percent}\n`),
+    sendAdminNotice: (m: AdminNoticeMail) =>
+      write(
+        m.to,
+        'endsOn' in m.facts
+          ? `to: ${m.to}\nnotice: ${m.kind}\nends on: ${m.facts.endsOn}\n`
+          : `to: ${m.to}\nnotice: ${m.kind}\nlimit: ${m.facts.limit}\npercent: ${m.facts.percent}\n`,
+      ),
   };
 }

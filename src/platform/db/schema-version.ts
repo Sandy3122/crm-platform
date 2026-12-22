@@ -35,7 +35,9 @@
 // it with platform.plan (PADR-097), which schema 62 does not have, so this build would fail (42P01) on 62.
 // M11-04: both move to 64. The 100% usage crossing and the daily usage notice write platform.usage_counter.last_notice_on,
 // which schema 63 does not have, so this build would fail (42703) on 63.
-export const SUPPORTED_SCHEMA = { min: 64, latest: 64 } as const;
+// M11-06: both move to 65. The daily renewal sweep and GET /v1/billing read platform.tenant_bundle and
+// platform.tenant_invoice (PADR-097), which schema 64 does not have, so this build would fail (42P01) on 64.
+export const SUPPORTED_SCHEMA = { min: 65, latest: 65 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

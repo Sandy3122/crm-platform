@@ -518,6 +518,52 @@ export interface TenantPlanTable {
   updated_by: string;
 }
 
+/** M11-06 (PADR-097): a recorded bundle; append only (a correction is a new row naming the replaced one); crm_app reads only */
+export interface TenantBundleTable {
+  tenant_id: TenantId;
+  id: string;
+  term_months: 3 | 6 | 12;
+  /** dates as yyyy-mm-dd text on write; read them with ::text (a pg date parses to local midnight) */
+  starts_on: ColumnType<Date, string, never>;
+  ends_on: ColumnType<Date, string, never>;
+  payment_state: 'recorded_paid' | 'recorded_unpaid' | 'void';
+  replaces_id: ColumnType<string | null, string | null | undefined, never>;
+  recorded_at: ColumnType<Date, Date, never>;
+  recorded_by: ColumnType<string, string, never>;
+}
+
+/** M11-06 (PADR-097): the CRM's own invoice record; number from platform.invoice_number_seq; append only */
+export interface TenantInvoiceTable {
+  tenant_id: TenantId;
+  id: string;
+  number: ColumnType<string, string | number, never>;
+  bundle_id: ColumnType<string, string, never>;
+  period_start: ColumnType<Date, string, never>;
+  period_end: ColumnType<Date, string, never>;
+  amount_minor: ColumnType<string, string | number, never>;
+  currency: ColumnType<string, string, never>;
+  state: ColumnType<'issued' | 'void', 'issued' | 'void', never>;
+  issued_at: ColumnType<Date, Date, never>;
+  replaces_id: ColumnType<string | null, string | null | undefined, never>;
+}
+
+/** M11-06 (PADR-097): the later payment of a bundle recorded unpaid; append only, one per bundle; crm_app reads only */
+export interface TenantBundlePaymentTable {
+  tenant_id: TenantId;
+  id: string;
+  bundle_id: ColumnType<string, string, never>;
+  recorded_at: ColumnType<Date, Date, never>;
+  recorded_by: ColumnType<string, string, never>;
+}
+
+/** M11-06 (PADR-097): renewal reminders sent, once per (bundle, offset); written by the daily sweep */
+export interface BillingNoticeTable {
+  tenant_id: TenantId;
+  bundle_id: string;
+  offset_days: number;
+  sent_on: ColumnType<Date, string, never>;
+}
+
 /** M10-04b (PADR-071 D5/D6): the methods a tenant-admin identity must have verified; one row per tenant, no row = email_otp */
 export interface TenantSignInPolicyTable {
   tenant_id: TenantId;
@@ -2115,6 +2161,10 @@ export interface DB {
   'platform.tenant_sign_in_policy': TenantSignInPolicyTable;
   'platform.plan': PlanTable;
   'platform.tenant_plan': TenantPlanTable;
+  'platform.tenant_bundle': TenantBundleTable;
+  'platform.tenant_invoice': TenantInvoiceTable;
+  'platform.billing_notice': BillingNoticeTable;
+  'platform.tenant_bundle_payment': TenantBundlePaymentTable;
   'platform.audit_log': AuditLogTable;
   'platform.idempotency_record': IdempotencyRecordTable;
   'inbound.route': InboundRouteTable;

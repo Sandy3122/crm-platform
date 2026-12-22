@@ -19,8 +19,8 @@ import { sql, type TenantTx } from '../db/index.ts';
 import { type IdentityKeys, staffSignInEmailsIn } from '../identity/index.ts';
 import { GRACE_DAYS, LIMITS, type LimitName } from '../limits/index.ts';
 import { limitsIn } from '../limits/resolver.ts';
-import type { AdminNoticeKind, Mailer } from '../mail/index.ts';
-import { createAccess, platformPermissions } from '../policy/index.ts';
+import type { Mailer, UsageNoticeKind } from '../mail/index.ts';
+import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { AUTOMATION_ACTIONS, periodOf } from './usage.ts';
 
@@ -227,7 +227,7 @@ function noticeMailKind(deps: UsageNoticeDeps): WorkKind {
             : undefined;
         const addresses = await staffSignInEmailsIn(tx, keys, await usageViewers(tx, deps.clock, catalogue));
         return {
-          kind: `usage_${level}` as AdminNoticeKind,
+          kind: `usage_${level}` as UsageNoticeKind,
           facts: {
             limit,
             percent: level,
@@ -258,31 +258,6 @@ function noticeMailKind(deps: UsageNoticeDeps): WorkKind {
   };
 }
 
-/**
- * The staff Memberships told about usage: active, unexpired, holding `usage.view` tenant-wide. A cheap query narrows the
- * candidates; the one enforcement point (createAccess) decides for each, so a grant the policy would not honour never
- * receives a notice.
- */
-async function usageViewers(
-  tx: TenantTx,
-  clock: Clock,
-  catalogue: ReturnType<typeof platformPermissions>,
-): Promise<string[]> {
-  const now = clock.now();
-  const r = await sql<{ id: string }>`
-    select distinct m.id
-      from iam.membership m
-      join iam.role_assignment a on a.membership_id = m.id and a.tenant_id = m.tenant_id
-      join iam.role_permission p on p.role_id = a.role_id and p.tenant_id = a.tenant_id
-     where m.kind = 'staff' and m.status = 'active' and m.removed_at is null
-       and (m.expires_at is null or m.expires_at > ${now})
-       and a.scope_type = 'tenant' and (a.expires_at is null or a.expires_at > ${now})
-       and p.permission = ${USAGE_VIEW}
-     order by m.id`.execute(tx.db);
-  const out: string[] = [];
-  for (const { id } of r.rows) {
-    const access = createAccess({ tx, catalogue, actor: { kind: 'membership', id }, clock });
-    if (await access.can(USAGE_VIEW)) out.push(id);
-  }
-  return out;
-}
+/** The staff Memberships told about usage: active, unexpired, holding `usage.view` tenant-wide (the one enforcement point decides). */
+const usageViewers = (tx: TenantTx, clock: Clock, catalogue: ReturnType<typeof platformPermissions>) =>
+  tenantWideHolders(tx, clock, catalogue, USAGE_VIEW);

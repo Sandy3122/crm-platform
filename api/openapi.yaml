@@ -88,6 +88,13 @@ tags:
       effective value, the monthly allowances with their warning level and grace, the capacity counts and WhatsApp volume.
       Codes and numbers only. Notices at 80 % and 95 % go once by e-mail; at 100 % one notice a day (a Task and an e-mail)
       until the usage is back under the limit or the month turns.
+  - name: Billing
+    description: >
+      The tenant's subscription bundle and invoice records (PADR-097, manual payment adapter): the bundle's term, dates,
+      days left and recorded payment state, the bundle recorded after it, and the CRM's own invoice records. The operator
+      records purchases and payments; nothing here is written through the API, and no card data exists. Renewal
+      reminders go to holders of `billing.view` 30, 7 and 1 days before a bundle ends; a bundle's end never suspends
+      the tenant by itself.
   - name: Second factor
     description: >
       The signed-in person's own second factor (PADR-091): an authenticator app (TOTP). Needed today to approve operator
@@ -5589,6 +5596,28 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/billing:
+    get:
+      operationId: getBilling
+      tags: [Billing]
+      summary: Read the subscription bundle and the invoice records
+      description: >
+        Needs `billing.view`. The caller's own tenant only (from the session or token; nothing in the request names a
+        tenant). `bundle` is the bundle running today (else the one that ended last, else the next one; null when none
+        is recorded) with `days_left` (days from today, UTC, to `ends_on`; 0 once it ended). `next_bundle` is the
+        bundle recorded after it (a renewal), or null. `invoices` are the invoice records, the newest number first; an
+        invoice replaced by a correction reads `void`. Amounts are integer minor units as the operator recorded them.
+        Never cached (`Cache-Control: no-store`).
+      responses:
+        '200':
+          description: The billing state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Billing' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/oauth/token:
     post:
       operationId: issueServiceToken
@@ -10817,6 +10846,42 @@ components:
       properties:
         kind: { type: string, enum: [passkey] }
         verified_at: { type: string, format: date-time }
+    Billing:
+      type: object
+      required: [bundle, next_bundle, invoices]
+      properties:
+        bundle:
+          oneOf:
+            - $ref: '#/components/schemas/BillingBundle'
+            - type: 'null'
+        next_bundle:
+          oneOf:
+            - $ref: '#/components/schemas/BillingBundle'
+            - type: 'null'
+        invoices:
+          type: array
+          items: { $ref: '#/components/schemas/BillingInvoice' }
+    BillingBundle:
+      type: object
+      required: [id, term_months, starts_on, ends_on, payment_state]
+      properties:
+        id: { type: string, format: uuid }
+        term_months: { type: integer, enum: [3, 6, 12] }
+        starts_on: { type: string, format: date }
+        ends_on: { type: string, format: date, description: 'starts_on plus the term; the first day not covered.' }
+        days_left: { type: integer, minimum: 0, description: 'The current bundle only.' }
+        payment_state: { type: string, enum: [recorded_paid, recorded_unpaid] }
+    BillingInvoice:
+      type: object
+      required: [number, period_start, period_end, amount_minor, currency, state, issued_at]
+      properties:
+        number: { type: integer, minimum: 1, description: 'From one platform-wide sequence; never reused.' }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        amount_minor: { type: integer, minimum: 0, description: 'Integer minor units (for example fils or paise).' }
+        currency: { type: string, pattern: '^[A-Z]{3}$', description: 'ISO 4217.' }
+        state: { type: string, enum: [issued, void] }
+        issued_at: { type: string, format: date-time }
     Usage:
       type: object
       required: [plan, period, limits, whatsapp]

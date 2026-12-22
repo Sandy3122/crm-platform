@@ -114,6 +114,7 @@ import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { platformKeySet } from '../platform/security/jwt.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
+import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
@@ -310,6 +311,8 @@ export function composeRuntime(
   runtime.notices.publisherRemoved = publisherRemovedNotices({ clock, registry });
   // M11-04: the usage notices; the API only queues them (the engine's crossing, the daily sweep), the worker sends
   registerUsageNotices(runtime, { clock });
+  // M11-06: the renewal reminders; the API only registers them (the worker arms and sends)
+  registerBillingNotices(runtime, { clock });
   // the workflow send_message action (M6-10): through the one send path; the worker registers the same declaration
   registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // the workflow assign action (M6-10): round-robin within a role and Location; the worker registers the same

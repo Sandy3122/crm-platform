@@ -103,6 +103,18 @@ export async function provisionTenant(
 }
 
 /**
+ * One tenant's state (provisioning, active, suspended, offboarding, deleted), or null when no such tenant exists. Read as
+ * the dispatcher role, the one role that may see any tenant's id and state; nothing else of the tenant is read. An
+ * operator command checks it first, so it never writes for a tenant that is gone or leaving (M11-06).
+ */
+export async function tenantStateOf(db: Database, tenantId: string): Promise<string | null> {
+  const row = await db.withDispatcher(({ db: d }) =>
+    d.selectFrom('platform.tenant').select('state').where('id', '=', tenantId).executeTakeFirst(),
+  );
+  return row?.state ?? null;
+}
+
+/**
  * The ids of the tenants whose background work runs (state active or suspended), for a job that arms per-tenant work.
  * Read as the dispatcher role, the one role that may see every tenant's id and state (the application role sees only
  * its own tenant row, so without a tenant context it sees none). Ids only; nothing else of a tenant is read.

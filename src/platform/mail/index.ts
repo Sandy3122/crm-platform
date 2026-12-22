@@ -11,7 +11,11 @@ export type {
   InviteMail,
   LoginCodeMail,
   Mailer,
+  RenewalNoticeFacts,
+  RenewalNoticeKind,
   SecondFactorChangedMail,
+  UsageNoticeFacts,
+  UsageNoticeKind,
 } from './types.ts';
 
 /**
