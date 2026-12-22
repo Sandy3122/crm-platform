@@ -88,4 +88,53 @@ describe('a tenant is only ever inserted in the first state', () => {
     }
     expect(await insert('active', 'own', policyOnly)).toBe('ok'); // tenant_self accepts it
   });
+
+  it('crm_provisioner: a new row carries no lifecycle record; every column of the table is on one of the lists', async () => {
+    const uuid = `'${uuidv7()}'`;
+    const refused: Record<string, string> = {
+      mode: "'maintenance'",
+      maintenance_since: 'now()',
+      suspended_at: 'now()',
+      decision_due_on: 'current_date',
+      offboarding_step: '1',
+      offboarding_ticket: "'OPS-1'",
+      offboarding_requested_at: 'now()',
+      offboarding_export_id: uuid,
+      offboarding_receipt_sha256: `'${'a'.repeat(64)}'`,
+      offboarding_wait_until: 'now()',
+      deleted_at: 'now()',
+      last_restore_at: 'now()',
+      last_restore_export: uuid,
+    };
+    const insertWith = async (columns: string, values: string): Promise<string> => {
+      const id = uuidv7();
+      await provisioner.query('begin');
+      try {
+        await provisioner.query("select set_config('app.tenant_id', $1, true)", [id]);
+        await provisioner.query(
+          `insert into platform.tenant (id, name, country_code${columns}) values ('${id}', 'Synthetic', 'AE'${values})`,
+        );
+        return 'ok';
+      } catch (e) {
+        return (e as { constraint?: string }).constraint ?? (e as Error).message;
+      } finally {
+        await provisioner.query('rollback');
+      }
+    };
+    expect(await insertWith('', '')).toBe('ok'); // control: the insert of provisionTenant
+    expect(await insertWith(', clinic_phone', ", '+97145550142'")).toBe('ok');
+    for (const [column, value] of Object.entries(refused))
+      expect(await insertWith(`, ${column}`, `, ${value}`), column).toBe('tenant_new_lifecycle');
+
+    // state: the tests above. The marks of a move: test/moved-out.test.ts (tenant_moved_out).
+    const elsewhere = ['state', 'moved_out_at', 'moved_to', 'moved_target_changes', 'move_source'];
+    elsewhere.push('move_loaded_at', 'mode_changes');
+    const free = ['id', 'name', 'country_code', 'clinic_phone', 'created_at', 'state_changed_at'];
+    const columns = await root.query(
+      "select attname from pg_attribute where attrelid = 'platform.tenant'::regclass and attnum > 0 and not attisdropped",
+    );
+    expect(columns.rows.map((r) => r.attname as string).sort()).toEqual(
+      [...Object.keys(refused), ...elsewhere, ...free].sort(),
+    );
+  });
 });
