@@ -523,6 +523,8 @@ export interface ChangeEntryTable {
   origin: FeedOrigin;
   created_at: Generated<Date>;
   sequenced_at: Timestamp | null;
+  /** the surviving record, on `merged` entries only; null on those written before M12-10 */
+  merged_into: ColumnType<string | null, string | null | undefined, never>;
 }
 
 export interface FeedStateTable {
