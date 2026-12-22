@@ -69,6 +69,8 @@ export type RestoreRefusal =
   | 'move_unfinished'
   /** M12-02b: the tenant this one names as its source is not marked as moved to it */
   | 'not_the_source'
+  /** M12-02b: no such unfinished run in this stay in maintenance: nothing to give up */
+  | 'run_not_found'
   /** M12-02b: a load into this tenant is running, or stopped before its end */
   | 'restore_unfinished'
   /** M12-02b: no erasure fingerprint key here, so an erased person could not be told from a new patient */

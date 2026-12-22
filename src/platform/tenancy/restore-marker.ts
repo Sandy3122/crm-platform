@@ -66,6 +66,8 @@ export async function markRestored(db: Database, input: RestoreMarkerInput): Pro
       source_tenant: input.sourceTenantId,
       run: input.run.runId,
       restores: input.run.restores,
+      // the same time as `last_restore_at`: `loadsBegun` tells by it whether audit rows were lost
+      finished_at: now.toISOString(),
     };
     for (const [k, v] of Object.entries(input.counts)) data[`n_${k}`.slice(0, 64)] = v;
     await audit(tx, {
@@ -88,6 +90,8 @@ export async function markRestored(db: Database, input: RestoreMarkerInput): Pro
 // answers "was anything loaded since", with no clock.
 
 const STARTED = 'tenant.restore_started';
+/** An operator gave a stopped run up. It counts as a load: what was compared before it is no longer valid. */
+const ABANDONED = 'tenant.restore_abandoned';
 
 export interface RestoreRunMark {
   runId: string;
@@ -102,8 +106,40 @@ export interface RestoreRunMark {
 export async function restoresBegun(tx: TenantTx): Promise<number> {
   const r = await sql<{ n: number }>`
     select count(*)::int as n from platform.audit_log
-     where entity_type = 'tenant' and entity_id = ${tx.tenantId} and action = ${STARTED}`.execute(tx.db);
+     where entity_type = 'tenant' and entity_id = ${tx.tenantId}
+       and action in (${STARTED}, ${ABANDONED})`.execute(tx.db);
   return r.rows[0]?.n ?? 0;
+}
+
+export interface LoadsBegun {
+  loads: number;
+  modeChanges: number;
+  lastRestoreAt: Date | null;
+  /** false: audit rows of loads are missing (the count, their numbers and the tenant's last restore do not fit) */
+  agree: boolean;
+}
+
+export async function loadsBegun(tx: TenantTx): Promise<LoadsBegun> {
+  const t = await tx.db
+    .selectFrom('platform.tenant')
+    .select(['mode_changes', 'last_restore_at'])
+    .executeTakeFirstOrThrow();
+  const lastRestoreAt = t.last_restore_at ? new Date(t.last_restore_at) : null;
+  const r = await sql<{ n: number; top: number; finished: boolean }>`
+    select count(*) filter (where action in (${STARTED}, ${ABANDONED}))::int as n,
+           coalesce(max((data ->> 'restores')::int) filter (where action in (${STARTED}, ${ABANDONED})), 0) as top,
+           coalesce(bool_or(action = 'tenant.restored'
+                            and data ->> 'finished_at' = ${lastRestoreAt?.toISOString() ?? ''}), false) as finished
+      from platform.audit_log
+     where entity_type = 'tenant' and entity_id = ${tx.tenantId}
+       and action in (${STARTED}, ${ABANDONED}, 'tenant.restored')`.execute(tx.db);
+  const { n = 0, top = 0, finished = false } = r.rows[0] ?? {};
+  return {
+    loads: n,
+    modeChanges: t.mode_changes,
+    lastRestoreAt,
+    agree: n === top && (lastRestoreAt === null || finished),
+  };
 }
 
 const modeChangesOf = async (tx: TenantTx): Promise<number> =>
@@ -142,23 +178,54 @@ export async function stillThisRun(tx: TenantTx, mark: RestoreRunMark): Promise<
   return same ? mark : beginRestoreRun(tx, mark);
 }
 
+export interface UnfinishedRun {
+  runId: string;
+  exportId: string;
+}
+
 /**
- * Whether a load that began in this stay in maintenance has not finished. A stopped run is finished by running the same export
- * again. Runs of an earlier stay do not count: they can write no more without beginning again.
+ * The loads that began in this stay in maintenance and have not finished. A stopped run is finished by running the same export
+ * again, or given up (`abandonRestoreRun`). Runs of an earlier stay do not count: they can write no more without beginning again.
  */
-export async function restoreUnfinished(tx: TenantTx): Promise<boolean> {
-  const r = await sql`
-    select 1 from platform.audit_log s
+export async function unfinishedRuns(tx: TenantTx): Promise<UnfinishedRun[]> {
+  const r = await sql<UnfinishedRun>`
+    select s.data ->> 'run' as "runId", s.data ->> 'export_id' as "exportId" from platform.audit_log s
      where s.entity_type = 'tenant' and s.entity_id = ${tx.tenantId} and s.action = ${STARTED}
        and s.data ->> 'mode_changes' = ${String(await modeChangesOf(tx))}
        and not exists (
          select 1 from platform.audit_log f
-          where f.entity_type = 'tenant' and f.entity_id = s.entity_id and f.action = 'tenant.restored'
-            and f.data ->> 'export_id' = s.data ->> 'export_id'
-            and f.data ->> 'source_tenant' = s.data ->> 'source_tenant'
-            and (f.data ->> 'restores')::int >= (s.data ->> 'restores')::int)
-     limit 1`.execute(tx.db);
-  return r.rows.length > 0;
+          where f.entity_type = 'tenant' and f.entity_id = s.entity_id
+            and (f.data ->> 'restores')::int >= (s.data ->> 'restores')::int
+            and ((f.action = 'tenant.restored' and f.data ->> 'export_id' = s.data ->> 'export_id'
+                  and f.data ->> 'source_tenant' = s.data ->> 'source_tenant')
+                 or (f.action = ${ABANDONED} and f.data ->> 'run' = s.data ->> 'run')))
+     group by 1, 2 order by 1`.execute(tx.db);
+  return r.rows;
+}
+export const restoreUnfinished = async (tx: TenantTx): Promise<boolean> =>
+  (await unfinishedRuns(tx)).length > 0;
+
+/** Give a stopped run up. If it is still alive after all, its next batch begins it again and it is unfinished once more. */
+export async function abandonRestoreRun(
+  tx: TenantTx,
+  run: UnfinishedRun & { operator: string; ticket: string },
+): Promise<void> {
+  await audit(tx, {
+    actorType: 'operator',
+    actorId: null,
+    action: ABANDONED,
+    entityType: 'tenant',
+    entityId: tx.tenantId,
+    correlationId: run.runId,
+    data: {
+      operator: run.operator,
+      ticket: run.ticket,
+      run: run.runId,
+      export_id: run.exportId,
+      restores: (await restoresBegun(tx)) + 1,
+      mode_changes: await modeChangesOf(tx),
+    },
+  });
 }
 
 /** The stay in maintenance (`mode_changes`) in which something was last loaded; null: never. */
