@@ -5,6 +5,7 @@ import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
 import { type IdentityProvider, InvalidEmail } from '../../identity/index.ts';
 import { isUuid } from '../../ids.ts';
+import { tenantStandingIn } from '../../tenancy/suspension.ts';
 import { csrfTokenOf, type Pipeline, SESSION_OVERALL_MS } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 import { clearedSessionCookie, createSession, endSession, sessionCookie } from '../session.ts';
@@ -96,18 +97,23 @@ export function registerAuthRoutes(
     },
   );
 
-  // "Am I signed in?" for the staff client, which cannot read the HttpOnly cookie. Identifiers and the CSRF
-  // token only: no name or e-mail. It counts as activity, like any other request, so the client must not poll it.
+  // "Am I signed in?" for the staff client, which cannot read the HttpOnly cookie. Identifiers, the CSRF token and the
+  // tenant's standing only: no name or e-mail. It counts as activity, like any other request, so the client must not poll it.
   app.get('/v1/auth/session', async (req, reply) => {
     reply.header('cache-control', 'no-store');
-    const p = await pipeline.run(req, async ({ principal }) => principal);
-    if (p.kind !== 'membership') throw new ProblemError('forbidden');
+    const { p, standing } = await pipeline.run(req, async ({ tx, principal }) => {
+      if (principal.kind !== 'membership') throw new ProblemError('forbidden');
+      // M11-16: the session's OWN tenant's standing (row security shows only its row), for the banner; nothing else
+      return { p: principal, standing: await tenantStandingIn(tx) };
+    });
     return reply.code(200).send({
       tenant_id: p.tenantId,
       expires_at: new Date(p.authenticatedAt.getTime() + SESSION_OVERALL_MS).toISOString(),
       csrf_token: csrfTokenOf(req),
       // the caller's own Membership id (an id, no name): the staff client needs it for "assign to me"
       membership_id: p.id,
+      tenant_state: standing.suspended ? 'suspended' : 'active',
+      tenant_mode: standing.maintenance ? 'maintenance' : 'normal',
     });
   });
 

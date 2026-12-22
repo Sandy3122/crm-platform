@@ -154,6 +154,15 @@ function leavingTenant(req: FastifyRequest): boolean {
   return req.method === 'POST' && (route === '/v1/auth/logout' || route === '/v1/auth/switch');
 }
 
+/**
+ * M11-16: "am I signed in?" (GET /v1/auth/session) answers any Membership session of a suspended tenant, admin or not,
+ * so a non-admin's client gets its CSRF token and the tenant's standing and can sign out properly (otherwise the server
+ * session lives on until the idle timeout). It returns ids, the token and the standing only. Matched on the route's pattern.
+ */
+function readingOwnSession(req: FastifyRequest): boolean {
+  return req.method === 'GET' && req.routeOptions.url === '/v1/auth/session';
+}
+
 export function hashSecret(secret: string): Buffer {
   return createHash('sha256').update(secret).digest();
 }
@@ -416,8 +425,14 @@ export function createPipeline(deps: {
           clock,
         });
         // M11-07 (PADR-031): while suspended only an admin-tier Membership gets in, and only to read or to reach the
-        // allow-list; every other request is 403 tenant_suspended
-        if (suspended && !leavingTenant(req) && !(await isAdminTierMembership(access)))
+        // allow-list; every other request is 403 tenant_suspended. Any Membership may still leave, and (M11-16) read its
+        // own session, so it can sign out with its CSRF token.
+        if (
+          suspended &&
+          !leavingTenant(req) &&
+          !readingOwnSession(req) &&
+          !(await isAdminTierMembership(access))
+        )
           throw new ProblemError('tenant_suspended');
         // M10-04b: right after the IP allow-list, in the same tenant transaction; Membership sessions only (never bearer)
         if (principal.kind === 'membership' && session)
