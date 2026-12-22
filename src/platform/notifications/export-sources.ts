@@ -1,8 +1,8 @@
 // The standard messages (notification types) in the tenant export and its restore (M12-03; PADR-062, 030): each type's
 // settings, its Locations, and the "patient got this twice" flags. Ids, codes and times only.
-import { sql } from '../db/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
 import { type ExportSource, tableSource } from '../export/core.ts';
-import { type RestoreSink, sourceOf, tableSink } from '../restore/core.ts';
+import { type RestoreAttention, type RestoreSink, sourceOf, tableSink } from '../restore/core.ts';
 
 export const notificationExportSources: readonly ExportSource[] = [
   tableSource({
@@ -54,7 +54,10 @@ const LOCATIONS = src('notification_type_locations');
  *
  * The type comes back switched off, and is reported, when one of its Locations is not in the target or its workflow is not
  * active there. On a move, a type the new tenant only started to set up (never on, no workflow) gives way.
+ *
+ * On a move the one backfill counts as not done: the runs it armed are ended, so it must be possible to arm again.
  */
+const CLEARED_ON_MOVE = ['old_sender_off_by', 'backfill_armed_at', 'backfill_armed_runs'];
 function typeSink(): RestoreSink {
   const columns = TYPES.columns as readonly string[];
   const list = sql.join(columns.map((c) => sql.ref(c)));
@@ -70,12 +73,12 @@ function typeSink(): RestoreSink {
       if (rows.length === 0) return { eligible: 0, inserted: 0, changed: [] };
       const picked = rows.map((row) =>
         Object.fromEntries(
-          columns.map((c) => [c, ctx.move && c === 'old_sender_off_by' ? null : (row[c] ?? null)]),
+          columns.map((c) => [c, ctx.move && CLEARED_ON_MOVE.includes(c) ? null : (row[c] ?? null)]),
         ),
       );
       const locations = ctx.exportRows.get(LOCATIONS.entity) ?? [];
       const wanted = sql`jsonb_to_recordset(${JSON.stringify(locations)}::jsonb) as l(type_code text, location_id uuid)`;
-      const r = await sql<{ eligible: number; written: { type_code: string; off: boolean }[] }>`
+      const r = await sql<{ eligible: number; written: string[] }>`
         with r as (
           select r.*,
                  r.enabled and (
@@ -103,12 +106,8 @@ function typeSink(): RestoreSink {
           returning t.type_code
         )
         select (select count(*) from ok)::int as eligible,
-               coalesce((select jsonb_agg(jsonb_build_object('type_code', ins.type_code, 'off', ok.off))
-                           from ins join ok on ok.type_code = ins.type_code), '[]'::jsonb) as written`.execute(
-        tx.db,
-      );
-      const written = r.rows[0]?.written ?? [];
-      const codes = written.map((w) => w.type_code);
+               array(select type_code from ins order by 1) as written`.execute(tx.db);
+      const codes = r.rows[0]?.written ?? [];
       if (codes.length > 0) {
         await sql`delete from platform.notification_type_location where type_code = any(${codes}::text[])`.execute(
           tx.db,
@@ -119,17 +118,54 @@ function typeSink(): RestoreSink {
            where l.type_code = any(${codes}::text[])
              and exists (select 1 from platform.location p where p.id = l.location_id)`.execute(tx.db);
       }
-      const off = written.filter((w) => w.off).map((w) => w.type_code);
+      const attention = await typesToCheck(tx, picked);
       return {
         eligible: r.rows[0]?.eligible ?? 0,
         inserted: codes.length,
         changed: [],
         ids: codes,
-        ...(off.length > 0
-          ? { attention: { notification_type_switched_off: { count: off.length, ids: off } } }
-          : {}),
+        attention,
       };
     },
+  };
+}
+
+/**
+ * What a person must check, read back from the database, so that a second run after a stopped load says the same:
+ *  - switched off by a load: on in the export, off here, and nobody changed it since (every switch raises the version);
+ *  - on, but a connection it sends through has no template that may go out (or there is no connection yet, as after a move).
+ */
+async function typesToCheck(
+  tx: TenantTx,
+  rows: readonly Record<string, unknown>[],
+): Promise<Record<string, RestoreAttention>> {
+  const usable = sql`p.template_name = t.template_name and p.language = t.template_language
+    and p.meta_status = 'APPROVED' and p.effective_category = 'transactional' and not p.awaiting_platform_category`;
+  const r = await sql<{ off: string[]; bare: string[] }>`
+    with t as (
+      select t.*, r.enabled as was_on, r.version as was_version, r.updated_at as was_updated_at
+        from platform.notification_type t
+        join jsonb_populate_recordset(null::platform.notification_type, ${JSON.stringify(rows)}::jsonb) as r
+          on r.type_code = t.type_code
+    )
+    select array(select t.type_code from t
+                  where t.was_on and not t.enabled and t.version = t.was_version and t.updated_at = t.was_updated_at
+                  order by 1) as off,
+           array(select t.type_code from t
+                  where t.enabled and (
+                    not exists (select 1 from inbound.whatsapp_template p where ${usable})
+                    or exists (
+                      select 1 from inbound.connection_location c
+                       where (not exists (select 1 from platform.notification_type_location l where l.type_code = t.type_code)
+                              or exists (select 1 from platform.notification_type_location l
+                                          where l.type_code = t.type_code and l.location_id = c.location_id))
+                         and not exists (select 1 from inbound.whatsapp_template p
+                                          where p.connection_id = c.connection_id and ${usable})))
+                  order by 1) as bare`.execute(tx.db);
+  const { off, bare } = r.rows[0] ?? { off: [], bare: [] };
+  return {
+    ...(off.length > 0 ? { notification_type_switched_off: { count: off.length, ids: off } } : {}),
+    ...(bare.length > 0 ? { notification_type_without_template: { count: bare.length, ids: bare } } : {}),
   };
 }
 

@@ -1,5 +1,9 @@
 // WhatsApp templates in the tenant export and its restore (M12-03; PADR-030, 048). Without the provider's template id.
 //
+// In place a template comes back blocked: the provider may have paused it or called it marketing since the export. It is
+// PENDING, MARKETING and never synced, so no send passes, and no marketing message passes as a reminder without consent.
+// The next template sync writes the provider's own status and category. The purpose staff gave it stays: it never changes.
+//
 // In place only. A template belongs to one WhatsApp connection, and Meta approves it for that account. A moved clinic
 // connects its number again (another connection, maybe another number), so an approval from the export must never open a
 // send there: the template sync reads the provider's own list, and the clinic sets each template's purpose again.
@@ -28,12 +32,28 @@ export const messagingExportSources: readonly ExportSource[] = [
   }),
 ];
 
+const UNCONFIRMED = {
+  meta_status: 'PENDING',
+  meta_category: 'MARKETING',
+  quality: 'UNKNOWN',
+  last_synced_at: null,
+};
+const base: RestoreSink = tableSink(sourceOf(messagingExportSources, 'whatsapp_templates'), {
+  stage: 1,
+  skipAnyConflict: true,
+  inPlaceOnly: true,
+  moveReason: 'reconnect',
+  requires: [{ column: 'connection_id', table: 'inbound.whatsapp_connection' }],
+});
+
 export const messagingRestoreSinks: readonly RestoreSink[] = [
-  tableSink(sourceOf(messagingExportSources, 'whatsapp_templates'), {
-    stage: 1,
-    skipAnyConflict: true,
-    inPlaceOnly: true,
-    moveReason: 'reconnect',
-    requires: [{ column: 'connection_id', table: 'inbound.whatsapp_connection' }],
-  }),
+  {
+    ...base,
+    load: (tx, rows, ctx) =>
+      base.load(
+        tx,
+        rows.map((r) => ({ ...r, ...UNCONFIRMED })),
+        ctx,
+      ),
+  },
 ];
