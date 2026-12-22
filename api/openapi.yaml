@@ -12389,6 +12389,10 @@ components:
         origin:
           type: string
           enum: [user, integration, automation, assistant, sync, system, restore, migration, import, parameter_change]
+        merged_into:
+          type: [string, 'null']
+          format: uuid
+          description: Only on `merged` entries. The id of the record that lives on; null on merges from before this field existed.
     ChangePage:
       type: object
       required: [data, next_cursor, resume_cursor]

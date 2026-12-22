@@ -6750,6 +6750,11 @@ export interface components {
             occurred_at: string;
             /** @enum {string} */
             origin: "user" | "integration" | "automation" | "assistant" | "sync" | "system" | "restore" | "migration" | "import" | "parameter_change";
+            /**
+             * Format: uuid
+             * @description Only on `merged` entries. The id of the record that lives on; null on merges from before this field existed.
+             */
+            merged_into?: string | null;
         };
         ChangePage: {
             data: components["schemas"]["ChangeEntry"][];
