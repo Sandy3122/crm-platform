@@ -115,6 +115,23 @@ export function kindSays(kind: Kind): string {
   }
 }
 
+/** What happened when the first sync after a restore opened the item: nobody was told, so a person has to. */
+export function afterRestoreSays(what: 'new' | 'changed'): string {
+  const booking = bookingWord();
+  return what === 'new'
+    ? t(
+        'attention.says.afterRestoreNew',
+        'This {booking} was found in Unite after the clinic was restored. No message was sent and no reminder is set up. Contact the person.',
+        { booking },
+      )
+    : t(
+        'attention.says.afterRestoreChanged',
+        'This {booking} was changed in Unite, found after the clinic was restored. No message was sent. Check it, and contact the person if they may not know.',
+        { booking },
+      );
+}
+export const afterRestoreTitle = (): string => t('attention.kind.afterRestore', 'Found after a restore');
+
 /** The button that resolves an item with this resolution, for this kind. */
 export function actionLabel(kind: Kind, resolution: Resolution): string {
   switch (resolution) {
