@@ -23,7 +23,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RESTORE_SINKS, registerTenantExport } from '../src/app/tenant-export.ts';
+import {
+  RESTORE_REBUILDS,
+  RESTORE_SINKS,
+  registerRestoreRebuildKinds,
+  registerTenantExport,
+} from '../src/app/tenant-export.ts';
 import { createCompany, linkContact } from '../src/modules/company/index.ts';
 import {
   addContactPoint,
@@ -106,6 +111,8 @@ beforeAll(async () => {
   files = createFiles({ dir, encryptionKey: randomBytes(32) });
   registry.register(contactErasureKind(t.db)); // eraseContact queues its follow-up as work
   registerTenantExport(registry, { db: t.db, clock, files });
+  // M11-13: the kinds the restore's derived-data rebuilds queue (the restore checks them before it writes)
+  registerRestoreRebuildKinds(registry);
 }, 90_000);
 afterAll(async () => {
   await t?.dispose();
@@ -296,12 +303,16 @@ const events = (tenantId: string) =>
   n('select count(*)::int as n from platform.business_event where tenant_id = $1', [tenantId]);
 const outbox = (tenantId: string) =>
   n('select count(*)::int as n from inbound.message_outbox where tenant_id = $1', [tenantId]);
-/** every work item except the feed sequencer's own (every change entry queues one) */
+/**
+ * every work item except the feed sequencer's own (every change entry queues one) and, since M11-13, the derived-data
+ * rebuilds a restore queues (search rows, field index, reporting, the Unite sweep): neither sends nor automates anything
+ */
+const QUIET_KINDS = ['platform.feed_sequence', ...RESTORE_REBUILDS.flatMap((r) => [...r.kinds])];
 const work = (tenantId: string) =>
-  n(
-    "select count(*)::int as n from platform.work_item where tenant_id = $1 and kind <> 'platform.feed_sequence'",
-    [tenantId],
-  );
+  n('select count(*)::int as n from platform.work_item where tenant_id = $1 and kind <> all($2)', [
+    tenantId,
+    QUIET_KINDS,
+  ]);
 const marker = async (tenantId: string) =>
   (
     await root.query('select last_restore_at, last_restore_export from platform.tenant where id = $1', [
