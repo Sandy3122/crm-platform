@@ -23,6 +23,7 @@ import type { BearerVerifier } from './identity.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
+import { registerBillingRoutes } from './routes/billing.ts';
 import { registerChangeFeedRoutes } from './routes/changes.ts';
 import { registerCustomFieldRoutes } from './routes/custom-fields.ts';
 import { type DeliveryStatusPort, registerGallaboxWebhookRoute } from './routes/gallabox-webhook.ts';
@@ -301,6 +302,8 @@ export function buildServer(deps: {
   registerSignInPolicyRoutes(app, { pipeline, clock });
   // M11-04: the plan's limits, this month's usage and WhatsApp volume (usage.view)
   registerUsageRoutes(app, { pipeline, clock });
+  // M11-06: the bundle, days left and the invoice records (billing.view)
+  registerBillingRoutes(app, { pipeline, clock });
   // Custom field definitions (UI1-12)
   registerCustomFieldRoutes(app, {
     pipeline,
