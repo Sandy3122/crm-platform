@@ -64,7 +64,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-06a | Export and restore: booking details, settings, access history | A | To do |
 | M12-06b | Export and restore: connected systems and money | A | To do |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups | C | To do |
-| M12-08 | A new clinic can only be created in the first state | C | To do (owner agreed) |
+| M12-08 | A new clinic can only be created in the first state | C | In review |
 | M12-09 | Remove sign-in identities nobody uses any more | C | To do (owner agreed) |
 | M12-10 | Feed: merge target, a position to resume from, daily clean-up | B | Done 2026-12-23 |
 | M12-11 | Feed: a partner sees only what it may see (closes a gap of A5) | B | To do |

@@ -174,7 +174,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 |---|---|---|
 | A | M12-02a, 02b, 02e, 02c, 02d, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
 | B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
-| C | M12-21, 07, 19, then 08 and 09 | contact erasure, `tenancy`, offboarding, provisioning |
+| C | M12-21, 08, 07, 19, then 09 (08 moved forward by the coordinator, 2026-12-23) | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
 
 - **Migration slot:** one branch at a time may touch `migrations/current.sql`; first come, first served. Tasks that need it:
@@ -485,11 +485,18 @@ Finding for a moved-out source, checked in the code on 2026-12-22 (`src/app/offb
 Reviewers: isolation-auditor.
 
 ## M12-08 The provisioning role can only insert a tenant in the first state
-Status: todo (owner's yes given 2026-12-22) · Depends on: M12-19 · Migration: yes · Decisions: PADR-019, 021, 031
+Status: in review 2026-12-23 (Claude Code; branch `m12-08-provisioner-first-state`; schema 76, migration not committed yet; owner's yes given 2026-12-22) · Depends on: M12-02a (coordinator's choice of 2026-12-23, not an owner answer: M12-19 was only the lane order; the rule is about the database and M12-19 builds on it) · Migration: yes · Decisions: PADR-019, 021, 031
 Steps: replace the policy check with `state = 'provisioning'`; the matching line in `tools/checks/db-catalog.ts`.
-- [ ] An insert in state `active`, `suspended`, `offboarding` or `deleted` by `crm_provisioner` is refused by the database.
-- [ ] Signup, `ops:create-tenant` and the sandbox command still work.
+- [x] An insert in state `active`, `suspended`, `offboarding` or `deleted` by `crm_provisioner` is refused by the database.
+  (`test/tenant-first-state.test.ts`, all three tests)
+- [x] Signup and `ops:create-tenant` still work. (`test/signup.test.ts`, `test/ops-create-tenant.test.ts`; the seed:
+  `test/dev-seed.test.ts`.) The sandbox command does not exist yet: that part moved to M12-19.
 Reviewers: migration-reviewer, isolation-auditor.
+
+Found while building: the policy alone does not close the gap. Policies of the same kind are joined with OR, and `tenant_self` (000001)
+also accepts an insert of the row whose id is the tenant in the context, in any state. The application's helper inserts exactly
+that way. So the insert trigger of M12-02a (`tenant_insert_guard`) now refuses every other state too, for every writer. The third
+test shows both halves: what the policy holds by itself, and the case only the trigger holds.
 
 ## M12-09 Remove sign-in identities nobody uses any more
 Status: todo (owner's yes given 2026-12-22; the exact `db-catalog.ts` lines are shown in the pull request and in chat, the merge does not wait) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
@@ -728,6 +735,7 @@ later; `npm run ops:create-sandbox` through the same provisioning command; a mad
 commands (not `tools/dev/seed.ts`, which is for local databases); reset as in owner decision 14, in a runbook; one check, which
 reads `kind` in the tenant's own transaction and never as the dispatcher, that refuses Unite, WhatsApp and Meta connections and real sends; no billing notices; the mark is shown to its admins (an added
 field, checked against the breaking-change gate).
+- [ ] The sandbox command works with the rule of M12-08: it inserts the tenant in state `provisioning` (moved here from M12-08).
 - [ ] Running the command twice makes one sandbox. A `standard` tenant can never become a sandbox or the other way round.
 - [ ] An assertion for a client of tenant A never yields a token for tenant B, even with the same public key in both. A
   sandbox client's token gives 404 for every production record, and the other way round.
