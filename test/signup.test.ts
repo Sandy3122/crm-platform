@@ -7,10 +7,17 @@ import {
   provisionTenantForEmailAdmin,
   resumeTenantForEmailAdmin,
 } from '../src/app/provision.ts';
-import { createSignupService, type SignupSettings, signupSettings } from '../src/app/signup.ts';
+import {
+  createSignupService,
+  type SignupSettings,
+  signupCapAlert,
+  signupSettings,
+} from '../src/app/signup.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { createEmailCodeProvider, type IdentityKeys } from '../src/platform/identity/index.ts';
+import { SIGNUPS_PER_SOURCE_PER_DAY, type SignupService } from '../src/platform/identity/signup.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { type ApiHarness, capture, stable, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { addStaffMember, cookieFrom, OutboxMailer, post, testKeys } from './support/identity.ts';
@@ -21,6 +28,8 @@ let mail: OutboxMailer;
 let keys: IdentityKeys;
 let pgRoot: pg.Client;
 let settings: SignupSettings;
+let signup: SignupService;
+const metrics = new MetricsRegistry();
 const logLines: string[] = [];
 /** every address and clinic name the tests send: none may appear in a log line */
 const personal = new Set<string>();
@@ -31,7 +40,18 @@ beforeAll(async () => {
   keys = testKeys();
   const clock = new TestClock();
   settings = { countries: ['AE', 'IN'], dailyCap: 50, hostingCountry: 'IN', mailsPerHour: 200 };
-  const signup = createSignupService({ db: t.db, clock, mailer: mail, keys, settings });
+  const log = createLogger({
+    clock,
+    destination: { write: (line: string) => logLines.push(line) > 0 } as never,
+  }).with({ tenantId: 'platform', correlationId: 'signup-test' });
+  signup = createSignupService({
+    db: t.db,
+    clock,
+    mailer: mail,
+    keys,
+    settings,
+    onCapReached: signupCapAlert(log, metrics),
+  });
   const identity = createEmailCodeProvider({ db: t.db, clock, mailer: mail, keys });
   api = await startApi(t.db, clock, { signup, identity, logSink: (line) => logLines.push(line) });
   pgRoot = await t.raw('postgres');
@@ -242,6 +262,8 @@ describe('limits', () => {
   it('the daily cap counts tenants made, not codes sent; it reopens the next UTC day', async () => {
     api.clock.set('2026-01-20T10:00:00Z');
     settings.dailyCap = 2;
+    const alerts = () => logLines.filter((l) => l.includes('signup.cap_reached'));
+    const alertsBefore = alerts().length;
     try {
       const people = [address('capa'), address('capb'), address('capc')];
       const names = [clinic('CapA'), clinic('CapB'), clinic('CapC')];
@@ -259,6 +281,14 @@ describe('limits', () => {
       expect(await tenantsNamed(names[2] as string)).toEqual([]);
       const next = await start(address('capd'), clinic('CapD'));
       expect(next.status).toBe(429);
+      // M11-18: each of the three refusals tells the operator which cap was reached, and nothing about the caller
+      const raised = alerts().slice(alertsBefore);
+      expect(raised.length).toBe(3);
+      expect(Object.keys(JSON.parse(raised[0] as string)).sort()).toEqual(
+        ['correlation_id', 'event', 'level', 'reason_code', 'tenant_id', 'time'].sort(),
+      );
+      expect(JSON.parse(raised[0] as string)).toMatchObject({ level: 'error', reason_code: 'daily_cap' });
+      expect(JSON.stringify(metrics.snapshot())).toContain('kind=daily_cap');
       // the next UTC day the same (still unused) code works... once a new one is asked for: codes last 10 minutes
       api.clock.set('2026-01-21T00:01:00Z');
       expect((await start(people[2] as string, names[2] as string)).status).toBe(202);
@@ -269,6 +299,35 @@ describe('limits', () => {
     } finally {
       settings.dailyCap = 50;
     }
+  });
+});
+
+describe('one client address cannot use up the platform day (M11-18)', () => {
+  it('after its clinics of the day it is refused, with a right code too, while another address still signs up; it opens again after 24 hours', async () => {
+    const attempt = async (source: string) => {
+      const email = address('many');
+      const clinicName = clinic('Many');
+      const s = await signup.start({ email, clinicName, country: 'AE', source });
+      if (s.status !== 'accepted') return s.status;
+      const code = mail.signupCodeFor(email);
+      return (
+        await signup.verify({ email, code, clinicName, country: 'AE', source, correlationId: uuidv7() })
+      ).status;
+    };
+    // a code asked for before the limit is reached does not get past it
+    const early = { email: address('early'), clinicName: clinic('Early'), country: 'AE' };
+    for (let i = 1; i < SIGNUPS_PER_SOURCE_PER_DAY; i++)
+      expect(await attempt('203.0.113.9')).toBe('verified');
+    expect((await signup.start({ ...early, source: '203.0.113.9' })).status).toBe('accepted');
+    expect(await attempt('203.0.113.9')).toBe('verified');
+    const code = mail.signupCodeFor(early.email);
+    expect(
+      (await signup.verify({ ...early, code, source: '203.0.113.9', correlationId: uuidv7() })).status,
+    ).toBe('rate_limited');
+    expect(await attempt('203.0.113.9')).toBe('rate_limited');
+    expect(await attempt('203.0.113.10')).toBe('verified');
+    api.clock.advance(24 * 3_600_000 + 1000);
+    expect(await attempt('203.0.113.9')).toBe('verified');
   });
 });
 

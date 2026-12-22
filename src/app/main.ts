@@ -5,11 +5,11 @@ import { systemClock } from '../platform/clock/index.ts';
 import { assertApiProductionConfig, loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { createEmailCodeProvider } from '../platform/identity/index.ts';
-import { createLogger } from '../platform/log/index.ts';
+import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { composeApi } from './compose.ts';
 import { configuredMailer } from './mailer.ts';
-import { createSignupService, signupSettings } from './signup.ts';
+import { createSignupService, signupCapAlert, signupSettings } from './signup.ts';
 import { messagingConfigWarnings } from './template-ports.ts';
 
 const config = loadConfig();
@@ -43,6 +43,7 @@ const signup = config.identity
       keys: config.identity,
       settings: signupSettings(config),
       onMailFailure: () => log.error('signup.mail_failed', { error_code: 'mail_failed' }),
+      onCapReached: signupCapAlert(log, new MetricsRegistry()),
       onProvisionFailure: (tenantId) =>
         log.error('signup.provision_failed', {
           error_code: 'provision_failed',

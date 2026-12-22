@@ -19,10 +19,12 @@ import {
   beginSignupCode,
   claimSignupCode,
   cleanClinicName,
+  type SignupCap,
   type SignupService,
   type SignupVerify,
 } from '../platform/identity/signup.ts';
 import { findPack, packCountries } from '../platform/locale/index.ts';
+import type { BoundLogger, MetricsRegistry } from '../platform/log/index.ts';
 import type { Mailer } from '../platform/mail/index.ts';
 import { provisionTenantForEmailAdmin } from './provision.ts';
 
@@ -57,6 +59,18 @@ export function signupSettings(config: Pick<Config, 'signup'>): SignupSettings {
   };
 }
 
+/**
+ * M11-18: the operator's signal that a platform-wide signup cap turned somebody away (real clinics may be locked out):
+ * an event code with the cap that was reached, and a counter (PADR-059). Never the address, the clinic or the sender.
+ */
+export function signupCapAlert(log: BoundLogger, metrics: MetricsRegistry): (cap: SignupCap) => void {
+  const refused = metrics.counter('signup_cap_refused_total', ['kind']);
+  return (cap) => {
+    refused.inc({ kind: cap });
+    log.error('signup.cap_reached', { reason_code: cap });
+  };
+}
+
 export function createSignupService(deps: {
   db: Database;
   clock: Clock;
@@ -65,6 +79,8 @@ export function createSignupService(deps: {
   settings: SignupSettings;
   /** an event code only (never the address or the code) when the code mail could not be sent */
   onMailFailure?: () => void;
+  /** a platform-wide cap refused a signup (signupCapAlert): which cap only */
+  onCapReached?: (cap: SignupCap) => void;
   /** an event code and the tenant id only, when provisioning a claimed signup failed (repair: create-tenant --resume) */
   onProvisionFailure?: (tenantId: string, error: unknown) => void;
 }): SignupService {
@@ -85,6 +101,7 @@ export function createSignupService(deps: {
           mailer: deps.mailer,
           keys,
           ...(deps.onMailFailure ? { onMailFailure: deps.onMailFailure } : {}),
+          ...(deps.onCapReached ? { onCapReached: deps.onCapReached } : {}),
         },
         { email, source, dailyCap: settings.dailyCap, mailsPerHour: settings.mailsPerHour },
       );
@@ -102,7 +119,7 @@ export function createSignupService(deps: {
         throw e;
       }
       const claim = await claimSignupCode(
-        { db, clock, keys },
+        { db, clock, keys, ...(deps.onCapReached ? { onCapReached: deps.onCapReached } : {}) },
         { email, code, source, dailyCap: settings.dailyCap },
       );
       if (claim.status !== 'claimed') return claim;
