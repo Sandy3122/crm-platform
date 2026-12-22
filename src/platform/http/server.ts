@@ -234,6 +234,9 @@ export function buildServer(deps: {
     db,
     clock,
     idempotencyLockTimeoutMs: config.idempotencyLockTimeoutMs,
+    ...(config.maintenanceRetryAfterSeconds !== undefined
+      ? { maintenanceRetryAfterSeconds: config.maintenanceRetryAfterSeconds }
+      : {}),
     limiter,
     ...(deps.bearer ? { bearer: deps.bearer } : {}),
     ...(deps.registry ? { registry: deps.registry } : {}),
