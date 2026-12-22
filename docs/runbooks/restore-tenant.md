@@ -38,6 +38,10 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `work_in_flight`: a worker still held a message or reminder of the old clinic. Run the same command again after a few
   minutes; when a worker died, after about 20 minutes. The clock of the machine you work on must be right.
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
+- **After any run that stopped before "Done", check the custom roles by hand**, also when the next run says "Done". If the first run
+  stopped after it had loaded the roles, the next one does not add their permissions and still counts them as already present.
+  Before you reopen, compare every custom role's permissions with the export (or with the clinic's administrator) and add what is
+  missing. If the export came from an older version of the system, ask a developer first: its data steps have the same gap. Needed until M12-02h is done.
 - The output also names what is never restored (people are invited again, connections connected again) and role
   assignments an administrator must review.
 
@@ -60,7 +64,7 @@ cut off.
 4. The clinic confirms in the ticket that every booking on the list was handled.
 
 If the run stopped half way, or the list was lost, run the same command with `--confirm` again while the tenant is in
-maintenance. It loads nothing twice and the list is complete again. The `PUT BACK` marks show only what the last run put
+maintenance. It loads nothing twice and the list is complete again. Check the custom roles by hand (section 2). The `PUT BACK` marks show only what the last run put
 back, so after a second run treat **every** booking on the list as one without a reminder.
 
 A reminder that fell due during maintenance can go out late or not at all: another reason to check the next day's visits
