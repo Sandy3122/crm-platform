@@ -78,7 +78,8 @@ the checks; models are chosen by risk tier to keep usage low. Design, roles, too
   line ranges, consolidated readings and later changes) and `docs/architecture/DOC_MAP.md` (every heading with line
   numbers) point to the 1–3 KB an agent needs; `context-scout` does the reading in its own context.
 - Status files are the memory between sessions and tools: `docs/status/STAGE17.md`, the task files,
-  `docs/status/PROOFS.md`, `docs/decisions/05f_*.md`.
+  `docs/status/PROOFS.md`, `docs/decisions/05f_*.md`. `docs/status/PROJECT_STATUS.md` is the one-page summary of the
+  whole project for the owner, updated with every completed task and milestone (AGENTS.md).
 
 ## The owner in the loop (learning stays first)
 
