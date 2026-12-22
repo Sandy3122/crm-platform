@@ -279,7 +279,12 @@ export function composeRuntime(
   registerContactKinds(registry, db);
   registerCompanyKinds(registry);
   // the Unite poll: the API enqueues it when a Location is bound, the worker runs it
-  registerUniteKinds(registry, { clock, bus, ...unite });
+  registerUniteKinds(registry, {
+    clock,
+    bus,
+    followBooking: runtime.workflow.followBooking,
+    ...unite,
+  });
   // the hourly lead sweep (M5-03): the API enqueues it when a Page is connected (M5-04), the worker runs it
   // one resolver for the sweep and for processing: whatever the lead wiring holds (M5-04 sets the real one there)
   registerLeadSweep(registry, {

@@ -15,6 +15,7 @@ export function uniteReadDeps(o: {
   runtime: Runtime;
   config: Pick<Config, 'unite' | 'retention'>;
   secrets?: SecretStore | undefined;
+  followBooking?: Runtime['workflow']['followBooking'];
   /** tests give a local fake and no gap */
   fetch?: typeof fetch;
   pacerGapMs?: number;
@@ -39,9 +40,14 @@ export function uniteReadDeps(o: {
       const api = clientFor(conn);
       return { getAllAppointments: (...a) => api.getAllAppointments(...a) };
     },
-    applier: createUniteSyncApplier({ clock, registry, bus, keys }),
+    applier: createUniteSyncApplier({
+      clock,
+      registry,
+      bus,
+      keys,
+      followBooking: o.followBooking ?? runtime.workflow.followBooking,
+    }),
     keys,
-    followBooking: (tx, id, correlationId) => runtime.workflow.followBooking(tx, id, correlationId),
     ...pace,
   };
 }
