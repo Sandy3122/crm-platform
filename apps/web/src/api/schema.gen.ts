@@ -2714,6 +2714,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the subscription bundle and the invoice records
+         * @description Needs `billing.view`. The caller's own tenant only (from the session or token; nothing in the request names a tenant). `bundle` is the bundle running today (else the one that ended last, else the next one; null when none is recorded) with `days_left` (days from today, UTC, to `ends_on`; 0 once it ended). `next_bundle` is the bundle recorded after it (a renewal), or null. `invoices` are the invoice records, the newest number first; an invoice replaced by a correction reads `void`. Amounts are integer minor units as the operator recorded them. Never cached (`Cache-Control: no-store`).
+         */
+        get: operations["getBilling"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/oauth/token": {
         parameters: {
             query?: never;
@@ -5543,6 +5563,44 @@ export interface components {
             kind: "passkey";
             /** Format: date-time */
             verified_at: string;
+        };
+        Billing: {
+            bundle: components["schemas"]["BillingBundle"] | null;
+            next_bundle: components["schemas"]["BillingBundle"] | null;
+            invoices: components["schemas"]["BillingInvoice"][];
+        };
+        BillingBundle: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {integer} */
+            term_months: 3 | 6 | 12;
+            /** Format: date */
+            starts_on: string;
+            /**
+             * Format: date
+             * @description starts_on plus the term; the first day not covered.
+             */
+            ends_on: string;
+            /** @description The current bundle only. */
+            days_left?: number;
+            /** @enum {string} */
+            payment_state: "recorded_paid" | "recorded_unpaid";
+        };
+        BillingInvoice: {
+            /** @description From one platform-wide sequence; never reused. */
+            number: number;
+            /** Format: date */
+            period_start: string;
+            /** Format: date */
+            period_end: string;
+            /** @description Integer minor units (for example fils or paise). */
+            amount_minor: number;
+            /** @description ISO 4217. */
+            currency: string;
+            /** @enum {string} */
+            state: "issued" | "void";
+            /** Format: date-time */
+            issued_at: string;
         };
         Usage: {
             /** @description The tenant's plan code, for example `plan1`. */
@@ -13827,6 +13885,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Usage"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getBilling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The billing state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Billing"];
                 };
             };
             401: components["responses"]["Problem"];
