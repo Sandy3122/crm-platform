@@ -51,7 +51,7 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    The command is refused (`waiting_period`) before that day, again if a retention hold was placed meanwhile, if the
    receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured
    (`files_unavailable`): without it nobody could say whether files stay behind.
-   - **The export is not complete.** It does not hold message bodies, workflows, forms and some other data, and this
+   - **The export is not complete.** It does not hold message bodies, forms and some other data, and this
      step deletes them for good. Run `delete` without `--confirm` first: it prints the list. Send that list to the clinic
      in the ticket and wait for a written yes. Only then run it with `--accept-data-not-in-export --confirm`;
      without the first flag the command refuses (`export_incomplete`) and deletes nothing. What was accepted is kept in the offboarding record. To continue

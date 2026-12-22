@@ -2,7 +2,7 @@
 
 A restore puts lost records of a clinic back from its own export. A move loads the export into a new, empty tenant.
 Both are operator commands (`npm run ops:restore-tenant`), need a ticket, and only add records: a live record is never
-changed or deleted. They send no message and start no automation. That is also why **reminders are not set up again**.
+changed or deleted. They send no message and start no automation (workflows are loaded, see step 2). That is also why **reminders are not set up again**.
 
 ## 1. Before you start
 
@@ -40,6 +40,15 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
 - The output also names what is never restored (people are invited again, connections connected again) and role
   assignments an administrator must review.
+- **Workflows** come back with the state they had. Runs that were waiting do not go on. Lines that begin with `CHECK` need a person:
+  - runs that were ended: a reminder is on the call list, but a later step (a recall in some months, a follow-up Task) is on no list.
+    Give the clinic the number and the workflows;
+  - workflows with a step for a role that is not there: open each one and choose the role again;
+  - standard messages that were loaded switched off: check their Locations, then switch them on.
+- After a move the clinic has **no WhatsApp templates** until its number is connected again. Then it sets the purpose of each template;
+  until that is done, messages with that template are not sent.
+- Tasks that were already overdue stay overdue, but start no workflow.
+- `this export does not hold`: the export was made before the system exported these. Nothing of them was loaded.
 
 ## 3. The call list (patient safety: do not skip)
 
