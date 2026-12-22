@@ -56,12 +56,24 @@ Proof labels: no label changes. A3 and A5 stay PARTIAL – criteria met except m
 endpoint marked failing" (A3) and A5 (2) "visibility filtering, `merged_into`, scheduled purge" are relabelled to
 **M12** in `docs/status/PROOFS.md` (owner decision 2). A5 (1) is PASS (M11-13, proof-runner 5 of 5).
 
-## 3. Gaps (from the task file and the milestone review)
+## 3. Independent review and gaps
 
-Patient safety, open (milestone review, 2026-12-22): restore and move have no "re-arm the skipped reminders once,
-else a call list" step (PADR-058 D, blueprint `09:1081` step 7, B11 in `claude/14:71`), and workflows are not
-exported. A moved tenant, and bookings brought back by a restore, get NO reminders. Follow-up for the B11 drill (M14);
-on the owner list below. Until it is built, a restore or move must be followed by a manual reminder check.
+Independent review (2026-12-22, `independent-reviewer`, on 7c700672): **PASS WITH FOLLOW-UPS**. The three exit criteria
+are proven. It found two high gaps and one medium; M11-18 (PR #247, no migration) answers them. That change had its own
+isolation audit (safe to merge) and correctness review (a resumed restore could leave a booking off the list: fixed,
+then cleared on re-check).
+
+1. High, patient safety: restore and move set up no reminders again and told nobody. **Now:** every restore or move
+   prints a call list of ALL the clinic's future active bookings (ids and start times only), marks the ones this run put
+   back, and warns in plain words. Runbook: `docs/runbooks/restore-tenant.md`. **Still open:** the automatic re-arm of
+   PADR-058 D 4 ("re-arm each at most once if the reminder time is still ahead; otherwise call list") is not built, so
+   only half of that accepted decision exists. A person must check every listed booking by hand.
+2. High, data loss: offboarding step 5 deleted data the export does not carry. **Now:** it refuses
+   (`export_incomplete`) unless the operator adds `--accept-data-not-in-export`; the acceptance is recorded in the
+   offboarding event and compared again on a resumed run. The one list is `src/platform/export/not-exported.ts`, and a
+   catalogue test fails when a table or column is in neither the export nor that list. **Still open:** the export itself.
+3. Medium: one person could use up the daily signup cap unnoticed. **Now:** `signup.cap_reached` is logged (one line per
+   reason, hour and process) and a new limit allows 10 new clinics per client address in 24 hours.
 
 Accepted gaps:
 
@@ -84,6 +96,9 @@ Accepted gaps:
   make a second booking for an appointment the move already brought (data quality, no patient message); a re-run
   restore after the roles batch leaves a restored role with fewer permissions; a data-migration step exists only as a
   test step.
+- M11-18: the signup counter sits in a metrics registry nothing exports yet, so the log line is the only live signal;
+  `sourceKey` now also groups IPv6 addresses by /64 for the existing signup request and verify limits; the call list is
+  long for a big clinic on purpose (more calls, never a missed patient).
 - M11-15: a provisioning failure after the code was used needs `create-tenant --resume` (no automatic retry); the
   self-serve audit row says actor `operator` with handle `self_serve`; countries, cap and hosting country are
   configuration, not a settings table (recorded deviation).
@@ -101,12 +116,15 @@ Accepted gaps:
 - From M11-08 (never tightened): the `provisioner_create` policy (000001) still lets the provisioning role insert a
   tenant row in any state; tighten it to `provisioning` only (catalog change).
 
-Follow-up for M14 (B11 drill): the reminder re-arm step after a restore or move (section 3, patient safety).
+- Named build tasks to plan first in M12, so they do not fall between milestones (the B11 drill only tests, it builds
+  nothing): (a) the reminder re-arm after a restore or move (PADR-058 D 4); (b) the tenant export carries message bodies,
+  workflows, audit value rows and the other entries of `not-exported.ts`. Both before the first real restore or
+  offboarding.
 
 ## 5. Owner list (actions and decisions)
 
-1. **Patient safety:** a restore or a tenant move re-arms no reminders (section 3). Until the B11/M14 step is built,
-   plan a manual reminder check (or a call list) after every restore or move.
+1. **Patient safety:** a restore or a tenant move sets up no reminders again (section 3). Until the re-arm is built,
+   someone must work through the printed call list after every restore or move.
 2. Release note: deploy with `CRM_SIGNUP_DAILY_CAP=0` (signup closed) and raise it only when no copy of the previous
    release is running (an older copy does not know a code's purpose).
 3. Release note: run the role bootstrap (`tools/db/bootstrap.ts`; `npm run setup:dev` in development) BEFORE `migrate`
@@ -126,7 +144,12 @@ Follow-up for M14 (B11 drill): the reminder re-arm step after a restore or move 
 11. The holding reply's wording in Arabic and Hindi (and any other pack language).
 12. On a move the Unite links wait for a reconnect, and the first Unite load may make a second booking (M11-13
     decision 8).
-13. Every decision taken as recommended on 2026-12-22 (task file, "Owner decisions" 1-9 and the per-task decisions of
+13. Deleting a clinic loses data its export does not carry (section 3, item 2). Do not accept that for a real clinic
+    until the export is complete.
+14. Set `CRM_HTTP_TRUST_PROXY_HOPS` correctly in production. If it is wrong, every visitor looks like one address and
+    signup stops at 10 clinics a day.
+15. Confirm the limit of 10 new clinics per client address in 24 hours (chosen by the builder of M11-18).
+16. Every decision taken as recommended on 2026-12-22 (task file, "Owner decisions" 1-9 and the per-task decisions of
     M11-13 and M11-15) can be reversed.
 
 ## 6. Still to do for the close (orchestrator)
