@@ -51,8 +51,8 @@
 // schema 71, so this build would fail (42501) on 71.
 // M12-02a: both move to 73. The lifecycle, offboarding and restore commands read platform.tenant.moved_out_at, which schema
 // 72 does not have, so they would fail (42703) on 72.
-// M12-10: both move to 74. Every feed entry is written and read with platform.change_entry.merged_into, which schema 73 does not
-// have, so every business write would fail (42703) on 73.
+// M12-10: both move to 74. Every feed entry is written and read with platform.change_entry.merged_into, and every feed read
+// uses platform.feed_state.feed_id. Schema 73 has neither, so every business write would fail (42703) on 73.
 export const SUPPORTED_SCHEMA = { min: 74, latest: 74 } as const;
 
 export function schemaInRange(version: number | null): boolean {

@@ -529,6 +529,8 @@ export interface ChangeEntryTable {
 
 export interface FeedStateTable {
   tenant_id: TenantId;
+  /** which feed a cursor belongs to; set by the database, renewed only by renewFeeds */
+  feed_id: Generated<string>;
   last_seq: ColumnType<string, number | string | bigint | undefined, number | string | bigint>;
   purged_through_seq: ColumnType<string, number | string | bigint | undefined, number | string | bigint>;
 }
