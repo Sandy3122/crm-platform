@@ -4,14 +4,16 @@
 import { i18n } from '@lingui/core';
 import { useMutation } from '@tanstack/react-query';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { requestCode, signIn } from '@/api/auth';
 import { ApiError, problemMessage } from '@/api/errors';
 import { signInContext } from '@/api/session';
+import { authLinkClass } from '@/components/patterns/auth-link';
 import { FormErrorSummary, FormField } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import { useSecondsLeft } from '@/lib/use-seconds-left';
 
 const t = (id: string, message: string, values?: Record<string, unknown>) => i18n._(id, values, { message });
 
@@ -51,23 +53,11 @@ export function Component() {
   const [code, setCode] = useState('');
   const [fieldError, setFieldError] = useState<{ email?: string; code?: string }>({});
   const [resent, setResent] = useState(false);
-  const [waitS, setWaitS] = useState(0);
   const [resendAt, setResendAt] = useState(0);
   const codeInput = useRef<HTMLInputElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
 
-  // Count down to a fixed time with one interval, so a delayed or throttled tick never stretches the wait.
-  useEffect(() => {
-    if (!resendAt) return;
-    const tick = () => {
-      const left = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
-      setWaitS(left);
-      if (left === 0) clearInterval(timer);
-    };
-    const timer = setInterval(tick, 1000);
-    tick();
-    return () => clearInterval(timer);
-  }, [resendAt]);
+  const waitS = useSecondsLeft(resendAt);
 
   const sendCode = useMutation({
     mutationFn: () => requestCode(email.trim()),
@@ -125,8 +115,11 @@ export function Component() {
   };
 
   const notice = noticeFor(context.reason);
+  // a refused code is said on the Code field itself; the summary is for the other failures
   const codeStepError = verify.isError
-    ? messageFor(verify.error, 'code')
+    ? codeRefused
+      ? null
+      : messageFor(verify.error, 'code')
     : sendCode.isError
       ? messageFor(sendCode.error, 'email')
       : null;
@@ -197,6 +190,12 @@ export function Component() {
               <Pending busy={sendCode.isPending} />
               {t('signIn.email.submit', 'Send code')}
             </Button>
+            <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+              {t('signIn.toSignup.lead', 'Setting up a new clinic?')}{' '}
+              <Link to="/signup" className={authLinkClass}>
+                {t('signIn.toSignup.link', 'Create a workspace')}
+              </Link>
+            </p>
           </form>
         )}
 
@@ -216,7 +215,7 @@ export function Component() {
                 setCode(v.replace(/\D/g, '').slice(0, 6));
                 setFieldError({});
               }}
-              error={fieldError.code}
+              error={fieldError.code ?? (codeRefused ? messageFor(verify.error, 'code') : undefined)}
               isInvalid={Boolean(fieldError.code) || codeRefused}
               isRequired
               validationBehavior="aria"

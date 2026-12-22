@@ -1047,3 +1047,9 @@ Owner decisions recorded:
     the operator uses (plan1, the country's locale, one Location) and signs its admin in. One code, one clinic, even
     with parallel requests. The countries, the daily cap and the hosting country are configuration, not a settings table
     (recorded deviation). Nothing about the clinic is stored before the code is right.
+87. **M11-16 part C built 2026-12-22 (branch `m11-16c-signup-pages`, web only, no migration; reviewer pending).** The public
+    signup pages: `/signup` takes the clinic name, e-mail and country (names from the browser over the server's codes; the
+    hosting country in words), then the 6-digit code, then the app with the first-run checklist. A link joins sign-in and
+    signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
+    gzip off; All JS 555.90 of 560 kB, signup chunk 3.63 kB; no budget changed. The three calls use the generated types of the M11-15 contract. Unit tests 12; browser spec
+    written for the milestone close (3). Built on the merged M11-15 contract.
