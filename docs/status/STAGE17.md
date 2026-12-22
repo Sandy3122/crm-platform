@@ -1135,3 +1135,6 @@ Owner decisions recorded:
     **Owner follow-up list, not built:** limit `tenant_self` to SELECT and give `crm_provisioner` its own UPDATE policy, so the
     policies hold this rule by themselves. It needs further lines in `tools/checks/db-catalog.ts`, which the owner has not allowed
     yet. Recommended: yes, with the next migration of that table. Nothing waits for it.
+102. **M12-02g in review 2026-12-23 (branch `m12-02g-one-load-at-a-time`, no migration).** Two restores or moves into the same clinic at
+    the same moment could make one of them stop with a database error (`load_failed`, 23505); nothing was lost or doubled. They now
+    take turns. Found by GitHub on PR #255, whose failed check this explains.

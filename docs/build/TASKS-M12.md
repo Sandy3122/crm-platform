@@ -172,7 +172,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 
 | Lane | Tasks in order | Owns |
 |---|---|---|
-| A | M12-02a, 02b, 02e, 02c, 02d, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
+| A | M12-02a, 02g, 02b, 02e, 02c, 02d, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
 | B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
 | C | M12-21, 08, 07, 19, then 09 (08 moved forward by the coordinator, 2026-12-23) | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
@@ -269,6 +269,28 @@ Choices made while building:
   write `move_loaded_at` without a load; the database cannot see the other tenant. An operator clock more than 15 minutes ahead
   can still take a live worker for a dead one. Raw messages of a moved source stay past 30 days until M12-07.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+
+## M12-02g Two loads into one tenant take turns
+Status: in review 2026-12-23 (Claude Code; branch `m12-02g-one-load-at-a-time`) · Depends on: M12-02a · Migration: no · Decisions: PADR-021
+Follow-up of M12-02a. GitHub found it on PR #255 (which changes no restore code): the test "two operators at once" failed once with
+`load_failed (booking_attendees 23505)`.
+
+Cause: the insert says `on conflict (tenant_id, id) do nothing`, and that names one key. Two loads that write the same row at the
+same moment both pass that check; the later one then fails on the table's second unique key. Shown by slowing the index on a test
+copy of the table: the same error 3 times out of 3 before the change, 0 out of 3 after it. The batch is one transaction, so the
+second command is refused and nothing is lost or doubled.
+
+- [x] Every transaction of a confirmed load in the target (batch, data step, rebuild) first takes one lock per target tenant
+  (`holdMaintenance` in `restore/run.ts`). The second load then finds the rows committed and counts them as already present.
+  (`moved-out.test.ts` "M12-02g": fails without the lock)
+- [x] "Two operators at once" passes 20 times in a row.
+
+- `on conflict` was not widened to any key: that would hide a real conflict.
+- No deadlock: the load lock is always the first lock of its transaction and is taken nowhere else. Lifecycle commands, the
+  claim, the seal and the marker take the lifecycle lock only; the source is closed before the first batch, in its own transactions.
+- A load that waits longer than the statement limit (5 seconds by default) for the other one's transaction stops with an error;
+  run it again. The same already holds for the lifecycle lock.
+Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02b Read Unite once before a restored clinic reopens
 Status: todo · Depends on: M12-02a · Migration: no · Decisions: PADR-058 D 2, 046, 047
