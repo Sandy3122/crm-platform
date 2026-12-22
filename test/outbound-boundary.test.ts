@@ -13,8 +13,8 @@ const ALLOWED = [
   'src/platform/leadads/graph.ts', // Meta
   'src/platform/messaging/gallabox.ts', // Gallabox
 ];
-const GLOBALS = new Set(['fetch', 'WebSocket', 'EventSource']);
-const ROOTS = new Set(['globalThis', 'global']);
+// the global object itself counts: through it, a cast or another name would hide which global is used
+const GLOBALS = new Set(['fetch', 'WebSocket', 'EventSource', 'globalThis', 'global']);
 
 function usesGlobalNetwork(source: string): boolean {
   let found = false;
@@ -32,20 +32,6 @@ function usesGlobalNetwork(source: string): boolean {
           parent.name === node);
       if (!isName) found = true;
     }
-    // globalThis.fetch, globalThis['fetch'], const { fetch } = globalThis (the last one is seen above)
-    if (
-      ts.isPropertyAccessExpression(node) &&
-      ROOTS.has(node.expression.getText()) &&
-      GLOBALS.has(node.name.text)
-    )
-      found = true;
-    if (
-      ts.isElementAccessExpression(node) &&
-      ROOTS.has(node.expression.getText()) &&
-      ts.isStringLiteralLike(node.argumentExpression) &&
-      GLOBALS.has(node.argumentExpression.text)
-    )
-      found = true;
     ts.forEachChild(node, visit);
   };
   visit(ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true));
@@ -71,6 +57,10 @@ it('sees each way to use it, and not a comment, a type or a property', () => {
     'globalThis.fetch(url)',
     "globalThis['fetch'](url)",
     'const { fetch } = globalThis',
+    '(globalThis as any).fetch(url)',
+    '(globalThis)!.fetch(url)',
+    'const g = globalThis',
+    "global['fet' + 'ch'](url)",
     'new WebSocket(url)',
   ])
     expect(usesGlobalNetwork(code), code).toBe(true);
