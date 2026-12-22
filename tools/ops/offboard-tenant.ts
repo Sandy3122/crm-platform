@@ -115,7 +115,7 @@ try {
   if (!s) throw new OffboardingRefused('unknown_tenant');
   console.log(
     `state: ${s.state}; step: ${s.step ?? 'none'}; export: ${s.exportId ?? 'none'}; ` +
-      `wait until: ${s.waitUntil ? s.waitUntil.toISOString() : 'none'}`,
+      `wait until: ${s.waitUntil ? s.waitUntil.toISOString() : 'none'}${s.movedTo ? `; moved to: ${s.movedTo}` : ''}`,
   );
   if (command === 'status' || !args.confirm) {
     if (command === 'delete' && s.state === 'offboarding') printNotExported();
@@ -170,6 +170,10 @@ try {
   if (e instanceof OffboardingRefused) {
     console.error(`Refused (${e.code}).`);
     if (e.code === 'export_incomplete') printNotExported();
+    if (e.code === 'move_cancelled')
+      console.error(
+        'A cancelled move is half done. Run cancel-move again (ops:restore-tenant), then this command.',
+      );
     process.exitCode = 2;
   } else {
     console.error(`Failed (${e instanceof Error ? e.constructor.name : 'unknown'}).`);

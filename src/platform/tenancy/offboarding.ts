@@ -39,6 +39,7 @@ import {
 } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { lifecycleLock } from './lifecycle.ts';
+import { moveMarkOf } from './moved-out.ts';
 
 /** PADR-031 step 4: the waiting period after the admin confirms the export (owner default, 2026-12-22) */
 export const OFFBOARDING_WAIT_DAYS = 30;
@@ -66,7 +67,9 @@ export type OffboardingRefusal =
   | 'work_in_flight'
   | 'outside_failed'
   | 'files_unavailable'
-  | 'export_incomplete';
+  | 'export_incomplete'
+  /** M12-02a: a cancelled move is half done (both tenants marked): finish the cancel first */
+  | 'move_cancelled';
 
 export class OffboardingRefused extends Error {
   readonly code: OffboardingRefusal;
@@ -94,6 +97,8 @@ export interface OffboardingStatus {
   receiptSha256: string | null;
   waitUntil: Date | null;
   deletedAt: Date | null;
+  /** M12-02a: the tenant that holds the clinic now; such a tenant can only be offboarded, from maintenance */
+  movedTo: string | null;
 }
 
 function checkActor(a: OffboardingActor): void {
@@ -116,6 +121,7 @@ export async function offboardingStatus(db: Database, tenantId: string): Promise
         'offboarding_receipt_sha256',
         'offboarding_wait_until',
         'deleted_at',
+        'moved_to',
       ])
       .where('id', '=', tenantId)
       .executeTakeFirst(),
@@ -129,6 +135,7 @@ export async function offboardingStatus(db: Database, tenantId: string): Promise
     receiptSha256: r.offboarding_receipt_sha256,
     waitUntil: r.offboarding_wait_until,
     deletedAt: r.deleted_at,
+    movedTo: r.moved_to,
   };
 }
 
@@ -189,7 +196,14 @@ function asRefusal(e: unknown): never {
 
 // ---- step 1 -----------------------------------------------------------------------------------------------------------
 
-/** Step 1: the verified request. Active or suspended, normal mode, no step yet, no open hold. A repeat changes nothing. */
+/** M12-02a: offboarding starts in normal mode; a tenant that was moved out cannot leave maintenance and starts there. */
+const mayLeave = (s: OffboardingStatus): boolean =>
+  (s.state === 'active' || s.state === 'suspended') && (s.mode === 'normal' || s.movedTo !== null);
+
+/**
+ * Step 1: the verified request. Active or suspended, normal mode (or moved out, in maintenance), no step yet, no open hold.
+ * A repeat changes nothing.
+ */
 export async function requestOffboarding(
   db: Database,
   a: OffboardingActor,
@@ -198,8 +212,10 @@ export async function requestOffboarding(
   const clock = a.clock ?? systemClock;
   const s = await liveStatus(db, a.tenantId);
   if (s.step === 1) return { step: 1, repeated: true };
-  if (s.step !== null || !(s.state === 'active' || s.state === 'suspended') || s.mode !== 'normal')
-    throw new OffboardingRefused('out_of_order');
+  if (s.step !== null || !mayLeave(s)) throw new OffboardingRefused('out_of_order');
+  // a cancel stopped half way: both tenants are marked, and offboarding one now could lose the clinic in both
+  if (s.movedTo !== null && (await moveMarkOf(db, s.movedTo))?.movedTo === a.tenantId)
+    throw new OffboardingRefused('move_cancelled');
   if (await hasOpenHold(db, a.tenantId)) throw new OffboardingRefused('retention_hold');
   const now = clock.now();
   await db
@@ -209,7 +225,7 @@ export async function requestOffboarding(
         update platform.tenant
            set offboarding_step = 1, offboarding_ticket = ${a.ticket}, offboarding_requested_at = ${now}
          where id = ${a.tenantId} and offboarding_step is null and state in ('active', 'suspended')
-           and mode = 'normal'
+           and (mode = 'normal' or moved_out_at is not null)
         returning id`.execute(tx.db);
       if (!touched(r)) throw new OffboardingRefused('out_of_order');
       await recordEvent(tx, {
@@ -230,6 +246,7 @@ export async function requestOffboarding(
  * Step 2: the freeze. The state becomes offboarding (the API then answers 403 tenant_suspended to everyone but an admin
  * reading the export; the claim serves only the export kinds), then, as the tenant, every service client is disabled
  * and every session of a Membership that is not admin-tier is ended. A repeat at step 2 does the tenant part again.
+ * The mode becomes normal too (M12-02a: a moved clinic is in maintenance, which would hold its step 3 export).
  */
 export async function freezeTenant(
   db: Database,
@@ -240,8 +257,7 @@ export async function freezeTenant(
   const s = await liveStatus(db, a.tenantId);
   const now = clock.now();
   if (s.step === 1) {
-    if (!(s.state === 'active' || s.state === 'suspended') || s.mode !== 'normal')
-      throw new OffboardingRefused('out_of_order');
+    if (!mayLeave(s)) throw new OffboardingRefused('out_of_order');
     if (await hasOpenHold(db, a.tenantId)) throw new OffboardingRefused('retention_hold');
     await db
       .withProvisioner(a.tenantId, async (tx) => {
@@ -249,9 +265,9 @@ export async function freezeTenant(
         const r = await sql`
           update platform.tenant
              set state = 'offboarding', offboarding_step = 2, state_changed_at = ${now},
-                 suspended_at = null, decision_due_on = null
+                 suspended_at = null, decision_due_on = null, mode = 'normal', maintenance_since = null
            where id = ${a.tenantId} and offboarding_step = 1 and state in ('active', 'suspended')
-             and mode = 'normal'
+             and (mode = 'normal' or moved_out_at is not null)
           returning id`.execute(tx.db);
         if (!touched(r)) throw new OffboardingRefused('out_of_order');
       })
