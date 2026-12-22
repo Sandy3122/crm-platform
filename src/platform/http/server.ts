@@ -6,6 +6,7 @@ import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { type Clock, systemClock } from '../clock/index.ts';
 import { type Config, isProductionEnv, type ServiceTokenConfig } from '../config/index.ts';
 import { type Database, isRetryableConflict } from '../db/index.ts';
+import type { FeedRules } from '../feed/index.ts';
 import type { Files } from '../files/index.ts';
 import type { IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
@@ -116,6 +117,8 @@ export function buildServer(deps: {
   publisherRemoved?: MembershipRemovedNotice;
   /** the permission catalogue: the platform's plus the modules' (default: the platform's) */
   permissions?: PermissionCatalogue;
+  /** M12-11: who sees which change feed entry, per record type; a type without a rule is hidden */
+  feedRules?: Partial<FeedRules>;
   /** work kinds, so a stored Idempotency-Key schedules its own clean-up */
   registry?: WorkRegistry;
   /** Meta webhook receiver; /webhooks/meta exists only when the app secret is given (GET handshake with the verify token) */
@@ -254,7 +257,7 @@ export function buildServer(deps: {
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
   });
   registerLocationRoutes(app, pipeline, clock);
-  registerChangeFeedRoutes(app, pipeline, log);
+  registerChangeFeedRoutes(app, pipeline, { clock, log, rules: deps.feedRules ?? {} });
   registerReportRoutes(app, {
     pipeline,
     clock,
