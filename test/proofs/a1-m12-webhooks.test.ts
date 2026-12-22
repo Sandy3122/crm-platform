@@ -55,6 +55,29 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => t?.dispose());
 
+it('the application may change only what really changes: not whose row it is, what it delivers, or which secret it names', async () => {
+  const refused: Record<string, string[]> = {
+    'platform.webhook_endpoint': ['tenant_id', 'id', 'service_client_id', 'signature_scheme', 'created_at'],
+    'platform.webhook_delivery': ['tenant_id', 'id', 'endpoint_id', 'kind', 'change_entry_id', 'created_at'],
+    'platform.webhook_key': ['tenant_id', 'id', 'signature_scheme', 'secret_ref', 'public_key', 'created_at'],
+    'platform.webhook_subscription': ['tenant_id', 'endpoint_id', 'resource_type', 'change_type'],
+  };
+  for (const [table, columns] of Object.entries(refused))
+    for (const c of columns)
+      expect(await sqlstate(A.id, `update ${table} set ${c} = ${c}`), `${table}.${c}`).toBe('42501');
+  // what M12-13 and M12-14 write: a claim, a result, a replay, the health of the endpoint; and a deletion
+  for (const text of [
+    `update platform.webhook_delivery set state = 'sending', attempts = attempts + 1, lease_until = ${AT}, last_attempt_at = ${AT}`,
+    `update platform.webhook_delivery set state = 'dead', lease_until = null, finished_at = ${AT}, last_status = 500,
+       last_error = 'http_error', last_duration_ms = 12`,
+    `update platform.webhook_delivery set state = 'waiting', finished_at = null, next_attempt_at = ${AT}, replays = replays + 1`,
+    `update platform.webhook_endpoint set state = 'failing', state_changed_at = ${AT}, consecutive_failures = 5,
+       failing_since = ${AT}, last_success_at = ${AT}, slow_until = ${AT}, next_send_at = ${AT}`,
+    `update platform.webhook_endpoint set name = 'n2', row_version = row_version + 1, updated_at = ${AT}`,
+  ])
+    expect(await sqlstate(A.id, text), text).toBe('ok');
+});
+
 describe.each(TABLES)('A1 coverage: %s', (table) => {
   it('row security forced, exactly the standard policy, tenant_id NOT NULL', async () => {
     const r = await root.query(

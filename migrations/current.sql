@@ -44,7 +44,10 @@ begin
   );
   call platform.protect_tenant_table('platform.webhook_endpoint');
   create index webhook_endpoint_client on platform.webhook_endpoint (tenant_id, service_client_id);
-  grant select, insert, update, delete on platform.webhook_endpoint to crm_app;
+  grant select, insert, delete on platform.webhook_endpoint to crm_app;
+  -- never the tenant, the client, the scheme or the creation time
+  grant update (name, url, host, state, state_changed_at, consecutive_failures, failing_since, last_success_at, slow_until,
+                next_send_at, row_version, updated_at, deleted_at) on platform.webhook_endpoint to crm_app;
 
   create table platform.webhook_subscription (
     tenant_id      uuid not null default platform.current_tenant_id() references platform.tenant (id),
@@ -113,7 +116,10 @@ begin
     where state = 'sending';
   create index webhook_delivery_recent on platform.webhook_delivery (tenant_id, endpoint_id, id desc);
   create index webhook_delivery_age on platform.webhook_delivery (tenant_id, created_at);
-  grant select, insert, update, delete on platform.webhook_delivery to crm_app;
+  grant select, insert, delete on platform.webhook_delivery to crm_app;
+  -- never what is delivered and to whom
+  grant update (state, attempts, next_attempt_at, lease_until, last_attempt_at, last_status, last_error, last_duration_ms,
+                replays, finished_at) on platform.webhook_delivery to crm_app;
 end
 $m12_12b$ language plpgsql;
 
