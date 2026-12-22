@@ -43,6 +43,7 @@ comment on column platform.tenant.mode_changes is
   'M12-02a: how often this tenant entered or left maintenance. Written by tenant_lifecycle_guard only.';
 grant select (moved_out_at, moved_to, moved_target_changes, move_source, move_loaded_at, mode_changes)
   on platform.tenant to crm_provisioner;
+revoke select (maintenance_since) on platform.tenant from crm_provisioner;
 grant update (moved_out_at, moved_to, moved_target_changes, move_source, move_loaded_at)
   on platform.tenant to crm_provisioner;
 
@@ -125,8 +126,10 @@ begin
           or old.offboarding_step is not null or new.offboarding_step is not null) then
     raise exception 'illegal tenant lifecycle transition' using errcode = '23514', constraint = 'tenant_moved_out';
   end if;
-  -- M12-02a: the target of a move is claimed once, only while new (it entered maintenance once and never left it), and its
-  -- load is finished once; both only while active, in maintenance, not marked and without an offboarding step
+  -- M12-02a: the target of a move is claimed once, and its load is finished once; both only while active, in maintenance, not
+  -- marked and without an offboarding step. The claim checks only that the tenant entered maintenance exactly once and never
+  -- left it. That is also true of a clinic in use that is in maintenance for the first time: the real guard is the tool,
+  -- which counts the tenant's records, connections, workflows and people first (src/platform/restore/run.ts)
   if (new.move_source is distinct from old.move_source or new.move_loaded_at is distinct from old.move_loaded_at)
      and ((new.move_source is distinct from old.move_source
            and (old.move_source is not null or old.mode_changes <> 1 or new.move_loaded_at is not null))
