@@ -33,6 +33,7 @@ import {
   type ThreadChannel,
   threadChannelsOf,
 } from '../../platform/inbound/index.ts';
+import { lockSender } from '../../platform/inbound/raw-messages.ts';
 import { normalizePhone } from '../../platform/locale/index.ts';
 import { type DeliveryStatus, deliveryStatusesOf } from '../../platform/messaging/delivery.ts';
 import type { SendPath } from '../../platform/messaging/send.ts';
@@ -1023,6 +1024,8 @@ export function registerConversationRoutes(
               language: b.language as string,
               bodyValues: b.body_values ?? {},
             };
+        // the sender before the Contact and the thread, in the order an erasure takes them (M12-21)
+        await lockSender(p.tx, channel.contactWaId);
         // the outbound message on the thread, recorded with its send attempt: the text a staff member wrote (a template
         // has no free text of ours); its provider id stays empty (the stored id can only ever be cleared, 000026).
         // The send leaves from the thread's OWN connection or not at all: a thread moved to a Location that another

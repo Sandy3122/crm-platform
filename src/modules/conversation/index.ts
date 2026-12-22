@@ -30,6 +30,7 @@ export {
   recordMessageStub,
   recordReply,
   StaleConversationVersion,
+  threadsOfOthers,
   type UpdateConversationInput,
   updateConversation,
 } from './commands.ts';
