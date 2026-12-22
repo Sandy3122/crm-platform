@@ -25,6 +25,7 @@
     "ops:clear-ip-allowlist": "node tools/ops/clear-ip-allowlist.ts",
     "ops:set-plan": "node tools/ops/set-plan.ts",
     "ops:record-bundle": "node tools/ops/record-bundle.ts",
+    "ops:clear-erased-messages": "node tools/ops/clear-erased-messages.ts",
     "ops:decision-due": "node tools/ops/decision-due.ts",
     "ops:tenant-lifecycle": "node tools/ops/tenant-lifecycle.ts",
     "ops:restore-tenant": "node tools/ops/restore-tenant.ts",
