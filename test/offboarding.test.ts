@@ -23,7 +23,12 @@ import { assertResumable } from '../src/app/provision.ts';
 import { EXPORT_SOURCES, registerTenantExport } from '../src/app/tenant-export.ts';
 import { createContact } from '../src/modules/contact/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
-import { NOT_CLINIC_RECORDS, NOT_EXPORTED } from '../src/platform/export/index.ts';
+import {
+  NOT_CLINIC_COLUMNS,
+  NOT_CLINIC_RECORDS,
+  NOT_EXPORTED,
+  type NotExportedCategory,
+} from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -576,6 +581,15 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
     expect((await root.query('select state from platform.tenant where id = $1', [A])).rows[0].state).toBe(
       'offboarding',
     );
+    // a category that joined the list after the start was never accepted: the resumed run refuses and deletes nothing
+    const list = NOT_EXPORTED as NotExportedCategory[];
+    list.push({ code: 'added_later', what: 'a test category', tables: [] });
+    try {
+      expect(await refusal(deleteTenant(t.db, actor))).toBe('export_incomplete');
+    } finally {
+      list.pop();
+    }
+    expect(await rowsByTable(A)).toEqual(half);
     // the acceptance was recorded with the start: the re-run finishes without it (M11-18)
     const report = await deleteTenant(t.db, actor);
     expect(report.alreadyDeleted).toBe(false);
@@ -720,6 +734,27 @@ describe('what the export does not carry is named (M11-18)', () => {
       ...NOT_CLINIC_RECORDS,
     ];
     expect(listed.sort()).toEqual([...purged].sort());
+  });
+
+  it('every column an exported table has is exported, listed as not exported, or listed as no clinic data: exactly one of them', async () => {
+    const all: string[] = [];
+    const carried: string[] = [];
+    for (const s of EXPORT_SOURCES) {
+      if (!s.table || !s.columns) continue;
+      const cols = await root.query<{ c: string }>(
+        `select attname as c from pg_attribute
+          where attrelid = $1::regclass and attnum > 0 and not attisdropped and attname <> 'tenant_id'`,
+        [s.table],
+      );
+      all.push(...cols.rows.map((r) => `${s.table}.${r.c}`));
+      carried.push(...s.columns.map((c) => `${s.table}.${c}`));
+    }
+    const listed = [
+      ...new Set(carried),
+      ...NOT_EXPORTED.flatMap((c) => [...(c.columns ?? [])]),
+      ...Object.keys(NOT_CLINIC_COLUMNS),
+    ];
+    expect(listed.sort()).toEqual([...new Set(all)].sort());
   });
 });
 

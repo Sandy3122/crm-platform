@@ -9,7 +9,8 @@
 //   4 confirm  the admin's confirmation of receipt: the SHA-256 of the manifest they downloaded must equal the step 3
 //              export's; then the 30-day wait (platform clock)
 //   5 delete   refused before the wait ends or while a hold is open, and (M11-18) until the operator accepts, by a
-//              separate flag, that the data the export does not carry is lost (export_incomplete); resumable and idempotent: outside systems first
+//              separate flag, that the data the export does not carry is lost (export_incomplete); resumable and
+//              idempotent: outside systems first
 //              (while their ids are still in rows), the tenant's files, every tenant table children first (one table per
 //              transaction, through the deletion role), identity rows of people with no other tenant, then the tombstone
 //              (state deleted). Kept: the tenant row, bundles, invoices and payments (PADR-097), retention holds and the
@@ -549,8 +550,8 @@ async function identityCandidates(db: Database, tenantId: string): Promise<strin
 /** The codes of what the export does not carry (src/platform/export/not-exported.ts), as the record keeps them. */
 const notExportedCodes = (): string[] => NOT_EXPORTED.map((c) => c.code);
 
-/** Whether an earlier run of this deletion recorded that the operator accepts losing what the export does not carry. */
-async function acceptedBefore(db: Database, tenantId: string): Promise<boolean> {
+/** The codes earlier runs of this deletion recorded as accepted (deleted although the export does not carry them). */
+async function acceptedBefore(db: Database, tenantId: string): Promise<Set<string>> {
   const rows = await db.withTenant(tenantId, (tx) =>
     tx.db
       .selectFrom('platform.tenant_offboarding_event')
@@ -558,9 +559,12 @@ async function acceptedBefore(db: Database, tenantId: string): Promise<boolean> 
       .where('action', 'in', ['offboarding.deletion_started', 'offboarding.not_exported_accepted'])
       .execute(),
   );
-  return rows.some((r) =>
-    Array.isArray((r.data as { accepted_not_exported?: unknown }).accepted_not_exported),
-  );
+  const out = new Set<string>();
+  for (const r of rows) {
+    const codes = (r.data as { accepted_not_exported?: unknown }).accepted_not_exported;
+    if (Array.isArray(codes)) for (const c of codes) if (typeof c === 'string') out.add(c);
+  }
+  return out;
 }
 
 /** The candidates recorded when the deletion started (a resumed run reads them back: the Memberships may be gone). */
@@ -651,10 +655,11 @@ export async function deleteTenant(
   // wider policy, or cannot be emptied by the deletion role
   const order = await db.withDeleter(a.tenantId, (tx) => deletionOrder(tx));
 
-  // M11-18: the export does not hold everything this deletes. The operator says so by a separate flag; a deletion that
-  // already recorded it goes on (its start is the record), one started before this rule is asked once
+  // M11-18: the export does not hold everything this deletes. The operator says so by a separate flag. A resumed deletion
+  // goes on without it only when everything missing today is in what was recorded: a category added since is asked again
   const missing = notExportedCodes();
-  const accepted = missing.length === 0 || (s.step === 5 && (await acceptedBefore(db, a.tenantId)));
+  const before = s.step === 5 ? await acceptedBefore(db, a.tenantId) : new Set<string>();
+  const accepted = missing.every((c) => before.has(c));
   if (!accepted && a.acceptNotExported !== true) throw new OffboardingRefused('export_incomplete');
 
   // (0) the start, once: step 5 and the identities to look at later, recorded before anything is removed
