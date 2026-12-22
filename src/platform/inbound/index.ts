@@ -110,6 +110,8 @@ export interface InboxEntry {
   eventType: string;
   payload?: unknown;
   source?: 'webhook' | 'sweep' | 'hosted_form';
+  /** when it arrived, by the platform clock (the 30-day clearing counts from it); absent = the database's time */
+  receivedAt?: Date;
 }
 
 export async function storeInboxEntry(
@@ -126,6 +128,7 @@ export async function storeInboxEntry(
       event_type: entry.eventType,
       payload: entry.payload ? JSON.stringify(entry.payload) : '{}',
       source: entry.source ?? 'webhook',
+      ...(entry.receivedAt ? { received_at: entry.receivedAt } : {}),
     })
     .onConflict((oc) => oc.columns(['tenant_id', 'system', 'vendor_event_id']).doNothing())
     .returning('id')
