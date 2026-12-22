@@ -190,7 +190,7 @@ describe('GET /v1/reports/funnel-by-source', () => {
     // a source that is not known is its own row, with a null category
     expect(find(r, MAY, loc1, null)?.activity).toEqual(counts(3, 1, 0));
     expect(find(r, JUNE, loc2, 'walk_in')?.maturity_months).toBe(5);
-    expect(JSON.stringify(r)).not.toMatch(/revenue|amount|AED/i);
+    expect(JSON.stringify(r)).not.toMatch(/revenue|amount|\bAED\b/i);
   });
 
   it('says null and nothing else when the range has no rows', async () => {

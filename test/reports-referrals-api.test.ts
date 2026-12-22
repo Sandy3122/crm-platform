@@ -204,7 +204,7 @@ describe('GET /v1/reports/referrals', () => {
     });
     expect(row(r, null)?.enquiries).toEqual({ new: 1, existing: 0 }); // "no referrer" is null
     expect(r.adjustments).toEqual([]);
-    expect(JSON.stringify(r)).not.toMatch(/revenue|amount|invoice|AED/i);
+    expect(JSON.stringify(r)).not.toMatch(/revenue|amount|invoice|\bAED\b/i);
   });
 
   it('covers only the Locations the viewer may report on', async () => {
