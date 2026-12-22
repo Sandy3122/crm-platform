@@ -9,6 +9,7 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/workspace/field-visibility': () => import('./field-visibility.tsx'),
   '/settings/workspace/operator-access': () => import('./operator-access.tsx'),
   '/settings/workspace/usage': () => import('./usage.tsx'),
+  '/settings/workspace/billing': () => import('./billing.tsx'),
   '/settings/workspace/locations': () => import('./locations.tsx'),
   '/settings/lead-settings/stages': () => import('./stages.tsx'),
   '/settings/lead-settings/sources': () => import('./sources.tsx'),

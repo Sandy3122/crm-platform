@@ -1,5 +1,8 @@
 @import "./fonts.css";
 @import "tailwindcss";
+/* the class-merge rules and their test are made of class words; they are not classes the app uses */
+@source not "./lib/class-merge.ts";
+@source not "./**/*.test.ts";
 
 /*
  * Design tokens from DESIGN_SYSTEM.md section 2 (proposal v0).
