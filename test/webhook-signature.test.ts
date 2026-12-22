@@ -1,5 +1,6 @@
 // M12-12a: webhook signatures by the Standard Webhooks specification. The published examples are reproduced byte for byte,
 // and the specification's own library (`standardwebhooks` 1.4.2, tests only) verifies what we sign.
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { Webhook, WebhookAsymmetric, WebhookAsymmetricSigner } from 'standardwebhooks';
 import { describe, expect, it } from 'vitest';
@@ -44,6 +45,14 @@ describe('signWebhook', () => {
 
   it('reproduces the published v1 example byte for byte', () => {
     expect(signWebhook(message(V1), [`whsec_${V1.bytes}`])['webhook-signature']).toBe(V1.signature);
+    // and by a third implementation
+    const hexKey = Buffer.from(V1.bytes, 'base64').toString('hex');
+    const mac = execFileSync(
+      'openssl',
+      ['dgst', '-sha256', '-mac', 'HMAC', '-macopt', `hexkey:${hexKey}`, '-binary'],
+      { input: `${V1.id}.${V1.seconds}.${V1.body}` },
+    );
+    expect(`v1,${mac.toString('base64')}`).toBe(V1.signature);
   });
 
   it('is verified by standardwebhooks, both schemes, both keys of a rotation, and only for its own endpoint', () => {
