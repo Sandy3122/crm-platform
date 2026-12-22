@@ -169,6 +169,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // every inbox entry (lead, website submission, WhatsApp message) that ends in the dead letters is said: an event code
   // on the tenant's log line, the work item id and a counter (also when its retries ran out)
   runtime.inbound.deadLetter = inboxDeadLetterAlert(rootLogger, new MetricsRegistry());
+  // M11-07: the holding reply's outcome code (ids only)
+  runtime.inbound.logger = rootLogger;
   // M5-04: the Page requests run here, and the resolver opens a Page's channel from its stored token (when the Meta app
   // and a secret store are configured; else every Page answers "not connected")
   const pages = registerLeadAdsPagePorts(runtime.registry, {
