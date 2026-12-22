@@ -170,12 +170,24 @@ function roleAssignmentSink(): RestoreSink {
  * (the appointment is linked to another booking now) is left as it is.
  */
 const bookingExternalLinkSink = tableSink(src('booking_external_links'), {
-  stage: 3,
+  // after the attendees (stage 3): a link loads only when its booking has an attendee in the target
+  stage: 4,
   skipAnyConflict: true,
   requires: [
     { column: 'booking_id', table: 'platform.booking' },
     { column: 'unite_connection_id', table: 'platform.unite_connection' },
   ],
+  // re-audit of M11-13: a link whose booking has an erased attendee never comes back. Its fingerprint hashes the
+  // person's Unite PIN (the erasure overwrote it), and without the attendee the poll's change path would fail on every
+  // run and stop the Location syncing
+  erasedVia: {
+    column: 'booking_id',
+    entity: 'booking_attendees',
+    parentColumn: 'booking_id',
+    personColumn: 'contact_id',
+    when: 'any',
+  },
+  requiresRow: { column: 'booking_id', table: 'platform.booking_attendee', refColumn: 'booking_id' },
 });
 
 export const platformRestoreSinks: readonly RestoreSink[] = [
@@ -217,6 +229,15 @@ export const platformRestoreSinks: readonly RestoreSink[] = [
     ],
     selfRef: 'rebooked_booking_id',
     feed: 'booking',
+    // re-audit of M11-13: a booking whose exported attendees are ALL erased people has nothing left to restore (its
+    // attendee rows stay out): it stays out too and the people are counted (a group booking with others comes back)
+    erasedVia: {
+      column: 'id',
+      entity: 'booking_attendees',
+      parentColumn: 'booking_id',
+      personColumn: 'contact_id',
+      when: 'all',
+    },
   }),
   tableSink(src('booking_attendees'), {
     stage: 3,

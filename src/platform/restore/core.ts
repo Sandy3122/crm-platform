@@ -90,12 +90,32 @@ export interface LoadCtx {
   correlationId: string;
 }
 
+/**
+ * M11-13 re-audit: a row that names no person itself but belongs to people through another exported entity (a booking
+ * through its attendees; a booking's Unite link through the same attendees). The runner looks those people up in the
+ * erasure ledger, from the EXPORT's rows, and skips the row: `all` when every such person is erased (and there is at
+ * least one), `any` when one is. The erased people are counted in skippedErasedIds like any other.
+ */
+export interface ErasedVia {
+  /** this row's column naming the parent (a booking's own id; a link's booking_id) */
+  column: string;
+  /** the exported entity whose rows name the people (booking_attendees) */
+  entity: string;
+  /** that entity's column naming the parent */
+  parentColumn: string;
+  /** that entity's column naming the person */
+  personColumn: string;
+  when: 'all' | 'any';
+}
+
 export interface RestoreSink {
   entity: string;
   /** load order: lower stages first (configuration, then records, then the rows that link them) */
   stage: number;
   /** columns whose ids are checked against the erasure ledger (a row naming an erased id is skipped) */
   erasedRefs: readonly string[];
+  /** the people the row belongs to through another exported entity (see ErasedVia) */
+  erasedVia?: ErasedVia;
   /**
    * M11-13: loaded only by an in-place restore. A move skips it and the report says so (role assignments name the
    * source's people: in the new tenant they are invited again).
@@ -149,6 +169,13 @@ export function tableSink(
      * role the restore itself put back, never to a role that exists in the target (that would widen a live role).
      */
     onlyInto?: { column: string; entity: string };
+    /** M11-13 re-audit: see ErasedVia */
+    erasedVia?: ErasedVia;
+    /**
+     * M11-13 re-audit: the row loads only when `table` holds a row whose `refColumn` equals this row's `column` (a Unite
+     * link only when its booking has an attendee in the target); otherwise it counts as a missing reference.
+     */
+    requiresRow?: { column: string; table: string; refColumn: string };
   },
 ): RestoreSink {
   const { table, columns } = source;
@@ -164,6 +191,8 @@ export function tableSink(
     ...requires.map((r) => r.column),
     ...(opts.selfRef ? [opts.selfRef] : []),
     ...(opts.onlyInto ? [opts.onlyInto.column] : []),
+    ...(opts.erasedVia ? [opts.erasedVia.column] : []),
+    ...(opts.requiresRow ? [opts.requiresRow.column] : []),
   ])
     if (!columns.includes(c)) throw new Error(`restore entity ${source.entity}: column ${c} is not exported`);
   for (const r of requires)
@@ -179,6 +208,14 @@ export function tableSink(
     (q) =>
       sql<boolean>`(${sql.ref(`r.${q.column}`)} is null or exists (select 1 from ${sql.table(q.table)} p where p.id = ${sql.ref(`r.${q.column}`)}))`,
   );
+  const rr = opts.requiresRow;
+  if (rr) {
+    if (!TABLE.test(rr.table) || !IDENT.test(rr.refColumn))
+      throw new Error(`restore entity ${source.entity}: bad requirement`);
+    conds.push(
+      sql<boolean>`exists (select 1 from ${sql.table(rr.table)} p where ${sql.ref(`p.${rr.refColumn}`)} = ${sql.ref(`r.${rr.column}`)})`,
+    );
+  }
   const where = conds.length > 0 ? sql`where ${sql.join(conds, sql` and `)}` : sql``;
   const idKeyed = columns.includes('id') && key.length === 1 && key[0]?.column === 'id';
   const returning = idKeyed
@@ -193,6 +230,7 @@ export function tableSink(
     ...(opts.selfRef ? { selfRef: opts.selfRef } : {}),
     ...(opts.feed ? { feed: opts.feed } : {}),
     ...(opts.inPlaceOnly ? { inPlaceOnly: true } : {}),
+    ...(opts.erasedVia ? { erasedVia: opts.erasedVia } : {}),
     columns,
     async load(tx, rows, ctx) {
       if (rows.length === 0) return { eligible: 0, inserted: 0, changed: [] };

@@ -372,9 +372,23 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     let written = 0;
     let present = 0;
     let missing = 0;
+    // the people each row belongs to through another exported entity (a booking's attendees), from the export
+    const via = sink.erasedVia;
+    const people = new Map<string, string[]>();
+    if (via)
+      for (const p of rows.get(via.entity) ?? []) {
+        const parent = p[via.parentColumn];
+        const person = p[via.personColumn];
+        if (typeof parent === 'string' && typeof person === 'string' && isUuid(person))
+          people.set(parent, [...(people.get(parent) ?? []), person]);
+      }
+    const peopleOf = (row: Record<string, unknown>): string[] => {
+      const v = via ? row[via.column] : undefined;
+      return typeof v === 'string' ? (people.get(v) ?? []) : [];
+    };
     for (let i = 0; i < all.length; i += batchSize) {
       const batch = all.slice(i, i + batchSize);
-      const ids = idsIn(batch, sink.erasedRefs);
+      const ids = [...new Set([...idsIn(batch, sink.erasedRefs), ...batch.flatMap(peopleOf)])];
       // the source's ledger first, in its own transaction (never one inside another)
       const sourceErased =
         move && ids.length > 0
@@ -392,6 +406,17 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
             if (root !== undefined) {
               hit = true;
               erasedRecords.add(root);
+            }
+          }
+          if (via) {
+            const own = peopleOf(row);
+            const roots = own.flatMap((id) => {
+              const root = erased.get(id);
+              return root === undefined ? [] : [root];
+            });
+            if (via.when === 'all' ? own.length > 0 && roots.length === own.length : roots.length > 0) {
+              hit = true;
+              for (const root of roots) erasedRecords.add(root);
             }
           }
           if (!hit) keep.push(row);
@@ -416,7 +441,8 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           if (state) throw new RestoreRefused('load_failed', sink.entity, state);
           throw e;
         }
-        if (move) for (const id of idsIn(keep, sink.erasedRefs)) loadedRefs.add(id);
+        if (move)
+          for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)]) loadedRefs.add(id);
         written += loaded.inserted;
         const newIds = loaded.ids ?? loaded.changed.map((c) => c.id);
         if (newIds.length > 0) {
