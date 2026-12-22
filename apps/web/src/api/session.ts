@@ -7,11 +7,6 @@ export interface ClientSession {
   tenantId: string;
   expiresAt: string;
   csrfToken: string;
-  /** the workspace's standing, when the server said (GET /v1/auth/session): see standing.ts */
-  tenantState?: 'active' | 'suspended';
-  tenantMode?: 'normal' | 'maintenance';
-  /** which of the two came from a refused change (standing.ts), not from the session read: only those may be cleared */
-  fromRefusal?: ('state' | 'mode')[];
 }
 
 let current: ClientSession | null = null;

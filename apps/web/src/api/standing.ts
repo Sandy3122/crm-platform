@@ -1,18 +1,51 @@
 // The workspace's standing as the client knows it (M11-16). Two things can limit what staff may do, and both leave
 // reads working: suspended (the platform operator turned changes off) and maintenance (changes are paused for a
-// while). The server tells the session on load (`tenant_state`, `tenant_mode`), and every refused change tells it
+// while). The server tells it on its own read (GET /v1/auth/session/standing, auth.ts), and every refused change tells it
 // again (403 `tenant_suspended`, 503 `tenant_maintenance`), so the bar appears without a reload. A change that the
 // server accepts means the workspace is open, so the bar goes. Pure rules here; the bar draws them.
-import { type ClientSession, sessionStore } from './session';
+import { useSyncExternalStore } from 'react';
+import { registerClearable } from './clear';
 
 export type Standing = 'suspended' | 'maintenance' | null;
 
-/** Suspended wins over maintenance: it is the longer and the stricter of the two. */
-export function standingOf(session: Pick<ClientSession, 'tenantState' | 'tenantMode'> | null): Standing {
-  if (!session) return null;
-  if (session.tenantState === 'suspended') return 'suspended';
-  return session.tenantMode === 'maintenance' ? 'maintenance' : null;
+/** The two facts the server reports, and which of them came from a refused change (only those may be cleared). */
+export interface StandingState {
+  tenantState?: 'active' | 'suspended';
+  tenantMode?: 'normal' | 'maintenance';
+  fromRefusal?: ('state' | 'mode')[];
 }
+
+let current: StandingState = {};
+const listeners = new Set<() => void>();
+
+/** Memory only, like the session; emptied on sign-out and tenant switch with the rest of the client state. */
+export const standingStore = {
+  get: (): StandingState => current,
+  set(next: StandingState): void {
+    current = next;
+    for (const l of listeners) l();
+  },
+  subscribe(l: () => void): () => void {
+    listeners.add(l);
+    return () => listeners.delete(l);
+  },
+};
+registerClearable(() => standingStore.set({}));
+
+/** Suspended wins over maintenance: it is the longer and the stricter of the two. */
+export function standingOf(state: StandingState | null): Standing {
+  if (!state) return null;
+  if (state.tenantState === 'suspended') return 'suspended';
+  return state.tenantMode === 'maintenance' ? 'maintenance' : null;
+}
+
+/** What the shell draws: re-renders only when the answer changes (it is a plain string). */
+export const useStanding = (): Standing =>
+  useSyncExternalStore(
+    standingStore.subscribe,
+    () => standingOf(current),
+    () => null,
+  );
 
 /** What a refused request says about the standing; null when it says nothing (any other refusal). */
 export function standingFromRefusal(status: number, code: string): Standing {
@@ -22,8 +55,8 @@ export function standingFromRefusal(status: number, code: string): Standing {
 }
 
 /**
- * A non-admin member of a suspended workspace gets 403 `tenant_suspended` on the session read itself (only admins get
- * 200 with `tenant_state`). That is "this workspace is suspended", never "signed out": the session check screen says
+ * A non-admin member of a suspended workspace gets 403 `tenant_suspended` on the session read itself (the standing read
+ * is open to every member). That is "this workspace is suspended", never "signed out": the session check screen says
  * so and offers sign-out, and does not read again in a loop.
  */
 export const isSuspendedSessionCheck = (e: unknown): boolean =>
@@ -40,15 +73,14 @@ export const maintenanceRecheckSeconds = (): number => Math.min(Math.max(retryAf
 /** A refused change was a standing refusal: remember it (and that it came from a refusal), so the bar shows. */
 export function noteRefusal(status: number, code: string, retryAfterSeconds?: number | null): void {
   const next = standingFromRefusal(status, code);
-  const now = sessionStore.get();
-  if (!next || !now) return;
+  if (!next) return;
   if (next === 'maintenance' && retryAfterSeconds) retryAfter = retryAfterSeconds;
-  if (standingOf(now) === next) return;
+  if (standingOf(current) === next) return;
   const kind: 'state' | 'mode' = next === 'suspended' ? 'state' : 'mode';
-  sessionStore.set({
-    ...now,
+  standingStore.set({
+    ...current,
     ...(next === 'suspended' ? { tenantState: 'suspended' } : { tenantMode: 'maintenance' }),
-    fromRefusal: [...new Set([...(now.fromRefusal ?? []), kind])],
+    fromRefusal: [...new Set([...(current.fromRefusal ?? []), kind])],
   });
 }
 
@@ -68,11 +100,9 @@ export const isChange = (method: string, path: string): boolean =>
  * in the session read stays until the next session read says otherwise.
  */
 export function noteAccepted(): void {
-  const now = sessionStore.get();
-  if (!now?.fromRefusal?.length) return;
-  const { tenantState, tenantMode, fromRefusal, ...rest } = now;
-  sessionStore.set({
-    ...rest,
+  const { tenantState, tenantMode, fromRefusal } = current;
+  if (!fromRefusal?.length) return;
+  standingStore.set({
     ...(tenantState && !fromRefusal.includes('state') ? { tenantState } : {}),
     ...(tenantMode && !fromRefusal.includes('mode') ? { tenantMode } : {}),
   });
