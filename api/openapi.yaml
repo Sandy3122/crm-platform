@@ -4567,7 +4567,8 @@ paths:
       summary: Read the current session
       description: >
         Tells the staff client whether it is signed in (the cookie is HttpOnly) and gives it the CSRF token
-        again after a page load. No personal data. It counts as activity, so clients must not poll it.
+        again after a page load. No personal data. It counts as activity, so clients must not poll it. Every
+        Membership session may read it while its tenant is suspended, so it can still sign out with its CSRF token.
       security:
         - sessionCookie: []
       responses:
@@ -4576,6 +4577,28 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SessionInfo' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/auth/session/standing:
+    get:
+      operationId: readSessionStanding
+      tags: [Authentication]
+      summary: Read the standing of the session's own tenant
+      description: >
+        Whether the signed-in session's own tenant is suspended or in maintenance, for the staff client's notice
+        bar. Two codes only, nothing else about the tenant. Staff sessions only (a bearer token gets 403). Every
+        Membership session may read it while its tenant is suspended or in maintenance. Never cached
+        (`Cache-Control: no-store`); it counts as activity, so clients must not poll it.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The tenant's standing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantStanding' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -11175,6 +11198,11 @@ components:
           type: string
           format: uuid
           description: The signed-in person's own Membership id (an id only), for actions on oneself such as assigning a conversation to me.
+    TenantStanding:
+      type: object
+      required: [tenant_state, tenant_mode]
+      additionalProperties: false
+      properties:
         tenant_state:
           type: string
           enum: [active, suspended]

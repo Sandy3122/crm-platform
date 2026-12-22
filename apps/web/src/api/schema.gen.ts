@@ -2083,7 +2083,7 @@ export interface paths {
         };
         /**
          * Read the current session
-         * @description Tells the staff client whether it is signed in (the cookie is HttpOnly) and gives it the CSRF token again after a page load. No personal data. It counts as activity, so clients must not poll it.
+         * @description Tells the staff client whether it is signed in (the cookie is HttpOnly) and gives it the CSRF token again after a page load. No personal data. It counts as activity, so clients must not poll it. Every Membership session may read it while its tenant is suspended, so it can still sign out with its CSRF token.
          */
         get: operations["readSession"];
         put?: never;
@@ -2092,6 +2092,26 @@ export interface paths {
          * @description 201 sets the `__Host-crm_session` cookie (HttpOnly, Secure, SameSite=Lax, Path=/; 24 h overall, 1 h inactivity) bound to one tenant, and returns the session's `csrf_token`. A person who belongs to several tenants first gets 200 `choose_tenant` (the code is not used up) and repeats the call with `tenant_id`. Every refusal (wrong, used, expired or voided code, unknown address, no Membership) is the same 401. 10 failed tries per account in 15 minutes give 429.
          */
         post: operations["createSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/session/standing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the standing of the session's own tenant
+         * @description Whether the signed-in session's own tenant is suspended or in maintenance, for the staff client's notice bar. Two codes only, nothing else about the tenant. Staff sessions only (a bearer token gets 403). Every Membership session may read it while its tenant is suspended or in maintenance. Never cached (`Cache-Control: no-store`); it counts as activity, so clients must not poll it.
+         */
+        get: operations["readSessionStanding"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5813,16 +5833,18 @@ export interface components {
              * @description The signed-in person's own Membership id (an id only), for actions on oneself such as assigning a conversation to me.
              */
             membership_id?: string;
+        };
+        TenantStanding: {
             /**
              * @description The session's own tenant is active or suspended (suspended means read-only for its admins).
              * @enum {string}
              */
-            tenant_state?: "active" | "suspended";
+            tenant_state: "active" | "suspended";
             /**
              * @description The session's own tenant is in maintenance (reads work, changes answer 503 tenant_maintenance).
              * @enum {string}
              */
-            tenant_mode?: "normal" | "maintenance";
+            tenant_mode: "normal" | "maintenance";
         };
         Problem: {
             /** @constant */
@@ -12905,6 +12927,30 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    readSessionStanding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's standing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantStanding"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
