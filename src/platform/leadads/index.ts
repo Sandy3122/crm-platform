@@ -45,6 +45,7 @@ export {
 } from './questions.ts';
 export {
   createPageRequest,
+  endPageRequestWithoutSecret,
   endRequestOfDeadItem,
   getPageRequest,
   META_PAGE_TOKEN_PURPOSE,
@@ -59,6 +60,7 @@ export {
   type PageRequestKind,
   type PageRequestView,
   pageRequestKind,
+  pageRequestSecrets,
   pageRequestSweepKind,
   registerPageRequestKinds,
   schedulePageRequestSweep,
