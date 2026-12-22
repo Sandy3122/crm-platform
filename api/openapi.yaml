@@ -95,6 +95,12 @@ tags:
       records purchases and payments; nothing here is written through the API, and no card data exists. Renewal
       reminders go to holders of `billing.view` 30, 7 and 1 days before a bundle ends; a bundle's end never suspends
       the tenant by itself.
+  - name: Exports
+    description: >
+      The tenant export (PADR-030): one JSON Lines file per entity type with stable UUIDs, plus a manifest with the
+      schema version and each file's row count and SHA-256, written in the background and encrypted at rest. Files are
+      read only through this API, never through a link. Secrets, keys, session and sign-in material, operational and
+      derived data and erased records are never exported.
   - name: Second factor
     description: >
       The signed-in person's own second factor (PADR-091): an authenticator app (TOTP). Needed today to approve operator
@@ -5618,6 +5624,102 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/exports:
+    post:
+      operationId: requestTenantExport
+      tags: [Exports]
+      summary: Start a tenant export
+      description: >
+        Needs a staff session holding, tenant-wide, `export.run`, `health_data.view`, `sensitive_data.view` and
+        `revenue.view` (the files carry every field); otherwise 403 `forbidden`, as for a service client. The caller's
+        own tenant only. The plan's `exports_per_day` (a cap per UTC day) is checked first: past it the answer is 403 `plan_limit_reached`
+        with errors[] field `exports_per_day`, and nothing is queued. The export runs in the background; follow it with
+        `GET /v1/exports/{id}`. When it is handed over, the requester must still hold all four; otherwise it ends
+        `failed` with `permission_revoked`. The files of an export that ends `failed` are removed. Allowed for a tenant admin while the tenant is
+        suspended. 503 `database_unavailable` when this deployment has no file store. A repeat with the same
+        `Idempotency-Key` returns the first answer. Audited (`export.requested`).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '202':
+          description: The export is queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantExportQueued' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/exports/{id}:
+    get:
+      operationId: getTenantExport
+      tags: [Exports]
+      summary: Read a tenant export's state and manifest
+      description: >
+        Needs a staff session holding `export.run` tenant-wide (a service client is 403 `forbidden`). `state` is
+        `queued`, `running`, `done` or `failed` (with `error_code`); `manifest` is set once
+        it is `done`. Another tenant's export id answers exactly like an unknown id (404). Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The export.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantExport' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/exports/{id}/files/{name}:
+    get:
+      operationId: downloadTenantExportFile
+      tags: [Exports]
+      summary: Download one file of a finished tenant export
+      description: >
+        Needs the same four permissions as starting an export, tenant-wide, and a staff session. `name` is
+        `manifest.json` (served from the stored manifest, as `GET /v1/exports/{id}` shows it) or a file the manifest
+        lists (`<entity>.jsonl`); any other name, an export that is not `done`, an unknown id and another tenant's id
+        all answer the same 404. The file's SHA-256 is checked against the manifest before it is sent. Served as an
+        attachment, never cached. 503 `database_unavailable` when this deployment has no file store. Audited
+        (`export.downloaded`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: name
+          in: path
+          required: true
+          schema: { type: string, maxLength: 80 }
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantExportManifest' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/oauth/token:
     post:
       operationId: issueServiceToken
@@ -10846,6 +10948,48 @@ components:
       properties:
         kind: { type: string, enum: [passkey] }
         verified_at: { type: string, format: date-time }
+    TenantExportQueued:
+      type: object
+      required: [id, state, requested_at]
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [queued] }
+        requested_at: { type: string, format: date-time }
+    TenantExport:
+      type: object
+      required: [id, state, requested_at, finished_at, error_code, manifest]
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [queued, running, done, failed] }
+        requested_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        error_code:
+          type: [string, 'null']
+          description: 'Why it failed, a short code: `permission_revoked`, `files_unavailable`, `not_delivered`.'
+        manifest:
+          oneOf:
+            - $ref: '#/components/schemas/TenantExportManifest'
+            - type: 'null'
+    TenantExportManifest:
+      type: object
+      required: [format, format_version, schema_version, export_id, generated_at, files]
+      properties:
+        format: { type: string, enum: [crm-tenant-export] }
+        format_version: { type: integer, minimum: 1 }
+        schema_version: { type: integer, description: 'The database schema version the export was read from.' }
+        export_id: { type: string, format: uuid }
+        generated_at: { type: string, format: date-time }
+        files:
+          type: array
+          items:
+            type: object
+            required: [name, entity, rows, bytes, sha256]
+            properties:
+              name: { type: string, description: '`<entity>.jsonl`: one JSON object per line, in stable UUID order.' }
+              entity: { type: string }
+              rows: { type: integer, minimum: 0 }
+              bytes: { type: integer, minimum: 0 }
+              sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
     Billing:
       type: object
       required: [bundle, next_bundle, invoices]

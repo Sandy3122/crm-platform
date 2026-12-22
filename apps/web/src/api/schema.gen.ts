@@ -2734,6 +2734,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a tenant export
+         * @description Needs a staff session holding, tenant-wide, `export.run`, `health_data.view`, `sensitive_data.view` and `revenue.view` (the files carry every field); otherwise 403 `forbidden`, as for a service client. The caller's own tenant only. The plan's `exports_per_day` (a cap per UTC day) is checked first: past it the answer is 403 `plan_limit_reached` with errors[] field `exports_per_day`, and nothing is queued. The export runs in the background; follow it with `GET /v1/exports/{id}`. When it is handed over, the requester must still hold all four; otherwise it ends `failed` with `permission_revoked`. The files of an export that ends `failed` are removed. Allowed for a tenant admin while the tenant is suspended. 503 `database_unavailable` when this deployment has no file store. A repeat with the same `Idempotency-Key` returns the first answer. Audited (`export.requested`).
+         */
+        post: operations["requestTenantExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a tenant export's state and manifest
+         * @description Needs a staff session holding `export.run` tenant-wide (a service client is 403 `forbidden`). `state` is `queued`, `running`, `done` or `failed` (with `error_code`); `manifest` is set once it is `done`. Another tenant's export id answers exactly like an unknown id (404). Never cached.
+         */
+        get: operations["getTenantExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/{id}/files/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download one file of a finished tenant export
+         * @description Needs the same four permissions as starting an export, tenant-wide, and a staff session. `name` is `manifest.json` (served from the stored manifest, as `GET /v1/exports/{id}` shows it) or a file the manifest lists (`<entity>.jsonl`); any other name, an export that is not `done`, an unknown id and another tenant's id all answer the same 404. The file's SHA-256 is checked against the manifest before it is sent. Served as an attachment, never cached. 503 `database_unavailable` when this deployment has no file store. Audited (`export.downloaded`).
+         */
+        get: operations["downloadTenantExportFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/oauth/token": {
         parameters: {
             query?: never;
@@ -5563,6 +5623,46 @@ export interface components {
             kind: "passkey";
             /** Format: date-time */
             verified_at: string;
+        };
+        TenantExportQueued: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            state: "queued";
+            /** Format: date-time */
+            requested_at: string;
+        };
+        TenantExport: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            state: "queued" | "running" | "done" | "failed";
+            /** Format: date-time */
+            requested_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+            /** @description Why it failed, a short code: `permission_revoked`, `files_unavailable`, `not_delivered`. */
+            error_code: string | null;
+            manifest: components["schemas"]["TenantExportManifest"] | null;
+        };
+        TenantExportManifest: {
+            /** @enum {string} */
+            format: "crm-tenant-export";
+            format_version: number;
+            /** @description The database schema version the export was read from. */
+            schema_version: number;
+            /** Format: uuid */
+            export_id: string;
+            /** Format: date-time */
+            generated_at: string;
+            files: {
+                /** @description `<entity>.jsonl`: one JSON object per line, in stable UUID order. */
+                name: string;
+                entity: string;
+                rows: number;
+                bytes: number;
+                sha256: string;
+            }[];
         };
         Billing: {
             bundle: components["schemas"]["BillingBundle"] | null;
@@ -13915,6 +14015,100 @@ export interface operations {
             403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    requestTenantExport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The export is queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantExportQueued"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getTenantExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantExport"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    downloadTenantExportFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": string;
+                    "application/json": components["schemas"]["TenantExportManifest"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     issueServiceToken: {
