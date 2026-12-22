@@ -161,7 +161,10 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
   (the gate checks both); isolation test; an export source or a line in `not-exported.ts`.
 - A migration raises `SUPPORTED_SCHEMA` (`src/platform/db/schema-version.ts`) when the code needs it.
 - `EXPORT_FORMAT_VERSION` becomes 2 in M12-03. The restore accepts 1 and 2: an older export still loads, and the report names
-  the groups it does not hold. Today the restore refuses any other number.
+  the groups it does not hold. The restore refuses any other number.
+- **Each task that adds to the export (M12-04 to M12-06b) raises the format number** and moves its tables and columns from `NOT_EXPORTED`
+  to `EXPORTED_SINCE` with that number (`not-exported.ts`), also when only a part of a group moves; add the number to
+  `EXPORT_FORMAT_VERSIONS_READ`. The deletion of a clinic asks by the export the clinic confirmed, so an older export still says what is lost.
 - New permissions follow the catalogue and role templates; a service client can never get an admin-tier one.
 - No personal data in the feed, webhooks, logs, URLs or delivery history.
 - Tests follow `AGENTS.md` "What we test": what can hurt gets tested; a plain route gets two tests; no wording tests.
@@ -340,6 +343,8 @@ that after a cancelled move the source must connect its number and Page again. `
 never arguments and never printed. Runbook order: connect Unite in the target, read Unite (02b), check that the target's keys and
 token work, release, connect the target at once, then the reminders (02c). Do it outside clinic hours. The clinic then looks in
 Gallabox for messages of that time and handles each STOP and cancellation by hand; the tool prints the start and end time.
+- [ ] The purpose the clinic gave each template (`platform_category`) is read from the export of the move, never from the live source, and is set
+  on the templates of the new connection. Meta's status and category come only from the provider's list.
 - [ ] The release is refused unless the tenant is a marked source whose runs and sends have been ended (S2), and while a send
   is still in progress. The move itself never releases anything.
 - [ ] A crash after each step, a provider failure and a second run all end the same: routes released once, no secret left, no second
@@ -404,6 +409,10 @@ A booking and its reminder go to exactly one of three groups:
   and is on the call list: the message may be a STOP or a cancellation. One that cannot be tied to a contact is counted. The tool
   prints the number of such messages, and the target cannot be opened before that was printed and accepted by the operator.
 - [ ] After a cancelled move the source's reminders, ended by the move (`tenant_moved`), are set up again before it reopens.
+- [ ] From M12-03: a run ended by a load (reason `restored`) is not "done". Such runs keep their trigger id, and two unique keys then block a new
+  run: the fixed id of this step, and the booking's own id that "arm existing bookings" uses (`armBackfill`: workflow, version, trigger
+  id, `on conflict do nothing`). A move clears `backfill_armed_at`, so the button works again, but it arms nothing for a booking whose
+  ended run came from the old backfill, and gives no error. Both ids need one more part, and a test arms such a booking again.
 - [ ] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
 Reviewers: isolation-auditor, independent-reviewer.
 
@@ -456,7 +465,17 @@ Choices made while building:
   purpose. Until then sends of that template are refused. The provider's template id is not in the export; the sync fills it in.
 - **A waiting run is stored as `exited`, reason `restored`, without a timer.** The visit can have changed since the export, and in a move
   the old clinic can already have done the step. This also ends long waits that no call list shows, such as a recall in six months:
-  the report counts them (`waiting_runs_ended`) with their workflows. A run still live in the tenant is not touched.
+  the report lists every one of them (`waiting_runs_ended`): record, workflow, step and when that step was due, the earliest first, those
+  already due marked, never cut. A run still live in the tenant is not touched.
+- **The deletion of a clinic asks by the export the clinic confirmed** (`notInConfirmedExport`), not by what this release exports. A format 1
+  export does not hold the group `workflows`, so its deletion still names it. The format is kept in the offboarding record, because the
+  deletion empties the export table too. Refusing an old export was the other way; it was not taken: there is no way back from step 4 to
+  step 3, and none at all once a deletion began.
+- **A template restored in place is blocked until the next template sync**: status PENDING, Meta category MARKETING, no sync time. So an old approval
+  never opens a send, and a template that Meta now calls marketing never goes out as a reminder without marketing consent.
+- **A standard message that is on but has no approved template for its connection is listed** (`notification_type_without_template`); after a move
+  these are all that are on.
+- **In a move `backfill_armed_at` and `backfill_armed_runs` are cleared**, or the clinic could never arm its reminders again. See M12-02c.
 - **A live row always wins**, so a workflow or message the clinic changed, paused or switched off after the export stays so. A version row above
   the live version number is not loaded: the next publish would take that number, and runs would read the old text.
 - **In a move, a starter draft of the new tenant that was never published gives way** to the clinic's workflow of the same name. Every new
@@ -464,8 +483,8 @@ Choices made while building:
 - **A standard message and its Locations are loaded in one transaction**, because no Location row means "every Location". When a Location
   is missing, or its workflow is not active, it is loaded switched off and listed.
 - **A Task that is already past its due time does not raise `task.overdue`** after the reopening: with the moved workflows active, that would start
-  them. The restored Task kept its origin, so the old rule for this did not see it. A Task that fell due during the maintenance is
-  included: staff see it as overdue, but no workflow starts for it.
+  them. The restored Task kept its origin, so the old rule for this did not see it. This is decided at the load: these Tasks are listed by
+  id (`task_overdue_not_raised`). A Task that falls due after the load, also while the clinic is still closed, raises it as usual after the reopening.
 - A run about an erased person or their visit, or about a record that is not in the target, is left out with its steps and actions.
 - A step for a role that is not in the tenant is listed (`workflow_role_missing`): the "Tenant admin" role of the source is another role in the
   new tenant. The definition is not changed. Such a step ends with `role_unknown`.
@@ -476,7 +495,7 @@ Choices made while building:
 For the tasks that follow:
 - M12-02c: a run with the reason `restored` (`RUN_RESTORED`) does **not** count as done, also when it carries the fixed trigger id of an earlier
   re-arm. The database key (workflow, version, trigger id) would then refuse the new run, so the id needs one more part, for example the restore.
-- M12-02e: the purpose the clinic gave each template (`platform_category`) can be read from the live source when the number is connected.
+- M12-02e: the purpose the clinic gave each template (`platform_category`) is read from the export, not from the live source.
 - M12-04: load `inbound.whatsapp_conversation` before stage 8. Until then a move counts the "got this twice" flags as missing a reference.
 Reviewers: isolation-auditor, independent-reviewer.
 
