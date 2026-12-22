@@ -195,7 +195,23 @@ export interface EngineDeps {
    * log line are still written: a notice is never the only record.
    */
   notify?: EngineNotify;
+  /**
+   * M11-04 (PADR-022): an allowance level crossed (80, 95 or 100), so the composition root queues the e-mail notice to
+   * the tenant's administrators in this same transaction (an outbox work item, never an inline send). Unwired (a test
+   * that builds the engine by hand), the audit row, the log line and the Task are still written.
+   */
+  usageCrossed?: UsageCrossed;
 }
+
+/** One allowance level crossed: codes and numbers only. */
+export interface UsageCrossing {
+  limit: string;
+  level: 80 | 95 | 100;
+  /** the counter's month, yyyy-mm-01 (UTC) */
+  period: string;
+  correlationId: string;
+}
+export type UsageCrossed = (tx: TenantTx, crossing: UsageCrossing) => Promise<void>;
 
 /** A notice to the tenant's administrators and platform operations. Ids, codes and counts only — never a name. */
 export interface EngineNotice {
@@ -1752,6 +1768,13 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 // one notice per level per month: the same guard the audit row has
                 key: `usage_allowance:${AUTOMATION_ACTIONS}:${periodOf(now)}:${crossed}`,
                 data: { limit: AUTOMATION_ACTIONS, level: crossed },
+              });
+              // M11-04: and by e-mail, through the outbox work item queued in this transaction
+              await deps.usageCrossed?.(tx, {
+                limit: AUTOMATION_ACTIONS,
+                level: crossed,
+                period: periodOf(now),
+                correlationId: run.correlation_id,
               });
             }
           } else {

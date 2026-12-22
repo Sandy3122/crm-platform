@@ -2,7 +2,12 @@
 // starts a worker pool for each pool that has kinds. The API process and the worker process both build their
 // registry here, so an item the API enqueues is a kind the worker knows. A test lists the result (A3).
 
-import { createWorkflowEngine, type Engine, type EngineNotify } from '../automation/engine.ts';
+import {
+  createWorkflowEngine,
+  type Engine,
+  type EngineNotify,
+  type UsageCrossed,
+} from '../automation/engine.ts';
 import { AutomationRegistry } from '../automation/registry.ts';
 import { reservationExpireKind } from '../booking/expiry.ts';
 import type { Clock } from '../clock/index.ts';
@@ -93,7 +98,12 @@ export interface Runtime {
    * admin-alert sink. Unset (a test, a process without the Task module), a breaker trip or warning is still
    * audited and logged — a notice is never the only record.
    */
-  notices: { notify?: EngineNotify; publisherRemoved?: MembershipRemovedNotice };
+  notices: {
+    notify?: EngineNotify;
+    publisherRemoved?: MembershipRemovedNotice;
+    /** M11-04: the composition root queues the usage e-mail notice here (src/platform/limits/notices.ts) */
+    usageCrossed?: UsageCrossed;
+  };
 }
 
 /**
@@ -139,7 +149,7 @@ export function buildRuntime(clock: Clock): Runtime {
   // The engine is built before the modules register anything, so its notice sink is late-bound: the composition
   // root (API and worker alike) puts the Task module's admin-alert sink in here. Unset, a notice is still audited
   // and logged; it just reaches nobody, which is what M6-08 and M6-09 recorded as their open half.
-  const notices: { notify?: EngineNotify; publisherRemoved?: MembershipRemovedNotice } = {};
+  const notices: Runtime['notices'] = {};
   const workflow = createWorkflowEngine({
     clock,
     registry,
@@ -149,6 +159,9 @@ export function buildRuntime(clock: Clock): Runtime {
     planFor: limitsIn,
     notify: async (tx, notice) => {
       await notices.notify?.(tx, notice);
+    },
+    usageCrossed: async (tx, crossing) => {
+      await notices.usageCrossed?.(tx, crossing);
     },
     // No action is implemented yet (tasks, messages and the rest arrive with their modules). A step that
     // reaches this fails loudly and goes to the dead letters; nothing is silently skipped.
