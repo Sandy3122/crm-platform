@@ -188,7 +188,7 @@ for the duplicate's name; it now checks each outcome, with a new deterministic c
 | Proof | Run | Result |
 |---|---|---|
 | A4 | `npx vitest run test/proofs/a4-workflow.test.ts` five times in a row | 63 tests, 63 passed, every run (3.4-5.3 s each, no flake) |
-| A1 | `test/proofs/a1-tenant-isolation.test.ts`, `a1-m6-coverage.test.ts`, `a1-api.test.ts` | 108 tests with A3 and A5 in one run, all passed |
+| A1 | `test/proofs/a1-tenant-isolation.test.ts`, `a1-m6-coverage.test.ts`, `a1-api.test.ts`, `a1-m11-offboarding.test.ts` (offboarding record table; 2026-12-22), `test/offboarding-outside.test.ts` (outside messaging removal and the other tenant untouched, 8 tests, 2026-12-22) | 108 tests with A3 and A5 in one run, all passed |
 | A3 | `test/proofs/a3-work-queue.test.ts` | in the same run, passed |
 | A5 | `test/proofs/a5-change-feed.test.ts` | in the same run, passed |
 | A11 | the twelve M6 suites plus `runtime`, `work-telemetry` and `a7-search` in ONE run with `TELEMETRY_CAPTURE_DIR`, then `npm run privacy:scan` | the scan read 185 app-log lines and 15 metric lines and found NO e-mail, phone, patient name, message text or search text. `traces`, `errors`, `postgres` and `keycloak` are still NOT COVERED in this environment, so A11's label does not change. (The test count first written in this row was wrong and is removed rather than guessed again: the suites it names have since gained tests from the review's own fixes, and the scan's finding is about the captured lines, not about how many tests produced them.) |

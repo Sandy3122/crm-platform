@@ -1060,3 +1060,7 @@ Owner decisions recorded:
     row except invoices and the offboarding record, can be run again after a crash, and leaves a tombstone that answers
     like an unknown tenant. Webhooks that arrive later are parked. Sign-in identities are kept until the owner decides
     how they are removed. Deploy: the role bootstrap must run before the migration.
+    Catalog entries are in (abd1ca8b) and the migration is committed as 000071; no catalog test is red. Follow-up
+    2026-12-22: `test/offboarding-outside.test.ts` (8 tests) proves the outside messaging removal against the local
+    Gallabox and Meta fakes (webhook, Page unsubscribe, every secret, a crash re-run, tenant B untouched); the live
+    providers are not exercised.

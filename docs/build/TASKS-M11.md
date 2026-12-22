@@ -491,7 +491,7 @@ reconnect (decision 8); message bodies are not exported (M11-11 accepted gap); a
 (no export format change yet).
 
 ## M11-14 Offboarding with the human gate
-Status: done (Claude Code, branch `m11-14-offboarding`; catalog entries and the migration number wait for the coordinator) · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
+Status: done (Claude Code, branch `m11-14-offboarding`; catalog entries in commit abd1ca8b, migration committed as 000071) · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
 Steps: the work queue gains a declared `runs_when_offboarding` (claim and `runnableTenantIds` serve `offboarding`
 tenants only for kinds that declare it: export and purge), with fencing tests. A deletion role with its grants
 (db-catalog change, authorised). `tools/ops/offboard-tenant.ts`, five steps, each refused until the previous one is
@@ -516,8 +516,8 @@ route unchanged; a Meta webhook for the deleted tenant's Page parked, no inbox r
 provisioning the id again (unique), `--resume`, restore and move (`tenant_deleted`), and its cookie gets the same answer
 as an unknown tenant's. `test/proofs/a1-m11-offboarding.test.ts` (A1 for the new table). Neighbours green: lifecycle,
 suspension, maintenance, export, restore, A3, A1 (api, M11), A10 webhook, service-client lifecycle, dev seed. Full suite
-(360 files, 5880 tests) green except the catalog check's own test, which waits for the two catalog entries below; `npm
-run ci`: every other gate PASS (the catalog failure stops the test setup, so tests and telemetry show FAIL with it).
+(360 files, 5880 tests) was green except the catalog check's own test, which then waited for the catalog entries; they
+are in (commit abd1ca8b) and the migration is committed as 000071, so that test passes now.
 The deletion refuses to start if any table with `tenant_id` lacks forced row security (a DELETE without WHERE relies on it).
 Review fixes (isolation and migration reviews, 2026-12-22): crm_deleter holds nothing on the shared iam tables (they
 have no row security; a test shows every DELETE there refused) — identity rows are recorded and counted, not deleted,
@@ -553,7 +553,8 @@ tables of 000039 and 000040) are not removed at step 5; with no files helper and
 tenant's folder may stay. The step-5 output counts only people with no other tenant as pending (`identities pending`).
 No cancel of an offboarding before step 5; each table is deleted in one statement (no batching, fine at today's
 sizes); the Gallabox and Meta removals are proven through their adapters' existing tests, not against the live
-providers; catalog entries (policy text, dispatcher column, the deleter role rules) are applied by the coordinator.
+providers; catalog entries (policy text, dispatcher column, the deleter role rules) are applied (commit abd1ca8b).
+Outside messaging follow-up (2026-12-22, `test/offboarding-outside.test.ts`, 8 tests, real adapters against the local Gallabox and Meta Graph fakes): step 5 deletes tenant A's Gallabox webhook at the provider (only A's), unsubscribes only A's Page at Meta, removes every secret of A (Gallabox key pair, Page token, Meta Cloud token), leaves no route or connection row of A; tenant B's webhook, Page subscription, secrets, routes and connections are untouched and no call was made for B; run on its own, a Gallabox number's row stays (marked removed, disconnected routes: released, not deleted) and the Meta Cloud row stays with its secret gone (webhook by hand, as the runbook says); a store that fails between 'marked removed' and the secret delete leaves orphans that the re-run removes without calling the providers again; a tenant with connections but no secret store or Meta app is refused, one with none passes. Not covered: the real Gallabox and Meta endpoints; the Graph host is rewritten to the fake in the test because the offboarding options carry no base URL.
 Note from the M11-06 migration review: `platform.tenant_invoice` keeps foreign keys to `platform.tenant` and to
 `platform.tenant_bundle`, so offboarding must keep the tenant row and the bundles (or a later migration relaxes those
 keys); an invoice stores no snapshot of whom it was for and identifies only by `tenant_id` after deletion.
