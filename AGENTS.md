@@ -34,6 +34,7 @@ React web client. Team: 1–2 developers working with AI agents.
 
 | Need | Go to |
 |---|---|
+| Where the whole project stands (milestones, done, pending) | `docs/status/PROJECT_STATUS.md` |
 | What to do next | `docs/status/STAGE17.md` and the active task file in `docs/build/` |
 | Proof results | `docs/status/PROOFS.md` |
 | A decision by number | `docs/architecture/PADR_LOCATOR.md` → open the exact line range it gives |
@@ -101,6 +102,10 @@ requests; the service worker never caches API responses; caches cleared on lock-
 - Status files must match git. Before saying what is pending, done or next, check `git log` and `git status`; update the
   task file, `docs/status/STAGE17.md` and `docs/status/PROOFS.md` in the same change as the work. Never report state from a
   status file alone.
+- Project status page (owner's standing instruction, 2026-12-22): `docs/status/PROJECT_STATUS.md` is the one-page,
+  plain-words view of every milestone, what is done and what is pending. Update it EVERY time a task, a follow-up or a
+  milestone is completed, in the same pull request as the work (its last section says which parts to change). Facts
+  from git, never from memory. A pull request that completes a task without updating it is not ready to merge.
 - Explain everything to the owner in simple, clear words.
 - End every task with two lines: "Current session: <title>" and "Next session: <title>", from the task file.
 - Cloud sessions: read `docs/build/CLOUD.md` first. Never start a task another session has in progress.
@@ -113,8 +118,8 @@ only when ALL of these hold:
 1. `npm run ci` is green (or only known reds named in `docs/status/STAGE17.md`) and every GitHub check on the PR passed.
 2. Every reviewer the changed files need has run, with no open high or medium finding
    (`node tools/orchestrate/run.ts reviewers <ID>`), and `node tools/orchestrate/run.ts done <ID>` has no FAIL.
-3. The task file, `docs/status/STAGE17.md` and `docs/status/PROOFS.md` match the code; a criterion is not called closed
-   for more than its tests prove.
+3. The task file, `docs/status/STAGE17.md`, `docs/status/PROOFS.md` and `docs/status/PROJECT_STATUS.md` match the
+   code; a criterion is not called closed for more than its tests prove.
 4. Commits are small (2-3 files), authored by Seeram Sandeep, with no AI, Co-Authored-By or "Generated with" text.
 Then: `git pull` on `main`, `npm run branches:ready`, branch retention. Only then the next task branch.
 
@@ -153,7 +158,8 @@ node tools/knowledge/build-index.ts  # regenerate PADR_LOCATOR and DOC_MAP after
 3. Migrations are expand/contract in `migrations/current.sql`; committed migrations are never edited.
 4. Proof results go to `docs/status/PROOFS.md` with evidence; a proof is PASS only when every criterion has a
    passing test. Development is never READY while a list (a) proof fails or a critical gap is open.
-5. The task file and `docs/status/STAGE17.md` are updated; the commit says what changed and why. No force-push,
+5. The task file, `docs/status/STAGE17.md` and `docs/status/PROJECT_STATUS.md` are updated; the commit says what
+   changed and why. No force-push,
    no skipped hooks. Changes to `tools/checks/`, CI or `infra/` need the owner's approval.
 
 ## What we test, and what we do not (owner's standing instruction, 2026-12-04)
