@@ -7,7 +7,8 @@
 //     data crm_app may change goes: name, date of birth, language and custom values (only "keep for counts" fields
 //     stay), contact-point links, search rows, typed-index rows; relationships are revoked (`erased`); open merge
 //     proposals are superseded; the feed gets `erased` (ids only). The erasure name sweep runs here, holding the names
-//     only in memory, and returns a review list of other records' ids. No business event is emitted.
+//     only in memory, and returns a review list of other records' ids. No business event is emitted. Their raw incoming
+//     WhatsApp messages are blanked and their queued messages ended here too (M12-21, `MessageErasurePort`).
 //  2. The work (`contact.erasure`, crm_eraser): deletes what crm_app may never delete - the person's consent records
 //     and the contact points nobody uses any more (with their consent records). It refuses an id that is not in the
 //     ledger. A retry repeats the same deletes harmlessly, so success is returned without completeIn (the effect runs
@@ -52,6 +53,20 @@ export const ERASED_NAME = 'Erased';
  * platform. Returns counts by kind (audit data), never ids of other people.
  */
 export type ErasureHook = (c: ContactCtx, e: { erasedIds: string[] }) => Promise<Record<string, number>>;
+
+/**
+ * The person's raw and queued WhatsApp messages (M12-21), kept by the platform and joined here by the composition root
+ * (src/app/message-erasure.ts). `lock` runs BEFORE the Contacts are locked: it waits for a message of theirs that is
+ * being handled and keeps new ones out until the erasure is over (processing takes its lock before the Contact's, so
+ * the order must be the same here). `clear` runs in the same transaction, before the hooks detach the threads.
+ */
+export interface MessageErasurePort {
+  lock(tx: TenantTx, e: { contactIds: string[]; ownPhones: string[] }): Promise<void>;
+  clear(
+    c: ContactCtx,
+    e: { erasedIds: string[]; ownPhones: string[]; ownPointIds: string[] },
+  ): Promise<Record<string, number>>;
+}
 
 export interface ErasureResult {
   /** the erased Contacts: the one asked for first, then the ones merged into it */
@@ -124,42 +139,14 @@ async function lockPoints(tx: TenantTx, ids: string[]): Promise<void> {
     );
 }
 
-/**
- * Decide and start the erasure of an active Contact (the caller checked retention.manage and visibility).
- * 409 record_merged for a merged id (erase the survivor), 410 record_erased when already erased, 409 record_held
- * while it or a Contact merged into it is held.
- */
-export async function eraseContact(
-  c: ContactCtx,
-  contactId: string,
-  opts: {
-    keys: FingerprintKeys | undefined;
-    grants: Grants;
-    /** the Location the caller's permission was checked in; a Contact moved meanwhile answers like an unknown one */
-    checkedLocationId?: string | null;
-    /** the other modules' parts of the erasure */
-    hooks?: ErasureHook[];
-  },
-): Promise<ErasureResult> {
-  const first = await getContact(c.tx, contactId);
-  if (!first) throw new ProblemError('not_found');
-  if (first.status === 'merged') throw new ProblemError('record_merged');
-  if (first.status === 'erased')
-    throw (await ledgerEntry(c.tx, c.clock, 'contact', first.id))
-      ? new ProblemError('record_erased')
-      : new ProblemError('not_found');
-
-  // lock the person and their merged-away duplicates in id order (the order merge and holds use)
-  const { ids, locked } = await lockChain(c.tx, first.id);
-  const target = locked.find((r) => r.id === first.id);
-  if (!target || target.status !== 'active') throw new ProblemError('not_found');
-  if (opts.checkedLocationId !== undefined && target.location_id !== opts.checkedLocationId)
-    throw new ProblemError('not_found');
-  if ((await heldAmong(c.tx, 'contact', ids)).size > 0) throw new ProblemError('record_held');
-  await lockPoints(c.tx, ids);
-
-  // what the person used: linked points and every point they ever gave consent on
-  const pointRows = await sql<{
+/** What these Contacts used: linked points and every point they ever gave consent on; `shared` = an active person stays on it. */
+async function pointsUsedBy(
+  tx: TenantTx,
+  ids: string[],
+): Promise<
+  { contact_id: string; point_id: string; kind: 'phone' | 'email'; value: string; shared: boolean }[]
+> {
+  const r = await sql<{
     contact_id: string;
     point_id: string;
     kind: 'phone' | 'email';
@@ -175,7 +162,58 @@ export async function eraseContact(
             union
             select contact_id, contact_point_id from contact.consent where contact_id = any(${ids}::uuid[])) x
       join contact.contact_point p on p.id = x.contact_point_id
-     order by p.id`.execute(c.tx.db);
+     order by p.id`.execute(tx.db);
+  return r.rows;
+}
+
+const ownPhonesOf = (points: { kind: string; value: string; shared: boolean }[]): string[] => [
+  ...new Set(points.filter((p) => p.kind === 'phone' && !p.shared).map((p) => p.value)),
+];
+
+/**
+ * Decide and start the erasure of an active Contact (the caller checked retention.manage and visibility).
+ * 409 record_merged for a merged id (erase the survivor), 410 record_erased when already erased, 409 record_held
+ * while it or a Contact merged into it is held.
+ */
+export async function eraseContact(
+  c: ContactCtx,
+  contactId: string,
+  opts: {
+    keys: FingerprintKeys | undefined;
+    grants: Grants;
+    /** the Location the caller's permission was checked in; a Contact moved meanwhile answers like an unknown one */
+    checkedLocationId?: string | null;
+    /** the other modules' parts of the erasure */
+    hooks?: ErasureHook[];
+    /** raw and queued WhatsApp messages (M12-21); production always sets it (src/app/compose.ts) */
+    messages?: MessageErasurePort;
+  },
+): Promise<ErasureResult> {
+  const first = await getContact(c.tx, contactId);
+  if (!first) throw new ProblemError('not_found');
+  if (first.status === 'merged') throw new ProblemError('record_merged');
+  if (first.status === 'erased')
+    throw (await ledgerEntry(c.tx, c.clock, 'contact', first.id))
+      ? new ProblemError('record_erased')
+      : new ProblemError('not_found');
+
+  // the senders first, then the Contacts (see MessageErasurePort); read again below, once everything is locked
+  if (opts.messages) {
+    const contactIds = await withMergedAway(c.tx, first.id);
+    const ownPhones = ownPhonesOf(await pointsUsedBy(c.tx, contactIds));
+    await opts.messages.lock(c.tx, { contactIds, ownPhones });
+  }
+  // lock the person and their merged-away duplicates in id order (the order merge and holds use)
+  const { ids, locked } = await lockChain(c.tx, first.id);
+  const target = locked.find((r) => r.id === first.id);
+  if (!target || target.status !== 'active') throw new ProblemError('not_found');
+  if (opts.checkedLocationId !== undefined && target.location_id !== opts.checkedLocationId)
+    throw new ProblemError('not_found');
+  if ((await heldAmong(c.tx, 'contact', ids)).size > 0) throw new ProblemError('record_held');
+  await lockPoints(c.tx, ids);
+
+  // what the person used: linked points and every point they ever gave consent on
+  const points = await pointsUsedBy(c.tx, ids);
   const relRows = await c.tx.db
     .selectFrom('contact.relationship')
     .select(['id', 'version', 'revoked_at'])
@@ -195,7 +233,7 @@ export async function eraseContact(
 
   // the objection survives on shared points: the person's newest marketing opt-out there becomes number-level
   const now = c.clock.now();
-  const sharedPoints = [...new Set(pointRows.rows.filter((p) => p.shared).map((p) => p.point_id))];
+  const sharedPoints = [...new Set(points.filter((p) => p.shared).map((p) => p.point_id))];
   if (sharedPoints.length > 0) {
     const outs = await sql<{ contact_point_id: string; channel: string }>`
       select distinct n.contact_point_id, n.channel from (
@@ -225,10 +263,10 @@ export async function eraseContact(
   }
 
   // the ledger, with fingerprints of the values that were the person's alone
-  const own = pointRows.rows.filter((p) => !p.shared);
+  const own = points.filter((p) => !p.shared);
   for (const id of ids) {
     // only the person's own points: a shared point survives with the people who still use it
-    const mine = pointRows.rows.filter((p) => p.contact_id === id && !p.shared);
+    const mine = points.filter((p) => p.contact_id === id && !p.shared);
     await recordErasure({ tx: c.tx, clock: c.clock, actor: c.actor }, opts.keys, {
       entityType: 'contact',
       recordId: id,
@@ -336,9 +374,18 @@ export async function eraseContact(
 
   const erasedIds = [first.id, ...ids.filter((i) => i !== first.id).sort()];
   const cleared: Record<string, number> = {};
-  for (const hook of opts.hooks ?? [])
-    for (const [kind, n] of Object.entries(await hook(c, { erasedIds })))
-      cleared[kind] = (cleared[kind] ?? 0) + n;
+  const add = (counts: Record<string, number>) => {
+    for (const [kind, n] of Object.entries(counts)) cleared[kind] = (cleared[kind] ?? 0) + n;
+  };
+  if (opts.messages)
+    add(
+      await opts.messages.clear(c, {
+        erasedIds,
+        ownPhones: ownPhonesOf(own),
+        ownPointIds: [...new Set(own.map((p) => p.point_id))],
+      }),
+    );
+  for (const hook of opts.hooks ?? []) add(await hook(c, { erasedIds }));
   if (Object.keys(cleared).length > 0)
     await audit(c.tx, {
       ...c.actor,
@@ -543,6 +590,8 @@ export interface ErasureRouteDeps {
   keys: FingerprintKeys | undefined;
   /** the other modules' parts of an erasure (Company links, tasks, conversations ...) */
   hooks?: ErasureHook[];
+  /** raw and queued WhatsApp messages (M12-21) */
+  messages?: MessageErasurePort;
 }
 
 /** what deciding an erasure needs, all in the Contact's Location */
@@ -602,6 +651,7 @@ export function registerErasureRoutes(
           grants,
           checkedLocationId: rec.locationId,
           ...(deps.hooks ? { hooks: deps.hooks } : {}),
+          ...(deps.messages ? { messages: deps.messages } : {}),
         });
         return {
           status: 202,
