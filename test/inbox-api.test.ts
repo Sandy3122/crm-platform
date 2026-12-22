@@ -105,7 +105,7 @@ const HOUR = 3_600_000;
 const registry = new WorkRegistry();
 const bus = new EventBus(registry, clock);
 const permissions = registerConversationPermissions(registerContactPermissions(platformPermissions()));
-const PROBLEM_CODES_TODAY = 64; // M10-02 added operator_access_not_open and operator_access_conflict; M10-04 second_factor_required; M10-05 invalid_client, key_overlap_active, invalid_jwk
+const PROBLEM_CODES_TODAY = 65; // M10-02 added operator_access_not_open and operator_access_conflict; M10-04 second_factor_required; M10-05 invalid_client, key_overlap_active, invalid_jwk; M11-09 tenant_maintenance
 
 const spec = yaml.load(readFileSync('api/openapi.yaml', 'utf8')) as {
   paths: Record<string, Record<string, unknown>>;
