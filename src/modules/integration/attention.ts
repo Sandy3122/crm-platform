@@ -5,7 +5,7 @@ import { audit } from '../../platform/audit/index.ts';
 import { ATTENTION_HOLD_KINDS } from '../../platform/automation/engine.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { Selectable, TenantTx } from '../../platform/db/index.ts';
-import type { SyncAttentionItemTable } from '../../platform/db/schema.ts';
+import type { FeedOrigin, SyncAttentionItemTable } from '../../platform/db/schema.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
@@ -40,7 +40,8 @@ export interface AttentionRecord {
   version: number;
 }
 
-type Deps = { clock: Clock; registry: WorkRegistry };
+/** `origin`: the change-feed origin of what the system opens or resolves (default `sync`; the restore's read: `restore`) */
+type Deps = { clock: Clock; registry: WorkRegistry; origin?: FeedOrigin };
 
 const COLUMNS = [
   'id',
@@ -111,7 +112,7 @@ export async function openAttention(
     entityId: row.id,
     entityVersion: 1,
     op: 'created',
-    origin: 'sync',
+    origin: deps.origin ?? 'sync',
     correlationId,
   });
   await audit(tx, {
@@ -152,7 +153,7 @@ export async function resolveAttentionFor(
       entityId: r.id,
       entityVersion: r.version,
       op: 'updated',
-      origin: 'sync',
+      origin: deps.origin ?? 'sync',
       correlationId,
     });
     await audit(tx, {
