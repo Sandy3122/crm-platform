@@ -57,8 +57,8 @@ of a real person who wrote on WhatsApp is not complete.
 - **Standard Webhooks 1.0.0**, `spec/standard-webhooks.md`, changed on 2026-11-18: the Ed25519 signature id is now
   **`v2a`**, over the SHA-256 hash of `endpoint_id.msg_id.timestamp.payload`. The older `v1a` is deprecated and must not be
   built. HMAC-SHA256 stays `v1` over `msg_id.timestamp.payload`. Prefixes `whsec_`, `whsk_` (never shown), `whpk_`. HMAC
-  secrets are 24 to 64 bytes. The spec publishes an example key, message and signature for both schemes: these are "the
-  test vectors". Timeout 15 to 30 s, no redirects, 410 disables, `Retry-After` respected: all match PADR-050.
+  secrets are 24 to 64 bytes. The spec publishes a full example (key, message, signature) for `v2a` only; for `v1` it shows a
+  signature without its key, so the `v1` test vector is the one of the reference library in the same repository. Timeout 15 to 30 s, no redirects, 410 disables, `Retry-After` respected: all match PADR-050.
 - `standardwebhooks` 1.4.2 (npm, 2026-12-04) verifies `v2a`. It is used in tests only, as an independent verifier.
 - RFC 9457 (problems), 9745 (`Deprecation`, a structured date such as `@1688169599`), 7396, 7523: proposed standards.
   RFC 8594 (`Sunset`, an HTTP date, never before the deprecation date): informational. RFC 9110: standard.
@@ -366,17 +366,37 @@ to Location clients. The task is done without it.
 Reviewers: isolation-auditor, proof-runner.
 
 ## M12-12a Webhooks: the address check and the signature
-Status: todo · Depends on: M12-11 · Migration: no · Decisions: PADR-050, 043, 020, 041
+Status: done 2026-12-22 (Claude Code; PR #250) · Depends on: M12-11 (lane order only) · Migration: no · Decisions: PADR-050, 043, 020, 041
 Steps: one egress helper, the only way to a webhook address. HTTPS on port 443 with a host name. It asks for every A and AAAA
 answer and refuses the request if any of them is not a global unicast address by the IANA special-purpose lists (v4 and v6,
 with mapped, NAT64 and 6to4 forms unpacked); connects to exactly the address it checked; TLS verifies the host name; no
 redirects; proxy settings of the environment are ignored; 15 s for everything, DNS included; the answer is capped and not
 kept. Signing with `node:crypto`: `v2a` and `v1`. Local receivers only by a test and development setting production refuses.
-- [ ] Both published example signatures are reproduced byte for byte, and `standardwebhooks` 1.4.2 verifies ours.
-- [ ] A table of addresses, one or more per special-purpose block and per disguised form, is refused; public ones pass.
-- [ ] One private answer among public ones: refused. Public when checked, private at the next lookup: never reached.
-- [ ] A certificate for another host name fails. A redirect to a private address is not followed. A proxy variable changes nothing.
-- [ ] A slow DNS answer, a slow connection and a slow body are each cut at 15 s in total.
+- [x] The published `v2a` example and the reference library's `v1` example are reproduced byte for byte, and `standardwebhooks` 1.4.2 verifies ours.
+  (`test/webhook-signature.test.ts`: "reproduces the published v2a / v1 example", the v1 one also computed with openssl;
+  "is verified by standardwebhooks")
+- [x] A table of addresses, one or more per special-purpose block and per disguised form, is refused; public ones pass.
+  (`test/webhook-egress.test.ts`: "the address rule")
+- [x] One private answer among public ones: refused. Public when checked, private at the next lookup: never reached.
+  ("one private answer among public ones", "public when checked, private at the next lookup")
+- [x] A certificate for another host name fails. A redirect to a private address is not followed. A proxy variable changes nothing.
+  ("a certificate for another host name", "does not follow a redirect", "proxy and TLS variables of the environment")
+- [x] A slow DNS answer, a slow connection and a slow body are each cut at 15 s in total.
+  ("the deadline: 15 seconds for everything", with the real 15 s. The slow connection is a server that never starts TLS. A
+  TCP connect that never completes is under the same timer but is not tested.)
+Built: `src/platform/egress` (`address.ts`, `signature.ts`, `send.ts`): `signWebhook`, and `createWebhookEgress` with `check`
+(for M12-12b, at save time) and `post` (for M12-13). An answer is the status and `Retry-After`; everything else is a fixed
+code. Setting `CRM_WEBHOOK_LOCAL_RECEIVERS` (plain http on this machine), refused at start unless NODE_ENV is development or
+test. A boundary rule keeps DNS and TLS calls in `src/platform/egress`. No route or worker uses the helper yet.
+Choices: every block of the lists is refused, also the few marked globally reachable; mapped and 6to4 forms are refused
+whatever they carry, only NAT64 is judged by the address inside; if one of the two DNS questions fails, the request is
+refused; an answer over 64 kB is cut and its status counts; so does a status that
+arrived before the 15 s ran out or the connection broke in the body; `Retry-After` is capped at 3 days.
+After the reviews: test settings work only with NODE_ENV development or test; `post` takes a signal (`aborted`); the boundary
+rules cover http and net too, and `test/outbound-boundary.test.ts` the global `fetch`; the connection as production makes it
+is proven in `test/webhook-egress-production.test.ts`.
+Known limit: an address in public space that only our own network can reach (IPv6 of a cloud network) looks public. The
+network rules of the worker must cover it (go-live item 93 in `docs/status/STAGE17.md`).
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-12b Webhook endpoints: tables, permission, keys, routes
@@ -385,6 +405,7 @@ Steps: one migration with tenant tables for endpoints, their subscriptions (reco
 permission `webhooks.manage`; routes to create, list, read, change, rotate the key and delete; plan cap through
 `src/platform/limits`; keys in the secret store, the HMAC secret shown once, the Ed25519 public key shown with its key id;
 the address check of M12-12a at save time; export source for the settings; keys removed at offboarding; draft PADR-099.
+Note from M12-12a: a name with no DNS answer is refused at save time, on purpose.
 - [ ] An endpoint subscribes to chosen record types and change types; an unknown one is refused.
 - [ ] Any address other than HTTPS on 443 with a host name is refused, as is user info in the address and a private host.
 - [ ] The 4th endpoint on plan 1 (cap 3) is refused `plan_limit_reached`, also with two requests at once.
@@ -400,6 +421,9 @@ Steps: when an entry is numbered, one delivery per endpoint subscribed to it (sm
 work kind in pool (c) that sends through M12-12a; at most 2 at once and a rate limit per endpoint, and a cap per tenant;
 retries with jitter over about 3 days, then `dead`; states healthy, failing (5 failures in a row), paused (failing for the whole
 3 days: no new deliveries are made until an admin enables it again); notices to the tenant admin.
+Notes from M12-12a: `post` returns a 3xx as an answer, and it is still a failure here. `signWebhook` throws if one key is bad:
+one bad key must not stop signing with the good ones. The work kind's timeout must be longer than 15 s. Pass a signal to
+`post` and abort it when the lease is lost or the worker stops.
 - [ ] A receiver that takes 25 s is cut at 15 s and after 5 in a row is `failing`, with one notice; another endpoint of the same
   tenant and other tenants are not slowed. (A3)
 - [ ] After about 3 days of failures the endpoint is `paused` with one notice, and new entries make no delivery for it.

@@ -1091,3 +1091,11 @@ Owner decisions recorded:
     restored clinic reopens (M12-02b), open Unite writes load as finished (M12-06b), a sandbox is reset by making a new one.
     **Privacy gap found in the live code:** an erasure leaves the person's raw WhatsApp messages in `inbound.inbox` and a queued
     message in `inbound.message_outbox`; M12-21 closes it and is built early.
+92. **M12-12a done 2026-12-22 (PR #250, no migration):** the one way out to a webhook
+    address (`src/platform/egress`): address check, connection to the checked address, 15 s for everything, and the
+    Standard Webhooks signatures `v2a` and `v1`. Nothing sends webhooks yet: M12-12b and M12-13 use it.
+93. **OPEN 2026-12-22 (go-live, network; security review of M12-12a). Owner, before webhooks run on AWS.** The address check
+    in the code cannot know which public addresses are our own. So the webhook worker's network must (a) block every range of
+    our own cloud network, IPv4 and IPv6, and our own public endpoints; and (b) send webhooks from an outgoing IP address
+    that is separate from the one Unite, Meta or Gallabox may trust. Otherwise a customer could aim a webhook at our own
+    systems, or at a partner that lets our address in.
