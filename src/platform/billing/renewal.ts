@@ -12,9 +12,10 @@
 // A bundle's end NEVER changes the tenant's state (PADR-097 point 6, PADR-031): with no later bundle the tenant is on
 // the operator's decision-due list (`listDecisionDue`, tools/ops/decision-due.ts, and the worker's daily log line
 // `billing.decision_due` with a count); suspension stays the operator command. Nothing here writes platform.tenant.
+// M11-08: the list also names suspended tenants whose decision day (suspension + 30 days) has come.
 import { audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
-import type { Database, TenantTx } from '../db/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { type IdentityKeys, staffSignInEmailsIn } from '../identity/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { createLogger } from '../log/index.ts';
@@ -128,24 +129,52 @@ export async function decisionDueIn(
   return { bundleId: bundle.id, endedOn: bundle.ends_on };
 }
 
+/** One tenant a person must decide about: a bundle ended with no renewal, a suspension reached its decision day, or both. */
+export interface DecisionDue {
+  tenantId: string;
+  /** the bundle that ended with no later bundle recorded; null when the tenant is listed for its suspension only */
+  bundleId: string | null;
+  endedOn: string | null;
+  /** M11-08 (PADR-031): the suspension's decision day (today or earlier); null when not listed for a suspension */
+  decisionDueOn: string | null;
+}
+
 /**
  * The operator's decision-due list: every runnable tenant (active or suspended) whose last bundle ended with no later
- * bundle recorded (a missing renewal or payment). A tenant with no bundle at all is not listed. Reads only; the tenant's
- * state is never changed here (suspension stays the PADR-031 operator command).
+ * bundle recorded (a missing renewal or payment), and (M11-08) every suspended tenant whose decision day
+ * (`platform.tenant.decision_due_on`, suspension + 30 days, moved by an extension) is today or earlier. A tenant with no
+ * bundle and no due suspension is not listed. Reads only; the tenant's state is never changed here (suspension,
+ * reactivation, extension and offboarding stay the PADR-031 operator commands: nothing happens by itself on day 30).
  */
-export async function listDecisionDue(
-  db: Database,
-  clock: Clock,
-): Promise<{ tenantId: string; bundleId: string; endedOn: string }[]> {
+export async function listDecisionDue(db: Database, clock: Clock): Promise<DecisionDue[]> {
   const now = clock.now();
+  const today = dayOf(now);
   const log = createLogger({ clock });
-  const out: { tenantId: string; bundleId: string; endedOn: string }[] = [];
+  const out: DecisionDue[] = [];
   let failed = 0;
   // each tenant on its own: one that cannot be read is logged (its id and an error code) and the rest are still listed
   for (const tenantId of await runnableTenantIds(db)) {
     try {
-      const due = await db.withTenant(tenantId, (tx) => decisionDueIn(tx, now));
-      if (due) out.push({ tenantId, ...due });
+      const due = await db.withTenant(tenantId, async (tx) => {
+        const bundle = await decisionDueIn(tx, now);
+        // the tenant's own row (row level security shows it only its own): ids, the state and a date
+        const own = (
+          await sql<{ state: string; due: string | null }>`
+            select state, decision_due_on::text as due from platform.tenant where id = ${tenantId}`.execute(
+            tx.db,
+          )
+        ).rows[0];
+        const suspension =
+          own?.state === 'suspended' && own.due !== null && own.due <= today ? own.due : null;
+        return { bundle, suspension };
+      });
+      if (due.bundle || due.suspension)
+        out.push({
+          tenantId,
+          bundleId: due.bundle?.bundleId ?? null,
+          endedOn: due.bundle?.endedOn ?? null,
+          decisionDueOn: due.suspension,
+        });
     } catch (e) {
       failed++;
       log
