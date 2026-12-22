@@ -506,7 +506,11 @@ export interface paths {
         };
         /**
          * Read the change feed
-         * @description Entries in sequence order, after the cursor. Without a cursor the read starts at the oldest entry still kept (entries are kept for 30 days). When `next_cursor` is null you have caught up: store `resume_cursor` and send it as `cursor` next time to get everything written since. Going on from it misses nothing, also when a change started earlier and was saved later. A cursor the feed can no longer continue from (older than the retention window, or from another copy of the feed) answers 410 `cursor_expired`: read the feed once without a cursor and keep its `resume_cursor`, do a full read through the list routes, then go on from the kept position.
+         * @description Entries in sequence order, after the cursor. Entries are kept for 30 days. A read without a cursor starts at the oldest entry still kept, so older history is not in it: a new client does the full read below once.
+         *
+         *     To stay up to date: page until `next_cursor` is null, store `resume_cursor`, and send it as `cursor` next time. Going on from it misses nothing, also when a change started earlier and was saved later.
+         *
+         *     To start, and after a 410 `cursor_expired` (the feed can no longer continue from the cursor): (1) read without a cursor and page until `next_cursor` is null; (2) keep the `resume_cursor` of that last page; (3) do a full read through the list routes; (4) go on from the kept cursor. Keep the last page's cursor, not the first one's: the first page is about 30 days old and its cursor expires soon.
          */
         get: operations["listChanges"];
         put?: never;
@@ -6752,7 +6756,7 @@ export interface components {
             origin: "user" | "integration" | "automation" | "assistant" | "sync" | "system" | "restore" | "migration" | "import" | "parameter_change";
             /**
              * Format: uuid
-             * @description Only on `merged` entries. The id of the record that lives on; null on merges from before this field existed.
+             * @description Only on `merged` entries. The id of the record that lives on; null when it is not known or not visible to the client.
              */
             merged_into?: string | null;
         };
