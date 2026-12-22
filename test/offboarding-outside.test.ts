@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { offboardingOutsideSteps } from '../src/app/offboarding.ts';
+import { offboardingOutsideSteps, webhookRemovedByHand } from '../src/app/offboarding.ts';
 import { connectionDeps } from '../src/app/template-ports.ts';
 import { registerTenantExport } from '../src/app/tenant-export.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
@@ -1285,5 +1285,86 @@ describe('M12-07: a connect worker that comes back late', () => {
     expect(gallabox.webhooks.size).toBe(before);
     expect(await rowsOf(a)).toEqual(['removed']);
     expect(alive(w.ref)).toBe(false);
+  });
+});
+
+// =====================================================================================================================
+describe('M12-07: "webhook removed by hand" for one connection whose key pair is gone', () => {
+  const byHand = (tenantId: string, connectionId: string, store: FlakySecrets | undefined = secrets) =>
+    webhookRemovedByHand({ db: t.db, clock, secrets: store }, { tenantId, ...OPS, clock, connectionId });
+  const recorded = async (tenantId: string) => ({
+    events: (await events(tenantId)).filter((e) => e.action === 'offboarding.webhook_removed_by_hand'),
+    audit: (
+      await root.query(
+        `select actor_type, entity_id, data from platform.audit_log where tenant_id = $1 and action = 'offboarding.webhook_removed_by_hand'`,
+        [tenantId],
+      )
+    ).rows,
+  });
+
+  it('the deletion is stuck without it; with it the connection is released, both records are written, and the deletion finishes', async () => {
+    const s = await seedOutside((await makeTenant(t.db, 'By Hand Alpha', 'AE')).tenantId);
+    const other = await seedOutside((await makeTenant(t.db, 'By Hand Other', 'AE')).tenantId);
+    await toStepFive(s.tenantId);
+    await secrets.remove(s.gallaboxSecret as SecretRef);
+    expect(await refusedAt(del(s.tenantId))).toMatchObject({ code: 'outside_failed', system: 'whatsapp' });
+    gallabox.requests.length = 0;
+    await byHand(s.tenantId, s.gallaboxId);
+    expect(gallabox.requests).toEqual([]); // the provider is not asked
+    expect(await connStatus('whatsapp_connection', s.gallaboxId)).toBe('removed');
+    const r = await recorded(s.tenantId);
+    expect(r.events.map((e) => e.data)).toEqual([{ connection_id: s.gallaboxId }]);
+    expect(r.audit).toEqual([{ actor_type: 'operator', entity_id: s.gallaboxId, data: OPS }]);
+    expect(JSON.stringify(r)).not.toContain(s.gallaboxSecret);
+    expect((await refusedAt(byHand(s.tenantId, s.gallaboxId))).code).toBe('not_by_hand'); // said once
+    await del(s.tenantId);
+    expect(await stateOf(s.tenantId)).toBe('deleted');
+    expect((await recorded(s.tenantId)).events).toHaveLength(1); // the record outlives the clinic
+    expect(await connStatus('whatsapp_connection', other.gallaboxId)).toBe('active');
+    expect(gallabox.webhooks.has(other.webhookId) && alive(other.gallaboxSecret)).toBe(true);
+  });
+
+  it('refused with nothing changed or recorded: keys still there, provider or store failing, no store, not in step 5, another clinic, an unknown id, no webhook', async () => {
+    const s = await seedOutside((await makeTenant(t.db, 'By Hand Beta', 'AE')).tenantId);
+    const other = await seedOutside((await makeTenant(t.db, 'By Hand Gamma', 'AE')).tenantId);
+    const code = async (p: Promise<unknown>) => (await refusedAt(p)).code;
+    await secrets.remove(other.gallaboxSecret as SecretRef);
+    // an open clinic, and one that is frozen but whose deletion has not begun
+    expect(await code(byHand(other.tenantId, other.gallaboxId))).toBe('out_of_order');
+    await requestOffboarding(t.db, { tenantId: other.tenantId, ...OPS, clock });
+    await freezeTenant(t.db, { tenantId: other.tenantId, ...OPS, clock });
+    expect(await code(byHand(other.tenantId, other.gallaboxId))).toBe('out_of_order');
+
+    await toStepFive(s.tenantId);
+    expect(await code(byHand(s.tenantId, s.gallaboxId))).toBe('out_of_order'); // step 4
+    gallabox.failAllWith = 500;
+    try {
+      expect(await refusedAt(del(s.tenantId))).toMatchObject({ code: 'outside_failed', system: 'whatsapp' });
+      expect(await code(byHand(s.tenantId, s.gallaboxId))).toBe('not_by_hand'); // the provider merely fails
+    } finally {
+      gallabox.failAllWith = undefined;
+    }
+    const down = new FlakySecrets();
+    down.reveal = async () => {
+      throw new Error('secret store unavailable (injected)');
+    };
+    expect(await code(byHand(s.tenantId, s.gallaboxId, down))).toBe('not_by_hand');
+    await expect(
+      webhookRemovedByHand(
+        { db: t.db, clock },
+        { tenantId: s.tenantId, ...OPS, clock, connectionId: s.gallaboxId },
+      ),
+    ).rejects.toMatchObject({ code: 'not_by_hand' });
+    for (const id of [other.gallaboxId, s.cloudId, s.pageConnId, s.tenantId, 'x'])
+      expect(await code(byHand(s.tenantId, id)), id).toBe('not_by_hand');
+    await secrets.remove(s.gallaboxSecret as SecretRef);
+    await root.query('update inbound.whatsapp_connection set provider_webhook_id = null where id = $1', [
+      s.gallaboxId,
+    ]);
+    expect(await code(byHand(s.tenantId, s.gallaboxId))).toBe('not_by_hand'); // the deletion needs no help here
+    for (const x of [s, other]) {
+      expect(await connStatus('whatsapp_connection', x.gallaboxId)).toBe('active');
+      expect(await recorded(x.tenantId)).toEqual({ events: [], audit: [] });
+    }
   });
 });

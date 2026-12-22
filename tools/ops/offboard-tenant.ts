@@ -13,17 +13,18 @@
 //   npm run ops:offboard-tenant -- confirm --tenant <uuid> --sha256 <hex> --operator <handle> --ticket <ref> [--confirm]
 //       step 4: the admin's confirmation of receipt, with the checksum they sent; starts the 30-day wait
 //   npm run ops:offboard-tenant -- delete  --tenant <uuid> --operator <handle> --ticket <ref>
-//       [--accept-data-not-in-export] [--confirm]
+//       [--accept-data-not-in-export] [--webhook-removed-by-hand <connection id>] [--confirm]
 //       step 5: refused before the wait ends, without --accept-data-not-in-export (the export does not carry everything
 //       this deletes; the command lists what is missing; a run that continues a started deletion needs it no more) and without the files helper
-//       (files_unavailable); removes the outside
+//       (files_unavailable). --webhook-removed-by-hand: only for a deletion that stopped at `whatsapp` because the key
+//       pair of that one connection is gone; it is refused in every other case (not_by_hand), and recorded; removes the outside
 //       connections, files and every tenant row, then leaves the tombstone. Safe to run again after a failure: it continues.
 //
 // Without --confirm it only shows where the tenant stands; nothing is written. Each step is refused until the previous
 // one is recorded. Prints codes, ids and counts only. Exit codes: 0 done (or dry run); 2 refused (code only); 1 failed.
 // Runbook: docs/runbooks/offboard-tenant.md.
 import { parseArgs } from 'node:util';
-import { offboardingOutsideSteps } from '../../src/app/offboarding.ts';
+import { offboardingOutsideSteps, webhookRemovedByHand } from '../../src/app/offboarding.ts';
 import { registerTenantExport } from '../../src/app/tenant-export.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
@@ -48,7 +49,7 @@ type Command = (typeof COMMANDS)[number];
 const USAGE =
   'usage: node tools/ops/offboard-tenant.ts <status|request|freeze|export|confirm|delete> --tenant <uuid>\n' +
   '       [--operator <handle> --ticket <ref>] [--admin <membership uuid>] [--sha256 <hex>]\n' +
-  '       [--accept-data-not-in-export] [--confirm]';
+  '       [--accept-data-not-in-export] [--webhook-removed-by-hand <connection id>] [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 function fail(message: string): never {
@@ -66,6 +67,7 @@ let args: {
   sha256?: string;
   confirm?: boolean;
   'accept-data-not-in-export'?: boolean;
+  'webhook-removed-by-hand'?: string;
 };
 try {
   ({ values: args, positionals } = parseArgs({
@@ -77,6 +79,7 @@ try {
       sha256: { type: 'string' },
       confirm: { type: 'boolean', default: false },
       'accept-data-not-in-export': { type: 'boolean', default: false },
+      'webhook-removed-by-hand': { type: 'string' },
     },
     strict: true,
     allowPositionals: true,
@@ -97,6 +100,10 @@ if (command === 'export' && (!args.admin || !isUuid(args.admin)))
   fail('export: --admin is required (the tenant admin Membership id, a uuid)');
 if (command === 'confirm' && (!args.sha256 || !/^[0-9a-fA-F]{64}$/.test(args.sha256)))
   fail('confirm: --sha256 is required (64 hex characters)');
+
+const byHand = args['webhook-removed-by-hand'];
+if (byHand !== undefined && (command !== 'delete' || !isUuid(byHand)))
+  fail('--webhook-removed-by-hand belongs to delete and takes one connection id (a uuid)');
 
 /** What the clinic loses for good: deleted, and not in the export it received. */
 function printNotExported(): void {
@@ -145,6 +152,10 @@ try {
       config.meta?.appId !== undefined
         ? { appId: config.meta.appId, graphVersion: config.meta.graphVersion }
         : undefined;
+    if (byHand !== undefined) {
+      await webhookRemovedByHand({ db, clock, secrets }, { ...actor, connectionId: byHand });
+      console.log(`Recorded: the webhook of connection ${byHand} was removed by hand.`);
+    }
     const r = await deleteTenant(db, {
       ...actor,
       acceptNotExported: args['accept-data-not-in-export'] === true,
@@ -173,6 +184,10 @@ try {
     if (e.code === 'outside_failed' && e.system !== undefined)
       console.error(
         `Stopped at: ${e.system}. The deletion is not finished. Fix the cause and run the same command again.`,
+      );
+    if (e.code === 'not_by_hand')
+      console.error(
+        'Nothing was changed. This is only for a WhatsApp connection of this clinic that still names a webhook and whose keys the secret store no longer has.',
       );
     if (e.code === 'export_incomplete') printNotExported();
     if (e.code === 'move_cancelled')
