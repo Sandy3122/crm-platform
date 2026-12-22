@@ -29,7 +29,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
   out: it can no longer be reopened or suspended, only offboarded, and its reminders and unsent messages for coming visits
   are ended. So the two tenants can never both send. If the run stops, nobody sends: run it again.
 - **The new tenant must be new and empty** (`target_not_new`): made for this move, put in maintenance once, never opened, no
-  records of its own. If you see this, check `--to` first: it may be another clinic. Nothing was changed.
+  records, no WhatsApp or Meta connection, no published workflow and no person besides its first admin. If you see this, check `--to` first: it may be another clinic. Nothing was changed.
 - The new tenant cannot be opened before the move says "Done" (`move_unfinished`): until then it holds only a part of the clinic.
 - If the run stops after the old clinic was marked, the command says that the old clinic is closed. Two ways out: run the same
   move again until it says "Done", or cancel the move (step 5).
@@ -93,5 +93,11 @@ npm run ops:restore-tenant -- cancel-move --from <old id> --to <new id> --operat
   is built, the clinic must check every coming visit by hand before you reopen it (step 4).
 - The command prints the ids of those visits. A dry run, and running it again, print the same list.
 - `wrong_way_round`: `--from` is always the old clinic, `--to` the new tenant. The command prints where both stand.
+- `cancel_unfinished`: a cancel stopped half way. Finish it with `cancel-move`; do not make a new tenant.
 - If the command stops half way, neither tenant can be opened. Run the same command again.
 - Never clear the mark by SQL: the database cannot see whether the new tenant is still closed.
+
+## 6. Restoring the database itself from a logical backup
+
+A data-only restore of `platform.tenant` (`pg_restore --data-only`) needs `--disable-triggers`, run as a superuser. The insert guard
+of migration 000073 refuses every tenant row that is not new, so without it moved clinics and most existing ones do not load.
