@@ -61,6 +61,8 @@ export type ErasureHook = (c: ContactCtx, e: { erasedIds: string[] }) => Promise
  * the order must be the same here). `clear` runs in the same transaction, before the hooks detach the threads.
  */
 export interface MessageErasurePort {
+  /** which of these numbers have a live WhatsApp thread that is not one of these Contacts' */
+  usedByOthers(tx: TenantTx, e: { contactIds: string[]; phones: string[] }): Promise<Set<string>>;
   lock(tx: TenantTx, e: { contactIds: string[]; ownPhones: string[] }): Promise<void>;
   clear(
     c: ContactCtx,
@@ -139,21 +141,36 @@ async function lockPoints(tx: TenantTx, ids: string[]): Promise<void> {
     );
 }
 
-/** What these Contacts used: linked points and every point they ever gave consent on; `shared` = an active person stays on it. */
+/** What these Contacts used: linked points and every point they ever gave consent on; `shared` = somebody else stays on it. */
 async function pointsUsedBy(
   tx: TenantTx,
   ids: string[],
+  messages: MessageErasurePort | undefined,
 ): Promise<
-  { contact_id: string; point_id: string; kind: 'phone' | 'email'; value: string; shared: boolean }[]
+  {
+    contact_id: string;
+    point_id: string;
+    kind: 'phone' | 'email';
+    value: string;
+    linked: boolean;
+    shared: boolean;
+  }[]
 > {
+  const others = async (phones: string[]) =>
+    messages && phones.length > 0
+      ? messages.usedByOthers(tx, { contactIds: ids, phones })
+      : new Set<string>();
   const r = await sql<{
     contact_id: string;
     point_id: string;
     kind: 'phone' | 'email';
     value: string;
+    linked: boolean;
     shared: boolean;
   }>`
     select x.contact_id, p.id as point_id, p.kind, p.value,
+           exists (select 1 from contact.contact_point_link l
+                    where l.contact_point_id = p.id and l.contact_id = any(${ids}::uuid[])) as linked,
            exists (select 1 from contact.contact_point_link o
                      join contact.contact k on k.tenant_id = o.tenant_id and k.id = o.contact_id
                     where o.contact_point_id = p.id and k.status = 'active' and not (o.contact_id = any(${ids}::uuid[])))
@@ -163,7 +180,12 @@ async function pointsUsedBy(
             select contact_id, contact_point_id from contact.consent where contact_id = any(${ids}::uuid[])) x
       join contact.contact_point p on p.id = x.contact_point_id
      order by p.id`.execute(tx.db);
-  return r.rows;
+  // a number they only gave a consent on (no longer theirs) that somebody else writes from now is shared too, also when
+  // that somebody is not a Contact yet (a thread held for staff)
+  const theirs = await others(
+    r.rows.filter((p) => p.kind === 'phone' && !p.linked && !p.shared).map((p) => p.value),
+  );
+  return r.rows.map((p) => (!p.linked && theirs.has(p.value) ? { ...p, shared: true } : p));
 }
 
 const ownPhonesOf = (points: { kind: string; value: string; shared: boolean }[]): string[] => [
@@ -200,7 +222,7 @@ export async function eraseContact(
   // the senders first, then the Contacts (see MessageErasurePort); read again below, once everything is locked
   if (opts.messages) {
     const contactIds = await withMergedAway(c.tx, first.id);
-    const ownPhones = ownPhonesOf(await pointsUsedBy(c.tx, contactIds));
+    const ownPhones = ownPhonesOf(await pointsUsedBy(c.tx, contactIds, opts.messages));
     await opts.messages.lock(c.tx, { contactIds, ownPhones });
   }
   // lock the person and their merged-away duplicates in id order (the order merge and holds use)
@@ -213,7 +235,7 @@ export async function eraseContact(
   await lockPoints(c.tx, ids);
 
   // what the person used: linked points and every point they ever gave consent on
-  const points = await pointsUsedBy(c.tx, ids);
+  const points = await pointsUsedBy(c.tx, ids, opts.messages);
   const relRows = await c.tx.db
     .selectFrom('contact.relationship')
     .select(['id', 'version', 'revoked_at'])

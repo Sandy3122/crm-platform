@@ -7,7 +7,7 @@
 // sender with no phone number, and a number written in a form the locale component reads differently).
 // Counts and ids only leave this file; it logs nothing.
 import { type ContactCtx, findContactsByPoint, type MessageErasurePort } from '../modules/contact/index.ts';
-import { conversationIdsOfContacts } from '../modules/conversation/index.ts';
+import { conversationIdsOfContacts, threadsOfOthers } from '../modules/conversation/index.ts';
 import { audit } from '../platform/audit/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { type Database, sql, type TenantTx } from '../platform/db/index.ts';
@@ -22,10 +22,23 @@ import {
 } from '../platform/inbound/raw-messages.ts';
 import { parseGallaboxTime } from '../platform/messaging/gallabox-inbound.ts';
 import { endSendsOfErased } from '../platform/messaging/send.ts';
-import { erasedAmong, erasedValueAt, type FingerprintKeys } from '../platform/retention/index.ts';
+import {
+  erasedAmong,
+  erasedValueAt,
+  type FingerprintKeys,
+  providerSenderValue,
+  recordErasedProviderSenders,
+} from '../platform/retention/index.ts';
 import { deleteOutboxRows, outboxAttemptsTo } from './send-ports.ts';
 
-async function ownSenderKeys(tx: TenantTx, contactIds: string[], ownPhones: string[]): Promise<string[]> {
+interface OwnSenders {
+  keys: string[];
+  /** those of them that are provider user ids, not phones */
+  providerIds: string[];
+}
+
+async function ownSenders(tx: TenantTx, contactIds: string[], ownPhones: string[]): Promise<OwnSenders> {
+  const providerIds = new Set<string>();
   const keys = new Set(ownPhones.map((p) => p.replace(/\D/g, '')));
   const threads = await conversationIdsOfContacts(tx, contactIds);
   if (threads.length > 0) {
@@ -38,34 +51,70 @@ async function ownSenderKeys(tx: TenantTx, contactIds: string[], ownPhones: stri
       if (l.sender_kind === 'phone') {
         const users = await findContactsByPoint(tx, { kind: 'phone', value: phoneOfKey(l.contact_wa_id) });
         if (users.some((id) => !contactIds.includes(id))) continue; // someone else who stays uses this number
-      }
+      } else providerIds.add(l.contact_wa_id);
       keys.add(l.contact_wa_id);
     }
   }
   keys.delete('');
-  return [...keys];
+  return { keys: [...keys], providerIds: [...providerIds] };
 }
 
-export const messageErasure: MessageErasurePort = {
-  lock: async (tx, e) => lockSendersAlone(tx, await ownSenderKeys(tx, e.contactIds, e.ownPhones)),
-  clear: async (c: ContactCtx, e) => {
-    const keys = await ownSenderKeys(c.tx, e.erasedIds, e.ownPhones);
-    // a number that became theirs between `lock` and the Contact's lock: never waited for here (a message being
-    // processed holds its sender and may want this Contact), so the request is simply made again
-    if (!(await tryLockSendersAlone(c.tx, keys))) throw new ProblemError('request_in_progress', undefined, 1);
-    const attempts = await outboxAttemptsTo(c.tx, {
-      contactIds: e.erasedIds,
-      pointIds: e.ownPointIds,
+/** `keys`: absent only without a fingerprint key (development); then a sender without a phone is not remembered. */
+export function createMessageErasure(keys: FingerprintKeys | undefined): MessageErasurePort {
+  return {
+    usedByOthers: async (tx, e) => {
+      const digits = e.phones.map((p) => p.replace(/\D/g, ''));
+      const rows = await tx.db
+        .selectFrom('inbound.whatsapp_conversation')
+        .select(['contact_wa_id', 'conversation_id'])
+        .where('contact_wa_id', 'in', digits)
+        .where('conversation_id', 'is not', null)
+        .execute();
+      const others = await threadsOfOthers(
+        tx,
+        rows.map((r) => r.conversation_id as string),
+        e.contactIds,
+      );
+      return new Set(
+        rows
+          .filter((r) => others.has(r.conversation_id as string))
+          .map((r) => e.phones[digits.indexOf(r.contact_wa_id)] as string),
+      );
+    },
+    lock: async (tx, e) => lockSendersAlone(tx, (await ownSenders(tx, e.contactIds, e.ownPhones)).keys),
+    clear: async (c: ContactCtx, e) => {
+      const own = await ownSenders(c.tx, e.erasedIds, e.ownPhones);
+      // a number that became theirs between `lock` and the Contact's lock: never waited for here (a message being
+      // processed holds its sender and may want this Contact), so the request is simply made again
+      if (!(await tryLockSendersAlone(c.tx, own.keys)))
+        throw new ProblemError('request_in_progress', undefined, 1);
+      const attempts = await outboxAttemptsTo(c.tx, {
+        contactIds: e.erasedIds,
+        pointIds: e.ownPointIds,
+        keys: own.keys,
+      });
+      // lock order: the attempts, then (in the hooks) the Bookings; the send worker makes its staff Task in that order
+      const stopped = await endSendsOfErased(c.tx, c.clock, attempts);
+      await deleteOutboxRows(c.tx, attempts);
+      if (keys) await recordErasedProviderSenders(c, keys, e.erasedIds[0] as string, own.providerIds);
+      return {
+        raw_messages: await blankMessagesOfSenders(c.tx, c.clock, own.keys),
+        queued_messages: stopped,
+      };
+    },
+  };
+}
+
+/** When this sender was last erased (the inbox processor's check of a message handled after the erasure). */
+export const senderErasedAt =
+  (keys: FingerprintKeys) =>
+  (tx: TenantTx, sender: { kind: 'phone' | 'provider_user'; key: string }): Promise<Date | undefined> =>
+    erasedValueAt(
+      tx,
       keys,
-    });
-    const stopped = await endSendsOfErased(c.tx, c.clock, attempts);
-    await deleteOutboxRows(c.tx, attempts);
-    return {
-      raw_messages: await blankMessagesOfSenders(c.tx, c.clock, keys),
-      queued_messages: stopped,
-    };
-  },
-};
+      'phone',
+      sender.kind === 'phone' ? phoneOfKey(sender.key) : providerSenderValue(sender.key),
+    );
 
 // ---------------------------------------------------------------------------------------------------------
 // People erased before M12-21 (operator command, tools/ops/clear-erased-messages.ts)
@@ -92,8 +141,8 @@ type RawRow = {
 /**
  * Clear what earlier erasures left behind. A person's number is known only by its fingerprint, so every raw message's
  * sender is compared with the tenant's fingerprints. Blanked: a message sent before the erasure; and one sent later that
- * is already processed, when no active Contact has the number now (the person wrote again and was erased again: a
- * fingerprint keeps its first date). A message of someone who came back stays. Small transactions, safe to repeat.
+ * is already processed, when no active Contact has the number now (the person wrote again and was erased again: before
+ * M12-21 a fingerprint kept only its first date). A message of someone who came back stays. Small transactions, safe to repeat.
  */
 export async function clearEarlierErased(
   db: Database,

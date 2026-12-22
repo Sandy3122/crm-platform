@@ -125,7 +125,7 @@ import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
-import { messageErasure } from './message-erasure.ts';
+import { createMessageErasure } from './message-erasure.ts';
 import { publisherRemovedNotices } from './publisher-removed.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
@@ -651,7 +651,7 @@ export function composeApi(deps: {
       contactTimeErasureHook,
       unmappedAnswerErasureHook,
     ],
-    messages: messageErasure,
+    messages: createMessageErasure(keys),
   });
   return { server, runtime, permissions };
 }
