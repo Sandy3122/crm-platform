@@ -1091,3 +1091,8 @@ Owner decisions recorded:
     restored clinic reopens (M12-02b), open Unite writes load as finished (M12-06b), a sandbox is reset by making a new one.
     **Privacy gap found in the live code:** an erasure leaves the person's raw WhatsApp messages in `inbound.inbox` and a queued
     message in `inbound.message_outbox`; M12-21 closes it and is built early.
+92. **M12-21 built 2026-12-22, in review (branch `m12-21-erase-raw-messages`, migration not yet committed).** An erasure now blanks the
+    person's raw WhatsApp messages and ends their queued ones in its own transaction; raw messages of every tenant are cleared
+    30 days after they arrive; `npm run ops:clear-erased-messages` does it once for people erased earlier. A message never processed is
+    kept and reported daily. **The owner answered the four open questions of M12 on 2026-12-22:** M12-08 and M12-09 are unblocked,
+    gone records also go to Location clients (M12-11, PADR-099), raw messages 30 days. M12-12a no longer waits for M12-11.

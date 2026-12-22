@@ -79,7 +79,7 @@ of a real person who wrote on WhatsApp is not complete.
 5. **Feed visibility.** An entry needs `changes.view` and the view permission of its record type, within the client's
    Locations; what a client cannot see is skipped (PADR-043 as accepted). For `erased`, `merged` and `removed_from_scope` the
    record's Location can no longer be read, so by default only clients with a tenant-wide view of the type get them.
-   Giving them to Location clients too is recommended but waits for the owner (yes 3 below).
+   Giving them to Location clients too: agreed by the owner on 2026-12-22 (answer 3 below).
 6. **Resume position.** `next_cursor` stays as it is (null on the last page). A new field `resume_cursor` is always
    present. Today a client that has caught up gets no position to continue from.
 7. **Re-arm is its own step** of the restore tool, run while the tenant is still in maintenance and before it reopens.
@@ -98,13 +98,20 @@ of a real person who wrote on WhatsApp is not complete.
 
 ## Needs the owner's yes
 
-Nothing else in the milestone waits for these. The tasks marked BLOCKED are skipped until the yes is given.
+**The owner answered on 2026-12-22; no task is blocked any more.** Later that day the owner also said to work without
+stopping for approvals. The answers:
+
+1. M12-08 may tighten `provisioner_create` in `tools/checks/db-catalog.ts`.
+2. M12-09 may be built; its exact lines in `db-catalog.ts` are shown to the owner in the pull request.
+3. M12-11: `erased`, `merged` and `removed_from_scope` (id only) also go to clients limited to a Location. PADR-099 (drafted in
+   M12-12b) records it as an exception to PADR-043.
+4. Raw WhatsApp messages in `inbound.inbox` are cleared 30 days after they arrive, for every tenant (built in M12-21).
 
 | # | What exactly | Task | Why |
 |---|---|---|---|
-| 1 | `tools/checks/db-catalog.ts`: `provisioner_create` on `platform.tenant`, `check` from `'true'` to `(state = 'provisioning'::text)` | M12-08 (BLOCKED) | The release gate holds the exact policy text; the tighter policy fails it |
-| 2 | `tools/checks/db-catalog.ts`: the entries for removing identities that no tenant and no operator uses (a narrow role or policy on `iam.identity`, `identity_email`, `identity_tenant`, `identity_credential`, `login_challenge`, `webauthn_challenge`). The exact lines are proposed in the task's pull request | M12-09 (BLOCKED) | These tables are shared and have no tenant_id; no role may delete from them today |
-| 3 | Send `erased`, `merged` and `removed_from_scope` (id only) also to clients limited to a Location | M12-11, last step only | PADR-043 says entries a client cannot see are skipped; this is an exception to it. Without it such a partner is never told to delete its copy. Everything else in M12-11 goes on |
+| 1 | `tools/checks/db-catalog.ts`: `provisioner_create` on `platform.tenant`, `check` from `'true'` to `(state = 'provisioning'::text)` | M12-08 (yes, 2026-12-22) | The release gate holds the exact policy text; the tighter policy fails it |
+| 2 | `tools/checks/db-catalog.ts`: the entries for removing identities that no tenant and no operator uses (a narrow role or policy on `iam.identity`, `identity_email`, `identity_tenant`, `identity_credential`, `login_challenge`, `webauthn_challenge`). The exact lines are proposed in the task's pull request | M12-09 (yes, 2026-12-22) | These tables are shared and have no tenant_id; no role may delete from them today |
+| 3 | Send `erased`, `merged` and `removed_from_scope` (id only) also to clients limited to a Location | M12-11, last step (yes, 2026-12-22) | PADR-043 says entries a client cannot see are skipped; this is an exception to it. Without it such a partner is never told to delete its copy. Everything else in M12-11 goes on |
 | 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | 556.6 kB is used. The task first makes room |
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
 
@@ -115,8 +122,8 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
 - Which partner comes first, and its receiver address (Q-040 is unanswered; the docs stay generic until then).
 - The public address for the API docs, and the contact address for partners.
 - The production secret store (AWS). Webhook signing keys need it, so webhooks cannot run in production before it exists.
-- How long raw incoming messages in `inbound.inbox` should be kept after they are processed. Today: for good. M12-21 clears
-  them only when a person is erased. Recommended: clear the text after 30 days, as its own decision.
+- How long Meta lead entries (a pointer and ids) and website form entries (an id) stay in `inbound.inbox`. The owner's answer
+  of 2026-12-22 names WhatsApp messages only (30 days, M12-21), so these are not cleared.
 - Whether partners need one fixed sending IP address (AWS network; the code leaves one place for it).
 
 ## Left out, and where it belongs
@@ -162,8 +169,8 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 | Lane | Tasks in order | Owns |
 |---|---|---|
 | A | M12-02a, 02b, 02c, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
-| B | M12-10, 11, 12a, 12b, 13, 14, 15 | `feed`, the new `webhooks` part, the settings screen |
-| C | M12-21, 07, 19, then 08 and 09 after the yes | contact erasure, `tenancy`, offboarding, provisioning |
+| B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
+| C | M12-21, 07, 19, then 08 and 09 | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
 
 - **Migration slot:** one branch at a time may touch `migrations/current.sql`; first come, first served. Tasks that need it:
@@ -321,14 +328,14 @@ go; also delete the tenant's files folder when no export row exists, or refuse i
 Reviewers: isolation-auditor.
 
 ## M12-08 The provisioning role can only insert a tenant in the first state
-Status: todo - BLOCKED on owner's yes 1 · Depends on: M12-19 · Migration: yes · Decisions: PADR-019, 021, 031
+Status: todo (owner's yes given 2026-12-22) · Depends on: M12-19 · Migration: yes · Decisions: PADR-019, 021, 031
 Steps: replace the policy check with `state = 'provisioning'`; the matching line in `tools/checks/db-catalog.ts`.
 - [ ] An insert in state `active`, `suspended`, `offboarding` or `deleted` by `crm_provisioner` is refused by the database.
 - [ ] Signup, `ops:create-tenant` and the sandbox command still work.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-09 Remove sign-in identities nobody uses any more
-Status: todo - BLOCKED on owner's yes 2 · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
+Status: todo (owner's yes given 2026-12-22; show the exact `db-catalog.ts` lines in the pull request) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
 Steps: after a tenant is deleted, remove each identity (with its e-mail, credentials and open codes) that has no other
 tenant, is not an operator and is named by no operator access request. Idempotent; prints counts only. One narrow path in
 the database helper, no `SECURITY DEFINER`.
@@ -352,13 +359,13 @@ Reviewers: migration-reviewer, isolation-auditor.
 Status: todo · Depends on: M12-10 · Migration: no · Decisions: PADR-043, 040, 036, 019
 Steps: one table from record type to view permission; a batch visibility read per type from each module's public interface,
 through the one enforcement point (as `visibleInquiryIds` does today); owner decision 5 for records that are gone. A type
-with no rule is hidden, and a test fails when a new type has none. Last step, only after the owner's yes 3: gone records also
-to Location clients. The task is done without it.
+with no rule is hidden, and a test fails when a new type has none. Last step (owner's yes of
+2026-12-22): gone records also to Location clients, id only; PADR-099 records the exception to PADR-043.
 - [ ] A client without `contacts.view` sees no contact entry; a client for Location 1 sees no entry of a Location 2 record.
 - [ ] A treating-doctor scope and a held record are handled as in the record's own GET: visible in the feed only if GET works.
 - [ ] A page where everything is hidden still moves the cursor on and says there is more; reading to the end always ends.
-- [ ] `erased`, `merged` and `removed_from_scope` reach a client with a tenant-wide view of the type, and not a Location client
-  (after yes 3: also a Location client, id only). The guide says so.
+- [ ] `erased`, `merged` and `removed_from_scope` reach a client with a tenant-wide view of the type and a Location client,
+  with the id only. The guide says so.
 - [ ] Taking a role away applies to the next request. Tenant B's entries never appear.
 - [ ] Known limit, written in the guide: a record moved out of a client's Location gives that client no entry. Clients that
   copy data should have tenant-wide view roles.
@@ -366,7 +373,7 @@ to Location clients. The task is done without it.
 Reviewers: isolation-auditor, proof-runner.
 
 ## M12-12a Webhooks: the address check and the signature
-Status: todo · Depends on: M12-11 · Migration: no · Decisions: PADR-050, 043, 020, 041
+Status: todo · Depends on: M12-01 (it touches neither the feed nor the database, so it is built in parallel) · Migration: no · Decisions: PADR-050, 043, 020, 041
 Steps: one egress helper, the only way to a webhook address. HTTPS on port 443 with a host name. It asks for every A and AAAA
 answer and refuses the request if any of them is not a global unicast address by the IANA special-purpose lists (v4 and v6,
 with mapped, NAT64 and 6to4 forms unpacked); connects to exactly the address it checked; TLS verifies the host name; no
@@ -505,7 +512,7 @@ still missing: they move to M13 by name.
 Reviewers: independent-reviewer, proof-runner.
 
 ## M12-21 Erasing a person also clears raw and queued WhatsApp messages
-Status: todo · Depends on: M12-01 · Migration: yes · Decisions: PADR-012, 029, 042
+Status: in review (built 2026-12-22, branch `m12-21-erase-raw-messages`) · Depends on: M12-01 · Migration: yes · Decisions: PADR-012, 029, 042
 Built early (lane C, first); numbered last because it was found in the plan review. Facts checked in the code on 2026-12-22:
 `gallabox-webhook.ts` stores the whole webhook body (number, name, text) in `inbound.inbox`; no code deletes or changes that row and no
 role may; the erasure clears `whatsapp_consent`, `whatsapp_conversation` and message bodies only. `inbound.message_outbox` holds number
@@ -516,10 +523,31 @@ erased value, so M5-08's rule "crm_app never rewrites a stored payload" (000039 
 release gate, so it is not used); in the erasure's own transaction blank the raw messages of the numbers that were the
 person's alone, keep the row so a repeated webhook is still recognised, stop that person's queued messages and delete their
 outbox rows; a one-time run for people erased before, by the erasure fingerprints.
-- [ ] After an erasure the number, name and text are in no `inbound` table; a planted value is searched for in every column.
-- [ ] A queued message to the person is ended, never sent, and leaves no staff task with personal data.
-- [ ] Any new payload other than the fixed erased value is refused by the database.
-- [ ] A number shared with another active contact keeps that contact's messages.
-- [ ] A message that arrives or is being processed during the erasure does not bring the data back.
-- [ ] The run for earlier erasures is safe to repeat and prints counts only. Another tenant's rows stay.
+Added on 2026-12-22 (owner's answer 4): raw WhatsApp messages are cleared 30 days after they arrive, for every tenant, with
+the same fixed value and trigger, by the daily work kind `inbound.purge_raw_messages`.
+Tests: E = `test/erasure-raw-messages.test.ts` (real API and worker), P = `test/raw-message-purge.test.ts`.
+- [x] After an erasure the number, name and text are in no table; planted values are searched for in every column. (E "no table
+  holds the number, name or text")
+- [x] A queued message to the person is ended, never sent, and leaves no staff task. One whose call is already out cannot be
+  called back, but is never queued again and makes no task. (E the same test, "leased but not started", "a send whose call is out")
+- [x] Any new payload other than the fixed erased value is refused by the database, and so is blanking an entry that is not
+  WhatsApp. (E "crm_app cannot write another value")
+- [x] A number shared with another active contact keeps that contact's messages. (E "a number another active Contact also uses")
+- [x] A message that arrives or is being processed during the erasure, or is delivered late, does not bring the data back; a
+  repeated webhook stays a duplicate; a message written after the erasure is a new person. (E the "races" and "a repeated webhook" tests)
+- [x] The run for earlier erasures is a dry run first, safe to repeat and prints counts only. Another tenant's rows stay. (E part 5)
+- [x] A processed WhatsApp message older than 30 days is blanked and its row stays; younger ones, Meta leads, website entries and
+  other tenants' rows are untouched. (P "blanks processed messages older than 30 days")
+- [x] A message never processed is not cleared: it stays and is reported once a day (warning and counter). (P "a message never processed")
+- [x] Small batches; armed once a day per tenant; runs while suspended, waits in maintenance. (P the last three tests before the runtime one)
+
+Choices made while building:
+- One lock per sender and tenant: storing a message, processing it and asking for a send share it; the erasure takes it alone,
+  before it locks the contact. If a new number was added at that very moment the request answers 409 and is simply repeated.
+- A message is the person's by their own numbers (linked, or used for a consent) or by a WhatsApp thread linked to them.
+- The command for earlier erasures is `npm run ops:clear-erased-messages`. **Run it once after the deployment.** It finds people by the
+  erasure fingerprint; somebody erased while no key was configured is covered by the 30-day clearing only.
+Known limits: a number that another patient typed in their own message stays up to 30 days; a WhatsApp thread row of a linked
+sender whose number is no longer the person's contact point stays (the erasure role cannot reach it without a change of the
+release gate); a message already handed to the provider cannot be recalled.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
