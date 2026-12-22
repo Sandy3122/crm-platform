@@ -39,7 +39,7 @@ import { placeHold, releaseHold } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { reactivate } from '../src/platform/tenancy/lifecycle.ts';
-import { markMovedOut } from '../src/platform/tenancy/moved-out.ts';
+import { claimMoveTarget, markMovedOut } from '../src/platform/tenancy/moved-out.ts';
 import {
   confirmReceipt,
   deleteTenant,
@@ -359,15 +359,25 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
       "update platform.tenant set mode = 'maintenance', maintenance_since = $1 where id = $2",
       [clock.now(), tenantId],
     );
+    const mode = (m: string) =>
+      root.query('update platform.tenant set mode = $1 where id = $2', [m, other.tenantId]);
+    await mode('maintenance');
+    const actor = { clock, correlationId: uuidv7(), ...OPS };
+    expect(await claimMoveTarget(t.db, { ...actor, tenantId: other.tenantId, otherTenantId: tenantId })).toBe(
+      true,
+    );
     expect(
-      await markMovedOut(t.db, {
-        tenantId,
-        otherTenantId: other.tenantId,
-        clock,
-        correlationId: uuidv7(),
-        ...OPS,
-      }),
+      await markMovedOut(t.db, { ...actor, tenantId, otherTenantId: other.tenantId, targetChanges: 1 }),
     ).toBe(true);
+    // the target holds nothing yet, and then everything but was never opened: no step (moved-out.test.ts has each case)
+    const request = () => refusal(requestOffboarding(t.db, { tenantId, ...OPS, clock }));
+    expect(await request()).toBe('move_unfinished');
+    await root.query('update platform.tenant set move_loaded_at = $1 where id = $2', [
+      clock.now(),
+      other.tenantId,
+    ]);
+    expect(await request()).toBe('move_unfinished');
+    await mode('normal');
     const row = async () =>
       (
         await root.query(

@@ -174,6 +174,10 @@ try {
       console.error(
         'A cancelled move is half done. Run cancel-move again (ops:restore-tenant), then this command.',
       );
+    if (e.code === 'move_unfinished')
+      console.error(
+        'This clinic was moved, but its new tenant does not hold everything yet, or was never opened. Deleting now could lose the clinic. Finish the move (run it again), then open the new tenant; or cancel the move (cancel-move, ops:restore-tenant).',
+      );
     process.exitCode = 2;
   } else {
     console.error(`Failed (${e instanceof Error ? e.constructor.name : 'unknown'}).`);

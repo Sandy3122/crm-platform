@@ -39,7 +39,7 @@ import {
 } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { lifecycleLock } from './lifecycle.ts';
-import { moveMarkOf } from './moved-out.ts';
+import { moveFinished, moveMarkOf } from './moved-out.ts';
 
 /** PADR-031 step 4: the waiting period after the admin confirms the export (owner default, 2026-12-22) */
 export const OFFBOARDING_WAIT_DAYS = 30;
@@ -69,7 +69,9 @@ export type OffboardingRefusal =
   | 'files_unavailable'
   | 'export_incomplete'
   /** M12-02a: a cancelled move is half done (both tenants marked): finish the cancel first */
-  | 'move_cancelled';
+  | 'move_cancelled'
+  /** M12-02a: this clinic was moved, but its new tenant does not hold everything yet or was never opened */
+  | 'move_unfinished';
 
 export class OffboardingRefused extends Error {
   readonly code: OffboardingRefusal;
@@ -147,6 +149,22 @@ async function liveStatus(db: Database, tenantId: string): Promise<OffboardingSt
   return s;
 }
 
+/**
+ * M12-02a: a clinic that was moved loses its records only when they live somewhere else: this move's whole load finished in
+ * the target and the target was opened since. Asked before step 1, the freeze and the deletion. The answer cannot go back
+ * to "no" (moved-out.ts), so reading the target in its own transaction before the write is enough. A target sealed by a
+ * cancel holds nothing of its own: it may go, once the cancel has freed the source.
+ */
+async function refuseMoveUnfinished(db: Database, tenantId: string): Promise<void> {
+  const own = await moveMarkOf(db, tenantId);
+  if (!own?.movedTo) return;
+  const other = await moveMarkOf(db, own.movedTo);
+  // a cancel stopped half way: both are marked, and offboarding one now could lose the clinic in both
+  if (other?.movedTo === tenantId) throw new OffboardingRefused('move_cancelled');
+  if (own.movedTargetChanges !== null && !moveFinished(own, tenantId, other))
+    throw new OffboardingRefused('move_unfinished');
+}
+
 /** Whether the tenant has an open retention hold (read as the tenant; hold rows are never deleted). */
 export async function hasOpenHold(db: Database, tenantId: string): Promise<boolean> {
   const r = await db.withTenant(tenantId, (tx) =>
@@ -213,9 +231,7 @@ export async function requestOffboarding(
   const s = await liveStatus(db, a.tenantId);
   if (s.step === 1) return { step: 1, repeated: true };
   if (s.step !== null || !mayLeave(s)) throw new OffboardingRefused('out_of_order');
-  // a cancel stopped half way: both tenants are marked, and offboarding one now could lose the clinic in both
-  if (s.movedTo !== null && (await moveMarkOf(db, s.movedTo))?.movedTo === a.tenantId)
-    throw new OffboardingRefused('move_cancelled');
+  await refuseMoveUnfinished(db, a.tenantId);
   if (await hasOpenHold(db, a.tenantId)) throw new OffboardingRefused('retention_hold');
   const now = clock.now();
   await db
@@ -258,6 +274,7 @@ export async function freezeTenant(
   const now = clock.now();
   if (s.step === 1) {
     if (!mayLeave(s)) throw new OffboardingRefused('out_of_order');
+    await refuseMoveUnfinished(db, a.tenantId);
     if (await hasOpenHold(db, a.tenantId)) throw new OffboardingRefused('retention_hold');
     await db
       .withProvisioner(a.tenantId, async (tx) => {
@@ -647,6 +664,7 @@ export async function deleteTenant(
   if (s.state === 'deleted') return { ...report, alreadyDeleted: true };
   if (s.state !== 'offboarding' || !(s.step === 4 || s.step === 5) || !s.waitUntil)
     throw new OffboardingRefused('out_of_order');
+  await refuseMoveUnfinished(db, a.tenantId);
   const now = clock.now();
   if (now.getTime() < s.waitUntil.getTime()) throw new OffboardingRefused('waiting_period');
   if (await hasOpenHold(db, a.tenantId)) throw new OffboardingRefused('retention_hold');
