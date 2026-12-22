@@ -78,7 +78,13 @@ export function registerAuthRoutes(
       if (r.status === 'choose_tenant')
         return reply.code(200).send({ status: 'choose_tenant', tenant_ids: r.tenantIds });
       const session = await db.withTenant(r.tenantId, (tx) =>
-        createSession(tx, { identityId: r.identityId, now: clock.now(), correlationId: req.id }),
+        createSession(tx, {
+          identityId: r.identityId,
+          now: clock.now(),
+          correlationId: req.id,
+          // M11-07: a tenant admin may still sign in (read-only) while the tenant is suspended
+          admitsWhileSuspended: pipeline.admitsWhileSuspended?.bind(pipeline),
+        }),
       );
       if (!session) throw new ProblemError('unauthenticated');
       return reply.code(201).header('set-cookie', sessionCookie(session.cookie)).send({
@@ -149,7 +155,12 @@ export function registerAuthRoutes(
       if (target === cur.tenantId)
         throw new ProblemError('bad_request', { errors: [{ field: 'tenant_id', code: 'same_tenant' }] });
       const session = await db.withTenant(target, (tx) =>
-        createSession(tx, { identityId: cur.identityId, now: clock.now(), correlationId: req.id }),
+        createSession(tx, {
+          identityId: cur.identityId,
+          now: clock.now(),
+          correlationId: req.id,
+          admitsWhileSuspended: pipeline.admitsWhileSuspended?.bind(pipeline),
+        }),
       );
       if (!session) throw new ProblemError('forbidden'); // no Membership there, or no such tenant: the same answer
       await db.withTenant(cur.tenantId, (tx) =>

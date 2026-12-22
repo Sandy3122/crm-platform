@@ -92,6 +92,25 @@ function allowedWhileRestricted(req: FastifyRequest): boolean {
   return req.method === 'POST' && route === '/v1/auth/logout';
 }
 
+/**
+ * What a tenant admin may still do while the tenant is suspended (M11-07, PADR-031): read (GET, HEAD), plus sign-out,
+ * switching tenant, the second-factor routes and "am I signed in?" (the second-factor gate's list). Export routes join when
+ * they exist (M11-11). Matched on the route's pattern, never on the raw URL. Everything else is 403 tenant_suspended.
+ */
+function allowedWhileSuspended(req: FastifyRequest): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  return allowedWhileRestricted(req) || leavingTenant(req);
+}
+
+/**
+ * Sign-out and switching to another tenant (M11-07): any Membership session may still leave a suspended tenant, admin
+ * or not, so nobody is stuck in it. Matched on the route's pattern.
+ */
+function leavingTenant(req: FastifyRequest): boolean {
+  const route = req.routeOptions.url ?? '';
+  return req.method === 'POST' && (route === '/v1/auth/logout' || route === '/v1/auth/switch');
+}
+
 export function hashSecret(secret: string): Buffer {
   return createHash('sha256').update(secret).digest();
 }
@@ -162,6 +181,13 @@ export interface Pipeline {
     req: FastifyRequest,
     fn: (ctx: PipelineContext) => Promise<StoredResponse<T>>,
   ): Promise<StoredResponse<T> & { replayed: boolean }>;
+  /**
+   * M11-07 (PADR-031, PADR-098): may this Membership sign in while its tenant is suspended? Only an admin-tier one
+   * (`isAdminTierMembership`, through the one enforcement point); it then reads only, plus the allow-list
+   * (`allowedWhileSuspended`). Called by sign-in inside the tenant's transaction. Optional only so narrower test
+   * pipelines still fit; without it nobody signs in to a suspended tenant.
+   */
+  admitsWhileSuspended?(tx: TenantTx, membershipId: string): Promise<boolean>;
 }
 
 export function createPipeline(deps: {
@@ -309,7 +335,14 @@ export function createPipeline(deps: {
         const { principal, session } = await authenticate(tx, cred, identity);
         const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
         if (!tenant) throw new ProblemError('unauthenticated');
-        if (tenant.state !== 'active') throw new ProblemError('tenant_suspended');
+        // M11-07: a suspended tenant keeps its admins, read-only plus the allow-list (the admin tier is checked below,
+        // once the grants are loaded); any other state, a service client and any other write are refused here
+        const suspended = tenant.state === 'suspended';
+        if (
+          tenant.state !== 'active' &&
+          !(suspended && principal.kind === 'membership' && allowedWhileSuspended(req))
+        )
+          throw new ProblemError('tenant_suspended');
         // M9-08 (PADR-017): the tenant's IP allow-list, read under this tenant's row level security, so one tenant's
         // list never touches another's requests. req.ip is the one client address, made trustworthy by
         // trustProxyHops in server.ts. Only after authentication: an unknown caller still gets the plain 401 and
@@ -322,6 +355,10 @@ export function createPipeline(deps: {
           actor: { kind: principal.kind, id: principal.id },
           clock,
         });
+        // M11-07 (PADR-031): while suspended only an admin-tier Membership gets in, and only to read or to reach the
+        // allow-list; every other request is 403 tenant_suspended
+        if (suspended && !leavingTenant(req) && !(await isAdminTierMembership(access)))
+          throw new ProblemError('tenant_suspended');
         // M10-04b: right after the IP allow-list, in the same tenant transaction; Membership sessions only (never bearer)
         if (principal.kind === 'membership' && session)
           await checkSignInSecondFactor(req, tx, session, access);
@@ -350,5 +387,9 @@ export function createPipeline(deps: {
           () => fn(ctx),
         );
       }),
+    admitsWhileSuspended: (tx, membershipId) =>
+      isAdminTierMembership(
+        createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }),
+      ),
   };
 }
