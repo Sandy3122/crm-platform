@@ -690,7 +690,7 @@ export function connectionRequestKind(deps: ConnectionRequestDeps): WorkKind {
         result = await reconcileConnect(deps, ctx, tenantId, req.secret_ref);
       } else {
         try {
-          result = await run(deps, tenantId, req);
+          result = await run(deps, tenantId, req, (tx) => ctx.stillClaimedIn(tx));
         } catch {
           // an unexpected error (a database or secret store failure): a connect is never run again; the others are
           // safe to repeat, until the last attempt
@@ -817,6 +817,7 @@ async function run(
     provider_account_id: string | null;
     provider_channel_id: string | null;
   },
+  stillClaimed: (tx: TenantTx) => Promise<boolean>,
 ): Promise<Result> {
   const c = deps.connectDeps;
   try {
@@ -830,12 +831,17 @@ async function run(
         if (req.secret_ref === null || !req.provider_account_id || !req.provider_channel_id)
           return failed('invalid_input');
         const displayPhone = await deps.displayPhoneOf(req.secret_ref);
-        const view = await connectGallaboxStored(c, tenantId, {
-          secretRef: req.secret_ref,
-          accountId: req.provider_account_id,
-          channelId: req.provider_channel_id,
-          displayPhone: displayPhone ?? '',
-        });
+        const view = await connectGallaboxStored(
+          c,
+          tenantId,
+          {
+            secretRef: req.secret_ref,
+            accountId: req.provider_account_id,
+            channelId: req.provider_channel_id,
+            displayPhone: displayPhone ?? '',
+          },
+          { stillClaimed },
+        );
         return { status: 'done', connectionId: view.id };
       }
       case 'pause':
