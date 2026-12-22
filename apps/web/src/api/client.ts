@@ -26,13 +26,22 @@ const NO_KEY = new Set([
   '/v1/auth/logout',
   '/v1/auth/switch',
   '/v1/auth/invite',
+  // self-serve signup (M11-15/16): like sign-in, an e-mailed code, and the answer to /verify carries a session secret
+  '/v1/signup/start',
+  '/v1/signup/verify',
   // the invite route declares no key: repeating it is safe by design (a newer invite voids the older link)
   '/v1/memberships/invites',
   '/v1/search',
   '/v1/search/held',
 ]);
 /** Here a 401 means "wrong code", "link not valid" or "not signed in yet", not "the session ended". */
-const SIGN_IN = new Set(['/v1/auth/code', '/v1/auth/session', '/v1/auth/invite']);
+const SIGN_IN = new Set([
+  '/v1/auth/code',
+  '/v1/auth/session',
+  '/v1/auth/invite',
+  '/v1/signup/start',
+  '/v1/signup/verify',
+]);
 
 export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
 export const CSRF_HEADER = 'X-CSRF-Token';

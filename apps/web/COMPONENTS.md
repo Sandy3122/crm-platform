@@ -239,13 +239,13 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - Used in: —
 
 ### Toast (Toaster)
-- Source: project (sonner wrapper)
-- URL: https://sonner.emilkowal.ski · Version / date pulled: 2.0.3 / 2026-10-25
-- Licence: MIT (sonner, checked 2026-10-25)
-- Dependencies added: sonner 2.0.3 · Bundle cost: ~3 KB gzip
-- Adaptations: design tokens override, position bottom-right
-- Gallery: `/_gallery` · Tests: pending
-- Used in: —
+- Source: project code (`toast-store.ts`: a queue with timers; `toast.tsx`: the region; no library). It replaced the sonner wrapper in M11-16 part C to make room in the bundle (about 8.7 kB gzip off All JS).
+- URL: n/a · Version / date pulled: 2026-12-22
+- Licence: project code (sonner 2.0.3, MIT, is no longer a dependency)
+- Dependencies added: none (sonner removed) · Bundle cost: ~1.5 KB gzip
+- Behaviour: `toast`, `toast.success|error|info|dismiss`, `{ duration, action }`; every toast stays queued until closed or expired, the last three are shown, one with an action or no timeout is never dropped; time stops while hovered or focused; the region is a landmark and polite live region marked `data-react-aria-top-layer` (heard while a dialog is open); F6 or Alt+T moves focus in, Escape closes the focused one, a closed one returns focus to where it was (else the main area); `clearClientState` dismisses all; the text carries `data-title`; an icon for each tone; design tokens, bottom-end corner (mirrors in right-to-left)
+- Gallery: `/_gallery` (one Toaster) · Tests: `toast-store.test.ts` (queue limit, never dropped, close, pause)
+- Used in: every screen that confirms a save; the update-ready notice
 
 ### Command
 - Source: project (React Aria Autocomplete)
@@ -523,3 +523,11 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Bundle cost (gzip, production build): all JavaScript 557.51 kB of the 560 kB budget (2.49 kB headroom: the next UI task may need a budget decision); entry chunk 139.93 of 170 kB; CSS 13.59 of 50 kB. `FormErrorSummary` gained an optional `title` line (used by the invite page).
 - Rules kept: a new role row has no place and neither form saves until every row has one (the row says so); the address and the token are never in the address bar, title, storage, a query key or a log; the invite form checks everything before the first request.
 - Tests: `src/screens/settings/team-rules.test.ts` (unit); `tests/settings-team.spec.ts`, `tests/invite.spec.ts` (run at milestone close).
+
+### Signup pages (M11-16 part C)
+
+- New files: `src/pages/signup.tsx` (the `/signup` page: details, then the 6-digit code, then into the app), `src/pages/signup-rules.ts` (pure: what is missing, how each refusal is read, country names and sort, how long to wait), `src/api/signup.ts` (the three calls, on the generated types), `src/components/patterns/auth-link.ts` (the look of a text link on the public pages), `src/lib/use-seconds-left.ts` (the resend wait, taken out of the sign-in page and shared). Changed: `sign-in.tsx` (a link to `/signup`, the shared wait), `router.tsx` (the lazy route, redirect when signed in), `api/client.ts` (the two signup POSTs take no Idempotency-Key and a 401 on them is a refused code), `api/auth.ts` (`start` exported).
+- Source: project code on existing pieces (`FormField`, `FormErrorSummary`, `SelectField`, `Input`, `Button`, `Spinner`, `ErrorState`). No new package and no 21st.dev component. Licence: project code. Dependencies added: none.
+- Bundle cost (gzip, production build): the page is one lazy chunk of 3.63 kB; room was made first by replacing sonner with the project's own toast (-8.7 kB). All JavaScript 555.90 of 560 kB; entry chunk 137.02 of 170 kB.
+- Rules kept: the country names come from `Intl.DisplayNames` over the server's codes, so the client holds no country list; the hosting country is shown in words ("Your data is stored in ..."); the clinic name and the address live in the component's memory only between the two steps (not in the address, title, storage, a query key or a log) and are dropped on success; one answer for every bad code (the server does not say wrong, used or expired), so the message says all three and offers a new code; a rate limit says when to try again from Retry-After; a country the server no longer offers is refused on the field.
+- Tests: `src/pages/signup-rules.test.ts` (unit, 12); `tests/signup.spec.ts` (3, run at the milestone close).
