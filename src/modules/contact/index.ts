@@ -151,3 +151,5 @@ export function registerContactKinds(registry: WorkRegistry, db: Database): void
   registry.register(erasureKind(db));
   registry.register(contactSearchRebuildKind());
 }
+// M11-11: this module's entity types in the tenant export (the composition root hands them to the export kind)
+export { contactExportSources } from './export-sources.ts';

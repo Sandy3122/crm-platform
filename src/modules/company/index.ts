@@ -20,6 +20,8 @@ export {
   unlinkContact,
   updateCompany,
 } from './commands.ts';
+// M11-11: this module's entity types in the tenant export (the composition root hands them to the export kind)
+export { companyExportSources } from './export-sources.ts';
 export { registerCompanyPermissions } from './permissions.ts';
 export { type CompanyRouteDeps, registerCompanyRoutes } from './routes.ts';
 export { companySearchEntity, indexCompany } from './search-index.ts';
