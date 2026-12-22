@@ -992,8 +992,15 @@ paths:
         record you never had, and can ignore it.
 
 
-        Known limit: when a record moves out of your Locations, or your role is reduced, you get no entry about it. A client that
-        keeps copies should hold its view roles for the whole tenant.
+        A record under a retention hold is left out for every client. A Contact that is put on hold gives `removed_from_scope`,
+        and `updated` when the hold is released. Its Deals, tasks, conversations and Inquiries stop being readable with it, and come
+        back with it, without entries of their own: drop your copies of them on `removed_from_scope`, and read them again
+        after the release.
+
+
+        Known limits: when a record moves out of your Locations, or your role is reduced, you get no entry about it; a client
+        that keeps copies should hold its view roles for the whole tenant. Entries that were left out are not sent again: when
+        your role is widened, do the full read again.
       parameters:
         - name: limit
           in: query
@@ -12405,7 +12412,8 @@ components:
           enum: [created, updated, deleted, merged, erased, removed_from_scope]
           description: >
             `erased`: delete your copy. `merged`: the record lives on as `merged_into`. `removed_from_scope`: the record may no
-            longer be readable for you; read it, and delete your copy when the answer is 404.
+            longer be readable for you; delete your copy, and of a Contact also your copies of its Deals, tasks, conversations
+            and Inquiries. An `updated` entry follows when it is readable again.
         version: { type: string }
         occurred_at: { type: string, format: date-time }
         origin:

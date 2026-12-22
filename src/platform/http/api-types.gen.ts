@@ -514,7 +514,9 @@ export interface paths {
          *
          *     Needs `changes.view`. You get the entries of the records you can read at the time of the request; the others are left out. A page can therefore hold fewer entries than `limit`, or none, while `next_cursor` is not null: go on until it is null. `erased`, `merged` and `removed_from_scope` entries come, with the id only, to every client that holds the view permission of the record's type, also when it is limited to some Locations; so you can get one for a record you never had, and can ignore it.
          *
-         *     Known limit: when a record moves out of your Locations, or your role is reduced, you get no entry about it. A client that keeps copies should hold its view roles for the whole tenant.
+         *     A record under a retention hold is left out for every client. A Contact that is put on hold gives `removed_from_scope`, and `updated` when the hold is released. Its Deals, tasks, conversations and Inquiries stop being readable with it, and come back with it, without entries of their own: drop your copies of them on `removed_from_scope`, and read them again after the release.
+         *
+         *     Known limits: when a record moves out of your Locations, or your role is reduced, you get no entry about it; a client that keeps copies should hold its view roles for the whole tenant. Entries that were left out are not sent again: when your role is widened, do the full read again.
          */
         get: operations["listChanges"];
         put?: never;
@@ -6752,7 +6754,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
-             * @description `erased`: delete your copy. `merged`: the record lives on as `merged_into`. `removed_from_scope`: the record may no longer be readable for you; read it, and delete your copy when the answer is 404.
+             * @description `erased`: delete your copy. `merged`: the record lives on as `merged_into`. `removed_from_scope`: the record may no longer be readable for you; delete your copy, and of a Contact also your copies of its Deals, tasks, conversations and Inquiries. An `updated` entry follows when it is readable again.
              * @enum {string}
              */
             change_type: "created" | "updated" | "deleted" | "merged" | "erased" | "removed_from_scope";
