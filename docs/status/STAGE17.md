@@ -1135,4 +1135,11 @@ Owner decisions recorded:
     WhatsApp connection are gone has a way out: `--webhook-removed-by-hand` (runbook section 4). Processed raw WhatsApp messages of a
     moved-out clinic are cleared after 30 days in maintenance and while it is offboarded; one never processed is kept until the deletion
     and reported daily. Tests show that deleting the old clinic does not touch the number or Page of the new one.
-    Open: a very small gap that needs one database grant to close fully (task entry, "Known limit").
+    Open: a very small gap that needs one database grant to close fully (follow-up "M12-07-F1" under M12-06b in the task file).
+101. **M12-08 done 2026-12-23 (branch `m12-08-provisioner-first-state`, migration 000076, schema 76; both reviews passed).** The database refuses
+    a new tenant row in any state but `provisioning`. The policy the owner allowed is tightened, but it does not hold this alone
+    (`tenant_self` also accepts the insert), so the insert trigger of M12-02a refuses it too. The trigger also refuses
+    a new row that carries maintenance, suspension, offboarding, deletion or restore values. The sandbox part moved to M12-19.
+    **Owner follow-up list, not built:** limit `tenant_self` to SELECT and give `crm_provisioner` its own UPDATE policy, so the
+    policies hold this rule by themselves. It needs further lines in `tools/checks/db-catalog.ts`, which the owner has not allowed
+    yet. Recommended: yes, with the next migration of that table. Nothing waits for it.

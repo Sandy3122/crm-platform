@@ -112,4 +112,5 @@ A restore or move of one tenant (steps 1 to 5) does not need it.
 From a logical backup:
 
 A data-only restore of `platform.tenant` (`pg_restore --data-only`) needs `--disable-triggers`, run as a superuser. The insert guard
-of migration 000073 refuses every tenant row that is not new, so without it moved clinics and most existing ones do not load.
+(migration 000073, made stricter by M12-08) refuses every tenant row that is not in state `provisioning`, so without it no
+clinic in use loads.
