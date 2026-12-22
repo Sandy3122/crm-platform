@@ -85,6 +85,7 @@ const uniteFetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch;
 /** set by a test: the poll's apply fails after it has changed the booking */
 let failFollow = false;
+let failedFollows = 0;
 const quietAlerts: { tenantId: string; locationId: string; hours: number }[] = [];
 const quietly = () => undefined;
 const secrets = new InMemorySecretStore();
@@ -123,7 +124,9 @@ registerUniteKinds(registry, {
   hosts,
   keys: fpKeys,
   followBooking: (...a) =>
-    failFollow ? Promise.reject(new Error('refused')) : runtime.workflow.followBooking(...a),
+    failFollow && ++failedFollows > 0
+      ? Promise.reject(new Error('refused'))
+      : runtime.workflow.followBooking(...a),
   pacerGapMs: 0,
   fetch: uniteFetch,
   alerts: {
@@ -161,6 +164,7 @@ afterAll(async () => {
 });
 afterEach(async () => {
   failFollow = false;
+  failedFollows = 0;
   onList = undefined;
   sim.setOutage(false);
   sim.injectFault(null);
@@ -856,7 +860,9 @@ describe('a Location that was not read before the reopening is corrected quietly
     expect((await visit(w.tenantId, x.stale)).status).toBe('booked');
     onList = undefined;
     failFollow = true;
-    await live(2);
+    // until it has failed at least once, and no longer: after ten failures the poll's work item is dead and waits for a person
+    for (let i = 0; i < 6 && failedFollows === 0; i++) await live(0.5);
+    expect(failedFollows).toBeGreaterThan(0);
     expect((await visit(w.tenantId, x.stale)).status).toBe('booked'); // rolled back, and tried again
     failFollow = false;
     await live(3);
