@@ -35,5 +35,6 @@ export {
   type UniteReadChange,
   type UniteReadDeps,
   type UniteReadReport,
+  uniteChangesSinceRestore,
   uniteReadState,
 } from './unite-read.ts';
