@@ -12,6 +12,7 @@ import { ProblemError } from '../http/problems.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 
 export * from './purge.ts';
+export * from './renew.ts';
 
 export const FEED_SEQUENCE_KIND = 'platform.feed_sequence';
 
@@ -159,60 +160,81 @@ export interface FeedEntry {
   merged_into: string | null;
 }
 
+/** A place in ONE feed: the number alone means nothing in another feed, or in this one after its numbers were put back. */
+export interface FeedPosition {
+  feedId: string;
+  seq: string;
+}
+
 export interface FeedPage {
   entries: FeedEntry[];
   /** entries after this page are already numbered */
   hasMore: boolean;
   /** the position to go on from: the page's last entry, or where the read started when nothing came after it */
-  resumeSeq: string;
+  resume: FeedPosition;
 }
 
+/** The feed id of a tenant without a feed row. No row ever gets it, so a position with it is refused once there is one. */
+const NO_FEED = '00000000-0000-0000-0000-000000000000';
+
 /**
- * One page after `afterSeq`, and the position to go on from. Without `afterSeq` the read starts at the oldest entry
- * still kept: a new reader has missed nothing yet, so a purge must not lock it out.
+ * One page after `after`, and the position to go on from. Without `after` the read starts at the oldest entry still kept:
+ * a new reader has missed nothing yet, so a purge must not lock it out.
  *
- * A given position is refused (`CursorExpired`) when entries after it are purged, and also when it is ahead of the last
- * number given out (the feed was restored to an earlier point or the clinic was moved): waiting there would silently
- * skip every entry until the numbers catch up.
+ * A given position is refused (`CursorExpired`) when
+ *  * it belongs to another feed (another tenant, or this one before `renewFeeds`): its number says nothing here;
+ *  * entries after it are purged;
+ *  * it is ahead of the last number given out: waiting there would silently skip every entry until the numbers catch up.
  *
  * The purge point and the entries come from ONE statement, so from one snapshot: a purge that commits during the read
- * can never remove entries the check has just called safe. A late commit is numbered after `resumeSeq` (see the rule at
+ * can never remove entries the check has just called safe. A late commit is numbered after `resume` (see the rule at
  * the top), so going on from there misses nothing.
  */
 export async function readFeedPage(
   tx: TenantTx,
-  afterSeq: bigint | undefined,
+  after: FeedPosition | undefined,
   limit: number,
 ): Promise<FeedPage> {
-  const given = afterSeq === undefined ? null : afterSeq.toString();
-  const r = await sql<{ last: string; purged: string } & { [K in keyof FeedEntry]: FeedEntry[K] | null }>`
-    select s.last_seq::text as last, s.purged_through_seq::text as purged, e.*
+  const r = await sql<
+    { feed_id: string; last: string; purged: string } & { [K in keyof FeedEntry]: FeedEntry[K] | null }
+  >`
+    select s.feed_id, s.last_seq::text as last, s.purged_through_seq::text as purged, e.*
       from platform.feed_state s
       left join lateral (
         select c.seq::text as seq, c.entity_type, c.entity_id, c.entity_version::text as entity_version, c.op,
                c.origin, c.created_at::text as occurred_at, c.merged_into
           from platform.change_entry c
-         where c.seq > coalesce(${given}::bigint, s.purged_through_seq)
+         where c.seq > coalesce(${after?.seq ?? null}::bigint, s.purged_through_seq)
          order by c.seq limit ${limit + 1}
       ) e on true
      order by e.seq::bigint`.execute(tx.db);
-  const purged = BigInt(r.rows[0]?.purged ?? '0');
-  const start = afterSeq ?? purged;
-  if (start < purged || start > BigInt(r.rows[0]?.last ?? '0')) throw new CursorExpired();
-  const found = r.rows.flatMap(({ last: _last, purged: _purged, ...e }) =>
+  const state = r.rows[0] ?? { feed_id: NO_FEED, last: '0', purged: '0' };
+  const start = after ?? { feedId: state.feed_id, seq: state.purged };
+  if (
+    start.feedId !== state.feed_id ||
+    BigInt(start.seq) < BigInt(state.purged) ||
+    BigInt(start.seq) > BigInt(state.last)
+  )
+    throw new CursorExpired();
+  const found = r.rows.flatMap(({ feed_id: _feed, last: _last, purged: _purged, ...e }) =>
     e.seq === null ? [] : [e as FeedEntry],
   );
   const entries = found.slice(0, limit);
   return {
     entries,
     hasMore: found.length > limit,
-    resumeSeq: entries.at(-1)?.seq ?? start.toString(),
+    resume: { feedId: start.feedId, seq: entries.at(-1)?.seq ?? start.seq },
   };
 }
 
-/** The entries of one page (`readFeedPage`), for a caller that keeps its own position. */
+/**
+ * The entries after a number of the tenant's feed as it is NOW. Only for a caller that reads and forgets: a position that
+ * is stored must keep its feed id, so it goes through `readFeedPage`.
+ */
 export async function readFeed(tx: TenantTx, afterSeq: bigint, limit = 500): Promise<FeedEntry[]> {
-  return (await readFeedPage(tx, afterSeq, limit)).entries;
+  const state = await tx.db.selectFrom('platform.feed_state').select('feed_id').executeTakeFirst();
+  const after = { feedId: state?.feed_id ?? NO_FEED, seq: afterSeq.toString() };
+  return (await readFeedPage(tx, after, limit)).entries;
 }
 
 /** The sequencer as a work kind: pool (b), runs while the tenant is paused (PADR-043, PADR-031). */

@@ -2,7 +2,7 @@
 // permission gates the whole feed; per-entity-type and per-record visibility is a later gap (same shape as the
 // A6 drill-down gap), recorded in docs/status/PROOFS.md.
 import type { FastifyInstance } from 'fastify';
-import { readFeedPage } from '../../feed/index.ts';
+import { CursorExpired, type FeedPosition, readFeedPage } from '../../feed/index.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 
@@ -25,16 +25,19 @@ const entrySchema = {
 
 const MAX_BIGINT = 9_223_372_036_854_775_807n;
 
-function decodeCursor(cursor: string): bigint {
+/** `<feed id>.<number>`. A number alone is a cursor from before feeds had an id: nobody can tell which feed gave it. */
+function decodeCursor(cursor: string): FeedPosition {
   const decoded = Buffer.from(cursor, 'base64url').toString('utf8');
-  if (!/^[0-9]+$/.test(decoded) || BigInt(decoded) > MAX_BIGINT) {
+  const [, feedId, seq] = /^(?:([0-9a-f-]{36})\.)?([0-9]{1,30})$/.exec(decoded) ?? [];
+  if (seq === undefined || BigInt(seq) > MAX_BIGINT) {
     throw new ProblemError('bad_request', { errors: [{ field: 'cursor', code: 'invalid' }] });
   }
-  return BigInt(decoded);
+  if (feedId === undefined) throw new CursorExpired();
+  return { feedId, seq };
 }
 
-function encodeCursor(seq: string): string {
-  return Buffer.from(seq, 'utf8').toString('base64url');
+function encodeCursor(p: FeedPosition): string {
+  return Buffer.from(`${p.feedId}.${p.seq}`, 'utf8').toString('base64url');
 }
 
 export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipeline): void {
@@ -70,7 +73,7 @@ export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipelin
         if (!grants.hasAny('changes.view')) throw new ProblemError('forbidden');
         const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
         const page = await readFeedPage(tx, after, limit);
-        const resume = encodeCursor(page.resumeSeq);
+        const resume = encodeCursor(page.resume);
         return {
           data: page.entries.map((r) => ({
             resource_type: r.entity_type,
