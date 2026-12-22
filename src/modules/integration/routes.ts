@@ -23,7 +23,7 @@ import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import { normaliseSchedule } from '../../platform/unite/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { getService, lockLocation } from '../scheduling/index.ts';
-import { type AttentionKind, type AttentionRecord, listAttention } from './attention.ts';
+import { type AttentionKind, type AttentionRecord, afterRestoreOf, listAttention } from './attention.ts';
 import { resolveAttentionByStaff, type StaffResolution } from './attention-resolve.ts';
 import {
   activeBindingsOf,
@@ -140,6 +140,7 @@ const attentionSchema = obj({
   due_at: NS,
   created_at: S,
   resolved_at: NS,
+  after_restore: NS,
   version: { type: 'integer' },
 });
 
@@ -187,7 +188,7 @@ const presentDoctor = (r: DoctorRecord) => ({
   created_at: iso(r.created_at),
 });
 /** An item of the attention queue: ids and codes only (the table holds nothing else). */
-const presentAttention = (r: AttentionRecord) => ({
+const presentAttention = (r: AttentionRecord, afterRestore?: 'new' | 'changed') => ({
   id: r.id,
   kind: r.kind,
   state: r.state,
@@ -200,6 +201,7 @@ const presentAttention = (r: AttentionRecord) => ({
   due_at: iso(r.dueAt),
   created_at: iso(r.createdAt),
   resolved_at: iso(r.resolvedAt),
+  after_restore: afterRestore ?? null,
   version: r.version,
 });
 
@@ -636,8 +638,12 @@ export function registerIntegrationRoutes(
         });
         const kept = rows.slice(0, limit);
         const last = kept[kept.length - 1];
+        const marks = await afterRestoreOf(
+          p.tx,
+          kept.map((r) => r.id),
+        );
         return {
-          data: kept.map(presentAttention),
+          data: kept.map((r) => presentAttention(r, marks.get(r.id))),
           next_cursor: rows.length > limit && last ? encodeAttentionCursor(last) : null,
         };
       });
@@ -680,7 +686,10 @@ export function registerIntegrationRoutes(
             req.params.id,
             req.body.resolution,
           )) ?? notFound();
-        return { status: 200, body: presentAttention(done) };
+        return {
+          status: 200,
+          body: presentAttention(done, (await afterRestoreOf(p.tx, [done.id])).get(done.id)),
+        };
       });
       return send(reply, r);
     },
