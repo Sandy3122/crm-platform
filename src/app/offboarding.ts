@@ -5,16 +5,24 @@
 //   meta_pages every live Meta Page through leadads' removeMetaPage: the platform's app is unsubscribed from the Page,
 //             the route disconnected and the Page token deleted
 //   unite     every Unite connection's credential deleted from the secret store, so no poll can sign in again
+//   setup_requests (M12-07, always last) the key pair or Page token of a WhatsApp or Meta setup that never finished: only
+//             the request names it. Secret first, then the request is ended and names none; a stopped run goes on there.
+//             Last, because a half-made connection may hold the same secret and needs it to be removed at its provider
 // Each answers how many it removed and is safe to run again (what it removed is no longer listed). Without the means to
 // reach a provider (no secret store, base URL or Meta app) a tenant that still HAS such a connection is refused
 // `outside_failed`, so a connection is never silently left behind; one with none passes. Routing entries the removals
 // leave (and any other) go with the tenant's tables, so a later notification for that Page or number is parked.
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
-import { graphLeadAdsFromSecret, removeMetaPage } from '../platform/leadads/index.ts';
-import { removeConnection } from '../platform/messaging/index.ts';
+import {
+  endPageRequestWithoutSecret,
+  graphLeadAdsFromSecret,
+  pageRequestSecrets,
+  removeMetaPage,
+} from '../platform/leadads/index.ts';
+import { endRequestWithoutSecret, removeConnection, requestSecrets } from '../platform/messaging/index.ts';
 import { SecretError, type SecretStore } from '../platform/secrets/index.ts';
-import type { OutsideSystemStep } from '../platform/tenancy/offboarding.ts';
+import { type OutsideSystemStep, SETUP_REQUESTS } from '../platform/tenancy/offboarding.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { connectionDeps } from './template-ports.ts';
 
@@ -34,6 +42,12 @@ export interface OffboardingOutsideOptions {
 class Unreachable extends Error {
   constructor(system: string) {
     super(`offboarding: ${system} cannot be reached from this process`);
+  }
+}
+
+class StillConnected extends Error {
+  constructor() {
+    super('offboarding: a connection made meanwhile holds the secret of a setup request');
   }
 }
 
@@ -123,6 +137,29 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         if (!secrets) throw new Unreachable('unite');
         for (const { credential_ref } of refs) await removeSecret(secrets, credential_ref);
         return refs.length;
+      },
+    },
+    {
+      system: SETUP_REQUESTS,
+      async run(tenantId) {
+        let removed = 0;
+        for (const [list, end] of [
+          [requestSecrets, endRequestWithoutSecret],
+          [pageRequestSecrets, endPageRequestWithoutSecret],
+        ] as const) {
+          for (const r of await db.withTenant(tenantId, list)) {
+            if (!secrets) throw new Unreachable(SETUP_REQUESTS);
+            if (r.live) throw new StillConnected();
+            await removeSecret(secrets, r.secretRef);
+            await db.withTenant(tenantId, async (tx) => {
+              // a worker that stood still and came back may have connected in between: the next run removes that properly
+              if ((await list(tx)).some((x) => x.id === r.id && x.live)) throw new StillConnected();
+              await end(tx, clock, r.id);
+            });
+            removed++;
+          }
+        }
+        return removed;
       },
     },
   ];

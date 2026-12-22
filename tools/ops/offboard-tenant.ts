@@ -15,7 +15,8 @@
 //   npm run ops:offboard-tenant -- delete  --tenant <uuid> --operator <handle> --ticket <ref>
 //       [--accept-data-not-in-export] [--confirm]
 //       step 5: refused before the wait ends, without --accept-data-not-in-export (the export does not carry everything
-//       this deletes; the command lists what is missing; a run that continues a started deletion needs it no more) (and without the files helper while exports exist); removes the outside
+//       this deletes; the command lists what is missing; a run that continues a started deletion needs it no more) and without the files helper
+//       (files_unavailable); removes the outside
 //       connections, files and every tenant row, then leaves the tombstone. Safe to run again after a failure: it continues.
 //
 // Without --confirm it only shows where the tenant stands; nothing is written. Each step is refused until the previous
@@ -169,6 +170,10 @@ try {
   // codes only: never a database message, detail or row (they can hold a person's values)
   if (e instanceof OffboardingRefused) {
     console.error(`Refused (${e.code}).`);
+    if (e.code === 'outside_failed' && e.system !== undefined)
+      console.error(
+        `Stopped at: ${e.system}. The deletion is not finished. Fix the cause and run the same command again.`,
+      );
     if (e.code === 'export_incomplete') printNotExported();
     if (e.code === 'move_cancelled')
       console.error(

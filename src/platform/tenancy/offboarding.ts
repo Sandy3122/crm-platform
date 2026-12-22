@@ -56,6 +56,11 @@ export const KEPT_TABLES: readonly string[] = [
   'platform.tenant_offboarding_event',
 ];
 
+/** The outside step that removes the secrets of setups that never finished (src/app/offboarding.ts). */
+export const SETUP_REQUESTS = 'setup_requests';
+/** M12-07: tables whose rows are the only place that names a secret. A row goes only once it names none. */
+const NAMES_A_SECRET = ['inbound.connection_request', 'inbound.meta_page_request'] as const;
+
 export type OffboardingRefusal =
   | 'unknown_tenant'
   | 'out_of_order'
@@ -75,9 +80,12 @@ export type OffboardingRefusal =
 
 export class OffboardingRefused extends Error {
   readonly code: OffboardingRefusal;
-  constructor(code: OffboardingRefusal) {
+  /** outside_failed only: which outside step stopped (a fixed code) */
+  readonly system: string | undefined;
+  constructor(code: OffboardingRefusal, system?: string) {
     super(`offboarding refused: ${code}`);
     this.code = code;
+    this.system = system;
     this.name = 'OffboardingRefused';
   }
 }
@@ -462,8 +470,8 @@ export async function confirmReceipt(
 /**
  * One outside system the deletion reaches before the rows go (PADR-031 Stage 07): WhatsApp connections (provider webhook
  * and secret removed, the number released, never deleted), Meta Pages (the platform's app unsubscribed, token deleted),
- * Unite (credentials deleted, so polling stops). The composition root builds them (src/app/offboarding.ts). `run`
- * answers how many it removed; it must be safe to run again (what it removed is no longer listed).
+ * Unite (credentials deleted, so polling stops), and last the setups that never finished (M12-07). The composition root
+ * builds them (src/app/offboarding.ts). `run` answers how many it removed; it must be safe to run again (what it removed is no longer listed).
  */
 export interface OutsideSystemStep {
   system: string;
@@ -476,7 +484,7 @@ export interface DeletionDeps {
    * Without it the deletion is refused (export_incomplete), unless an earlier run of this deletion recorded it.
    */
   acceptNotExported?: boolean;
-  /** the one files helper; absent = the tenant can have no files (recorded as such) */
+  /** the one files helper; absent = refused (files_unavailable): nobody could say whether files stay behind */
   files?: Files | undefined;
   outside: readonly OutsideSystemStep[];
   /** tests only: throw after this many tables were emptied (a crash half way through) */
@@ -567,6 +575,17 @@ const ident = (qualified: string) => {
   const [schema, table] = qualified.split('.');
   return sql.table(`${schema}.${table}`);
 };
+
+class RowsChanged extends Error {}
+
+/** How many rows of the tenant a table of NAMES_A_SECRET holds; null when one of them still names a secret. */
+async function rowsWithoutSecret(db: Database, tenantId: string, table: string): Promise<number | null> {
+  const r = await db.withTenant(tenantId, (tx) =>
+    sql<{ n: string; named: string }>`
+      select count(*)::text as n, count(secret_ref)::text as named from ${ident(table)}`.execute(tx.db),
+  );
+  return r.rows[0]?.named === '0' ? Number(r.rows[0].n) : null;
+}
 
 /** The identities this tenant's people sign in with (staff Memberships and the sign-in index), read as the tenant. */
 async function identityCandidates(db: Database, tenantId: string): Promise<string[]> {
@@ -678,13 +697,10 @@ export async function deleteTenant(
       .executeTakeFirst(),
   );
   if (leased) throw new OffboardingRefused('work_in_flight');
-  // an export's files can only be removed through the files helper: without it they would stay behind
-  if (!a.files) {
-    const exports = await db.withTenant(a.tenantId, (tx) =>
-      tx.db.selectFrom('platform.tenant_export').select('id').limit(1).executeTakeFirst(),
-    );
-    if (exports || s.step === 5) throw new OffboardingRefused('files_unavailable');
-  }
+  // files are removed through the files helper only. Without it they could stay behind, and no row need say so: an export
+  // row can be gone while its files, or a half written one, are still there (M12-07)
+  const files = a.files;
+  if (!files) throw new OffboardingRefused('files_unavailable');
   // the table order first: it refuses (before anything is touched) when a tenant table lacks forced row security, has a
   // wider policy, or cannot be emptied by the deletion role
   const order = await db.withDeleter(a.tenantId, (tx) => deletionOrder(tx));
@@ -731,6 +747,11 @@ export async function deleteTenant(
   if (s.step === 5 && !accepted)
     await event('offboarding.not_exported_accepted', { accepted_not_exported: missing });
 
+  const outsideFailed = async (system: string): Promise<never> => {
+    await event('offboarding.outside_failed', { system });
+    throw new OffboardingRefused('outside_failed', system);
+  };
+
   // queued work goes first, so nothing runs against a connection, file or row while it is being removed
   await db.withDeleter(a.tenantId, (tx) => sql`delete from platform.work_item`.execute(tx.db));
 
@@ -739,26 +760,38 @@ export async function deleteTenant(
     try {
       report.outside[o.system] = await o.run(a.tenantId);
     } catch {
-      await event('offboarding.outside_failed', { system: o.system });
-      throw new OffboardingRefused('outside_failed');
+      return outsideFailed(o.system);
     }
   }
   await event('offboarding.outside_done', report.outside);
 
   // (2) the tenant's files (exports and anything else under the tenant's root)
-  if (a.files) {
-    const keys = await a.files.list(a.tenantId, '');
-    for (const key of keys) await a.files.delete(a.tenantId, key);
-    report.files = keys.length;
-  }
-  await event('offboarding.files_deleted', { files: report.files, helper: a.files ? 'yes' : 'none' });
+  report.files = await files.deleteAll(a.tenantId);
+  await event('offboarding.files_deleted', { files: report.files });
 
   // (3) every tenant table, children first, one table per transaction (a crash leaves whole tables done)
   for (const table of order) {
     if (a.faultAfterTables !== undefined && report.tables >= a.faultAfterTables)
       throw new Error('offboarding: injected fault');
-    const r = await db.withDeleter(a.tenantId, (tx) => sql`delete from ${ident(table)}`.execute(tx.db));
-    report.rows += Number(r.numAffectedRows ?? 0n);
+    const expected = NAMES_A_SECRET.some((n) => n === table)
+      ? await rowsWithoutSecret(db, a.tenantId, table)
+      : undefined;
+    if (expected === null) return outsideFailed(SETUP_REQUESTS);
+    // the deletion role may not read these tables, so the check is one transaction earlier; a row that came in between
+    // makes the count differ, and the delete is rolled back
+    const gone = await db
+      .withDeleter(a.tenantId, async (tx) => {
+        const r = await sql`delete from ${ident(table)}`.execute(tx.db);
+        const n = Number(r.numAffectedRows ?? 0n);
+        if (expected !== undefined && n !== expected) throw new RowsChanged();
+        return n;
+      })
+      .catch((e: unknown) => {
+        if (e instanceof RowsChanged) return null;
+        throw e;
+      });
+    if (gone === null) return outsideFailed(SETUP_REQUESTS);
+    report.rows += gone;
     report.tables++;
   }
   await event('offboarding.tables_deleted', { tables: report.tables, rows: report.rows });
@@ -769,6 +802,10 @@ export async function deleteTenant(
   // were recorded at the start (ids only). Their sign-in to this tenant is refused (it is deleted).
   report.identitiesPending = (await identitiesLeftWithoutTenant(db, a.tenantId)).length;
   await event('offboarding.identities_pending', { pending: report.identitiesPending });
+
+  // a setup request that came in after its table was emptied: its secret is not lost with the tombstone, a new run ends it
+  for (const table of NAMES_A_SECRET)
+    if ((await rowsWithoutSecret(db, a.tenantId, table)) !== 0) return outsideFailed(SETUP_REQUESTS);
 
   // (5) caches: no shared cache store exists (src/platform/cache is the key helper only)
   // (6) the tombstone: state deleted, the id never used again, every request 404 / unknown
