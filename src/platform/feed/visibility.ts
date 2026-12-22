@@ -3,6 +3,8 @@
 //
 //  * An entry is visible when the caller's own GET of that record would work now. Each module answers that for its types,
 //    many ids at once, from its public interface; the composition root joins the answers (src/app/feed-rules.ts).
+//  * A record held for retention is hidden from everyone, holders of retention_hold.view included, although their GET works:
+//    every read of a held record is audited, and the feed and the webhooks write no audit rows.
 //  * A type without a rule is hidden.
 //  * `erased`, `merged` and `removed_from_scope` go, id only, to every caller who holds the view permission of the type, a
 //    caller limited to a Location included: the record can no longer be read, and without the entry the client would keep
@@ -26,7 +28,7 @@ export interface FeedRule {
   permissions: readonly string[];
   /** the record's own GET needs the permission for the whole tenant */
   tenantWideOnly?: true;
-  /** Of these ids, the ones this caller's GET would answer now. It checks the permission itself. No audit row, no write. */
+  /** Of these ids, the ones this caller's GET would answer now, without the held ones. It checks the permission itself. No audit row, no write. */
   readable(tx: TenantTx, caller: FeedCaller, ids: string[]): Promise<ReadonlySet<string>>;
 }
 

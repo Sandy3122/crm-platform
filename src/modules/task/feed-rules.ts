@@ -1,7 +1,7 @@
 // Which task change feed entries a caller may see (M12-11, PADR-043): as `GET /v1/tasks/{id}` decides, for many ids at
-// once. The permission in the record's Location, and not while its Contact is held from the caller.
+// once. The permission in the record's Location, and not while its Contact is held (from holders too: a held read is audited).
 import type { FeedRule } from '../../platform/feed/index.ts';
-import { contactsHeldFrom } from '../contact/index.ts';
+import { heldAmong } from '../../platform/retention/index.ts';
 
 const task: FeedRule = {
   permissions: ['tasks.view'],
@@ -14,12 +14,12 @@ const task: FeedRule = {
         .where('id', 'in', ids)
         .execute()
     ).filter((r) => grants.has('tasks.view', r.location_id ?? undefined));
-    const hidden = await contactsHeldFrom(
+    const held = await heldAmong(
       tx,
-      grants,
-      rows.map((r) => r.contact_id),
+      'contact',
+      rows.flatMap((r) => r.contact_id ?? []),
     );
-    return new Set(rows.filter((r) => r.contact_id === null || !hidden.has(r.contact_id)).map((r) => r.id));
+    return new Set(rows.filter((r) => r.contact_id === null || !held.has(r.contact_id)).map((r) => r.id));
   },
 };
 
