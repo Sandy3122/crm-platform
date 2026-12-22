@@ -2,7 +2,7 @@
 // permission gates the whole feed; per-entity-type and per-record visibility is a later gap (same shape as the
 // A6 drill-down gap), recorded in docs/status/PROOFS.md.
 import type { FastifyInstance } from 'fastify';
-import { readFeed } from '../../feed/index.ts';
+import { readFeedPage } from '../../feed/index.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 
@@ -52,10 +52,11 @@ export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipelin
         response: {
           200: {
             type: 'object',
-            required: ['data', 'next_cursor'],
+            required: ['data', 'next_cursor', 'resume_cursor'],
             properties: {
               data: { type: 'array', items: entrySchema },
               next_cursor: { type: ['string', 'null'] },
+              resume_cursor: { type: 'string' },
             },
           },
         },
@@ -66,12 +67,11 @@ export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipelin
       return pipeline.run(req, async ({ tx, access }) => {
         const grants = await access.grants();
         if (!grants.hasAny('changes.view')) throw new ProblemError('forbidden');
-        const after = req.query.cursor === undefined ? 0n : decodeCursor(req.query.cursor);
-        const rows = await readFeed(tx, after, limit + 1);
-        const page = rows.slice(0, limit);
-        const last = page.at(-1);
+        const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
+        const page = await readFeedPage(tx, after, limit);
+        const resume = encodeCursor(page.resumeSeq);
         return {
-          data: page.map((r) => ({
+          data: page.entries.map((r) => ({
             resource_type: r.entity_type,
             id: r.entity_id,
             change_type: r.op,
@@ -79,7 +79,8 @@ export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipelin
             occurred_at: new Date(r.occurred_at).toISOString(),
             origin: r.origin,
           })),
-          next_cursor: rows.length > limit && last ? encodeCursor(last.seq) : null,
+          next_cursor: page.hasMore ? resume : null,
+          resume_cursor: resume,
         };
       });
     },
