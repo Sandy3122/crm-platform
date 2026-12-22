@@ -14,9 +14,11 @@
 //    naming an erased id is skipped (the erased record and every row it owns).
 //  * `feed`: the change-feed entity type of the rows, when they have one; the runner records one entry per row actually
 //    inserted, origin `restore`. No business event is ever emitted (PADR-021 Stage 06/08 notes).
+import type { Clock } from '../clock/index.ts';
 import { type RawBuilder, sql, type TenantTx } from '../db/index.ts';
 import type { ExportKey, ExportSource } from '../export/core.ts';
 import type { FeedEntityType } from '../feed/index.ts';
+import type { WorkRegistry } from '../work/index.ts';
 
 export type RestoreRefusal =
   /** no such tenant (source or target) */
@@ -66,6 +68,44 @@ export interface LoadResult {
   inserted: number;
   /** id and version of each inserted row, for the change feed (sinks with a `feed` entity type only) */
   changed: { id: string; version: number }[];
+  /** ids of the rows actually inserted, for entities keyed by `id` (a later sink may load only into these) */
+  ids?: string[];
+  /**
+   * M11-13 review: ids of rows deliberately not loaded and listed for an administrator to review (ids only): a role
+   * assignment of a removed member, of a member whose roles changed since the export, or of a service client.
+   */
+  held?: string[];
+}
+
+/** What a sink is told about the run (M11-13). */
+export interface LoadCtx {
+  move: boolean;
+  /** per entity code: ids of the rows THIS run inserted so far (earlier stages) */
+  inserted: ReadonlyMap<string, readonly string[]>;
+  /** every row of the export, per entity code (read only) */
+  exportRows: ReadonlyMap<string, readonly Record<string, unknown>[]>;
+  /** the platform clock's now, for grants that expire */
+  now: Date;
+  /** the run's correlation id, for the audit rows a sink writes */
+  correlationId: string;
+}
+
+/**
+ * M11-13 re-audit: a row that names no person itself but belongs to people through another exported entity (a booking
+ * through its attendees; a booking's Unite link through the same attendees). The runner looks those people up in the
+ * erasure ledger, from the EXPORT's rows, and skips the row: `all` when every such person is erased (and there is at
+ * least one), `any` when one is. The erased people are counted in skippedErasedIds like any other.
+ */
+export interface ErasedVia {
+  /** this row's column naming the parent (a booking's own id; a link's booking_id) */
+  column: string;
+  /** the exported entity whose rows name the people (booking_attendees) */
+  entity: string;
+  /** that entity's column naming the parent */
+  parentColumn: string;
+  /** that entity's column naming the person */
+  personColumn: string;
+  when: 'all' | 'any';
 }
 
 export interface RestoreSink {
@@ -74,6 +114,13 @@ export interface RestoreSink {
   stage: number;
   /** columns whose ids are checked against the erasure ledger (a row naming an erased id is skipped) */
   erasedRefs: readonly string[];
+  /** the people the row belongs to through another exported entity (see ErasedVia) */
+  erasedVia?: ErasedVia;
+  /**
+   * M11-13: loaded only by an in-place restore. A move skips it and the report says so (role assignments name the
+   * source's people: in the new tenant they are invited again).
+   */
+  inPlaceOnly?: boolean;
   /** a column naming another row of the same entity (merged_into): rows are ordered so the named row loads first */
   selfRef?: string;
   /** the change-feed entity type of these rows; absent: no feed entry (configuration) */
@@ -81,7 +128,7 @@ export interface RestoreSink {
   /** the only columns a row of this entity may carry; a row with any other key refuses the whole restore */
   columns?: readonly string[];
   /** inserts the rows (already filtered for erased ids) in the caller's tenant transaction */
-  load(tx: TenantTx, rows: readonly Record<string, unknown>[], ctx: { move: boolean }): Promise<LoadResult>;
+  load(tx: TenantTx, rows: readonly Record<string, unknown>[], ctx: LoadCtx): Promise<LoadResult>;
 }
 
 const IDENT = /^[a-z][a-z0-9_]{0,62}$/;
@@ -114,6 +161,21 @@ export function tableSink(
      * recorded, verified, revoked or created) mean nothing in the new tenant. An in-place restore keeps them.
      */
     clearOnMove?: readonly string[];
+    /** M11-13: loaded by an in-place restore only; a move skips the entity (see RestoreSink.inPlaceOnly) */
+    inPlaceOnly?: boolean;
+    /**
+     * M11-13 review: rows are inserted only when `column` names a row of `entity` that THIS run inserted. A row naming
+     * a row that was already live is left alone (counted as already present): a role's permissions are added only to a
+     * role the restore itself put back, never to a role that exists in the target (that would widen a live role).
+     */
+    onlyInto?: { column: string; entity: string };
+    /** M11-13 re-audit: see ErasedVia */
+    erasedVia?: ErasedVia;
+    /**
+     * M11-13 re-audit: the row loads only when `table` holds a row whose `refColumn` equals this row's `column` (a Unite
+     * link only when its booking has an attendee in the target); otherwise it counts as a missing reference.
+     */
+    requiresRow?: { column: string; table: string; refColumn: string };
   },
 ): RestoreSink {
   const { table, columns } = source;
@@ -128,6 +190,9 @@ export function tableSink(
     ...clearOnMove,
     ...requires.map((r) => r.column),
     ...(opts.selfRef ? [opts.selfRef] : []),
+    ...(opts.onlyInto ? [opts.onlyInto.column] : []),
+    ...(opts.erasedVia ? [opts.erasedVia.column] : []),
+    ...(opts.requiresRow ? [opts.requiresRow.column] : []),
   ])
     if (!columns.includes(c)) throw new Error(`restore entity ${source.entity}: column ${c} is not exported`);
   for (const r of requires)
@@ -143,10 +208,20 @@ export function tableSink(
     (q) =>
       sql<boolean>`(${sql.ref(`r.${q.column}`)} is null or exists (select 1 from ${sql.table(q.table)} p where p.id = ${sql.ref(`r.${q.column}`)}))`,
   );
+  const rr = opts.requiresRow;
+  if (rr) {
+    if (!TABLE.test(rr.table) || !IDENT.test(rr.refColumn))
+      throw new Error(`restore entity ${source.entity}: bad requirement`);
+    conds.push(
+      sql<boolean>`exists (select 1 from ${sql.table(rr.table)} p where ${sql.ref(`p.${rr.refColumn}`)} = ${sql.ref(`r.${rr.column}`)})`,
+    );
+  }
   const where = conds.length > 0 ? sql`where ${sql.join(conds, sql` and `)}` : sql``;
-  const returning = opts.feed
+  const idKeyed = columns.includes('id') && key.length === 1 && key[0]?.column === 'id';
+  const returning = idKeyed
     ? sql`jsonb_build_object('id', ins.id, 'version', ${columns.includes('version') ? sql`ins.version` : sql`1`})`
     : sql`null::jsonb`;
+  const into = opts.onlyInto;
 
   return {
     entity: source.entity,
@@ -154,9 +229,13 @@ export function tableSink(
     erasedRefs,
     ...(opts.selfRef ? { selfRef: opts.selfRef } : {}),
     ...(opts.feed ? { feed: opts.feed } : {}),
+    ...(opts.inPlaceOnly ? { inPlaceOnly: true } : {}),
+    ...(opts.erasedVia ? { erasedVia: opts.erasedVia } : {}),
     columns,
     async load(tx, rows, ctx) {
       if (rows.length === 0) return { eligible: 0, inserted: 0, changed: [] };
+      const intoIds = into ? [...(ctx.inserted.get(into.entity) ?? [])] : [];
+      const target = into ? sql`where ${sql.ref(`ok.${into.column}`)} = any(${intoIds}::uuid[])` : sql``;
       // only the allow-listed columns of each row; tenant_id is never among them (tableSource refuses it)
       const cleared = new Set(ctx.move ? clearOnMove : []);
       const picked = rows.map((row) =>
@@ -169,7 +248,7 @@ export function tableSink(
           select * from r ${where}
         ), ins as (
           insert into ${sql.table(table)} as ins (${list})
-          select ${list} from ok
+          select ${list} from ok ${target}
           on conflict ${opts.skipAnyConflict ? sql`` : sql`(${conflict})`} do nothing
           returning ${returning} as change
         )
@@ -179,10 +258,12 @@ export function tableSink(
         tx.db,
       );
       const row = r.rows[0];
+      const changed = (row?.changed ?? []).map((c) => ({ id: c.id, version: Number(c.version) }));
       return {
         eligible: row?.eligible ?? 0,
         inserted: row?.inserted ?? 0,
-        changed: (row?.changed ?? []).map((c) => ({ id: c.id, version: Number(c.version) })),
+        changed: opts.feed ? changed : [],
+        ...(idKeyed ? { ids: changed.map((c) => c.id) } : {}),
       };
     },
   };
@@ -206,3 +287,31 @@ export function checkSinks(sinks: readonly RestoreSink[]): RestoreSink[] {
     a.stage !== b.stage ? a.stage - b.stage : a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0,
   );
 }
+
+/**
+ * M11-13 (PADR-021 step 4: "derived data is rebuilt"): one rebuild of derived data, run once after the last batch in the
+ * target tenant's transaction (relationship projection, search rows, the typed field index, reporting rollups). It writes derived rows or queues the owning module's existing rebuild work kind; never a business
+ * event, never a send. `kinds`: every work kind it may queue, checked against the registry before the first write, so a
+ * restore never stops between its last batch and its marker for a kind nobody registered.
+ */
+export interface RestoreRebuild {
+  /** a short code, listed in the report */
+  name: string;
+  kinds: readonly string[];
+  run(tx: TenantTx, ctx: RebuildCtx): Promise<void>;
+}
+
+export interface RebuildCtx {
+  registry: WorkRegistry;
+  clock: Clock;
+  correlationId: string;
+  move: boolean;
+}
+
+/**
+ * M11-13: exported entity types a restore never loads, and why (listed in the report, never silently dropped):
+ *  - `invite_again`: people. A Membership's identity link never leaves (the export), so it cannot be written back; on a
+ *    move the role assignments and service clients of the source's people stay behind too. People are invited again.
+ *  - `reconnect`: connections whose secrets never leave (WhatsApp connections; service client keys). Connected again.
+ */
+export type NotRestoredReason = 'invite_again' | 'reconnect';

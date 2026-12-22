@@ -74,8 +74,12 @@ export async function provisionTenantForEmailAdmin(
 ): Promise<Provisioned & { adminMembershipId: string }> {
   if (input.by) checkBy(input.by);
   // no issuer/subject admin: the admin is the e-mail staff member added below
-  const { name, countryCode, locations } = input.tenant;
-  const made = await provisionTenant(db, { name, countryCode, locations }, clock);
+  const { name, countryCode, locations, tenantId } = input.tenant;
+  const made = await provisionTenant(
+    db,
+    { name, countryCode, locations, ...(tenantId !== undefined ? { tenantId } : {}) },
+    clock,
+  );
   try {
     if (input.by)
       await auditProvisioning(db, made.tenantId, 'tenant.provisioned', input.by, {
