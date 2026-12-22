@@ -403,13 +403,92 @@ references, inquiries, deals, tasks, conversations, bookings, audit rows and the
 that clash by name with the target's are left out.
 
 ## M11-13 Restore and move, part 2: the rest, derived data and A5 (1)
-Status: todo · Depends on: M11-12 · Migration: maybe · Decisions: PADR-021, 030
+Status: done (Claude Code, 2026-12-22; PR #238 open, not merged; isolation review MERGE AFTER FIXES: fixes below; proof-runner A5 (1) PASS) · Depends on: M11-12 · Migration: none · Decisions: PADR-021, 030
 Steps: inquiries, deals, tasks, conversations, bookings, audit (append-only); derived data rebuilt (relationships,
-reporting); Unite-owned fields re-fetched by the confirmation sweep; feed entries origin `restore`; the migration-origin
-writer of A5 (1).
-- [ ] Full round trip: every entity type's count matches.
-- [ ] A5 (1): every restored row has a feed entry with origin `restore`; a migration-origin write has origin `migration`.
+reporting); the bookings' Unite links restored with them (no confirmation sweep, see review fixes); feed entries origin
+`restore`; the migration-origin writer of A5 (1).
+- [x] Full round trip: every entity type's count matches.
+  Evidence: test/restore-full.test.ts "criterion 1" (export -> move into an empty tenant -> export the target: per entity
+  the target's rows = its own + the source's, the documented skips equal its own; same SHA-256 for every entity with no
+  own rows and no cleared column; report.notLoaded empty; every part-2 entity had rows).
+- [x] A5 (1): every restored row has a feed entry with origin `restore`; a migration-origin write has origin `migration`.
+  Evidence: test/restore-full.test.ts "criterion 2 / A5 (1)" (each restored row of every feed entity type exactly one
+  `restore` entry and nothing else; an export of an older schema gets a data step: one `migration` entry per changed
+  row; a step naming a row it was not given is refused) and two real-path tests in test/proofs/a5-change-feed.test.ts
+  (a tenant move; applyDataMigration). No business event in any of them.
 Reviewers: isolation-auditor, migration-reviewer if a migration; proof-runner for A5.
+Built 2026-12-22 (branch `m11-13-restore-part2`, no migration): sinks next to each module's export sources (inquiry
+config, referrers, inquiries, stage history; products, deals, parties; tasks; conversations) and the platform's (booking
+services, resources, bookings, attendees, role assignments in place only, audit history); `RESTORE_REBUILDS` in
+src/app/tenant-export.ts run once after the last batch in one target transaction under the maintenance check: service
+relationship projection (directly), then queued through the owners' existing kinds: Contact, Company and Lead search
+rebuilds, the custom-field index backfill (new `requestFieldIndexRebuild`), the reporting rebuild `all` (new
+`enqueueRollupRebuild`). (The Unite confirmation sweep first queued here was removed by the review fixes.) Every
+kind a rebuild may queue is checked before the first write. `src/platform/restore/migrate.ts`: `applyDataMigration`
+and `useDataMigrations` (no module step today). Report gains `notRestored` (memberships invite_again; service clients and
+WhatsApp connections reconnect; on a move role assignments invite_again), `migrated`, `rebuilt`. The CLI composes the
+kinds with buildRuntime + `registerRestoreRebuildKinds` and prints the new lines. Tests: restore-full 11, A5 +2;
+restore, export, a1-m11-export, lifecycle, erasure, erasure-api, a1 isolation, a1 pending, a6, unite-erasure green.
+Decisions taken (safest option; owner may revisit):
+1. Memberships are never loaded, in place either: the export leaves out the identity link (by design), and
+   `iam.membership.identity_id` is required, so a Membership cannot be written back; removal is a status, so in place
+   they are still there. Service clients are never loaded (their keys never leave). Reported, not silent.
+2. Audit rows on a move get an id derived from the target tenant and the original id (md5, as a uuid): the audit table's
+   key is the id alone, so the original id cannot exist twice; the same id on every run keeps a second move a no-op. In
+   place the original id is kept. Actor ids are kept as history (ids only).
+3. Inquiry stages, lost reasons, sources, products, booking services and resources clash on a natural key: left out like
+   roles (skipAnyConflict); Leads naming a left-out row wait as missing references (PADR-030: no invented records).
+4. The inquiry export gains `outcome_rule_version`/`outcome_rule_value` and the stage history `rule_version`/`rule_value`
+   (numbers): without them a Lead closed by inactivity breaks a CHECK and the whole restore would refuse load_failed.
+5. On a move the source's Membership ids are cleared on Leads, Deals, Tasks, Conversations (assignee), stage history
+   (who), Tasks (done_by) and Resources (the doctor's Membership), as M11-12 decided for consents and relationships.
+6. The custom-field index rebuild keeps the rows already there (the backfill upserts every stored value): deleting them
+   first could let a unique field take a duplicate between maintenance end and the backfill.
+7. On a move, audit `actor_id` and the ids inside audit `data` are kept as history: they are not foreign keys and are
+   never used as references (isolation review finding 5).
+Isolation review of PR #238 (2026-12-22, MERGE AFTER FIXES), fixed on the same branch:
+- Finding 1 (high, patient safety): the post-restore Unite sweep is removed (`unite_confirmation_sweep` and
+  `requestConfirmationSweep` are gone). The export gains `booking_external_links` (ids, external ids, Unite's raw times
+  and status code, the fingerprint; the free-text visit type stays out) and the restore loads them after the bookings,
+  in place and on a move, so the next scheduled poll finds every restored appointment linked and adds nothing. Test:
+  restore-full "finding 1" runs the real poll and sync applier against the simulator after a restore: no new booking,
+  no business event, no outbox row, only poll and feed work (with the links deleted the same poll adds 2 bookings).
+- Finding 2 (high): a role assignment comes back only to an ACTIVE staff Membership with no live assignment and no audit
+  row about it written after the export (time-free: an audit row the export does not hold), and only an unexpired
+  grant; service-client assignments never. The rest is listed in the report (`heldForReview`, ids only). One audit row
+  per grant restored (`access.role_restored`). A role's permissions go only into a role THIS restore inserted (new
+  `onlyInto` sink option), never into a live role. It only adds grants, so the last-admin and mirror rules have nothing
+  to guard. Test: restore-full "finding 2".
+- Finding 3 (medium): restore-full "finding 3": a contact erased after the export with a lead, referrer, deal party,
+  task, conversation and booking attendee: none restored, in place and on a move; `skippedErasedIds` 1.
+- Finding 4 (low): the audit sink checks `entity_id` against the erasure ledger.
+Decisions taken in the fixes (safest option; owner may revisit):
+8. On a MOVE the Unite links wait as missing references: the Unite connection is not exported (connected again in the
+   new tenant). When the new tenant connects Unite, that connection's first load is quiet (origin `import`, no business
+   event, no message) but may create a second booking for an appointment the move already brought: a data-quality gap,
+   not a patient message. Listed for the owner.
+9. A grant held back for review is not re-granted by any later step: an administrator gives it again by hand.
+10. Two exported grants of one member in different batches of 500: the second is held (the first made a live one).
+Re-audit of PR #238 (2026-12-22, MERGE AFTER FIXES), fixed on the same branch:
+- New high: a Unite link loads only when its booking has an attendee in the target, and never when any of the booking's
+  exported attendees is an erased person (new `erasedVia` and `requiresRow` sink options; people judged from the
+  export's attendee rows and the live erasure ledger). Without this an erased patient's booking came back without its
+  attendee, the poll's change path failed on every run and the Location stopped syncing. The pre-erasure fingerprint
+  (a hash of the Unite PIN) is therefore never written back.
+- Medium: same fix (no link, so no fingerprint, for a booking with an erased attendee).
+- Test: restore-full "an erased Unite patient": one patient erased before the export, one after; restore in place;
+  Unite changes all three appointments; the real poll completes (no failure, no dead item), moves the other booking and
+  brings back no booking, link or active Contact of the erased people. With the new options removed, the poll never
+  completes after the restore.
+- The poll-after-restore test now has its check: with the links deleted, the same poll adds both bookings again.
+11. A booking whose exported attendees are ALL erased people stays out (nothing of it is left to restore) and the people
+    are counted in `skippedErasedIds`; a booking with other attendees comes back (its erased seat does not).
+Gaps (open, for the owner's list): a restore stopped after the roles batch and run again leaves a restored role with
+fewer permissions (the re-run sees the role as live, so `onlyInto` adds none; accepted as low by the re-audit; an
+administrator adds them); booking resource links (`platform.booking_resource`) and resource occupancy are not
+exported, so a restored booking has no doctor and no double-booking slot; on a move the Unite links wait for a
+reconnect (decision 8); message bodies are not exported (M11-11 accepted gap); a data step exists only as a test step
+(no export format change yet).
 
 ## M11-14 Offboarding with the human gate
 Status: todo · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
@@ -433,7 +512,7 @@ keys); an invoice stores no snapshot of whom it was for and identifies only by `
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M11-15 Self-serve signup (backend)
-Status: done 2026-12-22 (Claude Code) · Depends on: M11-14 · Migration: yes (current.sql, schema 70; numbered at merge) ·
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-14 · Migration: yes (committed as 000070) ·
 Decisions: PADR-060, 021, 071
 Steps: `GET /v1/signup/options` (countries and the hosting country, PADR-060), `POST /v1/signup/start` (e-mail, clinic
 name, country; mails a code; rate-limited per address and per client address; enumeration-safe) and
