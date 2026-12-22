@@ -523,10 +523,14 @@ export interface ChangeEntryTable {
   origin: FeedOrigin;
   created_at: Generated<Date>;
   sequenced_at: Timestamp | null;
+  /** the surviving record, on `merged` entries only; null on those written before M12-10 */
+  merged_into: ColumnType<string | null, string | null | undefined, never>;
 }
 
 export interface FeedStateTable {
   tenant_id: TenantId;
+  /** which feed a cursor belongs to; set by the database, renewed only by renewFeeds */
+  feed_id: Generated<string>;
   last_seq: ColumnType<string, number | string | bigint | undefined, number | string | bigint>;
   purged_through_seq: ColumnType<string, number | string | bigint | undefined, number | string | bigint>;
 }
@@ -1137,6 +1141,17 @@ export interface WorkflowRunTable {
   deadline: Timestamp | null;
   correlation_id: string;
   created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+/** M12-16: calls per service client, UTC day and measure; written, read and purged by http/client-usage-store.ts */
+export interface ServiceClientUsageTable {
+  tenant_id: TenantId;
+  service_client_id: string;
+  /** UTC day, yyyy-mm-dd */
+  day: ColumnType<string, string, string>;
+  measure: string;
+  n: ColumnType<string, number | string, number | string>;
   updated_at: Timestamp;
 }
 
@@ -2150,6 +2165,7 @@ export interface DB {
   'platform.workflow_run': WorkflowRunTable;
   'platform.workflow_run_step': WorkflowRunStepTable;
   'platform.usage_counter': UsageCounterTable;
+  'platform.service_client_usage': ServiceClientUsageTable;
   'platform.workflow_action_log': WorkflowActionLogTable;
   'platform.notification_type': NotificationTypeTable;
   'platform.notification_type_location': NotificationTypeLocationTable;

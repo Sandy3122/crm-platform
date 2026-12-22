@@ -8,6 +8,7 @@
 //   POST /v1/service-clients/{id}/disable               one way (If-Match)                   200 client + ETag
 //   GET  /v1/service-clients/{id}/grants                the client's role assignments        200 { data }
 //   PUT  /v1/service-clients/{id}/grants                replace them (step-up, M10-22)       200 { data }
+//   GET  /v1/service-clients/{id}/usage                 calls per day and error code (M12-16) 200 { from, to, data }
 // Every admin route needs `service_clients.manage` and a Membership caller: a service client can never manage service
 // clients (403 even when it holds the permission). Both are checked before any lookup, so a caller without them gets the
 // same 403 for a real, foreign or unknown id. Another tenant's client, an unknown and a malformed id answer the same 404.
@@ -49,6 +50,7 @@ import {
 } from '../../policy/index.ts';
 import type { PlatformSigner } from '../../security/jwt.ts';
 import type { Pipeline, PipelineContext } from '../auth.ts';
+import { CLIENT_USAGE_DAYS, readClientUsage } from '../client-usage-store.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
 import type { RateLimiter } from '../rate-limit.ts';
 import { mustExist, requireRoleAssign } from './members.ts';
@@ -399,6 +401,32 @@ function adminRoutes(app: FastifyInstance, deps: Parameters<typeof registerServi
         const grants = await listServiceClientGrants(p.tx, req.params.id);
         if (!grants) throw new ProblemError('not_found');
         return { data: grants };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  // M12-16 (PADR-044): what a client did, per UTC day. The counts are written about once a minute, so they lag a little.
+  app.get<{ Params: { id: string }; Querystring: { days: number } }>(
+    `${BASE}/:id/usage`,
+    {
+      attachValidation: true,
+      schema: {
+        querystring: {
+          type: 'object',
+          properties: {
+            days: { type: 'integer', minimum: 1, maximum: CLIENT_USAGE_DAYS, default: 30 },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await manager(p, req);
+        if (req.validationError) throw invalid(req.validationError);
+        const client = await getServiceClient(p.tx, req.params.id);
+        if (!client) throw new ProblemError('not_found');
+        return readClientUsage(p.tx, client.id, req.query.days, clock.now());
       });
       return reply.header('cache-control', 'no-store').send(body);
     },

@@ -1117,7 +1117,18 @@ Owner decisions recorded:
     was opened. Found on the way and added as tasks: M12-02d (the
     export of a move is made before the freeze) and M12-02e (the new tenant cannot connect the number or Page). Until M12-02b
     to 02e and M12-06b are merged: no move of a real clinic.
-97. **M12-02b built 2026-12-23, in review (branch `m12-02b-unite-read-before-reopen`, no migration).** `ops:restore-tenant --
+97. **M12-10 done 2026-12-23 (branch `m12-10-feed-merge-resume-purge`, migration 000074, schema 74; both reviews passed).** The change feed
+    names the surviving record on a merge, always gives a position to go on from (`resume_cursor`), and deletes entries 30 days after
+    they were numbered. A new client can start on a purged feed; a position the feed cannot continue from is 410. Two lines were
+    added to `api/oasdiff-ignore.txt` for the two new answer fields, under the owner's instruction not to stop for approvals.
+    A cursor carries its feed's own id. **Operator: after any restore of the whole database, run `npm run ops:renew-feed -- --all`**
+    before the API opens (`docs/runbooks/restore-tenant.md` section 6), or partners silently miss changes.
+98. **M12-16 done 2026-12-23 (branch `m12-16-usage-deprecation`, migration 000075, schema 75; both reviews passed).** The platform counts what each
+    partner client does per day (calls, replays, error codes, use of deprecated parts), keeps it 90 days and shows it at
+    `GET /v1/service-clients/{id}/usage`. Counting is in memory and written once a minute, so it cannot fail or slow a call. One table
+    of deprecated routes and fields sends the three notice headers and must match the contract; it is empty today. A daily purge that
+    died (usage, feed, raw messages) is armed again after a day, not every hour.
+99. **M12-02b built 2026-12-23, in review (branch `m12-02b-unite-read-before-reopen`, no migration).** `ops:restore-tenant --
     read-unite` reads Unite once per connected Location while the clinic is in maintenance, corrects what changed since the export
     with origin `restore` (no event, no automation, no message) and prints the visits it changed for staff. A read that cannot be
     trusted changes nothing. A visit Unite moved takes its waiting reminder along. After the reviews: a clinic reopened without

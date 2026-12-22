@@ -506,7 +506,11 @@ export interface paths {
         };
         /**
          * Read the change feed
-         * @description Entries in sequence order, after the cursor. A cursor older than the retention window answers 410 `cursor_expired`; restart from a full read through the list routes.
+         * @description Entries in sequence order, after the cursor. Entries are kept for 30 days. A read without a cursor starts at the oldest entry still kept, so older history is not in it: a new client does the full read below once.
+         *
+         *     To stay up to date: page until `next_cursor` is null, store `resume_cursor`, and send it as `cursor` next time. Going on from it misses nothing, also when a change started earlier and was saved later.
+         *
+         *     To start, and after a 410 `cursor_expired` (the feed can no longer continue from the cursor): (1) read without a cursor and page until `next_cursor` is null; (2) keep the `resume_cursor` of that last page; (3) do a full read through the list routes; (4) go on from the kept cursor. Keep the last page's cursor, not the first one's: the first page is about 30 days old and its cursor expires soon.
          */
         get: operations["listChanges"];
         put?: never;
@@ -2996,6 +3000,26 @@ export interface paths {
          * @description One way: there is no route that enables a client again (create a new one). Needs `service_clients.manage`, a signed-in staff member and `If-Match`; no second factor. Its tokens stop at their next request and it gets no new one. A client that is already disabled is answered unchanged. Another tenant's client, an unknown and a malformed id all answer the same 404. Audited as `service_client.disabled`.
          */
         post: operations["disableServiceClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-clients/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How a service client used the API, per day
+         * @description M12-16. Needs `service_clients.manage` and a signed-in staff member. Per UTC day: all calls made with the client's access tokens, answers replayed from an `Idempotency-Key`, calls that used a deprecated route or field, and the calls that ended in each stable error code. Token requests are not counted. The counts are kept for 90 days, are written about once a minute and are approximate: a restart can lose up to a minute, and a broken connection can count a call twice. They are not a bill. A disabled client still answers. Another tenant's client, an unknown and a malformed id all answer the same 404.
+         */
+        get: operations["getServiceClientUsage"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5583,6 +5607,32 @@ export interface components {
                 location_id: string;
             })[];
         };
+        ServiceClientUsage: {
+            /**
+             * Format: date
+             * @description The first UTC day asked for.
+             */
+            from: string;
+            /**
+             * Format: date
+             * @description Today (UTC).
+             */
+            to: string;
+            data: components["schemas"]["ServiceClientUsageDay"][];
+        };
+        ServiceClientUsageDay: {
+            /** Format: date */
+            day: string;
+            /** @description All calls, the refused ones included. */
+            requests: number;
+            idempotency_replays: number;
+            deprecated_calls: number;
+            errors: {
+                /** @description A code of `Problem.code`; new codes may appear. */
+                code: string;
+                count: number;
+            }[];
+        };
         ServiceClientGrantList: {
             data: components["schemas"]["ServiceClientGrant"][];
         };
@@ -6750,10 +6800,18 @@ export interface components {
             occurred_at: string;
             /** @enum {string} */
             origin: "user" | "integration" | "automation" | "assistant" | "sync" | "system" | "restore" | "migration" | "import" | "parameter_change";
+            /**
+             * Format: uuid
+             * @description Only on `merged` entries. The id of the record that lives on; null when it is not known or not visible to the client.
+             */
+            merged_into?: string | null;
         };
         ChangePage: {
             data: components["schemas"]["ChangeEntry"][];
+            /** @description The position of the next page; null when this page is the last. */
             next_cursor: string | null;
+            /** @description Always present. The position after everything this answer covers, also when it holds no entry. Send it as `cursor` to continue. */
+            resume_cursor: string;
         };
         ResourceType: {
             id: string;
@@ -9179,7 +9237,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Opaque cursor from a previous page. */
+                /** @description Opaque cursor from a previous page (`next_cursor` or `resume_cursor`). */
                 cursor?: string;
             };
             header?: never;
@@ -14617,6 +14675,37 @@ export interface operations {
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getServiceClientUsage: {
+        parameters: {
+            query?: {
+                /** @description How many UTC days, today included. */
+                days?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The days with at least one call, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceClientUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
