@@ -51,6 +51,7 @@ import { createAccess, Grants, platformPermissions } from '../src/platform/polic
 import {
   applyDataMigration,
   callListLines,
+  cancelMove,
   type DataMigrationStep,
   moveTenant,
   type RestoreReport,
@@ -397,12 +398,10 @@ async function emptyTarget(label: string): Promise<{ tenantId: string; membershi
     `Restore full target ${label} ${randomBytes(3).toString('hex')}`,
     'AE',
   );
-  const member = await addStaffMember(t.db, keys, {
-    tenantId: tenant.tenantId,
-    email: `restore-full-target-${++seq}@example.invalid`,
-  });
-  await grantPermissions(t.db, tenant.tenantId, { kind: 'membership', id: member.membershipId }, FULL);
-  return { tenantId: tenant.tenantId, membershipId: member.membershipId };
+  // its first admin, and nobody else: a move refuses a tenant with a second person (M12-02a)
+  const membershipId = tenant.adminMembershipId as string;
+  await grantPermissions(t.db, tenant.tenantId, { kind: 'membership', id: membershipId }, FULL);
+  return { tenantId: tenant.tenantId, membershipId };
 }
 
 // ---- states, worker, export, counters -----------------------------------------------------------------------------------
@@ -1058,6 +1057,11 @@ describe('isolation: a third tenant', () => {
     ];
     const before = await snapshot();
     await move(s, id, target.tenantId);
+    // M12-02a: a moved clinic is restored in place only after its move is cancelled
+    await cancelMove(
+      { db: t.db, clock },
+      { fromTenantId: s.tenantId, toTenantId: target.tenantId, confirm: true },
+    );
     await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
     expect(await snapshot()).toEqual(before);
     // and no row of the target carries one of the third tenant's ids

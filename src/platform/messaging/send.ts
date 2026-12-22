@@ -47,6 +47,11 @@
 // that far past. It also deletes every
 // outbox row past its `expires_at` (the bound on how long a recipient and a text are kept there).
 //
+// Erasure of the recipient (M12-21, `endSendsOfErased`): a send still `queued` ends `failed` with `recipient_erased`,
+// with no staff task and no alert. One already `pending` cannot be called back; it carries the same code, so whatever
+// the call answers it is never put back in the queue and makes no staff task. `requestSend` takes the sender lock
+// (raw-messages.ts), so a send asked for during an erasure is either ended by it or refused after it.
+//
 // Delivery status (`applyDeliveryStatus`) never moves backwards (`mergeStatus`), is matched by the provider's message
 // id inside the tenant (RLS), and a message that fails raises the alert (a transactional one also one staff task).
 //
@@ -57,8 +62,10 @@ import { AUTOMATION_CAPS, type ConversationFlagCode, DAY_MS, HOUR_MS } from '../
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx, type Updateable } from '../db/index.ts';
 import type { MessageAttemptStatus, MessageAttemptTable } from '../db/schema.ts';
+import { ProblemError } from '../http/problems.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { canSendTemplate, getConversation, getTemplate, isWindowOpen } from '../inbound/index.ts';
+import { tryLockSender } from '../inbound/raw-messages.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
 import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
@@ -297,6 +304,8 @@ export interface SendPath {
 }
 
 const HOUR = 3_600_000;
+/** the error code of a send whose recipient was erased before it was over (M12-21) */
+export const RECIPIENT_ERASED = 'recipient_erased';
 /** a transactional message or a reply older than this is no longer useful */
 const DEFAULT_DROP_MS = 24 * HOUR;
 /** a deferrable send the caller gave no drop time for */
@@ -611,6 +620,12 @@ export function createSendPath(deps: SendDeps): SendPath {
 
       // the checked key must be the recipient's own, before anything is looked up or written
       if (req.senderKey !== keyOfRecipient(req.to)) return refuse('recipient_mismatch');
+
+      // Before anything about the person is read: an erasure of this recipient runs before this or after it (M12-21).
+      // Never waited for: the caller may hold the Contact the erasure wants. A route answers 409 with Retry-After, a
+      // work item is retried.
+      if (!(await tryLockSender(tx, req.senderKey)))
+        throw new ProblemError('request_in_progress', undefined, 1);
 
       // a repeated request: the same attempt, nothing more is enqueued (whatever the checks would say now)
       if (key !== undefined) {
@@ -929,6 +944,49 @@ async function failAttempt(
 }
 
 /**
+ * End the unfinished sends among these attempts because their recipient was erased (M12-21), inside the erasure's
+ * transaction. The caller deletes their outbox rows. Returns how many were stopped before the call.
+ */
+export async function endSendsOfErased(
+  tx: TenantTx,
+  clock: Clock,
+  attemptIds: readonly string[],
+): Promise<number> {
+  if (attemptIds.length === 0) return 0;
+  // waits for a worker that is between its two transactions' writes; then sees what it wrote
+  const open = await tx.db
+    .selectFrom('inbound.message_attempt')
+    .select(['id', 'status'])
+    .where('id', 'in', [...attemptIds])
+    .where('status', 'in', ['queued', 'pending'])
+    .orderBy('id')
+    .forUpdate()
+    .execute();
+  for (const a of open)
+    await tx.db
+      .updateTable('inbound.message_attempt')
+      .set({
+        error_code: RECIPIENT_ERASED,
+        updated_at: clock.now(),
+        ...(a.status === 'queued' ? { status: 'failed' as const } : {}),
+      })
+      .where('id', '=', a.id)
+      .execute();
+  return open.filter((a) => a.status === 'queued').length;
+}
+
+/** Was this attempt's recipient erased while the call was out? Locks the attempt, so the answer holds. */
+async function recipientErased(tx: TenantTx, attemptId: string): Promise<boolean> {
+  const r = await tx.db
+    .selectFrom('inbound.message_attempt')
+    .select('error_code')
+    .where('id', '=', attemptId)
+    .forUpdate()
+    .executeTakeFirst();
+  return r?.error_code === RECIPIENT_ERASED;
+}
+
+/**
  * Was this send asked for before its appointment started, and has the appointment started now? `requestedAt` is the
  * attempt's own `created_at`, written once at the request: it never moves when the work item is retried or rescheduled.
  * Read under RLS in the item's tenant; a booking that cannot be read is left to the other checks (never a guess here).
@@ -1019,6 +1077,7 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
         'booking_id',
         'idempotency_key',
         'created_at',
+        'error_code',
       ])
       .where('id', '=', attemptId)
       .forUpdate()
@@ -1044,13 +1103,13 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
           .updateTable('inbound.message_attempt')
           .set({
             status: 'outcome_unknown',
-            error_code: 'reclaimed_while_pending',
+            error_code: a.error_code === RECIPIENT_ERASED ? RECIPIENT_ERASED : 'reclaimed_while_pending',
             updated_at: deps.clock.now(),
           })
           .where('id', '=', attemptId)
           .execute();
         await deps.outbox.discard?.(tx, attemptId);
-        await unknownOutcomeTask(deps, tx, a);
+        if (a.error_code !== RECIPIENT_ERASED) await unknownOutcomeTask(deps, tx, a);
         counter.inc({ category: a.category, outcome: 'outcome_unknown' });
         return {
           go: false,
@@ -1225,6 +1284,18 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
       if (claimed) await ctx.completeIn(tx);
       return { status: 'done' };
     }
+    const erased = await recipientErased(tx, attemptId);
+    if (refusal && erased) {
+      // nothing was sent and the person is gone: it ends here, whatever the refusal, with no task and no alert
+      await tx.db
+        .updateTable('inbound.message_attempt')
+        .set({ status: 'failed', updated_at: now })
+        .where('id', '=', attemptId)
+        .where('status', 'in', ['pending', 'outcome_unknown'])
+        .execute();
+      await deps.outbox.discard?.(tx, attemptId);
+      return { status: 'dropped', reason: RECIPIENT_ERASED };
+    }
     if (refusal && RETRYABLE.has(refusal.code)) {
       // nothing left: the attempt may run again
       await tx.db
@@ -1262,14 +1333,18 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
     // unknown: the message may be with the patient. Never retried by the platform.
     const moved = await tx.db
       .updateTable('inbound.message_attempt')
-      .set({ status: 'outcome_unknown', error_code: 'send_outcome_unknown', updated_at: now })
+      .set({
+        status: 'outcome_unknown',
+        error_code: erased ? RECIPIENT_ERASED : 'send_outcome_unknown',
+        updated_at: now,
+      })
       .where('id', '=', attemptId)
       .where('status', '=', 'pending')
       .executeTakeFirst();
     await deps.outbox.discard?.(tx, attemptId);
     // only the move out of `pending` makes the Task: a re-claim that got there first made it already
     unknownMoved = moved.numUpdatedRows === 1n;
-    if (unknownMoved)
+    if (unknownMoved && !erased)
       await unknownOutcomeTask(deps, tx, {
         id: attemptId,
         category: prepared.category,
@@ -1284,9 +1359,11 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
     ? 'accepted'
     : unknownOutcome
       ? 'outcome_unknown'
-      : refusal && RETRYABLE.has(refusal.code)
-        ? 'retry'
-        : 'failed';
+      : outcome.status === 'dropped'
+        ? RECIPIENT_ERASED
+        : refusal && RETRYABLE.has(refusal.code)
+          ? 'retry'
+          : 'failed';
   counter.inc({ category: prepared.category, outcome: result });
   log.info('messaging.send_result', {
     ref_type: 'message_attempt',
@@ -1346,8 +1423,10 @@ async function runSweep(deps: SendDeps, ctx: WorkContext): Promise<Outcome> {
     // outcome_unknown are never touched (status filter).
     const pastDrop = sql<boolean>`((a.drop_after is not null and a.drop_after <= ${graceCutoff})
               or (a.drop_after is null and a.created_at <= ${legacyCutoff}))`;
-    const rows = await sql<AttemptRow & { correlation_id: string | null; status: MessageAttemptStatus }>`
-      select a.id, a.category, a.connection_id, a.location_id, a.booking_id, a.status, w.correlation_id
+    const rows = await sql<
+      AttemptRow & { correlation_id: string | null; status: MessageAttemptStatus; error_code: string | null }
+    >`
+      select a.id, a.category, a.connection_id, a.location_id, a.booking_id, a.status, a.error_code, w.correlation_id
         from inbound.message_attempt a
         left join platform.work_item w on w.id = a.work_item_id
        where a.status in ('queued', 'pending')
@@ -1365,13 +1444,17 @@ async function runSweep(deps: SendDeps, ctx: WorkContext): Promise<Outcome> {
         // outbox row discarded, and the send is never called again.
         const moved = await tx.db
           .updateTable('inbound.message_attempt')
-          .set({ status: 'outcome_unknown', error_code: 'send_outcome_unknown', updated_at: now })
+          .set({
+            status: 'outcome_unknown',
+            error_code: r.error_code === RECIPIENT_ERASED ? RECIPIENT_ERASED : 'send_outcome_unknown',
+            updated_at: now,
+          })
           .where('id', '=', r.id)
           .where('status', '=', 'pending')
           .executeTakeFirst();
         if (moved.numUpdatedRows === 1n) {
           await deps.outbox.discard?.(tx, r.id);
-          await unknownOutcomeTask(deps, tx, r);
+          if (r.error_code !== RECIPIENT_ERASED) await unknownOutcomeTask(deps, tx, r);
           alerts.push({
             event: 'outcome_unknown',
             tenantId: tx.tenantId,

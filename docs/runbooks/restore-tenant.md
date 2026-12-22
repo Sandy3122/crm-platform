@@ -1,4 +1,4 @@
-# Runbook: restore or move a tenant (clinic) from its export (M11-12, M11-13, M11-18; PADR-021, PADR-058 D)
+# Runbook: restore or move a tenant (clinic) from its export (M11-12, M11-13, M11-18, M12-02a; PADR-021, PADR-058 D)
 
 A restore puts lost records of a clinic back from its own export. A move loads the export into a new, empty tenant.
 Both are operator commands (`npm run ops:restore-tenant`), need a ticket, and only add records: a live record is never
@@ -8,8 +8,9 @@ changed or deleted. They send no message and start no automation. That is also w
 
 - A finished export of the clinic (its id), the tenant id, your operator handle and the ticket (`OPS-1234`). Run on an
   operations host with the API's `CRM_DB_*` and file storage settings.
-- Stop what caused the damage first. Then put the clinic in maintenance (for a move: the new tenant; the old one must be
-  in maintenance or suspended):
+- Stop what caused the damage first. Then put the clinic in maintenance (for a move: both the old and the new tenant). A
+  suspended old clinic is refused (`source_suspended`), because it still sends reminders: reactivate it, then start
+  maintenance:
 
 ```
 npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> --operator <you> --ticket <OPS-1234> --confirm
@@ -24,6 +25,18 @@ npm run ops:restore-tenant -- move --from <old id> --to <new id> --export <expor
 
 Without `--confirm` it checks everything and prints how many records it would load. Add `--confirm` to load.
 
+- **A move closes the old clinic for good.** Before anything is written in the new tenant, the old one is marked as moved
+  out: it can no longer be reopened or suspended, only offboarded, and its reminders and unsent messages for coming visits
+  are ended. So the two tenants can never both send. If the run stops, nobody sends: run it again.
+- **The new tenant must be new and empty** (`target_not_new`): made for this move, put in maintenance once, never opened, no
+  records, no WhatsApp or Meta connection, no published workflow and no person besides its first admin. If you see this, check `--to` first: it may be another clinic. Nothing was changed.
+- The new tenant cannot be opened before the move says "Done" (`move_unfinished`): until then it holds only a part of the clinic.
+- If the run stops after the old clinic was marked, the command says that the old clinic is closed. Two ways out: run the same
+  move again until it says "Done", or cancel the move (step 5).
+- The command prints the ids of the coming visits whose reminder or message it ended. Give this list to the clinic together with
+  the call list. To see it again, run the same move or, after a cancel, the same `cancel-move` again.
+- `work_in_flight`: a worker still held a message or reminder of the old clinic. Run the same command again after a few
+  minutes; when a worker died, after about 20 minutes. The clock of the machine you work on must be right.
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
 - The output also names what is never restored (people are invited again, connections connected again) and role
   assignments an administrator must review.
@@ -62,3 +75,41 @@ npm run ops:tenant-lifecycle -- end-maintenance --tenant <id> --reason <code> --
 ```
 
 Search, custom field filters and reports are rebuilt by the worker after maintenance ends.
+
+After a move, start the offboarding of the old clinic (`docs/runbooks/offboard-tenant.md`) only when the new one is open
+and the clinic has confirmed its records. It starts from maintenance; do not try to reopen the old clinic first.
+
+## 5. Cancel a move
+
+Possible only while the new tenant has never left maintenance since the move began (`target_opened` otherwise), and before
+the offboarding of the old clinic has begun:
+
+```
+npm run ops:restore-tenant -- cancel-move --from <old id> --to <new id> --operator <you> --ticket <OPS-1234> --confirm
+```
+
+- The new tenant can then only be offboarded. To move the clinic later, make another new tenant.
+- The old clinic stays in maintenance. **The reminders and unsent messages the move ended do not come back.** Until M12-02c
+  is built, the clinic must check every coming visit by hand before you reopen it (step 4).
+- The command prints the ids of those visits. A dry run, and running it again, print the same list.
+- `wrong_way_round`: `--from` is always the old clinic, `--to` the new tenant. The command prints where both stand.
+- `cancel_unfinished`: a cancel stopped half way. Finish it with `cancel-move`; do not make a new tenant.
+- If the command stops half way, neither tenant can be opened. Run the same command again.
+- Never clear the mark by SQL: the database cannot see whether the new tenant is still closed.
+
+## 6. Restoring the database itself
+
+After **any** restore of the whole database to an earlier point (a snapshot, a point in time or a logical backup), and before the
+API is opened again, give every change feed a new id. Without this, partners silently miss changes; with it, each one is told to
+read in full once:
+
+```
+npm run ops:renew-feed -- --all --operator <you> --ticket <OPS-1234> --confirm
+```
+
+A restore or move of one tenant (steps 1 to 5) does not need it.
+
+From a logical backup:
+
+A data-only restore of `platform.tenant` (`pg_restore --data-only`) needs `--disable-triggers`, run as a superuser. The insert guard
+of migration 000073 refuses every tenant row that is not new, so without it moved clinics and most existing ones do not load.

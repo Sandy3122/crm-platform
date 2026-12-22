@@ -279,7 +279,7 @@ export function buildServer(deps: {
     ...(usage ? { usage } : {}),
   });
   registerLocationRoutes(app, pipeline, clock);
-  registerChangeFeedRoutes(app, pipeline);
+  registerChangeFeedRoutes(app, pipeline, log);
   registerReportRoutes(app, {
     pipeline,
     clock,

@@ -33,6 +33,7 @@ import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute, createWhatsAppConnection, registerTemplate } from '../src/platform/inbound/index.ts';
+import { lockSendersAlone } from '../src/platform/inbound/raw-messages.ts';
 import { PLANS } from '../src/platform/limits/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import {
@@ -462,6 +463,53 @@ describe('M6-10 send_message: the reminder goes through the one send path', () =
     void startsAt;
     void bookingId;
   });
+
+  // M12-21: an erasure holds its person's sender lock, and a send never waits for it. Whichever of the two attendees is
+  // held, the whole step rolls back and is tried again, so neither is missed and neither is messaged twice.
+  it.each([0, 1])(
+    'a step that meets the erasure of attendee %i is tried again: one message each',
+    async (held) => {
+      const w = await world(`erasure-lock-${held}`);
+      const people = [await person(w, 'Amal Test'), await person(w, 'Bilal Test')];
+      const { due } = await setup(w, reminder(), people);
+      const number = await t.db.withTenant(
+        w.tenantId,
+        async (tx) => (await listContactPoints(tx, people[held] as string))[0]?.value as string,
+      );
+      let locked = () => {};
+      let release = () => {};
+      const isLocked = new Promise<void>((r) => {
+        locked = r;
+      });
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const erasure = t.db.withTenant(w.tenantId, async (tx) => {
+        await lockSendersAlone(tx, [number]);
+        locked();
+        await gate;
+      });
+      try {
+        await Promise.race([isLocked, erasure]);
+        await runStep(w, due);
+        expect(await attempts(w)).toHaveLength(0);
+        expect(w.sim.controls.messages).toHaveLength(0);
+        expect((await runs(w)).map((r) => r.state)).not.toContain('completed');
+      } finally {
+        release();
+        await erasure;
+      }
+      await runStep(w, new Date(due.getTime() + 5 * MIN));
+      await runStep(w, new Date(due.getTime() + 10 * MIN)); // nothing is left to send a second time
+      expect((await runs(w)).map((r) => `${r.state}:${r.reason}`)).toEqual(['completed:null']);
+      expect((await attempts(w)).map((r) => r.status)).toEqual(['accepted', 'accepted']);
+      const names = w.sim.controls.messages.map((m) =>
+        m.request.content.kind === 'template' ? m.request.content.bodyValues.name : undefined,
+      );
+      expect(names.sort()).toEqual(['Amal', 'Bilal']);
+      expect(await tasks(w)).toHaveLength(0);
+    },
+  );
 
   it('the run history and the action log hold no name, number or template value', async () => {
     const w = await world('privacy');
