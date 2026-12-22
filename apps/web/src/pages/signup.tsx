@@ -210,7 +210,15 @@ export function Component() {
   useEffect(() => {
     if (!send.error) return;
     if (summary) summaryRef.current?.focus();
-    else focusFirstInvalid();
+    else {
+      // Enter in the field the server then refuses: focus is already there and nothing would be read
+      const first = detailsForm.current?.querySelector<HTMLElement>(
+        'input[data-invalid], [data-invalid] > button',
+      );
+      const field = DETAILS_ORDER.find((f) => fieldProblem(f));
+      if (first && field && document.activeElement === first) announce(fieldProblem(field) ?? '');
+      first?.focus();
+    }
     if (shownCodes.country === 'not_offered') void options.refetch(); // the list changed: read it again
   }, [send.error]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: as above

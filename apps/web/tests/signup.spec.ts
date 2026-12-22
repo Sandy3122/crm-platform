@@ -176,6 +176,22 @@ base.describe('signup pages', () => {
     await expect.poll(async () => (await heard(page)).filter((m) => refusal.test(m))).toHaveLength(2);
   });
 
+  base('a refusal of the e-mail field by the server, after Enter in that field, is announced', async ({ page, context }) => {
+    await mockApi(page, {});
+    await fakeSignup(page, context, {
+      start: [{ status: 400, body: { code: 'validation', status: 400, errors: [{ field: 'email', code: 'format' }] } }],
+    });
+    await page.goto('/signup');
+    await page.getByLabel('Clinic name').fill(CLINIC);
+    await page.getByRole('button', { name: /Country/ }).click();
+    await page.getByRole('option', { name: 'India' }).click();
+    await page.getByLabel('Your work e-mail').fill(EMAIL);
+    await recordAnnouncements(page);
+    await page.keyboard.press('Enter');
+    await expect(page.getByLabel('Your work e-mail')).toBeFocused();
+    await expect.poll(() => heard(page)).toEqual(['Check the format of this field.']);
+  });
+
   base('sign-in and signup link to each other', async ({ page, context }) => {
     await mockApi(page, {});
     await fakeSignup(page, context);
