@@ -601,7 +601,7 @@ network rules of the worker must cover it (go-live item 93 in `docs/status/STAGE
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-12b Webhook endpoints: tables, permission, keys, routes
-Status: todo · Depends on: M12-12a, M12-07 · Migration: yes · Decisions: PADR-043, 050, 022, 041, 044
+Status: in progress (Claude Code, 2026-12-23; branch `m12-12b-webhook-endpoints`; waits for the migration slot and M12-07) · Depends on: M12-12a, M12-07 · Migration: yes · Decisions: PADR-043, 050, 022, 041, 044
 Steps: one migration with tenant tables for endpoints, their subscriptions (record type and change type) and deliveries;
 permission `webhooks.manage`; routes to create, list, read, change, rotate the key and delete; plan cap through
 `src/platform/limits`; keys in the secret store, the HMAC secret shown once, the Ed25519 public key shown with its key id;
