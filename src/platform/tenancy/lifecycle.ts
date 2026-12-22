@@ -1,0 +1,495 @@
+// The tenant lifecycle commands (PADR-031, PADR-021, PADR-098; M11-08): suspend, reactivate, extend a suspension, start
+// and end maintenance. A person's decision, never automatic: only a platform operator runs them, through
+// tools/ops/tenant-lifecycle.ts, with an operator handle, a ticket and a reason code (short codes, never free text).
+//
+// Three layers say the same matrix (one row per command below):
+//   1. here, before anything is written (`TransitionRefused` `illegal_transition`), on a dry run too;
+//   2. the write itself, as the provisioning role, names the state and mode it expects (a race changes 0 rows: refused);
+//   3. the database: the restrictive `provisioner_lifecycle` policy and the `tenant_lifecycle_guard` trigger refuse any
+//      other pair the provisioning role tries (migration 000067).
+// Maintenance is the `mode` column (PADR-031: a flag orthogonal to the state); it is entered and left only while the
+// tenant is active, and a suspended tenant is never put into maintenance (nor a tenant in maintenance suspended).
+//
+// Each command writes the tenant row and ONE audit row in one provisioning transaction (codes, ids and a date only).
+// The provisioning role cannot write the work queue, so the administrators' notice (an admin_alert Task and one e-mail
+// per administrator, `TENANT_LIFECYCLE_NOTICE_KIND`) is queued right after, as the tenant; a failure there is logged and
+// answered `notified: false`, never undoing the operator's decision. Nothing here ever runs by itself: day 30 of a
+// suspension only puts the tenant on the decision-due list (src/platform/billing/renewal.ts).
+import { type AuditValue, audit } from '../audit/index.ts';
+import { WORKFLOW_TIMER_KIND } from '../automation/engine.ts';
+import { type Clock, systemClock } from '../clock/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
+import { type IdentityKeys, staffSignInEmailsIn } from '../identity/index.ts';
+import { isUuid, uuidv7 } from '../ids.ts';
+import { createLogger } from '../log/index.ts';
+import type { LifecycleNoticeKind, Mailer } from '../mail/index.ts';
+import { SEND_KIND } from '../messaging/send.ts';
+import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
+import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+
+export const TENANT_LIFECYCLE_NOTICE_KIND = 'tenant.lifecycle_notice';
+/** PADR-031: a person decides about a suspended tenant this many days after the suspension began */
+export const SUSPENSION_DECISION_DAYS = 30;
+/** the longest single extension an operator may give (a longer one is several decisions, each audited) */
+export const MAX_EXTENSION_DAYS = 365;
+/** who is told: the tenant's administrators (roles.manage tenant-wide is the Tenant admin role's own permission) */
+const ADMIN_PERMISSION = 'roles.manage';
+const DAY_MS = 24 * 3_600_000;
+const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const E164 = /^\+[1-9][0-9]{6,14}$/;
+/** the guard trigger's name for "suspended without a clinic phone" (migration 000067), re-checked in the write */
+const CLINIC_PHONE_REQUIRED = 'tenant_clinic_phone_required';
+const NOTICE_KEY = /^(tenant_suspended|tenant_reactivated|maintenance_ended):([0-9a-f-]{36})$/;
+
+export type LifecycleCommand = 'suspend' | 'reactivate' | 'extend' | 'start_maintenance' | 'end_maintenance';
+type State = 'provisioning' | 'active' | 'suspended' | 'offboarding' | 'deleted';
+type Mode = 'normal' | 'maintenance';
+/** what an operator sees: the state, or `maintenance` for an active tenant in maintenance */
+export type Phase = State | 'maintenance';
+
+interface Row {
+  from: { state: State; mode: Mode };
+  to: { state: State; mode: Mode };
+  action: string;
+  notice: LifecycleNoticeKind | null;
+}
+/** The allowed-transition matrix: each command from exactly one (state, mode), to exactly one. */
+export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
+  suspend: {
+    from: { state: 'active', mode: 'normal' },
+    to: { state: 'suspended', mode: 'normal' },
+    action: 'tenant.suspended',
+    notice: 'tenant_suspended',
+  },
+  reactivate: {
+    from: { state: 'suspended', mode: 'normal' },
+    to: { state: 'active', mode: 'normal' },
+    action: 'tenant.reactivated',
+    notice: 'tenant_reactivated',
+  },
+  extend: {
+    from: { state: 'suspended', mode: 'normal' },
+    to: { state: 'suspended', mode: 'normal' },
+    action: 'tenant.suspension_extended',
+    notice: null,
+  },
+  start_maintenance: {
+    from: { state: 'active', mode: 'normal' },
+    to: { state: 'active', mode: 'maintenance' },
+    action: 'tenant.maintenance_started',
+    // no notice: its admin_alert Task would be a write into a tenant that may be being restored or moved while in
+    // maintenance; the maintenance banner (M11-16) tells administrators instead. Ending maintenance is told.
+    notice: null,
+  },
+  end_maintenance: {
+    from: { state: 'active', mode: 'maintenance' },
+    to: { state: 'active', mode: 'normal' },
+    action: 'tenant.maintenance_ended',
+    notice: 'maintenance_ended',
+  },
+};
+
+export type TransitionRefusal = 'illegal_transition' | 'clinic_phone_missing' | 'unknown_tenant';
+
+export class TransitionRefused extends Error {
+  readonly code: TransitionRefusal;
+  constructor(code: TransitionRefusal) {
+    super(`tenant lifecycle command refused: ${code}`);
+    this.code = code;
+    this.name = 'TransitionRefused';
+  }
+}
+
+export interface LifecycleInput {
+  tenantId: string;
+  /** a reason code (e.g. non_payment, paid, upgrade): a short code, never free text */
+  reason: string;
+  /** the operator's handle, never a name or an e-mail address */
+  operator: string;
+  /** the support ticket that asked for this */
+  ticket: string;
+  clock?: Clock;
+  /** the registry the notice kind is registered in (the notice is queued through it) */
+  registry: WorkRegistry;
+}
+
+export interface LifecycleResult {
+  command: LifecycleCommand;
+  tenantId: string;
+  from: Phase;
+  to: Phase;
+  /** the decision day after a suspend or an extension; null otherwise */
+  decisionDueOn: string | null;
+  /** whether the administrators' notice was queued (false: logged; the change itself stands) */
+  notified: boolean;
+}
+
+const phaseOf = (state: State, mode: Mode): Phase =>
+  state === 'active' && mode === 'maintenance' ? 'maintenance' : state;
+const dayOf = (d: Date): string => d.toISOString().slice(0, 10);
+
+function checkActor(input: { tenantId: string; reason: string; operator: string; ticket: string }): void {
+  if (!isUuid(input.tenantId)) throw new Error('tenant id must be a uuid');
+  if (!CODE.test(input.reason) || !CODE.test(input.operator) || !CODE.test(input.ticket))
+    throw new Error('reason, operator and ticket must be short codes (letters, digits, . _ : -)');
+}
+
+/** The tenant's state and mode, read as the dispatcher (ids, state and mode only); null when no such tenant exists. */
+async function currentOf(db: Database, tenantId: string): Promise<{ state: State; mode: Mode } | null> {
+  const row = await db.withDispatcher(({ db: d }) =>
+    d.selectFrom('platform.tenant').select(['state', 'mode']).where('id', '=', tenantId).executeTakeFirst(),
+  );
+  return row ? { state: row.state, mode: row.mode } : null;
+}
+
+/**
+ * Whether `command` may run now (the dry run's answer and every command's first step); writes nothing. Refused
+ * `unknown_tenant` (no such tenant), `illegal_transition` (not in the matrix) or, for suspend, `clinic_phone_missing`
+ * (the holding reply needs the clinic's phone, PADR-031 recorded change).
+ */
+export async function checkTransition(
+  db: Database,
+  command: LifecycleCommand,
+  tenantId: string,
+): Promise<{ from: Phase; to: Phase }> {
+  if (!isUuid(tenantId)) throw new TransitionRefused('unknown_tenant');
+  const row = LIFECYCLE_MATRIX[command];
+  const now = await currentOf(db, tenantId);
+  if (!now) throw new TransitionRefused('unknown_tenant');
+  if (now.state !== row.from.state || now.mode !== row.from.mode)
+    throw new TransitionRefused('illegal_transition');
+  if (command === 'suspend') {
+    const phone = await db.withTenant(tenantId, async (tx) =>
+      tx.db.selectFrom('platform.tenant').select('clinic_phone').executeTakeFirst(),
+    );
+    if (!phone?.clinic_phone) throw new TransitionRefused('clinic_phone_missing');
+  }
+  return { from: phaseOf(now.state, now.mode), to: phaseOf(row.to.state, row.to.mode) };
+}
+
+async function run(
+  db: Database,
+  command: LifecycleCommand,
+  input: LifecycleInput,
+  write: (tx: TenantTx, now: Date) => Promise<{ updated: boolean; decisionDueOn: string | null }>,
+  extra: Record<string, AuditValue> = {},
+): Promise<LifecycleResult> {
+  checkActor(input);
+  const clock = input.clock ?? systemClock;
+  const row = LIFECYCLE_MATRIX[command];
+  const { from, to } = await checkTransition(db, command, input.tenantId);
+  const now = clock.now();
+  const correlationId = uuidv7();
+  let decisionDueOn: string | null = null;
+  try {
+    await db.withProvisioner(input.tenantId, async (tx) => {
+      const w = await write(tx, now);
+      // the expected state and mode were gone (another command won a race): nothing was written
+      if (!w.updated) throw new TransitionRefused('illegal_transition');
+      decisionDueOn = w.decisionDueOn;
+      // ONE audit row: codes, ids and a date only (PADR-053); never the clinic phone or a person
+      await audit(tx, {
+        actorType: 'operator',
+        actorId: null,
+        action: row.action,
+        entityType: 'tenant',
+        entityId: input.tenantId,
+        correlationId,
+        data: {
+          operator: input.operator,
+          ticket: input.ticket,
+          reason: input.reason,
+          from,
+          to,
+          ...(decisionDueOn !== null ? { decision_due_on: decisionDueOn } : {}),
+          ...extra,
+        },
+      });
+    });
+  } catch (e) {
+    // the database's own refusal (the guard trigger or the policy's check) is the same answer as the matrix's
+    if ((e as { code?: unknown }).code === '23514')
+      throw new TransitionRefused(
+        (e as { constraint?: unknown }).constraint === CLINIC_PHONE_REQUIRED
+          ? 'clinic_phone_missing'
+          : 'illegal_transition',
+      );
+    throw e;
+  }
+  let notified = row.notice === null;
+  if (row.notice !== null) {
+    const notice = row.notice;
+    try {
+      await db.withTenant(input.tenantId, (tx) =>
+        enqueue(tx, input.registry, clock, {
+          kind: TENANT_LIFECYCLE_NOTICE_KIND,
+          correlationId,
+          dedupeKey: `${notice}:${uuidv7()}`,
+        }),
+      );
+      notified = true;
+    } catch (e) {
+      createLogger({ clock })
+        .with({ tenantId: input.tenantId, correlationId })
+        .warn('tenant.lifecycle_notice_failed', { error_code: errorCode(e), reason_code: notice });
+    }
+  }
+  return { command, tenantId: input.tenantId, from, to, decisionDueOn, notified };
+}
+
+const errorCode = (e: unknown): string => {
+  const c = (e as { code?: unknown }).code;
+  return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
+};
+
+const updated = (r: { rows: unknown[] }) => r.rows.length === 1;
+
+/** active -> suspended: suspended_at = now, decision_due_on = now + 30 days. Refused without a clinic phone. */
+export function suspend(db: Database, input: LifecycleInput): Promise<LifecycleResult> {
+  return run(db, 'suspend', input, async (tx, now) => {
+    const due = dayOf(new Date(now.getTime() + SUSPENSION_DECISION_DAYS * DAY_MS));
+    const r = await sql`
+      update platform.tenant
+         set state = 'suspended', state_changed_at = ${now}, suspended_at = ${now}, decision_due_on = ${due}::date
+       where id = ${input.tenantId} and state = 'active' and mode = 'normal'
+      returning id`.execute(tx.db);
+    return { updated: updated(r), decisionDueOn: due };
+  });
+}
+
+/** suspended -> active: suspended_at and decision_due_on cleared (a stale date would list an active tenant). */
+export function reactivate(db: Database, input: LifecycleInput): Promise<LifecycleResult> {
+  return run(db, 'reactivate', input, async (tx, now) => {
+    const r = await sql`
+      update platform.tenant
+         set state = 'active', state_changed_at = ${now}, suspended_at = null, decision_due_on = null
+       where id = ${input.tenantId} and state = 'suspended' and mode = 'normal'
+      returning id`.execute(tx.db);
+    return { updated: updated(r), decisionDueOn: null };
+  });
+}
+
+/** suspended stays suspended; decision_due_on moves `days` later (from today when none was set). */
+export function extendSuspension(
+  db: Database,
+  input: LifecycleInput & { days: number },
+): Promise<LifecycleResult> {
+  const { days } = input;
+  if (!Number.isSafeInteger(days) || days < 1 || days > MAX_EXTENSION_DAYS)
+    return Promise.reject(new Error(`days must be a whole number from 1 to ${MAX_EXTENSION_DAYS}`));
+  return run(
+    db,
+    'extend',
+    input,
+    async (tx, now) => {
+      const r = await sql<{ due: string }>`
+        update platform.tenant
+           set decision_due_on = coalesce(decision_due_on, ${dayOf(now)}::date) + ${days}::int
+         where id = ${input.tenantId} and state = 'suspended' and mode = 'normal'
+        returning decision_due_on::text as due`.execute(tx.db);
+      return { updated: r.rows.length === 1, decisionDueOn: r.rows[0]?.due ?? null };
+    },
+    { days },
+  );
+}
+
+/** active (normal) -> active (maintenance): maintenance_since = now. */
+export function startMaintenance(db: Database, input: LifecycleInput): Promise<LifecycleResult> {
+  return run(db, 'start_maintenance', input, async (tx, now) => {
+    const r = await sql`
+      update platform.tenant set mode = 'maintenance', maintenance_since = ${now}
+       where id = ${input.tenantId} and state = 'active' and mode = 'normal'
+      returning id`.execute(tx.db);
+    return { updated: updated(r), decisionDueOn: null };
+  });
+}
+
+/** active (maintenance) -> active (normal): maintenance_since cleared. */
+export function endMaintenance(db: Database, input: LifecycleInput): Promise<LifecycleResult> {
+  return run(db, 'end_maintenance', input, async (tx) => {
+    const r = await sql`
+      update platform.tenant set mode = 'normal', maintenance_since = null
+       where id = ${input.tenantId} and state = 'active' and mode = 'maintenance'
+      returning id`.execute(tx.db);
+    return { updated: updated(r), decisionDueOn: null };
+  });
+}
+
+/**
+ * Sets (or clears, with null) the clinic phone the holding reply names (M11-07), so a tenant can be suspended. Written
+ * as the provisioning role with ONE audit row; the number itself is never in the audit row (a set/cleared flag only).
+ * Refused `unknown_tenant` unless the tenant is active or suspended. `confirm: false` checks only.
+ */
+export async function setClinicPhone(
+  db: Database,
+  input: {
+    tenantId: string;
+    phone: string | null;
+    operator: string;
+    ticket: string;
+    confirm: boolean;
+    clock?: Clock;
+  },
+): Promise<{ applied: boolean }> {
+  checkActor({ ...input, reason: 'clinic_phone' });
+  if (input.phone !== null && !E164.test(input.phone))
+    throw new Error('the clinic phone must be in E.164 form, e.g. +97145550142');
+  const now = await currentOf(db, input.tenantId);
+  if (!now || (now.state !== 'active' && now.state !== 'suspended'))
+    throw new TransitionRefused('unknown_tenant');
+  if (!input.confirm) return { applied: false };
+  const phone = input.phone;
+  await db.withProvisioner(input.tenantId, async (tx) => {
+    const r =
+      await sql`update platform.tenant set clinic_phone = ${phone} where id = ${input.tenantId} returning id`.execute(
+        tx.db,
+      );
+    if (r.rows.length !== 1) throw new TransitionRefused('unknown_tenant');
+    await audit(tx, {
+      actorType: 'operator',
+      actorId: null,
+      action: 'tenant.clinic_phone_set',
+      entityType: 'tenant',
+      entityId: input.tenantId,
+      correlationId: uuidv7(),
+      data: { operator: input.operator, ticket: input.ticket, cleared: phone === null },
+    });
+  });
+  return { applied: true };
+}
+
+export interface ImpactPreview {
+  /** patient messages that still go out while suspended (transactional sends) or automation steps, due in 7 days */
+  remindersDueNext7Days: number;
+  /** Conversations with status open */
+  openConversations: number;
+  /** every send waiting in the queue, any category */
+  queuedSends: number;
+}
+
+/** What the preview needs from modules the platform cannot import; the composition root passes them in. */
+export interface ImpactPorts {
+  /** the Conversation module's count of the tenant's open Conversations (a number only) */
+  openConversations: (tx: TenantTx) => Promise<number>;
+}
+
+/**
+ * What a suspension would touch, counts only (PADR-031 recorded change: "the impact before confirming"): never a name,
+ * a phone or a message. Read as the tenant; writes nothing. The work queue is the platform's own table; the open
+ * Conversations come through the Conversation module's count (`ports`), never its tables.
+ */
+export async function previewImpact(
+  db: Database,
+  tenantId: string,
+  clock: Clock,
+  ports: ImpactPorts,
+): Promise<ImpactPreview> {
+  if (!isUuid(tenantId)) throw new TransitionRefused('unknown_tenant');
+  const now = clock.now();
+  const horizon = new Date(now.getTime() + 7 * DAY_MS);
+  return db.withTenant(tenantId, async (tx) => {
+    const r = await sql<{ reminders: string; sends: string }>`
+      select
+        (select count(*) from platform.work_item w
+          where w.state in ('ready', 'claimed') and w.not_before <= ${horizon}
+            and ((w.kind = ${SEND_KIND} and w.runs_when_suspended) or w.kind = ${WORKFLOW_TIMER_KIND}))::text
+          as reminders,
+        (select count(*) from platform.work_item w
+          where w.state in ('ready', 'claimed') and w.kind = ${SEND_KIND})::text as sends`.execute(tx.db);
+    const row = r.rows[0];
+    return {
+      remindersDueNext7Days: Number(row?.reminders ?? 0),
+      openConversations: await ports.openConversations(tx),
+      queuedSends: Number(row?.sends ?? 0),
+    };
+  });
+}
+
+/** Makes the admin_alert Task (the composition root injects the Task module's sink; the platform cannot import it). */
+export type NotifyAdmins = (
+  tx: TenantTx,
+  notice: { code: string; key: string; data?: Record<string, number | string> },
+) => Promise<void>;
+
+export interface LifecycleNoticeDeps {
+  clock: Clock;
+  registry: () => WorkRegistry;
+  /** absent (a process that only enqueues): an item that runs there ends dead `mail_not_configured` */
+  mailer?: Mailer | undefined;
+  /** the identity keys that open a recipient's stored address; absent: as for the mailer */
+  keys?: IdentityKeys | undefined;
+  /** the staff web app's origin; the notice links to it */
+  appOrigin: string;
+  notifyAdmins: NotifyAdmins;
+}
+
+/**
+ * The lifecycle notice kind: ONE item per command, its dedupe key `<notice code>:<uuid>` (a code and an id). It mails
+ * every administrator (addresses read at send time, never stored in the item), then, with its completion, makes ONE
+ * admin_alert Task titled with the notice code (keyed by the item, so a retry never makes a second). The API, the
+ * worker and the operator tool register it.
+ */
+export function lifecycleKinds(deps: LifecycleNoticeDeps): WorkKind[] {
+  const catalogue = platformPermissions();
+  return [
+    {
+      name: TENANT_LIFECYCLE_NOTICE_KIND,
+      pool: 'a', // an external write (the mail provider); lowest priority so it never delays a patient's message
+      priority: 3,
+      orderingKey: 'none',
+      // a notice older than three days says nothing the administrator has not seen on the screen by then
+      expiry: { kind: 'after', ms: 3 * DAY_MS },
+      // the suspension notice must reach a suspended tenant's administrators; in maintenance (no tenant writes) it
+      // waits and goes on reopening
+      pause: { maintenance: 'hold', suspended: 'run' },
+      retry: { maxAttempts: 5, baseDelayMs: 60_000, maxDelayMs: 3_600_000 },
+      // the SMTP sender's own timeouts add up to 40 s per mail; a handful of administrators fits well inside
+      leaseMs: 180_000,
+      timeoutMs: 120_000,
+      deadLetterOwner: 'platform_operations',
+      handler: async (ctx) => {
+        const { mailer, keys } = deps;
+        if (!mailer || !keys) return { status: 'dead', errorCode: 'mail_not_configured' };
+        // read first: details() opens its own transaction
+        const { correlationId } = await ctx.details();
+        const prepared = await ctx.inTenant(async (tx) => {
+          const item = await tx.db
+            .selectFrom('platform.work_item')
+            .select('dedupe_key')
+            .where('id', '=', ctx.item.id)
+            .executeTakeFirst();
+          const m = NOTICE_KEY.exec(item?.dedupe_key ?? '');
+          if (!m || !isUuid(m[2] as string)) return null;
+          const addresses = await staffSignInEmailsIn(
+            tx,
+            keys,
+            await tenantWideHolders(tx, deps.clock, catalogue, ADMIN_PERMISSION),
+          );
+          return {
+            kind: m[1] as LifecycleNoticeKind,
+            noticeId: m[2] as string,
+            to: [...addresses.values()].filter((a): a is string => a !== null),
+          };
+        });
+        if (!prepared) return { status: 'dead', errorCode: 'bad_work_item' };
+        // after the read transaction: a slow mail server never holds a database transaction. A failure rejects with an
+        // event code only; the item is retried (an administrator already mailed may get it again: at least once)
+        const facts = { link: `${new URL(deps.appOrigin).origin}/` };
+        for (const to of prepared.to) await mailer.sendAdminNotice({ to, kind: prepared.kind, facts });
+        return ctx.inTenant(async (tx) => {
+          await deps.notifyAdmins(tx, { code: prepared.kind, key: `tenant_lifecycle:${prepared.noticeId}` });
+          await audit(tx, {
+            actorType: 'system',
+            actorId: null,
+            action: 'tenant.lifecycle_notice_mailed',
+            entityType: 'tenant',
+            correlationId,
+            data: { notice: prepared.kind, recipients: prepared.to.length },
+          });
+          await ctx.completeIn(tx);
+          return { status: 'done' as const };
+        });
+      },
+    },
+  ];
+}

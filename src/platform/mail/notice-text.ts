@@ -3,7 +3,15 @@
 // product name, the limit in words, the percentage, the grace end and a link. Never the tenant's name, a person, an
 // amount or anything a tenant typed; a limit code this file does not know is named "a plan limit", never echoed.
 // M11-06 (PADR-097 point 5): the renewal reminders say the product name, the end date and a link, nothing else.
-import type { RenewalNoticeFacts, RenewalNoticeKind, UsageNoticeFacts, UsageNoticeKind } from './types.ts';
+// M11-08 (PADR-031): the lifecycle notices say the product name, what changed and a link, nothing else (never the reason).
+import type {
+  LifecycleNoticeFacts,
+  LifecycleNoticeKind,
+  RenewalNoticeFacts,
+  RenewalNoticeKind,
+  UsageNoticeFacts,
+  UsageNoticeKind,
+} from './types.ts';
 
 const LIMIT_WORDS: Record<string, string> = {
   automation_actions_month: 'automation actions this month',
@@ -27,13 +35,35 @@ const RENEWAL_DAYS: Record<RenewalNoticeKind, string> = {
   renewal_1: '1 day',
 };
 
+const LIFECYCLE: Record<LifecycleNoticeKind, (product: string) => { subject: string; body: string }> = {
+  tenant_suspended: (p) => ({
+    subject: `${p}: your account is suspended`,
+    body: 'Your account is suspended. Administrators can still sign in to read and export data; other staff cannot sign in.\n\nBooking reminders and confirmations to patients still go out. Marketing messages and automations that are not about a booking are paused.\n\nTo resolve this, contact support.',
+  }),
+  tenant_reactivated: (p) => ({
+    subject: `${p}: your account is active again`,
+    body: 'Your account is active again. Staff can sign in and work as usual.',
+  }),
+  maintenance_ended: (p) => ({
+    subject: `${p}: maintenance has ended`,
+    body: 'Maintenance on your account has ended. Staff can work as usual.',
+  }),
+};
+
 type NoticeContent =
   | { kind: UsageNoticeKind; facts: UsageNoticeFacts }
-  | { kind: RenewalNoticeKind; facts: RenewalNoticeFacts };
+  | { kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
+  | { kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts };
 const isRenewal = (m: NoticeContent): m is { kind: RenewalNoticeKind; facts: RenewalNoticeFacts } =>
   Object.hasOwn(RENEWAL_DAYS, m.kind);
+const isLifecycle = (m: NoticeContent): m is { kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts } =>
+  Object.hasOwn(LIFECYCLE, m.kind);
 
 export function adminNoticeText(product: string, mail: NoticeContent): { subject: string; text: string } {
+  if (isLifecycle(mail)) {
+    const { subject, body } = LIFECYCLE[mail.kind](product);
+    return { subject, text: `${body}\n\nSign in at\n${mail.facts.link}\n` };
+  }
   if (isRenewal(mail)) {
     const { facts } = mail;
     const ends = DAY.test(facts.endsOn) ? facts.endsOn : null;

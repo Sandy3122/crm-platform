@@ -66,6 +66,7 @@ import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
+import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { configuredMailer } from './mailer.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
@@ -126,6 +127,13 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   });
   // M11-06: the renewal reminders: the daily sweep and the e-mail items, sent here (addresses read at send time)
   registerBillingNotices(runtime, {
+    clock,
+    mailer: d.mailer,
+    keys: config.identity,
+    appOrigin: passkeySite(config.webauthn, config.production).origin,
+  });
+  // M11-08: the lifecycle notices (suspended, reactivated, maintenance started and ended), sent here
+  registerLifecycleNotices(runtime.registry, {
     clock,
     mailer: d.mailer,
     keys: config.identity,

@@ -1030,3 +1030,16 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
     });
   return { conversations: rows.length, message_bodies: bodies.length, identifiers: gone.length };
 };
+
+/**
+ * How many of the tenant's Conversations are open: a number only (M11-08, the suspension impact preview). The platform's
+ * lifecycle command receives this through the composition root; it never reads this module's tables itself.
+ */
+export async function countOpenConversations(tx: TenantTx): Promise<number> {
+  const r = await tx.db
+    .selectFrom('conversation.conversation')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('status', '=', 'open')
+    .executeTakeFirst();
+  return Number(r?.n ?? 0);
+}

@@ -374,3 +374,11 @@ held. The accepted PADR-098 (point 1) reverses that: a suspended tenant's inbox 
 booking replies applied) and starts no automation. The suspended row now asserts exactly one item claimed and processed,
 no `message.received` event, nothing claimed twice and no second item on a vendor retry; the maintenance row is
 unchanged (held). The status of A10 does not change (PARTIAL for its recorded milestone-bound gaps).
+
+### A1 runtime row: the provisioning role and suspension (M11-08, 2026-12-22)
+The A1 runtime check "the provisioner cannot move an active tenant out of active" used to expect zero rows for
+active -> suspended. Under PADR-031 that move is now a lifecycle command of the provisioning role (M11-08, migration
+000067: restrictive `provisioner_lifecycle` policy plus the `tenant_lifecycle_guard` trigger), allowed only with a
+clinic phone. The check now expects active -> suspended without a clinic phone to be refused, and every other move out
+of active (deleted, offboarding, provisioning) and any write to another tenant to change nothing, as before. The full
+pair matrix for the provisioning role is in `test/lifecycle.test.ts:478`. A1 status unchanged.

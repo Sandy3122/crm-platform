@@ -200,11 +200,17 @@ describe('A1 roles: what each role can and cannot do (runtime, in addition to th
 
   it('the provisioner cannot move an active tenant out of active, nor another tenant at all (PADR-021)', async () => {
     const p = await t.raw('crm_provisioner');
+    // M11-08 (PADR-031): active -> suspended is now a lifecycle command of the provisioning role, and only with a clinic
+    // phone (tenant A has none, so it is refused with an error); every other move out of active changes nothing or errors
     for (const state of ['suspended', 'deleted', 'offboarding', 'provisioning']) {
       await p.query('begin');
       await p.query(`select set_config('app.tenant_id', $1, true)`, [A.tenantId]);
-      const r = await p.query(`update platform.tenant set state = $1 where id = $2`, [state, A.tenantId]);
-      expect(r.rowCount, `active -> ${state}`).toBe(0);
+      const r = await p
+        .query(`update platform.tenant set state = $1 where id = $2`, [state, A.tenantId])
+        .then((res) => res.rowCount ?? 0)
+        .catch(() => 'refused' as const);
+      if (state === 'suspended') expect(r, 'active -> suspended without a clinic phone').toBe('refused');
+      else expect([0, 'refused'], `active -> ${state}`).toContain(r);
       await p.query('rollback');
     }
     await p.query('begin');

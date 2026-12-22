@@ -12,6 +12,7 @@ export {
   type CreateConversationInput,
   conversationErasureHook,
   conversationMergeMover,
+  countOpenConversations,
   createConversation,
   getConversation,
   type InboundMessageInput,

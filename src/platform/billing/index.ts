@@ -39,6 +39,7 @@ export {
   BILLING_VIEW,
   type BillingDeps,
   billingKinds,
+  type DecisionDue,
   decisionDueIn,
   ensureBillingRenewalSweep,
   listDecisionDue,

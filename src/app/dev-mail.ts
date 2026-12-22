@@ -35,7 +35,9 @@ export function createDevFileMailer(file: string): Mailer {
         m.to,
         'endsOn' in m.facts
           ? `to: ${m.to}\nnotice: ${m.kind}\nends on: ${m.facts.endsOn}\n`
-          : `to: ${m.to}\nnotice: ${m.kind}\nlimit: ${m.facts.limit}\npercent: ${m.facts.percent}\n`,
+          : 'limit' in m.facts
+            ? `to: ${m.to}\nnotice: ${m.kind}\nlimit: ${m.facts.limit}\npercent: ${m.facts.percent}\n`
+            : `to: ${m.to}\nnotice: ${m.kind}\n`,
       ),
   };
 }
