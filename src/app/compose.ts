@@ -77,6 +77,7 @@ import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
+import { filesFromConfig } from '../platform/files/index.ts';
 import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
 import { type ApiServer, buildServer, passkeySite } from '../platform/http/server.ts';
@@ -125,6 +126,7 @@ import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { publisherRemovedNotices } from './publisher-removed.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
+import { registerTenantExport } from './tenant-export.ts';
 import { registerUsageNotices } from './usage-notices.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
@@ -404,6 +406,9 @@ export function composeApi(deps: {
     secrets: deps.secrets,
   });
   const permissions = buildPermissionCatalogue();
+  // M11-11 (PADR-030): the one files helper; the API queues exports and streams their files back, the worker writes them
+  const files = filesFromConfig(config);
+  registerTenantExport(registry, { db, clock, files });
   // M10-05 (PADR-092 Decision 1): service clients get 15-minute tokens from POST /v1/oauth/token, signed by the platform
   // key; the one bearer verifier trusts the platform's current and previous public keys (a local JWKS), with the same
   // issuer and audience, and checks expiry against the platform clock. Without the key there is neither (every bearer
@@ -416,6 +421,7 @@ export function composeApi(deps: {
     clock,
     registry,
     permissions,
+    ...(files ? { files } : {}),
     ...(tokens
       ? {
           serviceTokens: tokens,
