@@ -90,6 +90,24 @@ function verifyMessage(f: VerifyFailure, locale: string): string {
 const NOT_OFFERED = () =>
   t('signup.country.notOffered', 'We cannot open a workspace in that country yet. Choose another.');
 
+// a refused "send a new code" on the code step has no country field to show it on: it goes in the summary, with the way back
+function resendMessage(f: StartFailure, locale: string): string | null {
+  switch (f.kind) {
+    case 'not_offered':
+      return t(
+        'signup.resend.notOffered',
+        'We cannot open a workspace in that country yet. Choose Change details to pick another.',
+      );
+    case 'fields':
+      return t(
+        'signup.resend.fields',
+        'We could not send a new code for these details. Choose Change details to check them.',
+      );
+    default:
+      return startMessage(f, locale, false);
+  }
+}
+
 function Busy({ on }: { on: boolean }) {
   return on ? <Spinner size="sm" tone="current" decorative /> : null;
 }
@@ -112,6 +130,13 @@ export function Component() {
 
   const send = useMutation({
     mutationFn: () => startSignup(clean(details)),
+    onError: () => {
+      if (step === 'code') {
+        verify.reset(); // the old wrong-code message is not the news any more
+        setCodeProblem(false);
+        setResent(false);
+      }
+    },
     onSuccess: () => {
       setResendAt(Date.now() + RESEND_WAIT_S * 1000);
       if (step === 'code') {
@@ -143,7 +168,11 @@ export function Component() {
   });
   const shownCodes: ServerCodes = { ...serverFields };
   if (editedAfter.error === send.error) for (const f of editedAfter.fields) delete shownCodes[f];
-  const summary = sendFailure ? startMessage(sendFailure, locale, leftover) : null;
+  const summary = sendFailure
+    ? step === 'code'
+      ? resendMessage(sendFailure, locale)
+      : startMessage(sendFailure, locale, leftover)
+    : null;
 
   // focus: the summary when there is one, else the first invalid field; a new code goes to the code input
   const summaryRef = useRef<HTMLDivElement>(null);
