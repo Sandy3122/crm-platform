@@ -1,0 +1,230 @@
+// The tenant export (M11-11; PADR-030 format, PADR-021, PADR-022 plan limit, PADR-074 delivery fence).
+//
+// One file per entity type (`<entity>.jsonl`, one JSON object per line, stable UUIDs in key order) plus `manifest.json`
+// (format, schema version, generated_at and per file its row count, byte count and SHA-256), written through the one
+// files helper under `exports/<exportId>/`, encrypted at rest, in the caller's tenant folder. Never a public URL: the
+// files are read back only through GET /v1/exports/{id}/files/{name}, under the tenant's own transaction.
+//
+// What goes out is an ALLOW-LIST: every source names its table and its columns, so a column added later is not exported
+// until someone decides it should be (PADR-030 risk "new entities added without a set rule"). Never exported (PADR-030
+// and its Stage 06/07 notes): secrets and secret references, key material, session, sign-in code and second-factor
+// material, idempotency records, change-feed entries, work items, derived data (search rows, typed index, rollups) and
+// erased records. Service clients and messaging connections go out as configuration without their keys or secrets.
+//
+// The platform never reads a module's table here: each module hands its sources to the composition root
+// (src/app/tenant-export.ts), the same way the field-index backfill gets its sources.
+import type { Clock } from '../clock/index.ts';
+import { type RawBuilder, sql, type TenantTx } from '../db/index.ts';
+import { isUuid } from '../ids.ts';
+import { checkCap, enforce } from '../limits/index.ts';
+import { limitsIn } from '../limits/resolver.ts';
+import { enqueue, type WorkRegistry } from '../work/index.ts';
+
+export const TENANT_EXPORT_KIND = 'tenant.export';
+/** removes the files of an export that ended without being handed over (queued in that same transaction) */
+export const TENANT_EXPORT_CLEANUP_KIND = 'tenant.export_cleanup';
+/** the permission that starts an export */
+export const EXPORT_PERMISSION = 'export.run';
+/**
+ * Every permission a whole-tenant export needs, tenant-wide (isolation review M11-11, HIGH): the files carry every field
+ * of every record, so the person must hold every field-read right as well as `export.run`. Checked at the request and
+ * again by the delivery fence (the kind declares the same list), and for every download.
+ */
+export const EXPORT_PERMISSIONS: readonly string[] = [
+  EXPORT_PERMISSION,
+  'health_data.view',
+  'sensitive_data.view',
+  'revenue.view',
+];
+export const EXPORT_FORMAT = 'crm-tenant-export';
+export const EXPORT_FORMAT_VERSION = 1;
+export const MANIFEST_NAME = 'manifest.json';
+/** the files helper prefix of one export (the tenant is the helper's own argument) */
+export const exportPrefix = (exportId: string): string => `exports/${exportId}/`;
+
+/** An entity code: lower_snake, so `<entity>.jsonl` is a valid files-helper key segment and a short audit code. */
+const ENTITY = /^[a-z][a-z0-9_]{0,62}$/;
+const IDENT = /^[a-z][a-z0-9_]{0,62}$/;
+const TABLE = /^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$/;
+/** jsonb_build_object takes at most 100 arguments: 50 columns */
+const MAX_COLUMNS = 50;
+
+export interface ExportRow {
+  /** the key of the row, as the source's `after` cursor takes it back */
+  cursor: string;
+  /** the allow-listed columns, as JSON */
+  row: Record<string, unknown>;
+}
+
+/** One entity type of the export: read page by page, in a stable key order, inside the item's tenant transaction. */
+export interface ExportSource {
+  entity: string;
+  read(tx: TenantTx, q: { after: string | null; limit: number }): Promise<ExportRow[]>;
+}
+
+export interface ExportKey {
+  column: string;
+  type: 'uuid' | 'text';
+}
+
+/**
+ * A source over one table: the listed columns only, keyset pages in key order (`id` by default). `where` may narrow the
+ * rows (it refers to the table as `t`). Row level security keeps every read to the item's tenant; `tenant_id` is never a
+ * column of the file.
+ */
+export function tableSource(o: {
+  entity: string;
+  table: string;
+  columns: readonly string[];
+  key?: readonly ExportKey[];
+  where?: RawBuilder<boolean>;
+}): ExportSource {
+  const key = o.key ?? [{ column: 'id', type: 'uuid' }];
+  if (!ENTITY.test(o.entity)) throw new Error(`export entity "${o.entity}" must be lower_snake`);
+  if (!TABLE.test(o.table)) throw new Error(`export table "${o.table}" must be schema.table`);
+  if (o.columns.length === 0 || o.columns.length > MAX_COLUMNS)
+    throw new Error(`export entity ${o.entity}: 1..${MAX_COLUMNS} columns`);
+  if (new Set(o.columns).size !== o.columns.length)
+    throw new Error(`export entity ${o.entity}: repeated column`);
+  for (const c of [...o.columns, ...key.map((k) => k.column)])
+    if (!IDENT.test(c) || c === 'tenant_id') throw new Error(`export entity ${o.entity}: column "${c}"`);
+  for (const k of key)
+    if (!o.columns.includes(k.column))
+      throw new Error(`export entity ${o.entity}: key ${k.column} not exported`);
+
+  const object = sql.join(o.columns.flatMap((c) => [sql.lit(c), sql.ref(`t.${c}`)]));
+  const keyCols = sql.join(key.map((k) => sql.ref(`t.${k.column}`)));
+  return {
+    entity: o.entity,
+    async read(tx, q) {
+      const conds: RawBuilder<unknown>[] = [];
+      if (o.where) conds.push(o.where);
+      if (q.after !== null) {
+        const values = JSON.parse(q.after) as unknown;
+        if (!Array.isArray(values) || values.length !== key.length)
+          throw new Error('export cursor does not fit');
+        const after = sql.join(
+          key.map((k, i) => sql`${String(values[i])}::${sql.raw(k.type === 'uuid' ? 'uuid' : 'text')}`),
+        );
+        conds.push(sql`(${keyCols}) > (${after})`);
+      }
+      const where = conds.length > 0 ? sql`where ${sql.join(conds, sql` and `)}` : sql``;
+      const r = await sql<{ row: Record<string, unknown> }>`
+        select jsonb_build_object(${object}) as row
+          from ${sql.table(o.table)} as t
+          ${where}
+         order by ${keyCols}
+         limit ${q.limit}`.execute(tx.db);
+      return r.rows.map(({ row }) => ({
+        cursor: JSON.stringify(key.map((k) => row[k.column])),
+        row,
+      }));
+    },
+  };
+}
+
+/** Every entity code once, in a fixed order (the manifest lists files in this order). */
+export function checkSources(sources: readonly ExportSource[]): ExportSource[] {
+  const seen = new Set<string>();
+  for (const s of sources) {
+    if (!ENTITY.test(s.entity)) throw new Error(`export entity "${s.entity}" must be lower_snake`);
+    if (seen.has(s.entity)) throw new Error(`export entity ${s.entity} declared twice`);
+    seen.add(s.entity);
+  }
+  return [...sources].sort((a, b) => (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0));
+}
+
+export interface ManifestFile {
+  name: string;
+  entity: string;
+  rows: number;
+  bytes: number;
+  sha256: string;
+}
+
+export interface ExportManifest {
+  format: typeof EXPORT_FORMAT;
+  format_version: number;
+  schema_version: number;
+  export_id: string;
+  generated_at: string;
+  files: ManifestFile[];
+}
+
+export interface ExportRecord {
+  id: string;
+  state: 'queued' | 'running' | 'done' | 'failed';
+  requested_at: string;
+  finished_at: string | null;
+  error_code: string | null;
+  manifest: ExportManifest | null;
+}
+
+const DAY_MS = 86_400_000;
+
+/** The platform-clock day (UTC) `now` falls in: the period of `exports_per_day`. */
+export function exportDay(now: Date): { from: Date; to: Date } {
+  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  return { from, to: new Date(from.getTime() + DAY_MS) };
+}
+
+/** The exports requested today in the caller's tenant (row level security keeps it to this tenant). */
+export async function countExportsToday(tx: TenantTx, now: Date): Promise<number> {
+  const { from, to } = exportDay(now);
+  const r = await sql<{ n: string }>`
+    select count(*)::text as n from platform.tenant_export
+     where requested_at >= ${from} and requested_at < ${to}`.execute(tx.db);
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+/**
+ * Queues an export for `membershipId`, inside the request's transaction. The plan's `exports_per_day` is checked first,
+ * under a per-tenant lock held to the end of the transaction, so two requests at once cannot both take the last one
+ * (the later waits, then counts the earlier). Refused: 403 plan_limit_reached (field exports_per_day), nothing written.
+ */
+export async function requestExport(
+  tx: TenantTx,
+  deps: { registry: WorkRegistry; clock: Clock },
+  input: { membershipId: string; correlationId: string },
+): Promise<{ id: string; requestedAt: Date }> {
+  const now = deps.clock.now();
+  await sql`select pg_advisory_xact_lock(hashtextextended('tenant-export:' || platform.current_tenant_id()::text, 0))`.execute(
+    tx.db,
+  );
+  enforce(checkCap(await limitsIn(tx), 'exports_per_day', await countExportsToday(tx, now), 1));
+  const row = await tx.db
+    .insertInto('platform.tenant_export')
+    .values({ requested_by: input.membershipId, requested_at: now })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await enqueue(tx, deps.registry, deps.clock, {
+    kind: TENANT_EXPORT_KIND,
+    correlationId: input.correlationId,
+    refType: 'tenant_export',
+    refId: row.id,
+    // the delivery fence re-checks this person's Membership and export.run when the result is handed over
+    membershipId: input.membershipId,
+  });
+  return { id: row.id, requestedAt: now };
+}
+
+const iso = (d: Date | string | null): string | null => (d ? new Date(d).toISOString() : null);
+
+/** One export of the caller's tenant, or undefined (an unknown id and another tenant's id alike). */
+export async function readExport(tx: TenantTx, id: string): Promise<ExportRecord | undefined> {
+  if (!isUuid(id)) return undefined;
+  const r = await tx.db
+    .selectFrom('platform.tenant_export')
+    .select(['id', 'state', 'requested_at', 'finished_at', 'error_code', 'manifest'])
+    .where('id', '=', id)
+    .executeTakeFirst();
+  if (!r) return undefined;
+  return {
+    id: r.id,
+    state: r.state,
+    requested_at: iso(r.requested_at) as string,
+    finished_at: iso(r.finished_at),
+    error_code: r.error_code,
+    manifest: (r.manifest as ExportManifest | null) ?? null,
+  };
+}

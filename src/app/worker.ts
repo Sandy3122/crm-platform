@@ -28,6 +28,7 @@ import type { Config } from '../platform/config/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { fieldIndexBackfillAlert } from '../platform/fields/backfill.ts';
+import { filesFromConfig } from '../platform/files/index.ts';
 import { checkReadiness } from '../platform/http/index.ts';
 import { passkeySite } from '../platform/http/server.ts';
 import { uuidv7 } from '../platform/ids.ts';
@@ -70,6 +71,7 @@ import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { configuredMailer } from './mailer.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
+import { registerTenantExport } from './tenant-export.ts';
 import { registerUsageNotices } from './usage-notices.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
@@ -174,6 +176,9 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     // a dead backfill leaves its field's readers blocked: said on the tenant's line (ids and codes only)
     alert: fieldIndexBackfillAlert(rootLogger, new MetricsRegistry()),
   });
+  // M11-11 (PADR-030): the tenant export, written through the one files helper (the API registers the same kind to
+  // queue it); no files helper configured = the item ends dead with files_unavailable (the API already answers 503)
+  registerTenantExport(runtime.registry, { db, clock, files: filesFromConfig(config) });
   // every inbox entry (lead, website submission, WhatsApp message) that ends in the dead letters is said: an event code
   // on the tenant's log line, the work item id and a counter (also when its retries ran out)
   runtime.inbound.deadLetter = inboxDeadLetterAlert(rootLogger, new MetricsRegistry());

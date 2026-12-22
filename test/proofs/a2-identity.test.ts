@@ -96,6 +96,29 @@ beforeAll(async () => {
       });
     },
   });
+  // M11-11: a kind whose delivery needs SEVERAL permissions (a list): the requester must hold every one at the fence.
+  registry.register({
+    name: 'test.permissioned_list_export',
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'after', ms: 3_600_000 },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 1, baseDelayMs: 1000, maxDelayMs: 10_000 },
+    leaseMs: 30_000,
+    timeoutMs: 10_000,
+    deadLetterOwner: 'tenant_admin',
+    deliverPermission: ['export.run', 'health_data.view'],
+    handler: async (ctx) => {
+      const { refId } = await ctx.details();
+      return ctx.inTenant(async (tx) => {
+        await ctx.deliverIn(tx, () => {
+          delivered.push(String(refId));
+        });
+        return { status: 'done' } as const;
+      });
+    },
+  });
   // A declaring kind that tries to finish through plain completeIn. The platform must refuse the path, not
   // trust the handler to pick the right one (M6-02 open limit 2, closed 2026-12-05).
   registry.register({
@@ -730,6 +753,38 @@ describe('A2 C2 the fence re-checks the permission too, not only the Membership 
       state: 'withheld',
       last_error_code: 'permission_removed',
     });
+  });
+
+  it('a kind whose delivery permission is a LIST: delivered when the requester holds every entry, withheld when any one is missing', async () => {
+    const both = ['export.run', 'health_data.view'];
+    const armList = (tenantId: string, membershipId: string, ref: string) =>
+      t.db.withTenant(tenantId, (tx) =>
+        enqueue(tx, registry, clock, {
+          kind: 'test.permissioned_list_export',
+          correlationId: ref,
+          refId: ref,
+          membershipId,
+        }),
+      );
+    const cases = [
+      { held: both, delivered: true },
+      { held: ['export.run'], delivered: false },
+      { held: ['health_data.view'], delivered: false },
+      { held: [], delivered: false },
+    ];
+    for (const c of cases) {
+      const m = await newMember(A.tenantId);
+      await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: m.membershipId }, c.held);
+      const ref = uuidv7();
+      await armList(A.tenantId, m.membershipId, ref);
+      expect((await run(ref, realCheck)).map((k) => k.kind)).toContain('test.permissioned_list_export');
+      expect(delivered.includes(ref), `held ${c.held.join(',') || 'nothing'}`).toBe(c.delivered);
+      expect(await itemOf(A.tenantId, ref)).toEqual(
+        c.delivered
+          ? { state: 'done', last_error_code: null }
+          : { state: 'withheld', last_error_code: 'permission_removed' },
+      );
+    }
   });
 
   it('a deployment that wired no permission check withholds rather than delivers: the fence fails closed', async () => {

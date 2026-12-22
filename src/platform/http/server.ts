@@ -6,6 +6,7 @@ import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { type Clock, systemClock } from '../clock/index.ts';
 import { type Config, isProductionEnv, type ServiceTokenConfig } from '../config/index.ts';
 import { type Database, isRetryableConflict } from '../db/index.ts';
+import type { Files } from '../files/index.ts';
 import type { IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
 import { uuidv7 } from '../ids.ts';
@@ -26,6 +27,7 @@ import { registerAuthRoutes } from './routes/auth.ts';
 import { registerBillingRoutes } from './routes/billing.ts';
 import { registerChangeFeedRoutes } from './routes/changes.ts';
 import { registerCustomFieldRoutes } from './routes/custom-fields.ts';
+import { registerExportRoutes } from './routes/exports.ts';
 import { type DeliveryStatusPort, registerGallaboxWebhookRoute } from './routes/gallabox-webhook.ts';
 import { registerInviteRoutes } from './routes/invites.ts';
 import { registerIpAllowlistRoutes } from './routes/ip-allowlist.ts';
@@ -147,6 +149,11 @@ export function buildServer(deps: {
    * (`assertApiProductionConfig`).
    */
   serviceTokens?: ServiceTokenConfig;
+  /**
+   * M11-11 (PADR-030): the one files helper the tenant export writes to and the download reads from. Absent (production
+   * before the S3 adapter): the export routes still exist, and starting or downloading an export answers 503.
+   */
+  files?: Files;
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -307,6 +314,13 @@ export function buildServer(deps: {
   registerUsageRoutes(app, { pipeline, clock });
   // M11-06: the bundle, days left and the invoice records (billing.view)
   registerBillingRoutes(app, { pipeline, clock });
+  // M11-11: the tenant export (export.run): request, status and the download through the API only
+  registerExportRoutes(app, {
+    pipeline,
+    clock,
+    ...(deps.registry ? { registry: deps.registry } : {}),
+    ...(deps.files ? { files: deps.files } : {}),
+  });
   // Custom field definitions (UI1-12)
   registerCustomFieldRoutes(app, {
     pipeline,

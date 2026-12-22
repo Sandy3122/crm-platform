@@ -420,19 +420,27 @@ export class WorkerPool {
         // held when its result is handed over. A kind that hands nothing to a person declares no permission, and a
         // system item (no Membership) has nobody to check. Asked through the one enforcement point, which the
         // composition root wires in: unwired, a kind that declares one fails closed rather than delivering.
-        const permission = kind.deliverPermission;
+        // A kind may declare several permissions (M11-11: the whole-tenant export needs every field-read right too);
+        // the person must still hold EVERY one of them.
+        const declared = kind.deliverPermission;
+        const permissions =
+          declared === undefined ? [] : typeof declared === 'string' ? [declared] : declared;
         let withheldBecause: 'membership_removed' | 'permission_removed' | 'permission_check_missing' =
           'membership_removed';
         let permissionOk = true;
-        if (membershipOk && permission !== undefined && locked.membership_id !== null) {
-          if (this.#o.holdsPermission === undefined) {
+        if (membershipOk && permissions.length > 0 && locked.membership_id !== null) {
+          const holds = this.#o.holdsPermission;
+          if (holds === undefined) {
             permissionOk = false;
             withheldBecause = 'permission_check_missing';
-          } else if (
-            !(await this.#o.holdsPermission(tx, locked.membership_id, permission, locked.deliver_location_id))
-          ) {
-            permissionOk = false;
-            withheldBecause = 'permission_removed';
+          } else {
+            for (const permission of permissions) {
+              if (!(await holds(tx, locked.membership_id, permission, locked.deliver_location_id))) {
+                permissionOk = false;
+                withheldBecause = 'permission_removed';
+                break;
+              }
+            }
           }
         }
         const stillOk = membershipOk && permissionOk;

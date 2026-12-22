@@ -1014,3 +1014,8 @@ Owner decisions recorded:
     read and search, sign out and switch; every change answers 503 "Service in maintenance" with a Retry-After, before
     anything is stored. Webhooks are still stored and processed exactly once after reopening; a reminder that is still
     due is sent once, an expired one is dropped. Another tenant is not affected.
+82. **M11-11 done 2026-12-22 (branch `m11-11-export`, migration 000068).** A clinic admin can export the whole tenant:
+    `POST /v1/exports` queues a job that writes one encrypted file per entity type plus a manifest with row counts and
+    checksums; files download only through the API and are re-checked. It needs export rights plus every field-read
+    right, at most 10 a day (plan1), works while suspended, waits in maintenance. Production has no file storage yet
+    (S3 adapter), so there the routes answer 503 until it exists.

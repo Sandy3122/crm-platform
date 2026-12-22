@@ -21,6 +21,11 @@ export const LIMITS = {
   contact_tag_definitions: { kind: 'cap' },
   /** tags one Contact may carry (PADR-086 point 10) */
   tags_per_contact: { kind: 'cap' },
+  /**
+   * tenant exports a tenant may ask for per platform-clock day, UTC (M11-11, PADR-030): a cap whose count is the
+   * exports requested today, checked before the export is queued (src/platform/export)
+   */
+  exports_per_day: { kind: 'cap' },
 } as const satisfies Record<string, { kind: LimitKind }>;
 export type LimitName = keyof typeof LIMITS;
 
@@ -38,6 +43,7 @@ export const PLANS: Record<'plan1' | 'plan2', PlanLimits> = {
     search_per_user_per_minute: 60,
     contact_tag_definitions: 200,
     tags_per_contact: 50,
+    exports_per_day: 10,
   },
   plan2: {
     locations: 10,
@@ -50,6 +56,7 @@ export const PLANS: Record<'plan1' | 'plan2', PlanLimits> = {
     search_per_user_per_minute: 60,
     contact_tag_definitions: 200,
     tags_per_contact: 50,
+    exports_per_day: 10,
   },
 };
 

@@ -564,6 +564,23 @@ export interface TenantBundlePaymentTable {
   recorded_by: ColumnType<string, string, never>;
 }
 
+/**
+ * M11-11 (PADR-030): an export a Membership asked for. The files are in the files helper under `exports/<id>/`; the
+ * manifest holds file names, row counts, SHA-256 and the schema version only. crm_app: SELECT, INSERT, UPDATE of the
+ * state columns.
+ */
+export interface TenantExportTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  requested_by: ColumnType<string, string, never>;
+  state: Generated<'queued' | 'running' | 'done' | 'failed'>;
+  requested_at: ColumnType<Date, Date, never>;
+  finished_at: Timestamp | null;
+  /** jsonb: read as an object, written as its JSON text */
+  manifest: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
+  error_code: string | null;
+}
+
 /** M11-06 (PADR-097): renewal reminders sent, once per (bundle, offset); written by the daily sweep */
 export interface BillingNoticeTable {
   tenant_id: TenantId;
@@ -2175,6 +2192,7 @@ export interface DB {
   'platform.tenant_invoice': TenantInvoiceTable;
   'platform.billing_notice': BillingNoticeTable;
   'platform.tenant_bundle_payment': TenantBundlePaymentTable;
+  'platform.tenant_export': TenantExportTable;
   'platform.audit_log': AuditLogTable;
   'platform.idempotency_record': IdempotencyRecordTable;
   'inbound.route': InboundRouteTable;
