@@ -74,4 +74,15 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
   (`Stopped at: ...`): check that provider's status and run again; the tenant stays frozen meanwhile. `setup_requests` is
   not a provider: the secret store did not answer, or a setup finished or came in during the deletion. No row is
   deleted before its secret, so run it again.
+- `work_in_flight` at step 5: a worker still holds a piece of this clinic's work, for example the daily clearing of old raw messages of
+  a moved clinic. Nothing is wrong: wait a few minutes and run the same command again.
+- **`Stopped at: whatsapp` on every run, because the keys of the connection are gone.** The command cannot ask Gallabox to remove the
+  webhook without them. First check that Gallabox itself is up. Then remove the webhook in the Gallabox screen by hand and add
+  `--webhook-removed-by-hand <connection id>` to the `delete` command, once, with `--confirm`:
+  `npm run ops:offboard-tenant -- delete --tenant <id> --operator <you> --ticket <OPS-1234> --webhook-removed-by-hand <connection id> --confirm`.
+  The command prints the id when it stops (`Still connected: <connection id>`). It names one connection, is recorded with your name and ticket, and the deletion goes on. If the deletion stops later for another
+  reason, run `delete` again without this option. `not_by_hand` means nothing was changed: the keys are still in the store, the store
+  did not answer, or it is not a WhatsApp connection of this clinic with a webhook. A provider that only fails is not a reason.
+- The warnings `messaging.webhook_left_behind` and `leadads.unsubscribe_unconfirmed` (with a connection id) name a webhook or a Page
+  subscription the platform could not take back: remove it in the Gallabox screen or in the Meta app.
 - There is no undo after step 5. Before step 5 there is no cancel command yet: ask engineering.

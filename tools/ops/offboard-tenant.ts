@@ -32,6 +32,7 @@ import { Database } from '../../src/platform/db/index.ts';
 import { NOT_EXPORTED } from '../../src/platform/export/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
+import { listConnections } from '../../src/platform/messaging/index.ts';
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
 import {
   confirmReceipt,
@@ -185,6 +186,10 @@ try {
       console.error(
         `Stopped at: ${e.system}. The deletion is not finished. Fix the cause and run the same command again.`,
       );
+    // the ids the runbook asks for (--webhook-removed-by-hand); ids only
+    if (e.system === 'whatsapp')
+      for (const c of await listConnections(db, actor.tenantId).catch(() => []))
+        console.error(`Still connected: ${c.id}`);
     if (e.code === 'not_by_hand')
       console.error(
         'Nothing was changed. This is only for a WhatsApp connection of this clinic that still names a webhook and whose keys the secret store no longer has.',
