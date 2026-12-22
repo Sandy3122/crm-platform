@@ -37,7 +37,9 @@
 // which schema 63 does not have, so this build would fail (42703) on 63.
 // M11-06: both move to 65. The daily renewal sweep and GET /v1/billing read platform.tenant_bundle and
 // platform.tenant_invoice (PADR-097), which schema 64 does not have, so this build would fail (42P01) on 64.
-export const SUPPORTED_SCHEMA = { min: 65, latest: 65 } as const;
+// M11-07: both move to 66. The send path and inbound processing read platform.tenant.clinic_phone and
+// inbound.whatsapp_conversation.holding_reply_at (PADR-098), which schema 65 does not have (42703 on 65).
+export const SUPPORTED_SCHEMA = { min: 66, latest: 66 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
