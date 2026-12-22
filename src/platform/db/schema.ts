@@ -1144,6 +1144,17 @@ export interface WorkflowRunTable {
   updated_at: Timestamp;
 }
 
+/** M12-16: calls per service client, UTC day and measure; written, read and purged by http/client-usage-store.ts */
+export interface ServiceClientUsageTable {
+  tenant_id: TenantId;
+  service_client_id: string;
+  /** UTC day, yyyy-mm-dd */
+  day: ColumnType<string, string, string>;
+  measure: string;
+  n: ColumnType<string, number | string, number | string>;
+  updated_at: Timestamp;
+}
+
 export interface UsageCounterTable {
   tenant_id: TenantId;
   name: string;
@@ -2154,6 +2165,7 @@ export interface DB {
   'platform.workflow_run': WorkflowRunTable;
   'platform.workflow_run_step': WorkflowRunStepTable;
   'platform.usage_counter': UsageCounterTable;
+  'platform.service_client_usage': ServiceClientUsageTable;
   'platform.workflow_action_log': WorkflowActionLogTable;
   'platform.notification_type': NotificationTypeTable;
   'platform.notification_type_location': NotificationTypeLocationTable;

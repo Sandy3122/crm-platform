@@ -53,7 +53,9 @@
 // 72 does not have, so they would fail (42703) on 72.
 // M12-10: both move to 74. Every feed entry is written and read with platform.change_entry.merged_into, and every feed read
 // uses platform.feed_state.feed_id. Schema 73 has neither, so every business write would fail (42703) on 73.
-export const SUPPORTED_SCHEMA = { min: 74, latest: 74 } as const;
+// M12-16: both move to 75. The usage counts of service clients are written to and read from platform.service_client_usage,
+// which schema 74 does not have, so GET /v1/service-clients/{id}/usage would fail (42P01) on 74.
+export const SUPPORTED_SCHEMA = { min: 75, latest: 75 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

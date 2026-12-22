@@ -1123,7 +1123,12 @@ Owner decisions recorded:
     added to `api/oasdiff-ignore.txt` for the two new answer fields, under the owner's instruction not to stop for approvals.
     A cursor carries its feed's own id. **Operator: after any restore of the whole database, run `npm run ops:renew-feed -- --all`**
     before the API opens (`docs/runbooks/restore-tenant.md` section 6), or partners silently miss changes.
-98. **M12-11 done 2026-12-23 (branch `m12-11-feed-visibility`, no migration).** The change feed shows a client only the entries
+98. **M12-16 done 2026-12-23 (branch `m12-16-usage-deprecation`, migration 000075, schema 75; both reviews passed).** The platform counts what each
+    partner client does per day (calls, replays, error codes, use of deprecated parts), keeps it 90 days and shows it at
+    `GET /v1/service-clients/{id}/usage`. Counting is in memory and written once a minute, so it cannot fail or slow a call. One table
+    of deprecated routes and fields sends the three notice headers and must match the contract; it is empty today. A daily purge that
+    died (usage, feed, raw messages) is armed again after a day, not every hour.
+99. **M12-11 done 2026-12-23 (branch `m12-11-feed-visibility`, no migration).** The change feed shows a client only the entries
     of records its own GET would answer now. Erased, merged and out-of-scope records go, id only, also to clients limited to a
     Location (owner's yes 3; PADR-099 will record it). One line was added to `api/oasdiff-ignore.txt`. A held record is
     hidden from everyone in the feed; the release of the hold writes an entry. A5 (2) PASS (proof-runner, 5 of 5 runs); A5 as a whole stays PARTIAL.

@@ -18,6 +18,7 @@ import {
 import { ipAllowedBy, listIpAllowlist } from '../security/ip-allowlist.ts';
 import { policySatisfied, readRequiredMethods } from '../security/sign-in-policy.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import type { ClientUsage } from './client-usage.ts';
 import {
   fingerprint,
   IDEMPOTENCY_HEADER,
@@ -272,6 +273,8 @@ export function createPipeline(deps: {
   idempotencyLockTimeoutMs: number;
   /** M11-09: Retry-After seconds of a 503 tenant_maintenance, from configuration (never from the request) */
   maintenanceRetryAfterSeconds?: number;
+  /** M12-16: the usage counts of service clients (in memory only; it can neither fail nor slow a call) */
+  usage?: ClientUsage;
 }): Pipeline {
   const { db, clock, bearer, limiter, registry, idempotencyLockTimeoutMs } = deps;
   const maintenanceRetryAfter = Math.max(
@@ -401,6 +404,7 @@ export function createPipeline(deps: {
         } catch {
           throw new ProblemError('unauthenticated');
         }
+        deps.usage?.begin(req, tenantId, identity.clientId); // before the limit: a 429 is counted too
         limiter.partner(tenantId, identity.clientId); // the token is signed: limit before the database
       } else {
         tenantId = cred.tenantId;
@@ -465,8 +469,8 @@ export function createPipeline(deps: {
 
   return {
     run,
-    runWrite: (req, fn) =>
-      run(req, (ctx) => {
+    runWrite: async (req, fn) => {
+      const result = await run(req, (ctx) => {
         const key = readKey(req.headers[IDEMPOTENCY_HEADER]);
         const hash = fingerprint(req.method, req.url, req.body);
         return withIdempotency(
@@ -482,7 +486,10 @@ export function createPipeline(deps: {
           },
           () => fn(ctx),
         );
-      }),
+      });
+      if (result.replayed) deps.usage?.replayed(req);
+      return result;
+    },
     refuseInMaintenance: async (tx) => {
       const t = await tx.db.selectFrom('platform.tenant').select('mode').executeTakeFirst();
       if (t?.mode === 'maintenance') throw maintenanceProblem();

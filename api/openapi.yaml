@@ -6121,6 +6121,39 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/service-clients/{id}/usage:
+    get:
+      operationId: getServiceClientUsage
+      tags: [Service clients]
+      summary: How a service client used the API, per day
+      description: >
+        M12-16. Needs `service_clients.manage` and a signed-in staff member. Per UTC day: all calls made with the client's
+        access tokens, answers replayed from an `Idempotency-Key`, calls that used a deprecated route or field, and
+        the calls that ended in each stable error code. Token requests are not counted. The counts are kept for 90 days, are
+        written about once a minute and are approximate: a restart can lose up to a minute, and a broken connection can count
+        a call twice. They are not a bill. A disabled client still answers. Another tenant's client, an unknown and a
+        malformed id all answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: days
+          in: query
+          description: How many UTC days, today included.
+          schema: { type: integer, minimum: 1, maximum: 90, default: 30 }
+      responses:
+        '200':
+          description: The days with at least one call, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceClientUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/service-clients/{id}/grants:
     get:
       operationId: listServiceClientGrants
@@ -10971,6 +11004,32 @@ components:
                   role_id: { type: string, format: uuid }
                   scope_type: { type: string, enum: [location] }
                   location_id: { type: string, format: uuid }
+    ServiceClientUsage:
+      type: object
+      required: [from, to, data]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date, description: 'The first UTC day asked for.' }
+        to: { type: string, format: date, description: 'Today (UTC).' }
+        data: { type: array, items: { $ref: '#/components/schemas/ServiceClientUsageDay' } }
+    ServiceClientUsageDay:
+      type: object
+      required: [day, requests, idempotency_replays, deprecated_calls, errors]
+      additionalProperties: false
+      properties:
+        day: { type: string, format: date }
+        requests: { type: integer, minimum: 0, description: 'All calls, the refused ones included.' }
+        idempotency_replays: { type: integer, minimum: 0 }
+        deprecated_calls: { type: integer, minimum: 0 }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [code, count]
+            additionalProperties: false
+            properties:
+              code: { type: string, description: 'A code of `Problem.code`; new codes may appear.' }
+              count: { type: integer, minimum: 1 }
     ServiceClientGrantList:
       type: object
       required: [data]

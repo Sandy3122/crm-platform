@@ -30,6 +30,11 @@ import { Database } from '../platform/db/index.ts';
 import { ensureFeedPurge, feedPurgeAlert, registerFeedPurge } from '../platform/feed/index.ts';
 import { fieldIndexBackfillAlert } from '../platform/fields/backfill.ts';
 import { filesFromConfig } from '../platform/files/index.ts';
+import {
+  clientUsagePurgeAlert,
+  ensureClientUsagePurge,
+  registerClientUsagePurge,
+} from '../platform/http/client-usage-store.ts';
 import { checkReadiness } from '../platform/http/index.ts';
 import { passkeySite } from '../platform/http/server.ts';
 import { uuidv7 } from '../platform/ids.ts';
@@ -191,6 +196,11 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerFeedPurge(runtime.registry, {
     clock,
     alert: feedPurgeAlert(rootLogger, new MetricsRegistry()),
+  });
+  // M12-16: the usage counts of service clients older than 90 days are deleted
+  registerClientUsagePurge(runtime.registry, {
+    clock,
+    alert: clientUsagePurgeAlert(rootLogger, new MetricsRegistry()),
   });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
@@ -458,6 +468,16 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('feed.purge_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-16: a tenant with usage counts older than 90 days gets their purge
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureClientUsagePurge(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('client_usage.purge_arm_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

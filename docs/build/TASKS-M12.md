@@ -689,17 +689,41 @@ bundle first (owner's yes 4 only if that fails).
 Reviewers: ui-reviewer.
 
 ## M12-16 Usage per client, and deprecation notices
-Status: todo · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013
+Status: done 2026-12-23 (Claude Code; branch `m12-16-usage-deprecation`; migration 000075; migration review and isolation audit passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013
 Steps: one small tenant table with counts per client, day and stable error code (`05d:684`: 412, 429 and 409 `request_in_progress` are
 codes), plus all requests, idempotency replays and calls to deprecated parts, written in batches and not once per request; `GET /v1/service-clients/{id}/usage`; one table of
 deprecated routes and fields that sets `Deprecation`, `Sunset` and `Link` and must match `deprecated: true` in the contract.
-- [ ] A client's calls appear in its own usage; another tenant's client answers 404; no path, id or query value is stored.
-- [ ] Only codes from the contract's list are counted, so the table cannot grow without limit.
-- [ ] Losing a counter write never fails or slows the request.
-- [ ] A route marked deprecated in a test sends all three headers in the RFC formats, with `Sunset` at least 12 months after
-  `Deprecation`; a mark in only one of the two places fails a test.
-- [ ] Counts are kept for 90 days and then purged.
+Tests: S = `test/client-usage-store.test.ts`, U = `test/client-usage.test.ts`, D = `test/http-deprecation.test.ts`, A1 =
+`test/proofs/a1-m12-client-usage.test.ts`.
+- [x] A client's calls appear in its own usage; another tenant's client answers 404; no path, id or query value is stored. (S "shows a
+  client's own calls per day and code", "another tenant's client answers exactly like an unknown one"; A1)
+- [x] Only codes from the contract's list are counted, so the table cannot grow without limit. (U "adds up per tenant"; S "the rows of a
+  client and day have a limit")
+- [x] Losing a counter write never fails or slows the request. (S "holds no call back and fails none", "a stop writes the last counts";
+  U "a failed write is kept", "a write that hangs", "memory is bounded")
+- [x] A route marked deprecated in a test sends all three headers in the RFC formats, with `Sunset` at least 12 months after
+  `Deprecation`; a mark in only one of the two places fails a test. (D)
+- [x] Counts are kept for 90 days and then purged. (S "the 90-day purge")
 Reviewers: migration-reviewer, isolation-auditor.
+
+Choices made while building:
+- The code is read from the answer that goes out, not from the error handler: some routes send a 412, 403 or 301 problem without
+  throwing it.
+- Requests to the token endpoint are not counted: the caller types the client id there, so anyone could raise a client's numbers.
+  A call to an address that is no route is not counted either: no token is checked there.
+- We cannot see whether a client reads a deprecated answer field, so every successful answer of that route sends the headers and
+  counts. A query or body field counts only when the call sent it.
+- The list of codes is held in the code (`PROBLEMS`). The database checks only the shape, so a new code needs no migration.
+- The counts are approximate, and the contract says so: a killed process loses about a minute; a connection that breaks at the commit
+  can count twice. Each API process holds at most 10,000 client-days in memory; above that, or for counts older than yesterday that
+  could not be written, they are dropped and the log says how many.
+- `Link` needs a public address for the docs, which only the owner has. It is needed with the first deprecated part; today there is none.
+- Counts are written in maintenance and suspension, never for an offboarding or deleted tenant. The purge runs in suspension and
+  waits in maintenance. The counts are not exported (`not-exported.ts`, technical state); a deletion removes them.
+- A write that waited too long (statement or lock timeout) ends that round, so a locked table costs one wait and not one per tenant;
+  the tenant that waited goes last in the next round. (U "a write that waited too long")
+- A daily purge that died is armed again a day later, not every hour, so its alert is not repeated each hour. One helper,
+  `ranWithinADay`, now holds this for the usage counts, the feed (M12-10) and the raw messages (M12-21). (S "a run that died")
 
 ## M12-17 Stage 06 test list: map it and fill the gaps
 Status: todo · Depends on: M12-11, M12-16 · Migration: no · Decisions: PADR-013, 036, 043, 044, 019
