@@ -212,6 +212,7 @@ export const NAV: NavItem[] = [
             m('nav.operatorAccess', 'Operator access'),
             'operator_access.manage',
           ),
+          page('usage', 'usage', m('nav.usage', 'Usage and plan'), 'usage.view'),
         ],
       },
       {
