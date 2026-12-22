@@ -1123,6 +1123,7 @@ Owner decisions recorded:
     added to `api/oasdiff-ignore.txt` for the two new answer fields, under the owner's instruction not to stop for approvals.
     A cursor carries its feed's own id. **Operator: after any restore of the whole database, run `npm run ops:renew-feed -- --all`**
     before the API opens (`docs/runbooks/restore-tenant.md` section 6), or partners silently miss changes.
-98. **M12-11 built 2026-12-23, in review (branch `m12-11-feed-visibility`, no migration).** The change feed shows a client only the entries
+98. **M12-11 done 2026-12-23 except the A5 (2) re-run (branch `m12-11-feed-visibility`, no migration).** The change feed shows a client only the entries
     of records its own GET would answer now. Erased, merged and out-of-scope records go, id only, also to clients limited to a
-    Location (owner's yes 3; PADR-099 will record it). One line was added to `api/oasdiff-ignore.txt`. A5 (2) waits for its re-run.
+    Location (owner's yes 3; PADR-099 will record it). One line was added to `api/oasdiff-ignore.txt`. A held record is
+    hidden from everyone in the feed; the release of the hold writes an entry. A5 (2) waits for its re-run.
