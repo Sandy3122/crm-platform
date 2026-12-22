@@ -11,11 +11,16 @@
 //    last day, so a new tenant, a restart or a dead item needs nothing else. A full batch comes back in five minutes.
 //  * Suspended: runs (messages keep arriving and being processed then; keeping them longer helps nobody). Maintenance:
 //    waits, and catches up afterwards. Offboarding: does not run; the tenant's rows are deleted as a whole.
+//  * Moved to another tenant (`moved_out_at`, M12-07): runs in maintenance and while offboarding, because that tenant never
+//    opens again; until its deletion begins (step 5). The mark is read again by every run: after a cancelled move the
+//    clinic is an ordinary one, and an item armed before waits like any other.
 // Alerts, logs and the work item hold ids and counts only.
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import type { Logger, MetricsRegistry } from '../log/index.ts';
-import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
+import { clearingStandingIn } from '../tenancy/suspension.ts';
+import { enqueue, releaseForMovedOut, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { blankRawMessages, STILL_RAW } from './raw-messages.ts';
 
 export const RAW_MESSAGE_PURGE_KIND = 'inbound.purge_raw_messages';
@@ -74,7 +79,10 @@ export function rawPurgeAlert(logger: Logger, metrics: MetricsRegistry): RawPurg
 
 const cutoffOf = (now: Date): Date => new Date(now.getTime() - RAW_MESSAGE_TTL_DAYS * DAY_MS);
 
-/** The worker's hourly call for each runnable tenant. Arms a run when one is due; answers whether it did. */
+/**
+ * The worker's hourly call for each runnable tenant and each one being offboarded (where only a moved-out one is armed).
+ * Arms a run when one is due; answers whether it did.
+ */
 export async function ensureRawMessagePurge(
   tx: TenantTx,
   registry: WorkRegistry,
@@ -82,6 +90,12 @@ export async function ensureRawMessagePurge(
   correlationId: string,
 ): Promise<boolean> {
   const now = clock.now();
+  // under the lock: the deletion (step 5) takes it alone before it empties the work queue, so nothing is armed after that
+  await lifecycleLock(tx, tx.tenantId, 'shared');
+  const standing = await clearingStandingIn(tx);
+  if (standing === 'closed') return false;
+  const movedOut = standing === 'moved_out';
+  if (movedOut) await releaseForMovedOut(tx, registry, RAW_MESSAGE_PURGE_KIND);
   const due = await sql<{ due: boolean }>`
     select exists (select 1 from inbound.inbox where ${STILL_RAW} and received_at < ${cutoffOf(now)})
        and not exists (select 1 from platform.work_item
@@ -95,6 +109,7 @@ export async function ensureRawMessagePurge(
     kind: RAW_MESSAGE_PURGE_KIND,
     correlationId,
     dedupeKey: DEDUPE_KEY,
+    runsWhenMovedOut: movedOut,
   });
   return true;
 }
@@ -111,7 +126,7 @@ export function rawMessagePurgeKind(deps: {
     priority: 3,
     orderingKey: 'none',
     expiry: { kind: 'never', reason: 'a late run still clears the same messages' },
-    pause: { maintenance: 'hold', suspended: 'run' },
+    pause: { maintenance: 'hold', suspended: 'run', movedOutByItem: true },
     retry: { maxAttempts: 8, baseDelayMs: 30_000, maxDelayMs: 15 * 60_000 },
     leaseMs: 120_000,
     timeoutMs: 60_000,
@@ -124,6 +139,9 @@ export function rawMessagePurgeKind(deps: {
       const now = deps.clock.now();
       const cutoff = cutoffOf(now);
       const counts = await ctx.inTenant(async (tx) => {
+        await lifecycleLock(tx, ctx.item.tenantId, 'shared');
+        const standing = await clearingStandingIn(tx);
+        if (standing === 'closed' || standing === 'maintenance') return 'not_now' as const;
         if (!(await ctx.stillClaimedIn(tx))) return undefined; // the pool records "fenced"
         // a row an erasure holds right now is skipped: the erasure blanks it
         const old = await sql<{ id: string }>`
@@ -144,6 +162,7 @@ export function rawMessagePurgeKind(deps: {
             correlationId,
             dedupeKey: DEDUPE_KEY,
             notBefore: new Date(now.getTime() + RAW_MESSAGE_PURGE_SOON_MS),
+            runsWhenMovedOut: standing === 'moved_out',
           });
         // said once, by the day's last batch
         const waiting = full
@@ -158,6 +177,8 @@ export function rawMessagePurgeKind(deps: {
         await ctx.completeIn(tx);
         return { cleared, waiting };
       });
+      // the worker's next hourly check arms a fresh item, held until maintenance ends
+      if (counts === 'not_now') return { status: 'dropped', reason: 'tenant_paused' };
       // after the commit: a rolled-back or fenced run says nothing
       if (counts) {
         const at = { tenantId: ctx.item.tenantId, workItemId: ctx.item.id };
