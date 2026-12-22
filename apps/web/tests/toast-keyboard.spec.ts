@@ -37,16 +37,18 @@ test.describe('toast: keyboard and screen readers', () => {
     await expect(region.getByText('New appointment request pending')).toBeVisible();
   });
 
-  test('the text of a notice is on screen at once, once in the page, before screen readers are told', async ({ page }) => {
+  test('the text of a notice is on screen at once, once in the page, inside a live region that was there before it', async ({ page }) => {
     await page.clock.install({ time: new Date('2030-01-01T10:00:00Z') });
     await page.goto('/_gallery');
     await page.clock.pauseAt(new Date('2030-01-01T10:05:00Z')); // no timer runs until we say so
+    const live = page.getByRole('region', { name: 'Notifications' }).locator('ol[aria-live="polite"]');
+    await expect(live).toHaveCount(1); // already in the page, with no notice in it
+    await expect(live.locator('[data-title]')).toHaveCount(0);
+    await live.evaluate((el) => el.setAttribute('data-before', 'yes')); // the same node must be the one that gets the text
     await toastSection(page).getByRole('button', { name: 'Default', exact: true }).click();
     await expect(page.locator('[data-title]', { hasText: 'Default toast notification' })).toBeVisible();
     await expect(page.getByText('Default toast notification')).toHaveCount(1); // one element, no hidden copy
-    await expect(page.locator('[data-title] .sr-only')).toHaveCount(0); // the announcing space is not added yet
-    await page.clock.runFor(500);
-    await expect(page.locator('[data-title] .sr-only')).toHaveCount(1);
-    await expect(page.getByText('Default toast notification')).toHaveCount(1);
+    await expect(live.locator('[data-title]', { hasText: 'Default toast notification' })).toHaveCount(1);
+    await expect(live).toHaveAttribute('data-before', 'yes');
   });
 });

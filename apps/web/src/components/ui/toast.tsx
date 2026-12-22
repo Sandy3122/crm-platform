@@ -2,11 +2,8 @@
 // replaces sonner (M11-16 part C, to make room in the bundle). What the screens use is kept: `toast(text)`,
 // `toast.success`, `toast.error`, `toast.info`, `toast.dismiss`, `{ duration, action }`.
 // - Every toast stays queued until closed or expired; the last three are shown; one with an action never expires.
-// - The region is a landmark ("Notifications"), marked as a top layer, so React Aria does not hide it from screen readers
-//   while a dialog or sheet is open. Only the message text is a polite live region (a notice's buttons are not read
-//   with it). The text is drawn at once and is the one copy in the page (so it is also what a person browsing finds);
-//   a moment later a hidden space is added inside the region, and because the region is atomic, the whole message is
-//   announced then: text in a region that already exists is announced, a region added with its text is not.
+// - The region is a landmark ("Notifications") and a polite live region that exists before the first toast. It is marked
+//   as a top layer, so React Aria does not hide it from screen readers while a dialog or sheet is open.
 // - Keyboard: F6 or Alt+T moves focus into the notices; Escape closes the focused one; a closed notice gives focus back
 //   to where it was before (never to the page body). Time stops while the pointer or the focus is on a notice.
 // - The text carries `data-title` (the marker the browser specs wait on). Colour is never the only signal: each tone
@@ -36,9 +33,6 @@ const TONE = {
   info: { icon: Info, name: 'Info', color: 'text-[var(--color-info)]' },
 } as const;
 
-/** How long the message is in the page before the hidden space that makes screen readers announce it is added. */
-const SAY_AFTER_MS = 100;
-
 /** Where focus was before it went into the notices; set when it enters from outside. */
 let returnTo: HTMLElement | null = null;
 
@@ -57,16 +51,10 @@ function giveFocusBack(): void {
 function Toast({ item }: { item: ToastItem }) {
   const [pointer, setPointer] = useState(false);
   const [focus, setFocus] = useState(false);
-  const [announced, setAnnounced] = useState(false);
   const node = useRef<HTMLLIElement>(null);
   useEffect(() => {
     hold(item.id, pointer || focus);
   }, [pointer, focus, item.id]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setAnnounced(true), SAY_AFTER_MS);
-    return () => clearTimeout(timer);
-  }, []);
 
   const close = () => {
     const had = node.current?.contains(document.activeElement);
@@ -94,9 +82,8 @@ function Toast({ item }: { item: ToastItem }) {
       {tone ? (
         <Icon icon={tone.icon} name={tone.name} className={`mt-0.5 size-4 shrink-0 ${tone.color}`} />
       ) : null}
-      <span data-title aria-live="polite" aria-atomic="true" className="min-w-0 flex-1 py-0.5">
+      <span data-title className="min-w-0 flex-1 py-0.5">
         {item.message}
-        {announced ? <span className="sr-only">{'\u00A0'}</span> : null}
       </span>
       {item.action ? (
         <Button
@@ -149,7 +136,7 @@ export function Toaster() {
           returnTo = e.relatedTarget as HTMLElement | null;
       }}
     >
-      <ol className="flex flex-col gap-2">
+      <ol aria-live="polite" className="flex flex-col gap-2">
         {shown.map((item) => (
           <Toast key={item.id} item={item} />
         ))}
