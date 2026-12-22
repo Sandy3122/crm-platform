@@ -6,7 +6,7 @@
 // 000069), with ONE audit row `tenant.restored` in the same transaction: ids, codes and counts only.
 import { type AuditValue, audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
-import { type Database, sql } from '../db/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { lifecycleLock } from './lifecycle.ts';
 
@@ -37,6 +37,8 @@ export interface RestoreMarkerInput {
   ticket?: string;
   /** rows written per entity code, and the other counts of the run: numbers only */
   counts: Record<string, number>;
+  /** M12-02b: the run and its last own start (`beginRestoreRun`), so the run counts as finished */
+  run: RestoreRunMark;
   clock: Clock;
 }
 
@@ -62,6 +64,8 @@ export async function markRestored(db: Database, input: RestoreMarkerInput): Pro
       mode: input.mode,
       export_id: input.exportId,
       source_tenant: input.sourceTenantId,
+      run: input.run.runId,
+      restores: input.run.restores,
     };
     for (const [k, v] of Object.entries(input.counts)) data[`n_${k}`.slice(0, 64)] = v;
     await audit(tx, {
@@ -75,4 +79,92 @@ export async function markRestored(db: Database, input: RestoreMarkerInput): Pro
     });
     return true;
   });
+}
+
+// ---- M12-02b: a load that has begun -------------------------------------------------------------------------------------
+// The marker above says that a load FINISHED. A comparison with Unite must also know that one BEGAN: from its first batch on,
+// old visits can be in the tenant. Each run writes an audit row `tenant.restore_started` before its first batch, and once more
+// when a batch of it writes after another run began. "How many began" is a count that only grows: compared for equality it
+// answers "was anything loaded since", with no clock.
+
+const STARTED = 'tenant.restore_started';
+
+export interface RestoreRunMark {
+  runId: string;
+  exportId: string;
+  sourceTenantId: string;
+  /** how many loads had begun in the tenant right after this run's own last start */
+  restores: number;
+  modeChanges: number;
+}
+
+/** How many loads began in this tenant, ever (a move copies audit rows: they name the old tenant and do not count). */
+export async function restoresBegun(tx: TenantTx): Promise<number> {
+  const r = await sql<{ n: number }>`
+    select count(*)::int as n from platform.audit_log
+     where entity_type = 'tenant' and entity_id = ${tx.tenantId} and action = ${STARTED}`.execute(tx.db);
+  return r.rows[0]?.n ?? 0;
+}
+
+const modeChangesOf = async (tx: TenantTx): Promise<number> =>
+  (await tx.db.selectFrom('platform.tenant').select('mode_changes').executeTakeFirstOrThrow()).mode_changes;
+
+/** Call it under the lifecycle lock and the maintenance check of a batch, before the run's first write. */
+export async function beginRestoreRun(
+  tx: TenantTx,
+  run: Pick<RestoreRunMark, 'runId' | 'exportId' | 'sourceTenantId'>,
+): Promise<RestoreRunMark> {
+  const mark = { ...run, restores: (await restoresBegun(tx)) + 1, modeChanges: await modeChangesOf(tx) };
+  await audit(tx, {
+    actorType: 'operator',
+    actorId: null,
+    action: STARTED,
+    entityType: 'tenant',
+    entityId: tx.tenantId,
+    correlationId: run.runId,
+    data: {
+      run: run.runId,
+      export_id: run.exportId,
+      source_tenant: run.sourceTenantId,
+      restores: mark.restores,
+      mode_changes: mark.modeChanges,
+    },
+  });
+  return mark;
+}
+
+/**
+ * After a batch that wrote rows, in its transaction: another run began meanwhile, or the clinic was opened and closed again,
+ * so somebody may have compared the tenant with Unite without these rows. The run begins once more.
+ */
+export async function stillThisRun(tx: TenantTx, mark: RestoreRunMark): Promise<RestoreRunMark> {
+  const same = (await restoresBegun(tx)) === mark.restores && (await modeChangesOf(tx)) === mark.modeChanges;
+  return same ? mark : beginRestoreRun(tx, mark);
+}
+
+/**
+ * Whether a load that began in this stay in maintenance has not finished. A stopped run is finished by running the same export
+ * again. Runs of an earlier stay do not count: they can write no more without beginning again.
+ */
+export async function restoreUnfinished(tx: TenantTx): Promise<boolean> {
+  const r = await sql`
+    select 1 from platform.audit_log s
+     where s.entity_type = 'tenant' and s.entity_id = ${tx.tenantId} and s.action = ${STARTED}
+       and s.data ->> 'mode_changes' = ${String(await modeChangesOf(tx))}
+       and not exists (
+         select 1 from platform.audit_log f
+          where f.entity_type = 'tenant' and f.entity_id = s.entity_id and f.action = 'tenant.restored'
+            and f.data ->> 'export_id' = s.data ->> 'export_id'
+            and f.data ->> 'source_tenant' = s.data ->> 'source_tenant'
+            and (f.data ->> 'restores')::int >= (s.data ->> 'restores')::int)
+     limit 1`.execute(tx.db);
+  return r.rows.length > 0;
+}
+
+/** The stay in maintenance (`mode_changes`) in which something was last loaded; null: never. */
+export async function lastRestoreStay(tx: TenantTx): Promise<number | null> {
+  const r = await sql<{ stay: number | null }>`
+    select max((data ->> 'mode_changes')::int) as stay from platform.audit_log
+     where entity_type = 'tenant' and entity_id = ${tx.tenantId} and action = ${STARTED}`.execute(tx.db);
+  return r.rows[0]?.stay ?? null;
 }

@@ -67,6 +67,10 @@ export type RestoreRefusal =
   | 'offboarding_started'
   /** M12-02b, the Unite read: the target of a move whose load has not finished */
   | 'move_unfinished'
+  /** M12-02b: the tenant this one names as its source is not marked as moved to it */
+  | 'not_the_source'
+  /** M12-02b: a load into this tenant is running, or stopped before its end */
+  | 'restore_unfinished'
   /** M12-02b: no erasure fingerprint key here, so an erased person could not be told from a new patient */
   | 'erasure_key_missing'
   /** M12-02b: the tenant was reopened, or something was restored, while Unite was being read */
