@@ -146,18 +146,26 @@ recorded, not fixed: an active staff Membership whose `expires_at` has passed wo
 token used; no test yet that an operator Membership does not take a seat (the count filters `kind = 'staff'`).
 
 ## M11-04 Usage: the usage answer, daily notices at 100%, e-mail notices, WhatsApp volume
-Status: todo · Depends on: M11-03 · Migration: yes · Decisions: PADR-022, 082 pt 2
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-03 · Migration: yes (000064) · Decisions: PADR-022, 082 pt 2
 Steps: new permission `usage.view` (Tenant admin template). `GET /v1/usage`: every limit with plan value, override,
 used, period, warning level, grace end; capacity counts; WhatsApp volume this month by category (counted from stored
 outbound messages). The Mailer gains `sendAdminNotice`. A daily work kind sends the 100% notice every day until
 resolved (an `admin_alert` Task and an e-mail); 80% and 95% notices also go by e-mail. Each notice states limit,
 impact, usage and actions. Column `last_notice_on` on `platform.usage_counter`.
-- [ ] Controllable clock: 80% and 95% once each; at 100% one notice per day for three days; none after the counter
+- [x] Controllable clock: 80% and 95% once each; at 100% one notice per day for three days; none after the counter
   drops below the limit or the month turns.
-- [ ] After 7 days of grace non-transactional steps stop; a transactional step still runs (plan2 too).
-- [ ] `GET /v1/usage` answers only the caller's tenant (isolation triple) and is refused without `usage.view`.
-- [ ] No personal data in the notice e-mail, the work payload or the audit row.
+- [x] After 7 days of grace non-transactional steps stop; a transactional step still runs (plan2 too).
+- [x] `GET /v1/usage` answers only the caller's tenant (isolation triple) and is refused without `usage.view`.
+- [x] No personal data in the notice e-mail, the work payload or the audit row.
+Evidence: `test/usage.test.ts` (12 tests, all criteria above, plus the production wiring engine -> notice, which fails
+when the wiring is cut). Migration 000064: `last_notice_on` and the read view `platform.rv_contact_tag_definition`
+(tag-definition count for the usage answer; platform code may not read the Contact module's table).
 Reviewers: isolation-auditor, migration-reviewer.
+Review 2026-12-22: migration-reviewer COMMIT (no high/medium). Isolation-auditor MERGE AFTER FIXES: the medium (no
+test of the engine -> notice wiring) is fixed with a test; the tag-definition isolation case added; an unknown limit in
+the notice hook now logs and returns instead of failing the business step. Accepted lows: a send that fails partway
+through the recipients can mail an admin twice on retry (at least once); on deploy day an old copy's 100% crossing
+may get a second e-mail. Caps `webhook_endpoints` and `tags_per_contact` show `current: null` (not counted per tenant).
 
 ## M11-05 Usage and plan screen
 Status: todo · Depends on: M11-04 · Migration: no
