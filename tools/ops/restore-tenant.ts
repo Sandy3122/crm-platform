@@ -21,7 +21,8 @@
 //       it and corrects the visits that were cancelled or moved there since the export. It never writes to Unite, sends nothing and
 //       starts no automation: it prints the visits it changed instead. A Location whose read is not complete is left as it is
 //       and said (exit code 3): run it again. `unite-changes --tenant <uuid>` prints the list again at any time, also what the
-//       first sync of a Location that was not read changed after the reopening. Needs the API's Unite host, secret store and erasure key settings too
+//       first sync of a Location that was not read changed after the reopening. `abandon-restore --run <uuid>` gives up a restore that stopped and
+//       cannot be finished (never the first load of a move). Needs the API's Unite host, secret store and erasure key settings too
 //
 // Without --confirm it is a dry run: it checks the tenants, the export's manifest and every file's row count and SHA-256,
 // and prints per entity type how many rows it would load and how many erased people it skips. Nothing is written.
@@ -49,6 +50,7 @@ import { Database } from '../../src/platform/db/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import {
+  abandonRestore,
   callListLines,
   cancelMove,
   moveTenant,
@@ -57,6 +59,7 @@ import {
   readUniteBeforeReopen,
   restoreTenant,
   type UniteReadChange,
+  unfinishedRestores,
   uniteChangesSinceRestore,
 } from '../../src/platform/restore/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
@@ -68,7 +71,8 @@ const USAGE =
   '       node tools/ops/restore-tenant.ts move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts read-unite --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
-  '       node tools/ops/restore-tenant.ts unite-changes --tenant <uuid> --operator <handle> --ticket <ref>';
+  '       node tools/ops/restore-tenant.ts unite-changes --tenant <uuid> --operator <handle> --ticket <ref>\n' +
+  '       node tools/ops/restore-tenant.ts abandon-restore --tenant <uuid> --run <uuid> --operator <handle> --ticket <ref> [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 function fail(message: string): never {
@@ -83,6 +87,7 @@ let args: {
   from?: string;
   to?: string;
   export?: string;
+  run?: string;
   operator?: string;
   ticket?: string;
   confirm?: boolean;
@@ -94,6 +99,7 @@ try {
       from: { type: 'string' },
       to: { type: 'string' },
       export: { type: 'string' },
+      run: { type: 'string' },
       operator: { type: 'string' },
       ticket: { type: 'string' },
       confirm: { type: 'boolean', default: false },
@@ -107,12 +113,17 @@ try {
 const command = positionals[0] ?? '';
 if (
   positionals.length !== 1 ||
-  !['restore', 'move', 'cancel-move', 'read-unite', 'unite-changes'].includes(command)
+  !['restore', 'move', 'cancel-move', 'read-unite', 'unite-changes', 'abandon-restore'].includes(command)
 )
-  fail('give exactly one command: restore, move, cancel-move, read-unite or unite-changes');
+  fail('give exactly one command: restore, move, cancel-move, read-unite, unite-changes or abandon-restore');
 if (['restore', 'move'].includes(command) && (!args.export || !isUuid(args.export)))
   fail('--export is required (the export id, a uuid)');
-if (['restore', 'read-unite', 'unite-changes'].includes(command) && (!args.tenant || !isUuid(args.tenant)))
+if (command === 'abandon-restore' && (!args.run || !isUuid(args.run)))
+  fail('abandon-restore: --run is required (a uuid; read-unite prints it when it refuses)');
+if (
+  ['restore', 'read-unite', 'unite-changes', 'abandon-restore'].includes(command) &&
+  (!args.tenant || !isUuid(args.tenant))
+)
   fail(`${command}: --tenant is required (a uuid)`);
 if (
   ['move', 'cancel-move'].includes(command) &&
@@ -143,11 +154,12 @@ const HINTS: Readonly<Record<string, string>> = {
   wrong_way_round: '--from is the old clinic and --to the new tenant. Here they are the other way round.',
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
   move_unfinished:
-    'The move into this tenant has not finished. Run the move again until it says Done, then read Unite.',
+    'The move into this tenant has not finished, so it stays closed. It cannot be abandoned: run it again, or cancel it (cancel-move). To read Unite, finish the move first.',
   erasure_key_missing:
     'This machine has no erasure key (CRM_ERASURE_FINGERPRINT_KEY), so a person who was erased could come back from Unite. Nothing was read.',
   restore_unfinished:
-    'A restore or move into this tenant is running or stopped before its end. Run the SAME export again until it says Done, then read Unite.',
+    'A restore or move into this tenant is running or stopped before its end. Run the SAME export again until it says Done, then read Unite. Only if that is not possible (the export is gone or damaged, or another one was loaded instead), and nobody is still running it: abandon-restore.',
+  run_not_found: 'There is no unfinished restore with this --run in this maintenance. Nothing was given up.',
   not_the_source:
     'The tenant this one was moved from does not name it as its new place. Nothing was read. Ask before you go on.',
   changed_meanwhile:
@@ -224,7 +236,7 @@ async function runCancel(): Promise<void> {
 const NOT_DONE: Readonly<Record<string, string>> = {
   connection_disabled: 'its Unite connection is switched off',
   not_connected:
-    'its visits come from Unite, but it is not connected to Unite now: connect it, then run the command again',
+    'its visits come from Unite, but it is not connected to Unite now: compare its coming visits with Unite by hand',
   connection_unhealthy: 'its Unite connection is paused or its credential was refused',
   not_configured: 'this machine has no Unite host or no secret store',
   read_failed: 'the credential could not be read, or the read stopped',
@@ -240,8 +252,7 @@ const NOT_DONE: Readonly<Record<string, string>> = {
 const FIRST_SYNC_QUIET =
   'its first sync corrects the visits WITHOUT any message, also about a change made after the reopening. Print the list with unite-changes then; staff must check it.';
 const AFTER_REOPENING: Readonly<Record<string, string>> = {
-  not_connected:
-    'nothing corrects its visits until it is connected to Unite. Staff must compare every coming visit by hand.',
+  not_connected: 'nothing corrects its visits. Staff must compare every coming visit by hand.',
   connection_disabled: `nothing corrects its visits while the connection is switched off: staff must compare every coming visit by hand. Once it is on, ${FIRST_SYNC_QUIET}`,
   connection_unhealthy: `nothing corrects its visits until the connection works again. Then ${FIRST_SYNC_QUIET}`,
   write_open: `nothing corrects its visits until the open change to Unite has a result. Then ${FIRST_SYNC_QUIET}`,
@@ -351,7 +362,18 @@ try {
   else if (command === 'read-unite') await runReadUnite();
   else if (command === 'unite-changes')
     printUniteChanges(await uniteChangesSinceRestore(db, args.tenant as string));
-  else {
+  else if (command === 'abandon-restore') {
+    const given = await abandonRestore(db, {
+      ...actor,
+      tenantId: args.tenant as string,
+      runId: args.run as string,
+    });
+    console.log(
+      given.dryRun
+        ? `Dry run: the restore of export ${given.exportId} can be given up. What it loaded stays. Nothing changed. Run again with --confirm.`
+        : `Done: the restore of export ${given.exportId} is given up. What it loaded stays. Now run read-unite: an earlier read no longer counts.`,
+    );
+  } else {
     const report =
       command === 'restore'
         ? await restoreTenant(deps, {
@@ -390,6 +412,9 @@ try {
   try {
     if (command === 'move') await printClosed();
     if (command === 'cancel-move') await printMarks();
+    if (e instanceof RestoreRefused && ['restore_unfinished', 'run_not_found'].includes(e.code))
+      for (const u of await unfinishedRestores(db, args.tenant as string))
+        console.error(`unfinished: --run ${u.runId} (export ${u.exportId})`);
   } catch {
     console.error('The state of the two tenants could not be read. Check it before you do anything else.');
   }

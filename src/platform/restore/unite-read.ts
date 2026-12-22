@@ -21,7 +21,13 @@ import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { carryErasure, erasureOfValue, type FingerprintKeys, type LedgerEntry } from '../retention/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
-import { lastRestoreStay, restoresBegun, restoreUnfinished } from '../tenancy/restore-marker.ts';
+import {
+  abandonRestoreRun,
+  lastRestoreStay,
+  restoresBegun,
+  restoreUnfinished,
+  unfinishedRuns,
+} from '../tenancy/restore-marker.ts';
 import { parseZonedTime } from '../unite/adapter.ts';
 import { UNITE_RESTORE_POLL, UNITE_RESTORE_READ } from '../unite/after-restore.ts';
 import type { UniteReader } from '../unite/api.ts';
@@ -182,7 +188,12 @@ async function readStay(tx: TenantTx) {
 }
 
 /** The lifecycle lock, then the tenant as it is now: active, in maintenance, not moved out, and a move's load finished. */
-async function holdStay(tx: TenantTx, mode: 'exclusive' | 'shared', expected?: Stay): Promise<Stay> {
+async function holdStay(
+  tx: TenantTx,
+  mode: 'exclusive' | 'shared',
+  expected?: Stay,
+  unfinishedToo = false,
+): Promise<Stay> {
   await lifecycleLock(tx, tx.tenantId, mode);
   const now = await readStay(tx);
   if (!now) throw new RestoreRefused('unknown_tenant');
@@ -192,7 +203,7 @@ async function holdStay(tx: TenantTx, mode: 'exclusive' | 'shared', expected?: S
   if (t.moved_to) throw new RestoreRefused('moved_out');
   if (t.offboarding_step !== null) throw new RestoreRefused('offboarding_started');
   if (t.move_source && !t.move_loaded_at) throw new RestoreRefused('move_unfinished');
-  if (await restoreUnfinished(tx)) throw new RestoreRefused('restore_unfinished');
+  if (!unfinishedToo && (await restoreUnfinished(tx))) throw new RestoreRefused('restore_unfinished');
   if (expected && (stay.mode_changes !== expected.mode_changes || stay.restores !== expected.restores))
     throw new RestoreRefused('changed_meanwhile');
   return stay;
@@ -578,6 +589,7 @@ async function changesOf(tx: TenantTx, now: Epoch): Promise<UniteReadChange[]> {
           on a.entity_type = 'sync_attention_item' and a.at = r.at and a.correlation_id = r.correlation_id
         join platform.sync_attention_item i on i.id = a.entity_id
        where a.action = 'unite.sync.attention.opened' and i.state = 'open'
+         and a.data ->> 'after_restore' is null -- the same booking is already in the list
     )
     select s.location_id, s.booking_id, s.what, b.status, b.starts_at, s.asked_at, s.after_reopening, s.earlier,
            coalesce(b.status = 'cancelled' and exists (
@@ -663,3 +675,27 @@ export async function uniteReadState(
     }),
   );
 }
+
+/**
+ * Give up a restore that stopped and cannot be finished (its export is gone or damaged, or another one is loaded instead). What it
+ * loaded stays. Never for the first load of a move: a half loaded target stays closed (M12-02a), the way out is its cancel.
+ */
+export async function abandonRestore(
+  db: Database,
+  input: { tenantId: string; runId: string; confirm: boolean; operator: string; ticket: string },
+): Promise<{ dryRun: boolean; exportId: string }> {
+  if (!isUuid(input.tenantId)) throw new RestoreRefused('unknown_tenant');
+  if (!CODE.test(input.operator) || !CODE.test(input.ticket))
+    throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
+  return db.withTenant(input.tenantId, async (tx) => {
+    await holdStay(tx, 'exclusive', undefined, true);
+    const run = (await unfinishedRuns(tx)).find((r) => r.runId === input.runId);
+    if (!run) throw new RestoreRefused('run_not_found');
+    if (input.confirm)
+      await abandonRestoreRun(tx, { ...run, operator: input.operator, ticket: input.ticket });
+    return { dryRun: !input.confirm, exportId: run.exportId };
+  });
+}
+
+/** The unfinished loads of the tenant, for the operator (ids only). */
+export const unfinishedRestores = (db: Database, tenantId: string) => db.withTenant(tenantId, unfinishedRuns);
