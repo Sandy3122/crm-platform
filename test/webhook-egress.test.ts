@@ -339,6 +339,18 @@ describe('the request', () => {
     expect([reached, dialled]).toEqual([0, [PUBLIC]]);
   });
 
+  it('takes a final status even when the connection then breaks, and never a 1xx as an answer', async () => {
+    const broken = await receiver((_req, res) => {
+      res.writeHead(200, { 'content-length': '100' }).write('part');
+      setTimeout(() => res.socket?.destroy(), 50);
+    });
+    expect((await egressTo(broken).post()).status).toBe(200);
+    for (const head of ['', 'Connection: Upgrade\r\nUpgrade: x\r\n']) {
+      const switching = await receiver((req) => req.socket.end(`HTTP/1.1 101 Switching\r\n${head}\r\n`));
+      await expect(egressTo(switching).post()).rejects.toMatchObject({ code: 'no_answer' });
+    }
+  });
+
   it('stops reading a large answer', async () => {
     let sent = 0;
     const port = await receiver((_req, res) => {

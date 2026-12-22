@@ -62,7 +62,8 @@ export interface WebhookEgress {
   check(url: string): Promise<void>;
   /**
    * Checks and sends. Any HTTP status is an answer, a 3xx too; everything else throws an EgressError. `signal` stops it
-   * early (`aborted`). A status that has arrived is returned even when the deadline or `signal` then cuts the body.
+   * early (`aborted`). A status that has arrived is returned even when the deadline, `signal` or a
+   * broken connection then cuts the body.
    */
   post(request: WebhookPost, signal?: AbortSignal): Promise<EgressAnswer>;
 }
@@ -236,10 +237,10 @@ function exchange(
 ): Promise<EgressAnswer> {
   return new Promise((resolve, reject) => {
     let answer: EgressAnswer | undefined;
-    const failed = () => reject(new EgressError('no_answer'));
-    signal.addEventListener('abort', () => (answer ? resolve(answer) : reject(signal.reason)), {
-      once: true,
-    });
+    // once a final status has arrived it is the receiver's answer, however the rest of the exchange ends
+    const end = (error: EgressError) => (answer ? resolve(answer) : reject(error));
+    const failed = () => end(new EgressError('no_answer'));
+    signal.addEventListener('abort', () => end(signal.reason), { once: true });
     // createConnection without an agent: this socket, this one request, `Connection: close`
     const req = request({
       createConnection: () => socket,
@@ -259,8 +260,10 @@ function exchange(
     req.on('error', failed);
     req.on('close', failed); // after an answer this changes nothing
     req.on('response', (res) => {
+      const status = res.statusCode ?? 0;
+      if (status < 200) return failed(); // a bare 101: not a final answer
       const got: EgressAnswer = {
-        status: res.statusCode ?? 0,
+        status,
         retryAfterSeconds: retryAfter(res.headers['retry-after'], clock.now()),
       };
       answer = got;
