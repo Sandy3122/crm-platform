@@ -123,6 +123,7 @@ import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/view
 import { registerWebhookKeySweep } from '../platform/webhooks/index.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
+import { feedRules } from './feed-rules.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
@@ -441,6 +442,7 @@ export function composeApi(deps: {
     clock,
     registry,
     permissions,
+    feedRules,
     ...(files ? { files } : {}),
     webhookEndpoints: {
       egress: createWebhookEgress({ clock, localReceivers: config.webhookLocalReceivers ?? [] }),

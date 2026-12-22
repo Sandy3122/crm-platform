@@ -1148,7 +1148,15 @@ Owner decisions recorded:
     **Owner follow-up list, not built:** limit `tenant_self` to SELECT and give `crm_provisioner` its own UPDATE policy, so the
     policies hold this rule by themselves. It needs further lines in `tools/checks/db-catalog.ts`, which the owner has not allowed
     yet. Recommended: yes, with the next migration of that table. Nothing waits for it.
-102. **M12-12b built 2026-12-23, in review (branch `m12-12b-webhook-endpoints`, migration for schema 77 not committed yet).** A clinic or a
+102. **M12-02g done 2026-12-23 (branch `m12-02g-one-load-at-a-time`, no migration; code review passed).** Two restores or moves into the same clinic at
+    the same moment could make one of them stop with a database error (`load_failed`, 23505); no row was doubled. They now
+    take turns. Found by GitHub on PR #255, whose failed check this explains. The review found an older gap, now task M12-02h: after a
+    load that stopped, the next run can leave custom roles without permissions and say they are present. Until then: check them by hand.
+103. **M12-11 done 2026-12-23 (branch `m12-11-feed-visibility`, no migration).** The change feed shows a client only the entries
+    of records its own GET would answer now. Erased, merged and out-of-scope records go, id only, also to clients limited to a
+    Location (owner's yes 3; PADR-099 will record it). One line was added to `api/oasdiff-ignore.txt`. A held record is
+    hidden from everyone in the feed; the release of the hold writes an entry. A5 (2) PASS (proof-runner, 5 of 5 runs); A5 as a whole stays PARTIAL.
+104. **M12-12b built 2026-12-23, in review (branch `m12-12b-webhook-endpoints`, migration for schema 77 not committed yet).** A clinic or a
     partner's service client can add, change and delete webhook addresses, choose the record types, and replace the signing key (the old
     one works 24 hours more). Nothing is sent yet: that is M12-13. The key goes only into the secret store, and no write, crash or
     offboarding leaves one behind without a row that names it, apart from one very small gap named in the task entry. Go-live: the
