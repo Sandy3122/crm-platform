@@ -33,6 +33,8 @@ const NON_TENANT_TABLES: Record<string, string> = {
     'single-use WebAuthn challenges of a global identity (PADR-091, M10-04c), bound to the session that opened them; random bytes only',
   'inbound.parked_notification':
     'unroutable notifications stored with identifiers only (PADR-045): no tenant data',
+  'platform.plan':
+    'the plan catalogue (PADR-097, M11-02): plan codes, limit values and override bounds; the same for every tenant, no tenant data',
 };
 
 // Policies other than the standard one, each approved (PADR-003: deviations need approval).
@@ -570,8 +572,9 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
         if (c.upd) fail(`${tableId}.${c.attname}: crm_eraser UPDATE`);
         if (c.ins) fail(`${tableId}.${c.attname}: crm_eraser INSERT`);
       }
-      // provisioner creates rows but never reads tenant data
-      if (t.name !== 'platform.tenant' && t.name !== 'iam.identity') {
+      // provisioner creates rows but never reads tenant data. platform.plan is the plan catalogue (PADR-097), not
+      // tenant data: the override guard on platform.tenant_plan reads it as the writer.
+      if (t.name !== 'platform.tenant' && t.name !== 'iam.identity' && t.name !== 'platform.plan') {
         const reads = (
           await db.query(
             `select bool_or(has_column_privilege('crm_provisioner', a.attrelid, a.attnum, 'SELECT')) as r
