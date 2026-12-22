@@ -3207,3 +3207,77 @@ id cannot be read back from a hash, so old rows stay valid under `phone` and loo
 ### Sources (read 2026-12-23)
 05c:192-215; `migrations/committed/000018-*.sql:68-79`; `src/platform/retention/index.ts:336-382`; `src/app/message-erasure.ts`;
 `test/erasure-raw-messages.test.ts` ("erased twice", "a sender without a phone").
+
+## 34. PADR-099 — Partner API choices of M12: the sandbox mark, webhook signature `v2a`, an endpoint belongs to one service client, HTTPS on port 443 only, and entries of gone records also for Location clients (NEW; point 5 is an EXCEPTION to PADR-043)
+
+Status: **PROPOSED**, drafted 2026-12-23 in M12-12b. The recommended options were taken under the owner's M12 instruction of 2026-12-22
+not to stop for approvals. The owner has not answered on this record. On the owner-decision list (`docs/status/STAGE17.md`,
+entry 100). For point 5 the task file records a "yes" of 2026-12-22 (`docs/build/TASKS-M12.md`, "Needs the owner's yes", 3).
+Refines PADR-043, 044, 050 and 060; everything else in them stands.
+
+### Decision
+1. **Sandbox (M12-19).** A partner's test environment is an ordinary tenant in the one production deployment with a fixed mark
+   `kind = sandbox`, set when the tenant is made and never changed. It holds made-up data only and can never connect to Unite,
+   WhatsApp or Meta. A reset is a new sandbox; the old one is offboarded in the normal steps.
+2. **Signature.** Webhooks are signed by Standard Webhooks 1.0.0 as changed on 2026-11-18: `v2a` (Ed25519) by default, `v1`
+   (HMAC-SHA256) on request. The deprecated `v1a` is not built. The scheme is chosen when the endpoint is made and never changes. Each
+   endpoint has its own key. A replaced key signs beside the new one for 24 hours and is then removed.
+3. **An endpoint belongs to one service client.** That client's roles, read at each delivery, decide what is sent, by the same
+   check as the feed. Disabling the client stops its webhooks. A staff member with `webhooks.manage` names the client; a service
+   client with that permission can make and change endpoints of its own only.
+4. **HTTPS on port 443 with a host name only.** No other port, no IP address, no user info. Every address of the name must be public, at save
+   time and at every delivery.
+5. **Exception to PADR-043.** PADR-043 says entries a client cannot see are skipped. Entries `erased`, `merged` and
+   `removed_from_scope` are also given to a client limited to some Locations, when it holds the view permission of the record type.
+   They carry the id only, and the survivor's id of a merge only when the client may read the survivor. The same rule holds for the feed
+   (M12-11) and for webhooks (M12-13).
+
+### Problem/Context
+PADR-043 and PADR-050 leave open whose rights decide what an endpoint is told, which signature id is used, and which ports are allowed.
+PADR-044 asks for a sandbox, and PADR-060 allows one production deployment. Once a record is erased or merged, its Location
+can no longer be read, so a strict reading of PADR-043 would never tell a Location client to delete its copy.
+
+### Alternatives
+- **Sandbox as a second deployment.** Strongest separation. Not chosen: PADR-060, double cost and care, and it drifts from production.
+- **Only `v1`.** Every receiver library knows it. Not chosen: the receiver then holds a key that can also sign, and PADR-043 makes
+  Ed25519 the default. It stays available on request.
+- **An endpoint of the tenant with its own list of rights.** Simpler to explain. Not chosen: a second place where rights are kept, and an
+  endpoint could tell a partner ids that its client may not see.
+- **Only staff may manage endpoints.** Smaller surface. Not chosen: PADR-043 allows a client with the permission. Its own endpoints
+  only, because otherwise it could read along with a client that has more rights.
+- **Any port.** Helps receivers on unusual ports. Not chosen: it makes our server a tool to try ports of others.
+- **Gone records to tenant-wide clients only.** Follows PADR-043 to the letter. Not chosen: a partner limited to a Location would keep
+  data of an erased person for good.
+
+### Reason
+Rights stay in one place, a receiver never holds a key that can forge a message, and an erasure reaches every copy we know of.
+
+### Trade-offs
+- Some receivers cannot verify `v2a` yet and must ask for `v1`.
+- A partner with two clients needs two endpoints, and each counts against the plan's cap (3 or 10).
+- A sandbox shares the production database and its capacity.
+
+### Risks
+- A Location client learns that a record with some id existed and is gone, though it may never have seen it. The id alone
+  says nothing about a person.
+- An address in public space that only our network can reach looks public to the check (`docs/status/STAGE17.md`, entry 93).
+- Real data typed into a sandbox by hand is not detected.
+
+### Operational Impact
+The production secret store must exist before webhooks run (one secret per key). An endpoint whose client is disabled sends nothing;
+the settings screen must say so. A sandbox is made and reset by an operator command.
+
+### Security/Scalability Impact
+No personal data in webhooks. The private key and the HMAC secret are in the secret store only; the HMAC secret is shown once.
+Tenant isolation is unchanged: standard policy on every new table. Each delivery costs one visibility check.
+
+### Future Migration Path
+Another port, or a fixed sending address, can be allowed later in the one egress helper. A new signature version is a new value of the
+scheme, for new endpoints. A sandbox can move to its own deployment with the tenant move (PADR-021). If the owner
+refuses point 5, one line in `src/platform/feed/visibility.ts` limits these entries to tenant-wide clients.
+
+### Sources (read 2026-12-23)
+PADR-043 (05c:220-250); PADR-044 (05c:252-277) with PADR-092 (§26); PADR-050 (05d:43-75); PADR-060 (05e:126-163);
+`docs/build/TASKS-M12.md` (owner decisions 2 to 5 and 14; "Needs the owner's yes"); Standard Webhooks, `spec/standard-webhooks.md`
+(github.com/standard-webhooks/standard-webhooks, last changed 2026-11-18); `src/platform/egress`; branch
+`m12-11-feed-visibility`, `src/platform/feed/visibility.ts`.

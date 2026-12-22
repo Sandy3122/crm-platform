@@ -1128,3 +1128,8 @@ Owner decisions recorded:
     `GET /v1/service-clients/{id}/usage`. Counting is in memory and written once a minute, so it cannot fail or slow a call. One table
     of deprecated routes and fields sends the three notice headers and must match the contract; it is empty today. A daily purge that
     died (usage, feed, raw messages) is armed again after a day, not every hour.
+100. **Owner-decision list, for the owner to look at: PADR-099 (`05f` §34), PROPOSED, drafted 2026-12-23 in M12-12b under the owner's M12
+    instruction.** Five choices for the partner API: a sandbox is a marked tenant in the one deployment; webhooks are signed `v2a`, or
+    `v1` on request; an endpoint belongs to one service client and sends only what that client may see; https on port 443 only;
+    and entries of erased, merged and out-of-scope records also go, id only, to clients limited to a Location, an exception to
+    PADR-043. Recommended: accept as written. The build goes on; each choice can still be changed.
