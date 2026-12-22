@@ -41,6 +41,8 @@ export interface ChangeInput {
   entityId: string;
   entityVersion: number | bigint;
   op: ChangeOp;
+  /** the surviving record's id; only with op `merged` (the database refuses it on any other) */
+  mergedInto?: string;
   origin: FeedOrigin;
   correlationId: string;
 }
@@ -66,6 +68,7 @@ export async function recordChange(
       entity_version: c.entityVersion,
       op: c.op,
       origin: c.origin,
+      merged_into: c.mergedInto ?? null,
     })
     .execute();
   await enqueue(tx, registry, clock, {
@@ -97,6 +100,7 @@ export async function recordChanges(
         entity_version: c.entityVersion,
         op: c.op,
         origin: c.origin,
+        merged_into: c.mergedInto ?? null,
       })),
     )
     .execute();
@@ -152,6 +156,7 @@ export interface FeedEntry {
   op: string;
   origin: string;
   occurred_at: string;
+  merged_into: string | null;
 }
 
 export interface FeedPage {
@@ -185,7 +190,7 @@ export async function readFeedPage(
       from platform.feed_state s
       left join lateral (
         select c.seq::text as seq, c.entity_type, c.entity_id, c.entity_version::text as entity_version, c.op,
-               c.origin, c.created_at::text as occurred_at
+               c.origin, c.created_at::text as occurred_at, c.merged_into
           from platform.change_entry c
          where c.seq > coalesce(${given}::bigint, s.purged_through_seq)
          order by c.seq limit ${limit + 1}

@@ -19,6 +19,7 @@ const entrySchema = {
     version: { type: 'string' },
     occurred_at: { type: 'string' },
     origin: { type: 'string' },
+    merged_into: { type: ['string', 'null'] },
   },
 } as const;
 
@@ -78,6 +79,8 @@ export function registerChangeFeedRoutes(app: FastifyInstance, pipeline: Pipelin
             version: r.entity_version,
             occurred_at: new Date(r.occurred_at).toISOString(),
             origin: r.origin,
+            // only a merge entry carries the field; one written before the column existed says null
+            ...(r.op === 'merged' ? { merged_into: r.merged_into } : {}),
           })),
           next_cursor: page.hasMore ? resume : null,
           resume_cursor: resume,

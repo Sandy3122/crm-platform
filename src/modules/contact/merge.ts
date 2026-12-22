@@ -422,6 +422,7 @@ export async function confirmMerge(
     entityId: loser.id,
     entityVersion: loserVersion,
     op: 'merged',
+    mergedInto: survivor.id,
     origin: c.origin,
     correlationId: c.actor.correlationId,
   });
