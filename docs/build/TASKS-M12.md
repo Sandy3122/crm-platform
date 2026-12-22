@@ -661,7 +661,7 @@ bundle first (owner's yes 4 only if that fails).
 Reviewers: ui-reviewer.
 
 ## M12-16 Usage per client, and deprecation notices
-Status: in review 2026-12-23 (Claude Code; branch `m12-16-usage-deprecation`; migration for schema 75, not committed yet) · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013
+Status: done 2026-12-23 (Claude Code; branch `m12-16-usage-deprecation`; migration 000075; migration review and isolation audit passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013
 Steps: one small tenant table with counts per client, day and stable error code (`05d:684`: 412, 429 and 409 `request_in_progress` are
 codes), plus all requests, idempotency replays and calls to deprecated parts, written in batches and not once per request; `GET /v1/service-clients/{id}/usage`; one table of
 deprecated routes and fields that sets `Deprecation`, `Sunset` and `Link` and must match `deprecated: true` in the contract.
@@ -692,6 +692,10 @@ Choices made while building:
 - `Link` needs a public address for the docs, which only the owner has. It is needed with the first deprecated part; today there is none.
 - Counts are written in maintenance and suspension, never for an offboarding or deleted tenant. The purge runs in suspension and
   waits in maintenance. The counts are not exported (`not-exported.ts`, technical state); a deletion removes them.
+- A write that waited too long (statement or lock timeout) ends that round, so a locked table costs one wait and not one per tenant;
+  the tenant that waited goes last in the next round. (U "a write that waited too long")
+- A daily purge that died is armed again a day later, not every hour, so its alert is not repeated each hour. One helper,
+  `ranWithinADay`, now holds this for the usage counts, the feed (M12-10) and the raw messages (M12-21). (S "a run that died")
 
 ## M12-17 Stage 06 test list: map it and fill the gaps
 Status: todo · Depends on: M12-11, M12-16 · Migration: no · Decisions: PADR-013, 036, 043, 044, 019
