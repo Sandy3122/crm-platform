@@ -1,7 +1,7 @@
 // The Task module's entity type in the tenant export (M11-11, PADR-030): Tasks, allow-listed columns.
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
 import { type RestoreSink, sourceOf, tableSink } from '../../platform/restore/index.ts';
-import { markOverdueRaised } from './overdue.ts';
+import { markOverdueRaised, overdueHeldBack } from './overdue.ts';
 
 export const taskExportSources: readonly ExportSource[] = [
   tableSource({
@@ -47,7 +47,8 @@ const base: RestoreSink = tableSink(sourceOf(taskExportSources, 'tasks'), {
 /**
  * The restore sink (M11-13): a Task after its Contact, Lead and Booking. A Task of an erased Contact is skipped; on a
  * move the source's Membership ids (assignee, who completed it) are not carried. A restored Task sends nothing, and one
- * already past its due time does not raise `task.overdue` after the reopening (M12-03): that would start workflows.
+ * already past its due time at the load does not raise `task.overdue` after the reopening (M12-03): that would start
+ * workflows. The report names those Tasks, because nobody else is told.
  */
 export const taskRestoreSinks: readonly RestoreSink[] = [
   {
@@ -55,7 +56,14 @@ export const taskRestoreSinks: readonly RestoreSink[] = [
     async load(tx, rows, ctx) {
       const loaded = await base.load(tx, rows, ctx);
       await markOverdueRaised(tx, loaded.ids ?? [], ctx.now);
-      return loaded;
+      const ids = rows.flatMap((r) => (typeof r.id === 'string' ? [r.id] : []));
+      const held = await overdueHeldBack(tx, ids, ctx.now);
+      return {
+        ...loaded,
+        ...(held.length > 0
+          ? { attention: { task_overdue_not_raised: { count: held.length, ids: held } } }
+          : {}),
+      };
     },
   },
 ];
