@@ -54,6 +54,26 @@ export function readStartFailure(e: unknown): StartFailure {
   return { kind: 'other', error: e };
 }
 
+export type ServerCodes = Partial<Record<DetailsField, string>>;
+const API_FIELD: Record<string, DetailsField> = { clinic_name: 'clinic', email: 'email', country: 'country' };
+
+/**
+ * Which of the form's fields the server refused, with its code, and whether something is left that no field shows
+ * (it then goes in the summary above the form). Every error code on `country`, not only `not_offered`, is shown on it.
+ */
+export function serverCodes(f: StartFailure | null): { codes: ServerCodes; leftover: boolean } {
+  const codes: ServerCodes = {};
+  if (f?.kind === 'not_offered') codes.country = 'not_offered';
+  let leftover = false;
+  if (f?.kind === 'fields')
+    for (const { field, code } of f.fields) {
+      const own = API_FIELD[field];
+      if (own) codes[own] ??= code;
+      else leftover = true;
+    }
+  return { codes, leftover };
+}
+
 export type VerifyFailure =
   | { kind: 'refused' } // wrong, used or expired: the server gives one answer for all three
   | { kind: 'rate_limited'; retryAfterS: number | null }

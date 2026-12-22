@@ -111,7 +111,8 @@ base.describe('signup pages', () => {
     await page.getByRole('button', { name: 'Send code' }).click();
     await page.getByLabel('Code').fill('000000');
     await page.getByRole('button', { name: 'Create workspace' }).click();
-    await expect(page.getByRole('alert')).toContainText('That code is wrong, used or expired');
+    await expect(page.getByText('That code is wrong, used or expired')).toBeVisible(); // on the Code field
+    await expect(page.getByLabel('Code')).toBeFocused();
     // the way back keeps what was typed, in memory
     await page.getByRole('button', { name: 'Change details' }).click();
     await expect(page.getByLabel('Clinic name')).toHaveValue(CLINIC);

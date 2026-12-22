@@ -115,8 +115,11 @@ export function Component() {
   };
 
   const notice = noticeFor(context.reason);
+  // a refused code is said on the Code field itself; the summary is for the other failures
   const codeStepError = verify.isError
-    ? messageFor(verify.error, 'code')
+    ? codeRefused
+      ? null
+      : messageFor(verify.error, 'code')
     : sendCode.isError
       ? messageFor(sendCode.error, 'email')
       : null;
@@ -212,7 +215,7 @@ export function Component() {
                 setCode(v.replace(/\D/g, '').slice(0, 6));
                 setFieldError({});
               }}
-              error={fieldError.code}
+              error={fieldError.code ?? (codeRefused ? messageFor(verify.error, 'code') : undefined)}
               isInvalid={Boolean(fieldError.code) || codeRefused}
               isRequired
               validationBehavior="aria"

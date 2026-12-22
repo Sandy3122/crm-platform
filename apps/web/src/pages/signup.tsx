@@ -5,9 +5,9 @@
 // the two steps: never in the URL, the page title, browser storage or a log, and they are dropped when the page leaves.
 import { i18n } from '@lingui/core';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { ApiError, problemMessage } from '@/api/errors';
+import { ApiError, fieldMessage, problemMessage } from '@/api/errors';
 import { signupOptions, startSignup, verifySignup } from '@/api/signup';
 import { authLinkClass } from '@/components/patterns/auth-link';
 import { FormErrorSummary, FormField } from '@/components/patterns/form-pattern';
@@ -26,11 +26,14 @@ import {
   countryName,
   countryOptions,
   type Details,
+  type DetailsField,
   type DetailsProblems,
   digitsOnly,
   readStartFailure,
   readVerifyFailure,
+  type ServerCodes,
   type StartFailure,
+  serverCodes,
   type VerifyFailure,
   waitWords,
 } from './signup-rules';
@@ -46,7 +49,7 @@ function tooMany(retryAfterS: number | null, locale: string): string {
     : t('signup.rateLimited', 'Too many attempts. Try again in a little while.');
 }
 
-function startMessage(f: StartFailure, locale: string): string | null {
+function startMessage(f: StartFailure, locale: string, leftover: boolean): string | null {
   switch (f.kind) {
     case 'not_offered':
       return null; // shown on the country field
@@ -55,7 +58,7 @@ function startMessage(f: StartFailure, locale: string): string | null {
     case 'offline':
       return OFFLINE();
     case 'fields':
-      return t('signup.fields', 'Check the details above and try again.');
+      return leftover ? t('signup.fields', 'Check the details and try again.') : null; // else shown on the fields
     case 'other':
       return problemMessage(f.error);
   }
@@ -76,6 +79,9 @@ function verifyMessage(f: VerifyFailure, locale: string): string {
       return problemMessage(f.error);
   }
 }
+
+const NOT_OFFERED = () =>
+  t('signup.country.notOffered', 'We cannot open a workspace in that country yet. Choose another.');
 
 function Busy({ on }: { on: boolean }) {
   return on ? <Spinner size="sm" tone="current" decorative /> : null;
@@ -104,6 +110,7 @@ export function Component() {
       if (step === 'code') {
         verify.reset();
         setResent(true);
+        nudgeTo('code'); // the resend button is disabled for a while: the code input takes the focus
       } else setStep('code');
       setCode('');
     },
@@ -120,14 +127,61 @@ export function Component() {
   const sendFailure = send.isError ? readStartFailure(send.error) : null;
   const verifyFailure = verify.isError ? readVerifyFailure(verify.error) : null;
   const refused = verifyFailure?.kind === 'refused';
+
+  // what the server said about each field; a field's answer goes when that field is edited, the others stay
+  const { codes: serverFields, leftover } = useMemo(() => serverCodes(sendFailure), [sendFailure]);
+  const [editedAfter, setEditedAfter] = useState<{ error: unknown; fields: DetailsField[] }>({
+    error: null,
+    fields: [],
+  });
+  const shownCodes: ServerCodes = { ...serverFields };
+  if (editedAfter.error === send.error) for (const f of editedAfter.fields) delete shownCodes[f];
+  const summary = sendFailure ? startMessage(sendFailure, locale, leftover) : null;
+
+  // focus: the summary when there is one, else the first invalid field; a new code goes to the code input
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const detailsForm = useRef<HTMLFormElement>(null);
+  const focusFirstInvalid = () =>
+    detailsForm.current?.querySelector<HTMLElement>('input[data-invalid], [data-invalid] > button')?.focus();
+  const [nudge, setNudge] = useState<{ n: number; to: 'invalid' | 'code' }>({ n: 0, to: 'invalid' });
+  const nudgeTo = (to: 'invalid' | 'code') => setNudge((c) => ({ n: c.n + 1, to }));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on a failed answer or a nudge, nothing else
+  useEffect(() => {
+    if (!send.error) return;
+    if (summary) summaryRef.current?.focus();
+    else focusFirstInvalid();
+    if (shownCodes.country === 'not_offered') void options.refetch(); // the list changed: read it again
+  }, [send.error]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as above
+  useEffect(() => {
+    if (verify.error && !refused) summaryRef.current?.focus();
+  }, [verify.error]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as above
+  useEffect(() => {
+    if (nudge.n === 0) return;
+    if (nudge.to === 'code') codeInput.current?.focus();
+    else focusFirstInvalid();
+  }, [nudge]);
   useEffect(() => {
     if (refused) codeInput.current?.select(); // typing again replaces the wrong code
   }, [refused]);
+  // a country the server no longer offers is not kept as the choice
+  useEffect(() => {
+    if (options.data && details.country && !options.data.countries.includes(details.country))
+      setDetails((d) => ({ ...d, country: '' }));
+  }, [options.data, details.country]);
 
-  const set = (patch: Partial<Details>) => {
+  const set = (field: DetailsField, patch: Partial<Details>) => {
     setDetails((d) => ({ ...d, ...patch }));
-    setProblems({});
-    if (send.isError) send.reset();
+    setProblems((p) => {
+      const { [field]: _gone, ...rest } = p;
+      return rest;
+    });
+    setEditedAfter((e) => ({
+      error: send.error,
+      fields: [...(e.error === send.error ? e.fields : []), field],
+    }));
+    if (send.isError && summary) send.reset(); // a summary-level answer (rate limit, offline) goes on the next edit
   };
 
   const submitDetails = (e: FormEvent) => {
@@ -135,7 +189,7 @@ export function Component() {
     if (send.isPending) return;
     const found = checkDetails(details, options.data?.countries ?? []);
     setProblems(found);
-    if (Object.keys(found).length) return;
+    if (Object.keys(found).length) return nudgeTo('invalid');
     send.mutate();
   };
   const submitCode = (e: FormEvent) => {
@@ -143,7 +197,7 @@ export function Component() {
     if (verify.isPending) return;
     const bad = !CODE.test(code);
     setCodeProblem(bad);
-    if (bad) return;
+    if (bad) return nudgeTo('code');
     setResent(false);
     verify.mutate();
   };
@@ -156,17 +210,20 @@ export function Component() {
     setStep('details');
   };
 
-  const message = (field: keyof DetailsProblems, required: string, invalid?: string): string | undefined => {
+  const fieldProblem = (field: DetailsField, required: string, invalid?: string): string | undefined => {
+    const server = shownCodes[field];
+    if (server) return field === 'country' && server === 'not_offered' ? NOT_OFFERED() : fieldMessage(server);
     const p = problems[field];
     if (p === 'invalid' && invalid) return invalid;
     return p ? required : undefined;
   };
-  const notOffered = sendFailure?.kind === 'not_offered';
-  const countryError = notOffered
-    ? t('signup.country.notOffered', 'We cannot open a workspace in that country yet. Choose another.')
-    : message('country', t('signup.country.required', 'Choose the country your clinic is in.'));
-  const serverField = (name: string) =>
-    sendFailure?.kind === 'fields' && sendFailure.fields.some((f) => f.field === name);
+  const codeError = codeProblem
+    ? t('signup.code.required', 'Enter the 6-digit code from the e-mail.')
+    : refused
+      ? verifyMessage({ kind: 'refused' }, locale)
+      : undefined;
+  // everything else about a code (rate limit, offline) is for the summary above the form
+  const codeSummary = verifyFailure && !refused ? verifyMessage(verifyFailure, locale) : null;
 
   // in a right-to-left page the name (often another script) is isolated, so the full stop stays where the sentence ends
   const hostingName = options.data ? countryName(options.data.hosting_country, locale) : null;
@@ -232,19 +289,14 @@ export function Component() {
         )}
 
         {step === 'details' && options.isSuccess && countries.length > 0 && (
-          <form className="flex flex-col gap-4" onSubmit={submitDetails} noValidate>
-            <FormErrorSummary message={sendFailure ? startMessage(sendFailure, locale) : null} />
+          <form ref={detailsForm} className="flex flex-col gap-4" onSubmit={submitDetails} noValidate>
+            <FormErrorSummary ref={summaryRef} message={summary} />
             <FormField
               name="clinic_name"
               label={t('signup.clinic.label', 'Clinic name')}
               value={details.clinic}
-              onChange={(v) => set({ clinic: v })}
-              error={
-                message('clinic', t('signup.clinic.required', 'Enter the name of your clinic.')) ??
-                (serverField('clinic_name')
-                  ? t('signup.clinic.invalid', 'Check the clinic name.')
-                  : undefined)
-              }
+              onChange={(v) => set('clinic', { clinic: v })}
+              error={fieldProblem('clinic', t('signup.clinic.required', 'Enter the name of your clinic.'))}
               isRequired
               validationBehavior="aria"
               autoFocus
@@ -257,17 +309,12 @@ export function Component() {
               description={t('signup.email.help', 'You will be the first administrator.')}
               type="email"
               value={details.email}
-              onChange={(v) => set({ email: v })}
-              error={
-                message(
-                  'email',
-                  t('signup.email.required', 'Enter your work e-mail address.'),
-                  t('signIn.email.invalid', 'Enter a valid e-mail address.'),
-                ) ??
-                (serverField('email')
-                  ? t('signIn.email.invalid', 'Enter a valid e-mail address.')
-                  : undefined)
-              }
+              onChange={(v) => set('email', { email: v })}
+              error={fieldProblem(
+                'email',
+                t('signup.email.required', 'Enter your work e-mail address.'),
+                t('signIn.email.invalid', 'Enter a valid e-mail address.'),
+              )}
               isRequired
               validationBehavior="aria"
             >
@@ -279,8 +326,11 @@ export function Component() {
               placeholder={t('signup.country.placeholder', 'Choose a country')}
               value={details.country}
               options={countries}
-              onChange={(v) => set({ country: v })}
-              error={countryError}
+              onChange={(v) => set('country', { country: v })}
+              error={fieldProblem(
+                'country',
+                t('signup.country.required', 'Choose the country your clinic is in.'),
+              )}
             />
             <Button type="submit" isDisabled={send.isPending}>
               <Busy on={send.isPending} />
@@ -291,15 +341,7 @@ export function Component() {
 
         {step === 'code' && (
           <form className="flex flex-col gap-4" onSubmit={submitCode} noValidate>
-            <FormErrorSummary
-              message={
-                verifyFailure
-                  ? verifyMessage(verifyFailure, locale)
-                  : sendFailure
-                    ? startMessage(sendFailure, locale)
-                    : null
-              }
-            />
+            <FormErrorSummary ref={summaryRef} message={codeSummary ?? summary} />
             {resent && !sendFailure && !verifyFailure && (
               <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
                 {t('signup.code.resent', 'We sent a new code. Earlier codes no longer work.')}
@@ -312,11 +354,10 @@ export function Component() {
               onChange={(v) => {
                 setCode(digitsOnly(v));
                 setCodeProblem(false);
+                if (refused) verify.reset(); // the old refusal is about the old code
               }}
-              error={
-                codeProblem ? t('signup.code.required', 'Enter the 6-digit code from the e-mail.') : undefined
-              }
-              isInvalid={codeProblem || refused}
+              error={codeError}
+              isInvalid={Boolean(codeError)}
               isRequired
               validationBehavior="aria"
               autoFocus
