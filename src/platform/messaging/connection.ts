@@ -615,3 +615,21 @@ async function markRemoved(
     return true;
   });
 }
+
+/**
+ * The way out of a removal that can never finish (M12-07, offboarding only): the webhook is still named, but its key pair is
+ * gone, so the provider cannot be asked. An operator has removed the webhook in the provider's own screen. `record` writes
+ * who said so and runs before anything changes. False, and nothing is changed, unless this tenant has such a live connection
+ * with a webhook and `secretMissing` says its key pair is really gone (it throws when the store cannot tell).
+ */
+export async function removeConnectionByHand(
+  deps: Pick<ConnectDeps, 'db' | 'clock'>,
+  tenantId: string,
+  connectionId: string,
+  o: { secretMissing(secretRef: string): Promise<boolean>; record(): Promise<void> },
+): Promise<boolean> {
+  const stored = await deps.db.withTenant(tenantId, (tx) => loadStored(tx, connectionId));
+  if (!stored || stored.webhookId === null || !(await o.secretMissing(stored.secretRef))) return false;
+  await o.record();
+  return markRemoved(deps, tenantId, connectionId, stored);
+}

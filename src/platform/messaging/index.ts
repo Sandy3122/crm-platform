@@ -16,6 +16,7 @@ export {
   getConnection,
   listConnections,
   removeConnection,
+  removeConnectionByHand,
   rotateWebhookToken,
   setConnectionPaused,
 } from './connection.ts';
