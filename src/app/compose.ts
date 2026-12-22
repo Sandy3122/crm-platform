@@ -77,6 +77,7 @@ import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
+import { registerFeedPurge } from '../platform/feed/index.ts';
 import { filesFromConfig } from '../platform/files/index.ts';
 import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
@@ -295,6 +296,8 @@ export function composeRuntime(
   // M5 gap 6: the answers purge of website submissions that never became a Contact; the API only arms it when it
   // stores answers (no alert here), the worker runs it with the real alert
   registerHostedAnswersPurge(registry, { clock, db });
+  // M12-10: the feed keeps entries for 30 days; the worker arms and runs the purge, with the real alert
+  registerFeedPurge(registry, { clock });
   // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
   registerFieldIndexBackfill(registry);
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding

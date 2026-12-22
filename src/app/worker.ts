@@ -27,6 +27,7 @@ import { systemClock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
+import { ensureFeedPurge, feedPurgeAlert, registerFeedPurge } from '../platform/feed/index.ts';
 import { fieldIndexBackfillAlert } from '../platform/fields/backfill.ts';
 import { filesFromConfig } from '../platform/files/index.ts';
 import { checkReadiness } from '../platform/http/index.ts';
@@ -170,6 +171,11 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     db,
     // the root logger: each line is written with the purged tenant's id
     alert: purgeAlert(rootLogger, new MetricsRegistry()),
+  });
+  // M12-10: feed entries older than 30 days are deleted; a client still behind them gets 410 and reads in full
+  registerFeedPurge(runtime.registry, {
+    clock,
+    alert: feedPurgeAlert(rootLogger, new MetricsRegistry()),
   });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
@@ -419,6 +425,14 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('billing.renewal_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-10: a tenant whose oldest feed entry is past 30 days gets its purge, once a day
+      try {
+        await db.withTenant(t.id, (tx) => ensureFeedPurge(tx, runtime.registry, systemClock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('feed.purge_arm_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {
