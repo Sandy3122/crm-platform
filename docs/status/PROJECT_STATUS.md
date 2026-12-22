@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: planned, no task built yet. Three milestones (M13 to M15) have not started.
+M12 is in progress: the first task (M12-21) is built and in review. Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -62,8 +62,8 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-06a | Export and restore: booking details, settings, access history | A | To do |
 | M12-06b | Export and restore: connected systems and money | A | To do |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups | C | To do |
-| M12-08 | A new clinic can only be created in the first state | C | Blocked: owner's yes |
-| M12-09 | Remove sign-in identities nobody uses any more | C | Blocked: owner's yes |
+| M12-08 | A new clinic can only be created in the first state | C | To do (owner agreed) |
+| M12-09 | Remove sign-in identities nobody uses any more | C | To do (owner agreed) |
 | M12-10 | Feed: merge target, a position to resume from, daily clean-up | B | To do |
 | M12-11 | Feed: a partner sees only what it may see (closes a gap of A5) | B | To do |
 | M12-12a | Webhooks: the address check and the signature | B | To do |
@@ -75,7 +75,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-17 | Partner API test list: map it and fill the gaps | D | To do |
 | M12-18 | API docs, style guide, partner guides, changelog | D | To do |
 | M12-19 | Sandbox clinic per partner | C | To do |
-| M12-21 | Erasing a person also clears raw and queued WhatsApp messages (privacy, built early) | C | To do |
+| M12-21 | Erasing a person also clears raw and queued WhatsApp messages; raw messages are cleared after 30 days (privacy, built early) | C | In review |
 | M12-20 | Exit: partner test end to end, proofs, review, release | — | To do |
 
 M11, the last released milestone: task file `docs/build/TASKS-M11.md`, close note `docs/status/M11-CLOSE.md`.
@@ -90,9 +90,7 @@ owner's settings.
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
 | Reminders after a restore or a tenant move (patient safety) | The system prints a call list, but a person must check every booking until the automatic step is built (M12-02a to 02c) | Build |
 | Complete the clinic export (messages, workflows, forms, settings and more) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-03 to M12-06b) | Build |
-| Erasing a person leaves their raw WhatsApp messages in the incoming store | Found in the M12 plan review; the erasure is not complete until M12-21 is built | Build |
-| How long to keep raw incoming messages once processed | Today they are kept for good; recommended 30 days | Owner |
-| Two changes to the database release gate, and one rule of the partner feed | M12-08, M12-09 and the last step of M12-11 wait for them; the list is in `docs/build/TASKS-M12.md`, "Needs the owner's yes" | Owner |
+| Erasing a person leaves their raw WhatsApp messages in the incoming store | Built in M12-21 (in review). After the deployment, run `npm run ops:clear-erased-messages` once for people erased earlier | Build, then operator |
 | First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store | Owner |
 | Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
@@ -110,7 +108,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 ## What comes next
 
 1. Build M12, starting with M12-02a to 02c (reminders after a restore), M12-21 (erasure) and the complete clinic export.
-2. Owner: answer "Needs the owner's yes" in `docs/build/TASKS-M12.md`.
+2. Owner: nothing is waiting. The four questions of M12 were answered on 2026-12-22 (`docs/build/TASKS-M12.md`).
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
    held up.
 

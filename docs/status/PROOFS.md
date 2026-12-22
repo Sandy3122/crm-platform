@@ -375,6 +375,11 @@ booking replies applied) and starts no automation. The suspended row now asserts
 no `message.received` event, nothing claimed twice and no second item on a vendor retry; the maintenance row is
 unchanged (held). The status of A10 does not change (PARTIAL for its recorded milestone-bound gaps).
 
+### A10 isolation row: the stored payload (M12-21, 2026-12-22)
+"Stored inbox payloads cannot be rewritten by the app" used to expect "permission denied". The application role may now
+update the column, and a trigger refuses every value except the fixed `{"erased": true}` on a WhatsApp entry, so the test expects
+the trigger's refusal. The other refusals are in `test/erasure-raw-messages.test.ts` part 4. The status of A10 does not change.
+
 ### A1 runtime row: the provisioning role and suspension (M11-08, 2026-12-22)
 The A1 runtime check "the provisioner cannot move an active tenant out of active" used to expect zero rows for
 active -> suspended. Under PADR-031 that move is now a lifecycle command of the provisioning role (M11-08, migration
