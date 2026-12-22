@@ -175,3 +175,8 @@ const PACKS: Record<string, LocalePack> = { IN: PACK_IN, AE: PACK_AE };
 export function findPack(countryCode: string): LocalePack | undefined {
   return PACKS[countryCode];
 }
+
+/** The countries that have a pack: the list a tenant may add a Location in by itself (other countries need an operator). */
+export function packCountries(): string[] {
+  return Object.keys(PACKS);
+}
