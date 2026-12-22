@@ -61,7 +61,11 @@ export type Decision =
   | { ok: true; warn: 0.8 | 0.95 | 1 | null }
   | { ok: false; limit: LimitName; max: number; used: number };
 
-/** Hook for the operator-set values; the plan table arrives with the billing milestone. */
+/**
+ * The tenant's limits from the database (PADR-097, M11-02): platform.tenant_plan (plan code and per-limit overrides,
+ * set by the operator command tools/ops/set-plan.ts) over platform.plan. `resolver.ts` implements it; a tenant with no
+ * row resolves to plan 1, never unlimited. PLANS above are the seed values of platform.plan and the unit-test default.
+ */
 export interface PlanResolver {
   limitsFor(tenantId: string): Promise<PlanLimits>;
 }

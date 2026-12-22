@@ -31,7 +31,9 @@
 // (PADR-091, PADR-071 D5/D6), which schema 60 does not have, so this build would fail (42P01) on 60.
 // M10-04c: both move to 62. The passkey routes read and write iam.webauthn_challenge and the passkey columns of
 // iam.identity_credential (PADR-091), which schema 61 does not have, so this build would fail (42P01 / 42703) on 61.
-export const SUPPORTED_SCHEMA = { min: 62, latest: 62 } as const;
+// M11-02: both move to 63. Provisioning writes platform.tenant_plan, and the automation engine and the tag caps read
+// it with platform.plan (PADR-097), which schema 62 does not have, so this build would fail (42P01) on 62.
+export const SUPPORTED_SCHEMA = { min: 63, latest: 63 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

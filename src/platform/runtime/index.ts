@@ -16,6 +16,7 @@ import type { InboxDeadLetterAlert } from '../inbound/lead-attention.ts';
 import type { LeadWiring } from '../inbound/lead-processing.ts';
 import type { InboundIdentityPort } from '../inbound/port.ts';
 import { inboundProcessKind } from '../inbound/process.ts';
+import { limitsIn } from '../limits/resolver.ts';
 import { type BoundLogger, MetricsRegistry } from '../log/index.ts';
 import type { SendPath } from '../messaging/send.ts';
 import {
@@ -144,6 +145,8 @@ export function buildRuntime(clock: Clock): Runtime {
     registry,
     bus,
     automation,
+    // the tenant's plan from platform.tenant_plan (PADR-097, M11-02), read inside the run's own transaction
+    planFor: limitsIn,
     notify: async (tx, notice) => {
       await notices.notify?.(tx, notice);
     },

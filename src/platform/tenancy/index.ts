@@ -5,6 +5,7 @@ import { type Clock, systemClock } from '../clock/index.ts';
 import type { Database } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import { findPack, insertSeededLocale } from '../locale/index.ts';
+import { insertStartingPlan } from './plan.ts';
 
 export interface ProvisionInput {
   name: string;
@@ -67,6 +68,9 @@ export async function provisionTenant(
       .insertInto('platform.field_settings')
       .values({ free_text_default: 'health', updated_at: clock.now() })
       .execute();
+    // PADR-097 (M11-02): every tenant starts on plan 1 with no overrides; the operator moves it (tools/ops/set-plan.ts).
+    // ON CONFLICT DO NOTHING, so a repeated step never overwrites the operator's choice.
+    await insertStartingPlan({ tenantId, db: tx }, clock.now());
 
     if (input.firstAdmin) {
       const { issuer, subject } = input.firstAdmin;

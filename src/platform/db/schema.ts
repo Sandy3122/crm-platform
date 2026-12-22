@@ -500,6 +500,24 @@ export interface FieldSettingsTable {
   updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
 }
 
+/** M11-02 (PADR-097): the plan catalogue; limits name -> value, bounds name -> {min, max}. Written only by migrations. */
+export interface PlanTable {
+  code: string;
+  limits: ColumnType<Record<string, number>, never, never>;
+  bounds: ColumnType<Record<string, { min: number; max: number }>, never, never>;
+  created_at: ColumnType<Date, never, never>;
+}
+
+/** M11-02 (PADR-097): the tenant's current plan and its overrides; one row per tenant, no row = plan1 (crm_app reads only) */
+export interface TenantPlanTable {
+  tenant_id: TenantId;
+  plan_code: string;
+  overrides: ColumnType<Record<string, number>, string | undefined, string>;
+  effective_from: ColumnType<Date, Date | string, Date | string>;
+  updated_at: ColumnType<Date, Date | string, Date | string>;
+  updated_by: string;
+}
+
 /** M10-04b (PADR-071 D5/D6): the methods a tenant-admin identity must have verified; one row per tenant, no row = email_otp */
 export interface TenantSignInPolicyTable {
   tenant_id: TenantId;
@@ -2093,6 +2111,8 @@ export interface DB {
   'platform.feed_state': FeedStateTable;
   'platform.field_settings': FieldSettingsTable;
   'platform.tenant_sign_in_policy': TenantSignInPolicyTable;
+  'platform.plan': PlanTable;
+  'platform.tenant_plan': TenantPlanTable;
   'platform.audit_log': AuditLogTable;
   'platform.idempotency_record': IdempotencyRecordTable;
   'inbound.route': InboundRouteTable;
