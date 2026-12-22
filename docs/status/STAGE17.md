@@ -996,3 +996,7 @@ Owner decisions recorded:
     with `npm run ops:record-bundle` (dry run first, audited, add-only). `GET /v1/billing` (permission `billing.view`)
     shows the bundle, days left and invoices. Reminders at 30, 7 and 1 days before the end, once each; an ended bundle
     with no successor puts the tenant on the decision-due list and never suspends it. No card data is stored.
+78. **M11-10 done 2026-12-22 (branch `m11-10-files-helper`).** The one files helper (`src/platform/files`): every file
+    is stored under its tenant, encrypted with AES-256-GCM, and a tenant can never read another tenant's file. Only
+    this helper may touch the disk. Local disk is for development and test only; production needs the S3 adapter
+    (owner infrastructure) before exports can run there.

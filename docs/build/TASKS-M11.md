@@ -255,12 +255,23 @@ re-evaluated on reopening; inbound received is stored and processed after reopen
 Reviewers: isolation-auditor.
 
 ## M11-10 Files helper (local encrypted adapter)
-Status: todo · Depends on: M11-09 · Migration: no · Decisions: PADR-030, 058
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-09 · Migration: no · Decisions: PADR-030, 058
 Steps: `src/platform/files`: the one files helper (AGENTS.md "files go through their one helper"): put/get/delete by
 tenant-scoped key, encrypted at rest with a key from configuration, a local-disk adapter for dev/test and a seam for
 S3 (infrastructure, owner, not built). Keys always carry the tenant; a read for another tenant's key fails.
-- [ ] Round trip; a tampered file fails to decrypt; tenant B cannot read tenant A's key (isolation).
+- [x] Round trip; a tampered file fails to decrypt; tenant B cannot read tenant A's key (isolation).
+  Evidence: `test/files.test.ts` (40 tests, no database): round trip of bytes and a 6 MiB stream; tampered, cut-short
+  and version-changed files fail with no plaintext; tenant B cannot read A's key and A's file copied into B's folder
+  fails to decrypt; invalid tenant ids and keys refused with nothing written; disk errors carry no path, tenant or key;
+  the key and root configuration rules.
+  As built: AES-256-GCM, a fresh IV per file, version and key-id bytes plus tenant and key in the authenticated data;
+  keys lowercase only; the real folder must sit under `<root>/<tenant>`. A new boundaries rule allows `node:fs` only
+  in `src/platform/files` (two named dev-only files exempt). `FILES_ROOT` (local disk) is refused outside development
+  and test: production has no files helper until the S3 adapter exists (owner infrastructure) — this blocks M11-11
+  exports in production, not in development.
 Reviewers: isolation-auditor.
+Review 2026-12-22: isolation-auditor MERGE AFTER FIXES; the three mediums (disk errors leaking paths, local disk in
+production, no tenant-id test) and four lows fixed with tests.
 
 ## M11-11 Tenant export
 Status: todo · Depends on: M11-10 · Migration: yes · Decisions: PADR-030, 021, 022, 074

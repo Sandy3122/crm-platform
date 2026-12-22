@@ -15,6 +15,18 @@ module.exports = {
       to: { path: 'node_modules/(pg|pg-pool|pg-cursor|kysely)/' },
     },
     {
+      name: 'disk-only-through-files-helper',
+      severity: 'error',
+      comment:
+        'Stored files go through src/platform/files, the one files helper (M11-10). The only other disk users are the ' +
+        'development-only secret store and dev mail file, both refused in production.',
+      from: {
+        path: '^src/',
+        pathNot: ['^src/platform/files/', '^src/platform/secrets/index\\.ts$', '^src/app/dev-mail\\.ts$'],
+      },
+      to: { dependencyTypes: ['core'], path: '^(node:)?fs(/promises)?$' },
+    },
+    {
       name: 'platform-does-not-import-modules',
       severity: 'error',
       from: { path: '^src/platform/' },
