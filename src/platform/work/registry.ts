@@ -102,12 +102,16 @@ export interface WorkKind {
    * item, and `suspended` is only the declared default. The claim rule reads the item's stored answer either way.
    * `offboarding` (M11-14, PADR-031 Stage 08): whether the kind runs while its tenant is offboarding. Left out = hold
    * (normal activity stops at the freeze); only the export and its cleanup say `run`.
+   * `movedOutByItem` (M12-07): an item may be enqueued with `runsWhenMovedOut`, and then runs in maintenance and while
+   * offboarding. Only for clean-up a clinic that was moved to another tenant still owes: it never leaves that state, so
+   * "wait until maintenance ends" would mean never. The handler must check the mark again itself.
    */
   pause: {
     maintenance: PauseBehaviour;
     suspended: PauseBehaviour;
     suspendedByItem?: true;
     offboarding?: PauseBehaviour;
+    movedOutByItem?: true;
   };
   retry: { maxAttempts: number; baseDelayMs: number; maxDelayMs: number };
   leaseMs: number;

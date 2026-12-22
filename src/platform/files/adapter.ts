@@ -6,7 +6,8 @@
 //  * The S3 seam (NOT built; infrastructure is the owner's, a go-live item): an `S3Adapter implements FilesAdapter` with
 //    the same object names as S3 keys in one private bucket (Mumbai, with server-side encryption on top of ours), write =
 //    one PutObject / multipart upload (atomic by nature), read = GetObject body, remove = DeleteObject (idempotent),
-//    list = ListObjectsV2 with the prefix. Only this folder may talk to it, as only this folder touches the disk.
+//    list = ListObjectsV2 with the prefix, removeTenant = every object version under `<tenantId>/` and every unfinished
+//    multipart upload there. Only this folder may talk to it, as only this folder touches the disk.
 import { randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, type Dirent } from 'node:fs';
 import { lstat, mkdir, readdir, realpath, rename, rm, unlink } from 'node:fs/promises';
@@ -24,6 +25,8 @@ export interface FilesAdapter {
   remove(name: string): Promise<void>;
   /** Every object name that starts with `prefix` (the prefix always starts with `<tenantId>/`). */
   list(prefix: string): Promise<string[]>;
+  /** Removes everything stored for the tenant, unfinished writes too; nothing stored is not an error. */
+  removeTenant(tenantId: string): Promise<void>;
 }
 
 const MISSING = new Set(['ENOENT', 'ENOTDIR', 'EISDIR']);
@@ -103,6 +106,23 @@ export class LocalDiskAdapter implements FilesAdapter {
       await rm(p);
     } catch (e) {
       if (missing(e)) return;
+      throw asFilesError(e);
+    }
+  }
+
+  async removeTenant(tenantId: string): Promise<void> {
+    const dir = this.#path(tenantId);
+    try {
+      // the tenant's own real folder only: a link in its place could lead to another tenant's files
+      if (!(await lstat(dir)).isDirectory()) throw new FilesError('storage');
+      await this.#contained(`${tenantId}/`, dir);
+    } catch (e) {
+      if (missing(e)) return;
+      throw asFilesError(e);
+    }
+    try {
+      await rm(dir, { recursive: true }); // a link inside is removed itself, never followed
+    } catch (e) {
       throw asFilesError(e);
     }
   }

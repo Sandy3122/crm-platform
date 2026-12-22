@@ -24,6 +24,7 @@ import { connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { endSweep, ensureSweep } from '../inbound/sweep.ts';
 import type { Logger } from '../log/index.ts';
 import type { SecretStore } from '../secrets/index.ts';
+import { type ConnectStanding, connectStandingIn, type StillClaimed } from '../tenancy/connect-guard.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { LeadAdsError } from './errors.ts';
 import { enqueueQuestionRead } from './questions.ts';
@@ -272,14 +273,17 @@ async function loadLive(
   tenantId: string,
   connectionId: string,
 ): Promise<{ routeId: string; pageId: string; secretRef: string } | undefined> {
-  if (!isUuid(connectionId)) return undefined;
-  const r = await db.withTenant(tenantId, (tx) =>
-    tx.db
-      .selectFrom('inbound.meta_page_connection')
-      .select(['route_id', 'page_id', 'secret_ref', 'status'])
-      .where('id', '=', connectionId)
-      .executeTakeFirst(),
-  );
+  return isUuid(connectionId) ? db.withTenant(tenantId, (tx) => liveIn(tx, connectionId)) : undefined;
+}
+async function liveIn(
+  tx: TenantTx,
+  connectionId: string,
+): Promise<{ routeId: string; pageId: string; secretRef: string } | undefined> {
+  const r = await tx.db
+    .selectFrom('inbound.meta_page_connection')
+    .select(['route_id', 'page_id', 'secret_ref', 'status'])
+    .where('id', '=', connectionId)
+    .executeTakeFirst();
   if (!r || !LIVE.includes(r.status as PageStatus)) return undefined;
   return { routeId: r.route_id, pageId: r.page_id, secretRef: r.secret_ref };
 }
@@ -310,7 +314,7 @@ export async function connectMetaPage(
   deps: PageDeps,
   tenantId: string,
   req: PageConnectRequest,
-  opts: { signal?: AbortSignal } = {},
+  opts: { signal?: AbortSignal; stillClaimed?: StillClaimed } = {},
 ): Promise<PageView> {
   const { secretRef } = req;
   const fail = async (e: MetaPageError): Promise<never> => {
@@ -353,8 +357,13 @@ export async function connectMetaPage(
     return fail(fromMeta(e));
   }
 
-  // 3. the claim (not after the work item's time ran out: a later attempt may already be running)
+  // 3. the claim (not after the work item's time ran out: a later attempt may already be running; not for a worker that
+  // lost its claim, whose successor finishes the connect; not in a tenant that was closed meanwhile)
   stopIfAborted();
+  const standing = () => deps.db.withTenant(tenantId, (tx) => connectStandingIn(tx, opts.stillClaimed));
+  const before = await standing();
+  if (before === 'claim_lost') throw new MetaPageAborted();
+  if (before === 'tenant_closed') return fail(new MetaPageError('provider_failed'));
   let claim: { connectionId: string; routeId: string };
   try {
     claim = await deps.db.withConnector(tenantId, async (tx) => {
@@ -396,9 +405,16 @@ export async function connectMetaPage(
   // 4. the subscription, the sweep, the question read and the copy of earlier maps. A failure undoes everything.
   let subscribed = false;
   try {
+    const after = await standing();
+    if (after === 'claim_lost') throw new MetaPageAborted();
+    if (after === 'tenant_closed') throw new MetaPageError('provider_failed');
     await channel.subscribePage(req.pageId);
     subscribed = true;
     await deps.db.withTenant(tenantId, async (tx) => {
+      const now = await connectStandingIn(tx, opts.stillClaimed);
+      if ((await liveIn(tx, claim.connectionId)) === undefined) throw new PageGone();
+      if (now === 'claim_lost') throw new MetaPageAborted();
+      if (now === 'tenant_closed') throw new MetaPageError('provider_failed');
       const correlationId = uuidv7();
       await ensureSweep(tx, deps.registry, deps.clock, claim.routeId, correlationId);
       await enqueueQuestionRead(tx, deps.registry, deps.clock, claim.routeId, correlationId);
@@ -409,9 +425,15 @@ export async function connectMetaPage(
         deps.clock.now(),
       );
     });
-  } catch {
-    if (subscribed) await channel.unsubscribePage(req.pageId).catch(() => undefined);
-    await release(deps, tenantId, claim);
+  } catch (e) {
+    if (e instanceof MetaPageAborted) throw e; // the worker that took the claim finishes it
+    const left = () =>
+      deps.alert?.({ event: 'leadads.unsubscribe_unconfirmed', connectionId: claim.connectionId }, tenantId);
+    // the subscription belongs to the Page, not to a connection: once this one was removed the Page may be another
+    // clinic's already, so nothing is taken away from it here; it is said instead
+    if (e instanceof PageGone) left();
+    else if (subscribed) await channel.unsubscribePage(req.pageId).catch(left);
+    if (!(e instanceof PageGone)) await release(deps, tenantId, claim);
     // a release that could not be written leaves the connection live with this token: it is never deleted then
     await dropUnlessHeld(deps, tenantId, secretRef);
     throw new MetaPageError('provider_failed');
@@ -419,6 +441,9 @@ export async function connectMetaPage(
 
   return viewOrNotFound(deps.db, tenantId, claim.connectionId);
 }
+
+/** The connection of this very connect was removed while Meta was being told. */
+class PageGone extends Error {}
 
 /** Undo a claim: the route is disconnected and the connection is marked removed (the secret is the caller's to drop). */
 async function release(
@@ -450,9 +475,14 @@ export async function finishMetaPageConnect(
   deps: PageDeps,
   tenantId: string,
   connectionId: string,
-  opts: { signal?: AbortSignal } = {},
+  opts: { signal?: AbortSignal; stillClaimed?: StillClaimed } = {},
 ): Promise<PageView> {
   if (opts.signal?.aborted) throw new MetaPageAborted();
+  const goOn = (standing: ConnectStanding) => {
+    if (standing === 'claim_lost') throw new MetaPageAborted();
+    if (standing === 'tenant_closed') throw new MetaPageError('provider_failed');
+  };
+  goOn(await deps.db.withTenant(tenantId, (tx) => connectStandingIn(tx, opts.stillClaimed)));
   const stored = await loadLive(deps.db, tenantId, connectionId);
   if (!stored) throw new MetaPageError('not_found');
   const channel = deps.openChannel(stored.secretRef);
@@ -464,6 +494,13 @@ export async function finishMetaPageConnect(
   }
   if (opts.signal?.aborted) throw new MetaPageAborted();
   await deps.db.withTenant(tenantId, async (tx) => {
+    const standing = await connectStandingIn(tx, opts.stillClaimed);
+    if ((await liveIn(tx, connectionId)) === undefined) {
+      // removed while Meta was being told (see PageGone): said, never unsubscribed from here
+      deps.alert?.({ event: 'leadads.unsubscribe_unconfirmed', connectionId }, tenantId);
+      throw new MetaPageError('not_found');
+    }
+    goOn(standing);
     const correlationId = uuidv7();
     await ensureSweep(tx, deps.registry, deps.clock, stored.routeId, correlationId);
     await enqueueQuestionRead(tx, deps.registry, deps.clock, stored.routeId, correlationId);

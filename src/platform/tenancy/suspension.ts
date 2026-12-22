@@ -23,3 +23,26 @@ export async function tenantStandingIn(tx: TenantTx): Promise<TenantStanding> {
     clinicPhone: row?.clinic_phone ?? null,
   };
 }
+
+/**
+ * What the 30-day clearing of raw messages may do in the transaction's own tenant (M12-07):
+ *   normal       active or suspended, not in maintenance: it runs
+ *   maintenance  ordinary maintenance: it waits, and catches up afterwards
+ *   moved_out    the clinic lives in another tenant (M12-02a): it runs in maintenance and while offboarding, because this
+ *                tenant never opens again
+ *   closed       offboarding without that mark, or its deletion (step 5) has begun: it never runs
+ */
+export type ClearingStanding = 'normal' | 'maintenance' | 'moved_out' | 'closed';
+
+/** Read after the shared lifecycle lock, the answer holds until the caller's transaction ends. */
+export async function clearingStandingIn(tx: TenantTx): Promise<ClearingStanding> {
+  const row = await tx.db
+    .selectFrom('platform.tenant')
+    .select(['state', 'mode', 'moved_out_at', 'offboarding_step'])
+    .where('id', '=', tx.tenantId)
+    .executeTakeFirst();
+  if (!row || row.state === 'deleted' || row.offboarding_step === 5) return 'closed';
+  if (row.moved_out_at !== null) return 'moved_out';
+  if (row.state === 'offboarding') return 'closed';
+  return row.mode === 'maintenance' ? 'maintenance' : 'normal';
+}

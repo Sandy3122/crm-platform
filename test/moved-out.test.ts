@@ -43,6 +43,7 @@ import {
   storeInboxEntry,
 } from '../src/platform/inbound/index.ts';
 import { enqueueInboxProcessing } from '../src/platform/inbound/process.ts';
+import { ensureRawMessagePurge, registerRawMessagePurge } from '../src/platform/inbound/raw-purge.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { createSimulatedChannel, type SimulatedChannel } from '../src/platform/messaging/index.ts';
 import {
@@ -152,6 +153,7 @@ beforeAll(async () => {
   files = createFiles({ dir, encryptionKey: randomBytes(32) });
   registerTenantExport(registry, { db: t.db, clock, files });
   registerRestoreRebuildKinds(registry);
+  registerRawMessagePurge(registry, { clock });
   registry.register(contactErasureKind(t.db));
   runtime.inbound.port = createInboundIdentity({ clock });
 }, 90_000);
@@ -1333,10 +1335,38 @@ describe('a moved clinic that is being offboarded (state offboarding, mode norma
     const to = await target();
     expect(await mark(w.tenantId, to)).toBe(true);
     await loaded(to);
+    // M12-07: the hourly clearing of raw messages is let in; the send beside it stays held, in both states
+    const clearing = async () => {
+      const id = uuidv7();
+      await t.db.withTenant(w.tenantId, (tx) =>
+        storeInboxEntry(tx, {
+          routeId: w.routeId,
+          system: 'gallabox',
+          vendorEventId: id,
+          eventType: 'message',
+          payload: { id },
+        }),
+      );
+      await root.query(
+        'update inbound.inbox set received_at = $2, processed = true, processed_at = $2 where vendor_event_id = $1',
+        [id, new Date(clock.now().getTime() - 31 * 24 * HOUR)],
+      );
+      expect(
+        await t.db.withTenant(w.tenantId, (tx) => ensureRawMessagePurge(tx, registry, clock, uuidv7())),
+      ).toBe(true);
+      await live(2); // past the moment the send was due
+      const r = await root.query('select payload from inbound.inbox where vendor_event_id = $1', [id]);
+      expect(r.rows[0].payload).toEqual({ erased: true });
+      expect((await attempts(w)).map((x) => x.status)).toEqual(['queued']);
+      expect(sent(w)).toBe(0);
+    };
+    await clearing();
     await reopen(to);
     await requestOffboarding(t.db, { tenantId: w.tenantId, ...OPS, clock });
     await freezeTenant(t.db, { tenantId: w.tenantId, ...OPS, clock });
     expect(await moveMarkOf(t.db, w.tenantId)).toMatchObject({ state: 'offboarding', mode: 'normal' });
+    await live(24); // the clearing is armed at most once a day
+    await clearing();
     const before = { attempts: await attempts(w), runs: await runs(w) };
     expect(before.attempts.map((a) => a.status)).toEqual(['queued']);
     expect(before.runs.map((r) => r.state)).toEqual(['waiting']);

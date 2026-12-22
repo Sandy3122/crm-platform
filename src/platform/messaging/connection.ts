@@ -18,7 +18,9 @@ import type { Database, TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import { connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { enqueueInboxProcessing } from '../inbound/process.ts';
-import type { SecretStore } from '../secrets/index.ts';
+import type { Logger } from '../log/index.ts';
+import { SecretError, type SecretStore } from '../secrets/index.ts';
+import { connectStandingIn, type StillClaimed } from '../tenancy/connect-guard.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
@@ -60,7 +62,22 @@ export interface ConnectDeps {
   }): MessagingChannel;
   /** A channel for a stored connection, from its secret reference (the provider client reads the secret). */
   openChannel(secretRef: string, target: { accountId: string; channelId: string }): MessagingChannel;
+  /** An operations alert (event code and id only): a webhook of an undone connect that the provider still has. */
+  alert?(e: ConnectionAlertEvent, tenantId: string): void;
 }
+
+export interface ConnectionAlertEvent {
+  readonly event: 'messaging.webhook_left_behind';
+  readonly connectionId: string;
+}
+
+/** The production alert: one event code on the tenant's log line, the connection id only. */
+export const connectionAlert =
+  (logger: Logger): NonNullable<ConnectDeps['alert']> =>
+  (e, tenantId) =>
+    logger
+      .with({ tenantId, correlationId: e.connectionId })
+      .warn(e.event, { ref_type: 'whatsapp_connection', ref_id: e.connectionId });
 
 export interface ConnectRequest {
   readonly accountId: string;
@@ -149,6 +166,7 @@ export async function connectGallaboxStored(
   deps: ConnectDeps,
   tenantId: string,
   req: StoredConnectRequest,
+  opts: { stillClaimed?: StillClaimed } = {},
 ): Promise<ConnectionView> {
   const removeSecret = () =>
     deps.secrets.remove(req.secretRef as Parameters<SecretStore['remove']>[0]).catch(() => undefined);
@@ -171,11 +189,14 @@ export async function connectGallaboxStored(
     // a secret store that cannot read the pair, or anything else unexpected before the claim: one fixed code
     throw e instanceof ConnectionError ? e : new ConnectionError('provider_failed');
   }
-  return claimAndRegister(deps, tenantId, channel, req.secretRef, {
-    accountId: req.accountId,
-    channelId: req.channelId,
-    displayPhone: req.displayPhone,
-  });
+  return claimAndRegister(
+    deps,
+    tenantId,
+    channel,
+    req.secretRef,
+    { accountId: req.accountId, channelId: req.channelId, displayPhone: req.displayPhone },
+    opts.stillClaimed,
+  );
 }
 
 /** Steps 3 to 6 of a connect, shared by both entry points: the secret is stored, the keys were checked. */
@@ -185,13 +206,19 @@ async function claimAndRegister(
   channel: MessagingChannel,
   secretRef: string,
   req: { accountId: string; channelId: string; displayPhone: string },
+  stillClaimed?: StillClaimed,
 ): Promise<ConnectionView> {
   const token = newWebhookToken();
   const digest = webhookTokenDigest(token);
+  const mayGoOn = () =>
+    deps.db.withTenant(tenantId, async (tx) => {
+      if ((await connectStandingIn(tx, stillClaimed)) !== 'ok') throw new ConnectionError('provider_failed');
+    });
 
   // 3. the claim
   let claim: { connectionId: string; routeId: string };
   try {
+    await mayGoOn();
     claim = await deps.db.withConnector(tenantId, async (tx) => {
       // the channel first: a channel another tenant holds clashes here, and only here
       await connectRoute(tx, 'gallabox_channel', req.channelId);
@@ -226,6 +253,8 @@ async function claimAndRegister(
   // everything, including a webhook the provider has already registered.
   let registeredWebhookId: string | undefined;
   try {
+    // asked again now that the connection is saved: what changed while it was saved ends here, before any webhook exists
+    await mayGoOn();
     const { providerWebhookId } = await channel.registerWebhook({
       callbackUrl: callbackUrl(deps.callbackBase, token),
       events: WEBHOOK_EVENTS,
@@ -239,6 +268,11 @@ async function claimAndRegister(
         .execute(),
     );
     await deps.db.withTenant(tenantId, async (tx) => {
+      // a claim lost only now changes nothing: the worker that took it finds a finished connection (reconcileConnect),
+      // or has removed it, and then this worker removes its webhook below
+      if ((await connectStandingIn(tx, stillClaimed)) === 'tenant_closed')
+        throw new ConnectionError('provider_failed');
+      if (!(await loadStored(tx, claim.connectionId))) throw new ConnectionError('not_found');
       const correlationId = uuidv7();
       await scheduleSilenceCheck(tx, deps.registry, deps.clock, claim.connectionId, correlationId);
       // the template sync (at once), the health check and the reconcile (M4-06), where this registry runs them
@@ -246,7 +280,13 @@ async function claimAndRegister(
     });
   } catch {
     if (registeredWebhookId !== undefined)
-      await channel.removeWebhook(registeredWebhookId).catch(() => undefined);
+      await channel.removeWebhook(registeredWebhookId).catch((e: unknown) => {
+        if ((e as { code?: string } | null)?.code !== 'not_found')
+          deps.alert?.(
+            { event: 'messaging.webhook_left_behind', connectionId: claim.connectionId },
+            tenantId,
+          );
+      });
     await release(deps, tenantId, claim, secretRef, req.channelId);
     throw new ConnectionError('provider_failed');
   }
@@ -399,14 +439,19 @@ async function loadStored(
  * Lock the connection row for the rest of the transaction and check it is still the one the caller loaded: a
  * rotation racing a removal, or two rotations at once, queue behind each other instead of leaving an orphan route.
  */
-async function lockConnection(tx: TenantTx, connectionId: string, routeId: string): Promise<void> {
+async function lockConnection(
+  tx: TenantTx,
+  connectionId: string,
+  routeId: string,
+): Promise<{ webhookId: string | null }> {
   const row = await tx.db
     .selectFrom('inbound.whatsapp_connection')
-    .select(['route_id', 'status'])
+    .select(['route_id', 'status', 'provider_webhook_id'])
     .where('id', '=', connectionId)
     .forUpdate()
     .executeTakeFirst();
   if (!row || row.status === 'removed' || row.route_id !== routeId) throw new ConnectionError('not_found');
+  return { webhookId: row.provider_webhook_id };
 }
 
 /**
@@ -539,8 +584,27 @@ export async function removeConnection(
       if ((e as { code?: string } | null)?.code !== 'not_found') throw new ConnectionError('provider_failed');
     }
   }
-  await deps.db.withConnector(tenantId, async (tx) => {
-    await lockConnection(tx, connectionId, stored.routeId);
+  const marked = await markRemoved(deps, tenantId, connectionId, stored);
+  // a connect recorded its webhook since the row was read: removed again, now with that webhook
+  if (!marked) return removeConnection(deps, tenantId, connectionId);
+  try {
+    await deps.secrets.remove(stored.secretRef as Parameters<SecretStore['remove']>[0]);
+  } catch (e) {
+    // already gone: what this step is for (a stopped run, or somebody removed it by hand)
+    if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
+  }
+}
+
+/** The routes are released and the row is `removed`; false when its webhook id is no longer the one that was read. */
+async function markRemoved(
+  deps: Pick<ConnectDeps, 'db' | 'clock'>,
+  tenantId: string,
+  connectionId: string,
+  stored: { routeId: string; channelId: string; webhookId: string | null },
+): Promise<boolean> {
+  return deps.db.withConnector(tenantId, async (tx) => {
+    const now = await lockConnection(tx, connectionId, stored.routeId);
+    if (now.webhookId !== stored.webhookId) return false;
     await disconnectRoute(tx, stored.routeId, deps.clock);
     await disconnectChannelRoute(tx, stored.channelId, deps.clock);
     await tx.db
@@ -548,6 +612,26 @@ export async function removeConnection(
       .set({ status: 'removed', previous_route_id: null })
       .where('id', '=', connectionId)
       .execute();
+    return true;
   });
-  await deps.secrets.remove(stored.secretRef as Parameters<SecretStore['remove']>[0]);
+}
+
+/**
+ * The way out of a removal that can never finish (M12-07, offboarding only): the webhook is still named, but its key pair is
+ * gone, so the provider cannot be asked. An operator has removed the webhook in the provider's own screen. `record` writes
+ * who said so, only once the connection really is removed (another role writes it, so in a transaction of its own right after:
+ * if that one fails, this throws and the operator is told). False, and nothing is changed or recorded, unless this tenant has such a live connection
+ * with a webhook and `secretMissing` says its key pair is really gone (it throws when the store cannot tell).
+ */
+export async function removeConnectionByHand(
+  deps: Pick<ConnectDeps, 'db' | 'clock'>,
+  tenantId: string,
+  connectionId: string,
+  o: { secretMissing(secretRef: string): Promise<boolean>; record(): Promise<void> },
+): Promise<boolean> {
+  const stored = await deps.db.withTenant(tenantId, (tx) => loadStored(tx, connectionId));
+  if (!stored || stored.webhookId === null || !(await o.secretMissing(stored.secretRef))) return false;
+  if (!(await markRemoved(deps, tenantId, connectionId, stored))) return false;
+  await o.record();
+  return true;
 }
