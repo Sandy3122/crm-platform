@@ -8,7 +8,12 @@
 //   npm run ops:restore-tenant -- move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref>
 //       [--confirm]
 //       loads tenant S's export into tenant N: N is a NEW tenant made with `npm run ops:create-tenant` and put in
-//       maintenance; never S itself. S must be in maintenance or suspended (refused source_live otherwise)
+//       maintenance; never S itself. S must be in maintenance (refused source_live, or source_suspended: a suspended
+//       clinic still sends reminders). With --confirm, S is marked as moved out before anything is written in N: it can
+//       then only be offboarded, and its reminders and unsent messages for coming visits are ended (M12-02a)
+//   npm run ops:restore-tenant -- cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]
+//       the clinic goes back to S: only while N has never left maintenance. N can then only be offboarded. S stays in
+//       maintenance; the reminders the move ended do not come back by themselves
 //
 // Without --confirm it is a dry run: it checks the tenants, the export's manifest and every file's row count and SHA-256,
 // and prints per entity type how many rows it would load and how many erased people it skips. Nothing is written.
@@ -36,6 +41,7 @@ import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import {
   callListLines,
+  cancelMove,
   moveTenant,
   RestoreRefused,
   type RestoreReport,
@@ -45,7 +51,8 @@ import { buildRuntime } from '../../src/platform/runtime/index.ts';
 
 const USAGE =
   'usage: node tools/ops/restore-tenant.ts restore --tenant <uuid> --export <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
-  '       node tools/ops/restore-tenant.ts move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]';
+  '       node tools/ops/restore-tenant.ts move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
+  '       node tools/ops/restore-tenant.ts cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 function fail(message: string): never {
@@ -82,17 +89,56 @@ try {
   fail(e instanceof Error ? e.message : 'unreadable arguments');
 }
 const command = positionals[0] ?? '';
-if (positionals.length !== 1 || (command !== 'restore' && command !== 'move'))
-  fail('give exactly one command: restore or move');
-if (!args.export || !isUuid(args.export)) fail('--export is required (the export id, a uuid)');
+if (positionals.length !== 1 || !['restore', 'move', 'cancel-move'].includes(command))
+  fail('give exactly one command: restore, move or cancel-move');
+if (command !== 'cancel-move' && (!args.export || !isUuid(args.export)))
+  fail('--export is required (the export id, a uuid)');
 if (command === 'restore' && (!args.tenant || !isUuid(args.tenant)))
   fail('restore: --tenant is required (a uuid)');
-if (command === 'move' && (!args.from || !isUuid(args.from) || !args.to || !isUuid(args.to)))
-  fail('move: --from and --to are required (uuids)');
+if (command !== 'restore' && (!args.from || !isUuid(args.from) || !args.to || !isUuid(args.to)))
+  fail('move and cancel-move: --from and --to are required (uuids)');
 if (!args.operator || !args.ticket || !CODE.test(args.operator) || !CODE.test(args.ticket))
   fail('--operator and --ticket are required: short codes (letters, digits, . _ : -)');
 
+/** What to do about a refusal of a move, in plain words. */
+const HINTS: Readonly<Record<string, string>> = {
+  source_suspended:
+    'The old clinic is suspended, and a suspended clinic still sends reminders. Reactivate it, start maintenance, check that the export is not older than the last change, and run the move again.',
+  source_live: 'Put the old clinic in maintenance first.',
+  source_moved:
+    'The old clinic was already moved to another tenant. Cancel that move first, if it may be cancelled.',
+  moved_out:
+    'This tenant was moved out, or its own move was cancelled: it can only be offboarded. Use another tenant.',
+  move_cancelled: 'The move was cancelled while it ran. To move the clinic, make a new tenant.',
+  work_in_flight:
+    'A worker still holds work of the old clinic (a message may be on its way). Run the same command again in a few minutes. Until then the old clinic sends nothing new.',
+  not_moved: 'The old clinic is not marked as moved to this tenant: there is nothing to cancel.',
+  target_opened:
+    'The new tenant left maintenance after the move, so it may have sent messages. The move stays.',
+  offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
+};
+
+async function runCancel(): Promise<void> {
+  const r = await cancelMove(
+    { db, clock },
+    { ...actor, fromTenantId: args.from as string, toTenantId: args.to as string },
+  );
+  if (r.repeated) console.log('This move was already cancelled. Nothing changed.');
+  else if (r.dryRun)
+    console.log('Dry run: the move can be cancelled. Nothing changed. Run again with --confirm.');
+  else console.log('Done: the move is cancelled. The new tenant can now only be offboarded.');
+  if (!r.dryRun)
+    console.log(
+      'WARNING: the reminders and unsent messages the move ended do NOT come back. Before you reopen the old clinic, it must check every coming booking by hand (runbook, "Cancel a move").',
+    );
+}
+
 function print(r: RestoreReport): void {
+  if (r.sourceEnded)
+    console.log(
+      `old clinic: marked as moved out; ended for coming visits: ${r.sourceEnded.runs} waiting automation(s), ` +
+        `${r.sourceEnded.sends} unsent message(s); ${r.sourceEnded.unknownSends} message(s) with an unknown result`,
+    );
   for (const [entity, n] of Object.entries(r.perEntity)) {
     const extra = r.dryRun
       ? ''
@@ -129,33 +175,38 @@ const actor = {
   ticket: args.ticket as string,
 };
 try {
-  const report =
-    command === 'restore'
-      ? await restoreTenant(deps, {
-          ...actor,
-          tenantId: args.tenant as string,
-          exportId: args.export as string,
-        })
-      : await moveTenant(deps, {
-          ...actor,
-          fromTenantId: args.from as string,
-          exportId: args.export as string,
-          toTenantId: args.to as string,
-        });
-  print(report);
-  if (report.dryRun) console.log('Dry run: nothing changed. Run again with --confirm to load.');
-  else console.log('Done. Restore marker set; audit row: action tenant.restored.');
+  if (command === 'cancel-move') await runCancel();
+  else {
+    const report =
+      command === 'restore'
+        ? await restoreTenant(deps, {
+            ...actor,
+            tenantId: args.tenant as string,
+            exportId: args.export as string,
+          })
+        : await moveTenant(deps, {
+            ...actor,
+            fromTenantId: args.from as string,
+            exportId: args.export as string,
+            toTenantId: args.to as string,
+          });
+    print(report);
+    if (report.dryRun) console.log('Dry run: nothing changed. Run again with --confirm to load.');
+    else console.log('Done. Restore marker set; audit row: action tenant.restored.');
+  }
 } catch (e) {
   // codes only: never a database message, detail or row (they can hold a person's values)
   if (e instanceof RestoreRefused) {
     const where = [e.entity, e.sqlstate].filter((x) => x !== undefined).join(' ');
     console.error(`Refused (${e.code}${where ? `: ${where}` : ''}).`);
+    const hint = HINTS[e.code];
+    if (hint) console.error(hint);
     process.exitCode = 2;
   } else {
     console.error(`Failed (${e instanceof Error ? e.constructor.name : 'unknown'}).`);
     process.exitCode = 1;
   }
-  if (actor.confirm)
+  if (actor.confirm && command !== 'cancel-move')
     console.error(
       'Rows may already be loaded, and restored bookings get no reminders. Fix the cause and run it again to get the call list.',
     );

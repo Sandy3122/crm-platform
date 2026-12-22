@@ -172,6 +172,10 @@ try {
 } catch (e) {
   if (e instanceof TransitionRefused) {
     console.error(`Refused (${e.code}). Nothing changed.`);
+    if (e.code === 'moved_out')
+      console.error(
+        'This clinic was moved to another tenant (or its move was cancelled): it can only be offboarded.',
+      );
     process.exitCode = 2;
   } else throw e;
 } finally {
