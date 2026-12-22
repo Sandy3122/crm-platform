@@ -5,7 +5,7 @@
 //    the owner's answer did not name them.
 //  * Only PROCESSED messages. One that is still not processed after 30 days (a paused connection, a dead letter) is a
 //    patient's message nobody has seen: it is left as it is and said once a day (`inbound.raw_messages_unprocessed`, a
-//    warning with the tenant and a count, and a counter), until somebody deals with it.
+//    warning with the tenant and a count, and a gauge), until somebody deals with it.
 //  * The entry stays (its id, message id and times), so a webhook that is repeated later still stores nothing new.
 //  * One item per tenant and day. The worker arms it every hour when the tenant has an old raw message and no run in the
 //    last day, so a new tenant, a restart or a dead item needs nothing else. A full batch comes back in five minutes.
@@ -27,14 +27,16 @@ const DEDUPE_KEY = 'raw_message_purge';
 
 export interface RawPurgeAlert {
   cleared(info: { tenantId: string; workItemId: string; count: number }): void;
-  /** messages older than 30 days that were never processed: left in place, somebody must look */
+  /** how many messages older than 30 days were never processed and are still there (0 = none): somebody must look */
   unprocessed(info: { tenantId: string; workItemId: string; count: number }): void;
   deadLettered(info: { tenantId: string; workItemId: string; errorCode: string }): void;
 }
 
 export function rawPurgeAlert(logger: Logger, metrics: MetricsRegistry): RawPurgeAlert {
   const cleared = metrics.counter('inbound_raw_messages_cleared_total');
-  const unprocessed = metrics.counter('inbound_raw_messages_unprocessed_total');
+  // the number now, over the tenants this process looked at last (a tenant id is never a metric label)
+  const unprocessed = metrics.gauge('inbound_raw_messages_unprocessed');
+  const perTenant = new Map<string, number>();
   const dead = metrics.counter('inbound_raw_message_purge_dead_letter_total');
   const line = (tenantId: string, workItemId: string) => logger.with({ tenantId, correlationId: workItemId });
   return {
@@ -48,7 +50,10 @@ export function rawPurgeAlert(logger: Logger, metrics: MetricsRegistry): RawPurg
       });
     },
     unprocessed({ tenantId, workItemId, count }) {
-      unprocessed.inc({}, count);
+      if (count > 0) perTenant.set(tenantId, count);
+      else perTenant.delete(tenantId);
+      unprocessed.set([...perTenant.values()].reduce((a, b) => a + b, 0));
+      if (count === 0) return;
       line(tenantId, workItemId).warn('inbound.raw_messages_unprocessed', {
         count,
         ref_type: 'tenant',
@@ -142,7 +147,7 @@ export function rawMessagePurgeKind(deps: {
           });
         // said once, by the day's last batch
         const waiting = full
-          ? 0
+          ? undefined
           : Number(
               (
                 await sql<{ n: string }>`
@@ -157,7 +162,7 @@ export function rawMessagePurgeKind(deps: {
       if (counts) {
         const at = { tenantId: ctx.item.tenantId, workItemId: ctx.item.id };
         if (counts.cleared > 0) deps.alert?.cleared({ ...at, count: counts.cleared });
-        if (counts.waiting > 0) deps.alert?.unprocessed({ ...at, count: counts.waiting });
+        if (counts.waiting !== undefined) deps.alert?.unprocessed({ ...at, count: counts.waiting });
       }
       return { status: 'done' };
     },

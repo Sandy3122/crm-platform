@@ -23,6 +23,9 @@ const DAY = 86_400_000;
 const clock = new TestClock('2032-03-01T08:00:00Z');
 const registry = new WorkRegistry();
 const lines: string[] = [];
+const metrics = new MetricsRegistry();
+const waiting = () =>
+  metrics.snapshot().find((m) => m.name === 'inbound_raw_messages_unprocessed')?.series[0]?.value;
 let t: TestDb;
 let pg: Client;
 let pool: WorkerPool;
@@ -32,7 +35,7 @@ beforeAll(async () => {
   t = await createTestDb();
   pg = await t.raw('postgres');
   const logger = createLogger({ clock, destination: { write: (l: string) => lines.push(l) > 0 } as never });
-  registerRawMessagePurge(registry, { clock, alert: rawPurgeAlert(logger, new MetricsRegistry()) });
+  registerRawMessagePurge(registry, { clock, alert: rawPurgeAlert(logger, metrics) });
   pool = new WorkerPool(t.db, registry, clock, {
     pool: 'b',
     workerId: 'raw',
@@ -117,6 +120,13 @@ describe('the 30-day clearing of raw WhatsApp messages', () => {
     expect(await arm(a)).toBe(true);
     await drain();
     expect(said('inbound.raw_messages_unprocessed', a)).toHaveLength(2);
+    expect(waiting()).toBe(1); // the number now, not one more every day
+    await pg.query('update inbound.inbox set processed = true, processed_at = now() where id = $1', [lost]);
+    clock.advance(DAY + 60_000);
+    await arm(a);
+    await drain();
+    expect(await isRaw(lost)).toBe(false);
+    expect(waiting()).toBe(0);
   });
 
   it('arms nothing for a tenant with nothing old, and one item however often it is asked', async () => {

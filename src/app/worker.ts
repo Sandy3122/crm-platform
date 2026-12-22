@@ -57,7 +57,7 @@ import {
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
 import { createAccess, type PermissionCatalogue, topUpTenantAdminRoles } from '../platform/policy/index.ts';
-import { erasedValueAt, fingerprintKeys } from '../platform/retention/index.ts';
+import { fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
@@ -74,6 +74,7 @@ import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { configuredMailer } from './mailer.ts';
+import { senderErasedAt } from './message-erasure.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
 import { registerTenantExport } from './tenant-export.ts';
@@ -183,9 +184,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   });
   // M12-21: a message sent before its sender was erased and handled afterwards is blanked, never processed
   if (config.retention.fingerprintRootKey) {
-    const erasureKeys = fingerprintKeys(config.retention.fingerprintRootKey);
-    runtime.inbound.erasedAt = (tx, phone) => erasedValueAt(tx, erasureKeys, 'phone', phone);
-  }
+    runtime.inbound.erasedAt = senderErasedAt(fingerprintKeys(config.retention.fingerprintRootKey));
+  } else log.warn('inbound.erasure_check_disabled', { reason_code: 'fingerprint_key_missing' });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
     // a dead backfill leaves its field's readers blocked: said on the tenant's line (ids and codes only)
