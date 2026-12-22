@@ -25,7 +25,6 @@ import {
   type Hold,
   type HoldReason,
   type HoldReleaseReason,
-  heldAmong,
   holdHistory,
   placeHold,
   RELEASE_REASONS,
@@ -150,43 +149,6 @@ export async function heldVisibleTo(
   rec: Pick<ContactRecord, 'id' | 'locationId'>,
 ): Promise<boolean> {
   return passesHold(tx, grants, rec, 'holders');
-}
-
-/** Of these Contacts, the held ones the caller may NOT see (no retention_hold.view in the Contact's Location). */
-export async function heldFrom(
-  tx: TenantTx,
-  recs: readonly Pick<ContactRecord, 'id' | 'locationId'>[],
-  grantsOf: (rec: Pick<ContactRecord, 'id' | 'locationId'>) => Grants,
-): Promise<Set<string>> {
-  const held = await heldAmong(
-    tx,
-    ENTITY,
-    recs.map((r) => r.id),
-  );
-  return new Set(
-    recs
-      .filter((r) => held.has(r.id) && !grantsOf(r).has('retention_hold.view', r.locationId ?? undefined))
-      .map((r) => r.id),
-  );
-}
-
-/**
- * The same by id, for the records of other modules that belong to a Contact (a Deal, a task, a thread): each one's own
- * GET hides it while its Contact is held from the caller.
- */
-export async function contactsHeldFrom(
-  tx: TenantTx,
-  grants: Grants,
-  contactIds: readonly (string | null)[],
-): Promise<Set<string>> {
-  const ids = [...new Set(contactIds.filter((id) => id !== null))];
-  if (ids.length === 0) return new Set();
-  const recs = await tx.db
-    .selectFrom('contact.contact')
-    .select(['id', 'location_id as locationId'])
-    .where('id', 'in', ids)
-    .execute();
-  return heldFrom(tx, recs, () => grants);
 }
 
 /**

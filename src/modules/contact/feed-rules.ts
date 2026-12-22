@@ -1,9 +1,9 @@
 // Which change feed entries of the Contact module's types a caller may see (M12-11, PADR-043): the ids whose own GET would
 // answer them now, many at once. `GET /v1/contacts/{id}` answers an active Contact the caller may read, and sends a merged
 // one on to its survivor when they may read that too; an erased one answers 410, so it is not here.
-// Break-glass does not count: it opens one named Contact, audited each time, and a feed is not that. A holder of
-// retention_hold.view sees the entries of a held Contact; no audit row is written, because an entry says nothing about the
-// person (the GET that follows is audited).
+// Break-glass does not count: it opens one named Contact, audited each time, and a feed is not that. A held Contact is
+// hidden from everyone, holders of retention_hold.view included: every read of a held record is audited, and the feed writes
+// no audit rows. `removed_from_scope` told the clients; the release of the hold writes `updated`.
 import type { TenantTx } from '../../platform/db/index.ts';
 import type { FeedCaller, FeedRule } from '../../platform/feed/index.ts';
 import { readableAmong } from './reach.ts';

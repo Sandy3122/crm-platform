@@ -98,7 +98,6 @@ export {
 } from './relationships.ts';
 export {
   assertHeldVisible,
-  contactsHeldFrom,
   erasureFingerprintValues,
   heldVisibleTo,
   placeContactHold,
