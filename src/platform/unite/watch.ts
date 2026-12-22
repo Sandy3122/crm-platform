@@ -245,7 +245,7 @@ export function uniteWatchKind(deps: WatchDeps): WorkKind {
             (
               await sql<{ external_clinic_id: string; time_zone: string }>`
               select b.external_clinic_id, l.time_zone from platform.location_booking_connection b
-                join platform.location l on l.id = b.location_id
+                join platform.location l on l.tenant_id = b.tenant_id and l.id = b.location_id
                where b.unite_connection_id = ${connectionId} and b.state = 'active' limit 1`.execute(tx.db)
             ).rows[0],
         );
