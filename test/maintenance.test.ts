@@ -494,17 +494,24 @@ describe('criterion 4: the feed keeps running in maintenance', () => {
     // the sequencer numbers an entry only once no older transaction is open anywhere on the server (other test files
     // run in parallel); otherwise it queues itself again one second later, and the TestClock never moves by itself
     let entries = await t.db.withTenant(w.tenantId, (tx) => readFeed(tx, 0n));
-    for (let i = 0; i < 10 && !entries.some((e) => e.entity_id === entityId); i++) {
+    // those other transactions end in real time, so each retry also waits a little real time (up to ~15 s in all)
+    for (let i = 0; i < 60 && !entries.some((e) => e.entity_id === entityId); i++) {
+      await new Promise((r) => setTimeout(r, 250));
       clock.advance(2_000);
       await drain();
       entries = await t.db.withTenant(w.tenantId, (tx) => readFeed(tx, 0n));
     }
     expect(entries.map((e) => e.entity_id)).toContain(entityId);
-    await drain();
+    // under load the sequencer may have queued itself again (an older transaction elsewhere): give it the same retries
+    for (let i = 0; i < 60 && (await itemOf(w, FEED_SEQUENCE_KIND))?.state !== 'done'; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      clock.advance(2_000);
+      await drain();
+    }
     expect((await itemOf(w, FEED_SEQUENCE_KIND))?.state).toBe('done');
     expect(templatesSent(w)).toEqual([]);
     expect((await itemOf(w, SEND_KIND, held))?.state).toBe('ready');
-  });
+  }, 60_000);
 });
 
 // ====================================================================================================================
