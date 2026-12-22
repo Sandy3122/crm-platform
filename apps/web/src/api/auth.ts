@@ -28,7 +28,7 @@ async function loadStanding(): Promise<void> {
   }
 }
 
-function start(s: Started): void {
+export function start(s: Started): void {
   sessionStore.set(toSession(s));
   void loadStanding();
 }
