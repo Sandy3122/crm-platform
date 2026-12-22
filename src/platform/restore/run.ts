@@ -60,6 +60,7 @@ import {
   stillThisRun,
   tenantStateAndMode,
 } from '../tenancy/restore-marker.ts';
+import { recordVisitsLoaded } from '../unite/after-restore.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import {
   checkSinks,
@@ -394,6 +395,9 @@ function parentFirst(rows: Record<string, unknown>[], column: string): Record<st
   return out;
 }
 
+/** the entity types that bring visits Unite may contradict, and the column with the booking's id (M12-02b) */
+const VISITS_OF: Readonly<Record<string, string>> = { bookings: 'id', booking_external_links: 'booking_id' };
+
 const idsIn = (rows: readonly Record<string, unknown>[], columns: readonly string[]): string[] => {
   const ids = new Set<string>();
   for (const r of rows)
@@ -557,7 +561,12 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         if (move)
           for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)]) loadedRefs.add(id);
         written += loaded.inserted;
-        if (loaded.inserted > 0 && runMark) runMark = await stillThisRun(tx, runMark);
+        if (loaded.inserted > 0 && runMark) {
+          runMark = await stillThisRun(tx, runMark);
+          const column = VISITS_OF[sink.entity];
+          if (column)
+            await recordVisitsLoaded(tx, runMark, idsIn(keep, [column]), deps.clock.now(), correlationId);
+        }
         const newIds = loaded.ids ?? loaded.changed.map((c) => c.id);
         if (newIds.length > 0) {
           const list = insertedIds.get(sink.entity) ?? [];
