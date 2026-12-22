@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-23 (M11 released; M12 in progress, 3 of 26 build tasks done).
+Last updated: 2026-12-23 (M11 released; M12 in progress, 3 of 27 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 3 of 26 build tasks done (M12-12a, M12-21 and M12-02a). Three milestones (M13 to M15) have not started.
+M12 is in progress: 3 of 27 build tasks done (M12-12a, M12-21 and M12-02a). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -58,6 +58,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-02e | Free the old clinic's WhatsApp number and Meta Page in a move, and connect them in the new one | A | To do |
 | M12-02c | Set reminders up again after a restore or move (patient safety) | A | To do |
 | M12-02d | A move uses an export made after the old clinic was frozen, so no late change is lost | A | To do |
+| M12-02f | People erased in the old clinic stay erased in the new one (privacy) | A | To do |
 | M12-03 | Export and restore: workflows, notification settings, templates | A | To do |
 | M12-04 | Export and restore: messages and messaging choices | A | To do |
 | M12-05 | Export and restore: forms, lead history, record links | A | To do |
@@ -111,7 +112,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 ## What comes next
 
-1. Build M12, going on with M12-02b to 02e (safe restore and move, with reminders) and the complete clinic export.
+1. Build M12, going on with M12-02b to 02f (safe restore and move, with reminders) and the complete clinic export.
 2. Owner: no M12 task waits for an answer (the four questions were answered on 2026-12-22, `docs/build/TASKS-M12.md`). Still open:
    how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not

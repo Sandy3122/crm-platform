@@ -1120,4 +1120,7 @@ Owner decisions recorded:
 97. **M12-02b built 2026-12-23, in review (branch `m12-02b-unite-read-before-reopen`, no migration).** `ops:restore-tenant --
     read-unite` reads Unite once per connected Location while the clinic is in maintenance, corrects what changed since the export
     with origin `restore` (no event, no automation, no message) and prints the visits it changed for staff. A read that cannot be
-    trusted changes nothing. A visit Unite moved takes its waiting reminder along; a person erased before a move stays away.
+    trusted changes nothing. A visit Unite moved takes its waiting reminder along. After the reviews: a clinic reopened without
+    the read, or a Location it could not read, is corrected quietly by its first polls, so no patient hears a cancellation twice;
+    `unite-changes` prints the staff list at any time. In a move only the erased people this read sees are recognised in the new
+    clinic; the rest is the new task M12-02f.
