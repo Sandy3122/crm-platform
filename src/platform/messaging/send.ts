@@ -60,6 +60,7 @@ import type { MessageAttemptStatus, MessageAttemptTable } from '../db/schema.ts'
 import { isUuid, uuidv7 } from '../ids.ts';
 import { canSendTemplate, getConversation, getTemplate, isWindowOpen } from '../inbound/index.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
+import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { parkedIdentifier } from './limits.ts';
@@ -745,6 +746,9 @@ export function createSendPath(deps: SendDeps): SendPath {
         refId: attemptId,
         notBefore,
         dropAfter,
+        // PADR-098 point 2: a transactional send or a reply runs while the tenant is suspended, marketing holds;
+        // decided from the effective category (never the caller's label) and re-checked when the send runs
+        runsWhenSuspended: !checked.effectiveMarketing,
         ...(req.membershipId !== undefined ? { membershipId: req.membershipId } : {}),
       });
       if (itemId !== null)
@@ -924,6 +928,27 @@ async function failAttempt(
   };
 }
 
+/**
+ * Was this send asked for before its appointment started, and has the appointment started now? `requestedAt` is the
+ * attempt's own `created_at`, written once at the request: it never moves when the work item is retried or rescheduled.
+ * Read under RLS in the item's tenant; a booking that cannot be read is left to the other checks (never a guess here).
+ */
+async function appointmentPassed(
+  tx: TenantTx,
+  bookingId: string,
+  requestedAt: Date,
+  now: Date,
+): Promise<boolean> {
+  const b = await tx.db
+    .selectFrom('platform.booking')
+    .select('starts_at')
+    .where('id', '=', bookingId)
+    .executeTakeFirst();
+  if (!b) return false;
+  const startsAt = new Date(b.starts_at).getTime();
+  return requestedAt.getTime() < startsAt && startsAt <= now.getTime();
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The work kind
 
@@ -939,7 +964,9 @@ export function sendKind(deps: SendDeps): WorkKind {
     orderingKey: 'none',
     // the send path always gives drop_after (a late reminder is useless); this is the floor if a caller ever does not
     expiry: { kind: 'after', ms: DEFAULT_DROP_MS },
-    pause: { maintenance: 'hold', suspended: 'hold' },
+    // PADR-098 point 2: decided per item at enqueue (transactional and replies run, marketing holds) and re-checked
+    // in runSend; `hold` is only the declared default
+    pause: { maintenance: 'hold', suspended: 'hold', suspendedByItem: true },
     retry: { maxAttempts: 5, baseDelayMs: 30_000, maxDelayMs: 15 * 60_000 },
     // the provider call has its own 15 s deadline; the lease is longer than the timeout so a slow call is not re-run
     leaseMs: 180_000,
@@ -983,7 +1010,16 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
     if (!(await ctx.stillClaimedIn(tx))) return { go: false, outcome: { status: 'done' } }; // the pool records "fenced"
     const a = await tx.db
       .selectFrom('inbound.message_attempt')
-      .select(['id', 'status', 'category', 'connection_id', 'location_id', 'booking_id', 'idempotency_key'])
+      .select([
+        'id',
+        'status',
+        'category',
+        'connection_id',
+        'location_id',
+        'booking_id',
+        'idempotency_key',
+        'created_at',
+      ])
       .where('id', '=', attemptId)
       .forUpdate()
       .executeTakeFirst();
@@ -1062,6 +1098,30 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
       });
       return { go: false, outcome: { status: 'dropped', reason: 'step_no_longer_valid' } };
     }
+    // A send asked for before its appointment began but running only after it (held by a suspension, then let go on
+    // reactivation) is about a visit that has started: DROPPED, no staff Task and no alert (PADR-098, M11-07). Recorded
+    // exactly like the other drops before the call (`step_no_longer_valid`, the sweep's `expired`): the attempt ends
+    // `failed` with its code, the only end state an unsent attempt has. A send asked for after the start (a review
+    // request, a follow-up) is not touched.
+    if (
+      a.booking_id !== null &&
+      (await appointmentPassed(tx, a.booking_id, new Date(a.created_at), deps.clock.now()))
+    ) {
+      await tx.db
+        .updateTable('inbound.message_attempt')
+        .set({ status: 'failed', error_code: 'appointment_passed', updated_at: deps.clock.now() })
+        .where('id', '=', attemptId)
+        .where('status', '=', 'queued')
+        .execute();
+      await deps.outbox.discard?.(tx, attemptId);
+      counter.inc({ category: a.category, outcome: 'appointment_passed' });
+      log.info('messaging.send_dropped', {
+        ref_type: 'message_attempt',
+        ref_id: attemptId,
+        reason_code: 'appointment_passed',
+      });
+      return { go: false, outcome: { status: 'dropped', reason: 'appointment_passed' } };
+    }
     // the connection must still be this tenant's (RLS) and not removed; a paused one waits
     const usable = await connectionUsable(tx, a.connection_id);
     if (usable === undefined) return fail('no_connection');
@@ -1084,6 +1144,13 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
       content: payload.content,
     });
     if (!checked.ok) return fail(checked.code);
+    // PADR-098 point 2, the run-time half: while the tenant is suspended a marketing send never goes, whatever the
+    // item was told at enqueue (a template re-categorised since); it waits and its own deadline still drops it
+    if (checked.effectiveMarketing && (await tenantStandingIn(tx)).suspended)
+      return {
+        go: false,
+        outcome: { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + HOUR) },
+      };
     const channel = await deps.channelFor(a.connection_id, tx);
     await tx.db
       .updateTable('inbound.message_attempt')
@@ -1252,7 +1319,8 @@ export function sendSweepKind(deps: SendDeps): WorkKind {
       kind: 'never',
       reason: 'a late sweep still expires the same attempts; ending the chain early would leave them queued',
     },
-    pause: { maintenance: 'hold', suspended: 'hold' },
+    // PADR-098: transactional sends run while suspended, so their cleanup does too
+    pause: { maintenance: 'hold', suspended: 'run' },
     retry: { maxAttempts: 8, baseDelayMs: 30_000, maxDelayMs: 15 * 60_000 },
     leaseMs: 120_000,
     timeoutMs: 60_000,
