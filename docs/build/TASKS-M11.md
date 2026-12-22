@@ -168,11 +168,20 @@ through the recipients can mail an admin twice on retry (at least once); on depl
 may get a second e-mail. Caps `webhook_endpoints` and `tags_per_contact` show `current: null` (not counted per tenant).
 
 ## M11-05 Usage and plan screen
-Status: todo · Depends on: M11-04 · Migration: no
+Status: done 2026-12-22 (Claude Code) · Depends on: M11-04 · Migration: no
 Steps: Settings > Usage and plan: plan name, each limit as a meter (used/limit, warning state), grace end, WhatsApp
 volume by category, the actions text. Tokens, i18n, logical properties, designed states (loading, error, empty, over).
-- [ ] Unit test of the meter state mapping (ok / 80 / 95 / over / grace); browser spec written (runs at milestone close).
+- [x] Unit test of the meter state mapping (ok / 80 / 95 / over / grace); browser spec written (runs at milestone close).
+  Evidence: `apps/web/src/screens/settings/usage-rules.test.ts` (ok / at80 / at95 / over / grace_ended, limit 0, full
+  cap, null current); browser spec `apps/web/tests/settings-usage.spec.ts` (3 tests, runs at the milestone close).
 Reviewers: ui-reviewer.
+Review 2026-12-22: ui-reviewer SHIP AFTER FIXES, all fixed: the meter now draws in the design tokens in Chromium (the
+browser's own gradients removed); 95% shows the warning colour like its badge; a cap that is exactly full is a warning
+("At the limit"), only more than the limit is red; copy trimmed. Rendered in Chromium for the meter only (ports for a
+full screenshot run were taken); the full screen is checked in the milestone-close browser run.
+Bundle: the total JS budget (560 kB) was NOT raised. The screen pushed the total to 562.3 kB; a build plugin now drops
+react-aria's control words for languages the app does not offer (the app always passes en/ar/hi to react-aria,
+`main.tsx:49`), total 556.5 kB.
 
 ## M11-06 Billing: bundles, invoices, renewal reminders (manual adapter)
 Status: todo · Depends on: M11-05 · Migration: yes · Decisions: PADR-066, 097, 031
