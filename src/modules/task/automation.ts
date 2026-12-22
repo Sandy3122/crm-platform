@@ -10,7 +10,7 @@ import type { ActionRequest, EngineNotify } from '../../platform/automation/engi
 import type { ActionResult, AutomationRegistry } from '../../platform/automation/registry.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
-import { isUuid } from '../../platform/ids.ts';
+import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { addWorkingDays, getLocationLocale } from '../../platform/locale/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
@@ -189,6 +189,42 @@ export function engineNoticeTasks(deps: TaskAutomationDeps): EngineNotify {
       executionKey: notice.key,
       // which run raised it, so an administrator can reach the workflow from the Task
       workflowRunId: notice.runId,
+    });
+  };
+}
+
+/** A platform notice to the tenant's administrators that no workflow raised (M11-04: the daily 100% usage notice). */
+export interface AdminAlert {
+  /** a fixed code; it becomes the Task's title and nothing else */
+  code: string;
+  /** the notice's own idempotency key: the same key twice is the same Task */
+  key: string;
+  /** a new one when the caller has none */
+  correlationId?: string;
+  /** codes and numbers the caller keeps for its own record; the Task stores none of it */
+  data?: Record<string, number | string>;
+}
+export type AdminAlertSink = (tx: TenantTx, alert: AdminAlert) => Promise<void>;
+
+/**
+ * The platform's own admin-alert Tasks (M11-04): the same `admin_alert` Task as `engineNoticeTasks`, raised by the
+ * system rather than by a workflow run, so it links to no run. The platform cannot import this module, so the
+ * composition root injects it. The title is the fixed code: no name, no number, no message text (PADR-053).
+ */
+export function adminAlertTasks(deps: TaskAutomationDeps): AdminAlertSink {
+  return async (tx, alert) => {
+    const c: TaskCtx = {
+      tx,
+      clock: deps.clock,
+      registry: deps.registry,
+      actor: { actorType: 'system', actorId: null, correlationId: alert.correlationId ?? uuidv7() },
+      origin: 'system',
+    };
+    await createTask(c, {
+      typeCode: ADMIN_ALERT_TASK_TYPE,
+      title: alert.code,
+      locationId: null,
+      executionKey: alert.key,
     });
   };
 }
