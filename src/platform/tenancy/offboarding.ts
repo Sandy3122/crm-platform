@@ -454,14 +454,19 @@ export interface DeletionReport {
  * is fine (the kept rows stay). Throws on a cycle of foreign keys (no order exists: a migration must break it).
  */
 export async function deletionOrder(tx: { db: TenantTx['db'] }): Promise<string[]> {
-  const tables = await sql<{ name: string }>`
-    select n.nspname || '.' || c.relname as name
+  const tables = await sql<{ name: string; forced: boolean }>`
+    select n.nspname || '.' || c.relname as name, (c.relrowsecurity and c.relforcerowsecurity) as forced
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where c.relkind in ('r', 'p')
        and n.nspname not in ('pg_catalog', 'information_schema', 'graphile_migrate', 'pg_toast', 'public')
        and exists (select 1 from pg_attribute a
                     where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped)
      order by 1`.execute(tx.db);
+  // each table is emptied with a DELETE that only row level security limits to this tenant: a table without forced row
+  // security would lose every tenant's rows, so the deletion stops before touching anything (the catalog check forbids
+  // such a table too; this is the second guard)
+  if (tables.rows.some((r) => !r.forced))
+    throw new Error('offboarding: a table with tenant_id has no forced row level security');
   const names = tables.rows.map((r) => r.name).filter((n) => !KEPT_TABLES.includes(n));
   const set = new Set(names);
   const edges = await sql<{ child: string; parent: string }>`
@@ -593,6 +598,9 @@ export async function deleteTenant(
       recordEvent(tx, { at: clock.now(), step: 5, action, operator: a.operator, ticket: a.ticket, data }),
     );
 
+  // the table order first: it refuses (before anything is touched) when a tenant table lacks forced row security
+  const order = await db.withDeleter(a.tenantId, (tx) => deletionOrder(tx));
+
   // (1) outside systems, while their ids are still in the rows
   for (const o of a.outside) {
     try {
@@ -613,7 +621,6 @@ export async function deleteTenant(
   await event('offboarding.files_deleted', { files: report.files, helper: a.files ? 'yes' : 'none' });
 
   // (3) every tenant table, children first, one table per transaction (a crash leaves whole tables done)
-  const order = await db.withDeleter(a.tenantId, (tx) => deletionOrder(tx));
   for (const table of order) {
     if (a.faultAfterTables !== undefined && report.tables >= a.faultAfterTables)
       throw new Error('offboarding: injected fault');
