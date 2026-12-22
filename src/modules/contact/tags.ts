@@ -20,7 +20,8 @@ import { isEventOrigin } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
-import { checkCap, enforce, PLANS, type PlanLimits } from '../../platform/limits/index.ts';
+import { checkCap, enforce, type PlanLimits } from '../../platform/limits/index.ts';
+import { limitsIn } from '../../platform/limits/resolver.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import type { Actor } from './commands.ts';
@@ -67,7 +68,7 @@ export interface TagCtx {
    * wrapper over `EventBus.emit`. Left out (an import, a restore) only the feed entry is written.
    */
   emit?: TagEmit;
-  /** the tenant's plan limits; until the plan table arrives every tenant is on plan 1, as the engine does */
+  /** the tenant's plan limits when the caller already has them; left out, they are read from the tenant's plan (M11-02) */
   plan?: PlanLimits;
 }
 
@@ -75,7 +76,8 @@ const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
 };
 
-const planOf = (c: TagCtx): PlanLimits => c.plan ?? PLANS.plan1;
+/** The tenant's plan (PADR-097): the caller's when given, else read inside this transaction (no row = plan 1). */
+const planOf = async (c: TagCtx): Promise<PlanLimits> => c.plan ?? (await limitsIn(c.tx));
 
 /** The tenant's tag definitions, by code. Retired ones are included only when asked for (the admin screen). */
 export async function listTagDefinitions(
@@ -111,7 +113,7 @@ export async function createTagDefinition(
   const used = await sql<{ n: number }>`select count(*)::int as n from contact.tag_definition`.execute(
     c.tx.db,
   );
-  enforce(checkCap(planOf(c), 'contact_tag_definitions', used.rows[0]?.n ?? 0));
+  enforce(checkCap(await planOf(c), 'contact_tag_definitions', used.rows[0]?.n ?? 0));
   const id = uuidv7();
   const now = c.clock.now();
   const made = await c.tx.db
@@ -283,7 +285,7 @@ export async function addContactTag(c: TagCtx, contactId: string, tagId: string)
     select count(*)::int as n from contact.contact_tag where contact_id = ${contact.id}`.execute(c.tx.db);
   const already = await contactHasTag(c.tx, contact.id, def.id);
   if (already) return { changed: false };
-  enforce(checkCap(planOf(c), 'tags_per_contact', carried.rows[0]?.n ?? 0));
+  enforce(checkCap(await planOf(c), 'tags_per_contact', carried.rows[0]?.n ?? 0));
   const added = await c.tx.db
     .insertInto('contact.contact_tag')
     .values({

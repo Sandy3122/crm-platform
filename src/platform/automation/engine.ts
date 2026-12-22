@@ -181,8 +181,8 @@ export interface EngineDeps {
   executor: ActionExecutor;
   breaker?: Breaker;
   /**
-   * The tenant's plan limits (PADR-022). The plan table arrives with billing; until then every tenant is on plan 1,
-   * which is what this default does. Read inside the run's own tenant transaction.
+   * The tenant's plan limits (PADR-022, PADR-097). The runtime wires the database resolver (`limitsIn`, M11-02); the
+   * plan 1 default is for unit tests that build an engine by hand. Read inside the run's own tenant transaction.
    */
   planFor?: (tx: TenantTx) => Promise<PlanLimits>;
   /** receives `automation.run_blocked` and `automation.breaker_tripped`; the audit entries are written either way */
