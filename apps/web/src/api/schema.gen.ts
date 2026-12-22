@@ -5715,7 +5715,7 @@ export interface components {
             type: "about:blank";
             title: string;
             status: number;
-            /** @description Stable snake_case code. Codes are never renamed or reused; new codes are additive, so clients must handle a code they do not know (the list below is the set known to this version). */
+            /** @description Stable snake_case code. Codes are never renamed or reused; new codes are additive, so clients must handle a code they do not know (the list below is the set known to this version). While a tenant is in maintenance, reads work (GET, HEAD, and the search and preview POSTs) and every other request answers 503 `tenant_maintenance` with a Retry-After header in seconds; sign-out, switching tenant and verifying a second factor stay open. */
             code: string;
             detail?: string;
             /**
