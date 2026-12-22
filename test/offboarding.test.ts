@@ -20,9 +20,10 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { offboardingOutsideSteps } from '../src/app/offboarding.ts';
 import { assertResumable } from '../src/app/provision.ts';
-import { registerTenantExport } from '../src/app/tenant-export.ts';
+import { EXPORT_SOURCES, registerTenantExport } from '../src/app/tenant-export.ts';
 import { createContact } from '../src/modules/contact/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { NOT_CLINIC_RECORDS, NOT_EXPORTED } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -36,6 +37,7 @@ import { reactivate } from '../src/platform/tenancy/lifecycle.ts';
 import {
   confirmReceipt,
   deleteTenant,
+  deletionOrder,
   exportForOffboarding,
   freezeTenant,
   KEPT_TABLES,
@@ -232,7 +234,7 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
     const tenant = await makeTenant(t.db, `Offboard order ${++seq}`, 'AE');
     const actor = { tenantId: tenant.tenantId, ...OPS, clock };
     const admin = await addMember(tenant.tenantId, 'order-admin', ADMIN);
-    const del = () => deleteTenant(t.db, { ...actor, files, outside: outside() });
+    const del = () => deleteTenant(t.db, { ...actor, files, outside: outside(), acceptNotExported: true });
 
     expect(await refusal(freezeTenant(t.db, actor))).toBe('out_of_order');
     expect(
@@ -531,6 +533,18 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
     expect((await files.list(A, '')).length).toBeGreaterThan(0);
   });
 
+  it('refused without the acceptance of what the export does not carry, and nothing is deleted (M11-18)', async () => {
+    const rows = await rowsByTable(A);
+    const stored = await files.list(A, '');
+    expect(await refusal(deleteTenant(t.db, { tenantId: A, ...OPS, clock, files, outside: outside() }))).toBe(
+      'export_incomplete',
+    );
+    expect(await rowsByTable(A)).toEqual(rows);
+    expect(await files.list(A, '')).toEqual(stored);
+    const row = await root.query('select state, offboarding_step from platform.tenant where id = $1', [A]);
+    expect(row.rows[0]).toEqual({ state: 'offboarding', offboarding_step: 4 });
+  });
+
   it('the deletion role holds nothing on the shared iam tables (no row security there): every DELETE is refused', async () => {
     const deleter = await t.raw('crm_deleter');
     for (const table of [
@@ -554,12 +568,15 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
 
   it('a crash after some tables, then a re-run: the tenant is a tombstone with only the kept rows', async () => {
     const actor = { tenantId: A, ...OPS, clock, files, outside: outside() };
-    await expect(deleteTenant(t.db, { ...actor, faultAfterTables: 40 })).rejects.toThrow('injected fault');
+    await expect(
+      deleteTenant(t.db, { ...actor, faultAfterTables: 40, acceptNotExported: true }),
+    ).rejects.toThrow('injected fault');
     const half = await rowsByTable(A);
     expect(keptOnly(half).length).toBeGreaterThan(0); // really half way: rows are left
     expect((await root.query('select state from platform.tenant where id = $1', [A])).rows[0].state).toBe(
       'offboarding',
     );
+    // the acceptance was recorded with the start: the re-run finishes without it (M11-18)
     const report = await deleteTenant(t.db, actor);
     expect(report.alreadyDeleted).toBe(false);
     // pending: the recorded people with no link to another tenant (the shared person is not one of them)
@@ -568,6 +585,7 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
       [A],
     );
     const recorded: string[] = started.rows[0].data.identities;
+    expect(started.rows[0].data.accepted_not_exported).toEqual(NOT_EXPORTED.map((c) => c.code));
     expect(recorded).toEqual(expect.arrayContaining([onlyA.identityId, shared.identityId]));
     const elsewhere = await root.query(
       'select distinct identity_id from iam.identity_tenant where identity_id = any($1) and sign_in_tenant <> $2',
@@ -690,6 +708,21 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
 });
 
 // ====================================================================================================================
+describe('what the export does not carry is named (M11-18)', () => {
+  it('every tenant table a deletion empties is exported, listed as not exported, or listed as no clinic record: exactly one of them', async () => {
+    const { tenantId } = await makeTenant(t.db, `Offboard lists ${++seq}`, 'AE');
+    const purged = (await t.db.withDeleter(tenantId, (tx) => deletionOrder(tx))).filter(
+      (n) => !n.startsWith('platform.zz_'),
+    );
+    const listed = [
+      ...new Set(EXPORT_SOURCES.flatMap((s) => (s.table ? [s.table] : []))),
+      ...NOT_EXPORTED.flatMap((c) => [...c.tables]),
+      ...NOT_CLINIC_RECORDS,
+    ];
+    expect(listed.sort()).toEqual([...purged].sort());
+  });
+});
+
 describe('the kept tables are the same everywhere', () => {
   it('KEPT_TABLES equals the tenant tables the deletion role cannot delete from (migration and procedure), and the catalog', async () => {
     const r = await root.query<{ name: string }>(
