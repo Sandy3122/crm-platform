@@ -366,7 +366,7 @@ to Location clients. The task is done without it.
 Reviewers: isolation-auditor, proof-runner.
 
 ## M12-12a Webhooks: the address check and the signature
-Status: built 2026-12-22 (Claude Code), in review, not merged · Depends on: M12-11 (lane order only) · Migration: no · Decisions: PADR-050, 043, 020, 041
+Status: done 2026-12-22 (Claude Code; PR #250) · Depends on: M12-11 (lane order only) · Migration: no · Decisions: PADR-050, 043, 020, 041
 Steps: one egress helper, the only way to a webhook address. HTTPS on port 443 with a host name. It asks for every A and AAAA
 answer and refuses the request if any of them is not a global unicast address by the IANA special-purpose lists (v4 and v6,
 with mapped, NAT64 and 6to4 forms unpacked); connects to exactly the address it checked; TLS verifies the host name; no
@@ -391,7 +391,7 @@ test. A boundary rule keeps DNS and TLS calls in `src/platform/egress`. No route
 Choices: every block of the lists is refused, also the few marked globally reachable; mapped and 6to4 forms are refused
 whatever they carry, only NAT64 is judged by the address inside; if one of the two DNS questions fails, the request is
 refused; an answer over 64 kB is cut and its status counts; so does a status that
-arrived before 15 s while the body was still coming; `Retry-After` is capped at 3 days.
+arrived before the 15 s ran out or the connection broke in the body; `Retry-After` is capped at 3 days.
 After the reviews: test settings work only with NODE_ENV development or test; `post` takes a signal (`aborted`); the boundary
 rules cover http and net too, and `test/outbound-boundary.test.ts` the global `fetch`; the connection as production makes it
 is proven in `test/webhook-egress-production.test.ts`.

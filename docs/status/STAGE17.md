@@ -1091,7 +1091,7 @@ Owner decisions recorded:
     restored clinic reopens (M12-02b), open Unite writes load as finished (M12-06b), a sandbox is reset by making a new one.
     **Privacy gap found in the live code:** an erasure leaves the person's raw WhatsApp messages in `inbound.inbox` and a queued
     message in `inbound.message_outbox`; M12-21 closes it and is built early.
-92. **M12-12a built 2026-12-22 (branch `m12-12a-egress-signing`, no migration, in review):** the one way out to a webhook
+92. **M12-12a done 2026-12-22 (PR #250, no migration):** the one way out to a webhook
     address (`src/platform/egress`): address check, connection to the checked address, 15 s for everything, and the
     Standard Webhooks signatures `v2a` and `v1`. Nothing sends webhooks yet: M12-12b and M12-13 use it.
 93. **OPEN 2026-12-22 (go-live, network; security review of M12-12a). Owner, before webhooks run on AWS.** The address check
