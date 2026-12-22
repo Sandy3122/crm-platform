@@ -43,7 +43,9 @@
 // platform.tenant_export (PADR-030), which schema 67 does not have, so this build would fail (42P01) on 67.
 // M11-12: both move to 69. The restore tool writes platform.tenant.last_restore_at and last_restore_export (PADR-021),
 // which schema 68 does not have, so this build would fail (42703) on 68.
-export const SUPPORTED_SCHEMA = { min: 69, latest: 69 } as const;
+// M11-15: both move to 70. Sign-in and signup read and write iam.login_challenge.purpose (and signup its
+// signup_tenant_id), which schema 69 does not have, so this build would fail (42703) on 69.
+export const SUPPORTED_SCHEMA = { min: 70, latest: 70 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
