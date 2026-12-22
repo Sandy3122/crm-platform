@@ -380,6 +380,31 @@ describe('A1 structure: the catalog check catches every way a table can lose iso
       /inbound\.route: crm_connector has DELETE/,
     ],
     [
+      'deletion role on a shared iam table',
+      `grant delete on iam.identity_tenant to crm_deleter`,
+      /identity_tenant: crm_deleter DELETE=true/,
+    ],
+    [
+      'deletion role on a kept table',
+      `grant delete on platform.tenant_invoice to crm_deleter`,
+      /tenant_invoice: crm_deleter DELETE=true/,
+    ],
+    [
+      'deletion role reads tenant data',
+      `grant select (name) on contact.contact to crm_deleter`,
+      /contact\.contact: crm_deleter has SELECT/,
+    ],
+    [
+      'deletion role loses a tenant table',
+      `revoke delete on contact.contact from crm_deleter`,
+      /contact\.contact: crm_deleter DELETE=false/,
+    ],
+    [
+      'app rewrites the offboarding record',
+      `grant update on platform.tenant_offboarding_event to crm_app`,
+      /tenant_offboarding_event: crm_app has UPDATE on an append-only table/,
+    ],
+    [
       'eraser loses a delete it needs',
       `revoke delete on contact.consent from crm_eraser`,
       /consent: crm_eraser DELETE=false/,
