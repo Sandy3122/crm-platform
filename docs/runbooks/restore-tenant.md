@@ -30,21 +30,28 @@ Without `--confirm` it checks everything and prints how many records it would lo
 
 ## 3. The call list (patient safety: do not skip)
 
-The confirmed run prints `REMINDERS WERE NOT SET UP AGAIN` and a call list: every restored booking that is still to
-come, by booking id and start time (UTC). These patients get **no automatic reminder**. There is no limit on how far
-ahead the list goes, and its last line repeats the total, so you can see that nothing was cut off.
+The confirmed run prints a warning and a call list: **every** booking of the clinic that is still to come, by booking id
+and start time (UTC). Setting reminders up again is not built, so:
+
+- a booking marked `PUT BACK` was restored by this run and gets **no automatic reminder**;
+- a booking without the mark may have a working reminder, or may have been put back by an earlier run. The tool cannot
+  tell, so it lists too many rather than leave a patient out. Check these as well.
+
+There is no limit on how far ahead the list goes, and its last line repeats the total, so you can see that nothing was
+cut off.
 
 1. Copy the whole list into the ticket. It holds no names or numbers.
-2. Before maintenance ends, give it to the clinic's manager. Earliest visits first.
-3. The clinic checks each booking against its diary (or Unite), because the export can be older than a change, and then
-   calls the patient.
+2. Before maintenance ends, give it to the clinic's manager. `PUT BACK` bookings and the earliest visits first.
+3. The clinic checks each booking against its diary (or Unite), because the export can be older than a change, and calls
+   the patient where needed. A patient who gets a call and a reminder is fine; one who gets neither is not.
 4. The clinic confirms in the ticket that every booking on the list was handled.
 
-If the list was lost, or the run stopped half way, run the same command with `--confirm` again while the tenant is in
-maintenance: it loads nothing twice and prints the whole list again, less the bookings that have started since.
+If the run stopped half way, or the list was lost, run the same command with `--confirm` again while the tenant is in
+maintenance. It loads nothing twice and the list is complete again. The `PUT BACK` marks show only what the last run put
+back, so after a second run treat **every** booking on the list as one without a reminder.
 
-The list holds restored bookings only. A booking that was never lost keeps its reminder, but a reminder that fell due
-during maintenance can go out late or not at all: ask the clinic to check its visits of the next day too.
+A reminder that fell due during maintenance can go out late or not at all: another reason to check the next day's visits
+first.
 
 ## 4. Reopen
 

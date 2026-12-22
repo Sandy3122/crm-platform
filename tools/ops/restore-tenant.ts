@@ -19,9 +19,10 @@
 // queued, run by the worker once maintenance ends) and lists what it never restores (people are invited again,
 // connections connected again). Role assignments it did not give back (the member was removed, has roles now or had an
 // access change since the export) are listed by assignment id for an administrator to review.
-// M11-18 (PADR-058 D): it sets up no reminder again. It prints a call list instead: every restored booking still to come,
-// by booking id and start time, for the clinic to check and call. Give it to the clinic before you end the maintenance.
-// If the list is lost, run the same command again while the tenant is in maintenance: it prints the whole list again.
+// M11-18 (PADR-058 D 4, the call list only): it sets up no reminder again. It prints a call list instead: EVERY booking of
+// the clinic still to come, by booking id and start time, the ones this run put back marked; the rest may have working
+// reminders, the tool cannot tell. Give it to the clinic before you end the maintenance. If the list is lost, run the
+// same command again while the tenant is in maintenance: the list is whole again, but the marks are gone.
 // Runbook: docs/runbooks/restore-tenant.md. End the maintenance afterwards with ops:tenant-lifecycle.
 // Prints counts, codes, those assignment ids and booking ids with start times only, never a name, a number or an id of a person.
 // Exit codes: 0 done (or dry run); 2 refused (code only; a batch already loaded stays, a re-run is safe); 1 failed.
