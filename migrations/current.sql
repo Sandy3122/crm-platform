@@ -9,7 +9,7 @@
 set local lock_timeout = '5s';
 
 create or replace function inbound.inbox_payload_only_erased() returns trigger
-  language plpgsql as $$
+  language plpgsql set search_path = pg_catalog as $$
 begin
   if old.system in ('gallabox', 'whatsapp') and new.payload = '{"erased": true}'::jsonb then
     return new;
@@ -18,8 +18,7 @@ begin
 end
 $$;
 
-drop trigger if exists inbox_payload_only_erased on inbound.inbox;
-create trigger inbox_payload_only_erased before update on inbound.inbox
+create or replace trigger inbox_payload_only_erased before update on inbound.inbox
   for each row when (old.payload is distinct from new.payload)
   execute function inbound.inbox_payload_only_erased();
 
