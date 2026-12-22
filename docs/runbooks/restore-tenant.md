@@ -57,7 +57,8 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
   look at. **No message goes out about these, and a `new` visit gets no automatic reminder.** Put the list in the ticket next to the
   call list of step 3, which was printed earlier and can still show the old times. The clinic checks each one and calls where needed.
 - `PATIENT MAY NOT KNOW` is printed for every visit where we have no proof that a message about this very cancellation left. Call these first.
-- `Skipped`: the clinic does not use Unite. `not connected`: its visits came from Unite, but it is not connected now. After a move, connect Unite in the new tenant, run the same move again (it
+- `Skipped`: the clinic does not use Unite. `not connected`: its visits came from Unite, but it is not connected now:
+  the clinic compares its coming visits with Unite **by hand**. After a move (from M12-02e on), connect Unite in the new tenant, run the same move again (it
   loads the links between visits and Unite), then run this command.
 - `NOT DONE` for a Location: nothing was changed there. Fix the reason it prints and run the command again. If it stays, reopen only
   when the clinic has compared **every** coming visit of that Location with Unite by hand. The command prints per Location what happens after
@@ -68,9 +69,14 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
 - Exit code 3 means that not every Location was read. If the run stopped, run it again: it changes nothing twice and prints the whole list.
 - A result counts only until the next restore, move run or reopening. After one of those, read again.
 - `restore_unfinished`: a restore or move is running, or stopped before its end. Run the **same export** again until it says Done.
+  Only when that is not possible (the export is gone or damaged, or another export was loaded instead), and nobody is still running it, give
+  the stopped run up. The refusal prints its `--run`. Try it without `--confirm` first:
+  `npm run ops:restore-tenant -- abandon-restore --tenant <id> --run <run> --operator <you> --ticket <OPS-1234> --confirm`.
+  What it loaded stays, so load a good export after it if you have one. Then run `read-unite`: every earlier read no longer counts.
+  The first load of a **move** cannot be given up: run the move again, or cancel it.
 - It covers visits from 30 days ago to 365 days ahead. Visits later than that stay on the call list only.
 - After a move it recognises people who were erased in the old clinic only when this read sees their mobile. Until M12-02f is built, a
-  later appointment, message, lead or import can bring an erased person back in the new clinic.
+  later appointment, lead sweep or import can bring an erased person back in the new clinic: **no move of a real clinic before that.**
 
 **Reopened without a complete read.** The first sync of such a Location corrects its visits, but **no message goes out about anything
 it finds**, so no patient hears about a cancellation twice. That includes a real change made in Unite between the reopening and that
@@ -81,7 +87,9 @@ or longer while the connection is paused. Later changes are messaged as usual. S
 npm run ops:restore-tenant -- unite-changes --tenant <id> --operator <you> --ticket <OPS-1234>
 ```
 
-and give the clinic the new lines (`after the reopening`). It works at any time and changes nothing. A Location that is switched off or not
+and give the clinic the new lines (`after the reopening`). The clinic also sees each of them in the app under Needs attention, "Found
+after a restore"; a new visit has **no reminder** until M12-02c is built. If a Location is still not corrected after a day, the alert
+`unite.quiet_after_restore` comes: look at its connection. It works at any time and changes nothing. A Location that is switched off or not
 connected gets no sync at all: the clinic compares its visits by hand.
 
 ## 3. The call list (patient safety: do not skip)

@@ -287,7 +287,7 @@ Tests: U = `test/restore-unite-read.test.ts`, P = `test/unite-poll.test.ts`, C =
   visits", "a crash after the first Location")
 - [x] A clinic reopened without the read, or a Location whose read failed, sends no second message either: its first complete poll of
   each window applies quietly, also after failed polls and a failed apply; later changes are messaged again; a clinic that
-  was never restored is polled as before. (U the three tests of "a Location that was not read before the reopening")
+  was never restored is polled as before. (U the tests of "a Location that was not read before the reopening")
 - [x] An incomplete or failed read changes nothing and is reported as not done for that Location. (U the tests of "a read that
   cannot be trusted")
 - [x] The result is stale as soon as any load begins or writes, and the read is refused while a load is unfinished. (U "a restore that began")
@@ -305,14 +305,21 @@ Choices made while building:
 - Not read before the reopening (M12-02b review, high): the poll itself decides, with no flag for the operator (`unite/after-restore.ts`).
   A window is quiet until an audit row proves that everything in its range was compared since the last load. A real change made
   between the reopening and that first poll is not messaged: it is on the staff list (`unite-changes`), marked "patient may not know".
-- A Location connected for the first time after a restore is quiet at its first polls too.
+- Only a Location the load wrote Unite visits into is quiet (`unite.restore_loaded`), not one connected later. When the audit rows and
+  the tenant's own last restore do not fit together (rows lost, or brought back by an export), every Location is quiet until a new proof.
+- Staff are told in the app: each booking a quiet poll made or changed opens one attention item. A new kind needs a migration, so
+  it is `operation_conflict` (holds no reminder, cancels nothing) with the new answer field `after_restore`: `new` says that no reminder is
+  set up (until M12-02c). A Location still quiet a day after the reopening gives one ops alert (`unite.quiet_after_restore`); two days when
+  only the nightly window is open. No alert for a switched off connection: its watch does not run, and the command said so.
+- A stopped restore that cannot be finished is given up by name (`abandon-restore`, audited). It counts as a load, so Unite is read again. The
+  first load of a move cannot be given up: M12-02a's rule stays.
 - A waiting reminder follows a visit that Unite moved (`followBooking` in the workflow engine): without an event it would have kept the
   old time, too late for a visit moved earlier. No run is started and none is sent.
 - A cancelled and a new visit of one patient are not joined by the read: staff get a `possible_rebooking` item.
 - A Location with visits that have no link to Unite is refused (`bookings_without_link`): each appointment would load a second time.
 - Move: the mobiles of the appointments THIS read sees are looked up in the old tenant's erasures, and a match is carried into the new
   tenant: neither the read nor a later poll brings that person back. Everyone else who was erased there can still come back by a
-  later appointment, a message, a lead or an import: M12-02f. Without the erasure key nothing is read.
+  later appointment, a lead sweep or an import: M12-02f. Without the erasure key nothing is read.
 - The ordinary poll no longer applies an answer when maintenance began while it was asking (P "maintenance begins during the call").
 - For M12-02e: links load only when the target's Unite connection has the SAME id as the source's, and binding a Location is refused while
   it has visits without a link. So: connect with the source's connection id, run the move again, bind, then read.
@@ -398,6 +405,9 @@ A booking and its reminder go to exactly one of three groups:
   and is on the call list: the message may be a STOP or a cancellation. One that cannot be tied to a contact is counted. The tool
   prints the number of such messages, and the target cannot be opened before that was printed and accepted by the operator.
 - [ ] After a cancelled move the source's reminders, ended by the move (`tenant_moved`), are set up again before it reopens.
+- [ ] A visit first seen by a quiet poll after the reopening (M12-02b) started no run: that poll calls the same set-up function for it, and
+  its reminder is sent once. The attention item then no longer says that a reminder is missing (`after_restore: new`). A visit the
+  read before the reopening found is set up by this step like any other.
 - [ ] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
 Reviewers: isolation-auditor, independent-reviewer.
 
@@ -428,17 +438,22 @@ Reviewers: isolation-auditor, independent-reviewer.
 ## M12-02f People erased in the old clinic stay erased in the new one
 Status: todo · Depends on: M12-02d · Migration: yes · Decisions: PADR-042, 031, 021
 Why: a move leaves the erasure ledger and the fingerprints of erased numbers and addresses in the old tenant. The export skips the
-erased person, but the new tenant does not know them: a later Unite poll, a WhatsApp message, a lead or an import can make
+erased person, but the new tenant does not know them: a later Unite poll, a lead sweep or an import can make
 them a patient again. M12-02b carries over only the mobiles its one read of Unite sees. Found in the review of M12-02b.
 Finding, checked in the code on 2026-12-23: the fingerprint key is derived from the root key and the tenant id (`retention/index.ts`
 299), so a copied row matches nothing under the new tenant's key, and the old key can still be derived after the old tenant is gone.
 Its ledger and fingerprint rows are NOT among the tables the deletion keeps (`DELETER_KEPT` in `db-catalog.ts`): they are deleted.
-`isErasedValue` is called by the Unite sync and by the lead intake only; what the other ways in do must be checked first.
+`isErasedValue` is called by the Unite sync and by the lead intake only (`lead-intake.ts` 135); whether that treats a form the person
+fills in and a swept lead differently, and what imports do, must be checked first.
 Steps: the move copies the source's fingerprint rows into the target, each with whose key made it (the source's tenant id; a
 clinic moved twice has more than one). One check, `isErasedValue`, compares a value under every key the tenant holds rows of.
-Every way in uses it: Unite, WhatsApp, lead ads, hosted forms, imports, creating a contact by hand.
-- [ ] After a move, a person erased in the old clinic is not made again by a later Unite poll, a WhatsApp message, a lead ad, a
-  form, an import or a new contact; each does what it does for a person erased in the same clinic.
+Two cases, kept apart:
+- The person comes by themselves: a new WhatsApp message or a form they fill in. By design (M12-21) that is a new person, in the same
+  clinic too. The move changes nothing about it.
+- A system brings them back: a Unite poll, the sweep that fetches lead ads, an import. That must never happen, in either clinic.
+- [ ] After a move, a person erased in the old clinic is not made again by a later Unite poll, a lead sweep or an import; each does
+  what it does for a person erased in the same clinic.
+- [ ] A person who writes on WhatsApp or fills in a form after their erasure is a new person, in the old and in the new clinic alike.
 - [ ] It still holds after the old tenant is deleted, and after a second move.
 - [ ] An erasure in the source between the export and the end of the move is copied too; running the move again adds nothing twice.
 - [ ] Only the source of this move is read, only during the move; no other tenant's rows are read or matched, and a number erased
