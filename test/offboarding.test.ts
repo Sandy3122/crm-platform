@@ -14,7 +14,7 @@
 // export and nothing else; a work kind without runs_when_offboarding is not claimed; the tombstone refuses restore, move
 // and provisioning --resume and answers like an unknown tenant.
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -562,7 +562,19 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
     );
     const report = await deleteTenant(t.db, actor);
     expect(report.alreadyDeleted).toBe(false);
-    expect(report.identitiesPending).toBeGreaterThanOrEqual(2);
+    // pending: the recorded people with no link to another tenant (the shared person is not one of them)
+    const started = await root.query(
+      `select data from platform.tenant_offboarding_event where tenant_id = $1 and action = 'offboarding.deletion_started'`,
+      [A],
+    );
+    const recorded: string[] = started.rows[0].data.identities;
+    expect(recorded).toEqual(expect.arrayContaining([onlyA.identityId, shared.identityId]));
+    const elsewhere = await root.query(
+      'select distinct identity_id from iam.identity_tenant where identity_id = any($1) and sign_in_tenant <> $2',
+      [recorded, A],
+    );
+    expect(elsewhere.rows.map((r) => r.identity_id)).toContain(shared.identityId);
+    expect(report.identitiesPending).toBe(recorded.length - elsewhere.rows.length);
     // and a third run changes nothing
     expect((await deleteTenant(t.db, actor)).alreadyDeleted).toBe(true);
 
@@ -674,5 +686,30 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
     expect(((await deleted.json()) as { code: string }).code).toBe(
       ((await unknown.json()) as { code: string }).code,
     );
+  });
+});
+
+// ====================================================================================================================
+describe('the kept tables are the same everywhere', () => {
+  it('KEPT_TABLES equals the tenant tables the deletion role cannot delete from (migration and procedure), and the catalog', async () => {
+    const r = await root.query<{ name: string }>(
+      `select n.nspname || '.' || c.relname as name
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema', 'graphile_migrate')
+          and exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped)
+          and not has_table_privilege('crm_deleter', c.oid, 'DELETE')
+        order by 1`,
+    );
+    expect(r.rows.map((x) => x.name)).toEqual([...KEPT_TABLES].sort());
+    // the procedure future migrations use keeps the same list
+    const proc = await root.query<{ src: string }>(
+      `select prosrc as src from pg_proc where oid = 'platform.protect_tenant_table(regclass)'::regprocedure`,
+    );
+    for (const table of KEPT_TABLES) expect(proc.rows[0]?.src).toContain(`'${table}'`);
+    // the catalog check's list (tools/checks/db-catalog.ts DELETER_KEPT, not exported: read from its source)
+    const catalog = readFileSync('tools/checks/db-catalog.ts', 'utf8');
+    const block = /const DELETER_KEPT = \[([^\]]*)\]/.exec(catalog)?.[1] ?? '';
+    const deleterKept = [...block.matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map((m) => m[1]);
+    expect(deleterKept.sort()).toEqual([...KEPT_TABLES].sort());
   });
 });
