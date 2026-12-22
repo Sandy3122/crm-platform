@@ -1,4 +1,4 @@
-# Runbook: restore or move a tenant (clinic) from its export (M11-12, M11-13, M11-18, M12-02a; PADR-021, PADR-058 D)
+# Runbook: restore or move a tenant (clinic) from its export (M11-12, M11-13, M11-18, M12-02a, M12-02b; PADR-021, PADR-058 D)
 
 A restore puts lost records of a clinic back from its own export. A move loads the export into a new, empty tenant.
 Both are operator commands (`npm run ops:restore-tenant`), need a ticket, and only add records: a live record is never
@@ -40,6 +40,32 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
 - The output also names what is never restored (people are invited again, connections connected again) and role
   assignments an administrator must review.
+
+## 2b. Read Unite once (patient safety: do not skip)
+
+The export is older than Unite. A visit that was cancelled or moved in Unite since then is back in its old state, and the normal
+sync stands still in maintenance. So after the last load, and before the call list, run:
+
+```
+npm run ops:restore-tenant -- read-unite --tenant <id> --operator <you> --ticket <OPS-1234> --confirm
+```
+
+For a move `<id>` is the new tenant. Run it where the API's Unite host, secret store and erasure key settings are. Without
+`--confirm` it only says which Locations can be read. It never writes to Unite, sends no message and starts no automation.
+
+- It prints every visit it changed, by booking id: `new`, `changed`, `missing` (Unite no longer lists it) or another reason staff must
+  look at. **No message goes out about these, and a `new` visit gets no automatic reminder.** Put the list in the ticket next to the
+  call list of step 3, which was printed earlier and can still show the old times. The clinic checks each one and calls where needed.
+- `Skipped`: the clinic has no active Unite connection. After a move, connect Unite in the new tenant, run the same move again (it
+  loads the links between visits and Unite), then run this command.
+- `NOT DONE` for a Location: nothing was changed there. Fix the reason it prints and run the command again. If it stays, reopen only
+  when the clinic has compared **every** coming visit of that Location with Unite by hand.
+  - `write_open`: a change sent to Unite has no known result. That cannot be solved in maintenance: compare by hand.
+  - `mass_absence`: too many visits were missing at once. Ask the clinic whether Unite is right before you do anything else.
+  - `bookings_without_link`: run the restore (or the move) again until it says "Done".
+- Exit code 3 means that not every Location was read. If the run stopped, run it again: it changes nothing twice and prints the whole list.
+- A result counts only until the next restore, move run or reopening. After one of those, read again.
+- It covers visits from 30 days ago to 365 days ahead. Visits later than that stay on the call list only.
 
 ## 3. The call list (patient safety: do not skip)
 

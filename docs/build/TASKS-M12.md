@@ -271,18 +271,41 @@ Choices made while building:
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-02b Read Unite once before a restored clinic reopens
-Status: todo · Depends on: M12-02a · Migration: no · Decisions: PADR-058 D 2, 046, 047
+Status: in review (Claude Code, 2026-12-23, branch `m12-02b-unite-read-before-reopen`) · Depends on: M12-02a · Migration: no · Decisions: PADR-058 D 2, 046, 047
 Why: the Unite poll is held in maintenance (`unite/poll.ts` 408), so today nothing compares restored bookings with Unite before
 the clinic reopens.
 Steps: a step of the restore tool that runs the poll's own read and apply code once for every connected Location, under the
 lifecycle lock; reads only, never a write to Unite. It applies with origin `restore`: no business event, no automation (the poll's
 apply code emits `booking.created`, `rescheduled` and `cancelled`, `booking/external.ts` 58-60 and 122, and the workflows they
 start would run at the reopening); each booking it changes is listed for staff. The result (complete or not, per Location) is kept for M12-02c.
-- [ ] A booking cancelled or moved in Unite after the restore point is corrected before the clinic reopens.
-- [ ] A booking cancelled in Unite whose cancellation was already sent gets no second message after the reopening; no business
-  event and no workflow run comes from this step, and staff see every booking it changed.
-- [ ] An incomplete or failed read changes nothing and is reported as not done for that Location.
-- [ ] A tenant without an active connection skips the step and says so. No write call reaches Unite (simulator).
+Tests: U = `test/restore-unite-read.test.ts`, P = `test/unite-poll.test.ts`.
+- [x] A booking cancelled or moved in Unite after the restore point is corrected before the clinic reopens. (U "cancelled, moved,
+  new and vanished visits", "moved EARLIER in Unite")
+- [x] A booking cancelled in Unite whose cancellation was already sent gets no second message after the reopening; no business
+  event and no workflow run comes from this step, and staff see every booking it changed. (U "cancelled, moved, new and vanished
+  visits": the same clinic reopened without the read does send it twice; "a crash after the first Location")
+- [x] An incomplete or failed read changes nothing and is reported as not done for that Location. (U the tests of "a read that
+  cannot be trusted")
+- [x] A tenant without an active connection skips the step and says so. No write call reaches Unite (simulator). (U "a clinic
+  without an active Unite connection"; the write list of the simulator is checked after every test)
+
+Choices made while building:
+- One command, `read-unite`, over the nightly window (30 days back, 365 ahead). Unite is asked with no transaction open; then one
+  transaction per Location, under the exclusive lifecycle lock, applies everything of that read with its result, or nothing.
+- The result is kept in audit rows (`unite.restore_read` per Location, `tenant.unite_read` per run); no column was needed. It is valid
+  only for the same stay in maintenance, the same last restore and the same binding. M12-02c asks `uniteReadState`: null means "run
+  the read first", and a Location that is not `complete` goes on the call list.
+- A waiting reminder follows a visit that Unite moved (`followBooking` in the workflow engine): without an event it would have kept the
+  old time, too late for a visit moved earlier. No run is started and none is sent.
+- A cancelled and a new visit of one patient are not joined by the read: staff get a `possible_rebooking` item.
+- A Location with visits that have no link to Unite is refused (`bookings_without_link`): each appointment would load a second time.
+- Move: a person erased in the old tenant is looked up there by mobile, and the erasure is carried into the new tenant, so neither
+  the read nor a later poll brings them back. Without the erasure key nothing is read.
+- The ordinary poll no longer applies an answer when maintenance began while it was asking (P "maintenance begins during the call").
+- For M12-02e: links load only when the target's Unite connection has the SAME id as the source's, and binding a Location is refused while
+  it has visits without a link. So: connect with the source's connection id, run the move again, bind, then read.
+- Known limits: an erased person whose appointment has no readable mobile is not recognised, as in the ordinary poll; a write to
+  Unite without a known result cannot be solved in maintenance; a changed doctor of a restored visit is not recorded (M12-06a).
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02e Release the source's WhatsApp number and Meta Page during a move
