@@ -31,7 +31,10 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
 npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234> --accept-data-not-in-export --confirm
 ```
 
-1. **request**: records the verified request. Refused (`retention_hold`) while any retention hold is open: the hold's
+1. **request**: records the verified request. A clinic that was moved to another tenant starts here from maintenance; do
+   this only when the new tenant is open. `move_unfinished` (also at the freeze and the deletion): the new tenant does not hold
+   the whole clinic yet, or was never opened. Finish the move and open the new tenant, or cancel the move. `move_cancelled`: a cancelled move is half done, run `cancel-move` again first
+   (`docs/runbooks/restore-tenant.md`). Refused (`retention_hold`) while any retention hold is open: the hold's
    owner must release it first.
 2. **freeze**: the tenant goes to `offboarding`. Service clients are disabled and every staff session except the
    admins' is ended. From now on admins can only read and download the export and sign out; everyone else is refused.

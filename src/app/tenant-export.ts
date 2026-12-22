@@ -46,6 +46,7 @@ import {
   type RestoreSink,
   useDataMigrations,
   useNotRestored,
+  useOutboxDiscard,
   useRestoreRebuilds,
   useRestoreSinks,
 } from '../platform/restore/index.ts';
@@ -53,6 +54,8 @@ import type { WorkRegistry } from '../platform/work/index.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
 
 export { TENANT_EXPORT_CLEANUP_KIND, TENANT_EXPORT_KIND } from '../platform/export/index.ts';
+
+import { deleteOutboxRows } from './send-ports.ts';
 
 /** Every exportable entity type: the platform's and each module's (one file each). */
 export const EXPORT_SOURCES: readonly ExportSource[] = [
@@ -125,6 +128,7 @@ export function registerTenantRestore(): void {
   useRestoreRebuilds(RESTORE_REBUILDS);
   useNotRestored(platformNotRestored);
   useDataMigrations([]);
+  useOutboxDiscard(deleteOutboxRows); // M12-02a: a move ends the source's unsent messages
 }
 
 /**

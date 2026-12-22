@@ -172,6 +172,14 @@ try {
 } catch (e) {
   if (e instanceof TransitionRefused) {
     console.error(`Refused (${e.code}). Nothing changed.`);
+    if (e.code === 'moved_out')
+      console.error(
+        'This clinic was moved to another tenant (or its move was cancelled): it can only be offboarded.',
+      );
+    if (e.code === 'move_unfinished')
+      console.error(
+        'This tenant is the target of a move whose load has not finished: it holds only a part of the clinic. Run the move again until it says Done, or cancel it.',
+      );
     process.exitCode = 2;
   } else throw e;
 } finally {
