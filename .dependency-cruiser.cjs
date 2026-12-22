@@ -27,6 +27,15 @@ module.exports = {
       to: { dependencyTypes: ['core'], path: '^(node:)?fs(/promises)?$' },
     },
     {
+      name: 'outbound-dns-and-tls-only-in-egress',
+      severity: 'error',
+      comment:
+        'A webhook address is reached only through src/platform/egress, which checks it (PADR-050, M12-12a). The mail ' +
+        'sender reads the system root certificates from node:tls.',
+      from: { path: '^src/', pathNot: ['^src/platform/egress/', '^src/platform/mail/smtp\\.ts$'] },
+      to: { dependencyTypes: ['core'], path: '^(node:)?(dns(/promises)?|tls|https|http2)$' },
+    },
+    {
       name: 'platform-does-not-import-modules',
       severity: 'error',
       from: { path: '^src/platform/' },
