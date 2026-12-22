@@ -341,6 +341,7 @@ export function buildServer(deps: {
     db,
     limiter,
     log,
+    registry: deps.registry,
     tokens,
     catalogue: deps.permissions ?? platformPermissions(),
   });

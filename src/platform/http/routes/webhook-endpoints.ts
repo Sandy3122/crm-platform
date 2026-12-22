@@ -202,6 +202,9 @@ const idOf = (req: FastifyRequest<{ Params: { id: string } }>) => req.params.id.
 
 export function registerWebhookEndpointRoutes(app: FastifyInstance, deps: WebhookEndpointDeps): void {
   const { pipeline, db, clock, egress, secrets } = deps;
+  const refuseInMaintenance = pipeline.refuseInMaintenance;
+  if (!refuseInMaintenance)
+    throw new Error('webhook endpoints: the pipeline must be able to refuse in maintenance');
 
   async function caller(p: PipelineContext, req: FastifyRequest): Promise<WebhookActor> {
     await p.access.require(MANAGE);
@@ -236,6 +239,9 @@ export function registerWebhookEndpointRoutes(app: FastifyInstance, deps: Webhoo
 
   async function open(p: PipelineContext): Promise<void> {
     if ((await connectStandingIn(p.tx, undefined)) !== 'ok') throw new ProblemError('tenant_suspended');
+    // the mode was read before the lock: maintenance may have started since
+    if (!pipeline.refuseInMaintenance) throw new Error('webhook endpoints: no maintenance check');
+    await pipeline.refuseInMaintenance(p.tx);
   }
 
   async function prepare(req: FastifyRequest, need: NeedsPreparation['need']): Promise<Prepared> {
