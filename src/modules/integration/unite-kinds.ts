@@ -30,6 +30,8 @@ export interface UniteKindOptions {
   hosts?: { sandboxUrl?: string | undefined; productionUrl?: string | undefined } | undefined;
   /** the erasure fingerprint keys: an erased person's phone on an unmatched appointment creates nothing (PADR-042) */
   keys?: FingerprintKeys | undefined;
+  /** the workflow engine's `followBooking`; needed by the first polls after a restore (M12-02b) */
+  followBooking?: Parameters<typeof createUniteSyncApplier>[0]['followBooking'];
   /** ops alerts: the worker passes the logger and counter backed implementation; the API process needs none */
   alerts?: (UniteAlerts & WatchAlerts) | undefined;
   /** the gap between two calls of one connection; default 500 ms (two a second, PADR-022); tests may set 0 */
@@ -94,6 +96,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
         bus: o.bus,
         ...(o.onAttention ? { onAttention: o.onAttention } : {}),
         ...(o.keys ? { keys: o.keys } : {}),
+        ...(o.followBooking ? { followBooking: o.followBooking } : {}),
       }),
     }),
   );

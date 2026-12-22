@@ -28,6 +28,7 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { uuidv7 } from '../../platform/ids.ts';
+import { enqueueRollupRebuild } from '../../platform/reporting/index.ts';
 import { type FingerprintKeys, isErasedValue } from '../../platform/retention/index.ts';
 import {
   type ApplyInput,
@@ -91,6 +92,12 @@ export interface UniteSyncDeps {
    * nothing. Left out (no root key configured), the check is skipped and today's behaviour stays (fail open).
    */
   keys?: FingerprintKeys | undefined;
+  /**
+   * The workflow engine's `followBooking` (M12-02b): with origin `restore` there is no event, so the runs that already wait about a
+   * changed visit are moved to its new time here. Left out, such an apply fails (nothing is written): a reminder left at
+   * the old time of a visit moved earlier would come too late.
+   */
+  followBooking?: ((tx: TenantTx, bookingId: string, correlationId: string) => Promise<void>) | undefined;
 }
 
 const mapStatus = (
@@ -241,6 +248,22 @@ class Applier {
     );
 
     for (const l of change.missing) await this.#missing(l);
+    if (this.#in.restore) await this.#followWithoutEvents();
+  }
+
+  /** What the events would have done besides messages: waiting runs follow a changed visit, and the reports are rebuilt. */
+  async #followWithoutEvents(): Promise<void> {
+    const { added, changed } = this.#in.change;
+    if (added.length + changed.length === 0) return;
+    const follow = this.#deps.followBooking;
+    if (!follow) throw new Error('unite applier: followBooking is needed for an apply with origin restore');
+    const updated = await sql<{ id: string }>`
+      select distinct entity_id as id from platform.audit_log
+       where entity_type = 'booking' and entity_id = any(${changed.map((c) => c.link.bookingId)}::uuid[])
+         and action = 'unite.sync.booking.updated' and correlation_id = ${this.#correlationId}
+       order by entity_id`.execute(this.#tx.db);
+    for (const { id } of updated.rows) await follow(this.#tx, id, this.#correlationId);
+    await enqueueRollupRebuild(this.#tx, this.#deps.registry, this.#deps.clock, 'all', this.#correlationId);
   }
 
   /**
