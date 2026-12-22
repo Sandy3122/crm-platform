@@ -278,11 +278,31 @@ base.describe('sign-in states (ui-reviewer B1, S1-S7, S12)', () => {
     context,
   }) => {
     await fakeAuth(context);
+    await page.clock.install();
     await recordAndSignIn(page, '000000');
     await expect(page.getByLabel('Code')).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByLabel('Code')).toBeFocused();
-    await page.waitForTimeout(400); // longer than the live region waits before it speaks
+    await expect(page.getByLabel('Code')).toBeFocused(); // the refusal has been handled: the focus is on the field
+    await page.clock.runFor(1_000); // far past the moment the live region would have spoken
     expect(await heard(page)).toEqual([]);
+  });
+
+  base('Enter on an empty e-mail is announced; a refused address after a button press moves focus to the summary', async ({
+    page,
+    context,
+  }) => {
+    await fakeAuth(context);
+    await page.goto('/sign-in');
+    await expect(page.getByLabel('Work e-mail')).toBeFocused();
+    await recordAnnouncements(page);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => heard(page)).toEqual(['Enter your work e-mail address.']);
+    await context.route('**/v1/auth/code', (r) =>
+      r.fulfill({ status: 400, json: { type: 'about:blank', title: 'x', status: 400, code: 'validation' } }),
+    );
+    await page.getByLabel('Work e-mail').fill(EMAIL);
+    await page.getByRole('button', { name: 'Send code' }).click();
+    await expect(page.getByRole('alert')).toContainText('Enter a valid e-mail address.');
+    await expect(page.getByRole('alert')).toBeFocused();
   });
 
   base('the code step names the address; a wrong code marks the field invalid', async ({ page, context }) => {

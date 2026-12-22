@@ -156,6 +156,10 @@ base.describe('signup pages', () => {
     await mockApi(page, {});
     await fakeSignup(page, context, { verify: [{ status: 401 }, { status: 401 }] });
     await page.goto('/signup');
+    await expect(page.getByLabel('Clinic name')).toBeFocused();
+    await recordAnnouncements(page);
+    await page.keyboard.press('Enter'); // Enter in the field that is itself the first one missing
+    await expect.poll(() => heard(page)).toEqual(['Enter the name of your clinic.']);
     await fillDetails(page);
     await page.getByRole('button', { name: 'Send code' }).click();
     await expect(page.getByLabel('Code')).toBeFocused();
