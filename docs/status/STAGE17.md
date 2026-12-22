@@ -1123,4 +1123,5 @@ Owner decisions recorded:
     trusted changes nothing. A visit Unite moved takes its waiting reminder along. After the reviews: a clinic reopened without
     the read, or a Location it could not read, is corrected quietly by its first polls, so no patient hears a cancellation twice;
     `unite-changes` prints the staff list at any time. In a move only the erased people this read sees are recognised in the new
-    clinic; the rest is the new task M12-02f.
+    clinic; the rest is the new task M12-02f. **Go-live: no real
+    move before M12-02f is merged.** What a quiet poll changed is also an attention item in the app.
