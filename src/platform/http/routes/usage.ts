@@ -5,13 +5,15 @@
 // For every limit of the catalogue: its kind, the plan's value, the tenant's override (or null) and the effective value
 // (the same merge the plan-limit check uses). An allowance adds this month's counter: used, period, warned level,
 // over_since and grace_ends_at (over_since + the 7-day grace). A cap adds `current`, the count the cap check counts
-// (Locations, staff seats with open invites, Contact tag definitions through their published read view), or null for
+// (Locations, staff seats with open invites, Contact tag definitions through their published read view, exports
+// requested today), or null for
 // a cap that is not counted per tenant (webhook endpoints do not exist yet; tags per Contact is per Contact). Plus this
 // month's WhatsApp volume by category, counted from the stored outbound attempts that reached the provider.
 import type { FastifyInstance } from 'fastify';
 import { periodOf } from '../../automation/usage.ts';
 import type { Clock } from '../../clock/index.ts';
 import { sql, type TenantTx } from '../../db/index.ts';
+import { countExportsToday } from '../../export/index.ts';
 import { countStaffSeats } from '../../identity/seats.ts';
 import { GRACE_DAYS, LIMITS, type LimitKind, type LimitName, PLANS } from '../../limits/index.ts';
 import { mergeLimits } from '../../limits/resolver.ts';
@@ -48,6 +50,8 @@ async function capCounts(tx: TenantTx, now: Date): Promise<Partial<Record<LimitN
     locations: Number(r.rows[0]?.locations ?? 0),
     staff: await countStaffSeats(tx, now),
     contact_tag_definitions: Number(r.rows[0]?.tags ?? 0),
+    // M11-11: the exports requested today (UTC), the count the daily export cap is checked against
+    exports_per_day: await countExportsToday(tx, now),
   };
 }
 
