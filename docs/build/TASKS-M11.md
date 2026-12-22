@@ -403,10 +403,10 @@ references, inquiries, deals, tasks, conversations, bookings, audit rows and the
 that clash by name with the target's are left out.
 
 ## M11-13 Restore and move, part 2: the rest, derived data and A5 (1)
-Status: done (Claude Code, 2026-12-22; PR open, not merged; reviews pending: isolation-auditor, proof-runner) · Depends on: M11-12 · Migration: none · Decisions: PADR-021, 030
+Status: done (Claude Code, 2026-12-22; PR #238 open, not merged; isolation review MERGE AFTER FIXES: fixes below; proof-runner A5 (1) PASS) · Depends on: M11-12 · Migration: none · Decisions: PADR-021, 030
 Steps: inquiries, deals, tasks, conversations, bookings, audit (append-only); derived data rebuilt (relationships,
-reporting); Unite-owned fields re-fetched by the confirmation sweep; feed entries origin `restore`; the migration-origin
-writer of A5 (1).
+reporting); the bookings' Unite links restored with them (no confirmation sweep, see review fixes); feed entries origin
+`restore`; the migration-origin writer of A5 (1).
 - [x] Full round trip: every entity type's count matches.
   Evidence: test/restore-full.test.ts "criterion 1" (export -> move into an empty tenant -> export the target: per entity
   the target's rows = its own + the source's, the documented skips equal its own; same SHA-256 for every entity with no
@@ -423,7 +423,7 @@ services, resources, bookings, attendees, role assignments in place only, audit 
 src/app/tenant-export.ts run once after the last batch in one target transaction under the maintenance check: service
 relationship projection (directly), then queued through the owners' existing kinds: Contact, Company and Lead search
 rebuilds, the custom-field index backfill (new `requestFieldIndexRebuild`), the reporting rebuild `all` (new
-`enqueueRollupRebuild`), the Unite confirmation sweep (new `requestConfirmationSweep`: sweep windows due now). Every
+`enqueueRollupRebuild`). (The Unite confirmation sweep first queued here was removed by the review fixes.) Every
 kind a rebuild may queue is checked before the first write. `src/platform/restore/migrate.ts`: `applyDataMigration`
 and `useDataMigrations` (no module step today). Report gains `notRestored` (memberships invite_again; service clients and
 WhatsApp connections reconnect; on a move role assignments invite_again), `migrated`, `rebuilt`. The CLI composes the
@@ -444,10 +444,35 @@ Decisions taken (safest option; owner may revisit):
    (who), Tasks (done_by) and Resources (the doctor's Membership), as M11-12 decided for consents and relationships.
 6. The custom-field index rebuild keeps the rows already there (the backfill upserts every stored value): deleting them
    first could let a unique field take a duplicate between maintenance end and the backfill.
-Gaps (open, for the owner's list): booking resource links (`platform.booking_resource`), resource occupancy and the
-Unite booking links (`platform.booking_external_link`) are not exported, so a restored booking has no doctor, no
-double-booking slot and no Unite link (the confirmation sweep may then raise attention items for it); message bodies
-are not exported (M11-11 accepted gap); a data step exists only as a test step (no export format change yet).
+7. On a move, audit `actor_id` and the ids inside audit `data` are kept as history: they are not foreign keys and are
+   never used as references (isolation review finding 5).
+Isolation review of PR #238 (2026-12-22, MERGE AFTER FIXES), fixed on the same branch:
+- Finding 1 (high, patient safety): the post-restore Unite sweep is removed (`unite_confirmation_sweep` and
+  `requestConfirmationSweep` are gone). The export gains `booking_external_links` (ids, external ids, Unite's raw times
+  and status code, the fingerprint; the free-text visit type stays out) and the restore loads them after the bookings,
+  in place and on a move, so the next scheduled poll finds every restored appointment linked and adds nothing. Test:
+  restore-full "finding 1" runs the real poll and sync applier against the simulator after a restore: no new booking,
+  no business event, no outbox row, only poll and feed work (with the links deleted the same poll adds 2 bookings).
+- Finding 2 (high): a role assignment comes back only to an ACTIVE staff Membership with no live assignment and no audit
+  row about it written after the export (time-free: an audit row the export does not hold), and only an unexpired
+  grant; service-client assignments never. The rest is listed in the report (`heldForReview`, ids only). One audit row
+  per grant restored (`access.role_restored`). A role's permissions go only into a role THIS restore inserted (new
+  `onlyInto` sink option), never into a live role. It only adds grants, so the last-admin and mirror rules have nothing
+  to guard. Test: restore-full "finding 2".
+- Finding 3 (medium): restore-full "finding 3": a contact erased after the export with a lead, referrer, deal party,
+  task, conversation and booking attendee: none restored, in place and on a move; `skippedErasedIds` 1.
+- Finding 4 (low): the audit sink checks `entity_id` against the erasure ledger.
+Decisions taken in the fixes (safest option; owner may revisit):
+8. On a MOVE the Unite links wait as missing references: the Unite connection is not exported (connected again in the
+   new tenant). When the new tenant connects Unite, that connection's first load is quiet (origin `import`, no business
+   event, no message) but may create a second booking for an appointment the move already brought: a data-quality gap,
+   not a patient message. Listed for the owner.
+9. A grant held back for review is not re-granted by any later step: an administrator gives it again by hand.
+10. Two exported grants of one member in different batches of 500: the second is held (the first made a live one).
+Gaps (open, for the owner's list): booking resource links (`platform.booking_resource`) and resource occupancy are not
+exported, so a restored booking has no doctor and no double-booking slot; on a move the Unite links wait for a
+reconnect (decision 8); message bodies are not exported (M11-11 accepted gap); a data step exists only as a test step
+(no export format change yet).
 
 ## M11-14 Offboarding with the human gate
 Status: todo · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097

@@ -1028,10 +1028,14 @@ Owner decisions recorded:
     back into the same tenant (in maintenance) or into a new empty one: configuration, contacts and companies with the
     same ids; erased people stay erased; no events or sends; every file checked before any write; a second run changes
     nothing. The rest of the data and the derived data follow in M11-13.
-85. **M11-13 done 2026-12-22 (branch `m11-13-restore-part2`, no migration; PR open, reviews pending).** A restore or
+85. **M11-13 done 2026-12-22 (branch `m11-13-restore-part2`, no migration; PR #238 open, not merged).** A restore or
     move now loads every exported entity type: Leads and their history, Deals, Tasks, Conversations (no message is
-    sent), bookings and attendees, role assignments (in place only) and the audit history (append-only). People are
-    invited again and WhatsApp and service-client keys connected again (the report says so). Afterwards the derived
-    data is rebuilt: doctor-patient links at once; search, the custom-field index, reports and the Unite confirmation
-    sweep are queued and run when maintenance ends. A5 (1) has its real restore and migration write paths. Open:
-    booking doctor links, occupancy and Unite booking links are not in the export yet.
+    sent), bookings with their attendees and Unite links, role assignments (in place only) and the audit history
+    (append-only). People are invited again and WhatsApp and service-client keys connected again (the report says so).
+    Afterwards the derived data is rebuilt: doctor-patient links at once; search, the custom-field index and reports
+    are queued and run when maintenance ends. A5 (1) PASS (proof-runner, 5 of 5 runs). Isolation review fixes (same
+    day): no Unite sweep after a restore (the restored links stop the next poll from re-adding bookings and messaging
+    patients); a restore never gives back access taken away (grants only to active members with no role and no change
+    since the export, the rest listed for review, each grant audited; permissions only into roles it put back); an
+    erased person's rows stay out. Open: booking doctor links and occupancy are not in the export; on a move the Unite
+    links wait for a reconnect (owner's list).
