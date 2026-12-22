@@ -57,7 +57,6 @@ export {
   enqueueWindowPoll,
   PacerBusy,
   pollOrderingKey,
-  requestConfirmationSweep,
   UNITE_POLL_KIND,
   UniteNotConfigured,
   unitePollKind,

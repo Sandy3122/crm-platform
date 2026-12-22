@@ -15,10 +15,12 @@
 // With --confirm it loads in batches of 500 rows (insert by stable id: a live row is never changed or deleted, so running
 // it again is safe and changes nothing), writes change-feed entries with origin `restore`, sets the restore marker on
 // the target and writes one audit row `tenant.restored`. It never sends a message or starts an automation. M11-13: it
-// then rebuilds the derived data (service relationships at once; search rows, the custom-field index, reporting and the
-// Unite confirmation sweep queued, run by the worker once maintenance ends) and lists what it never restores (people
-// are invited again, connections connected again). End the maintenance afterwards with ops:tenant-lifecycle.
-// Prints counts and codes only, never a name, a number or an id of a person.
+// then rebuilds the derived data (service relationships at once; search rows, the custom-field index and reporting
+// queued, run by the worker once maintenance ends) and lists what it never restores (people are invited again,
+// connections connected again). Role assignments it did not give back (the member was removed, has roles now or had an
+// access change since the export) are listed by assignment id for an administrator to review.
+// End the maintenance afterwards with ops:tenant-lifecycle.
+// Prints counts, codes and those assignment ids only, never a name, a number or an id of a person.
 // Exit codes: 0 done (or dry run); 2 refused (code only; a batch already loaded stays, a re-run is safe); 1 failed.
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/restore-tenant.ts ...
 import { parseArgs } from 'node:util';
@@ -98,6 +100,8 @@ function print(r: RestoreReport): void {
       `${entity}: not restored (${why === 'invite_again' ? 'invite the people again' : 'connect it again'})`,
     );
   if (r.notLoaded.length > 0) console.log(`not loaded: ${r.notLoaded.join(', ')}`);
+  for (const [entity, ids] of Object.entries(r.heldForReview))
+    console.log(`${entity} held for an administrator to review (${ids.length}): ${ids.join(', ')}`);
   for (const [step, n] of Object.entries(r.migrated)) console.log(`data step ${step}: ${n} rows upgraded`);
   if (r.rebuilt.length > 0) console.log(`derived data rebuilt or queued: ${r.rebuilt.join(', ')}`);
 }
@@ -110,7 +114,7 @@ const clock = systemClock;
 // only queues them; the worker runs them once the tenant leaves maintenance
 const runtime = buildRuntime(clock);
 const registry = runtime.registry;
-registerRestoreRebuildKinds(registry, { clock, bus: runtime.bus });
+registerRestoreRebuildKinds(registry);
 registerTenantRestore();
 const deps = { db, clock, registry, files: filesFromConfig(config) };
 const actor = {

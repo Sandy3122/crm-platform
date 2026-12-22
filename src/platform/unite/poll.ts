@@ -136,40 +136,6 @@ export function enqueueWindowPoll(
   });
 }
 
-/**
- * M11-13 (after a restore or a move, PADR-021): the confirmation sweep of every Location of every Unite connection of the
- * tenant, due now. Unite owns the booking fields it holds; a restore writes them back as exported, and the sweep then
- * reads them again from Unite (the appointment lists the poll always reads, nothing else). The window is made due now
- * (an earlier due time is kept) and its poll item queued with the earliest start; the poll kind holds while the tenant
- * is in maintenance, so the sweep runs when the restore's maintenance ends. Returns how many windows were queued.
- */
-export async function requestConfirmationSweep(
-  tx: TenantTx,
-  registry: WorkRegistry,
-  clock: Clock,
-  correlationId: string,
-): Promise<number> {
-  const now = clock.now();
-  const windows = (
-    await sql<{ id: string; unite_connection_id: string; location_id: string }>`
-      update platform.unite_window_state set next_due_at = least(next_due_at, ${now})
-       where window_kind = 'sweep'
-      returning id, unite_connection_id, location_id`.execute(tx.db)
-  ).rows;
-  for (const w of windows)
-    await enqueue(tx, registry, clock, {
-      kind: UNITE_POLL_KIND,
-      orderingKey: pollOrderingKey(w.unite_connection_id, w.location_id, 'sweep'),
-      dedupeKey: `${UNITE_POLL_KIND}:${w.id}`,
-      refType: 'unite_window_state',
-      refId: w.id,
-      notBefore: now,
-      keepEarliest: true,
-      correlationId,
-    });
-  return windows.length;
-}
-
 export class PacerBusy extends Error {}
 
 /** `apiFor` found no host or no secret store: the poll holds and looks again later; nothing is counted as a failure. */
