@@ -1,6 +1,7 @@
 // The toast store (no React): every toast stays in the queue until it is closed or runs out; only the last MAX_SHOWN
 // are on screen, and the others wait their turn (their time starts when they are shown). A toast with an action, or
-// with no timeout, is never dropped. Time runs while a toast is shown and stops while it is held (pointer or focus).
+// with no timeout, is never dropped. Time runs while a toast is shown and stops while it is held (pointer or focus);
+// a held toast stays shown: a newer one takes the place of the oldest that is not held.
 
 export type Tone = 'default' | 'success' | 'error' | 'info';
 
@@ -31,8 +32,23 @@ const held = new Set<number>();
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 const listeners = new Set<() => void>();
 
+/** The last MAX_SHOWN, except that a held toast (focus or pointer on it) stays in view: a newer one takes the place of the oldest that is not held. */
+function visible(): ToastItem[] {
+  const keep = items.filter((t) => held.has(t.id));
+  let room = Math.max(MAX_SHOWN - keep.length, 0);
+  const chosen = new Set(keep);
+  for (let i = items.length - 1; i >= 0 && room > 0; i--) {
+    const t = items[i];
+    if (t && !chosen.has(t)) {
+      chosen.add(t);
+      room--;
+    }
+  }
+  return items.filter((t) => chosen.has(t));
+}
+
 function sync(): void {
-  const next = items.slice(-MAX_SHOWN);
+  const next = visible();
   // a new array only when what is shown changed, so the snapshot stays stable between changes
   if (next.length !== shown.length || next.some((t, i) => t !== shown[i])) shown = next;
   const showing = new Set(shown.map((t) => t.id));

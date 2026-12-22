@@ -2,6 +2,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { type BrowserContext, test as base, expect, type Page } from '@playwright/test';
 import { SESSION, test } from './fixtures';
+import { announcer, heard, recordAnnouncements } from './support/announcer';
 import { mockApi, notFound, page1 } from './support/synthetic';
 
 // The record screens read the API. These tests look at titles and the return path, not at data, so every record
@@ -77,6 +78,17 @@ async function signInThroughUi(page: Page, code = '123456') {
   await page.goto('/sign-in');
   await page.getByLabel('Work e-mail').fill(EMAIL);
   await page.getByRole('button', { name: 'Send code' }).click();
+  await page.getByLabel('Code').fill(code);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
+// the same as signInThroughUi, but the live region is recorded from the code step on
+async function recordAndSignIn(page: Page, code: string) {
+  await page.goto('/sign-in');
+  await page.getByLabel('Work e-mail').fill(EMAIL);
+  await page.getByRole('button', { name: 'Send code' }).click();
+  await expect(page.getByLabel('Code')).toBeVisible();
+  await recordAnnouncements(page);
   await page.getByLabel('Code').fill(code);
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
@@ -236,6 +248,61 @@ base.describe('sign-in states (ui-reviewer B1, S1-S7, S12)', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByText('Enter the 6-digit code from the e-mail.')).toBeVisible();
     await expect(page.getByLabel('Code')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByLabel('Code')).toBeFocused();
+  });
+
+  base('a code refused or incomplete after Enter is announced in the live region, and again when it is refused again', async ({
+    page,
+    context,
+  }) => {
+    await fakeAuth(context);
+    await page.goto('/sign-in');
+    await page.getByLabel('Work e-mail').fill(EMAIL);
+    await page.keyboard.press('Enter');
+    await expect(page.getByLabel('Code')).toBeFocused();
+    await expect(announcer(page)).toHaveCount(1); // in the page before any message arrives
+    await recordAnnouncements(page);
+    await page.keyboard.type('123');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => heard(page)).toEqual(['Enter the 6-digit code from the e-mail.']);
+    await page.keyboard.type('000'); // 123000 is not the code the fake accepts
+    await page.keyboard.press('Enter');
+    const refusal = 'That code is wrong, used or expired. Check it or ask for a new one.';
+    await expect(announcer(page)).toHaveText(refusal);
+    await page.keyboard.press('Enter'); // the same code again: the same refusal, said again
+    await expect.poll(async () => (await heard(page)).filter((m) => m === refusal)).toHaveLength(2);
+  });
+
+  base('a refused code after a button press is read once, from the field, not also from the live region', async ({
+    page,
+    context,
+  }) => {
+    await fakeAuth(context);
+    await page.clock.install();
+    await recordAndSignIn(page, '000000');
+    await expect(page.getByLabel('Code')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByLabel('Code')).toBeFocused(); // the refusal has been handled: the focus is on the field
+    await page.clock.runFor(1_000); // far past the moment the live region would have spoken
+    expect(await heard(page)).toEqual([]);
+  });
+
+  base('Enter on an empty e-mail is announced; a refused address after a button press moves focus to the summary', async ({
+    page,
+    context,
+  }) => {
+    await fakeAuth(context);
+    await page.goto('/sign-in');
+    await expect(page.getByLabel('Work e-mail')).toBeFocused();
+    await recordAnnouncements(page);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => heard(page)).toEqual(['Enter your work e-mail address.']);
+    await context.route('**/v1/auth/code', (r) =>
+      r.fulfill({ status: 400, json: { type: 'about:blank', title: 'x', status: 400, code: 'validation' } }),
+    );
+    await page.getByLabel('Work e-mail').fill(EMAIL);
+    await page.getByRole('button', { name: 'Send code' }).click();
+    await expect(page.getByRole('alert')).toContainText('Enter a valid e-mail address.');
+    await expect(page.getByRole('alert')).toBeFocused();
   });
 
   base('the code step names the address; a wrong code marks the field invalid', async ({ page, context }) => {
@@ -254,6 +321,7 @@ base.describe('sign-in states (ui-reviewer B1, S1-S7, S12)', () => {
     await page.getByRole('button', { name: 'Send a new code' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'We sent a new code' })).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByLabel('Code')).toBeFocused(); // the resend button is disabled again: the input takes the focus
     expect(state.codeRequests).toBe(2);
   });
 

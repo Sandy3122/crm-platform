@@ -53,4 +53,15 @@ describe('toast store', () => {
     vi.advanceTimersByTime(5000);
     expect(getQueued().map((t) => t.message)).toContain('first');
   });
+
+  it('a toast that holds the focus stays in view when a fourth arrives; the oldest one not held waits instead', () => {
+    const first = add('default', 'a');
+    add('default', 'b');
+    add('default', 'c');
+    hold(first, true); // the focus is on the oldest
+    add('default', 'd');
+    expect(texts()).toEqual(['a', 'c', 'd']);
+    hold(first, false);
+    expect(texts()).toEqual(['b', 'c', 'd']);
+  });
 });
