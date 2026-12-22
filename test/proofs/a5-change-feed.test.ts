@@ -4,8 +4,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildPermissionCatalogue, composeRuntime } from '../../src/app/compose.ts';
+import { feedRules } from '../../src/app/feed-rules.ts';
 import { registerRestoreRebuildKinds, registerTenantExport } from '../../src/app/tenant-export.ts';
-import { createContact } from '../../src/modules/contact/index.ts';
+import {
+  type ContactCtx,
+  confirmMerge,
+  createContact,
+  eraseContact,
+  placeContactHold,
+  proposeMerge,
+} from '../../src/modules/contact/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { Database, sql } from '../../src/platform/db/index.ts';
 import { consumeOnce, EventBus } from '../../src/platform/events/index.ts';
@@ -21,13 +30,16 @@ import {
 import { createFiles, type Files } from '../../src/platform/files/index.ts';
 import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
-import { createAccess, platformPermissions } from '../../src/platform/policy/index.ts';
+import { createAccess, Grants, platformPermissions } from '../../src/platform/policy/index.ts';
 import { applyDataMigration, type DataMigrationStep, moveTenant } from '../../src/platform/restore/index.ts';
+import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
 import { grantPermissions, makeSession, startApi, withSession } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
+import { showEveryEntry } from '../support/feed.ts';
 import { testKeys } from '../support/identity.ts';
+import { bearerCall, registerClient } from '../support/service-client.ts';
 
 let t: TestDb;
 let A: string;
@@ -223,7 +235,7 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
   });
 
   it('M1-17: an expired cursor reaches the client of the real GET /v1/changes route as HTTP 410 cursor_expired, not a 500, and a read from the purge point continues', async () => {
-    const api = await startApi(new Database(t.config), clock, { permissions });
+    const api = await startApi(new Database(t.config), clock, { permissions, feedRules: showEveryEntry });
     try {
       const cookie = await member(A, ['changes.view']);
       const encode = await cursorsOf(A);
@@ -241,7 +253,7 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
   });
 
   it('M1-17: GET /v1/changes refuses a caller without changes.view', async () => {
-    const api = await startApi(new Database(t.config), clock, { permissions });
+    const api = await startApi(new Database(t.config), clock, { permissions, feedRules: showEveryEntry });
     try {
       const cookie = await member(A, []);
       const res = await fetch(`${api.base}/v1/changes`, withSession(cookie));
@@ -260,7 +272,7 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
       while (waiting > 0) ({ waiting } = await sequence(tx, clock));
     });
 
-    const api = await startApi(new Database(t.config), clock, { permissions });
+    const api = await startApi(new Database(t.config), clock, { permissions, feedRules: showEveryEntry });
     try {
       const cookieB = await member(B, ['changes.view']);
       const res = await fetch(`${api.base}/v1/changes`, withSession(cookieB));
@@ -281,7 +293,7 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
   });
 
   it('M1-17: a cursor past the signed bigint range answers 400, not a database overflow 500', async () => {
-    const api = await startApi(new Database(t.config), clock, { permissions });
+    const api = await startApi(new Database(t.config), clock, { permissions, feedRules: showEveryEntry });
     try {
       const cookie = await member(A, ['changes.view']);
       const tooBig = Buffer.from('99999999999999999999', 'utf8').toString('base64url');
@@ -541,5 +553,88 @@ describe('A5 (1): real restore and migration write paths (M11-13)', () => {
     );
     expect(entries.filter((e) => e.origin === 'restore')).toHaveLength(contactIds.length);
     expect(await events(N)).toBe(before);
+  });
+});
+
+// Per record type and per kind of caller, against each record's own GET: test/feed-visibility.test.ts.
+describe('A5 (2): a partner client reads only the entries of records it may see', () => {
+  it('a client for one Location pages the whole feed of real writes: its own records and what is gone, never the rest', async () => {
+    const rt = composeRuntime(t.db, clock);
+    const tenant = await makeTenant(t.db, 'A5 partner clinic');
+    const here = tenant.locationIds[0] as string;
+    const run = <R>(fn: (c: ContactCtx) => Promise<R>) =>
+      t.db.withTenant(tenant.tenantId, (tx) =>
+        fn({
+          tx,
+          clock,
+          registry: rt.registry,
+          actor: { actorType: 'system', actorId: null, correlationId: uuidv7() },
+          origin: 'user',
+        }),
+      );
+    const there = await run(async ({ tx }) => {
+      const l = await tx.db
+        .insertInto('platform.location')
+        .values({ name: 'Other', country_code: 'AE', time_zone: 'Asia/Dubai', phone_country: 'AE' })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return l.id;
+    });
+    const person = (name: string, locationId: string) =>
+      run((c) => createContact(c, { name, locationId })).then((c) => c.id);
+    const mine = await person('Mine Testperson', here);
+    const elsewhere: string[] = [];
+    for (let i = 0; i < 6; i++) elsewhere.push(await person(`Elsewhere ${i}`, there));
+    const held = await person('Held Testperson', here);
+    const loser = await person('Double Testperson', here);
+    const gone = await person('Gone Testperson', there);
+    await run((c) => placeContactHold(c, held, { reason: 'dispute', reviewOn: '2026-10-01' }));
+    const survivor = elsewhere[0] as string;
+    const request = await run((c) => proposeMerge(c, { loserId: loser, survivorId: survivor }));
+    await run((c) => confirmMerge(c, request.id));
+    const all = ['contacts.view', 'retention_hold.view', 'retention.manage', 'locations.view'];
+    const grants = new Grants(all.map((permission) => ({ permission, scope: { type: 'tenant' as const } })));
+    await run((c) => eraseContact(c, gone, { keys: fingerprintKeys(randomBytes(32)), grants }));
+    for (let waiting = 1; waiting > 0; )
+      ({ waiting } = await t.db.withTenant(tenant.tenantId, (tx) => sequence(tx, clock)));
+
+    const client = await registerClient(t.db, tenant, { permissions: ['changes.view'] });
+    const actor = { kind: 'service_client' as const, id: client.id };
+    await grantPermissions(t.db, tenant.tenantId, actor, ['contacts.view'], here);
+    const api = await startApi(t.db, clock, {
+      permissions: buildPermissionCatalogue(),
+      feedRules,
+    });
+    try {
+      const token = await api.token({ tenantId: tenant.tenantId, clientId: client.clientId });
+      const seen: string[][] = [];
+      let empty = 0;
+      for (let cursor: string | null = ''; cursor !== null; ) {
+        const res = await bearerCall(
+          api,
+          token,
+          'GET',
+          `/v1/changes?limit=2${cursor && `&cursor=${cursor}`}`,
+        );
+        expect(res.status).toBe(200);
+        const p = (await res.json()) as {
+          data: { id: string; change_type: string; merged_into?: string | null }[];
+          next_cursor: string | null;
+        };
+        if (p.data.length === 0) empty++;
+        for (const e of p.data)
+          seen.push([e.change_type, e.id, ...(e.merged_into === undefined ? [] : [String(e.merged_into)])]);
+        cursor = p.next_cursor;
+      }
+      expect(seen).toEqual([
+        ['created', mine],
+        ['removed_from_scope', held],
+        ['merged', loser, 'null'],
+        ['erased', gone],
+      ]);
+      expect(empty).toBeGreaterThan(0); // pages with nothing to show did not stop the reader
+    } finally {
+      await api.stop();
+    }
   });
 });
