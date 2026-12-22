@@ -31,6 +31,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | A move loses what changed between its export and the start of maintenance: exports are held in maintenance | M12-02a preparation | M12-02d |
 | An opt-out or message that reaches the source of a move after its export is not known to the target | M12-02a preparation | M12-02c |
 | A moved clinic cannot connect its WhatsApp number or Meta Page until the old tenant is deleted, 30 days later or more | M12-02a preparation | M12-02e |
+| A person erased in the old clinic can come back in the new one: the record of erased numbers does not move | M12-02b review | M12-02f |
 | **Live privacy gap:** erasing a person leaves the raw WhatsApp messages in `inbound.inbox` for good (number, name, text) and a queued message in `inbound.message_outbox` for days | Plan review | M12-21 |
 | The tenant export leaves out 11 groups of clinic data | M11 review | M12-03 to M12-06b |
 | A moved clinic's old tenant keeps its raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
@@ -40,7 +41,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | A5 (2): visibility filtering, `merged_into`, scheduled purge | `PROOFS.md` | M12-10, M12-11 |
 | A3 (2): outbound webhook endpoint marked failing after the 15 s timeout, on the real sender | `PROOFS.md` | M12-13 |
 
-Until M12-02a to 02e and M12-06b are merged: no restore, move or deletion of a real clinic. Until M12-21 is merged: an erasure
+Until M12-02a to 02f and M12-06b are merged: no restore, move or deletion of a real clinic. Until M12-21 is merged: an erasure
 of a real person who wrote on WhatsApp is not complete.
 
 ## Decisions this milestone carries out (precedence 05f > 05e > Part 2 > 05a-05d)
@@ -172,13 +173,13 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 
 | Lane | Tasks in order | Owns |
 |---|---|---|
-| A | M12-02a, 02b, 02e, 02c, 02d, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
+| A | M12-02a, 02b, 02e, 02c, 02d, 02f, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
 | B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
 | C | M12-21, 07, 19, then 08 and 09 | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
 
 - **Migration slot:** one branch at a time may touch `migrations/current.sql`; first come, first served. Tasks that need it:
-  02a, 10, 12b, 16, 19, 21 (and 08, 09).
+  02a, 02f, 10, 12b, 16, 19, 21 (and 08, 09).
 - Across lanes: 07 waits for 02a and 12b waits for 07 (all three change offboarding); 04 waits for 21.
 - Shared files (`api/openapi.yaml`, `not-exported.ts`, the status files): the branch that merges second takes `main` in and
   runs the gates again.
@@ -278,29 +279,40 @@ Steps: a step of the restore tool that runs the poll's own read and apply code o
 lifecycle lock; reads only, never a write to Unite. It applies with origin `restore`: no business event, no automation (the poll's
 apply code emits `booking.created`, `rescheduled` and `cancelled`, `booking/external.ts` 58-60 and 122, and the workflows they
 start would run at the reopening); each booking it changes is listed for staff. The result (complete or not, per Location) is kept for M12-02c.
-Tests: U = `test/restore-unite-read.test.ts`, P = `test/unite-poll.test.ts`.
+Tests: U = `test/restore-unite-read.test.ts`, P = `test/unite-poll.test.ts`, C = `test/restore-unite-cli.test.ts`.
 - [x] A booking cancelled or moved in Unite after the restore point is corrected before the clinic reopens. (U "cancelled, moved,
   new and vanished visits", "moved EARLIER in Unite")
 - [x] A booking cancelled in Unite whose cancellation was already sent gets no second message after the reopening; no business
   event and no workflow run comes from this step, and staff see every booking it changed. (U "cancelled, moved, new and vanished
-  visits": the same clinic reopened without the read does send it twice; "a crash after the first Location")
+  visits", "a crash after the first Location")
+- [x] A clinic reopened without the read, or a Location whose read failed, sends no second message either: its first complete poll of
+  each window applies quietly, also after failed polls and a failed apply; later changes are messaged again; a clinic that
+  was never restored is polled as before. (U the three tests of "a Location that was not read before the reopening")
 - [x] An incomplete or failed read changes nothing and is reported as not done for that Location. (U the tests of "a read that
   cannot be trusted")
-- [x] A tenant without an active connection skips the step and says so. No write call reaches Unite (simulator). (U "a clinic
-  without an active Unite connection"; the write list of the simulator is checked after every test)
+- [x] The result is stale as soon as any load begins or writes, and the read is refused while a load is unfinished. (U "a restore that began")
+- [x] A tenant that has nothing to do with Unite skips the step and says so; one whose visits came from Unite but that is not
+  connected, or whose old clinic was, is not done. The command works from arguments to exit code. (C) No write call reaches Unite (simulator). (U "a clinic
+  without an active Unite connection", "visits from Unite at a Location that is not connected any more"; the write list of the simulator is checked after every test)
 
 Choices made while building:
 - One command, `read-unite`, over the nightly window (30 days back, 365 ahead). Unite is asked with no transaction open; then one
   transaction per Location, under the exclusive lifecycle lock, applies everything of that read with its result, or nothing.
 - The result is kept in audit rows (`unite.restore_read` per Location, `tenant.unite_read` per run); no column was needed. It is valid
-  only for the same stay in maintenance, the same last restore and the same binding. M12-02c asks `uniteReadState`: null means "run
+  only for the same stay in maintenance, the same number of loads begun (`tenant.restore_started`, one audit row before the first batch
+  of a run) and the same binding. M12-02c asks `uniteReadState`: null means "run
   the read first", and a Location that is not `complete` goes on the call list.
+- Not read before the reopening (M12-02b review, high): the poll itself decides, with no flag for the operator (`unite/after-restore.ts`).
+  A window is quiet until an audit row proves that everything in its range was compared since the last load. A real change made
+  between the reopening and that first poll is not messaged: it is on the staff list (`unite-changes`), marked "patient may not know".
+- A Location connected for the first time after a restore is quiet at its first polls too.
 - A waiting reminder follows a visit that Unite moved (`followBooking` in the workflow engine): without an event it would have kept the
   old time, too late for a visit moved earlier. No run is started and none is sent.
 - A cancelled and a new visit of one patient are not joined by the read: staff get a `possible_rebooking` item.
 - A Location with visits that have no link to Unite is refused (`bookings_without_link`): each appointment would load a second time.
-- Move: a person erased in the old tenant is looked up there by mobile, and the erasure is carried into the new tenant, so neither
-  the read nor a later poll brings them back. Without the erasure key nothing is read.
+- Move: the mobiles of the appointments THIS read sees are looked up in the old tenant's erasures, and a match is carried into the new
+  tenant: neither the read nor a later poll brings that person back. Everyone else who was erased there can still come back by a
+  later appointment, a message, a lead or an import: M12-02f. Without the erasure key nothing is read.
 - The ordinary poll no longer applies an answer when maintenance began while it was asking (P "maintenance begins during the call").
 - For M12-02e: links load only when the target's Unite connection has the SAME id as the source's, and binding a Location is refused while
   it has visits without a link. So: connect with the source's connection id, run the move again, bind, then read.
@@ -413,8 +425,29 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
 - [ ] A person whose rights were removed while the export ran gets no result; another tenant's export id is refused.
 Reviewers: isolation-auditor, independent-reviewer.
 
+## M12-02f People erased in the old clinic stay erased in the new one
+Status: todo · Depends on: M12-02d · Migration: yes · Decisions: PADR-042, 031, 021
+Why: a move leaves the erasure ledger and the fingerprints of erased numbers and addresses in the old tenant. The export skips the
+erased person, but the new tenant does not know them: a later Unite poll, a WhatsApp message, a lead or an import can make
+them a patient again. M12-02b carries over only the mobiles its one read of Unite sees. Found in the review of M12-02b.
+Finding, checked in the code on 2026-12-23: the fingerprint key is derived from the root key and the tenant id (`retention/index.ts`
+299), so a copied row matches nothing under the new tenant's key, and the old key can still be derived after the old tenant is gone.
+Its ledger and fingerprint rows are NOT among the tables the deletion keeps (`DELETER_KEPT` in `db-catalog.ts`): they are deleted.
+`isErasedValue` is called by the Unite sync and by the lead intake only; what the other ways in do must be checked first.
+Steps: the move copies the source's fingerprint rows into the target, each with whose key made it (the source's tenant id; a
+clinic moved twice has more than one). One check, `isErasedValue`, compares a value under every key the tenant holds rows of.
+Every way in uses it: Unite, WhatsApp, lead ads, hosted forms, imports, creating a contact by hand.
+- [ ] After a move, a person erased in the old clinic is not made again by a later Unite poll, a WhatsApp message, a lead ad, a
+  form, an import or a new contact; each does what it does for a person erased in the same clinic.
+- [ ] It still holds after the old tenant is deleted, and after a second move.
+- [ ] An erasure in the source between the export and the end of the move is copied too; running the move again adds nothing twice.
+- [ ] Only the source of this move is read, only during the move; no other tenant's rows are read or matched, and a number erased
+  in an unrelated clinic is not blocked here.
+- [ ] No value is stored or logged in clear; the copied rows are append-only and are deleted with the tenant.
+Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+
 ## M12-03 Export and restore 1: workflows, notification settings, templates
-Status: todo · Depends on: M12-02d · Migration: no · Decisions: PADR-030, 021, 058 D
+Status: todo · Depends on: M12-02f · Migration: no · Decisions: PADR-030, 021, 058 D
 Steps: export sources and restore sinks for the group `workflows` in `not-exported.ts`; take the group out of that list.
 History comes back as history: a run that was waiting is stored as ended and never wakes up. Workflows of a moved clinic
 keep their state, so M12-02c can set up its reminders. The action log is loaded before the re-arm step. Export format 2.
@@ -427,7 +460,7 @@ keep their state, so M12-02c can set up its reminders. The action log is loaded 
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-04 Export and restore 2: messages and messaging choices
-Status: todo · Depends on: M12-03, M12-21 · Migration: no · Decisions: PADR-030, 029, 048
+Status: todo · Depends on: M12-02f, M12-03, M12-21 · Migration: no · Decisions: PADR-030, 029, 048
 Steps: sources and sinks for `messages` (with `conversation.first_touch`) and `messaging_choices`, but `inbound.message_outbox` and
 `inbound.inbox` move to `NOT_CLINIC_RECORDS`: the first is a short-lived queue copy, the second the raw delivery whose text is in
 `conversation.message_stub`. Attempts not finished at export time are loaded as not sent and listed for the operator.
@@ -700,7 +733,7 @@ field, checked against the breaking-change gate).
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: todo · Depends on: M12-02d, M12-02e, M12-06b, M12-15, M12-18, M12-19, M12-21 · Migration: no
+Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21 · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
