@@ -12,7 +12,8 @@ type Write = { tenantId: string; rows: UsageRow[] };
 function rig(opts: { maxClientDays?: number } = {}) {
   const writes: Write[] = [];
   const lines: { code: string; fields: unknown }[] = [];
-  const state: { fail: boolean; hang?: Promise<void> } = { fail: false };
+  const state: { fail: boolean; hang?: Promise<void>; failFor?: string; code?: string } = { fail: false };
+  const tried: string[] = [];
   const clock = new TestClock();
   const say = (code: string, fields?: unknown) => void lines.push({ code, fields });
   const usage = new ClientUsage(
@@ -22,7 +23,9 @@ function rig(opts: { maxClientDays?: number } = {}) {
       port: {
         add: async (tenantId, rows) => {
           await state.hang;
-          if (state.fail) throw Object.assign(new Error('synthetic'), { code: '57014' });
+          tried.push(tenantId);
+          if (state.fail || state.failFor === tenantId)
+            throw Object.assign(new Error('synthetic'), { code: state.code ?? '57014' });
           writes.push({ tenantId, rows: [...rows] });
         },
       },
@@ -32,12 +35,12 @@ function rig(opts: { maxClientDays?: number } = {}) {
   const call = (tenantId: string, clientId: string, problemCode?: string, deprecated = false) => {
     const req = {} as FastifyRequest;
     usage.begin(req, tenantId, clientId);
-    usage.finish(req, { problemCode, deprecated });
-    usage.finish(req, { problemCode, deprecated }); // the hook ran twice: still one call
+    usage.finish(req, { problemCode: () => problemCode, deprecated });
+    usage.finish(req, { problemCode: () => problemCode, deprecated }); // the hook ran twice: still one call
   };
   const total = (measure: string) =>
     writes.flatMap((w) => w.rows).reduce((n, r) => (r.measure === measure ? n + r.count : n), 0);
-  return { usage, clock, writes, lines, state, call, total };
+  return { usage, clock, writes, tried, lines, state, call, total };
 }
 
 describe('the counter', () => {
@@ -94,6 +97,31 @@ describe('the counter', () => {
     await writing;
     await r.usage.flush();
     expect(r.total('requests')).toBe(2);
+  });
+
+  it.each(['57014', '55P03'])(
+    'a write that waited too long (%s) ends the round; nothing is lost, and one blocked tenant does not hold up the others',
+    async (code) => {
+      const r = rig();
+      Object.assign(r.state, { failFor: 't1', code });
+      for (const tenant of ['t1', 't2', 't3']) r.call(tenant, 'c1');
+      await r.usage.flush();
+      expect(r.tried).toEqual(['t1']); // not one wait per tenant
+      await r.usage.flush();
+      expect(r.tried.slice(1)).toEqual(['t2', 't3', 't1']);
+      r.state.failFor = 'none';
+      await r.usage.flush();
+      expect(r.total('requests')).toBe(3);
+    },
+  );
+
+  it('another error of one tenant does not end the round', async () => {
+    const r = rig();
+    Object.assign(r.state, { failFor: 't1', code: '23514' });
+    for (const tenant of ['t1', 't2']) r.call(tenant, 'c1');
+    await r.usage.flush();
+    expect(r.tried).toEqual(['t1', 't2']);
+    expect(r.total('requests')).toBe(1);
   });
 
   it('memory is bounded: a new client above the cap is dropped and said, and old counts that never write are given up', async () => {

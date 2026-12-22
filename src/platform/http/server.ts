@@ -205,7 +205,7 @@ export function buildServer(deps: {
       reply.header('link', link ? `${String(link)}, ${notice.link}` : notice.link);
     }
     usage?.finish(req, {
-      problemCode: problemCodeOf(reply.getHeader('content-type'), payload),
+      problemCode: () => problemCodeOf(reply.getHeader('content-type'), payload),
       deprecated: notice !== undefined,
     });
   });

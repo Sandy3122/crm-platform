@@ -44,6 +44,8 @@ export const USAGE_ROWS_PER_WRITE = 500;
 /** how long a stopping process waits for its last write */
 export const USAGE_STOP_BUDGET_MS = 3_000;
 const DAY_MS = 86_400_000;
+/** PostgreSQL: statement timeout, lock timeout */
+const WAITED_TOO_LONG: ReadonlySet<string> = new Set(['57014', '55P03']);
 
 interface ClientDay {
   clientId: string;
@@ -88,14 +90,14 @@ export class ClientUsage {
   }
 
   /** The server's send hook, once per answer. Never throws; a call that is not a service client's is ignored. */
-  finish(req: FastifyRequest, answer: { problemCode?: unknown; deprecated: boolean }): void {
+  finish(req: FastifyRequest, answer: { problemCode: () => unknown; deprecated: boolean }): void {
     const call = this.#calls.get(req);
     if (!call) return;
     this.#calls.delete(req); // an error while sending runs the hook again: still one call
     const measures: UsageMeasure[] = ['requests'];
     if (call.replayed) measures.push('idempotency_replays');
     if (answer.deprecated) measures.push('deprecated_calls');
-    const code = answer.problemCode;
+    const code = answer.problemCode(); // read only here: most answers are not a service client's
     if (typeof code === 'string' && Object.hasOwn(PROBLEMS, code))
       measures.push(`error.${code as ProblemCode}`);
     const day = this.#deps.clock.now().toISOString().slice(0, 10);
@@ -120,6 +122,15 @@ export class ClientUsage {
     entry.counts.set(row.measure, (entry.counts.get(row.measure) ?? 0) + row.count);
   }
 
+  /**
+   * Kept for the next write. Counts older than yesterday are given up, so a tenant whose writes always fail cannot fill
+   * the memory.
+   */
+  #putBack(tenantId: string, row: UsageRow, oldest: string): void {
+    if (row.day >= oldest && !this.#giveUp) this.#add(tenantId, row);
+    else this.#dropped += row.count;
+  }
+
   /** Writes what is held. One write runs at a time, one tenant after another, so it uses one connection. Never rejects. */
   flush(): Promise<void> {
     this.#running ??= this.#flushOnce().finally(() => {
@@ -134,8 +145,15 @@ export class ClientUsage {
     this.#size = 0;
     const oldest = new Date(this.#deps.clock.now().getTime() - DAY_MS).toISOString().slice(0, 10);
     let failed = 0;
+    let blocked: string | undefined; // the tenant whose write ended the round
     let errorCode = 'unknown';
     for (const [tenantId, clients] of taken) {
+      if (blocked !== undefined) {
+        for (const { clientId, day, counts } of clients.values())
+          for (const [measure, count] of counts)
+            this.#putBack(tenantId, { clientId, day, measure, count }, oldest);
+        continue;
+      }
       const rows = [...clients.values()]
         .flatMap(({ clientId, day, counts }) =>
           [...counts].map(([measure, count]): UsageRow => ({ clientId, day, measure, count })),
@@ -149,15 +167,18 @@ export class ClientUsage {
           failed += 1;
           const code = (e as { code?: unknown } | null)?.code;
           if (typeof code === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(code)) errorCode = code.toLowerCase();
-          // kept for the next write; counts older than yesterday are given up, so a tenant whose writes always fail
-          // cannot fill the memory
-          for (const row of rows.slice(i)) {
-            if (row.day >= oldest && !this.#giveUp) this.#add(tenantId, row);
-            else this.#dropped += row.count;
-          }
+          for (const row of rows.slice(i)) this.#putBack(tenantId, row, oldest);
+          // a table that makes one write wait makes them all wait: end the round instead of waiting once per tenant
+          if (typeof code === 'string' && WAITED_TOO_LONG.has(code)) blocked = tenantId;
           break;
         }
       }
+    }
+    // the tenant that waited goes last next time: if only its rows are locked, the others are still written
+    const last = blocked === undefined ? undefined : this.#held.get(blocked);
+    if (blocked !== undefined && last) {
+      this.#held.delete(blocked);
+      this.#held.set(blocked, last);
     }
     if (failed > 0)
       this.#deps.log.warn('client_usage.write_failed', { count: failed, error_code: errorCode });
