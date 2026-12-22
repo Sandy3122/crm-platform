@@ -202,8 +202,12 @@ Status: todo · Depends on: M12-02a · Migration: no · Decisions: PADR-058 D 2,
 Why: the Unite poll is held in maintenance (`unite/poll.ts` 408), so today nothing compares restored bookings with Unite before
 the clinic reopens.
 Steps: a step of the restore tool that runs the poll's own read and apply code once for every connected Location, under the
-lifecycle lock; reads only, never a write to Unite; the result (complete or not, per Location) is kept for M12-02c.
+lifecycle lock; reads only, never a write to Unite. It applies with origin `restore`: no business event, no automation (the poll's
+apply code emits `booking.created`, `rescheduled` and `cancelled`, `booking/external.ts` 58-60 and 122, and the workflows they
+start would run at the reopening); each booking it changes is listed for staff. The result (complete or not, per Location) is kept for M12-02c.
 - [ ] A booking cancelled or moved in Unite after the restore point is corrected before the clinic reopens.
+- [ ] A booking cancelled in Unite whose cancellation was already sent gets no second message after the reopening; no business
+  event and no workflow run comes from this step, and staff see every booking it changed.
 - [ ] An incomplete or failed read changes nothing and is reported as not done for that Location.
 - [ ] A tenant without an active connection skips the step and says so. No write call reaches Unite (simulator).
 Reviewers: isolation-auditor, independent-reviewer.
@@ -233,6 +237,8 @@ A booking and its reminder go to exactly one of three groups:
   never set up and is on the call list.
 - [ ] A time that passes between this step and the reopening is not sent late; the reopen command prints those bookings.
 - [ ] No business event is written; only reminder workflows start (no confirmation, no review request).
+- [ ] Reopening a move's target, or a restored tenant, is refused until this step has finished; a stopped run prints "reminders of
+  N bookings are held: run again or cancel the move".
 - [ ] The step refuses outside maintenance and before M12-02b has run. Another tenant's bookings and workflows are never read
   (in a move: only the named source).
 - [ ] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
@@ -290,12 +296,13 @@ Reviewers: isolation-auditor.
 Status: todo · Depends on: M12-06a · Migration: no · Decisions: PADR-030, 031, 046, 047
 Steps: sources and sinks for `connected_system_setup` (with `visit_type_raw`) and `money_and_referrals`. Connections are exported
 without secrets; in a move they arrive switched off. Unite writes (`external_operation`) that were open are loaded finished:
-`pending` as `abandoned`, `submitting` and `outcome_unknown` as `needs_attention`. Reason: a work item for the write may still be
+`pending`, `submitting` and `outcome_unknown` all as `needs_attention`, so a change that never reached Unite is not dropped in
+silence (that state does not stop the poll, 000035 93-99). Reason: a work item for the write may still be
 held by the maintenance and would find the row again, and an open row also stops the poll of its Location.
 Attention items (`sync_attention_item`) keep their state, open included: no job retries them, and an open one is what
 stops a reminder for an appointment that is gone in Unite. Closing them on load would send that reminder.
 - [ ] Restore in place with a live Unite connection, an open write in the export and its work item still held: after the reopening
-  no Unite write call is made, the poll of the Location runs, and a person sees the unknown ones.
+  no Unite write call is made, the poll of the Location runs, and a person sees every write that was open.
 - [ ] An open "missing" item is still open after the restore and still holds the reminder.
 - [ ] A moved clinic makes no call to Unite, Gallabox or Meta until a person connects it again.
 - [ ] A restore in place never overwrites a live month close.
@@ -504,12 +511,14 @@ Built early (lane C, first); numbered last because it was found in the plan revi
 role may; the erasure clears `whatsapp_consent`, `whatsapp_conversation` and message bodies only. `inbound.message_outbox` holds number
 and text of a message not yet sent; the erasure does not reach it (written down in `send-ports.ts`), and the sweep removes it at
 the message's own drop time, 7 days if none is given.
-Steps: grant the application role the right to blank `inbox.payload` (a migration; the erasure role would need a change of the
+Steps: grant the application role the right to blank `inbox.payload`, with a BEFORE UPDATE trigger that allows only the fixed
+erased value, so M5-08's rule "crm_app never rewrites a stored payload" (000039 636-644) otherwise stands (a migration; the erasure role would need a change of the
 release gate, so it is not used); in the erasure's own transaction blank the raw messages of the numbers that were the
 person's alone, keep the row so a repeated webhook is still recognised, stop that person's queued messages and delete their
 outbox rows; a one-time run for people erased before, by the erasure fingerprints.
 - [ ] After an erasure the number, name and text are in no `inbound` table; a planted value is searched for in every column.
 - [ ] A queued message to the person is ended, never sent, and leaves no staff task with personal data.
+- [ ] Any new payload other than the fixed erased value is refused by the database.
 - [ ] A number shared with another active contact keeps that contact's messages.
 - [ ] A message that arrives or is being processed during the erasure does not bring the data back.
 - [ ] The run for earlier erasures is safe to repeat and prints counts only. Another tenant's rows stay.
