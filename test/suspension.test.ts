@@ -1022,6 +1022,39 @@ describe('criterion 3: access while suspended', () => {
     expect((await get(s.cookie, '/v1/auth/session')).status).toBe(401);
   });
 
+  it('M11-16: a NON-admin session reads its own session while suspended (200, tenant_state suspended) and signs out with that csrf_token; its writes stay 403', async () => {
+    const tn = await makeTenant(t.db, `Suspended session read ${++seq}`);
+    const email = await member(tn, 'reception', ['locations.view', 'locations.manage']);
+    const s = await signIn(email); // signed in while active
+    expect(s.status).toBe(201);
+    await stateOf(tn.tenantId, 'suspended');
+    const read = await get(s.cookie, '/v1/auth/session');
+    expect(read.status).toBe(200);
+    const info = (await read.json()) as Json;
+    expect(info.tenant_state).toBe('suspended');
+    // only that one GET opened: other reads and every write of a non-admin are still refused
+    expect((await get(s.cookie, '/v1/locations')).status).toBe(403);
+    const refused = await write(s.cookie, '/v1/locations', {
+      name: 'Synthetic branch',
+      country_code: 'AE',
+      time_zone: 'Asia/Dubai',
+    });
+    expect(refused.status).toBe(403);
+    expect(await problem(refused)).toMatchObject({ code: 'tenant_suspended' });
+    // the client signs out with the token the session read gave it, and the server session really ends
+    const out = await post(
+      api.base,
+      '/v1/auth/logout',
+      {},
+      {
+        cookie: s.cookie,
+        'x-csrf-token': info.csrf_token,
+      },
+    );
+    expect(out.status).toBe(204);
+    expect((await get(s.cookie, '/v1/auth/session')).status).toBe(401);
+  });
+
   it('an admin of a suspended tenant can switch out to an active tenant of theirs, and is then working there', async () => {
     const A = await makeTenant(t.db, `Switch from ${++seq}`);
     const B = await makeTenant(t.db, `Switch to ${++seq}`);

@@ -3,7 +3,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { createEmailCodeProvider, type IdentityKeys } from '../src/platform/identity/index.ts';
-import { type ApiHarness, csrfOf, makeServiceClient, startApi } from './support/api.ts';
+import {
+  endMaintenance,
+  reactivate,
+  setClinicPhone,
+  startMaintenance,
+  suspend,
+} from '../src/platform/tenancy/lifecycle.ts';
+import { WorkRegistry } from '../src/platform/work/index.ts';
+import { type ApiHarness, csrfOf, makeServiceClient, makeSession, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { addStaffMember, cookieFrom, OutboxMailer, testKeys } from './support/identity.ts';
 
@@ -170,12 +178,52 @@ describe('GET /v1/auth/session', () => {
     expect(r.headers.get('cache-control')).toBe('no-store');
     const body = (await r.json()) as Record<string, string>;
     // the caller's own Membership id (an id, never a name or an address) is there for "assign to me"
-    expect(Object.keys(body).sort()).toEqual(['csrf_token', 'expires_at', 'membership_id', 'tenant_id']);
+    // M11-16: plus the session's own tenant's standing (two codes, nothing else about the tenant)
+    expect(Object.keys(body).sort()).toEqual([
+      'csrf_token',
+      'expires_at',
+      'membership_id',
+      'tenant_id',
+      'tenant_mode',
+      'tenant_state',
+    ]);
     expect(body.membership_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(body.tenant_id).toBe(A.tenantId);
     expect(body.expires_at).toBe(started.expires_at);
     expect(body.csrf_token).toBe(csrfOf(cookie));
     expect(JSON.stringify(body)).not.toMatch(/example\.invalid|s1\./);
+  });
+
+  it('M11-16: shows the own tenant as active/normal, suspended/normal and active/maintenance; the other tenant stays active', async () => {
+    const W = await makeTenant(t.db, 'Tenant standing', 'AE');
+    const cookie = await makeSession(t.db, W.tenantId, W.adminMembershipId as string, api.clock.now(), [
+      'roles.manage', // admin tier: the one kind of Membership that still reads while its tenant is suspended
+    ]);
+    const other = await signIn(await newMember(B.tenantId));
+    const standing = async (c: string) => {
+      const r = await readSession(c.startsWith('__Host-') ? c : `__Host-crm_session=${c}`);
+      expect(r.status).toBe(200);
+      const b = (await r.json()) as Record<string, string>;
+      return `${b.tenant_state}/${b.tenant_mode}`;
+    };
+    const ops = {
+      tenantId: W.tenantId,
+      operator: 'ops.handle',
+      ticket: 'OPS-1616',
+      registry: new WorkRegistry(),
+    };
+    await setClinicPhone(t.db, { ...ops, phone: '+971500001616', confirm: true });
+
+    expect(await standing(cookie)).toBe('active/normal');
+    await suspend(t.db, { ...ops, reason: 'non_payment' });
+    expect(await standing(cookie)).toBe('suspended/normal');
+    expect(await standing(other.cookie)).toBe('active/normal');
+    await reactivate(t.db, { ...ops, reason: 'paid' });
+    await startMaintenance(t.db, { ...ops, reason: 'restore' });
+    expect(await standing(cookie)).toBe('active/maintenance');
+    expect(await standing(other.cookie)).toBe('active/normal');
+    await endMaintenance(t.db, { ...ops, reason: 'restore' });
+    expect(await standing(cookie)).toBe('active/normal');
   });
 
   it('is 401 without a session and with a wrong one', async () => {
