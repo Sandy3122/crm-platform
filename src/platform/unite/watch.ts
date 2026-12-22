@@ -131,7 +131,8 @@ export function uniteWatchKind(deps: WatchDeps): WorkKind {
     priority: 2,
     orderingKey: 'required',
     expiry: { kind: 'never', reason: 'the watch looks at the current state: a late run is still right' },
-    pause: { maintenance: 'hold', suspended: 'hold' },
+    // PADR-098: the confirmation sweep keeps running while the tenant is suspended (Unite reads only)
+    pause: { maintenance: 'hold', suspended: 'run' },
     retry: { maxAttempts: 10, baseDelayMs: 5_000, maxDelayMs: 5 * 60_000 },
     leaseMs: 120_000,
     timeoutMs: 90_000,
