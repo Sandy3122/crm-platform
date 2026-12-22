@@ -82,6 +82,8 @@ export const PROBLEMS = {
   database_unavailable: { status: 503, title: 'Service not ready' },
   schema_out_of_range: { status: 503, title: 'Service not ready' },
   shutting_down: { status: 503, title: 'Service not ready' },
+  /** M11-09 (PADR-021, 031): a write to a tenant in maintenance; carries Retry-After from configuration */
+  tenant_maintenance: { status: 503, title: 'Service in maintenance' },
 } as const;
 
 export type ProblemCode = keyof typeof PROBLEMS;
@@ -113,7 +115,7 @@ export function problemBody(
 export class ProblemError extends Error {
   readonly code: ProblemCode;
   readonly extra: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into' | 'error'> | undefined;
-  /** seconds for the Retry-After header (429 and 409 request_in_progress) */
+  /** seconds for the Retry-After header (429, 409 request_in_progress and 503 tenant_maintenance) */
   readonly retryAfterSeconds: number | undefined;
   constructor(
     code: ProblemCode,

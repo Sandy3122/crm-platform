@@ -94,6 +94,11 @@ export interface Config {
     /** how long a duplicate Idempotency-Key waits for the first request before answering 409 */
     idempotencyLockTimeoutMs: number;
     /**
+     * M11-09 (PADR-021, 031): the Retry-After seconds of a 503 `tenant_maintenance` (CRM_MAINTENANCE_RETRY_AFTER_SECONDS,
+     * default 300, at least 1). Optional so narrower test configs still fit; absent = 300.
+     */
+    maintenanceRetryAfterSeconds?: number;
+    /**
      * load-balancer hops in front of the API whose X-Forwarded-For is believed (0 = none); sign-in limits and the IP
      * allow-list key on the client address. Must be set explicitly in production (`assertApiProductionConfig`).
      */
@@ -552,6 +557,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       shutdownTimeoutMs: int(env.CRM_HTTP_SHUTDOWN_TIMEOUT_MS, 25_000),
       readinessTimeoutMs: int(env.CRM_HTTP_READINESS_TIMEOUT_MS, 2000),
       idempotencyLockTimeoutMs: Math.max(50, int(env.CRM_IDEMPOTENCY_LOCK_TIMEOUT_MS, 2000)),
+      maintenanceRetryAfterSeconds: Math.max(1, int(env.CRM_MAINTENANCE_RETRY_AFTER_SECONDS, 300)),
       trustProxyHops: int(env.CRM_HTTP_TRUST_PROXY_HOPS, 0),
       publicBaseUrl: publicBaseUrl(env.CRM_PUBLIC_BASE_URL),
       webhookParkKey: webhookParkKey(env.CRM_WEBHOOK_PARK_KEY),
