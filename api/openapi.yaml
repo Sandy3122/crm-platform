@@ -82,6 +82,12 @@ tags:
       `ip_not_allowed`. Responses and errors never echo an address the caller sent. Second: the sign-in policy, which
       second factor the tenant's admins must have verified on their session (answers 403 `second_factor_required`
       until they have).
+  - name: Usage
+    description: >
+      The tenant's plan limits and this month's usage (PADR-022, PADR-097): every limit with its plan value, override and
+      effective value, the monthly allowances with their warning level and grace, the capacity counts and WhatsApp volume.
+      Codes and numbers only. Notices at 80 % and 95 % go once by e-mail; at 100 % one notice a day (a Task and an e-mail)
+      until the usage is back under the limit or the month turns.
   - name: Second factor
     description: >
       The signed-in person's own second factor (PADR-091): an authenticator app (TOTP). Needed today to approve operator
@@ -5559,6 +5565,30 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/usage:
+    get:
+      operationId: getUsage
+      tags: [Usage]
+      summary: Read the plan's limits and this month's usage
+      description: >
+        Needs `usage.view`. The caller's own tenant only (from the session or token; nothing in the request names a tenant).
+        Every limit of the plan catalogue: its kind, the plan's value, the tenant's override (null when none) and the
+        effective value the plan-limit check uses. A monthly allowance adds this month's `used`, `period`, `warned` (0, 80,
+        95 or 100), `over_since` and `grace_ends_at` (7 days after `over_since`; after it, counted work that is not a
+        booking message stops until the month turns). A capacity cap adds `current`, the count the cap is checked
+        against (null for a cap not counted per tenant). `whatsapp.by_category` counts this month's outbound WhatsApp
+        messages the provider accepted: `transactional`, `marketing` (deferrable sends and marketing templates) and
+        `service` (free-text replies inside the customer-service window). Never cached (`Cache-Control: no-store`).
+      responses:
+        '200':
+          description: The usage.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Usage' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/oauth/token:
     post:
       operationId: issueServiceToken
@@ -10787,6 +10817,42 @@ components:
       properties:
         kind: { type: string, enum: [passkey] }
         verified_at: { type: string, format: date-time }
+    Usage:
+      type: object
+      required: [plan, period, limits, whatsapp]
+      properties:
+        plan: { type: string, description: "The tenant's plan code, for example `plan1`." }
+        period: { type: string, format: date, description: 'This month (UTC), as its first day.' }
+        limits:
+          type: array
+          items: { $ref: '#/components/schemas/UsageLimit' }
+        whatsapp:
+          type: object
+          required: [period, by_category]
+          properties:
+            period: { type: string, format: date }
+            by_category:
+              type: object
+              required: [transactional, marketing, service]
+              properties:
+                transactional: { type: integer, minimum: 0 }
+                marketing: { type: integer, minimum: 0 }
+                service: { type: integer, minimum: 0 }
+    UsageLimit:
+      type: object
+      required: [name, kind, plan_value, override, effective]
+      properties:
+        name: { type: string, description: 'The limit code, e.g. `automation_actions_month`.' }
+        kind: { type: string, enum: [cap, allowance, rate] }
+        plan_value: { type: number, minimum: 0 }
+        override: { type: [number, 'null'], minimum: 0 }
+        effective: { type: number, minimum: 0 }
+        used: { type: integer, minimum: 0, description: 'Allowances only.' }
+        period: { type: string, format: date, description: 'Allowances only.' }
+        warned: { type: integer, enum: [0, 80, 95, 100], description: 'Allowances only.' }
+        over_since: { type: [string, 'null'], format: date-time, description: 'Allowances only.' }
+        grace_ends_at: { type: [string, 'null'], format: date-time, description: 'Allowances only.' }
+        current: { type: [integer, 'null'], minimum: 0, description: 'Caps only.' }
     SignInPolicy:
       type: object
       required: [required_methods]

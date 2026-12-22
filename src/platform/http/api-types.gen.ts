@@ -2694,6 +2694,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the plan's limits and this month's usage
+         * @description Needs `usage.view`. The caller's own tenant only (from the session or token; nothing in the request names a tenant). Every limit of the plan catalogue: its kind, the plan's value, the tenant's override (null when none) and the effective value the plan-limit check uses. A monthly allowance adds this month's `used`, `period`, `warned` (0, 80, 95 or 100), `over_since` and `grace_ends_at` (7 days after `over_since`; after it, counted work that is not a booking message stops until the month turns). A capacity cap adds `current`, the count the cap is checked against (null for a cap not counted per tenant). `whatsapp.by_category` counts this month's outbound WhatsApp messages the provider accepted: `transactional`, `marketing` (deferrable sends and marketing templates) and `service` (free-text replies inside the customer-service window). Never cached (`Cache-Control: no-store`).
+         */
+        get: operations["getUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/oauth/token": {
         parameters: {
             query?: never;
@@ -5523,6 +5543,58 @@ export interface components {
             kind: "passkey";
             /** Format: date-time */
             verified_at: string;
+        };
+        Usage: {
+            /** @description The tenant's plan code, for example `plan1`. */
+            plan: string;
+            /**
+             * Format: date
+             * @description This month (UTC), as its first day.
+             */
+            period: string;
+            limits: components["schemas"]["UsageLimit"][];
+            whatsapp: {
+                /** Format: date */
+                period: string;
+                by_category: {
+                    transactional: number;
+                    marketing: number;
+                    service: number;
+                };
+            };
+        };
+        UsageLimit: {
+            /** @description The limit code, e.g. `automation_actions_month`. */
+            name: string;
+            /** @enum {string} */
+            kind: "cap" | "allowance" | "rate";
+            plan_value: number;
+            override: number | null;
+            effective: number;
+            /** @description Allowances only. */
+            used?: number;
+            /**
+             * Format: date
+             * @description Allowances only.
+             */
+            period?: string;
+            /**
+             * @description Allowances only.
+             * @enum {integer}
+             */
+            warned?: 0 | 80 | 95 | 100;
+            /**
+             * Format: date-time
+             * @description Allowances only.
+             */
+            over_since?: string | null;
+            /**
+             * Format: date-time
+             * @description Allowances only.
+             */
+            grace_ends_at?: string | null;
+            /** @description Caps only. */
+            current?: number | null;
         };
         SignInPolicy: {
             /** @description Any one of these must be verified on the session. `["email_otp"]` alone means no extra factor; otherwise only `totp` and `passkey` may be listed. */
@@ -13735,6 +13807,30 @@ export interface operations {
             403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The usage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usage"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
