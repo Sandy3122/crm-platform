@@ -17,6 +17,7 @@ import { uuidv7 } from '../ids.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { enqueue, FencedOut, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { massAbsenceGuard, parseZonedTime } from './adapter.ts';
+import { quietAfterRestore, recordQuietPoll } from './after-restore.ts';
 import { readBothLists, type UniteApi, type UniteReader } from './api.ts';
 import { UniteRequestError } from './http.ts';
 import { nextDueUnder, type SyncSchedule } from './schedule.ts';
@@ -74,8 +75,8 @@ export interface ApplyInput {
   /** the window's first complete snapshot: origin `import`, no business events (PADR-079) */
   firstLoad: boolean;
   /**
-   * M12-02b: the one read before a restored clinic reopens. Origin `restore`: no business event at all. The audit rows carry
-   * this correlation id, so the restore tool can list what the read changed.
+   * M12-02b: the read before a restored clinic reopens, or the quiet poll after it (`after-restore.ts`). Origin `restore`: no
+   * business event at all. The audit rows carry this correlation id, so the restore tool can list what was changed.
    */
   restore?: { correlationId: string };
   now: Date;
@@ -624,6 +625,10 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
           };
         }
 
+        // a Location that was never compared with Unite since a restore: no message about what the export did not know
+        const polled = { locationId: c.window.locationId, window: c.window.kind, range };
+        const restores = await quietAfterRestore(tx, polled);
+        const correlationId = uuidv7();
         await deps.applier.apply(tx, {
           connection: conn,
           locationId: c.window.locationId,
@@ -637,10 +642,19 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
           // appointment made in Unite in those twelve hours was then taken in silently, and the patient got no
           // confirmation and no reminder. The nightly window covers the widest range (-30 to +365 days), so once
           // its first load is done, nothing else is a first load.
-          firstLoad: !c.window.firstLoadDone && !c.nightlyFirstLoadDone,
+          firstLoad: restores === null && !c.window.firstLoadDone && !c.nightlyFirstLoadDone,
+          ...(restores !== null ? { restore: { correlationId } } : {}),
           now: at,
           change,
         });
+        if (restores !== null)
+          await recordQuietPoll(tx, {
+            ...polled,
+            restores,
+            correlationId,
+            askedAt: readStartedAt,
+            appointments: snapshot.length,
+          });
         // when this window is next due depends on the connection's schedule: every few minutes, at the set times, or only on request
         // (the schedule is the one read under the lock above: a change made while Unite was being asked still counts)
         const next = nextDueUnder(
