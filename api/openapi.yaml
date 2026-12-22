@@ -6303,7 +6303,7 @@ paths:
         Needs `webhooks.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as
         they are; `subscriptions` replaces the whole list. A staff member who changes `url` needs a second-factor verification
         within the last 10 minutes; the new address is checked as when adding an endpoint. The client and the signature
-        scheme never change. Audited as `webhook_endpoint.changed`, with the host name only.
+        scheme never change. An endpoint of a disabled client can only be deleted (400, errors[] code `client_disabled`). Audited as `webhook_endpoint.changed`, with the host name only.
       parameters:
         - name: id
           in: path
@@ -6386,8 +6386,8 @@ paths:
         Needs `webhooks.manage` and `If-Match`; a staff member also needs a second-factor verification within the last 10
         minutes. The platform makes the new key. For 24 hours every request carries two signatures, by the new and by the
         replaced key; then the replaced key is removed. Give the receiver the new key within that time. While a replaced key is
-        still valid another rotation answers 409 `key_overlap_active` (end the overlap first). `signing_secret` as when adding
-        an endpoint. Audited as `webhook_endpoint.key_rotated`.
+        still valid another rotation answers 409 `key_overlap_active` (end the overlap first). A disabled client: 400
+        `client_disabled`. `signing_secret` as when adding an endpoint. Audited as `webhook_endpoint.key_rotated`.
       parameters:
         - name: id
           in: path
@@ -11307,12 +11307,13 @@ components:
         expires_at: { type: [string, 'null'], format: date-time, description: 'A replaced key signs until then; null for the current key.' }
     WebhookEndpoint:
       type: object
-      required: [id, name, service_client_id, url, signature_scheme, subscriptions, state, keys, created_at, updated_at, etag]
+      required: [id, name, service_client_id, service_client_status, url, signature_scheme, subscriptions, state, keys, created_at, updated_at, etag]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid, description: 'Also the endpoint id a `v2a` signature covers: give it to the receiver with the public key.' }
         name: { type: string }
         service_client_id: { type: string, format: uuid }
+        service_client_status: { type: string, enum: [active, disabled], description: 'Nothing is sent for a disabled client. Disabling is final: delete the endpoint and make one for another client.' }
         url: { type: string, format: uri }
         signature_scheme: { type: string, enum: [v2a, v1] }
         subscriptions: { type: array, items: { $ref: '#/components/schemas/WebhookSubscription' } }

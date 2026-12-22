@@ -3101,7 +3101,7 @@ export interface paths {
         head?: never;
         /**
          * Change a webhook endpoint
-         * @description Needs `webhooks.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as they are; `subscriptions` replaces the whole list. A staff member who changes `url` needs a second-factor verification within the last 10 minutes; the new address is checked as when adding an endpoint. The client and the signature scheme never change. Audited as `webhook_endpoint.changed`, with the host name only.
+         * @description Needs `webhooks.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as they are; `subscriptions` replaces the whole list. A staff member who changes `url` needs a second-factor verification within the last 10 minutes; the new address is checked as when adding an endpoint. The client and the signature scheme never change. An endpoint of a disabled client can only be deleted (400, errors[] code `client_disabled`). Audited as `webhook_endpoint.changed`, with the host name only.
          */
         patch: operations["updateWebhookEndpoint"];
         trace?: never;
@@ -3117,7 +3117,7 @@ export interface paths {
         put?: never;
         /**
          * Make a new signing key
-         * @description Needs `webhooks.manage` and `If-Match`; a staff member also needs a second-factor verification within the last 10 minutes. The platform makes the new key. For 24 hours every request carries two signatures, by the new and by the replaced key; then the replaced key is removed. Give the receiver the new key within that time. While a replaced key is still valid another rotation answers 409 `key_overlap_active` (end the overlap first). `signing_secret` as when adding an endpoint. Audited as `webhook_endpoint.key_rotated`.
+         * @description Needs `webhooks.manage` and `If-Match`; a staff member also needs a second-factor verification within the last 10 minutes. The platform makes the new key. For 24 hours every request carries two signatures, by the new and by the replaced key; then the replaced key is removed. Give the receiver the new key within that time. While a replaced key is still valid another rotation answers 409 `key_overlap_active` (end the overlap first). A disabled client: 400 `client_disabled`. `signing_secret` as when adding an endpoint. Audited as `webhook_endpoint.key_rotated`.
          */
         post: operations["rotateWebhookEndpointKey"];
         delete?: never;
@@ -5763,6 +5763,11 @@ export interface components {
             name: string;
             /** Format: uuid */
             service_client_id: string;
+            /**
+             * @description Nothing is sent for a disabled client. Disabling is final: delete the endpoint and make one for another client.
+             * @enum {string}
+             */
+            service_client_status: "active" | "disabled";
             /** Format: uri */
             url: string;
             /** @enum {string} */
