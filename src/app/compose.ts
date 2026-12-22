@@ -121,6 +121,7 @@ import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
+import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { publisherRemovedNotices } from './publisher-removed.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
@@ -313,6 +314,8 @@ export function composeRuntime(
   registerUsageNotices(runtime, { clock });
   // M11-06: the renewal reminders; the API only registers them (the worker arms and sends)
   registerBillingNotices(runtime, { clock });
+  // M11-08: the lifecycle notices; the operator tool queues them, the worker sends
+  registerLifecycleNotices(registry, { clock });
   // the workflow send_message action (M6-10): through the one send path; the worker registers the same declaration
   registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // the workflow assign action (M6-10): round-robin within a role and Location; the worker registers the same
