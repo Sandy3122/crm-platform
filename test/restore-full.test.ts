@@ -123,6 +123,7 @@ const MOVE_SKIPS: Record<string, string> = {
   role_assignments: 'invite_again',
   service_clients: 'reconnect',
   whatsapp_connections: 'reconnect',
+  whatsapp_templates: 'reconnect',
 };
 
 let t: TestDb;
