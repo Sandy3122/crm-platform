@@ -254,7 +254,7 @@ export function buildServer(deps: {
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
   });
   registerLocationRoutes(app, pipeline, clock);
-  registerChangeFeedRoutes(app, pipeline);
+  registerChangeFeedRoutes(app, pipeline, log);
   registerReportRoutes(app, {
     pipeline,
     clock,

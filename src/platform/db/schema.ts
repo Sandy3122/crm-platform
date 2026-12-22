@@ -523,10 +523,14 @@ export interface ChangeEntryTable {
   origin: FeedOrigin;
   created_at: Generated<Date>;
   sequenced_at: Timestamp | null;
+  /** the surviving record, on `merged` entries only; null on those written before M12-10 */
+  merged_into: ColumnType<string | null, string | null | undefined, never>;
 }
 
 export interface FeedStateTable {
   tenant_id: TenantId;
+  /** which feed a cursor belongs to; set by the database, renewed only by renewFeeds */
+  feed_id: Generated<string>;
   last_seq: ColumnType<string, number | string | bigint | undefined, number | string | bigint>;
   purged_through_seq: ColumnType<string, number | string | bigint | undefined, number | string | bigint>;
 }

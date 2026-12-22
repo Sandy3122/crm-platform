@@ -506,7 +506,11 @@ export interface paths {
         };
         /**
          * Read the change feed
-         * @description Entries in sequence order, after the cursor. A cursor older than the retention window answers 410 `cursor_expired`; restart from a full read through the list routes.
+         * @description Entries in sequence order, after the cursor. Entries are kept for 30 days. A read without a cursor starts at the oldest entry still kept, so older history is not in it: a new client does the full read below once.
+         *
+         *     To stay up to date: page until `next_cursor` is null, store `resume_cursor`, and send it as `cursor` next time. Going on from it misses nothing, also when a change started earlier and was saved later.
+         *
+         *     To start, and after a 410 `cursor_expired` (the feed can no longer continue from the cursor): (1) read without a cursor and page until `next_cursor` is null; (2) keep the `resume_cursor` of that last page; (3) do a full read through the list routes; (4) go on from the kept cursor. Keep the last page's cursor, not the first one's: the first page is about 30 days old and its cursor expires soon.
          */
         get: operations["listChanges"];
         put?: never;
@@ -6750,10 +6754,18 @@ export interface components {
             occurred_at: string;
             /** @enum {string} */
             origin: "user" | "integration" | "automation" | "assistant" | "sync" | "system" | "restore" | "migration" | "import" | "parameter_change";
+            /**
+             * Format: uuid
+             * @description Only on `merged` entries. The id of the record that lives on; null when it is not known or not visible to the client.
+             */
+            merged_into?: string | null;
         };
         ChangePage: {
             data: components["schemas"]["ChangeEntry"][];
+            /** @description The position of the next page; null when this page is the last. */
             next_cursor: string | null;
+            /** @description Always present. The position after everything this answer covers, also when it holds no entry. Send it as `cursor` to continue. */
+            resume_cursor: string;
         };
         ResourceType: {
             id: string;
@@ -9173,7 +9185,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Opaque cursor from a previous page. */
+                /** @description Opaque cursor from a previous page (`next_cursor` or `resume_cursor`). */
                 cursor?: string;
             };
             header?: never;
