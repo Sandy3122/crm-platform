@@ -66,7 +66,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-09 | Remove sign-in identities nobody uses any more | C | Blocked: owner's yes |
 | M12-10 | Feed: merge target, a position to resume from, daily clean-up | B | To do |
 | M12-11 | Feed: a partner sees only what it may see (closes a gap of A5) | B | To do |
-| M12-12a | Webhooks: the address check and the signature | B | To do |
+| M12-12a | Webhooks: the address check and the signature | B | Built, in review |
 | M12-12b | Webhook endpoints: tables, permission, keys, routes | B | To do |
 | M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | To do |
 | M12-14 | Webhook history, replay, test ping | B | To do |

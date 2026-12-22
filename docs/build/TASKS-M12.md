@@ -366,17 +366,32 @@ to Location clients. The task is done without it.
 Reviewers: isolation-auditor, proof-runner.
 
 ## M12-12a Webhooks: the address check and the signature
-Status: todo · Depends on: M12-11 · Migration: no · Decisions: PADR-050, 043, 020, 041
+Status: built 2026-12-22 (Claude Code), in review, not merged · Depends on: M12-11 (lane order only) · Migration: no · Decisions: PADR-050, 043, 020, 041
 Steps: one egress helper, the only way to a webhook address. HTTPS on port 443 with a host name. It asks for every A and AAAA
 answer and refuses the request if any of them is not a global unicast address by the IANA special-purpose lists (v4 and v6,
 with mapped, NAT64 and 6to4 forms unpacked); connects to exactly the address it checked; TLS verifies the host name; no
 redirects; proxy settings of the environment are ignored; 15 s for everything, DNS included; the answer is capped and not
 kept. Signing with `node:crypto`: `v2a` and `v1`. Local receivers only by a test and development setting production refuses.
-- [ ] Both published example signatures are reproduced byte for byte, and `standardwebhooks` 1.4.2 verifies ours.
-- [ ] A table of addresses, one or more per special-purpose block and per disguised form, is refused; public ones pass.
-- [ ] One private answer among public ones: refused. Public when checked, private at the next lookup: never reached.
-- [ ] A certificate for another host name fails. A redirect to a private address is not followed. A proxy variable changes nothing.
-- [ ] A slow DNS answer, a slow connection and a slow body are each cut at 15 s in total.
+- [x] Both published example signatures are reproduced byte for byte, and `standardwebhooks` 1.4.2 verifies ours.
+  (`test/webhook-signature.test.ts`: "reproduces the published v2a / v1 example", "is verified by standardwebhooks". The
+  specification text gives no key for its v1 signature, so v1 uses the example with a key from the same repository's tests.)
+- [x] A table of addresses, one or more per special-purpose block and per disguised form, is refused; public ones pass.
+  (`test/webhook-egress.test.ts`: "the address rule")
+- [x] One private answer among public ones: refused. Public when checked, private at the next lookup: never reached.
+  ("one private answer among public ones", "public when checked, private at the next lookup")
+- [x] A certificate for another host name fails. A redirect to a private address is not followed. A proxy variable changes nothing.
+  ("a certificate for another host name", "does not follow a redirect", "proxy and TLS variables of the environment")
+- [x] A slow DNS answer, a slow connection and a slow body are each cut at 15 s in total.
+  ("the deadline: 15 seconds for everything", with the real 15 s)
+Built: `src/platform/egress` (`address.ts`, `signature.ts`, `send.ts`): `signWebhook`, and `createWebhookEgress` with `check`
+(for M12-12b, at save time) and `post` (for M12-13). An answer is the status and `Retry-After`; everything else is a fixed
+code. Setting `CRM_WEBHOOK_LOCAL_RECEIVERS` (plain http on this machine), refused at start unless NODE_ENV is development or
+test. A boundary rule keeps DNS and TLS calls in `src/platform/egress`. No route or worker uses the helper yet.
+Choices: every block of the lists is refused, also the few marked globally reachable; mapped and 6to4 forms are refused
+whatever they carry, only NAT64 is judged by the address inside; if one of the two DNS questions fails, the request is
+refused; an answer over 64 kB is cut and its status counts.
+Known limit: an address in public space that only our own network can reach (IPv6 of a cloud network) looks public. The
+network rules of the worker must cover it (deployment).
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-12b Webhook endpoints: tables, permission, keys, routes
