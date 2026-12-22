@@ -61,7 +61,8 @@ export type OffboardingRefusal =
   | 'checksum_mismatch'
   | 'waiting_period'
   | 'work_in_flight'
-  | 'outside_failed';
+  | 'outside_failed'
+  | 'files_unavailable';
 
 export class OffboardingRefused extends Error {
   readonly code: OffboardingRefusal;
@@ -86,6 +87,7 @@ export interface OffboardingStatus {
   mode: 'normal' | 'maintenance';
   step: number | null;
   exportId: string | null;
+  receiptSha256: string | null;
   waitUntil: Date | null;
   deletedAt: Date | null;
 }
@@ -107,6 +109,7 @@ export async function offboardingStatus(db: Database, tenantId: string): Promise
         'mode',
         'offboarding_step',
         'offboarding_export_id',
+        'offboarding_receipt_sha256',
         'offboarding_wait_until',
         'deleted_at',
       ])
@@ -119,6 +122,7 @@ export async function offboardingStatus(db: Database, tenantId: string): Promise
     mode: r.mode,
     step: r.offboarding_step,
     exportId: r.offboarding_export_id,
+    receiptSha256: r.offboarding_receipt_sha256,
     waitUntil: r.offboarding_wait_until,
     deletedAt: r.deleted_at,
   };
@@ -444,8 +448,8 @@ export interface DeletionReport {
   files: number;
   tables: number;
   rows: number;
-  identitiesDeleted: number;
-  identitiesKept: number;
+  /** people recorded at the start who belonged to this tenant; their identity rows wait for the owner's decision */
+  identitiesPending: number;
 }
 
 /**
@@ -454,8 +458,24 @@ export interface DeletionReport {
  * is fine (the kept rows stay). Throws on a cycle of foreign keys (no order exists: a migration must break it).
  */
 export async function deletionOrder(tx: { db: TenantTx['db'] }): Promise<string[]> {
-  const tables = await sql<{ name: string; forced: boolean }>`
-    select n.nspname || '.' || c.relname as name, (c.relrowsecurity and c.relforcerowsecurity) as forced
+  const tables = await sql<{
+    name: string;
+    forced: boolean;
+    deletable: boolean;
+    loose: number;
+    standard: number;
+  }>`
+    select n.nspname || '.' || c.relname as name, (c.relrowsecurity and c.relforcerowsecurity) as forced,
+           has_table_privilege(c.oid, 'DELETE') as deletable,
+           -- the permissive policies that can show this role rows to delete: only the standard one may exist
+           (select count(*)::int from pg_policy p
+             where p.polrelid = c.oid and p.polpermissive and p.polcmd in ('*', 'd')
+               and (0 = any (p.polroles) or (select r.oid from pg_roles r where r.rolname = current_user) = any (p.polroles))
+               and not (p.polname = 'tenant_isolation'
+                        and pg_get_expr(p.polqual, p.polrelid) = '(tenant_id = platform.current_tenant_id())')) as loose,
+           (select count(*)::int from pg_policy p
+             where p.polrelid = c.oid and p.polpermissive and p.polname = 'tenant_isolation'
+               and pg_get_expr(p.polqual, p.polrelid) = '(tenant_id = platform.current_tenant_id())') as standard
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where c.relkind in ('r', 'p')
        and n.nspname not in ('pg_catalog', 'information_schema', 'graphile_migrate', 'pg_toast', 'public')
@@ -467,7 +487,13 @@ export async function deletionOrder(tx: { db: TenantTx['db'] }): Promise<string[
   // such a table too; this is the second guard)
   if (tables.rows.some((r) => !r.forced))
     throw new Error('offboarding: a table with tenant_id has no forced row level security');
-  const names = tables.rows.map((r) => r.name).filter((n) => !KEPT_TABLES.includes(n));
+  const purged = tables.rows.filter((r) => !KEPT_TABLES.includes(r.name));
+  // the same for a policy wider than the tenant's own rows, and a table the role cannot empty (stopped now, not half way)
+  if (purged.some((r) => r.loose > 0 || r.standard !== 1))
+    throw new Error('offboarding: a tenant table has a policy other than the standard one');
+  if (purged.some((r) => !r.deletable))
+    throw new Error('offboarding: the deletion role cannot delete from a tenant table');
+  const names = purged.map((r) => r.name);
   const set = new Set(names);
   const edges = await sql<{ child: string; parent: string }>`
     select cn.nspname || '.' || cc.relname as child, pn.nspname || '.' || pc.relname as parent
@@ -533,7 +559,7 @@ async function recordedCandidates(db: Database, tenantId: string): Promise<strin
  * Step 5: the deletion. Refused before the wait ends, while a hold is open, before step 4, or while a work item of the
  * tenant is still leased. Resumable and idempotent: a run that stopped anywhere is simply run again and reaches the same
  * end; a run on a tenant already deleted changes nothing. Order: (1) outside systems, (2) the tenant's files, (3) every
- * tenant table children first, one per transaction, as crm_deleter, (4) identity rows of people with no other tenant,
+ * tenant table children first, one per transaction, as crm_deleter, (4) identity rows: recorded, not deleted (owner decision pending),
  * (5) caches (the platform keeps no shared cache store today: nothing to clear), (6) the tombstone.
  */
 export async function deleteTenant(
@@ -549,8 +575,7 @@ export async function deleteTenant(
     files: 0,
     tables: 0,
     rows: 0,
-    identitiesDeleted: 0,
-    identitiesKept: 0,
+    identitiesPending: 0,
   };
   const s = await offboardingStatus(db, a.tenantId);
   if (!s || s.state === 'provisioning') throw new OffboardingRefused('unknown_tenant');
@@ -570,9 +595,25 @@ export async function deleteTenant(
       .executeTakeFirst(),
   );
   if (leased) throw new OffboardingRefused('work_in_flight');
+  // an export's files can only be removed through the files helper: without it they would stay behind
+  if (!a.files) {
+    const exports = await db.withTenant(a.tenantId, (tx) =>
+      tx.db.selectFrom('platform.tenant_export').select('id').limit(1).executeTakeFirst(),
+    );
+    if (exports || s.step === 5) throw new OffboardingRefused('files_unavailable');
+  }
+  // the table order first: it refuses (before anything is touched) when a tenant table lacks forced row security, has a
+  // wider policy, or cannot be emptied by the deletion role
+  const order = await db.withDeleter(a.tenantId, (tx) => deletionOrder(tx));
 
   // (0) the start, once: step 5 and the identities to look at later, recorded before anything is removed
   if (s.step === 4) {
+    // the receipt still matches the export the admin took out (nothing changed the record since step 4)
+    const exported = s.exportId
+      ? await db.withTenant(a.tenantId, (tx) => readExport(tx, s.exportId as string))
+      : undefined;
+    if (!exported?.manifest || manifestDigest(exported.manifest as ExportManifest) !== s.receiptSha256)
+      throw new OffboardingRefused('checksum_mismatch');
     const identities = await identityCandidates(db, a.tenantId);
     await db
       .withProvisioner(a.tenantId, async (tx) => {
@@ -598,8 +639,8 @@ export async function deleteTenant(
       recordEvent(tx, { at: clock.now(), step: 5, action, operator: a.operator, ticket: a.ticket, data }),
     );
 
-  // the table order first: it refuses (before anything is touched) when a tenant table lacks forced row security
-  const order = await db.withDeleter(a.tenantId, (tx) => deletionOrder(tx));
+  // queued work goes first, so nothing runs against a connection, file or row while it is being removed
+  await db.withDeleter(a.tenantId, (tx) => sql`delete from platform.work_item`.execute(tx.db));
 
   // (1) outside systems, while their ids are still in the rows
   for (const o of a.outside) {
@@ -630,40 +671,12 @@ export async function deleteTenant(
   }
   await event('offboarding.tables_deleted', { tables: report.tables, rows: report.rows });
 
-  // (4) identity rows: this tenant's sign-in index rows, then each person who has no other tenant
-  await db.withDeleter(a.tenantId, (tx) =>
-    sql`delete from iam.identity_tenant where sign_in_tenant = ${a.tenantId}`.execute(tx.db),
-  );
-  for (const identityId of await recordedCandidates(db, a.tenantId)) {
-    try {
-      const gone = await db.withDeleter(a.tenantId, async (tx) => {
-        const other =
-          await sql`select 1 from iam.identity_tenant where identity_id = ${identityId} limit 1`.execute(
-            tx.db,
-          );
-        if (other.rows.length > 0) return false;
-        for (const t of [
-          'iam.login_challenge',
-          'iam.webauthn_challenge',
-          'iam.identity_credential',
-          'iam.identity_email',
-        ])
-          await sql`delete from ${ident(t)} where identity_id = ${identityId}`.execute(tx.db);
-        // another tenant's Membership (or operator request) still points at it: the foreign key refuses, it is kept
-        await sql`delete from iam.identity where id = ${identityId}`.execute(tx.db);
-        return true;
-      });
-      if (gone) report.identitiesDeleted++;
-      else report.identitiesKept++;
-    } catch (e) {
-      if ((e as { code?: unknown }).code !== '23503') throw e;
-      report.identitiesKept++;
-    }
-  }
-  await event('offboarding.identities_deleted', {
-    deleted: report.identitiesDeleted,
-    kept: report.identitiesKept,
-  });
+  // (4) identity rows: NOT deleted here. The iam tables are shared by every tenant and have no row level security, so no
+  // role can be given DELETE on them without being able to remove another tenant's (or an operator's) rows, and the
+  // gates forbid a SECURITY DEFINER function (tools/checks). The people to remove were recorded at the start (ids
+  // only); they are removed once the owner approves a path. Their sign-in to this tenant is refused (it is deleted).
+  report.identitiesPending = (await recordedCandidates(db, a.tenantId)).length;
+  await event('offboarding.identities_pending', { pending: report.identitiesPending });
 
   // (5) caches: no shared cache store exists (src/platform/cache is the key helper only)
   // (6) the tombstone: state deleted, the id never used again, every request 404 / unknown
