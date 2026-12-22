@@ -1,6 +1,6 @@
 // M11-16 part C: the public signup pages (/signup), in a real browser against a mocked API (contract of M11-15:
 // GET /v1/signup/options, POST /v1/signup/start 202, POST /v1/signup/verify 201 like sign-in). Written for the
-// milestone close; not run per task. Three tests, within the budget. Synthetic values only; nothing here is a person.
+// milestone close; not run per task. Four tests, within the budget. Synthetic values only; nothing here is a person.
 import { type BrowserContext, test as base, expect, type Page } from '@playwright/test';
 import { SESSION } from './fixtures';
 import { mockApi } from './support/synthetic';
@@ -114,6 +114,36 @@ base.describe('signup pages', () => {
     await expect(page.getByText('That code is wrong, used or expired')).toBeVisible(); // on the Code field
     await expect(page.getByLabel('Code')).toBeFocused();
     // the way back keeps what was typed, in memory
+    await page.getByRole('button', { name: 'Change details' }).click();
+    await expect(page.getByLabel('Clinic name')).toHaveValue(CLINIC);
+  });
+
+  base('a refused "send a new code" is said in the summary, the old wrong-code message goes, focus moves to it', async ({
+    page,
+    context,
+  }) => {
+    await mockApi(page, {});
+    await fakeSignup(page, context, {
+      start: [
+        { status: 202 },
+        { status: 400, body: { code: 'validation', status: 400, errors: [{ field: 'country', code: 'not_offered' }] } },
+      ],
+      verify: [{ status: 401 }],
+    });
+    await page.clock.install();
+    await page.goto('/signup');
+    await fillDetails(page);
+    await page.getByRole('button', { name: 'Send code' }).click();
+    await page.getByLabel('Code').fill('000000');
+    await page.getByRole('button', { name: 'Create workspace' }).click();
+    await expect(page.getByText('That code is wrong, used or expired')).toBeVisible();
+    await page.clock.fastForward(31_000); // the resend wait is over
+    await page.getByRole('button', { name: 'Send a new code' }).click();
+    const summary = page.getByRole('alert');
+    await expect(summary).toContainText('We cannot open a workspace in that country yet');
+    await expect(summary).toContainText('Change details');
+    await expect(summary).toBeFocused();
+    await expect(page.getByText('That code is wrong, used or expired')).toHaveCount(0);
     await page.getByRole('button', { name: 'Change details' }).click();
     await expect(page.getByLabel('Clinic name')).toHaveValue(CLINIC);
   });
