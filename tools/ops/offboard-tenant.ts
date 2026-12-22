@@ -1,0 +1,162 @@
+// Operator command (M11-14, PADR-031): offboard a tenant in five steps with the human gate. A person's decision with a
+// ticket, never automatic and never a tenant route. Not an HTTP route; run on an operations host with the API's
+// database, files, secret store and provider settings. A thin command line over src/platform/tenancy/offboarding.ts.
+//
+//   npm run ops:offboard-tenant -- status  --tenant <uuid>
+//   npm run ops:offboard-tenant -- request --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]
+//       step 1: the verified request (refused while a retention hold is open)
+//   npm run ops:offboard-tenant -- freeze  --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]
+//       step 2: state offboarding, service clients disabled, staff sessions other than the admins' ended
+//   npm run ops:offboard-tenant -- export  --tenant <uuid> --admin <membership uuid> --operator <handle> --ticket <ref>
+//       [--confirm]   step 3: queues the export for that tenant admin; the worker writes it; the admin downloads it
+//       through the API (GET /v1/exports/{id} and its files) and computes the SHA-256 of manifest.json
+//   npm run ops:offboard-tenant -- confirm --tenant <uuid> --sha256 <hex> --operator <handle> --ticket <ref> [--confirm]
+//       step 4: the admin's confirmation of receipt, with the checksum they sent; starts the 30-day wait
+//   npm run ops:offboard-tenant -- delete  --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]
+//       step 5: refused before the wait ends; removes the outside connections, files, every tenant row and the
+//       identities nobody else uses, then leaves the tombstone. Safe to run again after a failure: it continues.
+//
+// Without --confirm it only shows where the tenant stands; nothing is written. Each step is refused until the previous
+// one is recorded. Prints codes, ids and counts only. Exit codes: 0 done (or dry run); 2 refused (code only); 1 failed.
+// Runbook: docs/runbooks/offboard-tenant.md.
+import { parseArgs } from 'node:util';
+import { offboardingOutsideSteps } from '../../src/app/offboarding.ts';
+import { registerTenantExport } from '../../src/app/tenant-export.ts';
+import { systemClock } from '../../src/platform/clock/index.ts';
+import { loadConfig } from '../../src/platform/config/index.ts';
+import { Database } from '../../src/platform/db/index.ts';
+import { filesFromConfig } from '../../src/platform/files/index.ts';
+import { isUuid } from '../../src/platform/ids.ts';
+import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
+import {
+  confirmReceipt,
+  deleteTenant,
+  exportForOffboarding,
+  freezeTenant,
+  OffboardingRefused,
+  offboardingStatus,
+  requestOffboarding,
+} from '../../src/platform/tenancy/offboarding.ts';
+import { WorkRegistry } from '../../src/platform/work/index.ts';
+
+const COMMANDS = ['status', 'request', 'freeze', 'export', 'confirm', 'delete'] as const;
+type Command = (typeof COMMANDS)[number];
+const USAGE =
+  'usage: node tools/ops/offboard-tenant.ts <status|request|freeze|export|confirm|delete> --tenant <uuid>\n' +
+  '       [--operator <handle> --ticket <ref>] [--admin <membership uuid>] [--sha256 <hex>] [--confirm]';
+const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+function fail(message: string): never {
+  console.error(message);
+  console.error(USAGE);
+  process.exit(2);
+}
+
+let positionals: string[] = [];
+let args: {
+  tenant?: string;
+  operator?: string;
+  ticket?: string;
+  admin?: string;
+  sha256?: string;
+  confirm?: boolean;
+};
+try {
+  ({ values: args, positionals } = parseArgs({
+    options: {
+      tenant: { type: 'string' },
+      operator: { type: 'string' },
+      ticket: { type: 'string' },
+      admin: { type: 'string' },
+      sha256: { type: 'string' },
+      confirm: { type: 'boolean', default: false },
+    },
+    strict: true,
+    allowPositionals: true,
+  }));
+} catch (e) {
+  fail(e instanceof Error ? e.message : 'unreadable arguments');
+}
+const command = (positionals[0] ?? '') as Command;
+if (positionals.length !== 1 || !COMMANDS.includes(command))
+  fail(`give exactly one command: ${COMMANDS.join(', ')}`);
+if (!args.tenant || !isUuid(args.tenant)) fail('--tenant is required (a uuid)');
+if (
+  command !== 'status' &&
+  (!args.operator || !args.ticket || !CODE.test(args.operator) || !CODE.test(args.ticket))
+)
+  fail('--operator and --ticket are required: short codes (letters, digits, . _ : -)');
+if (command === 'export' && (!args.admin || !isUuid(args.admin)))
+  fail('export: --admin is required (the tenant admin Membership id, a uuid)');
+if (command === 'confirm' && (!args.sha256 || !/^[0-9a-fA-F]{64}$/.test(args.sha256)))
+  fail('confirm: --sha256 is required (64 hex characters)');
+
+const config = loadConfig();
+const db = new Database(config.db);
+const clock = systemClock;
+const tenantId = args.tenant as string;
+const actor = { tenantId, operator: args.operator ?? '', ticket: args.ticket ?? '', clock };
+try {
+  const s = await offboardingStatus(db, tenantId);
+  if (!s) throw new OffboardingRefused('unknown_tenant');
+  console.log(
+    `state: ${s.state}; step: ${s.step ?? 'none'}; export: ${s.exportId ?? 'none'}; ` +
+      `wait until: ${s.waitUntil ? s.waitUntil.toISOString() : 'none'}`,
+  );
+  if (command === 'status' || !args.confirm) {
+    if (command !== 'status') console.log('Dry run: nothing changed. Run again with --confirm.');
+  } else if (command === 'request') {
+    const r = await requestOffboarding(db, actor);
+    console.log(r.repeated ? 'Step 1 was already recorded.' : 'Step 1 recorded: the request.');
+  } else if (command === 'freeze') {
+    const r = await freezeTenant(db, actor);
+    console.log(
+      `Step 2 recorded: frozen; service clients disabled ${r.serviceClientsDisabled}, sessions ended ${r.sessionsEnded}.`,
+    );
+  } else if (command === 'export') {
+    const registry = new WorkRegistry();
+    registerTenantExport(registry, { db, clock, files: filesFromConfig(config) });
+    const r = await exportForOffboarding(db, { ...actor, adminMembershipId: args.admin as string, registry });
+    console.log(`Step 3 recorded: export ${r.exportId}${r.repeated ? ' (already queued)' : ' queued'}.`);
+  } else if (command === 'confirm') {
+    const r = await confirmReceipt(db, { ...actor, sha256: args.sha256 as string });
+    console.log(`Step 4 recorded: receipt confirmed; deletion allowed from ${r.waitUntil.toISOString()}.`);
+  } else {
+    const secrets = config.devSecrets
+      ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
+      : undefined;
+    const meta =
+      config.meta?.appId !== undefined
+        ? { appId: config.meta.appId, graphVersion: config.meta.graphVersion }
+        : undefined;
+    const r = await deleteTenant(db, {
+      ...actor,
+      files: filesFromConfig(config),
+      outside: offboardingOutsideSteps({
+        db,
+        clock,
+        registry: new WorkRegistry(),
+        secrets,
+        publicBaseUrl: config.http.publicBaseUrl,
+        meta,
+      }),
+    });
+    if (r.alreadyDeleted) console.log('Already deleted: nothing to do.');
+    else
+      console.log(
+        `Step 5 done: outside ${JSON.stringify(r.outside)}, files ${r.files}, tables ${r.tables}, rows ${r.rows}, ` +
+          `identities deleted ${r.identitiesDeleted}, kept ${r.identitiesKept}. The tenant is a tombstone.`,
+      );
+  }
+} catch (e) {
+  // codes only: never a database message, detail or row (they can hold a person's values)
+  if (e instanceof OffboardingRefused) {
+    console.error(`Refused (${e.code}).`);
+    process.exitCode = 2;
+  } else {
+    console.error(`Failed (${e instanceof Error ? e.constructor.name : 'unknown'}).`);
+    process.exitCode = 1;
+  }
+} finally {
+  await db.close();
+}
