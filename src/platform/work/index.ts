@@ -77,9 +77,11 @@ export async function enqueue(
   const r = await sql<{ id: string }>`
     insert into platform.work_item
       (kind, pool, priority, ordering_key, dedupe_key, runs_in_maintenance, runs_when_suspended,
-       not_before, drop_after, ref_type, ref_id, membership_id, deliver_location_id, correlation_id)
+       runs_when_offboarding, not_before, drop_after, ref_type, ref_id, membership_id, deliver_location_id,
+       correlation_id)
     values (${k.name}, ${k.pool}, ${k.priority}, ${input.orderingKey ?? null}, ${input.dedupeKey ?? null},
-            ${k.pause.maintenance === 'run'}, ${runsWhenSuspended}, ${notBefore}, ${dropAfter},
+            ${k.pause.maintenance === 'run'}, ${runsWhenSuspended}, ${k.pause.offboarding === 'run'},
+            ${notBefore}, ${dropAfter},
             ${input.refType ?? null}, ${input.refId ?? null}, ${input.membershipId ?? null},
             ${input.deliverLocationId ?? null}, ${input.correlationId})
     on conflict (tenant_id, kind, dedupe_key) where state = 'ready' and dedupe_key is not null
@@ -129,8 +131,9 @@ export interface ClaimOptions {
 // - within the round: priority class, then the tenant served least recently, then age;
 // - ordering key: only the oldest ready item of a key, and only while none of that key is claimed;
 // - only kinds registered in this deployment's pool (an old worker never takes a new kind);
-// - tenant state: provisioning, offboarding and deleted tenants are not served; maintenance holds every
-//   kind that does not run in maintenance; suspension holds every kind that does not run when suspended;
+// - tenant state: provisioning and deleted tenants are not served; an offboarding tenant only its items that run
+//   when offboarding (M11-14: the export and its cleanup); maintenance holds every kind that does not run in
+//   maintenance; suspension holds every kind that does not run when suspended;
 // - expired leases are reclaimed (attempt + 1 fences the previous worker);
 // - the lock step repeats the whole eligibility rule (READ COMMITTED re-check on the newest row).
 const CLAIM = (o: ClaimOptions) => {
@@ -162,7 +165,7 @@ eligible as (
          (select max(c.claimed_at) from platform.work_item c
            where c.pool = ${o.pool} and c.tenant_id = t.tenant_id) as last_served
     from tenants t join platform.tenant tn on tn.id = t.tenant_id
-   where t.tenant_id is not null and tn.state in ('active', 'suspended')
+   where t.tenant_id is not null and tn.state in ('active', 'suspended', 'offboarding')
 ),
 picked as (
   select c.id, c.priority, e.last_served, c.not_before
@@ -175,6 +178,7 @@ picked as (
         and w.not_before <= ${o.now}
         and (e.tmode <> 'maintenance' or w.runs_in_maintenance)
         and (e.tstate <> 'suspended' or w.runs_when_suspended)
+        and (e.tstate <> 'offboarding' or w.runs_when_offboarding)
         and (w.ordering_key is null or (
                not exists (select 1 from platform.work_item k
                             where k.tenant_id = w.tenant_id and k.ordering_key = w.ordering_key
@@ -190,9 +194,10 @@ picked as (
     from platform.work_item x join platform.tenant tn on tn.id = x.tenant_id
    where x.pool = ${o.pool} and x.state = 'claimed' and x.lease_until < ${o.now}
      and x.kind = any(${kinds}::text[])
-     and tn.state in ('active', 'suspended')
+     and tn.state in ('active', 'suspended', 'offboarding')
      and (tn.mode <> 'maintenance' or x.runs_in_maintenance)
      and (tn.state <> 'suspended' or x.runs_when_suspended)
+     and (tn.state <> 'offboarding' or x.runs_when_offboarding)
 ),
 chosen as (
   select id from picked order by priority, last_served nulls first, not_before, id limit ${o.batch}

@@ -1,0 +1,715 @@
+// M11-14 (PADR-031 steps 1-5, PADR-045, 048, 081, 097): offboarding with the human gate. Written from the task's criteria
+// (docs/build/TASKS-M11.md, M11-14) and the plan with its amendments (.orchestration/M11-14/03-plan.md) BEFORE the code.
+// Real PostgreSQL 18, the real work queue, the real files helper on a temporary folder, HTTP through the real server,
+// the platform clock (TestClock), synthetic data only.
+//
+// Criteria:
+//   1. each step refuses to run out of order or (step 5) before the wait ends
+//   2. a crash half way through step 5 and a re-run finish with the same end state
+//   3. after step 5 no table holding that tenant's rows (every foreign key to platform.tenant in pg_constraint, and every
+//      table with tenant_id) has a row of it except the kept list; the id cannot be provisioned again; another tenant's
+//      data is untouched
+//   4. an inbound webhook for the deleted tenant is parked, not processed
+// plus the plan's amendments: a retention hold blocks steps 1 and 5; while offboarding an admin may read and download the
+// export and nothing else; a work kind without runs_when_offboarding is not claimed; the tombstone refuses restore, move
+// and provisioning --resume and answers like an unknown tenant.
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { offboardingOutsideSteps } from '../src/app/offboarding.ts';
+import { assertResumable } from '../src/app/provision.ts';
+import { registerTenantExport } from '../src/app/tenant-export.ts';
+import { createContact } from '../src/modules/contact/index.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import { createFiles, type Files } from '../src/platform/files/index.ts';
+import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { connectRoute } from '../src/platform/inbound/index.ts';
+import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
+import { moveTenant, restoreTenant } from '../src/platform/restore/index.ts';
+import { placeHold, releaseHold } from '../src/platform/retention/index.ts';
+import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
+import { reactivate } from '../src/platform/tenancy/lifecycle.ts';
+import {
+  confirmReceipt,
+  deleteTenant,
+  exportForOffboarding,
+  freezeTenant,
+  KEPT_TABLES,
+  OFFBOARDING_WAIT_DAYS,
+  type OffboardingRefusal,
+  requestOffboarding,
+} from '../src/platform/tenancy/offboarding.ts';
+import { claim, enqueue, WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
+import { MARKET_AE, MARKET_IN, seedDemo } from '../tools/dev/seed.ts';
+import {
+  type ApiHarness,
+  grantPermissions,
+  makeServiceClient,
+  makeSession,
+  startApi,
+  withSession,
+} from './support/api.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { testKeys } from './support/identity.ts';
+
+const DAY = 86_400_000;
+const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
+const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view'];
+const ADMIN = [...FULL, 'roles.manage'];
+const SECRET = 'test-app-secret-offboarding-not-real';
+const OPS = { operator: 'ops.handle', ticket: 'OPS-1414' };
+
+let t: TestDb;
+let root: Awaited<ReturnType<TestDb['raw']>>;
+let api: ApiHarness;
+let files: Files;
+let dir: string;
+const clock = new TestClock('2026-12-22T09:00:00Z');
+const keys: IdentityKeys = testKeys();
+const runtime = buildRuntime(clock);
+const registry = runtime.registry;
+const catalogue = platformPermissions();
+const secrets = new InMemorySecretStore();
+let seq = 0;
+
+beforeAll(async () => {
+  t = await createTestDb({ appPoolSize: 8 });
+  root = await t.raw('postgres');
+  dir = mkdtempSync(join(tmpdir(), 'crm-offboarding-test-'));
+  files = createFiles({ dir, encryptionKey: randomBytes(32) });
+  registerTenantExport(registry, { db: t.db, clock, files });
+  api = await startApi(t.db, clock, {
+    registry,
+    permissions: catalogue,
+    files,
+    webhooks: { appSecret: SECRET },
+  });
+}, 120_000);
+afterAll(async () => {
+  await api?.stop();
+  await t?.dispose();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+async function addMember(tenantId: string, label: string, perms: string[], email?: string) {
+  const m = await addStaffMember(t.db, keys, {
+    tenantId,
+    email: email ?? `${label}-${++seq}@example.invalid`,
+  });
+  await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, perms);
+  const cookie = () => makeSession(t.db, tenantId, m.membershipId, clock.now(), perms);
+  return { ...m, cookie };
+}
+
+async function drain(): Promise<void> {
+  for (let i = 0; i < 50; i++) {
+    const rounds = await Promise.all(
+      POOLS.map((pool) =>
+        new WorkerPool(t.db, registry, clock, {
+          pool,
+          workerId: `offboarding-${pool}`,
+          concurrency: 4,
+          holdsPermission: (tx, membershipId, permission, locationId) =>
+            createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }).can(
+              permission,
+              locationId ?? undefined,
+            ),
+        }).runOnce(),
+      ),
+    );
+    if (rounds.every((n) => n.length === 0)) return;
+  }
+  throw new Error('queue did not drain');
+}
+
+const refusal = async (p: Promise<unknown>): Promise<OffboardingRefusal | 'none'> => {
+  try {
+    await p;
+    return 'none';
+  } catch (e) {
+    const code = (e as { code?: unknown; name?: string }).code;
+    if ((e as Error).name === 'OffboardingRefused') return code as OffboardingRefusal;
+    throw e;
+  }
+};
+
+const getExport = (cookie: string, id: string) =>
+  fetch(`${api.base}/v1/exports/${id}`, { ...withSession(cookie), redirect: 'manual' });
+const download = (cookie: string, id: string, name: string) =>
+  fetch(`${api.base}/v1/exports/${id}/files/${name}`, { ...withSession(cookie), redirect: 'manual' });
+const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+/** Steps 1-4 for a tenant, with the admin downloading the manifest through the API (the file gate). */
+async function toStepFour(tenantId: string, admin: { membershipId: string; cookie(): Promise<string> }) {
+  const actor = { tenantId, ...OPS, clock };
+  await requestOffboarding(t.db, actor);
+  await freezeTenant(t.db, actor);
+  const { exportId } = await exportForOffboarding(t.db, {
+    ...actor,
+    adminMembershipId: admin.membershipId,
+    registry,
+  });
+  await drain();
+  const cookie = await admin.cookie();
+  const res = await download(cookie, exportId, 'manifest.json');
+  expect(res.status).toBe(200);
+  const digest = sha256(Buffer.from(await res.arrayBuffer()));
+  const { waitUntil } = await confirmReceipt(t.db, { ...actor, sha256: digest });
+  return { exportId, cookie, waitUntil, digest };
+}
+
+const outside = () => offboardingOutsideSteps({ db: t.db, clock, registry: new WorkRegistry(), secrets });
+
+/** Rows of `tenantId` in every table with a tenant_id column (as the superuser, outside row level security). */
+async function rowsByTable(tenantId: string): Promise<Record<string, number>> {
+  const tables = (
+    await root.query<{ name: string }>(
+      `select quote_ident(n.nspname) || '.' || quote_ident(c.relname) as name
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema', 'graphile_migrate')
+          and exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'tenant_id'
+                       and not a.attisdropped)
+        order by 1`,
+    )
+  ).rows;
+  const out: Record<string, number> = {};
+  for (const { name } of tables) {
+    const n = Number(
+      (await root.query(`select count(*) as n from ${name} where tenant_id = $1`, [tenantId])).rows[0].n,
+    );
+    if (n > 0) out[name] = n;
+  }
+  return out;
+}
+
+/** Rows referring to `tenantId` through each foreign key to platform.tenant (pg_constraint), by table.column. */
+async function rowsByTenantForeignKey(tenantId: string): Promise<Record<string, number>> {
+  const fks = (
+    await root.query<{ tbl: string; col: string }>(
+      `select k.conrelid::regclass::text as tbl, a.attname as col
+         from pg_constraint k join pg_attribute a on a.attrelid = k.conrelid and a.attnum = k.conkey[1]
+        where k.contype = 'f' and k.confrelid = 'platform.tenant'::regclass and array_length(k.conkey, 1) = 1
+        order by 1, 2`,
+    )
+  ).rows;
+  expect(fks.length).toBeGreaterThan(100); // the walk really covers the catalogue
+  const out: Record<string, number> = {};
+  for (const { tbl, col } of fks) {
+    const n = Number(
+      (await root.query(`select count(*) as n from ${tbl} where ${col} = $1`, [tenantId])).rows[0].n,
+    );
+    if (n > 0) out[`${tbl}.${col}`] = n;
+  }
+  return out;
+}
+
+/** A write as the provisioning role on the tenant's own row; answers 'ok' or the SQLSTATE. */
+async function asProvisioner(tenantId: string, text: string, params: unknown[] = []): Promise<string> {
+  const prov = await t.raw('crm_provisioner');
+  await prov.query('begin');
+  try {
+    await prov.query(`select set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await prov.query(text, params);
+    return 'ok';
+  } catch (e) {
+    return (e as { code?: string }).code ?? 'error';
+  } finally {
+    await prov.query('rollback');
+  }
+}
+
+const keptOnly = (rows: Record<string, number>) =>
+  Object.keys(rows).filter((k) => !KEPT_TABLES.includes(k.split('.').slice(0, 2).join('.')));
+
+// ====================================================================================================================
+describe('the steps run only in order, and step 5 only after the wait (platform clock)', () => {
+  it('each step is refused before the one before it is recorded; deletion is refused one second before the wait ends', async () => {
+    const tenant = await makeTenant(t.db, `Offboard order ${++seq}`, 'AE');
+    const actor = { tenantId: tenant.tenantId, ...OPS, clock };
+    const admin = await addMember(tenant.tenantId, 'order-admin', ADMIN);
+    const del = () => deleteTenant(t.db, { ...actor, files, outside: outside() });
+
+    expect(await refusal(freezeTenant(t.db, actor))).toBe('out_of_order');
+    expect(
+      await refusal(
+        exportForOffboarding(t.db, { ...actor, adminMembershipId: admin.membershipId, registry }),
+      ),
+    ).toBe('out_of_order');
+    expect(await refusal(confirmReceipt(t.db, { ...actor, sha256: '0'.repeat(64) }))).toBe('out_of_order');
+    expect(await refusal(del())).toBe('out_of_order');
+
+    await requestOffboarding(t.db, actor);
+    expect(await refusal(confirmReceipt(t.db, { ...actor, sha256: '0'.repeat(64) }))).toBe('out_of_order');
+    expect(await refusal(del())).toBe('out_of_order');
+    await freezeTenant(t.db, actor);
+    expect(await refusal(del())).toBe('out_of_order');
+    const { exportId } = await exportForOffboarding(t.db, {
+      ...actor,
+      adminMembershipId: admin.membershipId,
+      registry,
+    });
+    // the export is not written yet: the confirmation waits for it
+    expect(await refusal(confirmReceipt(t.db, { ...actor, sha256: '0'.repeat(64) }))).toBe(
+      'export_not_ready',
+    );
+    await drain();
+    // a checksum that is not the manifest's is refused and nothing moves on
+    expect(await refusal(confirmReceipt(t.db, { ...actor, sha256: 'a'.repeat(64) }))).toBe(
+      'checksum_mismatch',
+    );
+    expect(await refusal(del())).toBe('out_of_order');
+    const res = await download(await admin.cookie(), exportId, 'manifest.json');
+    const digest = sha256(Buffer.from(await res.arrayBuffer()));
+    const { waitUntil } = await confirmReceipt(t.db, { ...actor, sha256: digest });
+    expect(waitUntil.getTime() - clock.now().getTime()).toBe(OFFBOARDING_WAIT_DAYS * DAY);
+    // from step 4 on, the provisioning role cannot shorten the wait, swap the receipt or the export, or set deleted_at
+    const id = tenant.tenantId;
+    for (const change of [
+      `offboarding_wait_until = now()`,
+      `offboarding_receipt_sha256 = '${'b'.repeat(64)}'`,
+      `offboarding_export_id = '${uuidv7()}'`,
+      `deleted_at = now()`,
+      `offboarding_ticket = 'OPS-2'`,
+    ])
+      expect(await asProvisioner(id, `update platform.tenant set ${change} where id = $1`, [id])).toBe(
+        '23514',
+      );
+
+    clock.set(new Date(waitUntil.getTime() - 1000));
+    expect(await refusal(del())).toBe('waiting_period');
+    clock.set(waitUntil);
+    expect((await del()).tables).toBeGreaterThan(100);
+    // the database holds the same order: the provisioning role cannot skip a step or leave the tombstone
+    const prov = await t.raw('crm_provisioner');
+    await prov.query('begin');
+    await prov.query(`select set_config('app.tenant_id', $1, true)`, [tenant.tenantId]);
+    const out = await prov.query(`update platform.tenant set state = 'active' where id = $1`, [
+      tenant.tenantId,
+    ]);
+    await prov.query('rollback');
+    expect(out.rowCount).toBe(0);
+    await expect(
+      reactivate(t.db, { tenantId: tenant.tenantId, reason: 'paid', ...OPS, clock, registry }),
+    ).rejects.toMatchObject({ code: 'illegal_transition' });
+  });
+
+  it('the guard refuses a skipped step written straight to the row by the provisioning role', async () => {
+    const tenant = await makeTenant(t.db, `Offboard guard ${++seq}`, 'AE');
+    const prov = await t.raw('crm_provisioner');
+    await prov.query('begin');
+    await prov.query(`select set_config('app.tenant_id', $1, true)`, [tenant.tenantId]);
+    await expect(
+      prov.query(`update platform.tenant set state = 'offboarding', offboarding_step = 2 where id = $1`, [
+        tenant.tenantId,
+      ]),
+    ).rejects.toMatchObject({ code: '23514' });
+    await prov.query('rollback');
+    // step 2 is the freeze: recording it while the state stays active is refused
+    await requestOffboarding(t.db, { tenantId: tenant.tenantId, ...OPS, clock });
+    expect(
+      await asProvisioner(tenant.tenantId, `update platform.tenant set offboarding_step = 2 where id = $1`, [
+        tenant.tenantId,
+      ]),
+    ).toBe('23514');
+  });
+});
+
+// ====================================================================================================================
+describe('a retention hold blocks the request and the deletion; hold rows are kept', () => {
+  it('request refused while a hold is open; deletion refused when a hold is placed during the wait', async () => {
+    const tenant = await makeTenant(t.db, `Offboard hold ${++seq}`, 'AE');
+    const actor = { tenantId: tenant.tenantId, ...OPS, clock };
+    const admin = await addMember(tenant.tenantId, 'hold-admin', ADMIN);
+    const recordId = uuidv7();
+    const ctx = (tx: Parameters<Parameters<TestDb['db']['withTenant']>[1]>[0]) => ({
+      tx,
+      clock,
+      actor: { actorType: 'system' as const, actorId: null, correlationId: uuidv7() },
+    });
+    const reviewOn = new Date(clock.now().getTime() + 400 * DAY).toISOString().slice(0, 10);
+    await t.db.withTenant(tenant.tenantId, (tx) =>
+      placeHold(ctx(tx), { entityType: 'contact', recordId, reason: 'dispute', reviewOn }),
+    );
+    expect(await refusal(requestOffboarding(t.db, actor))).toBe('retention_hold');
+    await t.db.withTenant(tenant.tenantId, (tx) =>
+      releaseHold(ctx(tx), { entityType: 'contact', recordId, reason: 'resolved' }),
+    );
+    const { waitUntil } = await toStepFour(tenant.tenantId, admin);
+    clock.set(waitUntil);
+    // the hold machinery is the tenant's own; placed by a test fixture as the owner during the wait
+    await root.query(
+      `insert into platform.retention_hold (tenant_id, entity_type, record_id, reason, review_on, placed_at)
+       values ($1, 'contact', $2, 'legal_request', $3, $4)`,
+      [tenant.tenantId, uuidv7(), reviewOn, clock.now()],
+    );
+    expect(await refusal(deleteTenant(t.db, { ...actor, files, outside: outside() }))).toBe('retention_hold');
+  });
+});
+
+// ====================================================================================================================
+describe('while offboarding: an admin reads and downloads the export, and nothing else', () => {
+  it('admin: export status and files 200; other reads, writes and a new export 403; a non-admin and a service client are out', async () => {
+    const tenant = await makeTenant(t.db, `Offboard http ${++seq}`, 'AE');
+    const actor = { tenantId: tenant.tenantId, ...OPS, clock };
+    const admin = await addMember(tenant.tenantId, 'http-admin', ADMIN);
+    const staff = await addMember(tenant.tenantId, 'http-staff', ['contacts.view']);
+    const staffCookie = await staff.cookie();
+    const clientId = `svc-offboard-${seq}`;
+    await makeServiceClient(t.db, tenant.tenantId, clientId, ['locations.view']);
+    await requestOffboarding(t.db, actor);
+    const frozen = await freezeTenant(t.db, actor);
+    expect(frozen.serviceClientsDisabled).toBe(1);
+    expect(frozen.sessionsEnded).toBeGreaterThanOrEqual(1);
+    const { exportId } = await exportForOffboarding(t.db, {
+      ...actor,
+      adminMembershipId: admin.membershipId,
+      registry,
+    });
+    await drain();
+    const cookie = await admin.cookie();
+    const status = await getExport(cookie, exportId);
+    expect(status.status).toBe(200);
+    const body = (await status.json()) as { state: string; manifest: { files: { name: string }[] } };
+    expect(body.state).toBe('done');
+    const first = body.manifest.files[0]?.name as string;
+    expect((await download(cookie, exportId, first)).status).toBe(200);
+    expect((await download(cookie, exportId, 'manifest.json')).status).toBe(200);
+
+    const contacts = await fetch(`${api.base}/v1/locations`, withSession(cookie));
+    expect(contacts.status).toBe(403);
+    expect(((await contacts.json()) as { code: string }).code).toBe('tenant_suspended');
+    const post = await fetch(`${api.base}/v1/exports`, {
+      method: 'POST',
+      ...withSession(cookie, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
+      body: '{}',
+    });
+    expect(post.status).toBe(403);
+    // the non-admin's session was ended at the freeze; a fresh one gets nothing either
+    expect((await getExport(staffCookie, exportId)).status).toBe(401);
+    expect((await getExport(await staff.cookie(), exportId)).status).toBe(403);
+    // the service client was disabled at the freeze
+    const disabled = await root.query('select status from iam.service_client where client_id = $1', [
+      clientId,
+    ]);
+    expect(disabled.rows[0].status).toBe('disabled');
+  });
+});
+
+// ====================================================================================================================
+describe('the work queue serves an offboarding tenant only the kinds that declare runs_when_offboarding', () => {
+  it('the export kind is claimed; a kind without the declaration is not', async () => {
+    const tenant = await makeTenant(t.db, `Offboard queue ${++seq}`, 'AE');
+    const actor = { tenantId: tenant.tenantId, ...OPS, clock };
+    const local = new WorkRegistry();
+    const base = {
+      pool: 'b' as const,
+      priority: 3 as const,
+      orderingKey: 'none' as const,
+      expiry: { kind: 'after' as const, ms: DAY },
+      retry: { maxAttempts: 1, baseDelayMs: 1000, maxDelayMs: 1000 },
+      leaseMs: 60_000,
+      timeoutMs: 30_000,
+      deadLetterOwner: 'platform_operations' as const,
+      handler: async () => ({ status: 'done' as const }),
+    };
+    local.register({ ...base, name: 'test.offboard_held', pause: { maintenance: 'hold', suspended: 'run' } });
+    local.register({
+      ...base,
+      name: 'test.offboard_runs',
+      pause: { maintenance: 'hold', suspended: 'run', offboarding: 'run' },
+    });
+    await requestOffboarding(t.db, actor);
+    await freezeTenant(t.db, actor);
+    await t.db.withTenant(tenant.tenantId, async (tx) => {
+      await enqueue(tx, local, clock, { kind: 'test.offboard_held', correlationId: uuidv7() });
+      await enqueue(tx, local, clock, { kind: 'test.offboard_runs', correlationId: uuidv7() });
+    });
+    const claimed = await claim(t.db, {
+      pool: 'b',
+      workerId: 'offboard-queue',
+      batch: 50,
+      perTenantPerRound: 50,
+      inflightCapPerTenant: 50,
+      leaseMsByKind: new Map([
+        ['test.offboard_held', 60_000],
+        ['test.offboard_runs', 60_000],
+      ]),
+      defaultLeaseMs: 60_000,
+      now: clock.now(),
+    });
+    const mine = claimed.filter((c) => c.tenantId === tenant.tenantId).map((c) => c.kind);
+    expect(mine).toEqual(['test.offboard_runs']);
+    const flags = await root.query(
+      'select kind, runs_when_offboarding from platform.work_item where tenant_id = $1 order by kind',
+      [tenant.tenantId],
+    );
+    expect(flags.rows).toEqual([
+      { kind: 'test.offboard_held', runs_when_offboarding: false },
+      { kind: 'test.offboard_runs', runs_when_offboarding: true },
+    ]);
+  });
+});
+
+// ====================================================================================================================
+describe('step 5: a crash half way, a re-run, and nothing left but the kept records', () => {
+  let A: string;
+  let B: string;
+  let shared: { identityId: string };
+  let onlyA: { identityId: string };
+  let bBefore: Record<string, number>;
+  let aKeptBefore: Record<string, number>;
+  let uniteRef: string;
+  const PAGE_A = `page-a-${randomBytes(4).toString('hex')}`;
+  const PAGE_B = `page-b-${randomBytes(4).toString('hex')}`;
+
+  beforeAll(async () => {
+    A = (await seedDemo({ db: t.db, clock, keys }, MARKET_AE)).tenantId;
+    B = (await seedDemo({ db: t.db, clock, keys }, MARKET_IN)).tenantId;
+    const admin = await addMember(A, 'seed-admin', ADMIN);
+    onlyA = admin;
+    const email = `both-${++seq}@example.invalid`;
+    shared = await addMember(A, 'shared', ['contacts.view'], email);
+    await addMember(B, 'shared', ['contacts.view'], email);
+    await t.db.withTenant(A, (tx) =>
+      createContact(
+        {
+          tx,
+          clock,
+          registry,
+          actor: { actorType: 'system', actorId: null, correlationId: uuidv7() },
+          origin: 'user',
+        },
+        { name: 'Quillfeather Offboard' },
+      ),
+    );
+    await t.db.withConnector(A, (tx) => connectRoute(tx, 'meta_leadgen', PAGE_A));
+    await t.db.withConnector(B, (tx) => connectRoute(tx, 'meta_leadgen', PAGE_B));
+    uniteRef = await secrets.put('unite_connection', 'synthetic-unite-credential');
+    await root.query(
+      `insert into platform.unite_connection (tenant_id, name, credential_ref) values ($1, $2, $3)`,
+      [A, 'Unite offboard', uniteRef],
+    );
+    await files.put(B, 'exports/keep-b/marker.txt', Buffer.from('b'));
+    // a tenant table made later through platform.protect_tenant_table (as a future migration would) is purged too
+    await root.query(`create table platform.zz_offboard_later (
+        tenant_id uuid not null default platform.current_tenant_id() references platform.tenant (id),
+        id uuid primary key default uuidv7())`);
+    await root.query(`call platform.protect_tenant_table('platform.zz_offboard_later')`);
+    await root.query(`insert into platform.zz_offboard_later (tenant_id) values ($1), ($1), ($2)`, [A, B]);
+    const { waitUntil } = await toStepFour(A, admin);
+    clock.set(waitUntil);
+    bBefore = await rowsByTable(B);
+    aKeptBefore = Object.fromEntries(
+      Object.entries(await rowsByTable(A)).filter(([k]) => KEPT_TABLES.includes(k)),
+    );
+  }, 180_000);
+
+  it('refused before anything is touched: a wider policy on a tenant table, or no files helper while exports exist', async () => {
+    await root.query(`create table platform.zz_offboard_loose (
+        tenant_id uuid not null default platform.current_tenant_id() references platform.tenant (id),
+        id uuid primary key default uuidv7())`);
+    await root.query(`call platform.protect_tenant_table('platform.zz_offboard_loose')`);
+    await root.query(`create policy loose on platform.zz_offboard_loose for delete using (true)`);
+    try {
+      await expect(
+        deleteTenant(t.db, { tenantId: A, ...OPS, clock, files, outside: outside() }),
+      ).rejects.toThrow('policy other than the standard one');
+    } finally {
+      await root.query('drop table platform.zz_offboard_loose');
+    }
+    expect(await refusal(deleteTenant(t.db, { tenantId: A, ...OPS, clock, outside: outside() }))).toBe(
+      'files_unavailable',
+    );
+    // nothing moved: still step 4, rows and files still there
+    const row = await root.query('select offboarding_step from platform.tenant where id = $1', [A]);
+    expect(row.rows[0].offboarding_step).toBe(4);
+    expect((await files.list(A, '')).length).toBeGreaterThan(0);
+  });
+
+  it('the deletion role holds nothing on the shared iam tables (no row security there): every DELETE is refused', async () => {
+    const deleter = await t.raw('crm_deleter');
+    for (const table of [
+      'iam.identity_tenant',
+      'iam.identity',
+      'iam.identity_email',
+      'iam.identity_credential',
+      'iam.webauthn_challenge',
+      'iam.login_challenge',
+    ]) {
+      await deleter.query('begin');
+      await deleter.query(`select set_config('app.tenant_id', $1, true)`, [A]);
+      const code = await deleter.query(`delete from ${table}`).then(
+        () => 'ok',
+        (e: { code?: string }) => e.code,
+      );
+      await deleter.query('rollback');
+      expect(code, table).toBe('42501');
+    }
+  });
+
+  it('a crash after some tables, then a re-run: the tenant is a tombstone with only the kept rows', async () => {
+    const actor = { tenantId: A, ...OPS, clock, files, outside: outside() };
+    await expect(deleteTenant(t.db, { ...actor, faultAfterTables: 40 })).rejects.toThrow('injected fault');
+    const half = await rowsByTable(A);
+    expect(keptOnly(half).length).toBeGreaterThan(0); // really half way: rows are left
+    expect((await root.query('select state from platform.tenant where id = $1', [A])).rows[0].state).toBe(
+      'offboarding',
+    );
+    const report = await deleteTenant(t.db, actor);
+    expect(report.alreadyDeleted).toBe(false);
+    // pending: the recorded people with no link to another tenant (the shared person is not one of them)
+    const started = await root.query(
+      `select data from platform.tenant_offboarding_event where tenant_id = $1 and action = 'offboarding.deletion_started'`,
+      [A],
+    );
+    const recorded: string[] = started.rows[0].data.identities;
+    expect(recorded).toEqual(expect.arrayContaining([onlyA.identityId, shared.identityId]));
+    const elsewhere = await root.query(
+      'select distinct identity_id from iam.identity_tenant where identity_id = any($1) and sign_in_tenant <> $2',
+      [recorded, A],
+    );
+    expect(elsewhere.rows.map((r) => r.identity_id)).toContain(shared.identityId);
+    expect(report.identitiesPending).toBe(recorded.length - elsewhere.rows.length);
+    // and a third run changes nothing
+    expect((await deleteTenant(t.db, actor)).alreadyDeleted).toBe(true);
+
+    const after = await rowsByTable(A);
+    expect(keptOnly(after)).toEqual([]);
+    // the kept records are exactly what they were, plus the offboarding events of step 5
+    for (const [k, n] of Object.entries(aKeptBefore))
+      if (k !== 'platform.tenant_offboarding_event') expect(after[k]).toBe(n);
+    expect(after['platform.tenant_offboarding_event']).toBeGreaterThan(
+      aKeptBefore['platform.tenant_offboarding_event'] ?? 0,
+    );
+    // by foreign key: only the kept tables, and the sign-in index row that waits for the identity decision
+    expect(keptOnly(await rowsByTenantForeignKey(A))).toEqual(['iam.identity_tenant.sign_in_tenant']);
+    expect(
+      Number(
+        (await root.query('select count(*) as n from platform.zz_offboard_later where tenant_id = $1', [B]))
+          .rows[0].n,
+      ),
+    ).toBe(1);
+    const tomb = await root.query(
+      'select state, deleted_at, offboarding_step from platform.tenant where id = $1',
+      [A],
+    );
+    expect(tomb.rows[0]).toMatchObject({ state: 'deleted', offboarding_step: 5 });
+    expect(tomb.rows[0].deleted_at).not.toBeNull();
+    // files and the Unite credential are gone; identity rows are left for the owner's decision (none deleted)
+    expect(await files.list(A, '')).toEqual([]);
+    await expect(secrets.reveal(uniteRef as never)).rejects.toMatchObject({ code: 'not_found' });
+    const ids = await root.query('select id from iam.identity where id = any($1) order by id', [
+      [onlyA.identityId, shared.identityId],
+    ]);
+    expect(ids.rows.length).toBe(2);
+  });
+
+  it('another tenant is untouched: every row, its files and its route', async () => {
+    expect(await rowsByTable(B)).toEqual(bBefore);
+    expect(await files.list(B, '')).toEqual(['exports/keep-b/marker.txt']);
+    const sign = (body: string) => `sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}`;
+    const body = JSON.stringify({
+      object: 'page',
+      entry: [
+        { id: PAGE_B, changes: [{ field: 'leadgen', value: { leadgen_id: 'lead-b-1', page_id: PAGE_B } }] },
+      ],
+    });
+    const res = await fetch(`${api.base}/webhooks/meta`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(body) },
+      body,
+    });
+    expect(res.status).toBe(200);
+    const stored = await root.query('select count(*)::int as n from inbound.inbox where tenant_id = $1', [B]);
+    expect(stored.rows[0].n).toBeGreaterThan(0);
+  });
+
+  it('an inbound webhook for the deleted tenant is parked, not processed', async () => {
+    const sign = (body: string) => `sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}`;
+    const body = JSON.stringify({
+      object: 'page',
+      entry: [
+        { id: PAGE_A, changes: [{ field: 'leadgen', value: { leadgen_id: 'lead-a-1', page_id: PAGE_A } }] },
+      ],
+    });
+    const res = await fetch(`${api.base}/webhooks/meta`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(body) },
+      body,
+    });
+    expect(res.status).toBe(200);
+    const parked = await root.query(
+      `select count(*)::int as n from inbound.parked_notification where system = 'meta_leadgen' and external_id = $1`,
+      [PAGE_A],
+    );
+    expect(parked.rows[0].n).toBe(1);
+    const inbox = await root.query('select count(*)::int as n from inbound.inbox where tenant_id = $1', [A]);
+    expect(inbox.rows[0].n).toBe(0);
+    const work = await root.query('select count(*)::int as n from platform.work_item where tenant_id = $1', [
+      A,
+    ]);
+    expect(work.rows[0].n).toBe(0);
+  });
+
+  it('the tombstone: never provisioned, restored or moved into again; every request answers like an unknown tenant', async () => {
+    // the id cannot be provisioned again: the row stays, so a new tenant row with that id is a unique violation
+    await expect(
+      t.db.withProvisioner(A, (tx) =>
+        tx.db.insertInto('platform.tenant').values({ id: A, name: 'Again', country_code: 'AE' }).execute(),
+      ),
+    ).rejects.toMatchObject({ code: '23505' });
+    await expect(
+      assertResumable(t.db, keys, { tenantId: A, adminEmail: `again-${seq}@example.invalid` }),
+    ).rejects.toMatchObject({ code: 'not_resumable' });
+    const deps = { db: t.db, clock, registry, files };
+    await expect(
+      restoreTenant(deps, { tenantId: A, exportId: uuidv7(), confirm: true, ...OPS }),
+    ).rejects.toMatchObject({ code: 'tenant_deleted' });
+    await expect(
+      moveTenant(deps, { fromTenantId: B, exportId: uuidv7(), toTenantId: A, confirm: true, ...OPS }),
+    ).rejects.toMatchObject({ code: 'tenant_deleted' });
+    // a cookie for the deleted tenant and one for a tenant that never existed get the same answer
+    const deleted = await fetch(
+      `${api.base}/v1/locations`,
+      withSession(`s1.${A}.${randomBytes(32).toString('base64url')}`),
+    );
+    const unknown = await fetch(
+      `${api.base}/v1/locations`,
+      withSession(`s1.${uuidv7()}.${randomBytes(32).toString('base64url')}`),
+    );
+    expect(deleted.status).toBe(unknown.status);
+    expect(((await deleted.json()) as { code: string }).code).toBe(
+      ((await unknown.json()) as { code: string }).code,
+    );
+  });
+});
+
+// ====================================================================================================================
+describe('the kept tables are the same everywhere', () => {
+  it('KEPT_TABLES equals the tenant tables the deletion role cannot delete from (migration and procedure), and the catalog', async () => {
+    const r = await root.query<{ name: string }>(
+      `select n.nspname || '.' || c.relname as name
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema', 'graphile_migrate')
+          and exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped)
+          and not has_table_privilege('crm_deleter', c.oid, 'DELETE')
+        order by 1`,
+    );
+    expect(r.rows.map((x) => x.name)).toEqual([...KEPT_TABLES].sort());
+    // the procedure future migrations use keeps the same list
+    const proc = await root.query<{ src: string }>(
+      `select prosrc as src from pg_proc where oid = 'platform.protect_tenant_table(regclass)'::regprocedure`,
+    );
+    for (const table of KEPT_TABLES) expect(proc.rows[0]?.src).toContain(`'${table}'`);
+    // the catalog check's list (tools/checks/db-catalog.ts DELETER_KEPT, not exported: read from its source)
+    const catalog = readFileSync('tools/checks/db-catalog.ts', 'utf8');
+    const block = /const DELETER_KEPT = \[([^\]]*)\]/.exec(catalog)?.[1] ?? '';
+    const deleterKept = [...block.matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map((m) => m[1]);
+    expect(deleterKept.sort()).toEqual([...KEPT_TABLES].sort());
+  });
+});

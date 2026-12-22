@@ -36,7 +36,7 @@ export const clean = (d: Details) => ({
 export const digitsOnly = (text: string): string => text.replace(/\D/g, '').slice(0, 6);
 
 export type StartFailure =
-  | { kind: 'not_offered' } // the country is no longer on the server's list
+  | { kind: 'not_offered'; others: { field: string; code: string }[] } // the country is no longer on the server's list; `others`: what else came with it
   | { kind: 'fields'; fields: { field: string; code: string }[] }
   | { kind: 'rate_limited'; retryAfterS: number | null }
   | { kind: 'offline' }
@@ -48,7 +48,10 @@ export function readStartFailure(e: unknown): StartFailure {
   if (e.status === 429) return { kind: 'rate_limited', retryAfterS: e.retryAfter };
   if (e.status === 400) {
     if (e.fieldErrors.some((f) => f.field === 'country' && f.code === 'not_offered'))
-      return { kind: 'not_offered' };
+      return {
+        kind: 'not_offered',
+        others: e.fieldErrors.filter((f) => !(f.field === 'country' && f.code === 'not_offered')),
+      };
     if (e.fieldErrors.length) return { kind: 'fields', fields: e.fieldErrors };
   }
   return { kind: 'other', error: e };
@@ -65,12 +68,12 @@ export function serverCodes(f: StartFailure | null): { codes: ServerCodes; lefto
   const codes: ServerCodes = {};
   if (f?.kind === 'not_offered') codes.country = 'not_offered';
   let leftover = false;
-  if (f?.kind === 'fields')
-    for (const { field, code } of f.fields) {
-      const own = API_FIELD[field];
-      if (own) codes[own] ??= code;
-      else leftover = true;
-    }
+  const rest = f?.kind === 'fields' ? f.fields : f?.kind === 'not_offered' ? f.others : [];
+  for (const { field, code } of rest) {
+    const own = API_FIELD[field];
+    if (own) codes[own] ??= code;
+    else leftover = true;
+  }
   return { codes, leftover };
 }
 

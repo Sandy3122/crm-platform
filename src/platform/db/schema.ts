@@ -27,6 +27,19 @@ export interface TenantTable {
   last_restore_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** M11-12: the export id the last restore loaded (an id only) */
   last_restore_export: ColumnType<string | null, string | null | undefined, string | null>;
+  /** M11-14: the offboarding step recorded last (1..5); null when not offboarding (written by the offboarding tool) */
+  offboarding_step: ColumnType<number | null, number | null | undefined, number | null>;
+  /** M11-14: the support ticket of the verified offboarding request (a code) */
+  offboarding_ticket: ColumnType<string | null, string | null | undefined, string | null>;
+  offboarding_requested_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** M11-14: the export (step 3) the tenant took out; an id only */
+  offboarding_export_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** M11-14: SHA-256 (hex) of the export manifest the tenant admin confirmed receiving (step 4) */
+  offboarding_receipt_sha256: ColumnType<string | null, string | null | undefined, string | null>;
+  /** M11-14: deletion is refused before this time (the confirmation + 30 days, platform clock) */
+  offboarding_wait_until: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** M11-14: when the deletion finished and the tenant became a tombstone */
+  deleted_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 export interface LocationTable {
@@ -401,6 +414,8 @@ export interface WorkItemTable {
   dedupe_key: string | null;
   runs_in_maintenance: boolean;
   runs_when_suspended: boolean;
+  /** M11-14 (PADR-031 Stage 08): copied from the kind; an offboarding tenant's items run only when true */
+  runs_when_offboarding: Generated<boolean>;
   not_before: Timestamp;
   drop_after: Timestamp | null;
   state: Generated<WorkState>;
@@ -583,6 +598,19 @@ export interface TenantExportTable {
   /** jsonb: read as an object, written as its JSON text */
   manifest: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
   error_code: string | null;
+}
+
+/** M11-14 (PADR-031): what each offboarding step did (codes, ids, counts); insert-only, kept after the deletion */
+export interface TenantOffboardingEventTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  at: Date;
+  step: number;
+  action: string;
+  operator: string | null;
+  ticket: string | null;
+  /** jsonb: read as an object, written as its JSON text */
+  data: ColumnType<Record<string, unknown>, string | undefined, never>;
 }
 
 /** M11-06 (PADR-097): renewal reminders sent, once per (bundle, offset); written by the daily sweep */
@@ -2201,6 +2229,7 @@ export interface DB {
   'platform.billing_notice': BillingNoticeTable;
   'platform.tenant_bundle_payment': TenantBundlePaymentTable;
   'platform.tenant_export': TenantExportTable;
+  'platform.tenant_offboarding_event': TenantOffboardingEventTable;
   'platform.audit_log': AuditLogTable;
   'platform.idempotency_record': IdempotencyRecordTable;
   'inbound.route': InboundRouteTable;

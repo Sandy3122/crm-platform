@@ -14,6 +14,7 @@ const APP_ROLES = [
   'crm_provisioner',
   'crm_eraser',
   'crm_connector',
+  'crm_deleter',
 ] as const;
 const SKIP_SCHEMAS = ['pg_catalog', 'information_schema', 'graphile_migrate', 'pg_toast'];
 
@@ -86,8 +87,9 @@ const APPROVED_POLICIES: Approved[] = [
     policy: 'provisioner_lifecycle',
     cmd: 'w',
     roles: ['crm_provisioner'],
-    qual: "((id = platform.current_tenant_id()) AND (state = ANY (ARRAY['provisioning'::text, 'active'::text, 'suspended'::text])))",
-    check: "(state = ANY (ARRAY['active'::text, 'suspended'::text]))",
+    qual: "((id = platform.current_tenant_id()) AND (state = ANY (ARRAY['provisioning'::text, 'active'::text, 'suspended'::text, 'offboarding'::text])))",
+    check: "(state = ANY (ARRAY['active'::text, 'suspended'::text, 'offboarding'::text, 'deleted'::text]))",
+    // M11-14: offboarding moves active/suspended -> offboarding -> deleted; the guard trigger allows only those pairs
     // must stay restrictive (tenant_self would otherwise allow any state change); the legal old -> new pairs of state
     // and mode are enforced by the tenant_lifecycle_guard trigger (M11-08, PADR-031)
     permissive: false,
@@ -164,6 +166,7 @@ const DISPATCHER_COLUMNS: Record<string, { select: string[]; update: string[] }>
       'ordering_key',
       'runs_in_maintenance',
       'runs_when_suspended',
+      'runs_when_offboarding',
       'not_before',
       'drop_after',
       'state',
@@ -228,6 +231,17 @@ const ERASER_COLUMNS: Record<string, { select: string[]; delete: boolean }> = {
   'inbound.whatsapp_consent': { select: ['contact_wa_id'], delete: true },
 };
 
+// Offboarding deletion role (M11-14, owner-approved 2026-12-22): DELETE on every tenant table except the ones kept
+// after a tenant is deleted, and nothing else anywhere: no table-level or column SELECT, INSERT or UPDATE, and no right
+// on the shared iam tables (they have no row security, so a grant there would not be bounded to one tenant).
+const DELETER_KEPT = [
+  'platform.tenant_bundle',
+  'platform.tenant_invoice',
+  'platform.tenant_bundle_payment',
+  'platform.retention_hold',
+  'platform.tenant_offboarding_event',
+];
+
 // Append-only for the application: no UPDATE or DELETE (PADR-030 Stage 03, PADR-042).
 const APPEND_ONLY = [
   'contact.consent', // M1-04, 05f §7.1 #11: consent is append-only; only the erasure role deletes (M1-09)
@@ -241,6 +255,7 @@ const APPEND_ONLY = [
   'platform.inquiry_link', // S17-14: how an Inquiry was linked, never rewritten
   'platform.referral_close', // S17-14: a closed referral month is never rewritten
   'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence
+  'platform.tenant_offboarding_event', // M11-14: the record of each offboarding step, never rewritten
 ];
 
 // Never rewritten (no UPDATE for crm_app) but deleted by a retention pruner, so DELETE is allowed (PADR-084).
@@ -452,6 +467,7 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
       // route; crm_app and every other role may not. crm_connector may touch only the listed tables.
       for (const role of APP_ROLES) {
         for (const priv of ['INSERT', 'UPDATE', 'DELETE']) {
+          if (role === 'crm_deleter') continue; // its own rule below
           const has = (
             await db.query(
               `select has_table_privilege($1, $2::regclass, $3)
@@ -574,6 +590,28 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
         if (c.upd) fail(`${tableId}.${c.attname}: crm_eraser UPDATE`);
         if (c.ins) fail(`${tableId}.${c.attname}: crm_eraser INSERT`);
       }
+      // deleter: DELETE exactly on the tenant tables that are not kept, nothing else (M11-14)
+      for (const priv of ['SELECT', 'INSERT', 'UPDATE']) {
+        const any = (
+          await db.query(`select has_any_column_privilege('crm_deleter', $1::regclass, $2) as h`, [
+            tableId,
+            priv,
+          ])
+        ).rows[0].h;
+        if (any) fail(`${tableId}: crm_deleter has ${priv}`);
+      }
+      const hasTenantId = (
+        await db.query(
+          `select exists (select 1 from pg_attribute where attrelid = $1::regclass and attname = 'tenant_id'
+                            and not attisdropped) as h`,
+          [tableId],
+        )
+      ).rows[0].h;
+      const deleterShould = hasTenantId && !DELETER_KEPT.includes(tableId);
+      const deleterDelete = (
+        await db.query(`select has_table_privilege('crm_deleter', $1::regclass, 'DELETE') as h`, [tableId])
+      ).rows[0].h;
+      if (deleterDelete !== deleterShould) fail(`${tableId}: crm_deleter DELETE=${deleterDelete}`);
       // provisioner creates rows but never reads tenant data. platform.plan is the plan catalogue (PADR-097), not
       // tenant data: the override guard on platform.tenant_plan reads it as the writer.
       if (t.name !== 'platform.tenant' && t.name !== 'iam.identity' && t.name !== 'platform.plan') {

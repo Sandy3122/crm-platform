@@ -40,6 +40,15 @@ export interface EraserTx {
   readonly db: Tx;
 }
 
+/**
+ * The deletion role's view (PADR-031 step 5, M11-14): inside one offboarded tenant's context, deletes that tenant's rows
+ * (and the identity rows of people who belonged to no other tenant). DELETE only: it reads no tenant column.
+ */
+export interface DeleterTx {
+  readonly tenantId: string;
+  readonly db: Tx;
+}
+
 export type Isolation = 'read committed' | 'repeatable read' | 'serializable';
 export interface TxOptions {
   isolation?: Isolation;
@@ -111,6 +120,7 @@ export class Database {
   readonly #router: Kysely<DB>;
   readonly #eraser: Kysely<DB>;
   readonly #connector: Kysely<DB>;
+  readonly #deleter: Kysely<DB>;
 
   constructor(cfg: Config['db']) {
     this.#app = makePool(cfg, cfg.app, 'app');
@@ -119,6 +129,7 @@ export class Database {
     this.#router = makePool(cfg, cfg.router, 'router');
     this.#eraser = makePool(cfg, cfg.eraser, 'eraser');
     this.#connector = makePool(cfg, cfg.connector, 'connector');
+    this.#deleter = makePool(cfg, cfg.deleter, 'deleter');
   }
 
   /** BEGIN → tenant context (local to this transaction) → fn → COMMIT; ROLLBACK on error. */
@@ -179,8 +190,22 @@ export class Database {
     });
   }
 
+  /**
+   * Deletion role (crm_deleter) inside one tenant's context (PADR-031 step 5, M11-14). Only the offboarding tool's
+   * deletion step calls it (src/platform/tenancy/offboarding.ts); its grants are DELETE on the tenant tables a deleted
+   * tenant does not keep, and the identity rows' ids (migration of M11-14).
+   */
+  withDeleter<T>(tenantId: string, fn: (tx: DeleterTx) => Promise<T>, opts?: TxOptions): Promise<T> {
+    if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
+    return run(this.#deleter, opts, async (trx) => {
+      await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
+      return fn({ tenantId, db: trx });
+    });
+  }
+
   async close(): Promise<void> {
     await Promise.all([
+      this.#deleter.destroy(),
       this.#eraser.destroy(),
       this.#connector.destroy(),
       this.#app.destroy(),

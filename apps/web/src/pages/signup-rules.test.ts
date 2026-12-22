@@ -8,6 +8,7 @@ import {
   digitsOnly,
   readStartFailure,
   readVerifyFailure,
+  serverCodes,
   waitFor,
   waitWords,
 } from './signup-rules';
@@ -58,7 +59,19 @@ describe('the code step', () => {
       ),
     ).toEqual({
       kind: 'not_offered',
+      others: [],
     });
+    // the other field errors that come with a refused country are kept, and shown on their fields
+    const both = readStartFailure(
+      problem(400, 'validation', {
+        fieldErrors: [
+          { field: 'country', code: 'not_offered' },
+          { field: 'email', code: 'format' },
+        ],
+      }),
+    );
+    expect(both).toEqual({ kind: 'not_offered', others: [{ field: 'email', code: 'format' }] });
+    expect(serverCodes(both).codes).toEqual({ country: 'not_offered', email: 'format' });
     expect(
       readStartFailure(problem(400, 'validation', { fieldErrors: [{ field: 'email', code: 'format' }] }))
         .kind,

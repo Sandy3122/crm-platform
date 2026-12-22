@@ -495,7 +495,7 @@ Gap (patient safety, found by the M11 independent review, 2026-12-22): restore a
 reminders. Follow-up for the B11 drill (M14) and on the owner list (`docs/status/M11-CLOSE.md`).
 
 ## M11-14 Offboarding with the human gate
-Status: todo · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
+Status: done (Claude Code, branch `m11-14-offboarding`; catalog entries in commit abd1ca8b, migration committed as 000071) · Depends on: M11-13 · Migration: yes · Decisions: PADR-031 (:374, :386-389), 045, 048, 081, 097
 Steps: the work queue gains a declared `runs_when_offboarding` (claim and `runnableTenantIds` serve `offboarding`
 tenants only for kinds that declare it: export and purge), with fencing tests. A deletion role with its grants
 (db-catalog change, authorised). `tools/ops/offboard-tenant.ts`, five steps, each refused until the previous one is
@@ -505,11 +505,60 @@ step 3 manifest, then the 30-day wait; (5) deletion, resumable and idempotent: t
 through the deletion role), export files, identity rows linked only to that tenant, caches and search entries;
 WhatsApp connection removed (Gallabox webhook and secret); Unite credentials revoked; routing entries removed (later
 inbound parked); invoice records kept (PADR-097); tombstone (state deleted, id never reused), 404 for everything.
-- [ ] Each step refuses to run out of order or before the wait ends (controllable clock).
-- [ ] A crash halfway through step 5 and a re-run finishes with the same result.
-- [ ] After step 5 no tenant-scoped table holds a row of that tenant (catalogue-driven) except kept invoices, and its id
+- [x] Each step refuses to run out of order or before the wait ends (controllable clock).
+- [x] A crash halfway through step 5 and a re-run finishes with the same result.
+- [x] After step 5 no tenant-scoped table holds a row of that tenant (catalogue-driven) except kept invoices, and its id
   cannot be provisioned again; another tenant's data is untouched.
-- [ ] An inbound webhook for the deleted tenant is parked, not processed.
+- [x] An inbound webhook for the deleted tenant is parked, not processed.
+Done 2026-12-22. Evidence: `test/offboarding.test.ts` (9 tests, failed before the code, green after): steps out of order
+and one second before the wait refused, the database guard refuses a skipped step; a retention hold blocks steps 1 and 5;
+while offboarding an admin reads and downloads the export and is refused everything else (403 `tenant_suspended`), a
+non-admin's session ended and a service client disabled; a kind without `runs_when_offboarding` is not claimed, the export
+kind is; a fault after 40 tables then a re-run (and a third run) leaves only the kept rows, by every table with
+`tenant_id` and by every foreign key to `platform.tenant` in `pg_constraint`; the other tenant's rows, files and Meta
+route unchanged; a Meta webhook for the deleted tenant's Page parked, no inbox row or work; the tombstone refuses
+provisioning the id again (unique), `--resume`, restore and move (`tenant_deleted`), and its cookie gets the same answer
+as an unknown tenant's. `test/proofs/a1-m11-offboarding.test.ts` (A1 for the new table). Neighbours green: lifecycle,
+suspension, maintenance, export, restore, A3, A1 (api, M11), A10 webhook, service-client lifecycle, dev seed. Full suite
+(360 files, 5880 tests) was green except the catalog check's own test, which then waited for the catalog entries; they
+are in (commit abd1ca8b) and the migration is committed as 000071, so that test passes now.
+The deletion refuses to start if any table with `tenant_id` lacks forced row security (a DELETE without WHERE relies on it).
+Review fixes (isolation and migration reviews, 2026-12-22): crm_deleter holds nothing on the shared iam tables (they
+have no row security; a test shows every DELETE there refused) — identity rows are recorded and counted, not deleted,
+until the owner decides (gates forbid SECURITY DEFINER); the guard freezes each record column outside its own step
+(test: wait, receipt, export, deleted_at, ticket refused at step 4) and refuses step 2 without the freeze;
+`protect_tenant_table` grants DELETE to crm_deleter (test: a later table is purged); the deletion refuses before
+touching anything when a tenant table has a wider policy or the role cannot delete it (test), when no files helper is
+configured while exports exist (test), or when the receipt no longer matches; queued work is dropped first; re-runs
+remove secrets a crash left (Gallabox, Meta Pages); Meta Cloud WhatsApp secrets removed, its webhook by hand (runbook);
+work_item is locked before tenant. Deploy note: the role bootstrap runs before migrate in every environment.
+Built: migration (schema 71, after 000070): offboarding columns on `platform.tenant` (step, ticket, export id, receipt checksum, wait
+end, deleted_at), the lifecycle guard extended to the five steps and the two new state changes (freeze, tombstone), the
+`provisioner_lifecycle` policy widened to `offboarding` and `deleted`; `platform.tenant_offboarding_event` (tenant table,
+app SELECT, provisioner INSERT); `work_item.runs_when_offboarding`; role `crm_deleter` (bootstrap, no bypass, DELETE on
+every tenant table except the kept list, nothing on iam). `src/platform/tenancy/offboarding.ts` (the steps, deletion
+order from `pg_constraint`, children first), `src/app/offboarding.ts` (Gallabox `removeConnection`, Meta `removeMetaPage`,
+Unite secret removal), `withDeleter` in `src/platform/db`, `tools/ops/offboard-tenant.ts`, runbook
+`docs/runbooks/offboard-tenant.md`.
+Decisions taken (no accepted decision changed): progress lives in columns on `platform.tenant` (no new non-tenant
+table); deletion runs in the operator command, not as a work kind, so `runnableTenantIds` is unchanged; the offboarding
+refusal reuses 403 `tenant_suspended` (a new Problem code would trip the breaking-change check); a deleted tenant
+answers 401 like an unknown one; kept: invoices, bundles, payments, retention holds, the offboarding record; identity rows
+wait for the owner (see Gaps); there is no cache store to clear and search rows are tenant rows.
+Gaps: identities of a deleted tenant stay until M12; the clinic's data is gone, the people's sign-in e-mails remain
+(iam.identity, identity_tenant, identity_email, identity_credential, webauthn_challenge). No role holds DELETE on those
+tables today (only crm_app on login_challenge, for expired codes), and the shared iam tables have no row security, so a
+grant would reach every tenant; a SECURITY DEFINER function or row security on iam was ruled out for this task
+(coordinator, 2026-12-22). The people concerned are recorded at step 5 (ids only, `offboarding.deletion_started`).
+**Follow-up for M12:** remove a deleted tenant's identity links and the identities left with no tenant (with their
+e-mails, credentials and challenges; operators untouched), through row security on iam or another reviewed path.
+**Follow-ups for M12 (re-check, 2026-12-22):** secrets held by pending WhatsApp and Meta setup requests (the request
+tables of 000039 and 000040) are not removed at step 5; with no files helper and no export rows, other files under the
+tenant's folder may stay. The step-5 output counts only people with no other tenant as pending (`identities pending`).
+No cancel of an offboarding before step 5; each table is deleted in one statement (no batching, fine at today's
+sizes); the Gallabox and Meta removals are proven through their adapters' existing tests, not against the live
+providers; catalog entries (policy text, dispatcher column, the deleter role rules) are applied (commit abd1ca8b).
+Outside messaging follow-up (2026-12-22, `test/offboarding-outside.test.ts`, 8 tests, real adapters against the local Gallabox and Meta Graph fakes): step 5 deletes tenant A's Gallabox webhook at the provider (only A's), unsubscribes only A's Page at Meta, removes every secret of A (Gallabox key pair, Page token, Meta Cloud token), leaves no route or connection row of A; tenant B's webhook, Page subscription, secrets, routes and connections are untouched and no call was made for B; run on its own, a Gallabox number's row stays (marked removed, disconnected routes: released, not deleted) and the Meta Cloud row stays with its secret gone (webhook by hand, as the runbook says); a store that fails between 'marked removed' and the secret delete leaves orphans that the re-run removes without calling the providers again; a tenant with connections but no secret store or Meta app is refused, one with none passes. Not covered: the real Gallabox and Meta endpoints; the Graph host is rewritten to the fake in the test because the offboarding options carry no base URL.
 Note from the M11-06 migration review: `platform.tenant_invoice` keeps foreign keys to `platform.tenant` and to
 `platform.tenant_bundle`, so offboarding must keep the tenant row and the bundles (or a later migration relaxes those
 keys); an invoice stores no snapshot of whom it was for and identifies only by `tenant_id` after deletion.
@@ -631,6 +680,7 @@ Tests: `signup-rules.test.ts` (12); `tests/signup.spec.ts` (3, run once locally 
 milestone close). Gap: the server gives one 401 for wrong, used and expired codes, so "expired" has no own state.
 ui-reviewer: MERGE AFTER FIXES (2026-12-22), fixed: toast queue (nothing dropped, last three shown), toast region a top layer and landmark (F6/Alt+T, Escape, focus returns), toast store test, bad code said on the Code field (also sign-in), focus after refusals/resend/empty submit, per-field server errors with an options re-read after `not_offered`, toasts cleared on sign-out, one Toaster in the gallery; All JS 555.87 kB. M11-16 stays in progress until the re-review and and the browser spec of parts A to C passed at the
 milestone close.
+Follow-up m11-16d (2026-12-22): a refused "Send a new code" on the code step (country no longer offered, field errors, rate limit) now clears the old wrong-code message, says the refusal in the summary with the way back ("Change details") and focuses it; field errors that come with `not_offered` are kept; tests: 1 unit case, `signup.spec.ts` now 4 (passed locally once); All JS 556.19 kB (limit 560).
 
 ## M11-17 Exit: signup-to-first-message, proofs and close
 Status: built 2026-12-22 (Claude Code, branch `m11-17-exit`); the independent review, the browser run and the release

@@ -1,0 +1,722 @@
+// Offboarding with the human gate (PADR-031 steps 1-5, M11-14; PADR-045, 048, 081, 097). A person's decision, never
+// automatic: only a platform operator runs these, through tools/ops/offboard-tenant.ts, with an operator handle and a
+// ticket (short codes). Each step is refused until the previous one is recorded on the tenant row:
+//   1 request  the verified request; refused while a retention hold is open
+//   2 freeze   state offboarding (service clients disabled, staff sessions other than the admins' ended; the claim then
+//              serves only the export kinds, the API only the export routes to admins)
+//   3 export   the PADR-030 export, queued for the tenant admin the operator names; the files reach the admin only
+//              through the API (the file gate)
+//   4 confirm  the admin's confirmation of receipt: the SHA-256 of the manifest they downloaded must equal the step 3
+//              export's; then the 30-day wait (platform clock)
+//   5 delete   refused before the wait ends or while a hold is open; resumable and idempotent: outside systems first
+//              (while their ids are still in rows), the tenant's files, every tenant table children first (one table per
+//              transaction, through the deletion role), identity rows of people with no other tenant, then the tombstone
+//              (state deleted). Kept: the tenant row, bundles, invoices and payments (PADR-097), retention holds and the
+//              offboarding events.
+// Three layers say the same order: here (OffboardingRefused before any write), the write itself (it names the step and
+// state it expects), and the database (provisioner_lifecycle and tenant_lifecycle_guard, migration of M11-14).
+// Every step writes one row into platform.tenant_offboarding_event (codes, ids and counts only), which outlives the
+// tenant's own audit trail. Nothing here logs or prints a name, an address or a number.
+import { type Clock, systemClock } from '../clock/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
+import {
+  EXPORT_PERMISSIONS,
+  type ExportManifest,
+  manifestDigest,
+  readExport,
+  requestExport,
+} from '../export/core.ts';
+import type { Files } from '../files/index.ts';
+import { isUuid, uuidv7 } from '../ids.ts';
+import {
+  ADMIN_TIER_PERMISSIONS,
+  createAccess,
+  platformPermissions,
+  tenantWideHolders,
+} from '../policy/index.ts';
+import type { WorkRegistry } from '../work/index.ts';
+import { lifecycleLock } from './lifecycle.ts';
+
+/** PADR-031 step 4: the waiting period after the admin confirms the export (owner default, 2026-12-22) */
+export const OFFBOARDING_WAIT_DAYS = 30;
+const DAY_MS = 86_400_000;
+const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/** The rows a deleted tenant keeps (PADR-097: the invoice records; PADR-042: holds; PADR-031: the exit record). */
+export const KEPT_TABLES: readonly string[] = [
+  'platform.tenant_bundle',
+  'platform.tenant_invoice',
+  'platform.tenant_bundle_payment',
+  'platform.retention_hold',
+  'platform.tenant_offboarding_event',
+];
+
+export type OffboardingRefusal =
+  | 'unknown_tenant'
+  | 'out_of_order'
+  | 'retention_hold'
+  | 'not_export_admin'
+  | 'export_not_ready'
+  | 'checksum_mismatch'
+  | 'waiting_period'
+  | 'work_in_flight'
+  | 'outside_failed'
+  | 'files_unavailable';
+
+export class OffboardingRefused extends Error {
+  readonly code: OffboardingRefusal;
+  constructor(code: OffboardingRefusal) {
+    super(`offboarding refused: ${code}`);
+    this.code = code;
+    this.name = 'OffboardingRefused';
+  }
+}
+
+export interface OffboardingActor {
+  tenantId: string;
+  /** the operator's handle, never a name or an e-mail address */
+  operator: string;
+  /** the support ticket of the verified request */
+  ticket: string;
+  clock?: Clock;
+}
+
+export interface OffboardingStatus {
+  state: 'provisioning' | 'active' | 'suspended' | 'offboarding' | 'deleted';
+  mode: 'normal' | 'maintenance';
+  step: number | null;
+  exportId: string | null;
+  receiptSha256: string | null;
+  waitUntil: Date | null;
+  deletedAt: Date | null;
+}
+
+function checkActor(a: OffboardingActor): void {
+  if (!isUuid(a.tenantId)) throw new OffboardingRefused('unknown_tenant');
+  if (!CODE.test(a.operator) || !CODE.test(a.ticket))
+    throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
+}
+
+/** The tenant's lifecycle and offboarding columns, read as the provisioning role (its own row only); null when none. */
+export async function offboardingStatus(db: Database, tenantId: string): Promise<OffboardingStatus | null> {
+  if (!isUuid(tenantId)) return null;
+  const r = await db.withProvisioner(tenantId, (tx) =>
+    tx.db
+      .selectFrom('platform.tenant')
+      .select([
+        'state',
+        'mode',
+        'offboarding_step',
+        'offboarding_export_id',
+        'offboarding_receipt_sha256',
+        'offboarding_wait_until',
+        'deleted_at',
+      ])
+      .where('id', '=', tenantId)
+      .executeTakeFirst(),
+  );
+  if (!r) return null;
+  return {
+    state: r.state,
+    mode: r.mode,
+    step: r.offboarding_step,
+    exportId: r.offboarding_export_id,
+    receiptSha256: r.offboarding_receipt_sha256,
+    waitUntil: r.offboarding_wait_until,
+    deletedAt: r.deleted_at,
+  };
+}
+
+/** The status, refusing an unknown or deleted tenant (a deleted one answers like an unknown one). */
+async function liveStatus(db: Database, tenantId: string): Promise<OffboardingStatus> {
+  const s = await offboardingStatus(db, tenantId);
+  if (!s || s.state === 'deleted' || s.state === 'provisioning')
+    throw new OffboardingRefused('unknown_tenant');
+  return s;
+}
+
+/** Whether the tenant has an open retention hold (read as the tenant; hold rows are never deleted). */
+export async function hasOpenHold(db: Database, tenantId: string): Promise<boolean> {
+  const r = await db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('platform.retention_hold')
+      .select('id')
+      .where('released_at', 'is', null)
+      .limit(1)
+      .executeTakeFirst(),
+  );
+  return r !== undefined;
+}
+
+/** One offboarding event, as the provisioning role (insert only, no RETURNING: that role reads no tenant rows). */
+async function recordEvent(
+  tx: TenantTx,
+  e: {
+    at: Date;
+    step: number;
+    action: string;
+    operator: string | null;
+    ticket: string | null;
+    data?: object;
+  },
+): Promise<void> {
+  await tx.db
+    .insertInto('platform.tenant_offboarding_event')
+    .values({
+      at: e.at,
+      step: e.step,
+      action: e.action,
+      operator: e.operator,
+      ticket: e.ticket,
+      data: JSON.stringify(e.data ?? {}),
+    })
+    .execute();
+}
+
+const touched = (r: { rows: unknown[] }) => r.rows.length === 1;
+
+/** A write the database refused as an illegal transition (guard trigger or policy) is the same answer as ours. */
+function asRefusal(e: unknown): never {
+  if ((e as { code?: unknown }).code === '23514' || (e as { code?: unknown }).code === '42501')
+    throw new OffboardingRefused('out_of_order');
+  throw e;
+}
+
+// ---- step 1 -----------------------------------------------------------------------------------------------------------
+
+/** Step 1: the verified request. Active or suspended, normal mode, no step yet, no open hold. A repeat changes nothing. */
+export async function requestOffboarding(
+  db: Database,
+  a: OffboardingActor,
+): Promise<{ step: 1; repeated: boolean }> {
+  checkActor(a);
+  const clock = a.clock ?? systemClock;
+  const s = await liveStatus(db, a.tenantId);
+  if (s.step === 1) return { step: 1, repeated: true };
+  if (s.step !== null || !(s.state === 'active' || s.state === 'suspended') || s.mode !== 'normal')
+    throw new OffboardingRefused('out_of_order');
+  if (await hasOpenHold(db, a.tenantId)) throw new OffboardingRefused('retention_hold');
+  const now = clock.now();
+  await db
+    .withProvisioner(a.tenantId, async (tx) => {
+      await lifecycleLock(tx, a.tenantId, 'exclusive');
+      const r = await sql`
+        update platform.tenant
+           set offboarding_step = 1, offboarding_ticket = ${a.ticket}, offboarding_requested_at = ${now}
+         where id = ${a.tenantId} and offboarding_step is null and state in ('active', 'suspended')
+           and mode = 'normal'
+        returning id`.execute(tx.db);
+      if (!touched(r)) throw new OffboardingRefused('out_of_order');
+      await recordEvent(tx, {
+        at: now,
+        step: 1,
+        action: 'offboarding.requested',
+        operator: a.operator,
+        ticket: a.ticket,
+      });
+    })
+    .catch(asRefusal);
+  return { step: 1, repeated: false };
+}
+
+// ---- step 2 -----------------------------------------------------------------------------------------------------------
+
+/**
+ * Step 2: the freeze. The state becomes offboarding (the API then answers 403 tenant_suspended to everyone but an admin
+ * reading the export; the claim serves only the export kinds), then, as the tenant, every service client is disabled
+ * and every session of a Membership that is not admin-tier is ended. A repeat at step 2 does the tenant part again.
+ */
+export async function freezeTenant(
+  db: Database,
+  a: OffboardingActor,
+): Promise<{ step: 2; serviceClientsDisabled: number; sessionsEnded: number }> {
+  checkActor(a);
+  const clock = a.clock ?? systemClock;
+  const s = await liveStatus(db, a.tenantId);
+  const now = clock.now();
+  if (s.step === 1) {
+    if (!(s.state === 'active' || s.state === 'suspended') || s.mode !== 'normal')
+      throw new OffboardingRefused('out_of_order');
+    if (await hasOpenHold(db, a.tenantId)) throw new OffboardingRefused('retention_hold');
+    await db
+      .withProvisioner(a.tenantId, async (tx) => {
+        await lifecycleLock(tx, a.tenantId, 'exclusive');
+        const r = await sql`
+          update platform.tenant
+             set state = 'offboarding', offboarding_step = 2, state_changed_at = ${now},
+                 suspended_at = null, decision_due_on = null
+           where id = ${a.tenantId} and offboarding_step = 1 and state in ('active', 'suspended')
+             and mode = 'normal'
+          returning id`.execute(tx.db);
+        if (!touched(r)) throw new OffboardingRefused('out_of_order');
+      })
+      .catch(asRefusal);
+  } else if (!(s.step === 2 && s.state === 'offboarding')) {
+    throw new OffboardingRefused('out_of_order');
+  }
+  const catalogue = platformPermissions();
+  const counts = await db.withTenant(a.tenantId, async (tx) => {
+    const clients = await tx.db
+      .updateTable('iam.service_client')
+      .set((eb) => ({ status: 'disabled', disabled_at: now, row_version: eb('row_version', '+', 1) }))
+      .where('status', '=', 'active')
+      .executeTakeFirst();
+    const admins = new Set<string>();
+    for (const p of ADMIN_TIER_PERMISSIONS)
+      for (const id of await tenantWideHolders(tx, clock, catalogue, p)) admins.add(id);
+    let q = tx.db
+      .updateTable('iam.session')
+      .set({ ended_at: now, end_reason: 'revoked' })
+      .where('ended_at', 'is', null);
+    if (admins.size > 0) q = q.where('membership_id', 'not in', [...admins]);
+    const sessions = await q.executeTakeFirst();
+    return {
+      serviceClientsDisabled: Number(clients.numUpdatedRows),
+      sessionsEnded: Number(sessions.numUpdatedRows),
+    };
+  });
+  await db.withProvisioner(a.tenantId, (tx) =>
+    recordEvent(tx, {
+      at: now,
+      step: 2,
+      action: 'offboarding.frozen',
+      operator: a.operator,
+      ticket: a.ticket,
+      data: { service_clients_disabled: counts.serviceClientsDisabled, sessions_ended: counts.sessionsEnded },
+    }),
+  );
+  return { step: 2, ...counts };
+}
+
+// ---- step 3 -----------------------------------------------------------------------------------------------------------
+
+/**
+ * Step 3: the export, for the tenant admin the operator names (an active staff Membership holding every
+ * EXPORT_PERMISSIONS entry tenant-wide: the delivery fence re-checks that person). The export runs on the worker (its
+ * kinds run while offboarding); the admin downloads it through the API. A repeat at step 3 queues a new export only when
+ * the recorded one failed.
+ */
+export async function exportForOffboarding(
+  db: Database,
+  a: OffboardingActor & { adminMembershipId: string; registry: WorkRegistry },
+): Promise<{ step: 3; exportId: string; repeated: boolean }> {
+  checkActor(a);
+  if (!isUuid(a.adminMembershipId)) throw new OffboardingRefused('not_export_admin');
+  const clock = a.clock ?? systemClock;
+  const s = await liveStatus(db, a.tenantId);
+  if (s.state !== 'offboarding' || !(s.step === 2 || s.step === 3))
+    throw new OffboardingRefused('out_of_order');
+  if (s.step === 3 && s.exportId) {
+    const id = s.exportId;
+    const prior = await db.withTenant(a.tenantId, (tx) => readExport(tx, id));
+    if (prior && prior.state !== 'failed') return { step: 3, exportId: id, repeated: true };
+  }
+  const correlationId = uuidv7();
+  const catalogue = platformPermissions();
+  const exportId = await db.withTenant(a.tenantId, async (tx) => {
+    const access = createAccess({
+      tx,
+      catalogue,
+      actor: { kind: 'membership', id: a.adminMembershipId },
+      clock,
+    });
+    const member = await tx.db
+      .selectFrom('iam.membership')
+      .select('id')
+      .where('id', '=', a.adminMembershipId)
+      .where('kind', '=', 'staff')
+      .where('status', '=', 'active')
+      .executeTakeFirst();
+    if (!member) throw new OffboardingRefused('not_export_admin');
+    for (const p of EXPORT_PERMISSIONS)
+      if (!(await access.can(p))) throw new OffboardingRefused('not_export_admin');
+    const { id } = await requestExport(
+      tx,
+      { registry: a.registry, clock },
+      { membershipId: a.adminMembershipId, correlationId },
+    );
+    return id;
+  });
+  const now = clock.now();
+  await db
+    .withProvisioner(a.tenantId, async (tx) => {
+      await lifecycleLock(tx, a.tenantId, 'exclusive');
+      const r = await sql`
+        update platform.tenant set offboarding_step = 3, offboarding_export_id = ${exportId}
+         where id = ${a.tenantId} and state = 'offboarding' and offboarding_step in (2, 3)
+        returning id`.execute(tx.db);
+      if (!touched(r)) throw new OffboardingRefused('out_of_order');
+      await recordEvent(tx, {
+        at: now,
+        step: 3,
+        action: 'offboarding.export_queued',
+        operator: a.operator,
+        ticket: a.ticket,
+        data: { export_id: exportId, admin_membership_id: a.adminMembershipId },
+      });
+    })
+    .catch(asRefusal);
+  return { step: 3, exportId, repeated: false };
+}
+
+// ---- step 4 -----------------------------------------------------------------------------------------------------------
+
+/**
+ * Step 4: the admin confirmed receiving the export; `sha256` is the checksum of the manifest they downloaded (entered by
+ * the operator from the admin's message). It must equal the step 3 export's manifest digest; then the deletion waits
+ * OFFBOARDING_WAIT_DAYS. A mismatch is recorded and refused, nothing else changes.
+ */
+export async function confirmReceipt(
+  db: Database,
+  a: OffboardingActor & { sha256: string },
+): Promise<{ step: 4; waitUntil: Date; repeated: boolean }> {
+  checkActor(a);
+  const clock = a.clock ?? systemClock;
+  const given = a.sha256.trim().toLowerCase();
+  if (!SHA256.test(given)) throw new OffboardingRefused('checksum_mismatch');
+  const s = await liveStatus(db, a.tenantId);
+  if (s.state !== 'offboarding') throw new OffboardingRefused('out_of_order');
+  if (s.step === 4 && s.waitUntil) return { step: 4, waitUntil: s.waitUntil, repeated: true };
+  if (s.step !== 3 || !s.exportId) throw new OffboardingRefused('out_of_order');
+  const exportId = s.exportId;
+  const record = await db.withTenant(a.tenantId, (tx) => readExport(tx, exportId));
+  if (record?.state !== 'done' || !record.manifest) throw new OffboardingRefused('export_not_ready');
+  const now = clock.now();
+  if (manifestDigest(record.manifest as ExportManifest) !== given) {
+    await db.withProvisioner(a.tenantId, (tx) =>
+      recordEvent(tx, {
+        at: now,
+        step: 4,
+        action: 'offboarding.receipt_mismatch',
+        operator: a.operator,
+        ticket: a.ticket,
+        data: { export_id: exportId },
+      }),
+    );
+    throw new OffboardingRefused('checksum_mismatch');
+  }
+  const waitUntil = new Date(now.getTime() + OFFBOARDING_WAIT_DAYS * DAY_MS);
+  await db
+    .withProvisioner(a.tenantId, async (tx) => {
+      await lifecycleLock(tx, a.tenantId, 'exclusive');
+      const r = await sql`
+        update platform.tenant
+           set offboarding_step = 4, offboarding_receipt_sha256 = ${given}, offboarding_wait_until = ${waitUntil}
+         where id = ${a.tenantId} and state = 'offboarding' and offboarding_step = 3
+           and offboarding_export_id = ${exportId}
+        returning id`.execute(tx.db);
+      if (!touched(r)) throw new OffboardingRefused('out_of_order');
+      await recordEvent(tx, {
+        at: now,
+        step: 4,
+        action: 'offboarding.receipt_confirmed',
+        operator: a.operator,
+        ticket: a.ticket,
+        data: { export_id: exportId, wait_until: waitUntil.toISOString().slice(0, 10) },
+      });
+    })
+    .catch(asRefusal);
+  return { step: 4, waitUntil, repeated: false };
+}
+
+// ---- step 5 -----------------------------------------------------------------------------------------------------------
+
+/**
+ * One outside system the deletion reaches before the rows go (PADR-031 Stage 07): WhatsApp connections (provider webhook
+ * and secret removed, the number released, never deleted), Meta Pages (the platform's app unsubscribed, token deleted),
+ * Unite (credentials deleted, so polling stops). The composition root builds them (src/app/offboarding.ts). `run`
+ * answers how many it removed; it must be safe to run again (what it removed is no longer listed).
+ */
+export interface OutsideSystemStep {
+  system: string;
+  run(tenantId: string): Promise<number>;
+}
+
+export interface DeletionDeps {
+  /** the one files helper; absent = the tenant can have no files (recorded as such) */
+  files?: Files | undefined;
+  outside: readonly OutsideSystemStep[];
+  /** tests only: throw after this many tables were emptied (a crash half way through) */
+  faultAfterTables?: number;
+}
+
+export interface DeletionReport {
+  step: 5;
+  alreadyDeleted: boolean;
+  outside: Record<string, number>;
+  files: number;
+  tables: number;
+  rows: number;
+  /** people recorded at the start who belonged to this tenant; their identity rows wait for the owner's decision */
+  identitiesPending: number;
+}
+
+/**
+ * Every table holding tenant rows that the deletion empties, children before parents (from the foreign keys in
+ * pg_catalog). A self-reference is emptied in one statement. Kept tables are left out; a table that refers to a kept one
+ * is fine (the kept rows stay). Throws on a cycle of foreign keys (no order exists: a migration must break it).
+ */
+export async function deletionOrder(tx: { db: TenantTx['db'] }): Promise<string[]> {
+  const tables = await sql<{
+    name: string;
+    forced: boolean;
+    deletable: boolean;
+    loose: number;
+    standard: number;
+  }>`
+    select n.nspname || '.' || c.relname as name, (c.relrowsecurity and c.relforcerowsecurity) as forced,
+           has_table_privilege(c.oid, 'DELETE') as deletable,
+           -- the permissive policies that can show this role rows to delete: only the standard one may exist
+           (select count(*)::int from pg_policy p
+             where p.polrelid = c.oid and p.polpermissive and p.polcmd in ('*', 'd')
+               and (0 = any (p.polroles) or (select r.oid from pg_roles r where r.rolname = current_user) = any (p.polroles))
+               and not (p.polname = 'tenant_isolation'
+                        and pg_get_expr(p.polqual, p.polrelid) = '(tenant_id = platform.current_tenant_id())')) as loose,
+           (select count(*)::int from pg_policy p
+             where p.polrelid = c.oid and p.polpermissive and p.polname = 'tenant_isolation'
+               and pg_get_expr(p.polqual, p.polrelid) = '(tenant_id = platform.current_tenant_id())') as standard
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where c.relkind in ('r', 'p')
+       and n.nspname not in ('pg_catalog', 'information_schema', 'graphile_migrate', 'pg_toast', 'public')
+       and exists (select 1 from pg_attribute a
+                    where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped)
+     order by 1`.execute(tx.db);
+  // each table is emptied with a DELETE that only row level security limits to this tenant: a table without forced row
+  // security would lose every tenant's rows, so the deletion stops before touching anything (the catalog check forbids
+  // such a table too; this is the second guard)
+  if (tables.rows.some((r) => !r.forced))
+    throw new Error('offboarding: a table with tenant_id has no forced row level security');
+  const purged = tables.rows.filter((r) => !KEPT_TABLES.includes(r.name));
+  // the same for a policy wider than the tenant's own rows, and a table the role cannot empty (stopped now, not half way)
+  if (purged.some((r) => r.loose > 0 || r.standard !== 1))
+    throw new Error('offboarding: a tenant table has a policy other than the standard one');
+  if (purged.some((r) => !r.deletable))
+    throw new Error('offboarding: the deletion role cannot delete from a tenant table');
+  const names = purged.map((r) => r.name);
+  const set = new Set(names);
+  const edges = await sql<{ child: string; parent: string }>`
+    select cn.nspname || '.' || cc.relname as child, pn.nspname || '.' || pc.relname as parent
+      from pg_constraint k
+      join pg_class cc on cc.oid = k.conrelid join pg_namespace cn on cn.oid = cc.relnamespace
+      join pg_class pc on pc.oid = k.confrelid join pg_namespace pn on pn.oid = pc.relnamespace
+     where k.contype = 'f' and k.conrelid <> k.confrelid`.execute(tx.db);
+  // parent -> children still to be deleted before it
+  const waitingOn = new Map<string, Set<string>>(names.map((n) => [n, new Set<string>()]));
+  for (const e of edges.rows)
+    if (set.has(e.child) && set.has(e.parent)) waitingOn.get(e.parent)?.add(e.child);
+  const order: string[] = [];
+  const done = new Set<string>();
+  while (order.length < names.length) {
+    const ready = names.filter(
+      (n) => !done.has(n) && [...(waitingOn.get(n) ?? [])].every((c) => done.has(c)),
+    );
+    if (ready.length === 0)
+      throw new Error('offboarding: the foreign keys between tenant tables form a cycle');
+    for (const n of ready) {
+      done.add(n);
+      order.push(n);
+    }
+  }
+  return order;
+}
+
+const ident = (qualified: string) => {
+  const [schema, table] = qualified.split('.');
+  return sql.table(`${schema}.${table}`);
+};
+
+/** The identities this tenant's people sign in with (staff Memberships and the sign-in index), read as the tenant. */
+async function identityCandidates(db: Database, tenantId: string): Promise<string[]> {
+  return db.withTenant(tenantId, async (tx) => {
+    const r = await sql<{ id: string }>`
+      select identity_id as id from iam.membership where kind = 'staff'
+      union
+      select identity_id from iam.identity_tenant where sign_in_tenant = ${tenantId}
+      order by 1`.execute(tx.db);
+    return r.rows.map((x) => x.id);
+  });
+}
+
+/** The candidates recorded when the deletion started (a resumed run reads them back: the Memberships may be gone). */
+async function recordedCandidates(db: Database, tenantId: string): Promise<string[]> {
+  return db.withTenant(tenantId, async (tx) => {
+    const rows = await tx.db
+      .selectFrom('platform.tenant_offboarding_event')
+      .select('data')
+      .where('action', '=', 'offboarding.deletion_started')
+      .execute();
+    const out = new Set<string>();
+    for (const r of rows) {
+      const ids = (r.data as { identities?: unknown }).identities;
+      if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string' && isUuid(id)) out.add(id);
+    }
+    return [...out].sort();
+  });
+}
+
+/**
+ * The recorded people of this tenant who have no sign-in link to any other tenant: the identities the M12 cleanup will
+ * remove. A person who also belongs to another tenant keeps their identity and is not counted. Ids only.
+ */
+async function identitiesLeftWithoutTenant(db: Database, tenantId: string): Promise<string[]> {
+  const candidates = await recordedCandidates(db, tenantId);
+  if (candidates.length === 0) return [];
+  const linked = await db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('iam.identity_tenant')
+      .select('identity_id')
+      .where('identity_id', 'in', candidates)
+      .where('sign_in_tenant', '<>', tenantId)
+      .execute(),
+  );
+  const elsewhere = new Set(linked.map((r) => r.identity_id));
+  return candidates.filter((id) => !elsewhere.has(id));
+}
+
+/**
+ * Step 5: the deletion. Refused before the wait ends, while a hold is open, before step 4, or while a work item of the
+ * tenant is still leased. Resumable and idempotent: a run that stopped anywhere is simply run again and reaches the same
+ * end; a run on a tenant already deleted changes nothing. Order: (1) outside systems, (2) the tenant's files, (3) every
+ * tenant table children first, one per transaction, as crm_deleter, (4) identity rows: recorded, not deleted (owner decision pending),
+ * (5) caches (the platform keeps no shared cache store today: nothing to clear), (6) the tombstone.
+ */
+export async function deleteTenant(
+  db: Database,
+  a: OffboardingActor & DeletionDeps,
+): Promise<DeletionReport> {
+  checkActor(a);
+  const clock = a.clock ?? systemClock;
+  const report: DeletionReport = {
+    step: 5,
+    alreadyDeleted: false,
+    outside: {},
+    files: 0,
+    tables: 0,
+    rows: 0,
+    identitiesPending: 0,
+  };
+  const s = await offboardingStatus(db, a.tenantId);
+  if (!s || s.state === 'provisioning') throw new OffboardingRefused('unknown_tenant');
+  if (s.state === 'deleted') return { ...report, alreadyDeleted: true };
+  if (s.state !== 'offboarding' || !(s.step === 4 || s.step === 5) || !s.waitUntil)
+    throw new OffboardingRefused('out_of_order');
+  const now = clock.now();
+  if (now.getTime() < s.waitUntil.getTime()) throw new OffboardingRefused('waiting_period');
+  if (await hasOpenHold(db, a.tenantId)) throw new OffboardingRefused('retention_hold');
+  const leased = await db.withTenant(a.tenantId, (tx) =>
+    tx.db
+      .selectFrom('platform.work_item')
+      .select('id')
+      .where('state', '=', 'claimed')
+      .where('lease_until', '>', now)
+      .limit(1)
+      .executeTakeFirst(),
+  );
+  if (leased) throw new OffboardingRefused('work_in_flight');
+  // an export's files can only be removed through the files helper: without it they would stay behind
+  if (!a.files) {
+    const exports = await db.withTenant(a.tenantId, (tx) =>
+      tx.db.selectFrom('platform.tenant_export').select('id').limit(1).executeTakeFirst(),
+    );
+    if (exports || s.step === 5) throw new OffboardingRefused('files_unavailable');
+  }
+  // the table order first: it refuses (before anything is touched) when a tenant table lacks forced row security, has a
+  // wider policy, or cannot be emptied by the deletion role
+  const order = await db.withDeleter(a.tenantId, (tx) => deletionOrder(tx));
+
+  // (0) the start, once: step 5 and the identities to look at later, recorded before anything is removed
+  if (s.step === 4) {
+    // the receipt still matches the export the admin took out (nothing changed the record since step 4)
+    const exported = s.exportId
+      ? await db.withTenant(a.tenantId, (tx) => readExport(tx, s.exportId as string))
+      : undefined;
+    if (!exported?.manifest || manifestDigest(exported.manifest as ExportManifest) !== s.receiptSha256)
+      throw new OffboardingRefused('checksum_mismatch');
+    const identities = await identityCandidates(db, a.tenantId);
+    await db
+      .withProvisioner(a.tenantId, async (tx) => {
+        await lifecycleLock(tx, a.tenantId, 'exclusive');
+        const r = await sql`
+          update platform.tenant set offboarding_step = 5
+           where id = ${a.tenantId} and state = 'offboarding' and offboarding_step = 4
+          returning id`.execute(tx.db);
+        if (!touched(r)) throw new OffboardingRefused('out_of_order');
+        await recordEvent(tx, {
+          at: now,
+          step: 5,
+          action: 'offboarding.deletion_started',
+          operator: a.operator,
+          ticket: a.ticket,
+          data: { identities },
+        });
+      })
+      .catch(asRefusal);
+  }
+  const event = (action: string, data: object) =>
+    db.withProvisioner(a.tenantId, (tx) =>
+      recordEvent(tx, { at: clock.now(), step: 5, action, operator: a.operator, ticket: a.ticket, data }),
+    );
+
+  // queued work goes first, so nothing runs against a connection, file or row while it is being removed
+  await db.withDeleter(a.tenantId, (tx) => sql`delete from platform.work_item`.execute(tx.db));
+
+  // (1) outside systems, while their ids are still in the rows
+  for (const o of a.outside) {
+    try {
+      report.outside[o.system] = await o.run(a.tenantId);
+    } catch {
+      await event('offboarding.outside_failed', { system: o.system });
+      throw new OffboardingRefused('outside_failed');
+    }
+  }
+  await event('offboarding.outside_done', report.outside);
+
+  // (2) the tenant's files (exports and anything else under the tenant's root)
+  if (a.files) {
+    const keys = await a.files.list(a.tenantId, '');
+    for (const key of keys) await a.files.delete(a.tenantId, key);
+    report.files = keys.length;
+  }
+  await event('offboarding.files_deleted', { files: report.files, helper: a.files ? 'yes' : 'none' });
+
+  // (3) every tenant table, children first, one table per transaction (a crash leaves whole tables done)
+  for (const table of order) {
+    if (a.faultAfterTables !== undefined && report.tables >= a.faultAfterTables)
+      throw new Error('offboarding: injected fault');
+    const r = await db.withDeleter(a.tenantId, (tx) => sql`delete from ${ident(table)}`.execute(tx.db));
+    report.rows += Number(r.numAffectedRows ?? 0n);
+    report.tables++;
+  }
+  await event('offboarding.tables_deleted', { tables: report.tables, rows: report.rows });
+
+  // (4) identity rows: NOT deleted here. The iam tables are shared by every tenant and have no row level security, so no
+  // role can be given DELETE on them without being able to remove another tenant's (or an operator's) rows, and the
+  // gates forbid a SECURITY DEFINER function (tools/checks). Identities of a deleted tenant stay until M12; the people
+  // were recorded at the start (ids only). Their sign-in to this tenant is refused (it is deleted).
+  report.identitiesPending = (await identitiesLeftWithoutTenant(db, a.tenantId)).length;
+  await event('offboarding.identities_pending', { pending: report.identitiesPending });
+
+  // (5) caches: no shared cache store exists (src/platform/cache is the key helper only)
+  // (6) the tombstone: state deleted, the id never used again, every request 404 / unknown
+  await db
+    .withProvisioner(a.tenantId, async (tx) => {
+      await lifecycleLock(tx, a.tenantId, 'exclusive');
+      const at = clock.now();
+      const r = await sql`
+        update platform.tenant set state = 'deleted', deleted_at = ${at}, state_changed_at = ${at}
+         where id = ${a.tenantId} and state = 'offboarding' and offboarding_step = 5
+        returning id`.execute(tx.db);
+      if (!touched(r)) throw new OffboardingRefused('out_of_order');
+      await recordEvent(tx, {
+        at,
+        step: 5,
+        action: 'offboarding.deleted',
+        operator: a.operator,
+        ticket: a.ticket,
+        data: { tables: report.tables, files: report.files, caches: 'none' },
+      });
+    })
+    .catch(asRefusal);
+  return report;
+}

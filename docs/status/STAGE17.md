@@ -1053,7 +1053,18 @@ Owner decisions recorded:
     signup. Room in the bundle came first: the toast library (sonner) is replaced by the project's own small toast, 8.7 kB
     gzip off; All JS 555.90 of 560 kB, signup chunk 3.63 kB; no budget changed. The three calls use the generated types of the M11-15 contract. Unit tests 12; browser spec
     written for the milestone close (3). Built on the merged M11-15 contract.
-88. **M11-17 built 2026-12-22 (branch `m11-17-exit`, no migration).** The exit test
+88. **M11-14 done 2026-12-22 (branch `m11-14-offboarding`, migration 000071).** A clinic that leaves is
+    offboarded in five operator steps (`npm run ops:offboard-tenant`), each refused until the one before it is done: the
+    request (a retention hold blocks), the freeze (only admins, only the export), the export, the admin's checksum, then
+    after 30 days the deletion. Deletion disconnects WhatsApp, Meta Pages and Unite, deletes the files and every tenant
+    row except invoices and the offboarding record, can be run again after a crash, and leaves a tombstone that answers
+    like an unknown tenant. Webhooks that arrive later are parked. Sign-in identities are kept until the owner decides
+    how they are removed. Deploy: the role bootstrap must run before the migration.
+    Catalog entries are in (abd1ca8b) and the migration is committed as 000071; no catalog test is red. Follow-up
+    2026-12-22: `test/offboarding-outside.test.ts` (8 tests) proves the outside messaging removal against the local
+    Gallabox and Meta fakes (webhook, Page unsubscribe, every secret, a crash re-run, tenant B untouched); the live
+    providers are not exercised.
+89. **M11-17 built 2026-12-22 (branch `m11-17-exit`, no migration).** The exit test
     `test/m11-exit-signup-to-first-message.test.ts` runs a new clinic from signup to its first message on the real API
     and worker compositions: signup through the real routes, WhatsApp on the Gallabox fake, a patient added, the first
     template message refused without consent and sent with it (status `sent` by webhook); plan 1's Location cap applies;
@@ -1061,8 +1072,7 @@ Owner decisions recorded:
     the A3 "webhook marked failing" and A5 (2) gaps are relabelled to M12. Close note `docs/status/M11-CLOSE.md`
     (owner actions: deploy with `CRM_SIGNUP_DAILY_CAP=0` until no old copy runs; role bootstrap before migrate). New gap
     from the milestone review (patient safety): restore and move do not re-arm skipped reminders (PADR-058 D, B11), so
-    a moved tenant and restored bookings get no reminders; follow-up for M14 and the owner list. M11-14 (offboarding)
-    is merging as PR #242; M11-16 stays in progress until the milestone browser run (GitHub run 51025099903). `npm run ci`: every gate green except "migrations + catalog", which reads the shared `crm_dev` that already holds
-    M11-14's 000071 (this branch's catalog does not list it yet; green once #242 is merged in). Still to close M11:
-    merge #242 and this branch, the independent review, the
-    milestone browser run, `release/M11`.
+    a moved tenant and restored bookings get no reminders; follow-up for M14 and the owner list. M11-14 is done (PRs
+    #242 and #245). M11-16 stays in progress until the milestone browser run is green (run 51025099903 had 8 spec
+    failures, fixed in #246; re-run dispatched). Still to close M11: merge this branch, the independent review, the
+    green browser run, `release/M11`.
