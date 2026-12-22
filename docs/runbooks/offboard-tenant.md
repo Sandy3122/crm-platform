@@ -12,7 +12,13 @@ Every command is a dry run (it only shows where the tenant stands) until you add
   the export (they must hold export and every field-read right). Run on an operations host with the API's
   `CRM_DB_*`, file storage and secret store settings.
 
-## 2. The five steps
+## 2. Before the first deploy with this release
+
+The deletion role `crm_deleter` is made by the role bootstrap (`tools/db/bootstrap.ts`, `npm run setup:dev` in
+development), never by a migration. In every environment the bootstrap runs before `migrate`: the migration stops
+with "role crm_deleter is missing" otherwise, and nothing is changed. Give the role its password like the other roles.
+
+## 3. The five steps
 
 ```
 npm run ops:offboard-tenant -- status  --tenant <id>
@@ -33,14 +39,19 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
 4. **confirm**: the admin sends you that checksum in the ticket. A different checksum is refused
    (`checksum_mismatch`) and recorded. A match starts the 30-day wait; the output shows the first day deletion is
    allowed.
-5. **delete**: refused (`waiting_period`) before that day, and refused again if a retention hold was placed meanwhile.
-   It disconnects WhatsApp (Gallabox webhook and secret), unsubscribes the Meta Pages and removes their tokens,
-   removes the Unite credentials, deletes the tenant's files, every row of the tenant except invoices, bundles,
-   payments, holds and the offboarding record (PADR-097), and the sign-in identities nobody else uses. The tenant row
-   stays as a tombstone (`deleted`): its id is never used again and every request for it answers like an unknown tenant.
-   Later webhooks for its Pages or numbers are parked.
+5. **delete**: refused (`waiting_period`) before that day, again if a retention hold was placed meanwhile, if the
+   receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured while
+   exports exist (`files_unavailable`). It drops the tenant's queued work, disconnects WhatsApp (Gallabox webhook and
+   secret), unsubscribes the Meta Pages and removes their tokens, removes the Unite credentials, deletes the tenant's
+   files and every row of the tenant except invoices, bundles, payments, holds and the offboarding record (PADR-097).
+   The tenant row stays as a tombstone (`deleted`): its id is never used again and every request for it answers like
+   an unknown tenant. Later webhooks for its Pages or numbers are parked.
+   - **By hand:** a WhatsApp number on Meta Cloud (no adapter yet): its stored secret is removed, but remove the
+     webhook in the Meta app yourself.
+   - **Not yet:** the people's sign-in identities (e-mail, second factor) stay until the owner decides how they are
+     removed; the output counts them (`identities pending`). They can no longer sign in to this tenant.
 
-## 3. When something fails
+## 4. When something fails
 
 - Exit 2 prints `Refused (<code>)`: nothing changed; fix the cause and run the same step again.
 - Exit 1 prints `Failed (<kind>)` and step 5 may have stopped half way. Run `delete` again: it continues where it

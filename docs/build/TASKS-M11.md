@@ -440,20 +440,30 @@ suspension, maintenance, export, restore, A3, A1 (api, M11), A10 webhook, servic
 (360 files, 5880 tests) green except the catalog check's own test, which waits for the two catalog entries below; `npm
 run ci`: every other gate PASS (the catalog failure stops the test setup, so tests and telemetry show FAIL with it).
 The deletion refuses to start if any table with `tenant_id` lacks forced row security (a DELETE without WHERE relies on it).
+Review fixes (isolation and migration reviews, 2026-12-22): crm_deleter holds nothing on the shared iam tables (they
+have no row security; a test shows every DELETE there refused) — identity rows are recorded and counted, not deleted,
+until the owner decides (gates forbid SECURITY DEFINER); the guard freezes each record column outside its own step
+(test: wait, receipt, export, deleted_at, ticket refused at step 4) and refuses step 2 without the freeze;
+`protect_tenant_table` grants DELETE to crm_deleter (test: a later table is purged); the deletion refuses before
+touching anything when a tenant table has a wider policy or the role cannot delete it (test), when no files helper is
+configured while exports exist (test), or when the receipt no longer matches; queued work is dropped first; re-runs
+remove secrets a crash left (Gallabox, Meta Pages); Meta Cloud WhatsApp secrets removed, its webhook by hand (runbook);
+work_item is locked before tenant. Deploy note: the role bootstrap runs before migrate in every environment.
 Built: migration (schema 70): offboarding columns on `platform.tenant` (step, ticket, export id, receipt checksum, wait
 end, deleted_at), the lifecycle guard extended to the five steps and the two new state changes (freeze, tombstone), the
 `provisioner_lifecycle` policy widened to `offboarding` and `deleted`; `platform.tenant_offboarding_event` (tenant table,
 app SELECT, provisioner INSERT); `work_item.runs_when_offboarding`; role `crm_deleter` (bootstrap, no bypass, DELETE on
-every tenant table except the kept list, identity deletes). `src/platform/tenancy/offboarding.ts` (the steps, deletion
+every tenant table except the kept list, nothing on iam). `src/platform/tenancy/offboarding.ts` (the steps, deletion
 order from `pg_constraint`, children first), `src/app/offboarding.ts` (Gallabox `removeConnection`, Meta `removeMetaPage`,
 Unite secret removal), `withDeleter` in `src/platform/db`, `tools/ops/offboard-tenant.ts`, runbook
 `docs/runbooks/offboard-tenant.md`.
 Decisions taken (no accepted decision changed): progress lives in columns on `platform.tenant` (no new non-tenant
 table); deletion runs in the operator command, not as a work kind, so `runnableTenantIds` is unchanged; the offboarding
 refusal reuses 403 `tenant_suspended` (a new Problem code would trip the breaking-change check); a deleted tenant
-answers 401 like an unknown one; kept: invoices, bundles, payments, retention holds, the offboarding record; an identity
-with a Membership in another tenant is kept; there is no cache store to clear and search rows are tenant rows.
-Gaps: no cancel of an offboarding before step 5; each table is deleted in one statement (no batching, fine at today's
+answers 401 like an unknown one; kept: invoices, bundles, payments, retention holds, the offboarding record; identity rows
+wait for the owner (see Gaps); there is no cache store to clear and search rows are tenant rows.
+Gaps: identity rows (iam) are not deleted (owner decision: an approved SECURITY DEFINER exception or row security on
+iam); no cancel of an offboarding before step 5; each table is deleted in one statement (no batching, fine at today's
 sizes); the Gallabox and Meta removals are proven through their adapters' existing tests, not against the live
 providers; catalog entries (policy text, dispatcher column, the deleter role rules) are applied by the coordinator.
 Note from the M11-06 migration review: `platform.tenant_invoice` keeps foreign keys to `platform.tenant` and to

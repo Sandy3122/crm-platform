@@ -1033,4 +1033,5 @@ Owner decisions recorded:
     request (a retention hold blocks), the freeze (only admins, only the export), the export, the admin's checksum, then
     after 30 days the deletion. Deletion disconnects WhatsApp, Meta Pages and Unite, deletes the files and every tenant
     row except invoices and the offboarding record, can be run again after a crash, and leaves a tombstone that answers
-    like an unknown tenant. Webhooks that arrive later are parked.
+    like an unknown tenant. Webhooks that arrive later are parked. Sign-in identities are kept until the owner decides
+    how they are removed. Deploy: the role bootstrap must run before the migration.
