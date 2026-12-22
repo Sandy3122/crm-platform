@@ -1133,3 +1133,10 @@ Owner decisions recorded:
     `v1` on request; an endpoint belongs to one service client and sends only what that client may see; https on port 443 only;
     and entries of erased, merged and out-of-scope records also go, id only, to clients limited to a Location, an exception to
     PADR-043. Recommended: accept as written. The build goes on; each choice can still be changed.
+101. **M12-08 done 2026-12-23 (branch `m12-08-provisioner-first-state`, migration 000076, schema 76; both reviews passed).** The database refuses
+    a new tenant row in any state but `provisioning`. The policy the owner allowed is tightened, but it does not hold this alone
+    (`tenant_self` also accepts the insert), so the insert trigger of M12-02a refuses it too. The trigger also refuses
+    a new row that carries maintenance, suspension, offboarding, deletion or restore values. The sandbox part moved to M12-19.
+    **Owner follow-up list, not built:** limit `tenant_self` to SELECT and give `crm_provisioner` its own UPDATE policy, so the
+    policies hold this rule by themselves. It needs further lines in `tools/checks/db-catalog.ts`, which the owner has not allowed
+    yet. Recommended: yes, with the next migration of that table. Nothing waits for it.
