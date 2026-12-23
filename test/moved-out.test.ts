@@ -364,9 +364,16 @@ async function drain(): Promise<void> {
   throw new Error('queue did not drain');
 }
 /** moves the clock in steps past everything that could be due, with every pool running */
+// A test that ran out of time is reported while its code goes on: it must not move the clock the next test uses.
+let testsEnded = 0;
+afterEach(() => {
+  testsEnded++;
+});
 async function live(hours: number): Promise<void> {
+  const mine = testsEnded;
   // one hour at a time: a reminder is dropped once its visit has begun
   for (let h = 0; h < hours; h++) {
+    if (testsEnded !== mine) throw new Error('the test that asked for these hours has ended');
     clock.advance(HOUR);
     await drain();
   }
@@ -461,6 +468,20 @@ const failsAt = (entity: string): RestoreSink[] =>
         ? Promise.reject(new Error('the load stopped'))
         : s.load(tx, rows, ctx),
   }));
+/** until `n` sessions of this database wait for a lock */
+const waiting = (n: number) =>
+  expect
+    .poll(
+      async () =>
+        (
+          await root.query(
+            `select count(distinct l.pid)::int as n from pg_locks l join pg_stat_activity s on s.pid = l.pid
+              where not l.granted and s.datname = current_database()`,
+          )
+        ).rows[0].n,
+      { timeout: 10_000 },
+    )
+    .toBeGreaterThanOrEqual(n);
 /** one write as the provisioning role on the tenant's own row, rolled back: 'ok' or the constraint / SQLSTATE */
 async function asProvisioner(tenantId: string, set: string, params: unknown[] = []): Promise<string> {
   const p = await t.raw('crm_provisioner');
@@ -555,7 +576,10 @@ describe('the mark (the database rule, as the provisioning role)', () => {
   });
 });
 
-describe('a confirmed move ends the reminders of the coming visits in the source', () => {
+// 150 hours of the worker per test: seconds alone, over 30 s on a busy machine
+describe('a confirmed move ends the reminders of the coming visits in the source', {
+  timeout: 120_000,
+}, () => {
   it('the reminder run and the queued message of a coming visit are ended and never go out; a run about a past visit is left; an ordinary clinic on the same clock sends', async () => {
     const w = await world('ends');
     const third = await world('third');
@@ -763,6 +787,69 @@ describe('a confirmed move ends the reminders of the coming visits in the source
     expect(await count('platform.booking', loser)).toBe(0);
     // later, too: a moved clinic is never moved to a third place
     expect(await codeOf(move(v, exportV, loser, { dry: true }))).toBe('source_moved');
+  });
+
+  it('M12-02g: two loads of one export into one tenant take turns: while a batch of the first is open the second writes nothing, then it finds every row present', async () => {
+    const w = await world('turns');
+    const booking = await book(w, 48);
+    const exportId = await exported(w);
+    const wipe = await t.raw('postgres'); // plays the disaster: the attendees are gone
+    await wipe.query('set session_replication_role = replica');
+    await wipe.query('delete from platform.booking_attendee where tenant_id = $1', [w.tenantId]);
+    await wipe.end();
+    let opened = () => {};
+    let release = () => {};
+    const isOpen = new Promise<void>((r) => {
+      opened = r;
+    });
+    const go = new Promise<void>((r) => {
+      release = r;
+    });
+    const entered: string[] = [];
+    const load = (before: (entity: string) => void, after: (entity: string) => Promise<void>) =>
+      restoreTenant(
+        {
+          db: t.db,
+          clock,
+          registry,
+          files,
+          sinks: RESTORE_SINKS.map((s) => ({
+            ...s,
+            async load(tx, rows, ctx) {
+              before(s.entity);
+              const r = await s.load(tx, rows, ctx);
+              await after(s.entity);
+              return r;
+            },
+          })),
+        },
+        { tenantId: w.tenantId, exportId, confirm: true, ...OPS },
+      );
+    const first = load(
+      () => {},
+      async (entity) => {
+        if (entity !== 'booking_attendees') return;
+        opened();
+        await go;
+      },
+    );
+    await isOpen;
+    const second = load(
+      (entity) => entered.push(entity),
+      async () => {},
+    );
+    let early: string[];
+    try {
+      await waiting(1);
+      early = [...entered];
+    } finally {
+      release();
+    }
+    const [one, two] = await Promise.all([first, second]);
+    expect(early).toEqual([]);
+    expect([one.perEntity.booking_attendees, one.alreadyPresent.booking_attendees]).toEqual([1, 0]);
+    expect([two.perEntity.booking_attendees, two.alreadyPresent.booking_attendees]).toEqual([0, 1]);
+    expect(await count('platform.booking_attendee', w.tenantId, `booking_id = '${booking}'`)).toBe(1);
   });
 });
 
@@ -1180,21 +1267,6 @@ describe('the source while its work is ended (S2)', () => {
       clock,
       correlationId: uuidv7(),
     });
-  /** until `n` sessions of this database wait for a lock */
-  const waiting = (n: number) =>
-    expect
-      .poll(
-        async () =>
-          (
-            await root.query(
-              `select count(distinct l.pid)::int as n from pg_locks l join pg_stat_activity s on s.pid = l.pid
-                where not l.granted and s.datname = current_database()`,
-            )
-          ).rows[0].n,
-        { timeout: 10_000 },
-      )
-      .toBeGreaterThanOrEqual(n);
-
   it('a worker that stood still with a claimed message and comes back after the move finds its claim gone and calls nobody', async () => {
     const w = await world('returns');
     const booking = await book(w, 48);

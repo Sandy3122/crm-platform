@@ -14,6 +14,7 @@
 // Synthetic data only.
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { feedRules } from '../../src/app/feed-rules.ts';
 import {
   registerBreakGlassRoutes,
   registerContactPermissions,
@@ -625,6 +626,7 @@ beforeAll(async () => {
   api = await startApi(t.db, clock, {
     registry,
     permissions,
+    feedRules,
     configure: (s) => {
       registerContactRoutes(s.app, s.pipeline, { clock, registry, permissions, breakGlassAlert: alert });
       registerBreakGlassRoutes(s.app, s.pipeline, { clock, alert });
@@ -963,9 +965,9 @@ describe('A1 M2 feed: change entries of bookings, holds and schedule rows stay w
     const drain = async (s: Side) => {
       // the sequencer numbers an entry only when no older transaction is open anywhere in the cluster (other test
       // files run at the same time), so wait until nothing is left unnumbered
-      for (let i = 0; i < 100; i++) {
-        const r = await t.db.withTenant(s.tenant.tenantId, (tx) => sequence(tx, clock));
-        if (r.waiting === 0) break;
+      const deadline = Date.now() + 60_000;
+      while ((await t.db.withTenant(s.tenant.tenantId, (tx) => sequence(tx, clock))).waiting > 0) {
+        if (Date.now() > deadline) throw new Error('change feed entries are still waiting for a number');
         await new Promise((done) => setTimeout(done, 100));
       }
     };
@@ -1000,7 +1002,7 @@ describe('A1 M2 feed: change entries of bookings, holds and schedule rows stay w
     expect(feedB.ids).not.toContain(a.bk);
     expect(feedB.ids).not.toContain(h.hold);
     expect(feedA.ids).not.toContain(bb.bk);
-  });
+  }, 150_000);
 });
 
 describe('A1 M2 tables: every table of migrations 000030 to 000032 is isolated, and each tenant holds rows in it', () => {

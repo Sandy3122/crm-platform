@@ -125,6 +125,11 @@ tags:
       private key at the token endpoint and gets a 15-minute access token for its own tenant. What it may do is the roles
       it is given. Rotating its key keeps the old key valid for 24 hours; ending that overlap or disabling the client
       stops its tokens at their next request.
+  - name: Webhooks
+    description: >
+      Addresses that are told about changes (PADR-043, 050): ids, codes and versions only, signed by the Standard Webhooks
+      specification. A webhook is a nudge; the change feed is the source of truth, so a receiver that missed one reads
+      `GET /v1/changes`.
   - name: Saved views
     description: >
       A name and a filter spec for one entity type, never materialized rows. Running a saved view means calling
@@ -983,6 +988,24 @@ paths:
         without a cursor and page until `next_cursor` is null; (2) keep the `resume_cursor` of that last page; (3) do a
         full read through the list routes; (4) go on from the kept cursor. Keep the last page's cursor, not the first
         one's: the first page is about 30 days old and its cursor expires soon.
+
+
+        Needs `changes.view`. You get the entries of the records you can read at the time of the request; the others are
+        left out. A page can therefore hold fewer entries than `limit`, or none, while `next_cursor` is not null: go on
+        until it is null. `erased`, `merged` and `removed_from_scope` entries come, with the id only, to every client that
+        holds the view permission of the record's type, also when it is limited to some Locations; so you can get one for a
+        record you never had, and can ignore it.
+
+
+        A record under a retention hold is left out for every client. A Contact that is put on hold gives `removed_from_scope`,
+        and `updated` when the hold is released. Its Deals, tasks, conversations and Inquiries stop being readable with it, and come
+        back with it, without entries of their own: drop your copies of them on `removed_from_scope`, and read them again
+        after the release.
+
+
+        Known limits: when a record moves out of your Locations, or your role is reduced, you get no entry about it; a client
+        that keeps copies should hold its view roles for the whole tenant. Entries that were left out are not sent again: when
+        your role is widened, do the full read again.
       parameters:
         - name: limit
           in: query
@@ -6071,7 +6094,8 @@ paths:
       description: >
         One way: there is no route that enables a client again (create a new one). Needs `service_clients.manage`, a
         signed-in staff member and `If-Match`; no second factor. Its tokens stop at their next request and it gets no
-        new one. A client that is already disabled is answered unchanged. Another tenant's client, an unknown and a
+        new one. Its webhook endpoints stop and their signing keys are removed at once; the endpoints stay until they are deleted.
+        A client that is already disabled is answered unchanged. Another tenant's client, an unknown and a
         malformed id all answer the same 404. Audited as `service_client.disabled`.
       parameters:
         - name: id
@@ -6200,6 +6224,260 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/webhook-endpoints:
+    get:
+      operationId: listWebhookEndpoints
+      tags: [Webhooks]
+      summary: List webhook endpoints
+      description: >
+        Needs `webhooks.manage`. Newest first, every endpoint of the tenant; a service client gets its own only. Never a
+        private key or a signing secret.
+      responses:
+        '200':
+          description: The list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createWebhookEndpoint
+      tags: [Webhooks]
+      summary: Add a webhook endpoint
+      description: >
+        Needs `webhooks.manage`; a signed-in staff member also needs a second-factor verification on this session within
+        the last 10 minutes (403 `second_factor_required`). The endpoint belongs to one service client for good: that
+        client's roles decide which changes are sent, and disabling it stops them. Staff name the client; a service client
+        can only name itself (or leave the field out). Another client, another tenant's and an unknown one answer the same 404; a
+        disabled one 400 (errors[] code `client_disabled`).
+
+
+        `url` must be https on port 443 with a host name, without user info or a fragment (400, errors[] code
+        `address_invalid`), and the name must lead to public addresses only (400 `address_unusable`, also when it is not in
+        DNS yet). An unknown resource type or change type is 400 (`unknown_resource_type`, `unknown_change_type`). Above the
+        plan's number of endpoints: 403 `plan_limit_reached`. Without a secret store: 503 `database_unavailable`.
+
+
+        For `v1`, `signing_secret` is in this answer and in no other. A repeat with the same `Idempotency-Key` answers
+        null there: if the first answer was lost, rotate the key. Audited as `webhook_endpoint.created`, with the host name
+        only.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookEndpointCreate' }
+      responses:
+        '201':
+          description: The endpoint. The `ETag` header is its version; send it back as `If-Match` on a change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointKeyResult' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/webhook-endpoints/{id}:
+    get:
+      operationId: getWebhookEndpoint
+      tags: [Webhooks]
+      summary: One webhook endpoint
+      description: >
+        Needs `webhooks.manage`. Another tenant's endpoint, one of another client (for a service client), a deleted, an unknown
+        and a malformed id all answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The endpoint.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpoint' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateWebhookEndpoint
+      tags: [Webhooks]
+      summary: Change a webhook endpoint
+      description: >
+        Needs `webhooks.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as
+        they are; `subscriptions` replaces the whole list. A staff member who changes `url` needs a second-factor verification
+        within the last 10 minutes; the new address is checked as when adding an endpoint. The client and the signature
+        scheme never change. An endpoint of a disabled client can only be deleted (400, errors[] code `client_disabled`). Audited as `webhook_endpoint.changed`, with the host name only.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The endpoint's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookEndpointChange' }
+      responses:
+        '200':
+          description: The endpoint after the change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpoint' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteWebhookEndpoint
+      tags: [Webhooks]
+      summary: Delete a webhook endpoint
+      description: >
+        Needs `webhooks.manage` and `If-Match`. Nothing is sent from then on, its history is no longer readable and its keys are
+        removed from the secret store shortly after. No second factor: removing access must be quick. Audited as
+        `webhook_endpoint.deleted`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The endpoint's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The endpoint as it was deleted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointDeleted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/webhook-endpoints/{id}/rotate-key:
+    post:
+      operationId: rotateWebhookEndpointKey
+      tags: [Webhooks]
+      summary: Make a new signing key
+      description: >
+        Needs `webhooks.manage` and `If-Match`; a staff member also needs a second-factor verification within the last 10
+        minutes. The platform makes the new key. For 24 hours every request carries two signatures, by the new and by the
+        replaced key; then the replaced key is removed. Give the receiver the new key within that time. While a replaced key is
+        still valid another rotation answers 409 `key_overlap_active` (end the overlap first). A disabled client: 400
+        `client_disabled`. `signing_secret` as when adding an endpoint. Audited as `webhook_endpoint.key_rotated`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The endpoint's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The endpoint after the rotation.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointKeyResult' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/webhook-endpoints/{id}/previous-key/revoke:
+    post:
+      operationId: endWebhookEndpointKeyOverlap
+      tags: [Webhooks]
+      summary: End a key overlap now
+      description: >
+        The path for a leaked old key. Needs `webhooks.manage` and `If-Match`; no second factor. The replaced key signs
+        nothing from now on. Without a replaced key the endpoint is answered unchanged. Audited as
+        `webhook_endpoint.overlap_ended`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The endpoint's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The endpoint after the change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpoint' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/auth/logout:
     post:
       operationId: endSession
@@ -10087,6 +10365,7 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
@@ -11018,6 +11297,98 @@ components:
       additionalProperties: false
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/ServiceClientGrant' } }
+    WebhookSubscription:
+      type: object
+      required: [resource_type, change_types]
+      additionalProperties: false
+      properties:
+        resource_type:
+          type: string
+          description: '`resource_type` of the change feed.'
+          x-extensible-enum: [contact, consent, relationship, contact_merge, company, inquiry, referrer, task, deal, conversation, booking, booking_service, bookable_resource, resource_type, location_schedule, unite_connection, sync_attention_item]
+        change_types:
+          type: array
+          minItems: 1
+          maxItems: 20
+          description: >
+            `change_type` of the change feed. A receiver that keeps copies should take `merged`, `erased` and
+            `removed_from_scope` too, or it is never told to delete them.
+          items:
+            type: string
+            x-extensible-enum: [created, updated, merged, erased, removed_from_scope]
+    WebhookKey:
+      type: object
+      required: [id, public_key, created_at, expires_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid, description: 'Names the key here and in the audit log. It is not sent with a webhook: a receiver tries every key it trusts.' }
+        public_key: { type: [string, 'null'], description: '`v2a`: `whpk_` and the base64 public key. `v1`: null.' }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, 'null'], format: date-time, description: 'A replaced key signs until then; null for the current key.' }
+    WebhookEndpoint:
+      type: object
+      required: [id, name, service_client_id, service_client_status, url, signature_scheme, subscriptions, state, keys, created_at, updated_at, etag]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid, description: 'Also the endpoint id a `v2a` signature covers: give it to the receiver with the public key.' }
+        name: { type: string }
+        service_client_id: { type: string, format: uuid }
+        service_client_status: { type: string, enum: [active, disabled], description: 'Nothing is sent for a disabled client, and `keys` is empty: its signing keys are gone. Disabling is final, so the endpoint can only be deleted; make a new one, with a new key, for another client.' }
+        url: { type: string, format: uri }
+        signature_scheme: { type: string, enum: [v2a, v1] }
+        subscriptions: { type: array, items: { $ref: '#/components/schemas/WebhookSubscription' } }
+        state:
+          type: string
+          enum: [healthy, failing, paused, disabled]
+          description: '`failing`: the last deliveries failed. `paused`: they failed for about 3 days, nothing new is sent. `disabled`: the receiver answered 410.'
+        keys:
+          type: array
+          minItems: 1
+          maxItems: 2
+          description: The current key first, then a replaced key that still signs.
+          items: { $ref: '#/components/schemas/WebhookKey' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time, description: 'The last change by a person or a client.' }
+        etag: { type: string, description: 'The ETag value (also in the ETag header).' }
+    WebhookEndpointList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WebhookEndpoint' } }
+    WebhookEndpointKeyResult:
+      type: object
+      required: [endpoint, signing_secret]
+      additionalProperties: false
+      properties:
+        endpoint: { $ref: '#/components/schemas/WebhookEndpoint' }
+        signing_secret:
+          type: [string, 'null']
+          description: '`v1` only: `whsec_` and the base64 secret, in the first answer and never again. Null for `v2a` and on a repeat.'
+    WebhookEndpointDeleted:
+      type: object
+      required: [id]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+    WebhookEndpointCreate:
+      type: object
+      required: [name, url, subscriptions]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: 'For the settings screen. No personal data.' }
+        service_client_id: { type: string, format: uuid, description: 'Required for staff (400 without).' }
+        url: { type: string, minLength: 1, maxLength: 2048 }
+        signature_scheme: { type: string, enum: [v2a, v1], default: v2a, description: '`v2a` is Ed25519; `v1` is HMAC-SHA256, for a receiver that cannot verify Ed25519.' }
+        subscriptions: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/WebhookSubscription' } }
+    WebhookEndpointChange:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        url: { type: string, minLength: 1, maxLength: 2048 }
+        subscriptions: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/WebhookSubscription' } }
     TotpCredentialSummary:
       type: object
       required: [id, kind, status, created_at, confirmed_at]
@@ -11392,6 +11763,10 @@ components:
           type: string
           enum: [normal, maintenance]
           description: The session's own tenant is in maintenance (reads work, changes answer 503 tenant_maintenance).
+        tenant_kind:
+          type: string
+          enum: [standard, sandbox]
+          description: The session's own tenant is a clinic (standard) or a partner's sandbox, which holds made-up records and reaches no outside system.
     Problem:
       type: object
       required: [type, title, status, code]
@@ -12448,7 +12823,13 @@ components:
       properties:
         resource_type: { type: string }
         id: { type: string, format: uuid }
-        change_type: { type: string, enum: [created, updated, deleted, merged, erased] }
+        change_type:
+          type: string
+          enum: [created, updated, deleted, merged, erased, removed_from_scope]
+          description: >
+            `erased`: delete your copy. `merged`: the record lives on as `merged_into`. `removed_from_scope`: the record may no
+            longer be readable for you; delete your copy, and of a Contact also your copies of its Deals, tasks, conversations
+            and Inquiries. An `updated` entry follows when it is readable again.
         version: { type: string }
         occurred_at: { type: string, format: date-time }
         origin:

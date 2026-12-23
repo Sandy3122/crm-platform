@@ -37,6 +37,7 @@ import {
 } from '../../platform/leadads/index.ts';
 import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
+import { refuseInSandbox } from './clinic-only.ts';
 import { INTEGRATIONS_MANAGE as MANAGE, INTEGRATIONS_VIEW as VIEW } from './permissions.ts';
 
 const BASE = '/v1/integrations/lead-ads/pages';
@@ -305,6 +306,7 @@ export function registerMetaPageRoutes(
     async (req, reply) => {
       const r = await withStoredSecrets(req, async (p, store) => {
         await writer(req, p);
+        await refuseInSandbox(p.tx);
         const secrets = secretsReady();
         const b = req.body;
         const location =
@@ -339,6 +341,7 @@ export function registerMetaPageRoutes(
     async (req, reply) => {
       const r = await withStoredSecrets(req, async (p, store) => {
         await writer(req, p);
+        await refuseInSandbox(p.tx);
         // the connection first: another tenant's or an unknown id stores no token
         const c = await liveOr404(p, req.params.id);
         const ref = await store(secretsReady(), req.body.access_token);

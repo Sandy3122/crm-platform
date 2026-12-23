@@ -6,6 +6,7 @@ import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { type Clock, systemClock } from '../clock/index.ts';
 import { type Config, isProductionEnv, type ServiceTokenConfig } from '../config/index.ts';
 import { type Database, isRetryableConflict } from '../db/index.ts';
+import type { FeedRules } from '../feed/index.ts';
 import type { Files } from '../files/index.ts';
 import type { IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
@@ -44,6 +45,7 @@ import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes
 import { registerSignInPolicyRoutes } from './routes/sign-in-policy.ts';
 import { registerSignupRoutes } from './routes/signup.ts';
 import { registerUsageRoutes } from './routes/usage.ts';
+import { registerWebhookEndpointRoutes, type WebhookEndpointDeps } from './routes/webhook-endpoints.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
 export const LIVENESS_PATH = '/livez';
@@ -120,6 +122,8 @@ export function buildServer(deps: {
   publisherRemoved?: MembershipRemovedNotice;
   /** the permission catalogue: the platform's plus the modules' (default: the platform's) */
   permissions?: PermissionCatalogue;
+  /** M12-11: who sees which change feed entry, per record type; a type without a rule is hidden */
+  feedRules?: Partial<FeedRules>;
   /** work kinds, so a stored Idempotency-Key schedules its own clean-up */
   registry?: WorkRegistry;
   /** Meta webhook receiver; /webhooks/meta exists only when the app secret is given (GET handshake with the verify token) */
@@ -164,6 +168,8 @@ export function buildServer(deps: {
   files?: Files;
   /** M12-16: where the usage counts of service clients are written; absent: nothing is counted */
   clientUsage?: UsageFlushPort;
+  /** M12-12b: the webhook endpoint routes exist only when it is given; without a secret store no key can be made (503) */
+  webhookEndpoints?: Pick<WebhookEndpointDeps, 'egress' | 'secrets'>;
   /** M12-16: the deprecated routes and fields (default: the one table in deprecation.ts); tests pass their own */
   deprecations?: readonly DeprecatedPart[];
 }): ApiServer {
@@ -214,7 +220,8 @@ export function buildServer(deps: {
   // byte-identical to an unknown-id 404). V1 requests may not carry credentials in the URL.
   app.addHook('onRequest', async (req, reply) => {
     reply.header('x-correlation-id', req.id);
-    if (req.url.startsWith('/v1')) rejectQueryCredentials(req.url);
+    // the matched route too: a path written with percent signs (`/%761/locations`) reaches the same route
+    if (req.url.startsWith('/v1') || req.routeOptions.url?.startsWith('/v1')) rejectQueryCredentials(req.url);
   });
 
   const sendProblem = (
@@ -281,7 +288,7 @@ export function buildServer(deps: {
     ...(usage ? { usage } : {}),
   });
   registerLocationRoutes(app, pipeline, clock);
-  registerChangeFeedRoutes(app, pipeline, log);
+  registerChangeFeedRoutes(app, pipeline, { clock, log, rules: deps.feedRules ?? {} });
   registerReportRoutes(app, {
     pipeline,
     clock,
@@ -335,9 +342,20 @@ export function buildServer(deps: {
     db,
     limiter,
     log,
+    registry: deps.registry,
     tokens,
     catalogue: deps.permissions ?? platformPermissions(),
   });
+  // M12-12b (PADR-043): webhook endpoints; they need the work queue, for the removal of keys
+  if (deps.webhookEndpoints && deps.registry)
+    registerWebhookEndpointRoutes(app, {
+      ...deps.webhookEndpoints,
+      pipeline,
+      db: deps.db,
+      log: deps.log,
+      clock,
+      registry: deps.registry,
+    });
   // The tenant's allowed operator access locations (M10-03): self-declared labels the request step checks
   registerOperatorAccessLocationRoutes(app, { pipeline, clock });
   // The tenant's sign-in policy (M10-04b); the pipeline's sign-in second-factor gate enforces it on every request

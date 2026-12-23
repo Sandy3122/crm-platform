@@ -36,6 +36,7 @@ export {
 } from './commands.ts';
 // M11-11: this module's entity types in the tenant export (the composition root hands them to the export kind)
 export { conversationExportSources, conversationRestoreSinks } from './export-sources.ts';
+export { conversationFeedRules } from './feed-rules.ts';
 export { registerConversationPermissions } from './permissions.ts';
 export { unresolvedIdentityQueue } from './queues.ts';
 export { bodiesVisibleTo, type ConversationRouteDeps, registerConversationRoutes } from './routes.ts';

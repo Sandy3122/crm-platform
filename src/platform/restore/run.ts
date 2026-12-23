@@ -41,7 +41,7 @@ import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import {
   EXPORT_FORMAT,
-  EXPORT_FORMAT_VERSION,
+  EXPORT_FORMAT_VERSIONS_READ,
   type ExportManifest,
   exportPrefix,
   MANIFEST_NAME,
@@ -56,9 +56,11 @@ import { type MoveMark, moveMarkOf, NEW_IN_MAINTENANCE } from '../tenancy/moved-
 import { markRestored, tenantStateAndMode } from '../tenancy/restore-marker.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import {
+  byDue,
   checkSinks,
   type LoadResult,
   type NotRestoredReason,
+  type RestoreAttention,
   type RestoreRebuild,
   RestoreRefused,
   type RestoreSink,
@@ -148,6 +150,10 @@ export interface RestoreReport {
    * role assignment comes back only to an active member with no live role and no access change since the export.
    */
   heldForReview: Record<string, string[]>;
+  /** M12-03: loaded, but a person must look at it (codes, counts and ids only); empty on a dry run */
+  attention: Record<string, RestoreAttention>;
+  /** M12-03: entity types this build loads that the export has no file for (an export of an older format) */
+  notInExport: string[];
   /** entity types in the export that no sink loads and that are not named in `notRestored` (none expected) */
   notLoaded: string[];
   /** entity types in the export a restore never loads, with the reason (people invited again, reconnections) */
@@ -203,6 +209,11 @@ async function checkTenants(
   const target = r.mode === 'move' ? await tenantStateAndMode(db, r.target) : source;
   if (!source || !target) throw new RestoreRefused('unknown_tenant');
   if (source.state === 'deleted' || target.state === 'deleted') throw new RestoreRefused('tenant_deleted');
+  const to = await moveMarkOf(db, r.target);
+  const from = r.mode === 'move' ? await moveMarkOf(db, r.source) : to;
+  // M12-19: made-up records never go into a clinic, and a clinic's records never into a partner's sandbox
+  if (r.mode === 'move' && (from?.kind !== 'standard' || to?.kind !== 'standard'))
+    throw new RestoreRefused('sandbox_tenant');
   // maintenance exists only while active (M11-08), and the provisioning role marks only an active tenant
   if (target.state !== 'active' || target.mode !== 'maintenance')
     throw new RestoreRefused('not_in_maintenance');
@@ -210,8 +221,6 @@ async function checkTenants(
   // still go out (PADR-098), so it is refused with its own code (M12-02a)
   if (r.mode === 'move' && source.state === 'suspended') throw new RestoreRefused('source_suspended');
   if (r.mode === 'move' && source.mode !== 'maintenance') throw new RestoreRefused('source_live');
-  const to = await moveMarkOf(db, r.target);
-  const from = r.mode === 'move' ? await moveMarkOf(db, r.source) : to;
   if (to?.movedTo)
     throw new RestoreRefused(
       r.mode === 'move' && to.movedTo === r.source && from?.movedTo === r.target
@@ -266,8 +275,13 @@ async function refuseUsedTarget(
 /**
  * In every target batch transaction, before it writes: the lifecycle lock (shared; a lifecycle command takes it
  * exclusive), then the target's state and mode once more. Maintenance cannot end while the batch writes.
+ * M12-02g: before that, the load lock. Two loads into one tenant take turns, one transaction at a time, so the second finds
+ * the first one's rows committed and counts them as present. `on conflict` names one key only: without the turn, two
+ * identical rows written at the same moment pass it and fail on the table's next unique key (23505). Always taken first
+ * and only here, so whoever waits for it holds nothing another transaction could want.
  */
 async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`tenant-load:${tenantId}`}, 0))`.execute(tx.db);
   await lifecycleLock(tx, tenantId, 'shared');
   const now = await tx.db
     .selectFrom('platform.tenant')
@@ -317,7 +331,7 @@ async function checkExport(
   if (canonical(fileManifest) !== canonical(manifest)) throw new RestoreRefused('export_mismatch');
   if (
     manifest.format !== EXPORT_FORMAT ||
-    manifest.format_version !== EXPORT_FORMAT_VERSION ||
+    !EXPORT_FORMAT_VERSIONS_READ.includes(manifest.format_version) ||
     manifest.export_id !== r.exportId ||
     !Array.isArray(manifest.files) ||
     !Number.isSafeInteger(manifest.schema_version)
@@ -461,10 +475,11 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   /** ids of the rows each id-keyed entity type actually inserted (data steps upgrade these; `onlyInto` sinks load into these) */
   const insertedIds = new Map<string, string[]>();
   const notRestored: Record<string, NotRestoredReason> = {};
+  const attention: Record<string, RestoreAttention> = {};
   for (const sink of sinks) {
     if (move && sink.inPlaceOnly) {
-      // the source's people: invited again in the new tenant (nothing of the entity is written)
-      if (rows.has(sink.entity)) notRestored[sink.entity] = 'invite_again';
+      // by default the source's people: invited again in the new tenant (nothing of the entity is written)
+      if (rows.has(sink.entity)) notRestored[sink.entity] = sink.moveReason ?? 'invite_again';
       continue;
     }
     let all = rows.get(sink.entity) ?? [];
@@ -549,6 +564,14 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           const list = insertedIds.get(sink.entity) ?? [];
           list.push(...newIds);
           insertedIds.set(sink.entity, list);
+        }
+        for (const [code, a] of Object.entries(loaded.attention ?? {})) {
+          const so = attention[code];
+          attention[code] = {
+            count: (so?.count ?? 0) + a.count,
+            ids: [...new Set([...(so?.ids ?? []), ...a.ids])],
+            ...(a.runs || so?.runs ? { runs: [...(so?.runs ?? []), ...(a.runs ?? [])].sort(byDue) } : {}),
+          };
         }
         const held = loaded.held ?? [];
         if (held.length > 0) heldForReview[sink.entity] = [...(heldForReview[sink.entity] ?? []), ...held];
@@ -648,6 +671,8 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     alreadyPresent,
     missingReferences,
     heldForReview,
+    attention,
+    notInExport: sinks.map((s) => s.entity).filter((e) => !rows.has(e)),
     notLoaded,
     notRestored,
     migrated,

@@ -25,6 +25,7 @@ import type { WorkRegistry } from '../../platform/work/index.ts';
 import { getService, lockLocation } from '../scheduling/index.ts';
 import { type AttentionKind, type AttentionRecord, listAttention } from './attention.ts';
 import { resolveAttentionByStaff, type StaffResolution } from './attention-resolve.ts';
+import { refuseInSandbox } from './clinic-only.ts';
 import {
   activeBindingsOf,
   type BindingRecord,
@@ -327,6 +328,7 @@ export function registerIntegrationRoutes(
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         await writer(req, p);
+        await refuseInSandbox(p.tx);
         const secretStore = store();
         const b = req.body;
         const ref = await secretStore.put(SECRET_PURPOSE, credentialOf(b));
@@ -383,6 +385,7 @@ export function registerIntegrationRoutes(
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         await writer(req, p);
+        await refuseInSandbox(p.tx);
         const conn = await connectionOr404(p, req.params.id, true);
         const secretStore = store();
         const ref = await credentialRefOf(p.tx, conn.id);
@@ -487,6 +490,7 @@ export function registerIntegrationRoutes(
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         await writer(req, p);
+        await refuseInSandbox(p.tx);
         // the connection first, then the Location: every bind and unbind takes the locks in this order
         const conn = await connectionOr404(p, req.params.id, true);
         const locationId = await locationOr404(p, req.body.location_id);

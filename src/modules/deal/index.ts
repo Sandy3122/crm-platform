@@ -24,6 +24,7 @@ export {
 } from './commands.ts';
 // M11-11: this module's entity types in the tenant export (the composition root hands them to the export kind)
 export { dealExportSources, dealRestoreSinks } from './export-sources.ts';
+export { dealFeedRules } from './feed-rules.ts';
 export {
   type AddDealPartyInput,
   addDealParty,

@@ -51,8 +51,9 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    The command is refused (`waiting_period`) before that day, again if a retention hold was placed meanwhile, if the
    receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured
    (`files_unavailable`): without it nobody could say whether files stay behind.
-   - **The export is not complete.** It does not hold message bodies, workflows, forms and some other data, and this
-     step deletes them for good. Run `delete` without `--confirm` first: it prints the list. Send that list to the clinic
+   - **The export is not complete.** It does not hold message bodies, forms and some other data, and this
+     step deletes them for good. Run `delete` without `--confirm` first: it prints the list. The list is
+     made for the export this clinic confirmed: an export from an older release holds less, so its list is longer. Send that list to the clinic
      in the ticket and wait for a written yes. Only then run it with `--accept-data-not-in-export --confirm`;
      without the first flag the command refuses (`export_incomplete`) and deletes nothing. What was accepted is kept in the offboarding record. To continue
      a deletion that stopped half way you do not need the flag again, unless the list has grown since (a newer release):
@@ -60,7 +61,7 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
 
    It drops the tenant's queued work, disconnects WhatsApp (Gallabox webhook and
    secret), unsubscribes the Meta Pages and removes their tokens, removes the Unite credentials, removes the
-   stored keys and tokens of WhatsApp and Meta setups that never finished, deletes the tenant's
+   stored keys and tokens of WhatsApp and Meta setups that never finished, removes the signing keys of webhook endpoints, deletes the tenant's
    whole files folder and every row of the tenant except invoices, bundles, payments, holds and the offboarding record (PADR-097).
    The tenant row stays as a tombstone (`deleted`): its id is never used again and every request for it answers like
    an unknown tenant. Later webhooks for its Pages or numbers are parked.
@@ -77,7 +78,7 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
   stopped and finishes with the same result. If an outside system fails (`outside_failed`), the command names it
   (`Stopped at: ...`): check that provider's status and run again; the tenant stays frozen meanwhile. `setup_requests` is
   not a provider: the secret store did not answer, or a setup finished or came in during the deletion. No row is
-  deleted before its secret, so run it again.
+  deleted before its secret, so run it again. The same holds for `webhook_keys` (the signing keys of webhook endpoints).
 - `work_in_flight` at step 5: a worker still holds a piece of this clinic's work, for example the daily clearing of old raw messages of
   a moved clinic. Nothing is wrong: wait a few minutes and run the same command again.
 - **`Stopped at: whatsapp` on every run, because the keys of the connection are gone.** The command cannot ask Gallabox to remove the
