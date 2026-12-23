@@ -203,7 +203,7 @@ const HINTS: Readonly<Record<string, string>> = {
   keys_missing:
     'The new tenant has no keys for these connections. Run prepare-keys. Or --give-up <id>: it is then taken from the old clinic too and connected nowhere.',
   meta_cloud_number:
-    'These WhatsApp numbers are on Meta Cloud: this tool cannot release them. With --give-up <id> the move goes on without them: they stay with the old clinic, which is closed, until its offboarding, and nobody reads what arrives there.',
+    'These WhatsApp numbers are on Meta Cloud: this tool cannot release them. With --give-up <id> the move goes on without them, and the opening asks you to name them once more (--accept-left-behind): they stay with the old clinic, which is closed, until its offboarding, and nobody reads what arrives there.',
   opening_begun:
     'Somebody began to open the new tenant (ops:tenant-lifecycle end-maintenance), so nothing is released any more. Finish the opening.',
   keys_check_failed:
@@ -239,7 +239,7 @@ const OUTCOMES: Readonly<Record<string, string>> = {
   release_failed:
     "NOT released: the provider did not confirm. It is still the old clinic's here, but it may have lost its webhook already, and then nobody receives its messages. Run it again until it says released",
   given_up_failed:
-    'given up, but the provider did not confirm the release. Run it again; if it never succeeds, it stays with the old clinic until its offboarding',
+    'given up, but the provider did not confirm the release. Run it again, before the opening. If it never succeeds, the opening asks you to name it (--accept-left-behind), and it stays with the old clinic until its offboarding',
   provider_failed: 'NOT connected: the provider did not answer or refused. Run the command again',
   checked: 'keys stored and checked',
   stored: 'keys are stored',
@@ -369,7 +369,7 @@ try {
     }
     for (const id of r.left) console.log(`given up, not connected: ${id}`);
     console.log(`gap: ${r.gapStartedAt.toISOString()} to ${r.gapEndedAt?.toISOString() ?? 'now, NOT ended'}`);
-    console.log(openBeforeLine(r.openBefore, systemClock.now()));
+    console.log(openBeforeLine(r.open, systemClock.now()));
     if (r.dryRun) console.log(DRY);
     else if (!r.complete)
       incomplete('NOT complete: the gap goes on. Do what each line says, then run it again.');
@@ -382,7 +382,7 @@ try {
   if (step === 'confirm-gap') {
     const r = await confirmGap(deps, actor);
     console.log(`gap: ${r.startedAt.toISOString()} to ${r.endedAt.toISOString()}`);
-    console.log(openBeforeLine(r.openBefore, systemClock.now()));
+    console.log(openBeforeLine(r.open, systemClock.now()));
     console.log(
       r.dryRun
         ? `${DRY} Only when somebody has looked for the messages of the gap.`
