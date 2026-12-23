@@ -23,6 +23,7 @@ const CLOSE_BATCH = 1_000;
 export interface Turn {
   deliveryId: string;
   attempt: number;
+  startedAt: Date;
   /** `ping`: a test a person asked for (history.ts); it has no entry */
   kind: 'change' | 'ping';
   entryId: string | null;
@@ -84,17 +85,21 @@ const tenantRuns = async (tx: TenantTx): Promise<boolean> => {
   return t?.state === 'active' && t.mode === 'normal';
 };
 
-/** A sender that died left its delivery behind: due again since its lease ended, or dead when that was its last attempt. */
+/**
+ * A sender that died left its delivery behind: due again since its lease ended, or dead when that was its last attempt. A ping is
+ * tried once, so it is dead. `died`: a change did, which somebody must be told.
+ */
 const takeBack = async (tx: TenantTx, endpointId: string, now: Date): Promise<{ died: boolean }> => {
-  const r = await sql<{ state: string }>`
+  const over = sql`(kind = 'ping' or attempts >= ${WEBHOOK_MAX_ATTEMPTS})`;
+  const r = await sql<{ state: string; kind: string }>`
     update platform.webhook_delivery
-       set state = case when attempts >= ${WEBHOOK_MAX_ATTEMPTS} then 'dead' else 'waiting' end,
-           finished_at = case when attempts >= ${WEBHOOK_MAX_ATTEMPTS} then ${now}::timestamptz end,
+       set state = case when ${over} then 'dead' else 'waiting' end,
+           finished_at = case when ${over} then ${now}::timestamptz end,
            lease_until = null, next_attempt_at = lease_until, last_error = 'interrupted',
            last_status = null, last_duration_ms = null
      where endpoint_id = ${endpointId} and state = 'sending' and lease_until < ${now}
-    returning state`.execute(tx.db);
-  return { died: r.rows.some((d) => d.state === 'dead') };
+    returning state, kind`.execute(tx.db);
+  return { died: r.rows.some((d) => d.state === 'dead' && d.kind === 'change') };
 };
 
 const sendingNow = async (tx: TenantTx, endpointId: string): Promise<{ n: number; until: Date | null }> => {
@@ -116,6 +121,16 @@ export async function keepFailingSince(tx: TenantTx, endpointId: string): Promis
                              where d.endpoint_id = ${endpointId} and d.state in ('waiting', 'sending')
                                and d.kind = 'change' and d.attempts > 0)
      where e.id = ${endpointId} and e.failing_since is not null`.execute(tx.db);
+}
+
+/**
+ * A new address, or an endpoint that is turned on again: what still waits is due now and has all its attempts. One that is being sent
+ * right now is not touched; its sender writes how that ended.
+ */
+export async function startAgain(tx: TenantTx, endpointId: string, now: Date): Promise<void> {
+  await sql`
+    update platform.webhook_delivery set attempts = 0, next_attempt_at = least(next_attempt_at, ${now})
+     where endpoint_id = ${endpointId} and state = 'waiting' and attempts > 0`.execute(tx.db);
 }
 
 /** Until when the endpoint takes no request, or null: `Retry-After`, the pause of a failing endpoint, and its rate. */
@@ -208,6 +223,7 @@ export async function takeTurn(
   return {
     deliveryId: d.id,
     attempt: d.attempts,
+    startedAt: now,
     kind: d.kind,
     entryId: d.change_entry_id,
     createdAt: new Date(d.created_at),

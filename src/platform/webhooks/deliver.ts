@@ -201,7 +201,7 @@ class Run {
       return { kind: 'answered', status, retryAfterSeconds, durationMs: durationMs() };
     } catch (e) {
       if (!(e instanceof EgressError) || e.code === 'request_invalid') throw e;
-      if (e.code === 'aborted') return { kind: 'released', pause: false };
+      if (e.code === 'aborted') return { kind: 'released', pause: false, mayHaveArrived: true };
       return { kind: 'failed', code: e.code, durationMs: durationMs() };
     } finally {
       clearInterval(beat);
