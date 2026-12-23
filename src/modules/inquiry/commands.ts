@@ -603,6 +603,17 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
   return (await getInquiry(c.tx, id)) as InquiryRecord;
 }
 
+/** Whether an Inquiry of this tenant came from this Meta lead (M12-05). An erasure deletes the id with its row. */
+export async function hasLeadOfMetaLead(tx: TenantTx, metaLeadId: string): Promise<boolean> {
+  const r = await tx.db
+    .selectFrom('inquiry.first_touch_identifier')
+    .select('inquiry_id')
+    .where('meta_lead_id', '=', metaLeadId)
+    .limit(1)
+    .executeTakeFirst();
+  return r !== undefined;
+}
+
 export interface InquiryQuery {
   after?: string;
   limit: number;
