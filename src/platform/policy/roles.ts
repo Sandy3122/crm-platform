@@ -22,6 +22,7 @@ import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { TENANT_ADMIN_ROLE } from './admin-role.ts';
 import {
+  CLIENT_FORBIDDEN_PERMISSIONS,
   FIELD_VISIBILITY_PERMISSIONS,
   type PermissionCatalogue,
   ROLE_ASSIGN_PERMISSIONS,
@@ -183,6 +184,21 @@ async function holdsRole(c: RoleCtx, roleId: string): Promise<boolean> {
 
 const TIERS: ReadonlySet<string> = new Set(FIELD_VISIBILITY_PERMISSIONS);
 const isTier = (permission: string) => TIERS.has(permission);
+
+const CLIENT_NEVER: ReadonlySet<string> = new Set(CLIENT_FORBIDDEN_PERMISSIONS);
+
+/**
+ * What `GET /v1/roles` says about a role beyond what it holds (M12-25b), from the same rules the grant routes use, so a screen
+ * never has to copy them. `for_programs`: made for programs, so not given to a person (known by name, as `isForPrograms`).
+ * `client_allowed`: nothing in the role stops it from being given to a service client (not the locked admin role, no permission
+ * from CLIENT_FORBIDDEN_PERMISSIONS, no field-visibility tier). It does not say the caller may give it: the escalation rule decides that.
+ */
+export function roleMarks(role: { name: string; is_system: boolean }, permissions: readonly string[]) {
+  return {
+    for_programs: !role.is_system && PROGRAM_ROLE_NAMES.includes(role.name),
+    client_allowed: !role.is_system && !permissions.some((p) => CLIENT_NEVER.has(p) || isTier(p)),
+  };
+}
 
 /** Until the end of the transaction, in the order of the ids. What is read after this call is what the other one left. */
 async function lockRoles(tx: TenantTx, roleIds: readonly string[]): Promise<void> {
