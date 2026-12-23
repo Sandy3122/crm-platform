@@ -7,6 +7,7 @@
 //   M6  an HTTP connect reaches `done` through the worker, and an inbound webhook reaches the inbox;
 //   M1  status webhooks of our own send move it forward only (sent, delivered, read; a late `sent` and a duplicate
 //       change nothing); an unknown id and another tenant's attempt id are parked;
+//   M12-02d  a status webhook during maintenance is kept, answered as always, and applied once when the maintenance ends;
 //   H1  two Locations with two connections: each patient lands in the Location of the connection they wrote to, and a
 //       staff reply from that thread is accepted (never `no_connection`);
 //   M2  a STOP is mirrored to the provider's flags (marketing off, messages still on), best effort;
@@ -42,6 +43,7 @@ import {
 import { parkedIdentifier } from '../src/platform/messaging/limits.ts';
 import type { Runtime } from '../src/platform/runtime/index.ts';
 import { LocalFileSecretStore, type SecretRef } from '../src/platform/secrets/index.ts';
+import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { type Captured, capture, makeSession, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
@@ -316,6 +318,117 @@ describe('M1: delivery status webhooks of our own send', () => {
     const parkedLines = logs.filter((l) => l.includes('inbound.webhook_parked'));
     expect(parkedLines.some((l) => l.includes('"level":"info"') || l.includes('"level":30'))).toBe(true);
     for (const l of logs) for (const n of [PATIENT_1, providerId, bId]) expect(l).not.toContain(n);
+  });
+});
+
+describe('M12-02d: a delivery status that arrives while the clinic is in maintenance', () => {
+  const OPS = { reason: 'upgrade', operator: 'ops.handle', ticket: 'OPS-1202' };
+  const command = () => ({ tenantId: A.tenantId, ...OPS, clock, registry: worker.registry });
+  const attempt = async (): Promise<{ id: string; providerId: string }> => {
+    const [id, providerId] = [uuidv7(), `wamid-freeze-${randomBytes(4).toString('hex')}`];
+    await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .insertInto('inbound.message_attempt')
+        .values({
+          id,
+          connection_id: conn1,
+          location_id: A.locationIds[0] as string,
+          category: 'transactional',
+          status: 'sent',
+          provider_message_id: providerId,
+          recipient_hash: recipientHashOf(PATIENT_1),
+          created_at: clock.now(),
+          updated_at: clock.now(),
+        })
+        .execute(),
+    );
+    return { id, providerId };
+  };
+  const state = async (id: string) =>
+    t.db.withTenant(A.tenantId, async (tx) => ({
+      status: (
+        await tx.db
+          .selectFrom('inbound.message_attempt')
+          .select('status')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).status,
+      tasks: (
+        await tx.db
+          .selectFrom('task.task')
+          .select('id')
+          .where('execution_key', '=', `message_failed:${id}`)
+          .execute()
+      ).length,
+    }));
+  const held = async (tenantId: string) =>
+    t.db.withTenant(tenantId, (tx) =>
+      tx.db
+        .selectFrom('inbound.inbox')
+        .select(['payload', 'processed'])
+        .where('event_type', '=', 'delivery_notice')
+        .execute(),
+    );
+
+  it('a failed one is kept without a number, changes nothing, and makes one Task when the maintenance ends', async () => {
+    const [failed, arrived] = [await attempt(), await attempt()];
+    await startMaintenance(t.db, command());
+    const parkedBefore = await parked();
+    for (let i = 0; i < 2; i++)
+      expect((await hook(token1, statusEvent(failed.providerId, 'failed', PATIENT_1))).status).toBe(200);
+    for (const s of ['read', 'delivered'])
+      expect((await hook(token1, statusEvent(arrived.providerId, s, PATIENT_1))).status).toBe(200);
+    await drain();
+    expect(await parked()).toBe(parkedBefore);
+    expect(await state(failed.id)).toEqual({ status: 'sent', tasks: 0 });
+    expect(await state(arrived.id)).toEqual({ status: 'sent', tasks: 0 });
+    const kept = await held(A.tenantId);
+    expect(kept.map((k) => k.processed)).toEqual([false, false, false]); // the repeated one is stored once
+    expect(JSON.stringify(kept)).not.toContain(PATIENT_1);
+    expect(await held(B.tenantId)).toEqual([]);
+
+    await endMaintenance(t.db, command());
+    await drain();
+    expect(await state(failed.id)).toEqual({ status: 'failed', tasks: 1 });
+    expect(await state(arrived.id)).toEqual({ status: 'read', tasks: 0 });
+    expect((await held(A.tenantId)).every((k) => k.processed)).toBe(true);
+    expect((await hook(token1, statusEvent(failed.providerId, 'failed', PATIENT_1))).status).toBe(200);
+    await drain();
+    expect(await state(failed.id)).toEqual({ status: 'failed', tasks: 1 });
+  });
+
+  it('one that arrives while a freeze holds the lock waits, and then sees the freeze', async () => {
+    const a = await attempt();
+    const freeze = await t.raw('postgres');
+    await freeze.query('begin');
+    await freeze.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `tenant-lifecycle:${A.tenantId}`,
+    ]);
+    let answered = false;
+    const event = hook(token1, statusEvent(a.providerId, 'failed', PATIENT_1)).then((r) => {
+      answered = true;
+      return r;
+    });
+    await expect
+      .poll(async () => {
+        const r = await freeze.query(
+          `select 1 from pg_locks l join pg_stat_activity s on s.pid = l.pid
+            where not l.granted and l.locktype = 'advisory' and s.datname = current_database()`,
+        );
+        return r.rows.length;
+      })
+      .toBe(1);
+    expect(answered).toBe(false);
+    await freeze.query(
+      "update platform.tenant set mode = 'maintenance', maintenance_since = $2 where id = $1",
+      [A.tenantId, clock.now()],
+    );
+    await freeze.query('commit');
+    expect((await event).status).toBe(200);
+    expect(await state(a.id)).toEqual({ status: 'sent', tasks: 0 });
+    await endMaintenance(t.db, command());
+    await drain();
+    expect(await state(a.id)).toEqual({ status: 'failed', tasks: 1 });
   });
 });
 

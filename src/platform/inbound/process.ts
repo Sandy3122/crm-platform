@@ -25,6 +25,8 @@ import { ErasureKeyMissing } from '../retention/index.ts';
 import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { applyBookingReply, type BookingReplyDeps } from './booking-reply.ts';
+import { applyDeliveryNotice, type DeliveryPort, readDeliveryNotice } from './delivery-notice.ts';
+import { DELIVERY_NOTICE } from './event-types.ts';
 import { type HoldingReplySender, maybeHoldingReply } from './holding-reply.ts';
 import { processHostedEntry } from './hosted-processing.ts';
 import { clearOptOut, linkConversation, optOut, upsertConversation } from './index.ts';
@@ -72,8 +74,11 @@ export interface InboundWiring {
    * no bookings, and the pipeline tests), a quick-reply tap is only a message on the staff thread, as before M6.
    */
   bookingReply?: () => Omit<BookingReplyDeps, 'clock' | 'registry' | 'bus'> | undefined;
-  /** the one send path, for the holding reply while the tenant is suspended (M11-07); unset, none is sent */
-  send?: () => HoldingReplySender | undefined;
+  /**
+   * The one send path: the holding reply while the tenant is suspended (M11-07; unset, none is sent), and what became of a message we
+   * sent, kept during maintenance (M12-02d; unset, such an entry is dead).
+   */
+  send?: () => (HoldingReplySender & DeliveryPort) | undefined;
   /**
    * When this sender (a phone, or a provider user id) was last erased in the tenant, by the erasure fingerprints (M12-21). Set where the
    * fingerprint key is configured: a message sent before the erasure and handled after it is blanked, not processed.
@@ -88,6 +93,7 @@ export interface InboundWiring {
 interface Entry {
   id: string;
   system: string;
+  eventType: string;
   routeId: string | null;
   hostedFormId: string | null;
   processed: boolean;
@@ -109,7 +115,16 @@ const dead = (errorCode: string): Outcome => ({ status: 'dead', errorCode });
 async function lockEntry(tx: TenantTx, id: string): Promise<Entry | undefined> {
   const r = await tx.db
     .selectFrom('inbound.inbox')
-    .select(['id', 'system', 'route_id', 'hosted_form_id', 'processed', 'payload', 'received_at'])
+    .select([
+      'id',
+      'system',
+      'event_type',
+      'route_id',
+      'hosted_form_id',
+      'processed',
+      'payload',
+      'received_at',
+    ])
     .where('id', '=', id)
     .forUpdate()
     .executeTakeFirst();
@@ -117,6 +132,7 @@ async function lockEntry(tx: TenantTx, id: string): Promise<Entry | undefined> {
     r && {
       id: r.id,
       system: r.system,
+      eventType: r.event_type,
       routeId: r.route_id,
       hostedFormId: r.hosted_form_id,
       processed: r.processed,
@@ -359,7 +375,14 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
           if (stop) return stop;
           // (the separate copy of the answers is deleted by processHostedEntry; the inbox is never rewritten)
         }
-        if (entry.system === 'gallabox') {
+        if (entry.system === 'gallabox' && entry.eventType === DELIVERY_NOTICE) {
+          const send = wiring?.send?.();
+          if (!wiring || !send) return dead('no_send_path');
+          const notice = readDeliveryNotice(entry.payload);
+          if (!notice) return dead('payload_unreadable');
+          const deps = { registry: wiring.bus().registry, clock };
+          await applyDeliveryNotice(tx, deps, send, notice, details.correlationId);
+        } else if (entry.system === 'gallabox') {
           const port = wiring?.port();
           if (!wiring || !port) return dead('no_identity_port');
           const stop = await processGallabox(

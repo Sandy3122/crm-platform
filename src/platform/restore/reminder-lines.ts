@@ -25,6 +25,8 @@ const WHY: Readonly<Record<CallReason, string>> = {
   contact_not_usable:
     'no message may or can go to the patient (opted out, no mobile number, on hold, or merged)',
   message_waiting: 'the patient wrote to the old clinic after the export, and nobody read it there',
+  message_failed_in_old_clinic:
+    'a message to the patient about this visit did not arrive (WhatsApp said so while the old clinic was in maintenance): call and tell the patient. Reminders set up for a later time still go out',
   switched_off_in_old_clinic:
     'the old clinic switched this reminder off after the export: ask the clinic whether it is still wanted',
   time_passed: 'the time of the reminder is over; it is not sent late',
@@ -71,15 +73,21 @@ export function reminderLines(r: SetUpRemindersReport, now: Date): string[] {
     );
   if (r.untied.length > 0) {
     out.push(
-      `WARNING: ${r.untied.length} WhatsApp message(s) wait unread in the old clinic and belong to nobody on the call list. One may be a STOP or a cancelled visit. Look at them first, then add --accept-unprocessed-messages ${r.untied.length}:`,
+      `WARNING: ${r.untied.length} WhatsApp message(s) wait in the old clinic and belong to nobody on the call list: unread ones from patients (one may be a STOP or a cancelled visit), and messages of the clinic that did not arrive. Look at them first, then add --accept-unprocessed-messages ${r.untied.length}:`,
     );
-    for (const id of r.untied) out.push(`  ${id}`);
+    const failed = new Map(r.untiedFailed.map((m) => [m.id, m.bookingId]));
+    for (const id of r.untied)
+      out.push(
+        failed.has(id)
+          ? `  ${id}  a message of the clinic that did not arrive, about ${failed.get(id) ? `visit ${failed.get(id)}` : 'no visit'}`
+          : `  ${id}`,
+      );
   }
   const call = r.lines.filter((l) => l.group === 'call');
   if (call.length === 0) out.push('CALL LIST: empty.');
   else {
     out.push(
-      'CALL LIST. No automatic reminder goes out for these. Booking id, visit time (UTC), reminder, reason:',
+      'CALL LIST. No automatic reminder goes out for these, unless the reason says so. Booking id, visit time (UTC), reminder, reason:',
     );
     for (const l of call)
       out.push(

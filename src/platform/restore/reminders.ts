@@ -53,6 +53,7 @@ import {
 } from '../inbound/old-clinic.ts';
 import { notificationCoverage } from '../notifications/index.ts';
 import { openingBegun } from '../tenancy/connection-gap.ts';
+import { withSecondTry } from '../tenancy/lifecycle-lock.ts';
 import { moveBeingOpened } from '../tenancy/moved-out.ts';
 import {
   recordRemindersSetUp,
@@ -122,6 +123,8 @@ export type CallReason =
   | 'unite_not_read'
   | 'contact_not_usable'
   | 'message_waiting'
+  /** a message of ours about the visit failed when the old clinic was in maintenance: no Task was made of it */
+  | 'message_failed_in_old_clinic'
   /** the old clinic paused the automation, or switched the message type off, after the export */
   | 'switched_off_in_old_clinic'
   | 'time_passed'
@@ -153,8 +156,10 @@ export interface SetUpRemindersReport {
   started: number;
   /** waiting reminders that were ended, because their visit is on the call list */
   ended: number;
-  /** ids of messages waiting in the old clinic that no line of the list stands for */
+  /** ids of messages waiting in the old clinic, and of failed messages of ours, that no line of the list stands for */
   untied: string[];
+  /** those of `untied` that are a failed message of ours, with the visit it was about */
+  untiedFailed: { id: string; bookingId: string | null }[];
   optOuts: { copied: number; unmatched: string[] };
   /** Locations with Unite visits that nobody compared, or that are not connected */
   uniteNotWorking: string[];
@@ -490,16 +495,13 @@ export function setUpReminders(
     const source = (await moveBeingOpened(db, i.tenantId))?.source ?? null;
     const old = source ? await readOldClinic(deps, source, i.tenantId, first, first.exportId) : null;
     try {
-      return await db.withTenant(
-        i.tenantId,
-        async (tx) => {
-          await holdStay(tx, 'exclusive', first.stay, false, 'opening_too');
-          const report = await decide(tx, deps, i, old, first.exportId);
-          if (!i.confirm) throw new DryRun(report);
-          return report;
-        },
-        STEP_TIMEOUT,
-      );
+      const step = async (tx: TenantTx) => {
+        await holdStay(tx, 'exclusive', first.stay, false, 'opening_too');
+        const report = await decide(tx, deps, i, old, first.exportId);
+        if (!i.confirm) throw new DryRun(report);
+        return report;
+      };
+      return await withSecondTry(() => db.withTenant(i.tenantId, step, STEP_TIMEOUT));
     } catch (e) {
       if (e instanceof DryRun) return e.report;
       throw e;
@@ -527,6 +529,28 @@ interface JudgedBy {
   covers: Covers;
   waitingOf: ReadonlyMap<string, WaitingMessage[]>;
   bound: ReadonlySet<string>;
+}
+
+/** A line of its own, whatever is said about the reminders of the visit: the patient waits for something that never arrived. */
+function sayFailed(
+  old: OldClinicFacts | null,
+  { lines, tied }: { lines: ReminderLine[]; tied: Set<string> },
+  bookingId: string,
+  startsAt: Date,
+  erased: boolean,
+): void {
+  const failed = (old?.waiting ?? []).filter((m) => m.failed?.bookingId === bookingId);
+  for (const m of failed) tied.add(m.id);
+  // the line of an erased person says not to contact them
+  if (failed.length > 0 && !erased)
+    lines.push({
+      bookingId,
+      startsAt,
+      workflowId: null,
+      stepId: null,
+      group: 'call',
+      reason: 'message_failed_in_old_clinic',
+    });
 }
 
 /** Judges each reminder of each of these visits, starts the runs that are set up and ends those a person takes over. */
@@ -587,6 +611,7 @@ async function judgeVisits(
     // also for a visit Unite was read for: Unite does not know who was erased or changed in the CRM
     const person = old && changedPerson(old, was, contactsOf(people), contacts);
     if (person) say('call', person);
+    sayFailed(old, { lines, tied }, v.id, v.startsAt, person === 'person_erased_in_old_clinic');
     const whole = leftOut.has(v.id)
       ? 'left_out'
       : changed
@@ -844,19 +869,23 @@ async function decide(
       missing.map((o) => o.id),
     );
     for (const o of missing)
-      if (!anywhere.has(o.id))
+      if (!anywhere.has(o.id)) {
+        const reason = changedPerson(old, o, [], contacts) ?? 'only_in_old_clinic';
         lines.push({
           bookingId: o.id,
           startsAt: o.startsAt,
           workflowId: null,
           stepId: null,
           group: 'call',
-          reason: changedPerson(old, o, [], contacts) ?? 'only_in_old_clinic',
+          reason,
         });
+        sayFailed(old, { lines, tied }, o.id, o.startsAt, reason === 'person_erased_in_old_clinic');
+      }
     lines.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || (a.bookingId < b.bookingId ? -1 : 1));
   }
 
-  const untied = (old?.waiting ?? []).filter((m) => !tied.has(m.id)).map((m) => m.id);
+  const notOnList = (old?.waiting ?? []).filter((m) => !tied.has(m.id));
+  const untied = notOnList.map((m) => m.id);
   const accepted = i.acceptUnprocessedMessages;
   if ((i.confirm || accepted !== undefined) && untied.length !== (accepted ?? 0))
     throw new RestoreRefused('messages_not_accepted', String(untied.length));
@@ -899,6 +928,7 @@ async function decide(
     started,
     ended: toEnd.size,
     untied,
+    untiedFailed: notOnList.flatMap((m) => (m.failed ? [{ id: m.id, bookingId: m.failed.bookingId }] : [])),
     optOuts,
     uniteNotWorking: [...new Set([...loose, ...notRead])].sort(),
     exportRequestedAt: own,

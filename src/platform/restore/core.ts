@@ -66,7 +66,7 @@ export type RestoreRefusal =
   | 'not_moved'
   /** M12-02a: the target left maintenance after the move began, so it may have sent */
   | 'target_opened'
-  /** M12-02a, cancel: the offboarding of the source has begun */
+  /** M12-02a, cancel; M12-02d, a move that has not begun: the offboarding of the source was requested */
   | 'offboarding_started'
   /** M12-02b, the Unite read: the target of a move whose load has not finished */
   | 'move_unfinished'
@@ -89,6 +89,8 @@ export type RestoreRefusal =
   | 'erasures_not_copied'
   /** M12-02h: a wait for another command's lock, or a slow statement, reached the limit: nothing of that step was written */
   | 'waited_too_long'
+  /** M12-02d: a worker writes an export of the tenant to load into: it would hold a part of what is being loaded */
+  | 'export_running'
   /** M12-04: people were erased here, but the fingerprint key (or the version of it they were written with) is not configured, so their numbers cannot be recognised */
   | 'fingerprint_key_missing'
   /** M12-04: the configured key is not the one that wrote these fingerprints (or nothing can prove that it is) */

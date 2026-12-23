@@ -51,7 +51,7 @@ const tenant = async (label: string) =>
   (await makeTenant(t.db, `Raw purge ${label} ${++seq}`, 'AE')).tenantId;
 async function add(
   tenantId: string,
-  o: { days: number; processed?: boolean; system?: string; n?: number },
+  o: { days: number; processed?: boolean; system?: string; n?: number; type?: string },
 ): Promise<string> {
   const id = uuidv7();
   await pg.query('set session_replication_role = replica'); // the entry's route or form is not what is tested here
@@ -59,7 +59,7 @@ async function add(
     `insert into inbound.inbox (id, tenant_id, route_id, hosted_form_id, source, system, vendor_event_id, event_type, payload, received_at, processed, processed_at)
      select case when g = 1 then $1::uuid else gen_random_uuid() end, $2,
             case when $3 <> 'hosted_form' then $1::uuid end, case when $3 = 'hosted_form' then $1::uuid end,
-            case when $3 = 'hosted_form' then 'hosted_form' else 'webhook' end, $3, $1 || '-' || g, 'message',
+            case when $3 = 'hosted_form' then 'hosted_form' else 'webhook' end, $3, $1 || '-' || g, $7,
             '{"whatsapp": {"from": "971500033001", "text": {"body": "Synthetic Ravensby"}}}', $4, $5, case when $5 then $4::timestamptz end
        from generate_series(1, $6::int) g`,
     [
@@ -69,6 +69,7 @@ async function add(
       new Date(clock.now().getTime() - o.days * DAY),
       o.processed ?? true,
       o.n ?? 1,
+      o.type ?? 'message',
     ],
   );
   await pg.query('set session_replication_role = default');
@@ -196,25 +197,45 @@ describe('the 30-day clearing of raw WhatsApp messages', () => {
     await set(leaving, `${FROZEN}, ${MOVED}`);
     await set(closed, MAINTENANCE);
     await set(offboarded, FROZEN);
+    // an ordinary clinic that asked for its offboarding and still works: it is cleared daily, but what nobody processed stays
+    const asked = await tenant('ordinary, offboarding asked for');
+    await set(asked, 'offboarding_step = 1');
+    const [askedOld, askedNotice] = [
+      await add(asked, { days: 31 }),
+      await add(asked, { days: 40, processed: false, type: 'delivery_notice' }),
+    ];
     const old: Record<string, string> = {};
     for (const id of [moved, leaving, closed, offboarded]) old[id] = await add(id, { days: 31 });
     const young = [await add(moved, { days: 29 }), await add(leaving, { days: 29 })];
     const lead = await add(leaving, { days: 90, system: 'meta_leadgen' });
     const unseen = await add(moved, { days: 40, processed: false });
+    // M12-02d: what became of our own message. The new clinic must read it before it opens, and only then is an offboarding accepted
+    const notice = (id: string, days: number) => add(id, { days, processed: false, type: 'delivery_notice' });
+    const [unread, ordinary] = [await notice(moved, 40), await notice(offboarded, 40)];
+    const [read, youngRead] = [await notice(leaving, 40), await notice(leaving, 29)];
     // the worker asks every offboarding tenant; only the moved-out one is armed
     expect(await offboardingTenantIds(t.db)).toEqual(expect.arrayContaining([leaving, offboarded]));
     expect(await arm(moved)).toBe(true);
     expect(await arm(leaving)).toBe(true);
     expect(await arm(offboarded)).toBe(false);
     await arm(closed);
+    expect(await arm(asked)).toBe(true);
     await drain();
+    expect([await isRaw(askedOld), await isRaw(askedNotice)]).toEqual([false, true]);
     expect(await isRaw(old[moved] as string)).toBe(false);
+    for (const [id, stays] of [
+      [unread, true],
+      [ordinary, true],
+      [read, false],
+      [youngRead, true],
+    ] as const)
+      expect(await isRaw(id)).toBe(stays);
     expect(await isRaw(old[leaving] as string)).toBe(false);
     for (const id of [...young, lead, old[closed] as string, old[offboarded] as string])
       expect(await isRaw(id)).toBe(true);
     // the same rule as everywhere: one never processed stays, and is said
     expect(await row(unseen)).toMatchObject({ processed: false, payload: { whatsapp: {} } });
-    expect(said('inbound.raw_messages_unprocessed', moved)[0]).toMatchObject({ count: 1 });
+    expect(said('inbound.raw_messages_unprocessed', moved)[0]).toMatchObject({ count: 2 });
   });
 
   it("an item armed before the move is released by the next hourly check, a dead worker's too; after a cancelled move it waits again", async () => {

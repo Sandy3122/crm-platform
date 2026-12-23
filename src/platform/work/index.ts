@@ -176,6 +176,22 @@ export async function pausedWorkInProgress(tx: TenantTx, now: Date): Promise<boo
   return r !== undefined;
 }
 
+/**
+ * Whether a worker may hold an item of `kind` of this tenant (M12-02d), with the same lease and margin: a dead worker's item is
+ * waited for that long and no longer, whatever the row it works on says.
+ */
+export async function workInProgress(tx: TenantTx, kind: string, now: Date): Promise<boolean> {
+  const r = await tx.db
+    .selectFrom('platform.work_item')
+    .select('id')
+    .where('state', '=', 'claimed')
+    .where('kind', '=', kind)
+    .where('lease_until', '>', new Date(now.getTime() - LEASE_MARGIN_MS))
+    .limit(1)
+    .executeTakeFirst();
+  return r !== undefined;
+}
+
 export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[]> {
   for (let tries = 0; tries < 5; tries++) {
     try {

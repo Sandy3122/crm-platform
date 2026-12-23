@@ -257,7 +257,7 @@ try {
       }
       if (r.messagesUnread) {
         console.log(
-          `CHECK NOW: ${r.messagesUnread.length} WhatsApp message(s) reached the old clinic after the reminders were set up. One may be a STOP or a cancelled visit. Look at them there:`,
+          `CHECK NOW: ${r.messagesUnread.length} WhatsApp message(s) reached the old clinic after the reminders were set up. One may be a STOP, a cancelled visit, or the notice that a message to a patient did not arrive. Look at them there:`,
         );
         for (const id of r.messagesUnread) console.log(`  ${id}`);
       }
@@ -269,7 +269,17 @@ try {
   }
 } catch (e) {
   if (e instanceof TransitionRefused) {
-    console.error(`Refused (${e.code}). Nothing changed.`);
+    console.error(`Refused (${e.code}).${e.openingBegun ? '' : ' Nothing changed.'}`);
+    if (e.openingBegun && e.code !== 'waited_too_long')
+      console.error(
+        'The first half of the opening is written, so nothing can be loaded, read or set up any more. Remove the cause (the code above), then run the same command again: it finishes the opening. If the clinic is open already, there is nothing left to do.',
+      );
+    if (e.code === 'waited_too_long')
+      console.error(
+        e.openingBegun
+          ? 'The opening has begun but is not finished: the clinic is still in maintenance, and nothing can be loaded, read or set up any more. Other work of this clinic held it up. Run the same command again: it finishes the opening.'
+          : 'Other work of this clinic (a request of its staff, a load) stayed open too long. Run the same command again in a minute. If it happens again and again, ask a developer.',
+      );
     if (e.code === 'moved_out')
       console.error(
         'This clinic was moved to another tenant (or its move was cancelled): it can only be offboarded.',
@@ -300,7 +310,7 @@ try {
       );
     if (e.code === 'messages_since_reminders')
       console.error(
-        'These WhatsApp messages reached the old clinic after the reminders were set up. One may be a STOP or a cancelled visit. Look at them there, then run set-up-reminders again (npm run ops:restore-tenant) and open at once.',
+        'These WhatsApp messages reached the old clinic after the reminders were set up. One may be a STOP, a cancelled visit, or the notice that a message to a patient did not arrive. Look at them there, then run set-up-reminders again (npm run ops:restore-tenant) and open at once.',
       );
     if (e.code === 'location_not_on_unite')
       console.error(
