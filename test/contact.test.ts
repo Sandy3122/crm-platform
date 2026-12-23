@@ -199,8 +199,8 @@ describe('contact points', () => {
     });
     expect(r.m.id).toBe(r.s.id);
     expect(r.resolved.sort()).toEqual([r.mother.id, r.son.id].sort());
-    expect(r.before[0]?.shared).toBe(true);
-    expect(r.after[0]?.shared).toBe(false);
+    expect(r.before[0]?.sharedInClinic).toBe(true);
+    expect(r.after[0]?.sharedInClinic).toBe(false);
   });
 
   it('removing a point bumps the version, writes feed and audit, and refuses an unknown point', async () => {
@@ -500,7 +500,7 @@ describe('other review findings', () => {
       ),
     )) as [Awaited<ReturnType<typeof addContactPoint>>, Awaited<ReturnType<typeof addContactPoint>>];
     expect(x.id).toBe(y.id);
-    expect(x.shared || y.shared).toBe(true);
+    expect(x.sharedInClinic || y.sharedInClinic).toBe(true);
   });
 
   it('a number written with +country needs no Location country; a local number with none is refused', async () => {

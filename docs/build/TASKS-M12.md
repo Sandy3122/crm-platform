@@ -1574,7 +1574,7 @@ The comparison of the changelog with `origin/main` is skipped until this task is
 the next branch on. The snapshot holds the operations, the schemas, the server addresses and the ways to sign in.
 **Found, open:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, and no route or screen makes a role. So
 a partner at a real clinic or sandbox could not use the change feed or webhooks: solved by the ready role of M12-25.
-**Found, open, older than this task (for the isolation-auditor):** `shared` of a phone or e-mail also counts held Contacts and Contacts
+**Found, older than this task (repaired in M12-27):** `shared` of a phone or e-mail also counts held Contacts and Contacts
 outside the caller's Locations (`listContactPoints` in `src/modules/contact/commands.ts`, and the list version of it).
 Reviewers: independent-reviewer.
 
@@ -1915,3 +1915,49 @@ wrong result). Nothing is built.
 Measured once or a few times on a shared Mac with other work running, with throwaway scripts that are not in the repository.
 
 Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-27 `shared` on a phone or e-mail counts only the Contacts you may see
+Status: done 2026-12-23 (isolation audit: safe to merge; Claude Code; branch `m12-27-shared-only-what-you-see`) · Depends on: M12-18 (found there) · Migration: no · Decisions: PADR-028, 029, 040, 053
+Why: `shared: true` also counted Contacts on hold and Contacts outside the caller's Locations. So a caller learned that somebody they may not see has this
+number. It never gave a name or an id, and never counted another clinic.
+
+**Decisions checked first: none asks for the old behaviour.** PADR-028 (05b:282) says only that "shared" is worked out and that messages from
+such a number are held for staff; that check has its own code and is unchanged. PADR-053 (05d:293) says a shared number gives every linked Contact, "each subject to
+scope". PADR-029 (05b:308): a held Contact is visible only to a role with its own right. Duplicates go through the import review and the merge a person confirms.
+
+- [x] A person and a service client for one Location do not learn of a Contact at another Location, and still see `shared` for two Contacts of their own.
+- [x] A treating doctor learns only of Contacts they treat.
+- [x] A Contact on hold never shows through the number, for any caller, also one who may see held Contacts (that read is audited, this one is not).
+- [x] A Contact of another clinic never counts.
+- [x] A caller for the whole clinic sees every other shared number as before.
+
+All in `test/contact-shared-in-sight.test.ts`, through the list and the single read; the first three failed on the old code.
+
+Built: `pointsSharedInSight` (`src/modules/contact/reach.ts`) works out `shared` in SQL (`pointsUsedByOthersInReach`, with `inReach`, the same Location and treating parts as the list). `GET /v1/contacts` and `GET /v1/contacts/{id}` use it.
+**The visibility rule now exists twice:** `readableAmong` (TypeScript) and `inReach` (SQL). `test/contact-reach-twice.test.ts` ties them together: for seven kinds of caller (whole clinic, one Location, treating doctor, doctor plus Location,
+service client, emergency access, no right) and five kinds of Contact (at the Location, at another Location, without a Location, on hold, merged away) the list, `readableAmong` and the `shared` read must name the same Contacts, and the ones written down in the test.
+Whoever changes one rule changes the other, or that test fails.
+The two searches never answered `shared`, so they no longer work it out. Sending, incoming messages, Unite and erasure count over the whole clinic as before.
+Contract: only descriptions changed. The meaning changed, so the partner changelog has a point.
+Price: staff of one Location lose the hint "Another contact uses this phone" when that Contact is at another Location or on hold.
+
+**Isolation audit (2026-12-23), two medium findings, both repaired here:**
+1. `pointsSharedInSight` read every user of every number on the page into the program. With 70,000 Contacts on one placeholder number `GET /v1/contacts`
+   gave 500 for a treating doctor (more than 65,535 parameters in `treatedAmong`). Now one statement with an EXISTS per (Contact, point) that stops at its
+   first match (`pointsUsedByOthersInReach`, `commands.ts`), built from the same parts as the list (`inReach`: Location, treating, active, not on hold; the
+   rule is written once). `treatedAmong` had the same limit for every caller; it now sends one array (`= any($1::uuid[])`, as `heldAmong`). Test: a doctor's page
+   whose number 66,000 other Contacts share answers 200.
+2. **The id of a phone or e-mail.** A new Contact with a known number gets the id the number already has (`addContactPoint`), and the id is a uuidv7 that holds the time
+   it was made. So any reader, also "Partner program", could see from an older id that somebody else had the number first. Answers now carry one id per Contact
+   and point (`pointAnswerId`, `src/modules/contact/point-id.ts`): a uuid version 8 from sha256 over the Contact's id and the point's id; the same for the same pair,
+   different for every Contact, no time in it, no secret needed (the point id has random bits). Checked first: the id leaves only in `contact_points[].id` of
+   `GET /v1/contacts` and `GET /v1/contacts/{id}` (the web client uses it only as a React list key); no route, search, webhook, feed entry or sample takes it or carries it.
+   The full export keeps the real ids. Tests: the id has version 8, is not the clinic's id, is stable between single read and list, differs between the two Contacts of one
+   number; a hidden earlier Contact changes nothing in the answer compared with a fresh number.
+   Two older tests read the point id from an answer as if it were the clinic's: `test/contact-api.test.ts` (same id on both Contacts, now different) and
+   `test/m11-exit-signup-to-first-message.test.ts` (took it as the point of a consent, now read from the table).
+3. Also: a test that a merged-away Contact does not count; the contract wording of `shared` (a Contact on hold never counts, also for callers who may see held
+   Contacts); the clinic-wide flag on the platform's own point view is now `sharedInClinic`, so nobody passes it on to a caller by mistake.
+4. The rule exists twice, so `test/contact-reach-twice.test.ts` ties it together (see "Built"); `treatedAmong` is tested with 70,000 ids.
+
+Reviewer: isolation-auditor (2026-12-23: safe to merge, all eight breaks caught).
