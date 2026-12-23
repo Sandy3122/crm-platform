@@ -1177,7 +1177,7 @@ Owner decisions recorded:
     stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
     The same question covers hosted forms: one published from a sandbox would collect real people's details (today the partner is told not to).
     That a sandbox sends webhooks is tested in M12-13 (entry 108).
-108. **M12-13 built 2026-12-23, in review (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
+108. **M12-13 merged 2026-12-23, proof A3 to be re-run after M12-22 (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
     only, checked against the client's rights at the moment of sending, signed, tried 10 times over about 3 days. A receiver that
     keeps failing is marked `failing`, then `paused`, and the administrators get a Task and an e-mail. A3's open part "outbound
     webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner records
@@ -1192,3 +1192,10 @@ Owner decisions recorded:
     clinic; the rest is the new task M12-02f. **Go-live: no real
     move before M12-02f is merged.** What a quiet poll changed is also an attention item in the app.
     Two lines were added to `api/oasdiff-ignore.txt` for its new optional answer field `after_restore`; the owner was not asked separately.
+110. **M12-22 done 2026-12-23 (branch `m12-22-worker-survives-failed-save`, no migration; independent review passed).** A database error while the worker saves how
+    an item ended no longer stops the whole worker: the item is tried again after its lease, and a log line and a counter say so. An item
+    that goes back to waiting while a newer one with the same key waits is merged with it, so nothing is lost or doubled. An
+    item that is never saved raises an alert (`docs/runbooks/work-queue.md`), and a dead Unite watch is started again every hour.
+    The audit found an older defect, closed here too: an export whose retries were used up stayed `running` and kept its files. It ends
+    `failed` now and the files go; a worker that lost its claim deletes nothing. What offboarding must still check of an export is in M12-05.
+    Go-live: make the AWS log alarm for `work.item_never_saved`.
