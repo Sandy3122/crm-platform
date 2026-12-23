@@ -31,8 +31,8 @@ npm run ops:create-sandbox -- --operator <your handle> --ticket <OPS-1234> --par
 ```
 
 Type the partner's address on standard input. This is a dry run. Run it again with `--yes` to make the sandbox. It prints the
-tenant id. The partner signs in with an e-mailed code, sees the notice "This is a sandbox" on every page, and makes its own
-service client in the settings.
+tenant id. The partner signs in with an e-mailed code and sees the notice "This is a sandbox" on every page. **There is no screen for
+registering a service client yet** (M12-25). Section 5 says how it is done today.
 
 | Exit | Meaning | What to do |
 |---|---|---|
@@ -48,6 +48,63 @@ The command can be repeated at any time, also twice at once: there is one sandbo
 A sandbox is not emptied. The partner gets a new one, and the old one is offboarded:
 
 1. `npm run ops:create-sandbox -- ... --partner acme-labs --number 2 --yes`. It works at once.
-2. The partner makes a service client in the new sandbox. It may use the same public key; the client id is new.
+2. The partner's admin registers a service client in the new sandbox (section 5). It may use the same public key; the client id is new.
 3. Offboard the old one with `offboard-tenant.md`. Its clients are refused from the freeze on. The normal wait before the
    deletion applies to a sandbox too.
+
+## 5. Register a service client (until the screen of M12-25 exists)
+
+**Who:** the first admin of the sandbox, or a clinic's administrator with the role "Tenant admin". **Never you.** An operator's access is
+read-only and cannot register a client. Never ask an administrator for a sign-in code, an authenticator code or a session cookie, and
+never tell them to copy a cookie out of a browser. Whoever asks for that, also in our name, is an attacker.
+
+There is one safe way today: the administrator runs our small program on their own computer. It signs in as them, holds the
+session in memory only, and signs out at the end. It needs somebody who can use a command line. **For a clinic that has nobody like
+that there is no safe way today: wait for M12-25.** Do not register a client at a real clinic before M12-25 is done.
+
+What you do:
+
+1. Send the administrator the file `docs/api/samples/register-client.mjs` and the API address, through a contact you already have.
+2. Tell them to set up an authenticator app first: staff web app, Settings, Second factor. A passkey does not work with the program.
+
+What the administrator does, with Node.js 22 or later:
+
+1. Get the partner's public key (the first block that `make-key.mjs` prints) and save it as `client-public.json`. If the file has a
+   field `d`, it is a private key: do not use it, and ask for a new pair.
+2. Run this. The values are examples:
+
+   ```
+   API_URL=https://api.example.com PUBLIC_KEY_FILE=client-public.json CLIENT_NAME="Calendar bridge" \
+     PURPOSE="Reads Contacts for the calendar" ROLE="Front desk" node register-client.mjs
+   ```
+
+3. Type the e-mail address, the code from the e-mail, and the code of the authenticator app. Who works for several clinics is asked
+   for the clinic's id: it is in the operations register.
+4. Read the list of rights the role gives, and type `yes`.
+5. Send the printed client id (`sc1.…`) to the partner. It is not a secret.
+
+What the program calls, in this order. Every change carries an `Idempotency-Key`; after the sign-in every call carries the session, and
+its `csrf_token` in the header `X-CSRF-Token`:
+
+| Call | Body |
+|---|---|
+| `POST /v1/auth/code` | `email` |
+| `POST /v1/auth/session` | `email`, `code`, and `tenant_id` when it is asked for |
+| `POST /v1/me/second-factor/verify` | `code` of the authenticator app; good for 10 minutes |
+| `GET /v1/roles`, `GET /v1/auth/session` | none; the role's id and the administrator's `membership_id` |
+| `POST /v1/service-clients` | `name`, `purpose`, `owner_membership_id`, `public_jwk` |
+| `PUT /v1/service-clients/{id}/grants` | `role_assignments`: one entry with `role_id` and `scope_type` `tenant` |
+| `POST /v1/auth/logout` | none |
+
+| It prints | Meaning |
+|---|---|
+| `401 unauthenticated` | a wrong or old code, or no staff member with that address |
+| `400 bad_request` with `not_accepted` | a wrong authenticator code, or none is set up |
+| `403 forbidden` | this person may not register clients |
+| `400 invalid_jwk` | the file is not a usable public key, or it holds a private one |
+| `400 bad_request` with `admin_role` | that role can never go to a client. The new client was disabled again |
+
+**What a client cannot get today:** no ready role holds `changes.view` or `webhooks.manage`, and there is no route or screen to make a
+role. So a partner can call the API, but the change feed and webhooks answer 403. Tell the partner before they start.
+
+`test/api-samples.test.ts` ("register-client.mjs") runs these steps against a sandbox made by `ops:create-sandbox`'s own code.

@@ -28,16 +28,32 @@ more). The kind of the registered key decides which one your signatures must use
 
 ## 3. Have the client registered
 
-A staff member of the clinic registers your client. In a sandbox this is your own admin. **There is no screen for it yet**: it is
-done through the API by a signed-in staff member who holds `service_clients.manage` and has used their second factor within the
-last 10 minutes. In the reference these routes are marked "(staff only)":
+An administrator of the clinic registers your client; in a sandbox this is your own admin. You cannot do it with your key, and we
+do not do it for the clinic. **There is no screen for it yet.** Until there is one, the administrator runs the program below on their
+own computer, which needs Node.js 22. It is a stopgap for somebody who is at home on a command line. If the clinic has nobody like
+that, wait for the screen.
 
-1. `POST /v1/service-clients` with a name, the purpose, the staff member who is responsible, and your public key as `public_jwk`.
-   The answer holds your **client id**, which starts with `sc1.`
-2. `PUT /v1/service-clients/{id}/grants` with the roles of your client, for the whole clinic or for single Locations.
+What the administrator needs:
 
-Ask for the rights you need and no others. To follow the example in this guide you need `contacts.view`. A client can never hold
-the rights to manage roles, staff, sign-in, security or other clients.
+- the role "Tenant admin", and an authenticator app that is set up under Settings, Second factor. A passkey does not work here;
+- your public key in a file (never the private one), a name for the client, and a sentence that says what it is for;
+- the name of the role your client gets, for example `Front desk`.
+
+[samples/register-client.mjs](samples/register-client.mjs)
+
+It asks for the e-mail address, the code from the e-mail and the code of the authenticator app, shows what the role allows, and
+asks before it registers anything. At the end it prints your **client id**, which starts with `sc1.`
+
+**The codes are the administrator's own.** They are typed into this program and nowhere else. Never ask for them, and never ask
+anybody for the cookie of a signed-in browser: it is as good as their password. Read the program before you run it.
+
+Behind it are `POST /v1/service-clients` and `PUT /v1/service-clients/{id}/grants`, marked "(staff only)" in the reference. Both want a
+second factor used within the last 10 minutes.
+
+**What a client can get today is limited.** It gets one of the clinic's roles, and there is no way yet to make a role of one's own.
+The ready roles are made for people: `Front desk`, for example, can read Contacts but also change them. None of them holds
+`changes.view` or `webhooks.manage`, so the change feed and webhooks answer 403 until the clinic can give those rights. A client can
+never hold the rights to manage roles, staff, sign-in, security or other clients.
 
 ## 4. Get a token and make the first call
 
@@ -72,7 +88,7 @@ Use one token until it is nearly over. Do not fetch a new one for every call: to
 ## 5. Change your key
 
 Change the key once in a while, and at once if it may have been seen. Send the new public key to the clinic; a staff member calls
-`POST /v1/service-clients/{id}/rotate-key`. For 24 hours both keys work, so you can change your program without a gap. The staff
+`POST /v1/service-clients/{id}/rotate-key` (there is no screen and no ready program for it yet). For 24 hours both keys work, so you can change your program without a gap. The staff
 member can end the old key earlier. During the 24 hours a second change is refused with 409 `key_overlap_active`.
 
 Disabling a client is final and works from its next request on. A new client is needed afterwards.
