@@ -3329,3 +3329,194 @@ PADR-043 (05c:220-250); PADR-044 (05c:252-277) with PADR-092 (§26); PADR-050 (0
 (github.com/standard-webhooks/standard-webhooks, last changed 2026-11-18); `src/platform/egress`; branch
 `m12-11-feed-visibility`, `src/platform/feed/visibility.ts`; for points 6 to 8 PADR-049 (05d:9-41), `src/platform/webhooks/turn.ts`,
 `test/webhook-slow-receiver.test.ts`; for points 9 to 11 `src/platform/webhooks/outcome.ts`, `history.ts`, `test/webhook-clock-purge.test.ts`.
+
+## 35. PADR-100 — Maintenance holds all of a clinic's work except a short named list; the export a move needs is made after the freeze and is on that list (AMENDMENT, ACCEPTED by the owner 2026-12-23)
+
+Status: AMENDMENT, ACCEPTED by the owner on 2026-12-23: "Yes, I accept PADR-100 as recommended." The question named the five jobs of point 1, and that the move's copy counts in the daily export limit but is never refused because of it (point 7).
+
+Amends:
+- PADR-021, Stage 08 note (05b:99).
+- The consolidated reading of PADR-031 (05e:111, "maintenance holds everything").
+
+Refines:
+- PADR-049, pause primitive (05d:25, 05d:485). Kinds may be answered per item, as PADR-098 point 2 did for suspension.
+- PADR-022, export limit value (Part 2:462). This record adds one narrow exception.
+
+Records:
+- A reading of PADR-043 and PADR-050 for the two feed kinds.
+- An exception for M12-07's raw-message clearing, which was built without a recorded decision.
+
+Leaves unchanged: PADR-030 (export format, file gate), PADR-074 (delivery fence), the PADR-031 Stage 06 note (API writes get 503 in maintenance), PADR-005, and the PADR-049 claim rule.
+
+Under 05f > 05e > Part 2 > 05a–05d, this record governs where they differ. Source of the work: `docs/build/TASKS-M12.md` "## M12-02d".
+
+### Exact text that changes
+These are changed at the next `/sync-knowledge`. `docs/knowledge/` is not edited by hand.
+
+1. **05b:99**, PADR-021 Stage 08 note, last sentence.
+   - Today: "Work items of the tenant (pending sends, timers, operations) are held by the pause primitive during maintenance and re-evaluated on reopening (expired ones dropped and logged, PADR-049)."
+   - Becomes: "Work items of the tenant (pending sends, timers, operations) are held by the pause primitive during maintenance and re-evaluated on reopening (expired ones dropped and logged, PADR-049), except the work on the list in PADR-100 point 1. Nothing else runs in maintenance without a recorded decision."
+2. **05e:111**, row 031.
+   - Today: "maintenance holds everything".
+   - Becomes: "maintenance holds everything except the list in PADR-100 point 1".
+3. **05d:25**, PADR-049 pause primitive.
+   - Today: "each kind declares whether it runs while its tenant is paused".
+   - Becomes: "each kind declares whether it runs while its tenant is paused; a kind may instead declare that the answer is given per item, and then only a named platform command or mark sets it (suspension: PADR-098 point 2; maintenance: PADR-100)".
+4. **05d:485**, "Pause behaviour declared per work kind".
+   - Becomes: "Pause behaviour declared per work kind, or per item where a decision allows it (PADR-098, PADR-100)".
+5. **Part 2:462**, after "exports 10 per day per tenant", add: "(the export queued by the operator's move command is counted but never refused, PADR-100)".
+6. **05b:71** (PADR-021 Decision, which names pollers, automations and sends): no change.
+7. **05c:250** and **05d:47/55**: no change. The reading is recorded in point 1 (a) and (b) below.
+8. **Code and runbook**, changed by the M12-02d build:
+   - In `src/platform/work/index.ts` near line 724, the comment saying only a moved-out clinic gives this right is corrected.
+   - `docs/runbooks/restore-tenant.md` gets the new order. Today's step "make the export as late as you can" goes.
+
+### Decision
+1. **The list.** Maintenance holds all of a clinic's work, except exactly this list:
+   - (a) **Feed numbering** (`feed/index.ts:238`). Already decided by the PADR-043 Stage 08 note (05c:250).
+   - (b) **The fan-out of a range, tried again** (`webhooks/fan-out-again.ts:23`). This reads PADR-050 (05d:47, 55): making delivery items is part of numbering. The deliveries themselves stay held, and no call leaves the platform.
+   - (c) **Clearing processed raw messages older than 30 days in a clinic that was moved out** (`inbound/raw-purge.ts:131`, `movedOutByItem`, M12-07). A moved-out clinic stays in maintenance until it is deleted; without this, its old raw messages would stay until then. This is per item, set by the moved-out mark only. Clinics in ordinary maintenance are not touched.
+   - (d) **The export queued by the operator's move command** (`ops:restore-tenant -- export-for-move`), one item, per item.
+   - (e) **The clean-up of export files** (`tenant.export` clean-up kind), for the whole kind.
+     - It deletes only the files of failed runs, never a folder a manifest names, so it cannot disturb a restore or a finished export.
+     - If it were held, the files of a failed export of a moved clinic would stay until offboarding.
+   - Adding a kind or item to this list needs a recorded decision.
+2. **Only the command sets the flag for (d).**
+   - `enqueue` refuses the per-item maintenance flag for any kind that does not declare it, and only `tenant.export` declares it.
+   - Only `requestExportForMove` sets it. It is not exported from the export module, and its one caller is the move command.
+   - Every other export, including one queued before maintenance, stays held.
+   - `POST /v1/exports` still answers 503 in maintenance, and no API route can set the flag.
+3. **Kinds that may run beside the export declare it.** Each kind that may run in maintenance declares `besideExport`, checked by `validateKind` in `work/registry.ts`; an unknown kind counts as "counts".
+   - `harmless`: (a), (b), (d) and (e). They write feed numbers, delivery items, work items or export files, which no export contains.
+   - `counts`: (c), because it changes stored messages.
+4. **Rights (PADR-074 unchanged).** The export runs in the name of a named tenant admin with an active staff Membership and every export permission. The check is one function, shared with offboarding step 3.
+   - If those rights are removed while it runs, nothing is handed over and the files are deleted.
+   - An export id, admin or audit row of another tenant is refused as unknown.
+5. **The freeze is complete.** This is how PADR-021's "read-only" is carried out, not a new rule.
+   - Every write request that maintenance refuses takes the clinic's lifecycle lock in shared mode as its first statement, before it reads the mode, and holds it to its commit. Invite redemption does the same.
+   - Starting maintenance takes that lock exclusively, so it waits for writes already in progress; every later write sees the mode and gets 503.
+   - The exclusive side waits at most 2 seconds (`lock_timeout` for that transaction only), tries once more after a second, and otherwise refuses with `waited_too_long`, changing nothing.
+   - Hosted forms, the Unite poll and the webhook endpoints already take this lock.
+6. **Work claimed before the freeze.** Judged by retry counts, not clocks.
+   - At its start, the export waits (rescheduled in one minute, not counted as a failure, code `work_in_flight`) while a worker still holds held work or work of a "counts" kind. A dead worker's item counts until 15 minutes after its lease.
+   - It remembers the id and retry count (`attempt`) of each such item.
+   - Before handing over, each remembered item must still be there with the same count, nothing may be held by a worker, and the clinic's maintenance count, load count and moved mark must be unchanged. A missing item counts as changed.
+   - Otherwise the export ends `failed` with `changed_meanwhile`, and the operator runs the command again.
+7. **Daily limit.** The move's export is counted in `exports_per_day` but never refused by it. A clinic must not stay closed because of a plan limit. The API and offboarding step 3 keep the limit as today.
+8. **Never at the same time as a restore into the same clinic.** Both use the same per-clinic load lock.
+   - The export does not start while a load is running or unfinished; it reschedules.
+   - A load is refused with `export_running` while an export item of that clinic is claimed and its lease, plus the 15-minute margin, has not run out. This is judged by the work item, not the export row, so a dead worker cannot block forever.
+   - A queued, not yet claimed export does not stop a restore; it later fails with `restored_meanwhile`.
+   - This also closes an existing gap: a restore in place could run beside an ordinary export claimed before maintenance.
+9. **The move accepts only a fresh export.** A move into a new place refuses any export without the command's audit row `tenant.move_export_requested`, carrying the old clinic's current maintenance count (`mode_changes`) and load count (`restores`).
+   - The counts are the proof. The time is only a second check: `requested_at` must be at or after `maintenance_since`, and the command writes the later of its clock and `maintenance_since`.
+   - Otherwise the move is refused with `export_before_maintenance` (dry run too), and the message names the command.
+   - A restore in place still accepts an older export.
+10. **Layers.**
+    - Core platform capability: the per-item maintenance flag (existing column `runs_in_maintenance`), the `besideExport` declaration, the lifecycle lock on write requests with its 2-second wait, and the shared load lock.
+    - Domain logic (the platform's tenant lifecycle module): the move command, the proof check in the move, and which kinds are on the list. All code, never settings.
+    - Reusable platform capability: the export format and file gate (unchanged), and the one "admin who may receive an export" check shared by offboarding and the move.
+    - Tenant configuration: none. No clinic can switch any of this. The limit value stays platform data (Part 2:462); the exception is code on the operator path.
+    - Vertical module: none.
+
+### Problem/Context
+Today an export can only run before maintenance. `tenant.export` and its clean-up declare `maintenance: 'hold'`, and `POST /v1/exports` answers 503 in maintenance. So a move uses an export made while the clinic was still open.
+
+Every change between that export and the freeze is lost in the move, and nobody is told. Examples: a booking moved, a contact changed, a patient's opt-out. A lost opt-out can mean a message to a patient who said STOP.
+
+The Stage 08 note (05b:99) and the consolidated PADR-031 reading (05e:111) hold all work in maintenance. But the code already lets three kinds run (list items a–c), and only one of them is decided by name. So the rule must become an explicit list.
+
+Real constraints:
+- An export must not read a clinic while a restore writes into it.
+- Each export page is its own transaction, so an export is one consistent picture only if nothing changes while it runs.
+- `requested_at` and `maintenance_since` can come from different machines' clocks, so times alone cannot prove the order.
+
+### Alternatives (strongest case for each)
+- **A. Keep as is and warn the operator.** Strongest case: no code, no change to an accepted decision, and the gap is usually short. Rejected: the loss is silent and can hit patient safety, and no warning can show what was lost. M12-02c's live opt-out copy guards opt-outs only.
+- **B. Export before maintenance, plus a catch-up copy of changes.** Strongest case: the clinic is closed for less time. Rejected for launch:
+  - It needs a second, proven-complete "changed since" path for every table, deletes included.
+  - The change feed is a contract for partners, not a copy source.
+  - PADR-030 wants one format for restore, move and offboarding.
+  - Possible later if measurements call for it.
+- **C. Read the live old clinic directly during the move.** Strongest case: always current, no export file. Rejected:
+  - One process reads one tenant while writing another, which breaks the tenant boundary.
+  - It skips PADR-030's checksums and counts.
+  - It does not work for a move to another database (05b:81).
+- **D. Let every export run in maintenance.** Strongest case: one kind-wide switch, simplest code. Rejected:
+  - Maintenance also covers restores.
+  - Old exports from before the freeze would run and could be taken for the move's export.
+  - It opens an API path in a read-only mode.
+- **E. Chosen.** A named list. The move's export and the export clean-up are added to it, with the freeze lock, the retry-count check, the load lock and the count proof.
+- **On the limit, a second option.** The operator raises the clinic's export limit with the existing audited override (PADR-097). Strongest case: no exception in the limit rule. Not recommended: it adds a manual step while the clinic is closed, and a plan may allow 0 a day.
+
+### Reason
+A move must carry exactly what the old clinic held when it stopped. Only an export made after the freeze, of a clinic that cannot change, proves that. Writing the exceptions as one named list keeps "maintenance holds everything else" true and checkable, and puts the work that already runs today on the record.
+
+### Trade-offs
+- The clinic is closed for the whole export, not only the load. This must be measured on a clinic of real size and written in the runbook.
+- One extra short lock statement on each write request.
+- A new declaration (`besideExport`) for each kind that may run in maintenance.
+- About ten existing tests change order: the export moves after the freeze. No assertion is removed.
+
+### Risks
+1. **Lock on the write path.**
+   - New writes of a clinic can wait behind a lifecycle command for at most 2 seconds; then the command gives up and is run again.
+   - PostgreSQL documents `lock_timeout` for locks on any "database object". The plan reports trying it on an advisory lock (error 55P03); I did not run that myself.
+   - The order in which new shared requests queue behind a waiting exclusive one is not stated on the pages I read: unverified. The 2-second limit caps the effect either way.
+   - It goes in its own commit and is measured.
+2. **The per-item retry-count check** reads all of a clinic's held items twice per export, without an index of its own. To be measured with a large queue.
+3. **A kind added later on the list without a correct `besideExport`.** Unknown counts as "counts", which is safe: the export only fails and is made again.
+4. **An old worker running the item without the new checks.** Nothing is deployed yet; the runbook says to update the worker first.
+5. **Unprocessed inbound messages at the freeze** are not in the export. The dry run counts them, and the runbook says to let the old clinic finish them first.
+6. **Item (c) changes data in maintenance.** It is limited to moved-out clinics, and it counts against the export, so it can never run under an export unseen.
+
+### Operational Impact
+- New runbook order: keys, then finish unprocessed entries, then maintenance for both clinics, then `export-for-move` and wait for done, then `move`, then the M12-02c steps.
+- Running the command again in the same maintenance stay returns the same export and its state, so it is also the "is it ready?" check.
+- New codes: `export_before_maintenance`, `export_running`, `changed_meanwhile`, `restored_meanwhile`, `work_in_flight`, and `waited_too_long` (now also for lifecycle and offboarding). `offboarding_started` now also comes before the target is claimed.
+- One audit row per command, with no personal data beyond the Membership id.
+- **Built in two pull requests.** The first:
+  - the freeze lock on writes and its 2-second wait;
+  - no load beside an export (`export_running`);
+  - the `offboarding_started` refusal before the claim.
+- The second:
+  - the per-item flag, the clean-up in maintenance, the command, the start and end checks;
+  - the move's refusal of an older export.
+- Until the second is merged, changes made before the freeze can still be lost in a move. M12-02c's checks of the old clinic are the only guard, and no real clinic should be moved.
+
+### Security/Scalability Impact
+- Tenant isolation is unchanged: `withTenant` with row-level security, files through the file gate (PADR-020, PADR-030), and another tenant's ids answer as unknown.
+- PADR-074's delivery fence still applies at hand-over.
+- No API path opens, and no tenant setting can switch anything on.
+- The claim rule's invariants are unchanged: the item carries its own flag in an existing column. Any change to the claim SQL re-runs proof A3 at least five times.
+- No migration, no new store, no new pool (the export stays in pool d). `tools/checks/` is not touched.
+- Cost: one extra short lock per write request, and two reads of held work per export.
+
+### Future Migration Path
+- If measured export times keep clinics closed too long, add a change copy on top (alternative B) without changing this rule.
+- A move to a separate database reuses the command and the proof.
+- Any new kind on the list needs its own decision and a `besideExport` declaration.
+
+### Classification
+**Build for launch.** Automated move tooling is Build for launch (05b:96), and the silent loss is a data-loss and patient-safety gap.
+
+### Sources (read 2026-12-23)
+Project records:
+- `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md:1-60`
+- `docs/knowledge/claude/05b_CRM_DECISIONS_019-034.md:49, 63-100, 336-359, 364-388`
+- `docs/knowledge/claude/05c_CRM_DECISIONS_035-048.md:250`
+- `docs/knowledge/claude/05d_CRM_DECISIONS_049-053_SCOPE.md:25-36, 43-55, 485`
+- `docs/knowledge/claude/05e_CRM_DECISIONS_STAGE15-16.md:101, 111`
+- `docs/knowledge/claude/05_CRM_ARCHITECTURE_DECISIONS_PART2.md:462`
+- `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md:47`
+- `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` §8 PADR-074 (577-636) and §32 PADR-098 (3097-3157)
+- `docs/build/TASKS-M12.md:566-590` (M12-02d) and `:865-893` (M12-07)
+
+Code (main c12a10d0):
+- Read myself: `src/platform/feed/index.ts:226-242`, `src/platform/webhooks/fan-out-again.ts:1-45`, `src/platform/inbound/raw-purge.ts:119-138`, `src/platform/work/index.ts:48-120`, `src/platform/export/core.ts:222-246`.
+- Taken from the plan, not re-read: the other line numbers.
+
+Outside sources:
+- PostgreSQL 18 manual, "System Administration Functions" (https://www.postgresql.org/docs/18/functions-admin.html). It confirms that transaction-level shared and exclusive advisory locks are held until the transaction ends, and that shared locks conflict only with exclusive ones.
+- PostgreSQL 18 manual, "Client Connection Defaults" (https://www.postgresql.org/docs/18/runtime-config-client.html). It confirms that `lock_timeout` applies to each wait for a lock on any database object.
+- Queue order behind a waiting exclusive lock: unverified.
