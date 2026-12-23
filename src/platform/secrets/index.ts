@@ -39,6 +39,20 @@ export interface SecretStore {
   remove(ref: SecretRef): Promise<void>;
 }
 
+/**
+ * Whether the store holds a value behind this reference, for code that must know it and may not see it. The value stays in here.
+ * Any other failure of the store is thrown: "I could not look" is never "it is not there".
+ */
+export async function isStored(store: SecretStore, ref: SecretRef): Promise<boolean> {
+  try {
+    await store.reveal(ref);
+    return true;
+  } catch (e) {
+    if (e instanceof SecretError && e.code === 'not_found') return false;
+    throw e;
+  }
+}
+
 const PURPOSE = /^[a-z][a-z0-9._]{0,59}$/;
 const REF = /^sec_[a-z][a-z0-9._]{0,59}_[0-9a-f]{32}$/;
 

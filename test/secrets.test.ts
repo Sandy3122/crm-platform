@@ -1,12 +1,13 @@
 // M3-03: the secret-store seam (PADR-079 decision 10) and what keeps a credential out of logs and out of the code.
 // Pure: no database. Synthetic values only.
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { redact } from '../src/platform/log/redact.ts';
 import {
   InMemorySecretStore,
+  isStored,
   LocalFileSecretStore,
   newSecretRef,
   SecretError,
@@ -40,6 +41,16 @@ function contract(name: string, make: () => Promise<SecretStore>) {
       expect(await s.reveal(ref)).toBe('synthetic-app-key-2');
       await s.remove(ref);
       expect(await code(() => s.reveal(ref))).toBe('not_found');
+    });
+
+    it('isStored: true while a value is there, false before and after, and never the value', async () => {
+      const s = await make();
+      const ref = newSecretRef('unite_connection');
+      expect(await isStored(s, ref)).toBe(false);
+      await s.putAt(ref, 'synthetic-app-key-1');
+      expect(await isStored(s, ref)).toBe(true);
+      await s.remove(ref);
+      expect(await isStored(s, ref)).toBe(false);
     });
 
     it('a reference made first is filled once, and a crash before that leaves nothing in the store', async () => {
@@ -135,5 +146,17 @@ describe('redaction of Unite credentials in log text', () => {
   it('a UUID and plain text are left alone', () => {
     expect(redact('0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b')).toBe('0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b');
     expect(redact('poll finished')).toBe('poll finished');
+  });
+});
+
+describe('isStored when the store itself fails', () => {
+  it('a store that cannot be read, or refuses, is an error and never "not there"', async () => {
+    const dir = await tmp();
+    await writeFile(path.join(dir, 'secrets.local.json'), 'not json');
+    const broken = new LocalFileSecretStore(dir, {});
+    await expect(isStored(broken, newSecretRef('unite_connection'))).rejects.toThrow(SyntaxError);
+    const refusing = new InMemorySecretStore();
+    refusing.reveal = () => Promise.reject(new SecretError('refused'));
+    expect(await code(() => isStored(refusing, newSecretRef('unite_connection')))).toBe('refused');
   });
 });
