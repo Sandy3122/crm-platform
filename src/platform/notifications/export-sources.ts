@@ -70,7 +70,7 @@ function typeSink(): RestoreSink {
     erasedRefs: [],
     columns,
     async load(tx, rows, ctx) {
-      if (rows.length === 0) return { eligible: 0, inserted: 0, changed: [] };
+      if (rows.length === 0) return { eligible: 0, inserted: 0, present: 0, changed: [] };
       const picked = rows.map((row) =>
         Object.fromEntries(
           columns.map((c) => [c, ctx.move && CLEARED_ON_MOVE.includes(c) ? null : (row[c] ?? null)]),
@@ -78,7 +78,7 @@ function typeSink(): RestoreSink {
       );
       const locations = ctx.exportRows.get(LOCATIONS.entity) ?? [];
       const wanted = sql`jsonb_to_recordset(${JSON.stringify(locations)}::jsonb) as l(type_code text, location_id uuid)`;
-      const r = await sql<{ eligible: number; written: string[] }>`
+      const r = await sql<{ eligible: number; present: number; written: string[] }>`
         with r as (
           select r.*,
                  r.enabled and (
@@ -106,6 +106,8 @@ function typeSink(): RestoreSink {
           returning t.type_code
         )
         select (select count(*) from ok)::int as eligible,
+               (select count(*) from ok where ok.type_code not in (select type_code from ins)
+                  and exists (select 1 from platform.notification_type h where h.type_code = ok.type_code))::int as present,
                array(select type_code from ins order by 1) as written`.execute(tx.db);
       const codes = r.rows[0]?.written ?? [];
       if (codes.length > 0) {
@@ -122,6 +124,7 @@ function typeSink(): RestoreSink {
       return {
         eligible: r.rows[0]?.eligible ?? 0,
         inserted: codes.length,
+        present: r.rows[0]?.present ?? 0,
         changed: [],
         ids: codes,
         attention,
@@ -169,7 +172,7 @@ async function typesToCheck(
   };
 }
 
-/** The Locations were written with their type; this only counts them for the report. */
+/** The Locations were written with their type; this only counts them. One the clinic took off its live type is left out. */
 function typeLocationSink(): RestoreSink {
   return {
     entity: LOCATIONS.entity,
@@ -177,14 +180,18 @@ function typeLocationSink(): RestoreSink {
     erasedRefs: [],
     columns: LOCATIONS.columns as readonly string[],
     async load(tx, rows, ctx) {
-      if (rows.length === 0) return { eligible: 0, inserted: 0, changed: [] };
+      if (rows.length === 0) return { eligible: 0, inserted: 0, present: 0, changed: [] };
       const now = [...(ctx.inserted.get(TYPES.entity) ?? [])];
-      const r = await sql<{ eligible: number; inserted: number }>`
-        select count(*)::int as eligible, (count(*) filter (where l.type_code = any(${now}::text[])))::int as inserted
+      const r = await sql<{ eligible: number; present: number; inserted: number }>`
+        select count(*)::int as eligible, (count(*) filter (where l.type_code = any(${now}::text[])))::int as inserted,
+               (count(*) filter (where l.type_code <> all(${now}::text[]) and exists (
+                  select 1 from platform.notification_type_location h
+                   where h.type_code = l.type_code and h.location_id = l.location_id)))::int as present
           from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as l(type_code text, location_id uuid)
          where exists (select 1 from platform.notification_type t where t.type_code = l.type_code)
            and exists (select 1 from platform.location p where p.id = l.location_id)`.execute(tx.db);
-      return { eligible: r.rows[0]?.eligible ?? 0, inserted: r.rows[0]?.inserted ?? 0, changed: [] };
+      const { eligible = 0, present = 0, inserted = 0 } = r.rows[0] ?? {};
+      return { eligible, present, inserted, changed: [] };
     },
   };
 }
