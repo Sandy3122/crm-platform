@@ -1177,4 +1177,5 @@ Owner decisions recorded:
     recognised by the fingerprint of their number and stay out. An old connection is kept only as a removed row that holds the history.
     After the first reviews: what was written after an erasure is kept, a wrong fingerprint key is refused, messages not processed at the
     export are counted and must be accepted in a move and a deletion, an export needs `conversations.view`, and one with more than 500,000
-    rows is refused before anything is read (loading in a stream is a later task).
+    rows or 400 MB is refused before anything is read (loading in a stream is a later task). New task M12-23: a moved clinic does not yet know
+    whom the old one erased, so no real move before it. M12 now has 31 build tasks.

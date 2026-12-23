@@ -32,6 +32,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | An opt-out or message that reaches the source of a move after its export is not known to the target | M12-02a preparation | M12-02c |
 | A moved clinic cannot connect its WhatsApp number or Meta Page until the old tenant is deleted, 30 days later or more | M12-02a preparation | M12-02e |
 | **Live privacy gap:** erasing a person leaves the raw WhatsApp messages in `inbound.inbox` for good (number, name, text) and a queued message in `inbound.message_outbox` for days | Plan review | M12-21 |
+| A moved clinic does not know whom the old one erased: a later import or lead can bring them back | M12-04 review | M12-23 |
 | A load that stopped is not fully repaired by the next run: custom roles can stay without permissions, reported as present | M12-02g review | M12-02h |
 | The tenant export leaves out 11 groups of clinic data (10 after M12-03) | M11 review | M12-03 to M12-06b |
 | A moved clinic's old tenant keeps its processed raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
@@ -41,7 +42,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | A5 (2): visibility filtering, `merged_into`, scheduled purge | `PROOFS.md` | M12-10, M12-11 |
 | A3 (2): outbound webhook endpoint marked failing after the 15 s timeout, on the real sender | `PROOFS.md` | M12-13 |
 
-Until M12-02a to 02e, M12-02h and M12-06b are merged: no restore, move or deletion of a real clinic. Until M12-21 is merged: an erasure
+Until M12-02a to 02e, M12-02h, M12-06b and M12-23 are merged: no restore, move or deletion of a real clinic. Until M12-21 is merged: an erasure
 of a real person who wrote on WhatsApp is not complete.
 
 ## Decisions this milestone carries out (precedence 05f > 05e > Part 2 > 05a-05d)
@@ -139,7 +140,7 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
 - Restore drill B11, the operations dashboards and alarms (feed lag, hot-record alert, PADR-059): M15. Fixed sending IP
   address: AWS, M15.
 - **Loading an export in a stream instead of holding it in memory** (found in M12-04): needed before the first restore or move of a clinic
-  with more than 500,000 rows in its export. Until then the command refuses such an export, and an operator can raise the limit on a
+  with more than 500,000 rows or 400 MB in its export. Until then the command refuses such an export, and an operator can raise the limit on a
   host with more memory. Not part of M12.
 - Import tooling: M13. AI features: M14. Subdomains, custom domains, tenant-to-tenant configuration copy: later growth.
 
@@ -179,7 +180,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 
 | Lane | Tasks in order | Owns |
 |---|---|---|
-| A | M12-02a, 02g, 02b, 02e, 02h, 02c, 02d, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
+| A | M12-02a, 02g, 02b, 02e, 02h, 23, 02c, 02d, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
 | B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
 | C | M12-21, 08, 07, 19, then 09 (08 moved forward by the coordinator, 2026-12-23) | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
@@ -559,13 +560,17 @@ Choices made while building:
   that made the fingerprints: refused (`fingerprint_key_missing`, `fingerprint_key_wrong`), never guessed. Each erasure keeps a check value for that.
 - An export also needs `conversations.view`: it holds the message texts. A role with the other four rights can no longer export.
 - The usage page does not count sends that came along in a move.
-- An export with more than 500,000 rows is refused from its manifest, before a file is read, also in a dry run before the maintenance
-  (`export_too_large`; `--max-rows` raises it).
+- An export with more than 500,000 rows, or more than 400 MB of files, is refused from its manifest, before a file is read, also in a dry
+  run before the maintenance (`export_too_large`; `--max-rows` and `--max-mb` raise it).
+- The deletion takes the code of every group the export does not hold (`--accept-data-not-in-export <code,code,...>`). A code left out or
+  not on the list is refused, so a group added later is never accepted by habit.
+- The restore marker's audit row holds the waiting counts and whether the operator accepted them in a move. Numbers only.
 - Export format 3. A clinic that confirmed format 1 or 2 is still told that messages and messaging choices are missing.
 
 Measured with `tools/dev/measure-restore.ts 30000` (one machine; 30,000 threads, 300,000 messages, 150,000 attempts, 510,000 rows; Node's heap
 limited to 2 GB): export 8 seconds, move 35 seconds, the same move again 46 seconds, 1.4 GB of memory at the peak, because `run.ts` holds the
-whole export in memory. Loading in a stream: see "Left out".
+whole export in memory. With long texts (20,000 threads, 200,000 messages of 1,000 characters, the same heap): Arabic, 490 MB of files, 2.3 GB at
+the peak; Hindi, 640 MB, 2.4 GB. Both ran, so the limit is 400 MB. Loading in a stream: see "Left out".
 
 Known limits: the clinic's default contact time is in the group `settings` (M12-06a). An attempt with no thread and no booking cannot be tied to
 an erased person; it holds a keyed hash, no number. After a move the patient's next message opens a new thread.
@@ -1061,7 +1066,7 @@ field, checked against the breaking-change gate).
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: todo · Depends on: M12-02d, M12-02e, M12-06b, M12-15, M12-18, M12-19, M12-21 · Migration: no
+Status: todo · Depends on: M12-02d, M12-02e, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-23 · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
@@ -1140,3 +1145,19 @@ Notes for later: the direct Meta WhatsApp route (`webhooks.ts`, system `whatsapp
 lock before it is ever enabled. The index was built in the migration because nothing is deployed; a later index change on a filled
 `inbound.inbox` is built concurrently, in its own migration.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+
+## M12-23 A moved clinic still knows who was erased
+Status: todo · Depends on: M12-04, M12-02h · Migration: to be confirmed · Decisions: PADR-042, 021, 030
+Why: found in the review of M12-04. The export leaves out `platform.erasure_ledger` and `platform.erasure_fingerprint` as bookkeeping
+(`src/platform/export/not-exported.ts`), and a move copies neither. The load itself asks the old clinic, but afterwards the lead intake and
+the Unite sync ask only their own tenant (`isErasedValue`). So a later import or an incoming old record can bring an erased person back.
+Steps: the move copies both from the live source to the target, never through the clinic's downloadable export, with the original erasure
+dates. It is safe to repeat, and an unknown or different key version is refused. The fingerprint key is made per tenant
+(`FingerprintKeys.forTenant`), so a copied fingerprint cannot be compared with the target's own key: decide first how the target asks.
+- [ ] After a move an erased phone, e-mail or provider id is still recognised in the target, by an import and by a message load.
+- [ ] An erased record id still answers the way it did in the source.
+- [ ] Erasures made in the target itself are kept.
+- [ ] A second run changes nothing. An unknown or different key version is refused.
+- [ ] Nothing of it appears in an export, a log or audit data.
+- [ ] Another tenant's rows are never read (in a move: only the named source).
+Reviewers: isolation-auditor, independent-reviewer, and migration-reviewer if there is a migration.
