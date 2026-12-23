@@ -60,6 +60,7 @@ import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
+import { nothingToRelease } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1204' };
@@ -529,6 +530,7 @@ describe('a move', () => {
     await expect(
       root.query("update inbound.whatsapp_connection set status = 'active' where tenant_id = $1", [to]),
     ).rejects.toThrow();
+    await nothingToRelease(t.db, clock, to);
     await reopen(to);
     clock.advance(HOUR);
     await drain();
@@ -608,6 +610,7 @@ describe('a move', () => {
     await enter(c.tenantId);
     const to = await target();
     await move(c, exportId, to);
+    await nothingToRelease(t.db, clock, to);
     await reopen(to);
     const connectionId = await connect(to, c.loc);
     expect(await marketing(to, c.loc, refused, no)).toBe('opted_out');
