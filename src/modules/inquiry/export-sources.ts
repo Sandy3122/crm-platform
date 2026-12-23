@@ -176,6 +176,7 @@ const stageChangeSink: RestoreSink = {
  * (PADR-029). On a move the source's Membership ids (assignee, who moved a stage) are not carried (M11-12 decision).
  */
 export const inquiryRestoreSinks: readonly RestoreSink[] = [
+  // same key, or a second initial stage: the clinic's set-up that is here stays (see above), for all three
   tableSink(src('inquiry_stages'), { stage: 0, skipAnyConflict: true }),
   tableSink(src('inquiry_lost_reasons'), { stage: 0, skipAnyConflict: true }),
   tableSink(src('inquiry_sources'), { stage: 0, skipAnyConflict: true }),

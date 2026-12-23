@@ -367,7 +367,8 @@ export async function activeBindingsOf(tx: TenantTx, connectionId: string): Prom
 /**
  * Binds a Location (already locked by the caller, and the tenant's) to a clinic of a locked connection. Refused with
  * 400 `already_bound` when the Location has an active booking connection or the clinic is bound on this connection,
- * and with 400 `live_bookings_exist` while the Location has live Scheduling bookings.
+ * and with 400 `live_bookings_exist` while the Location has live bookings that are not linked to this connection: Scheduling
+ * ones, or ones of another connection. This one would bring them a second time, with a second reminder.
  */
 export async function bindLocation(
   c: IntegrationCtx,
@@ -392,7 +393,9 @@ export async function bindLocation(
   if (taken.length > 0) throw refuse('external_clinic_id', 'already_bound');
 
   const from = await bookingSourceOfLocation(c.tx, input.locationId);
-  const live = await countLiveBookings(c.tx, input.locationId, c.clock.now());
+  const live = await countLiveBookings(c.tx, input.locationId, c.clock.now(), {
+    notLinkedTo: connectionId,
+  });
   try {
     // the cutover is the bind itself (an admin's explicit action); what can stop it is a live booking
     assertCanSwitch(from, { kind: 'external', connectionId }, live, true);
@@ -481,7 +484,7 @@ export async function unbindLocation(
     .forUpdate()
     .executeTakeFirst();
   if (!binding) return undefined;
-  if ((await countLiveBookings(c.tx, locationId, c.clock.now(), connectionId)) > 0)
+  if ((await countLiveBookings(c.tx, locationId, c.clock.now(), { linkedTo: connectionId })) > 0)
     throw refuse('location_id', 'live_bookings_exist');
   const row = await c.tx.db
     .updateTable('platform.location_booking_connection')

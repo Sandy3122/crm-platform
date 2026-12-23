@@ -28,14 +28,14 @@ export async function assertSchedulingOwns(tx: TenantTx, locationId: string): Pr
 /**
  * Live bookings of a Location at `now` (PADR-061: a switch of booking system is a planned cutover, never while live
  * bookings exist in the system being left): status booked and ending after `now`. `linkedTo` counts only the bookings
- * that came from that external connection (the ones the external system owns); without it, the Scheduling ones (no
- * external link).
+ * that came from that external connection (the ones the external system owns); `notLinkedTo` all the others: that connection
+ * would bring each of them a second time.
  */
 export async function countLiveBookings(
   tx: TenantTx,
   locationId: string,
   now: Date,
-  linkedTo?: string,
+  by: { linkedTo: string } | { notLinkedTo: string },
 ): Promise<number> {
   let q = tx.db
     .selectFrom('platform.booking as b')
@@ -43,27 +43,16 @@ export async function countLiveBookings(
     .where('b.location_id', '=', locationId)
     .where('b.status', '=', 'booked')
     .where('b.ends_at', '>', now);
-  if (linkedTo)
-    q = q.where((eb) =>
-      eb.exists(
-        eb
-          .selectFrom('platform.booking_external_link as l')
-          .select('l.id')
-          .whereRef('l.booking_id', '=', 'b.id')
-          .where('l.unite_connection_id', '=', linkedTo),
-      ),
+  q = q.where((eb) => {
+    const linked = eb.exists(
+      eb
+        .selectFrom('platform.booking_external_link as l')
+        .select('l.id')
+        .whereRef('l.booking_id', '=', 'b.id')
+        .where('l.unite_connection_id', '=', 'linkedTo' in by ? by.linkedTo : by.notLinkedTo),
     );
-  else
-    q = q.where((eb) =>
-      eb.not(
-        eb.exists(
-          eb
-            .selectFrom('platform.booking_external_link as l')
-            .select('l.id')
-            .whereRef('l.booking_id', '=', 'b.id'),
-        ),
-      ),
-    );
+    return 'linkedTo' in by ? linked : eb.not(linked);
+  });
   return Number((await q.executeTakeFirstOrThrow()).n);
 }
 

@@ -857,6 +857,7 @@ describe('a standard message never reaches more Locations than the clinic chose'
           exportRows: new Map([['notification_type_locations', locations]]),
           now: clock.now(),
           correlationId: uuidv7(),
+          registry,
         } satisfies LoadCtx),
       );
     const locations = await read('notification_type_locations');

@@ -55,8 +55,10 @@ import {
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { type MoveMark, moveMarkOf } from '../tenancy/moved-out.ts';
 import { requireOutside } from '../tenancy/outside.ts';
+import { lastRestoreStay } from '../tenancy/restore-marker.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { refuseWorkInFlight } from './moved-source.ts';
+import { holdStay } from './unite-read.ts';
 
 export type ConnectionMoveRefusal =
   | 'unknown_tenant'
@@ -96,7 +98,11 @@ export type ConnectionMoveRefusal =
   /** --leave names a connection that is connected in the target already */
   | 'already_connected'
   /** connect-unite: a visit type or service of the connection is not in the target yet */
-  | 'service_missing';
+  | 'service_missing'
+  /** connect-unite in place: nothing was restored in this maintenance */
+  | 'not_restored'
+  /** connect-unite in a move: the old clinic has no record of the export that was loaded */
+  | 'move_export_unknown';
 
 export class ConnectionMoveRefused extends Error {
   readonly code: ConnectionMoveRefusal;
@@ -121,7 +127,7 @@ export interface ConnectionMoveDeps {
 }
 
 export interface ConnectionMoveActor {
-  /** the old clinic */
+  /** the old clinic; `connect-unite` only: the clinic itself, after a restore in place */
   from: string;
   /** the new tenant */
   to: string;
@@ -175,8 +181,18 @@ async function requireSealed(db: Database, i: { from: string; to: string }): Pro
     throw new ConnectionMoveRefused('source_not_ready');
 }
 
+/**
+ * `connect-unite` with the same clinic on both sides (M12-06b): a restore in place found that a Unite connection is lost. The clinic
+ * is still in the maintenance it was restored in, and that load has finished.
+ */
+export async function holdRestored(tx: TenantTx): Promise<void> {
+  const stay = await holdStay(tx, 'shared');
+  if ((await lastRestoreStay(tx)) !== stay.mode_changes) throw new ConnectionMoveRefused('not_restored');
+}
+
 /** In a transaction of the target that writes: it is still in maintenance, and stays so until the transaction ends. */
 export async function holdTarget(tx: TenantTx, from: string): Promise<void> {
+  if (from === tx.tenantId) return holdRestored(tx);
   await lifecycleLock(tx, tx.tenantId, 'shared');
   const t = await tx.db
     .selectFrom('platform.tenant')
@@ -215,7 +231,7 @@ export async function recorded<T>(
   const write = (result: string, code: string | null, e: StepEnd) =>
     d.db.withTenant(i.to, async (tx) => {
       const t = await tx.db.selectFrom('platform.tenant').select('move_source').executeTakeFirst();
-      if (t?.move_source !== i.from) return;
+      if (i.from !== i.to && t?.move_source !== i.from) return;
       await audit(tx, {
         actorType: 'operator',
         actorId: null,

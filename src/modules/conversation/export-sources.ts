@@ -88,6 +88,7 @@ const threads = tableSink(src('conversations'), {
 /** The messages, after the threads and the send attempts. Nothing is sent or queued, and no thread is changed. */
 const messages = tableSink(src('messages'), {
   stage: 8,
+  // same provider id: it is the same message
   skipAnyConflict: true,
   requires: [{ column: 'conversation_id', table: THREAD }],
 });

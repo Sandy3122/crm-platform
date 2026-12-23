@@ -27,6 +27,7 @@ import {
   inquiryRestoreSinks,
   inquirySearchRebuildKind,
 } from '../modules/inquiry/index.ts';
+import { integrationExportSources, integrationRestoreSinks } from '../modules/integration/index.ts';
 import { taskExportSources, taskRestoreSinks } from '../modules/task/index.ts';
 import { automationExportSources, automationRestoreSinks } from '../platform/automation/export-sources.ts';
 import { armHistoryPrune, HISTORY_PRUNE_KIND } from '../platform/automation/retention.ts';
@@ -53,6 +54,7 @@ import {
   notificationRestoreSinks,
 } from '../platform/notifications/export-sources.ts';
 import { rebuildServiceRelationships } from '../platform/relationship/index.ts';
+import { moneyExportSources, moneyRestoreSinks } from '../platform/reporting/export-sources.ts';
 import { enqueueRollupRebuild, ROLLUP_REBUILD_KIND } from '../platform/reporting/index.ts';
 import {
   platformNotRestored,
@@ -93,6 +95,8 @@ export const EXPORT_SOURCES: readonly ExportSource[] = [
   ...taskExportSources,
   ...dealExportSources,
   ...conversationExportSources,
+  ...integrationExportSources,
+  ...moneyExportSources,
 ];
 
 /**
@@ -111,6 +115,8 @@ export const RESTORE_SINKS: readonly RestoreSink[] = [
   ...dealRestoreSinks,
   ...taskRestoreSinks,
   ...conversationRestoreSinks,
+  ...integrationRestoreSinks,
+  ...moneyRestoreSinks,
 ];
 
 /**

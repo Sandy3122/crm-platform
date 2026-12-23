@@ -42,6 +42,7 @@ const UNCONFIRMED = {
 };
 const base: RestoreSink = tableSink(sourceOf(messagingExportSources, 'whatsapp_templates'), {
   stage: 1,
+  // same name and language on a connection: the template that is here has today's state
   skipAnyConflict: true,
   inPlaceOnly: true,
   moveReason: 'reconnect',

@@ -23,7 +23,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { registerTenantExport, TENANT_EXPORT_KIND } from '../src/app/tenant-export.ts';
+import { EXPORT_SOURCES, registerTenantExport, TENANT_EXPORT_KIND } from '../src/app/tenant-export.ts';
 import { createCompany } from '../src/modules/company/index.ts';
 import {
   addContactPoint,
@@ -483,6 +483,8 @@ describe('criterion 2: no secret leaves the tenant in an export', () => {
         'code_hash',
         'secret_ciphertext',
         'secret_ref',
+        'credential_ref',
+        'fresh_fingerprint',
         'webhook_token_digest',
         'private_jwk',
       ])
@@ -491,6 +493,20 @@ describe('criterion 2: no secret leaves the tenant in an export', () => {
     // mutation: the scan itself fails when a secret is present
     const poisoned = `${text('whatsapp_connections.jsonl')}\n{"x":"${w.secrets[0]}"}`;
     expect(w.secrets.some((s) => poisoned.includes(s))).toBe(true);
+  });
+
+  it('no source of the export has a column that sounds like a secret, except the hashes named here (M12-06b)', () => {
+    const sounds = /secret|credential|fingerprint|digest|hash|token|password|private/;
+    const found = EXPORT_SOURCES.flatMap((s) => {
+      expect(s.columns, `${s.entity}: its columns are not listed`).toBeDefined();
+      return (s.columns ?? []).filter((c) => sounds.test(c)).map((c) => `${s.entity}.${c}`);
+    });
+    // of an appointment as Unite gave it, keyed of a phone number, and of a workflow's own text: none opens anything
+    expect(found.sort()).toEqual([
+      'booking_external_links.fingerprint',
+      'message_attempts.recipient_hash',
+      'workflow_versions.content_hash',
+    ]);
   });
 });
 

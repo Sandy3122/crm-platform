@@ -73,6 +73,22 @@ const WHAT: Readonly<Record<string, string>> = {
     'places the operator may ask from that are only here or only in the export. The list here was kept: nothing was added to it and nothing taken off. Compare it with the clinic (ids of the entries)',
   operator_locations_added_missing:
     'places the operator may ask from that the clinic added after the export and that are NOT here. Enter them again if they are still wanted (ids of the entries; their names are not known here)',
+  unite_connection_missing:
+    'Unite connections that the clinic had and that are NOT here. A load never makes one, because the export holds no key. Run connect-unite for this clinic, then the same restore again. Never make a new one in the settings instead (ids of the connections)',
+  unite_location_missing:
+    'Locations that were bound to a Unite clinic and are not bound here. Nothing is read from Unite for them until they are bound again: run connect-unite for this clinic. The clinic does not open before that, and their coming visits get no reminder (Location ids)',
+  unite_writes_open:
+    'changes to visits that were on their way to Unite at the export. They will NOT be sent from here, and nobody knows whether Unite has them. Compare each visit with Unite; it also stands in the attention list of the clinic, and its reminder waits until that item is closed (booking ids)',
+  unite_writes_without_visit:
+    'changes that were on their way to Unite at the export, of visits that are NOT here. They will not be sent, and nothing in the clinic shows them. Unite may have the appointment: look there for a visit made or changed shortly before the export (ids the visits had in the export)',
+  unite_items_not_loaded:
+    'open items of the Unite attention list and changes on their way to Unite that are NOT here yet, because the Unite connection is not here. In a move: run connect-unite and then the same move again. If the clinic does not use Unite any more: ask the patient about each visit (booking ids)',
+  month_close_kept:
+    'closed months of the referral report whose numbers here are not those of the export. The numbers here were kept (first day of each month)',
+  month_line_kept:
+    'corrections of the referral report that were not loaded, because a month closed here holds the same correction already. The one here was kept: compare the two amounts (ids of the corrections in the export)',
+  invoice_without_visit:
+    'invoices that are here without their visit, because the visit is not here. They count in no report by visit (ids of the invoices)',
   operator_locations_removed_back:
     'places the operator may ask from that were taken off after the export and are back: without them the list would be empty, and the operator could ask from any place. Enter the places of today first, then take these off (ids of the entries)',
 };

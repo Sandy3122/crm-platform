@@ -63,7 +63,7 @@ import {
   remindersSetUpAt,
 } from '../tenancy/reminders-gate.ts';
 import { lastRestoreStay } from '../tenancy/restore-marker.ts';
-import { boundToUnite, notOnUnite } from '../tenancy/unite-locations.ts';
+import { boundToUnite, lostFromUnite, notOnUnite } from '../tenancy/unite-locations.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { refuseOtherSource } from './carry-erasures.ts';
 import { RestoreRefused } from './core.ts';
@@ -191,6 +191,8 @@ interface OldVisit {
   locationId: string;
   startsAt: Date;
   fromUnite: boolean;
+  /** an open item that holds a reminder, or a change on its way to Unite */
+  itemOpen: boolean;
   contactIds: string[];
 }
 interface OldClinicFacts {
@@ -296,7 +298,13 @@ async function readOldClinic(
       const visits = await sql<Omit<OldVisit, 'contactIds'>>`
       select b.id, b.location_id as "locationId", b.starts_at as "startsAt",
              b.status = 'booked' and b.rebooked_booking_id is null as live,
-             exists (select 1 from platform.booking_external_link x where x.booking_id = b.id) as "fromUnite"
+             exists (select 1 from platform.booking_external_link x where x.booking_id = b.id) as "fromUnite",
+             exists (select 1 from platform.sync_attention_item i
+                      where i.booking_id = b.id and i.state = 'open'
+                        and i.kind = any(${[...ATTENTION_HOLD_KINDS]}::text[]))
+             or exists (select 1 from platform.external_operation o
+                         where o.booking_id = b.id
+                           and o.state in ('pending', 'submitting', 'outcome_unknown')) as "itemOpen"
         from platform.booking b
        where b.id = any(${[...known.visits]}::uuid[]) or (b.status = 'booked' and b.starts_at > ${now})`.execute(
         tx.db,
@@ -528,7 +536,8 @@ interface JudgedBy {
   all: readonly ReminderWorkflow[];
   covers: Covers;
   waitingOf: ReadonlyMap<string, WaitingMessage[]>;
-  bound: ReadonlySet<string>;
+  /** on Unite now, or lost their connection to it: only Unite knows how their visits stand */
+  onUnite: ReadonlySet<string>;
 }
 
 /** A line of its own, whatever is said about the reminders of the visit: the patient waits for something that never arrived. */
@@ -561,7 +570,7 @@ async function judgeVisits(
   by: JudgedBy,
 ): Promise<{ lines: ReminderLine[]; toEnd: Set<string>; tied: Set<string>; started: number }> {
   const { now, run, old, read, leftOut, places, contacts, attendees } = by;
-  const { taken, evidence, runs, workflows, all, covers, waitingOf, bound } = by;
+  const { taken, evidence, runs, workflows, all, covers, waitingOf, onUnite } = by;
 
   const templates = new Map<string, string | null>();
   const templateProblem = async (locationId: string, params: Readonly<Record<string, string>>) => {
@@ -633,10 +642,14 @@ async function judgeVisits(
         (p) => waitingOf.get(p) ?? [],
       ),
     );
+    // the item can be in the old clinic only: it is not loaded without a Unite connection. Unite itself knows better
+    const itemOpen =
+      v.itemOpen ||
+      (was?.itemOpen === true && !(v.fromUnite && read?.get(v.locationId)?.outcome === 'complete'));
     /** what keeps every reminder of the visit back, once it is known that it was not sent */
-    const kept: CallReason | null = v.itemOpen
+    const kept: CallReason | null = itemOpen
       ? 'unite_item_open'
-      : read?.get(v.locationId)?.outcome === 'not_done' && (v.fromUnite || bound.has(v.locationId))
+      : read?.get(v.locationId)?.outcome === 'not_done' && (v.fromUnite || onUnite.has(v.locationId))
         ? 'unite_not_read'
         : usable.length === 0
           ? 'contact_not_usable'
@@ -856,7 +869,7 @@ async function decide(
     all,
     covers,
     waitingOf,
-    bound,
+    onUnite: new Set([...bound, ...(await lostFromUnite(tx))]),
   });
 
   if (old) {
@@ -973,7 +986,7 @@ export async function remindNewVisits(
     all,
     covers: await notificationCoverage(tx),
     waitingOf: new Map(),
-    bound: new Set(),
+    onUnite: new Set(),
   });
   const forAPerson = new Set(lines.filter((l) => l.group === 'call').map((l) => l.bookingId));
   return new Set(

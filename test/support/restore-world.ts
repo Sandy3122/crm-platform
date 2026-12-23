@@ -676,7 +676,89 @@ export function restoreWorlds(
        select $1, $2, identity_id, 'support', 'OPS-1', 'approved', id, id, $4, $4::timestamptz + interval '1 hour', $4 from iam.membership where tenant_id = $1 and id = $3`,
       [request, s.membershipId, at],
     );
+    await connectedAndMoney(s, conn, loc, { service, resources: [chair, typed], lead, at });
     return { workflowId: flow, roleId: role, connectionId: wa };
+  }
+
+  /**
+   * M12-06b: what the clinic has set up with Unite and Meta, what is open there, and its money. The Locations of `loc` and of its
+   * visits stay free of Unite: a test may book there by hand.
+   */
+  async function connectedAndMoney(
+    s: World,
+    conn: string,
+    loc: string,
+    o: { service: string; resources: string[]; lead: string; at: Date },
+  ): Promise<void> {
+    const { at } = o;
+    const q = (text: string, args: unknown[]) => rig.root.query(text, [s.tenantId, ...args]);
+    const [newer, resolver] = [new Date(at.getTime() + 1), s.membershipId];
+    await q(
+      `insert into platform.location_booking_connection (tenant_id, location_id, provider, state, unite_connection_id, external_clinic_id, created_at)
+       select tenant_id, id, 'unite', case when id = $2 then 'disabled' else 'active' end, $3, (6 + row_number() over (order by id))::text, $4
+         from platform.location where tenant_id = $1`,
+      [loc, conn, at],
+    );
+    const room = (
+      await q('select id from platform.bookable_resource where tenant_id = $1 and not (id = any($2))', [
+        o.resources,
+      ])
+    ).rows[0].id as string;
+    for (const [n, resource] of [...o.resources, room].entries()) {
+      await q(
+        `insert into platform.unite_doctor_map (tenant_id, unite_connection_id, doctor_id, external_name, resource_id, created_at) values ($1, $2, $3, $4, $5, $6)`,
+        [conn, String(11 + n), `Synthetic doctor ${n}`, resource, at],
+      );
+      await q(
+        `insert into platform.unite_visit_type_map (tenant_id, unite_connection_id, raw_value, service_id, first_seen_at, updated_at) values ($1, $2, $3, $4, $5, $5)`,
+        [conn, `Type ${n}`, n === 0 ? o.service : null, at],
+      );
+    }
+    // the visit is gone in Unite, and a change to it has no known result: its item is open already, as the write itself opens it
+    for (const kind of ['missing', 'operation_unknown'])
+      await q(
+        `insert into platform.sync_attention_item (tenant_id, unite_connection_id, location_id, kind, appointment_id, booking_id, created_at, updated_at) values ($1, $2, $3, $4, '42', $5, $6, $6)`,
+        [conn, loc, kind, s.bookingId, at],
+      );
+    await q(
+      `insert into platform.sync_attention_item (tenant_id, unite_connection_id, location_id, kind, appointment_id, booking_id, state, resolution, created_at, updated_at, resolved_at, resolved_by, version)
+       values ($1, $2, $3, 'no_pin', '43', null, 'resolved', 'dismissed', $4, $5, $5, $6, 2)`,
+      [conn, loc, at, newer, resolver],
+    );
+    for (const state of ['outcome_unknown', 'applied_in_external', 'abandoned'])
+      await q(
+        `insert into platform.external_operation (tenant_id, unite_connection_id, booking_id, appointment_key, kind, state, attempts, change, fresh_fingerprint, correlation_id, created_at, updated_at, last_attempt_at)
+         values ($1, $2, $3, '42', 'status_update', $4, 1, '{"status_code": "AAC"}', $5, $6, $7, $7, $7)`,
+        [conn, s.bookingId, state, `fresh-${s.tag}`, uuidv7(), at],
+      );
+    const page = (
+      await q("select id from inbound.route where tenant_id = $1 and system = 'meta_leadgen' limit 1", [])
+    ).rows[0].id as string;
+    await q(
+      `insert into inbound.meta_page_connection (tenant_id, route_id, page_id, page_name, secret_ref, default_location_id, connected_at, created_at) values ($1, $2, '1770001', 'Synthetic Page', $3, $4, $5, $5)`,
+      [page, `secret-page-${s.tag}`, loc, at],
+    );
+    for (const n of [1, 2, 3])
+      await q(
+        `insert into platform.invoice (tenant_id, external_ref, amount_minor, currency, issued_at, booking_id) values ($1, $2, $3, 'AED', $4, $5)`,
+        [`INV-${n}`, 10_000 * n, at, n === 1 ? s.bookingId : null],
+      );
+    // three closed months; the first one was corrected in the next two and in the one after them
+    for (const month of ['2026-08-01', '2026-09-01', '2026-10-01']) {
+      await q(
+        `insert into platform.referral_close (tenant_id, month, closed_at, frozen) values ($1, $2, $3, jsonb_build_array(jsonb_build_object('locationId', $4::text, 'referrerId', 'none', 'step', 'enquiries', 'patientKind', 'new', 'ids', jsonb_build_array($5::text))))`,
+        [month, at, loc, o.lead],
+      );
+    }
+    for (const [target, step] of [
+      ['2026-09-01', 'enquiries'],
+      ['2026-10-01', 'booked'],
+      ['2026-11-01', 'attended'],
+    ])
+      await q(
+        `insert into platform.referral_adjustment (tenant_id, source_month, target_month, location_id, step, patient_kind, inquiry_id, delta, created_at) values ($1, '2026-08-01', $2, $3, $4, 'new', $5, 1, $6)`,
+        [target, loc, step, o.lead, at],
+      );
   }
 
   return { world, everyEntity, ctxOf, emptyTarget, maintenance, normal, drain, takeExport, resignManifest };
