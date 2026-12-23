@@ -1,0 +1,204 @@
+// The steps of tools/ops/move-connections.ts, put together (M12-02e): the platform's release and connect of a moved clinic's
+// numbers and Pages with the real clients, the Inquiry module's lead lookup, and the Unite connection, which belongs to the
+// integration module. The registry is the API's own (composeRuntime), so what a connect queues is what the worker runs later.
+import { existingInquiries, inquiriesOfLeads } from '../modules/inquiry/index.ts';
+import {
+  bindMovedLocation,
+  createMovedConnection,
+  type MovedBinding,
+  uniteConnectionsToMove,
+} from '../modules/integration/index.ts';
+import type { Clock } from '../platform/clock/index.ts';
+import type { Config } from '../platform/config/index.ts';
+import type { Database, TenantTx } from '../platform/db/index.ts';
+import type { Files } from '../platform/files/index.ts';
+import { uuidv7 } from '../platform/ids.ts';
+import { graphLeadAdsFromSecret, type PageDeps, pageAlert } from '../platform/leadads/index.ts';
+import { type Logger, MetricsRegistry } from '../platform/log/index.ts';
+import type { ConnectTargetDeps } from '../platform/restore/connect-target.ts';
+import {
+  type ConnectionMoveActor,
+  ConnectionMoveRefused,
+  holdTarget,
+  requireMove,
+} from '../platform/restore/release-connections.ts';
+import type { Runtime } from '../platform/runtime/index.ts';
+import { newSecretRef, SecretError, type SecretStore } from '../platform/secrets/index.ts';
+import { requireOutside } from '../platform/tenancy/outside.ts';
+import { composeRuntime } from './compose.ts';
+import { registerLeadAdsPagePorts } from './leadads-ports.ts';
+import { connectionDeps, createCheckDeps } from './template-ports.ts';
+
+export interface MoveConnectionOptions {
+  db: Database;
+  clock: Clock;
+  logger: Logger;
+  config: Pick<Config, 'http' | 'meta' | 'unite'>;
+  secrets: SecretStore | undefined;
+  files: Files | undefined;
+  /** tests: the local fakes; absent = the providers themselves */
+  gallaboxBaseUrl?: string;
+  graphBaseUrl?: string;
+}
+
+export function moveConnectionDeps(o: MoveConnectionOptions): ConnectTargetDeps & { runtime: Runtime } {
+  const { db, clock, logger, secrets } = o;
+  const { publicBaseUrl } = o.config.http;
+  const runtime = composeRuntime(
+    db,
+    clock,
+    { hosts: o.config.unite, ...(secrets ? { secrets } : {}) },
+    { logger, ...(secrets ? { secrets } : {}), ...(publicBaseUrl ? { publicBaseUrl } : {}) },
+  );
+  const { registry } = runtime;
+  registerLeadAdsPagePorts(registry, { db, clock, logger, meta: o.config.meta, secrets });
+  const appId = o.config.meta?.appId;
+  const version = o.config.meta?.graphVersion;
+  const pages: PageDeps | undefined =
+    secrets && appId !== undefined && version !== undefined
+      ? {
+          db,
+          clock,
+          registry,
+          secrets,
+          alert: pageAlert(logger),
+          openChannel: (ref) =>
+            graphLeadAdsFromSecret(secrets, ref, {
+              version,
+              appId,
+              clock,
+              ...(o.graphBaseUrl ? { baseUrl: o.graphBaseUrl } : {}),
+            }),
+        }
+      : undefined;
+  const reach = {
+    db,
+    clock,
+    registry,
+    logger,
+    ...(secrets ? { secrets } : {}),
+    ...(publicBaseUrl ? { publicBaseUrl } : {}),
+    ...(o.gallaboxBaseUrl ? { gallaboxBaseUrl: o.gallaboxBaseUrl } : {}),
+  };
+  return {
+    db,
+    clock,
+    registry,
+    runtime,
+    secrets,
+    files: o.files,
+    whatsapp: connectionDeps(reach),
+    pages,
+    templates: createCheckDeps({
+      ...reach,
+      metrics: new MetricsRegistry(),
+      send: () => runtime.messaging.send,
+    }),
+    leads: { inquiriesOfLeads, existingInquiries },
+  };
+}
+
+// ---- connect-unite ----------------------------------------------------------------------------------------------------------------
+
+/** One connection's credential, as read from standard input. Never logged, printed or put into an error. */
+export interface UniteKeys {
+  id: string;
+  app_id: string;
+  app_key: string;
+  initial_token?: string;
+}
+export interface UniteMoved {
+  /** the same id in both tenants */
+  id: string;
+  /**
+   * `ready`: a dry run with keys; `keys_needed`: give its keys on standard input; `connected`: it is in the target. The keys
+   * are stored, NOT checked: Unite has no call that only checks them. The read of M12-02b is the first to use them.
+   */
+  connection: 'ready' | 'keys_needed' | 'connected';
+  locations: { id: string; outcome: MovedBinding | 'not_tried' }[];
+}
+
+const PURPOSE = 'unite_connection';
+
+/**
+ * The Unite connections of the old clinic, made in the target under the same ids, and their Locations bound. Never calls Unite.
+ * `newKeys`: replaces a stored credential (wrong keys, or a run that stopped before it had stored them).
+ */
+export async function connectUnite(
+  d: Pick<ConnectTargetDeps, 'db' | 'clock' | 'registry' | 'secrets'>,
+  i: ConnectionMoveActor & { keys: readonly UniteKeys[]; newKeys: boolean },
+): Promise<UniteMoved[]> {
+  const { db, clock, registry, secrets } = d;
+  await requireMove(db, i);
+  await db.withTenant(i.to, requireOutside);
+  const wanted = await db.withTenant(i.from, uniteConnectionsToMove);
+  const unknown = i.keys.filter((k) => !wanted.some((w) => w.id === k.id)).map((k) => k.id);
+  if (unknown.length > 0) throw new ConnectionMoveRefused('unknown_connection', unknown);
+  const correlationId = uuidv7();
+  const ctx = (tx: TenantTx) => ({
+    tx,
+    clock,
+    registry,
+    actor: { actorType: 'operator' as const, actorId: null, correlationId },
+    // as the load itself: no business event comes from it
+    origin: 'restore' as const,
+  });
+  const refOf = (id: string) =>
+    db.withTenant(
+      i.to,
+      async (tx) =>
+        (
+          await tx.db
+            .selectFrom('platform.unite_connection')
+            .select('credential_ref')
+            .where('id', '=', id)
+            .executeTakeFirst()
+        )?.credential_ref,
+    );
+
+  const out: UniteMoved[] = [];
+  for (const w of wanted) {
+    const key = i.keys.find((k) => k.id === w.id);
+    const stored = await refOf(w.id);
+    const one: UniteMoved = {
+      id: w.id,
+      connection: stored ? 'connected' : key ? 'ready' : 'keys_needed',
+      locations: w.bindings.map((b) => ({ id: b.locationId, outcome: 'not_tried' })),
+    };
+    out.push(one);
+    if (!i.confirm) continue;
+    if (key && (!stored || i.newKeys)) {
+      if (!secrets) throw new ConnectionMoveRefused('not_configured');
+      const value = JSON.stringify({
+        app_id: key.app_id,
+        app_key: key.app_key,
+        ...(key.initial_token ? { initial_token: key.initial_token } : {}),
+      });
+      const ref = (stored ?? newSecretRef(PURPOSE)) as ReturnType<typeof newSecretRef>;
+      if (!stored) {
+        const made = await db.withTenant(i.to, async (tx) => {
+          await holdTarget(tx, i.from);
+          return createMovedConnection(ctx(tx), w, ref);
+        });
+        if (!made) throw new ConnectionMoveRefused('service_missing', [w.id]);
+        await secrets.putAt(ref, value);
+      } else
+        await secrets.rotate(ref, value).catch((e: unknown) => {
+          // the row was written and the run stopped before the value was
+          if (e instanceof SecretError && e.code === 'not_found') return secrets.putAt(ref, value);
+          throw e;
+        });
+      one.connection = 'connected';
+    }
+    if (one.connection !== 'connected') continue;
+    one.locations = [];
+    for (const b of w.bindings) {
+      const outcome = await db.withTenant(i.to, async (tx) => {
+        await holdTarget(tx, i.from);
+        return bindMovedLocation(ctx(tx), w.id, b);
+      });
+      one.locations.push({ id: b.locationId, outcome });
+    }
+  }
+  return out;
+}
