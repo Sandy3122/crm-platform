@@ -59,6 +59,7 @@ import {
   recordGap,
 } from '../tenancy/connection-gap.ts';
 import { requireOutside } from '../tenancy/outside.ts';
+import { type LeadsLeft, leadsLeft, leadsOfPage, type MovedLeadsPort } from './leads-left.ts';
 import {
   type ConnectionMoveActor,
   type ConnectionMoveDeps,
@@ -67,20 +68,13 @@ import {
   gapOf,
   heldInTarget,
   holdTarget,
+  recorded,
   requireMove,
   type SourcePage,
   type SourceWhatsApp,
   sourceConnections,
   takeRequest,
 } from './release-connections.ts';
-
-/** The Inquiry module's part of the lead marks; each call is made in the tenant transaction it is given. */
-export interface MovedLeadsPort {
-  /** provider lead id -> the Inquiry made from it (a lead whose person was erased has none) */
-  inquiriesOfLeads(tx: TenantTx, leadIds: readonly string[]): Promise<Map<string, string>>;
-  /** which of these Inquiries this tenant has */
-  existingInquiries(tx: TenantTx, inquiryIds: readonly string[]): Promise<Set<string>>;
-}
 
 export interface ConnectTargetDeps extends ConnectionMoveDeps {
   files: Files | undefined;
@@ -104,15 +98,9 @@ export interface TargetWhatsApp {
   /** `name (language)` of templates without a purpose: nothing goes out with them until the clinic sets it */
   withoutPurpose: string[];
 }
-export interface LeadMarks {
+export interface LeadMarks extends LeadsLeft {
   /** leads that are in the target already: entered as processed, so the sweep does not make them again */
   marked: number;
-  /** processed in the old clinic, but their Inquiry is not in the target: the sweep brings them */
-  leftToSweep: number;
-  /** processed, with no Inquiry left: maybe a person who was erased. The sweep may bring them back (M12-02f) */
-  maybeErased: number;
-  /** inbox ids of the old clinic: received, never processed, and too old for the sweep. Nothing brings these */
-  lost: string[];
 }
 export interface TargetPage {
   id: string;
@@ -134,9 +122,34 @@ export interface ConnectReport {
 }
 
 const CONNECTED = 'connected';
-const openBefore = (gap: ConnectionGap): Date => new Date(gap.startedAt.getTime() + SWEEP_LOOKBACK_MS);
+export const openBefore = (gap: ConnectionGap): Date => new Date(gap.startedAt.getTime() + SWEEP_LOOKBACK_MS);
 
-export async function connectTarget(
+export const connectTarget = (
+  d: ConnectTargetDeps,
+  i: ConnectionMoveActor & { leave: readonly string[] },
+): Promise<ConnectReport> =>
+  recorded(
+    d,
+    i,
+    'connect-target',
+    () => connectAll(d, i),
+    (r) => {
+      const leads = r.pages.flatMap((p) => (p.leads ? [p.leads] : []));
+      const sum = (f: (l: LeadMarks) => number) => leads.reduce((n, l) => n + f(l), 0);
+      return {
+        complete: r.complete,
+        connections: [...r.whatsapp, ...r.pages, ...r.left.map((id) => ({ id, outcome: 'given_up' }))],
+        counts: {
+          n_lead_marks: sum((l) => l.marked),
+          n_leads_to_sweep: sum((l) => l.toSweep),
+          n_leads_not_coming: sum((l) => l.notComing.length),
+          n_leads_maybe_erased: sum((l) => l.maybeErased),
+        },
+      };
+    },
+  );
+
+async function connectAll(
   d: ConnectTargetDeps,
   i: ConnectionMoveActor & { leave: readonly string[] },
 ): Promise<ConnectReport> {
@@ -220,10 +233,28 @@ export async function connectTarget(
 }
 
 /** The operator says that somebody looked for the messages of the gap. Only then can the target be opened. */
-export async function confirmGap(
+export const confirmGap = (
   d: Pick<ConnectionMoveDeps, 'db' | 'clock'>,
   i: ConnectionMoveActor,
-): Promise<{ dryRun: boolean; startedAt: Date; endedAt: Date; openBefore: Date }> {
+): Promise<GapConfirmed> =>
+  recorded(
+    d,
+    i,
+    'confirm-gap',
+    () => confirmOnce(d, i),
+    () => ({ complete: true, connections: [] }),
+  );
+
+export interface GapConfirmed {
+  dryRun: boolean;
+  startedAt: Date;
+  endedAt: Date;
+  openBefore: Date;
+}
+async function confirmOnce(
+  d: Pick<ConnectionMoveDeps, 'db' | 'clock'>,
+  i: ConnectionMoveActor,
+): Promise<GapConfirmed> {
   await requireMove(d.db, i);
   return d.db.withTenant(i.to, async (tx) => {
     await holdTarget(tx, i.from);
@@ -494,7 +525,9 @@ async function onePage(
     await d.db.withTenant(i.to, (tx) => endMovePageRequestDone(tx, d.clock, pending.id, id));
     await dropOthers({ ...d, secrets: deps.secrets }, i.to, 'page', requests, pending.id);
   }
-  out.leads = await markMovedLeads(d, i, c.pageId, out.connectionId);
+  const marked = await markMovedLeads(d, i, c.pageId, out.connectionId);
+  // as if the new tenant were opened now; the opening counts again (ops:tenant-lifecycle)
+  out.leads = { marked, ...(await leadsLeft(d, i, { pageId: c.pageId, swept: true }, d.clock.now())) };
   if (gap.paused.includes(c.id)) await setMetaPagePaused(deps, i.to, out.connectionId, true);
   return { ...out, outcome: CONNECTED };
 }
@@ -503,15 +536,15 @@ const LEAD_BATCH = 500;
 /** The sweep looks back 48 hours from a moment after this one, so every lead it can list was received later than this. */
 const MARK_MARGIN_MS = 24 * 3_600_000;
 
+/** Enters the leads that are here already as processed. Returns how many. What is not here is reported by `leadsLeft`. */
 async function markMovedLeads(
   d: ConnectTargetDeps,
   i: Actor,
   pageId: string,
   connectionId: string,
-): Promise<LeadMarks> {
+): Promise<number> {
   const { db, clock } = d;
-  const now = clock.now().getTime();
-  const out: LeadMarks = { marked: 0, leftToSweep: 0, maybeErased: 0, lost: [] };
+  const since = new Date(clock.now().getTime() - SWEEP_LOOKBACK_MS - MARK_MARGIN_MS);
   const routeId = await db.withTenant(
     i.to,
     async (tx) =>
@@ -523,48 +556,32 @@ async function markMovedLeads(
           .executeTakeFirstOrThrow()
       ).route_id,
   );
-  const ofPage = (tx: TenantTx) =>
-    tx.db
-      .selectFrom('inbound.inbox as e')
-      .innerJoin('inbound.route as r', 'r.id', 'e.route_id')
-      .where('e.system', '=', 'meta_leadgen')
-      .where('r.system', '=', 'meta_leadgen')
-      .where('r.external_id', '=', pageId);
-  out.lost = (
-    await db.withTenant(i.from, (tx) =>
-      ofPage(tx)
-        .select('e.id')
-        .where('e.processed', '=', false)
-        .where('e.received_at', '<', new Date(now - SWEEP_LOOKBACK_MS))
-        .orderBy('e.id')
-        .execute(),
-    )
-  ).map((r) => r.id);
-
+  let marked = 0;
   for (let after: string | undefined; ; ) {
     const from = after;
     const batch = await db.withTenant(i.from, async (tx) => {
-      let q = ofPage(tx)
-        .select(['e.id', 'e.vendor_event_id', 'e.received_at', 'e.lead_outcome'])
+      let q = leadsOfPage(tx, pageId)
+        .select(['e.id', 'e.vendor_event_id', 'e.received_at'])
         .where('e.processed', '=', true)
-        .where('e.received_at', '>=', new Date(now - SWEEP_LOOKBACK_MS - MARK_MARGIN_MS));
+        .where('e.received_at', '>=', since);
       if (from !== undefined) q = q.where('e.id', '>', from);
       const rows = await q.orderBy('e.id').limit(LEAD_BATCH).execute();
-      const leads = rows.map((r) => r.vendor_event_id);
-      return { rows, made: leads.length > 0 ? await d.leads.inquiriesOfLeads(tx, leads) : new Map() };
+      return {
+        rows,
+        made: await d.leads.inquiriesOfLeads(
+          tx,
+          rows.map((r) => r.vendor_event_id),
+        ),
+      };
     });
-    if (batch.rows.length === 0) return out;
+    if (batch.rows.length === 0) return marked;
     await db.withTenant(i.to, async (tx) => {
       await holdTarget(tx, i.from);
       const here = await d.leads.existingInquiries(tx, [...batch.made.values()]);
       for (const e of batch.rows) {
-        const inquiry = batch.made.get(e.vendor_event_id);
-        if (inquiry === undefined) out.maybeErased++;
-        else if (!here.has(inquiry)) out.leftToSweep++;
-        else {
-          await enterProcessed(tx, clock, routeId, e.vendor_event_id, e.received_at);
-          out.marked++;
-        }
+        if (!here.has(batch.made.get(e.vendor_event_id) ?? '')) continue;
+        await enterProcessed(tx, clock, routeId, e.vendor_event_id, e.received_at);
+        marked++;
       }
     });
     after = batch.rows.at(-1)?.id;

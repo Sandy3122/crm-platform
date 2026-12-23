@@ -8,12 +8,12 @@
 //
 // Order of the release, so that a stop anywhere is finished by running it again:
 //   1 the target's keys are checked once more; without them the release is refused, so no gap starts without need;
-//   2 a row in the target says when the gap started and which connections it is about. From then on the target cannot be
-//     opened before the gap is confirmed (tenancy/connection-gap.ts);
+//   2 a row in the target says when the gap started and which connections it is about, or that there was nothing to release.
+//     Without one of these rows the target cannot be opened at all (tenancy/connection-gap.ts);
 //   3 one connection after another, each removed by its own service: provider first, then route and row, then the secret. A
 //     connection that is already removed is never asked for at the provider again;
 //   4 secrets a stopped run left behind;
-//   5 one audit row in the source.
+//   5 one audit row in the source. Beside it every command, whatever its end, leaves one row in the target (`recorded`).
 // Both tenants are read again before every connection: a cancel of the move, or a target that was opened, stops the release.
 import { type AuditValue, audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
@@ -43,7 +43,15 @@ import {
   takeMoveRequest,
 } from '../messaging/index.ts';
 import { newSecretRef, SecretError, type SecretStore } from '../secrets/index.ts';
-import { type ConnectionGap, connectionGapIn, GAP_STARTED, recordGap } from '../tenancy/connection-gap.ts';
+import {
+  type ConnectionGap,
+  connectionGapIn,
+  GAP_NONE,
+  GAP_STARTED,
+  openingBegun,
+  openingRefusal,
+  recordGap,
+} from '../tenancy/connection-gap.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { type MoveMark, moveMarkOf } from '../tenancy/moved-out.ts';
 import { requireOutside } from '../tenancy/outside.ts';
@@ -65,12 +73,16 @@ export type ConnectionMoveRefusal =
   | 'move_unfinished'
   /** the target left maintenance since the move began */
   | 'target_opened'
+  /** release: somebody began to open the target */
+  | 'opening_begun'
   /** the source is not active in maintenance, or its offboarding has begun */
   | 'source_not_ready'
   /** this process cannot reach WhatsApp or Meta (secret store, public address or Meta app missing) */
   | 'not_configured'
   /** an id that is no connection of the source, or one that was not released */
   | 'unknown_connection'
+  /** release: a number on Meta Cloud, which this tool cannot release; it must be given up by name (ids: which) */
+  | 'meta_cloud_number'
   /** release: the target has no stored keys for a connection (ids: which) */
   | 'keys_missing'
   /** release: the target's keys or token did not pass their check (ids: which) */
@@ -173,6 +185,73 @@ export async function holdTarget(tx: TenantTx, from: string): Promise<void> {
   if (t?.moved_to) throw new ConnectionMoveRefused('move_cancelled');
   if (t?.move_source !== from) throw new ConnectionMoveRefused('not_moved');
   if (t.state !== 'active' || t.mode !== 'maintenance') throw new ConnectionMoveRefused('target_opened');
+}
+
+// ---- one row per command ----------------------------------------------------------------------------------------------------------
+
+export interface StepEnd {
+  complete: boolean;
+  connections: readonly { id: string; outcome: string }[];
+  counts?: Record<string, number>;
+}
+const codeIn = (e: unknown): string => {
+  const c = (e as { code?: unknown } | null)?.code;
+  return typeof c === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(c) ? c : 'unknown';
+};
+
+/**
+ * Runs one confirmed command and leaves one row in the target: who, which ticket, how it ended, and per connection the id and the
+ * outcome code. Also for a refused, failed or incomplete one. Only in the target of this very move: a wrong --to gets no row.
+ * A process that is killed leaves no such row; what it did is in the rows of the single steps.
+ */
+export async function recorded<T>(
+  d: { db: Database },
+  i: ConnectionMoveActor,
+  step: string,
+  run: () => Promise<T>,
+  end: (r: T) => StepEnd,
+): Promise<T> {
+  if (!i.confirm) return run();
+  const write = (result: string, code: string | null, e: StepEnd) =>
+    d.db.withTenant(i.to, async (tx) => {
+      const t = await tx.db.selectFrom('platform.tenant').select('move_source').executeTakeFirst();
+      if (t?.move_source !== i.from) return;
+      await audit(tx, {
+        actorType: 'operator',
+        actorId: null,
+        action: 'tenant.connection_step',
+        entityType: 'tenant',
+        entityId: i.to,
+        correlationId: uuidv7(),
+        data: {
+          operator: i.operator,
+          ticket: i.ticket,
+          other_tenant: i.from,
+          step,
+          result,
+          code,
+          ids: e.connections.map((c) => c.id),
+          outcomes: e.connections.map((c) => c.outcome),
+          ...e.counts,
+        },
+      });
+    });
+  let r: T;
+  try {
+    r = await run();
+  } catch (e) {
+    const ids = e instanceof ConnectionMoveRefused ? e.ids : [];
+    const connections = ids.map((id) => ({ id, outcome: codeIn(e) }));
+    // the reason of the stop matters more than a row that could not be written
+    await write(e instanceof ConnectionMoveRefused ? 'refused' : 'failed', codeIn(e), {
+      complete: false,
+      connections,
+    }).catch(() => undefined);
+    throw e;
+  }
+  const e = end(r);
+  await write(e.complete ? 'done' : 'incomplete', null, e);
+  return r;
 }
 
 // ---- the source's connections ---------------------------------------------------------------------------------------------------
@@ -349,7 +428,22 @@ async function keysWork(
  * Stores and checks the target's keys. Without keys for a connection it says whether some are stored. Keys given again replace
  * the ones stored before, which also cleans up after a run that stopped.
  */
-export async function prepareKeys(
+export const prepareKeys = (
+  d: ConnectionMoveDeps,
+  i: ConnectionMoveActor & { keys: MoveKeys },
+): Promise<PreparedConnection[]> =>
+  recorded(
+    d,
+    i,
+    'prepare-keys',
+    () => prepare(d, i),
+    (r) => ({
+      complete: r.every((c) => c.keys !== 'missing' && c.keys !== 'check_failed'),
+      connections: r.map((c) => ({ id: c.id, outcome: c.keys })),
+    }),
+  );
+
+async function prepare(
   d: ConnectionMoveDeps,
   i: ConnectionMoveActor & { keys: MoveKeys },
 ): Promise<PreparedConnection[]> {
@@ -432,8 +526,8 @@ export interface ReleasedConnection {
   id: string;
   what: Kind;
   /**
-   * `ready`: a dry run; `provider_failed`: the number stays with the old clinic, run it again; `not_tried`: an earlier one
-   * failed; `unsubscribe_unconfirmed`: released here, but Meta did not confirm: Meta may still deliver
+   * `ready`: a dry run; `provider_failed`: not released. Its webhook may be gone at the provider all the same (the answer can get
+   * lost), so it may receive nothing any more: run it again until it is released; `not_tried`: an earlier one failed; `unsubscribe_unconfirmed`: released here, but Meta did not confirm: Meta may still deliver
    */
   outcome: 'ready' | 'released' | 'unsubscribe_unconfirmed' | 'provider_failed' | 'not_tried';
 }
@@ -441,21 +535,29 @@ export interface ReleaseReport {
   dryRun: boolean;
   /** what this run did or would do; empty when nothing was left to release */
   connections: ReleasedConnection[];
-  /** WhatsApp numbers on Meta Cloud: this tool has no way to release them */
+  /** WhatsApp numbers on Meta Cloud: never touched. On the source's side each of them was given up by name */
   byHand: string[];
   complete: boolean;
   gapStartedAt: Date | null;
 }
 
-export async function releaseConnections(
-  d: ConnectionMoveDeps,
-  i: ConnectionMoveActor & {
-    /** `target`: frees what the target of a CANCELLED move holds, so the old clinic can connect it again */
-    side: 'source' | 'target';
-    /** source connections the operator gives up by name: released without keys and not connected in the target */
-    leave: readonly string[];
-  },
-): Promise<ReleaseReport> {
+type ReleaseInput = ConnectionMoveActor & {
+  /** `target`: frees what the target of a CANCELLED move holds, so the old clinic can connect it again */
+  side: 'source' | 'target';
+  /** source connections given up by name: taken from the old clinic without keys for the target, and connected nowhere */
+  giveUp: readonly string[];
+};
+
+export const releaseConnections = (d: ConnectionMoveDeps, i: ReleaseInput): Promise<ReleaseReport> =>
+  recorded(
+    d,
+    i,
+    i.side === 'source' ? 'release-connections' : 'release-connections.target',
+    () => releaseAll(d, i),
+    (r) => r,
+  );
+
+async function releaseAll(d: ConnectionMoveDeps, i: ReleaseInput): Promise<ReleaseReport> {
   const { db, clock, secrets } = d;
   const holder = i.side === 'source' ? i.from : i.to;
   const standing = () => (i.side === 'source' ? requireMove(db, i) : requireSealed(db, i));
@@ -470,8 +572,6 @@ export async function releaseConnections(
     ...whatsapp.map((c) => ({ id: c.id, what: 'whatsapp' as const, outcome: 'ready' as const })),
     ...pages.map((c) => ({ id: c.id, what: 'page' as const, outcome: 'ready' as const })),
   ];
-  const unknown = i.leave.filter((id) => !live.some((c) => c.id === id));
-  if (unknown.length > 0) throw new ConnectionMoveRefused('unknown_connection', unknown);
   if ((whatsapp.length > 0 && !d.whatsapp) || (pages.length > 0 && !d.pages))
     throw new ConnectionMoveRefused('not_configured');
   const byHand = await db.withTenant(holder, async (tx) =>
@@ -486,7 +586,14 @@ export async function releaseConnections(
     ).map((r) => r.id),
   );
 
-  if (i.side === 'source') await requireWorkingKeys(d, i);
+  const unknown = i.giveUp.filter((id) => !byHand.includes(id) && !live.some((c) => c.id === id));
+  if (unknown.length > 0) throw new ConnectionMoveRefused('unknown_connection', unknown);
+  if (i.side === 'source') {
+    const left = (await gapOf(db, i.to))?.left ?? [];
+    const cloud = byHand.filter((id) => !i.giveUp.includes(id) && !left.includes(id));
+    if (cloud.length > 0) throw new ConnectionMoveRefused('meta_cloud_number', cloud);
+    await requireWorkingKeys(d, i);
+  }
   const report = async (complete: boolean): Promise<ReleaseReport> => ({
     dryRun: !i.confirm,
     connections: live,
@@ -497,7 +604,7 @@ export async function releaseConnections(
   if (!i.confirm) return report(true);
 
   const correlationId = uuidv7();
-  if (i.side === 'source' && live.length > 0) {
+  if (i.side === 'source') {
     const pausedIds = [
       ...whatsapp.filter((c) => c.status === 'disabled'),
       ...pages.filter((c) => c.status === 'paused'),
@@ -507,19 +614,21 @@ export async function releaseConnections(
       const gap = await connectionGapIn(tx);
       const known = new Set([...(gap?.whatsapp ?? []), ...(gap?.pages ?? [])]);
       const now = live.filter((c) => !known.has(c.id));
-      const leaving = i.leave.filter((id) => !gap?.left.includes(id));
-      if (now.length === 0 && leaving.length === 0) return;
-      await recordGap(
-        tx,
-        GAP_STARTED,
-        { ...i, source: i.from, at: clock.now(), correlationId },
-        {
-          whatsapp: now.filter((c) => c.what === 'whatsapp').map((c) => c.id),
-          pages: now.filter((c) => c.what === 'page').map((c) => c.id),
-          paused: pausedIds.filter((id) => now.some((c) => c.id === id)),
-          left: leaving,
-        },
-      );
+      const cloud = byHand.filter((id) => !known.has(id));
+      const leaving = i.giveUp.filter((id) => !gap?.left.includes(id));
+      const row = { ...i, source: i.from, at: clock.now(), correlationId };
+      if (live.length > 0 && (await openingBegun(tx))) throw new ConnectionMoveRefused('opening_begun');
+      if (gap === null && live.length === 0 && byHand.length === 0) {
+        if ((await openingRefusal(tx)) !== null) await recordGap(tx, GAP_NONE, row, {});
+        return;
+      }
+      if (now.length === 0 && cloud.length === 0 && leaving.length === 0) return;
+      await recordGap(tx, GAP_STARTED, row, {
+        whatsapp: [...now.filter((c) => c.what === 'whatsapp').map((c) => c.id), ...cloud],
+        pages: now.filter((c) => c.what === 'page').map((c) => c.id),
+        paused: pausedIds.filter((id) => now.some((c) => c.id === id)),
+        left: leaving,
+      });
     });
   }
 
@@ -575,10 +684,10 @@ export async function releaseConnections(
 /** Every live connection of the source that is not given up has keys in the target that work now; else nothing is released. */
 async function requireWorkingKeys(
   d: ConnectionMoveDeps,
-  i: { from: string; to: string; leave: readonly string[] },
+  i: { from: string; to: string; giveUp: readonly string[] },
 ): Promise<void> {
   const gap = await gapOf(d.db, i.to);
-  const left = new Set([...i.leave, ...(gap?.left ?? [])]);
+  const left = new Set([...i.giveUp, ...(gap?.left ?? [])]);
   const { whatsapp, pages } = await sourceConnections(d.db, i.from, null);
   const missing: string[] = [];
   const refused: string[] = [];
