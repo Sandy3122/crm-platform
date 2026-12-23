@@ -1520,6 +1520,11 @@ still missing: they move to M13 by name.
 Note from M12-18: leave `shared` of phones and e-mails out of the comparison "the same data as the API": it can change through
 another Contact, and the feed has no entry for that.
 Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
+Built so far (2026-12-23, Claude Code, branch `m12-20a-partner-end-to-end`): **only the end-to-end partner test**, `test/m12-exit-partner.test.ts`,
+the first four boxes in one story; its header says what is moved by hand and what is proven elsewhere. The published example values are checked in
+`test/api-samples.test.ts`. **Not green yet, waits for a decision:** a list of conversations gives `contact_display_name`, the read of one conversation does not
+(so written in the contract), so a copy kept by `sync.mjs` differs from the list after the first change (steps 3 and 6 of the test).
+The boxes stay open until the review of the milestone. Everything else of this task is still to do.
 Reviewers: independent-reviewer, proof-runner.
 
 ## M12-25 A ready role for partner programs
