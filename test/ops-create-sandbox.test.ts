@@ -1,29 +1,29 @@
 // M12-19: tools/ops/create-sandbox.ts, run as a program the way an operator does, against this file's own database: the dry
 // run, a repeat, two at once, a run that stopped half way, the next number after a reset, and a clinic that is never touched.
 // Then what a sandbox never gets: a renewal reminder, a place on the decision list, a move. Synthetic data only.
-import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { composeRuntime } from '../src/app/compose.ts';
+import { ensureEmailAdmin } from '../src/app/provision.ts';
+import { createSandbox } from '../src/app/sandbox.ts';
 import { registerTenantRestore } from '../src/app/tenant-export.ts';
 import { audit } from '../src/platform/audit/index.ts';
 import { ensureBillingRenewalSweep, listDecisionDue, recordBundle } from '../src/platform/billing/index.ts';
-import { TestClock } from '../src/platform/clock/index.ts';
+import { systemClock, TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { moveTenant } from '../src/platform/restore/index.ts';
 import { provisionTenant } from '../src/platform/tenancy/index.ts';
 import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
 import { sandboxTenantId } from '../src/platform/tenancy/sandbox-id.ts';
 import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
-import { DB_PASSWORD } from './support/env.ts';
+import { testKeys } from './support/identity.ts';
+import { runCreateSandbox } from './support/ops-programs.ts';
 
 const PARTNER_ADDRESS = 'partner.admin@example.invalid';
+const OTHER_ADDRESS = 'someone.else@example.invalid';
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1219' };
-const env = {
-  hmac: randomBytes(32).toString('base64'),
-  enc: randomBytes(32).toString('base64'),
-};
+const keys = testKeys();
 let t: TestDb;
 let root: pg.Client;
 
@@ -36,42 +36,13 @@ afterAll(async () => {
 });
 
 const run = (partner: string, more: string[] = [], o: { address?: string; ticket?: string } = {}) =>
-  new Promise<{ code: number | null; out: string }>((resolve) => {
-    const args = [
-      '--operator',
-      OPS.operator,
-      '--ticket',
-      o.ticket ?? OPS.ticket,
-      '--partner',
-      partner,
-      '--country',
-      'AE',
-    ];
-    const p = spawn(process.execPath, ['tools/ops/create-sandbox.ts', ...args, ...more], {
-      env: {
-        PATH: process.env.PATH ?? '',
-        NODE_ENV: 'test',
-        CRM_DB_HOST: t.config.host,
-        CRM_DB_PORT: String(t.config.port),
-        CRM_DB_NAME: t.name,
-        CRM_DB_PASSWORD: DB_PASSWORD,
-        CRM_IDENTITY_HMAC_KEY: env.hmac,
-        CRM_IDENTITY_ENCRYPTION_KEY: env.enc,
-      },
-    });
-    let out = '';
-    p.stdout.on('data', (d) => {
-      out += d;
-    });
-    p.stderr.on('data', (d) => {
-      out += d;
-    });
-    p.on('close', (code) => {
-      expect(out).not.toContain(PARTNER_ADDRESS);
-      resolve({ code, out });
-    });
-    p.stdin.end(`${o.address ?? PARTNER_ADDRESS}\n`);
-  });
+  // whichever of the two is typed: neither is printed, so a refusal does not tell the address the sandbox has
+  runCreateSandbox(
+    t,
+    keys,
+    { ...OPS, address: PARTNER_ADDRESS, partner, ...o, secret: [PARTNER_ADDRESS, OTHER_ADDRESS] },
+    more,
+  );
 /** everything a run makes, counted as the superuser */
 const made = async (id: string) =>
   (
@@ -105,7 +76,7 @@ describe('ops:create-sandbox', () => {
     // another address or ticket is refused, in the dry run too, and nothing changes
     for (const more of [[], ['--yes']])
       for (const [o, code] of [
-        [{ address: 'someone.else@example.invalid' }, 'other_address'],
+        [{ address: OTHER_ADDRESS }, 'other_address'],
         [{ ticket: 'OPS-9999' }, 'other_ticket'],
       ] as const) {
         const r = await run('partner-a', more, o);
@@ -146,10 +117,81 @@ describe('ops:create-sandbox', () => {
   it('two runs at once for two addresses: one admin, and the other run is refused', async () => {
     const both = await Promise.all([
       run('partner-e', ['--yes']),
-      run('partner-e', ['--yes'], { address: 'someone.else@example.invalid' }),
+      run('partner-e', ['--yes'], { address: OTHER_ADDRESS }),
     ]);
     expect(both.map((r) => r.code).sort(), both.map((r) => r.out).join()).toEqual([0, 2]);
     expect(await made(sandboxTenantId('partner-e', 1))).toEqual(WHOLE);
+  }, 120_000);
+
+  // M12-26. The two-at-once test above failed twice on GitHub with both runs saying Done. The cause: a run read "this sandbox has
+  // an admin" after it had checked the address, and used that admin without comparing the address again. Here the window is held
+  // open by the lock every run takes before it writes (not by waiting): the second run is stopped there, the first address is
+  // made admin meanwhile, then the lock is let go.
+  it('a run that finds another address as admin after its check is refused, and the address of the admin is kept', async () => {
+    const id = sandboxTenantId('partner-f', 1);
+    const by = { ...OPS, correlationId: uuidv7() };
+    const input = (adminEmail: string) => ({
+      partner: 'partner-f',
+      number: 1,
+      country: 'AE' as const,
+      adminEmail,
+      by,
+    });
+    await provisionTenant(t.db, {
+      tenantId: id,
+      name: 'Sandbox partner-f 1',
+      countryCode: 'AE',
+      kind: 'sandbox',
+      locations: [{ name: 'Sample Clinic', countryCode: 'AE' }],
+    });
+    await t.db.withTenant(id, (tx) =>
+      audit(tx, {
+        actorType: 'operator',
+        actorId: null,
+        action: 'tenant.provisioned',
+        entityType: 'tenant',
+        entityId: id,
+        correlationId: id,
+        data: OPS,
+      }),
+    );
+    let release = () => {};
+    let held = () => {};
+    const holding = new Promise<void>((r) => {
+      held = r;
+    });
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const lock = t.db.withTenant(id, async (tx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`sandbox-made:${id}`}, 0))`.execute(tx.db);
+      held();
+      await gate;
+    });
+    await holding;
+    const second = createSandbox(t.db, keys, input(OTHER_ADDRESS), systemClock);
+    const settled = second.then(
+      () => 'done',
+      (e: { code?: string }) => e.code ?? 'error',
+    );
+    // it has checked the address (no admin yet) and now waits for the lock
+    for (;;) {
+      const waiting = await root.query(
+        `select count(*)::int n from pg_locks l join pg_database d on d.oid = l.database
+          where l.locktype = 'advisory' and not l.granted and d.datname = $1`,
+        [t.name],
+      );
+      if (waiting.rows[0].n > 0) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await ensureEmailAdmin(t.db, keys, { tenantId: id, adminEmail: PARTNER_ADDRESS }, systemClock);
+    release();
+    await lock;
+    expect(await settled).toBe('other_address');
+    // nobody else was added, and the first address finishes the sandbox
+    expect((await made(id)).people).toBe(1);
+    expect((await createSandbox(t.db, keys, input(PARTNER_ADDRESS), systemClock)).made).toBe(true);
+    expect(await made(id)).toEqual(WHOLE);
   }, 120_000);
 
   it('finishes a sandbox whose run stopped right after the tenant was made', async () => {

@@ -123,6 +123,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
 | 7 | Jobs of one clinic start faster: a pool asks again as soon as a job finishes; the limit of 2 jobs at a time for one clinic stays, so no clinic can push out another | M12-24, **open**, blocks no task. Recommended: yes | After an empty round a pool waits 1 second, so one clinic gets about 2 job starts a second in a pool, however short the jobs are. Measured once with production settings on an idle Mac: 5 jobs had started after 2.5 s, 20 after 9.6 s. It changes how often the database is asked |
 | 8 | The 560 kB limit in `apps/web/package.json` (or room found elsewhere), so that the register form of M12-25c can come back (4.68 kB; it measured 562.39 kB) | M12-25c, **open**, blocks only M12-25c | Until then registering, a new key and a role are given with `tools/ops/register-client.mjs`, which needs somebody who can use a command line. The coordinator's choice of 2026-12-23 was the smaller cut; this is the owner's call, not decided |
+| 9 | The Contact's name in a list of conversations (`contact_display_name`) for partners: (a) leave it, with the warning in the contract and the guide; (b) a feed entry for each conversation of a Contact that gets another name; (c) no name for service clients | M12-20, first part, **open**, blocks no task. Recommended: (a), until a partner needs the name in conversations | A rename gives the conversation no entry, so a partner that saves the name keeps an old one. The coordinator chose (a) for now on 2026-12-23. (b) makes more entries and webhooks for every rename; (c) takes a field away from the API |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -1504,8 +1505,18 @@ should the product refuse to publish a form in a sandbox? Recommended, NOT answe
 Screens touched: the shell of every signed-in page (`app-shell.tsx`), one notice `SandboxBanner` with one string, `states.sandbox.description`.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
+## M12-26 Two runs of ops:create-sandbox at once: the second address is refused
+Status: done 2026-12-23 (Claude Code; branch `m12-26-sandbox-two-at-once`; the change was read by the coordinator session, which did not write it) · Depends on: M12-19 · Migration: no · Decisions: PADR-044, 060
+Found on `main` twice on 2026-12-23 (GitHub runs 51277635728 and 51296721241): the test "two runs at once for two addresses: one admin, and the other run is refused" ended with codes `[0, 0]` instead of `[0, 2]`.
+**The cause (not a weak test):** `createSandbox` (`src/app/sandbox.ts`) compares the run's address with the sandbox's admin early (`sandboxState`), when the first run may not have made its admin yet. After the lock that every run takes before it writes, it read "does this sandbox have an admin" and, if yes, used that admin **without comparing the address again**. When the slower run's address was the second one and the first run's admin was already in place, the second run reported "Done" for an address that was never added. There were not two admins: one Membership, the first address; the second run only did the idempotent finishing steps with that Membership. A sandbox with one admin and a run that said "Done" to somebody who cannot sign in. It needs the slower run to read the admin after the faster one finished its role, which is why it showed only now and then.
+**The repair:** an admin found after the lock is accepted only when `sandboxState` (which compares the address with the admin's) agrees; otherwise the run stops with `other_address` (exit 2, "that sandbox has another admin: give that e-mail address, or add the person on the Team screen"). The same address twice is unchanged. No lock, limit or retry was added: the lock the run already takes and the lock of `joinFirstAdmin` stay.
+`ops:create-tenant` has no such window: every run makes a new tenant id, and `--resume` goes through `joinFirstAdmin`, which refuses when an admin already exists (`already_finished`) or other staff exist (`tenant_in_use`) and never reuses an admin it did not check.
+- [x] The failing case happens every time, without waiting: `test/ops-create-sandbox.test.ts` "a run that finds another address as admin after its check is refused…" holds the lock of the write open, lets the second run pass its check and block on it, adds the first address as admin, then lets go. Before the repair it failed every time ("done"); after it the second run is refused (`other_address`), no second person exists, and the first address finishes the sandbox.
+- [x] The test that failed on GitHub passes (5 repeated runs, 5 passed), and the whole file passes (8 of 8).
+Reviewers: none required by the changed files (`tools/orchestrate/run.ts reviewers`); the coordinator session read the code and the test.
+
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25, M12-25b · Migration: no
+Status: in progress 2026-12-23 (Claude Code; the first part, the end-to-end partner test, on branch `m12-20a-partner-end-to-end`; the rest is to do) · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25, M12-25b · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
@@ -1522,6 +1533,13 @@ still missing: they move to M13 by name.
 Note from M12-18: leave `shared` of phones and e-mails out of the comparison "the same data as the API": it can change through
 another Contact, and the feed has no entry for that.
 Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
+Built so far (2026-12-23, Claude Code, branch `m12-20a-partner-end-to-end`): **only the end-to-end partner test**, `test/m12-exit-partner.test.ts`,
+the first four boxes in one story; its header says what is moved by hand and what is proven elsewhere. The published example values are checked in
+`test/api-samples.test.ts`. It found that a copy could keep a
+patient's old name in a conversation: `sync.mjs` no longer saves `contact_display_name` and `referral_headline`, and the guide and the contract say why.
+**The coordinator chose this repair of the texts and the sample, not the owner.** Changing the product instead has two ways: a feed entry for
+the conversations of a Contact that gets another name, or no name for service clients. Both are open, item 9 of "Needs the owner's yes".
+The boxes stay open until the review of the milestone. Everything else of this task is still to do.
 Reviewers: independent-reviewer, proof-runner.
 
 ## M12-25 A ready role for partner programs
