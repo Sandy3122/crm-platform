@@ -14,7 +14,11 @@ import { connectUnite as connectMovedUnite } from '../src/app/restore-connection
 import { remindNew, setUpRemindersDeps } from '../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../src/app/restore-unite.ts';
 import { createSendDeps } from '../src/app/send-ports.ts';
-import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
+import {
+  RESTORE_SINKS,
+  registerRestoreRebuildKinds,
+  registerTenantExport,
+} from '../src/app/tenant-export.ts';
 import { registerWorkflowMessaging } from '../src/app/workflow-messaging.ts';
 import { registerWorkflowTriggers } from '../src/app/workflow-triggers.ts';
 import { contactErasureKind, eraseContact, registerContactGuards } from '../src/modules/contact/index.ts';
@@ -53,6 +57,7 @@ import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecy
 import { OutsideRefused } from '../src/platform/tenancy/outside.ts';
 import {
   beginRestoreRun,
+  loadSpans,
   restoresBegun,
   stillThisRun,
   unfinishedRuns,
@@ -1094,6 +1099,72 @@ describe('a Location that was not read before the reopening is corrected quietly
     expect((await visit(w.tenantId, first)).status).toBe('cancelled');
     expect(sentTo(w, first)).toEqual([]);
     expect(sentTo(w, second)).toEqual(['cancelled']);
+  }, 120_000);
+
+  it('a load that stopped and was finished by a second run, its row lost: the Location still stays quiet, and what the load wrote lies between a start and an end', async () => {
+    const w = await world('spans');
+    const { id: locationId, clinic } = w.locations[0] as Place;
+    await arrive(w, appoint(clinic, 60));
+    const exportId = await takeExport(w);
+    await lose(w.tenantId);
+    await enter(w.tenantId);
+    // the first run writes the visits and dies at their links
+    const dying = RESTORE_SINKS.map((s) =>
+      s.entity === 'booking_external_links' ? { ...s, load: () => Promise.reject(new Error('died')) } : s,
+    );
+    await expect(
+      restoreTenant(
+        { db: t.db, clock, registry, files, sinks: dying },
+        { tenantId: w.tenantId, exportId, confirm: true, ...OPS },
+      ),
+    ).rejects.toThrow('died');
+    await restore(w, exportId);
+    await reopen(w.tenantId);
+    const c = await t.raw('postgres');
+    await c.query('set session_replication_role = replica');
+    await c.query("delete from platform.audit_log where tenant_id = $1 and action = 'unite.restore_loaded'", [
+      w.tenantId,
+    ]);
+    const inTenant = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.withTenant(w.tenantId, fn);
+    const range = { from: '2027-01-01 00:00', to: '2027-01-15 23:59' };
+    expect(await inTenant((tx) => quietAfterRestore(tx, { locationId, window: 'near', range }))).toBe(2);
+    const OPEN = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+    const outside = async () => {
+      const spans = await inTenant(loadSpans);
+      const ids = await rows<{ id: string }>(
+        "select id from platform.change_entry where tenant_id = $1 and origin = 'restore'",
+        [w.tenantId],
+      );
+      expect(ids.length).toBeGreaterThan(0);
+      return {
+        open: spans.filter((s) => s.to === OPEN).length,
+        entries: ids.filter((e) => !spans.some((s) => s.from < e.id && e.id < s.to)).length,
+      };
+    };
+    expect(await outside()).toEqual({ open: 0, entries: 0 });
+
+    // two runs at once: the older one writes after the newer has finished, begins again with that batch, and is finished by a third
+    const export2 = uuidv7();
+    const begin = (runId: string) =>
+      inTenant((tx) => beginRestoreRun(tx, { runId, exportId: export2, sourceTenantId: w.tenantId }));
+    const finish = (restores: number) =>
+      c.query(
+        `insert into platform.audit_log (tenant_id, actor_type, action, entity_type, entity_id, correlation_id, data)
+         values ($1, 'operator', 'tenant.restored', 'tenant', $1, $2, $3)`,
+        [w.tenantId, uuidv7(), { export_id: export2, source_tenant: w.tenantId, restores }],
+      );
+    const older = uuidv7();
+    await begin(older);
+    await finish((await begin(uuidv7())).restores);
+    await c.query(
+      `insert into platform.change_entry (tenant_id, entity_type, entity_id, entity_version, op, origin)
+       values ($1, 'booking', $2, 1, 'created', 'restore')`,
+      [w.tenantId, uuidv7()],
+    );
+    await begin(older);
+    expect(await outside()).toEqual({ open: 1, entries: 0 });
+    await finish((await begin(uuidv7())).restores);
+    expect(await outside()).toEqual({ open: 0, entries: 0 });
   }, 120_000);
 
   it('a Location that was not read and has no working Unite connection is named a day after the reopening, once; not in maintenance, not when the operator opened it without Unite', async () => {

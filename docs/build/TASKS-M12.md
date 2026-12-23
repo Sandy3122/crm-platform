@@ -127,6 +127,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 10 | The note a person types when they open an emergency access is not in the export, so a deletion loses it. Recommended: leave it so | M12-06a, **open** | PADR-077 says the platform never returns the note. The export holds who, whom, when and the reason code, and the deletion names the notes and asks |
 | 11 | A restore can put two visits at one time without the permission `scheduling.overbook`. Recommended: accept | M12-06a, **open** | An exception to proof A8, criterion 3. Only when a lost visit comes back and its time was given away meanwhile: both visits are real, so it is kept, marked and listed |
 | 12 | Two acceptance criteria of M12-06a have other words than planned. Recommended: accept | M12-06a, **open** | The task entry shows the old and the new words and why |
+| 13 | A visit first found in Unite after a restored clinic reopened: (a) when all its reminders wait, no item for staff; it stands only in the operator's list `unite-changes`; (b) an item for each such visit | M12-02c, part 2, **open**, blocks no task. Recommended: (a), built so | The patient gets the reminder but no confirmation message. (b) tells the clinic of each one, but after a restore that can be many items that need nothing |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -517,7 +518,7 @@ so the next run never has to guess what an earlier one did.
 Reviewers: isolation-auditor (safe to merge), independent-reviewer (ready), 2026-12-23; their low findings are worked in.
 
 ## M12-02c Reminders set up again after a restore or move
-Status: in progress 2026-12-23 (Claude Code; branches `m12-02c-reminders-again`, part 1, and `m12-02c-part-2`, in review) · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
+Status: done 2026-12-23 (Claude Code; branches `m12-02c-reminders-again`, part 1, and `m12-02c-part-2`; isolation audit: safe to merge; independent review and ui review: ready) · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
 Steps: an engine-owned function that starts the reminder run of a future booking directly, with no business event. It holds the
 tenant's lifecycle lock exclusively. A fixed trigger id is made from booking and workflow. The database key also contains the
 workflow version, so the function itself checks: any run with that id, in any version or state, counts as done. A separate
@@ -615,6 +616,9 @@ Found while building:
     the call list says so; M12-02f checks for late erasures before the opening.
   - Not compared, on purpose: the doctor and the service (no message names them), a corrected first name, the template and times of a workflow edited there.
   - What K does not run as a command: `prepare-keys`, `release-connections` and `connect-target` call the provider; they run as functions against the local fake.
+- **From the reviews of part 2:** what a load wrote is found by the ids between its start and its end, not by reading the whole change feed at each poll (206,000 entries:
+  20.5 ms before, about 6 ms after). A load that stopped ends with the run that finished it (U "a load that stopped and was finished by a second run"). The wires to the worker
+  have their own test (`test/restore-watch-wiring.test.ts`).
 - The row of a finished step is written by one function (`recordRemindersSetUp`), also for tests about something else.
 - Measured: 3,001 coming visits, 4.4 seconds; a second run 0.8 seconds.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -677,7 +681,7 @@ Two cases, kept apart:
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
-Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; one criterion stays open: reminder once with M12-02c; templates in a move: M12-02e, in narrower words) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
+Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; the reminder once: M12-02c; templates in a move: M12-02e, in narrower words) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
 The coordinator started it on 2026-12-23 beside the other tasks of lane A: M12-02d is lane order, nothing here needs its code.
 Steps: export sources and restore sinks for the group `workflows` in `not-exported.ts`; take the group out of that list.
 History comes back as history: a run that was waiting is stored as ended and never wakes up. Workflows of a moved clinic

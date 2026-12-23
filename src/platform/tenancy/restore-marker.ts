@@ -183,6 +183,13 @@ export interface UnfinishedRun {
   exportId: string;
 }
 
+/** Row `f` ends the run that began with row `s`: a load of the same export finished, or an operator gave the run up. */
+const ENDS_RUN = sql`f.entity_type = 'tenant' and f.entity_id = s.entity_id
+            and (f.data ->> 'restores')::int >= (s.data ->> 'restores')::int
+            and ((f.action = 'tenant.restored' and f.data ->> 'export_id' = s.data ->> 'export_id'
+                  and f.data ->> 'source_tenant' = s.data ->> 'source_tenant')
+                 or (f.action = ${ABANDONED} and f.data ->> 'run' = s.data ->> 'run'))`;
+
 /**
  * The loads that began in this stay in maintenance and have not finished. A stopped run is finished by running the same export
  * again, or given up (`abandonRestoreRun`). Runs of an earlier stay do not count: they can write no more without beginning again.
@@ -193,12 +200,7 @@ export async function unfinishedRuns(tx: TenantTx): Promise<UnfinishedRun[]> {
      where s.entity_type = 'tenant' and s.entity_id = ${tx.tenantId} and s.action = ${STARTED}
        and s.data ->> 'mode_changes' = ${String(await modeChangesOf(tx))}
        and not exists (
-         select 1 from platform.audit_log f
-          where f.entity_type = 'tenant' and f.entity_id = s.entity_id
-            and (f.data ->> 'restores')::int >= (s.data ->> 'restores')::int
-            and ((f.action = 'tenant.restored' and f.data ->> 'export_id' = s.data ->> 'export_id'
-                  and f.data ->> 'source_tenant' = s.data ->> 'source_tenant')
-                 or (f.action = ${ABANDONED} and f.data ->> 'run' = s.data ->> 'run')))
+         select 1 from platform.audit_log f where ${ENDS_RUN})
      group by 1, 2 order by 1`.execute(tx.db);
   return r.rows;
 }
@@ -229,19 +231,22 @@ export async function abandonRestoreRun(
 }
 
 /**
- * Between which ids each load wrote, from its start to its own end. The database makes the ids of audit rows and of feed entries, in the order
- * of time, so a reader finds what a load wrote through the primary key and not by reading the whole feed.
+ * Between which ids each load wrote: from its first start to the first end after its last one, its own or that of the run that finished it.
+ * The database makes the ids of audit rows and of feed entries, in the order of time, so a reader finds what a load wrote through the
+ * primary key and not by reading the whole feed.
  */
 export async function loadSpans(tx: TenantTx): Promise<{ from: string; to: string }[]> {
+  // the last own start: a run that went on after another one had finished began again, in the batch that wrote (`stillThisRun`)
   const r = await sql<{ from: string; to: string }>`
-    select s.id as "from", coalesce((
-             select f.id from platform.audit_log f
-              where f.entity_type = 'tenant' and f.entity_id = s.entity_id and f.id > s.id
-                and f.action in ('tenant.restored', ${ABANDONED}) and f.data ->> 'run' = s.data ->> 'run'
+    select s.first as "from", coalesce((
+             select f.id from platform.audit_log f where f.id > s.id and ${ENDS_RUN}
               order by f.id limit 1), 'ffffffff-ffff-ffff-ffff-ffffffffffff') as "to"
-      from platform.audit_log s
-     where s.entity_type = 'tenant' and s.entity_id = ${tx.tenantId} and s.action = ${STARTED}
-     order by s.id desc`.execute(tx.db);
+      from (select distinct on (data ->> 'run') id, entity_id, data,
+                   first_value(id) over (partition by data ->> 'run' order by id) as first
+              from platform.audit_log
+             where entity_type = 'tenant' and entity_id = ${tx.tenantId} and action = ${STARTED}
+             order by data ->> 'run', id desc) s
+     order by 1 desc`.execute(tx.db);
   return r.rows;
 }
 
