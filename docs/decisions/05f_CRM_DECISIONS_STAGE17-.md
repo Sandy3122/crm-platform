@@ -3238,7 +3238,8 @@ Points 6 to 8 were added on 2026-12-23 in M12-13. They are built, and they are *
 
 6. **A work item stands for an endpoint, not for a delivery** (refines PADR-050, "one delivery item per subscription and change
    entry"). Each delivery is a row of `platform.webhook_delivery`; two work items per endpoint send them one after the other.
-7. **Pool (c) has 8 places, and one tenant at most 3** (PADR-049's sizing note says 4 places).
+7. **Pool (c) has 8 places, and one tenant at most 3** (PADR-049's sizing note says 4 places). The
+   8 places are per worker process; the 3 of a tenant are counted over all of them.
 8. **A slow success counts.** An answer after 5 seconds or more leaves that endpoint one request at a time for 10 minutes. It is no
    failure and causes no notice (PADR-050: "a slow 200 never counts as a failure").
 
@@ -3279,7 +3280,7 @@ Rights stay in one place, a receiver never holds a key that can forge a message,
   says nothing about a person.
 - An address in public space that only our network can reach looks public to the check (`docs/status/STAGE17.md`, entry 93).
 - Real data typed into a sandbox by hand is not detected.
-- Three tenants with three slow receivers each can fill pool (c); another tenant then waits up to about 20 seconds.
+- Three tenants with three slow receivers each can fill pool (c) of one worker process; another tenant then waits up to about 20 seconds.
 
 ### Operational Impact
 The production secret store must exist before webhooks run (one secret per key). An endpoint whose client is disabled sends nothing;
