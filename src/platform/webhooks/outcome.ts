@@ -1,10 +1,14 @@
 // How one attempt ended, and what that says about the endpoint (M12-13; PADR-050). One transaction, under the endpoint's row
 // lock. It writes only while the delivery is still `sending` with the attempt number this sender was given.
 //
-//  * healthy -> failing after 5 failures in a row -> paused after about 3 days of them; 410 -> disabled at once. A success ends
+//  * healthy -> failing after 5 failures in a row -> paused after 3 to 4 days of them; 410 -> disabled at once. A success ends
 //    `failing`. Only an administrator ends `paused` and `disabled` (M12-14).
 //  * 429, 502, 503 and 504 only slow the endpoint down (PADR-050) and are no step towards `failing`. But an endpoint that gives nothing
 //    else for the whole retry period is `paused` like any other: nobody is asked for ever.
+//  * That period is one limit for every kind of failure, the longest ten attempts can take, and it counts the waits a receiver
+//    asked for. So a `Retry-After` of 3 days, the longest we follow, leaves most of a day of ordinary attempts after it, and a receiver that
+//    asks to wait each time ends too (M12-14).
+//  * A ping is a person's test, tried once. It changes nothing here but the pause the receiver asked for.
 //  * An attempt of 5 s or more leaves the endpoint one request at a time for a while, also when it was a success (turn.ts).
 //  * An answer that was asked at an address the endpoint no longer has says nothing about its health.
 import { randomInt } from 'node:crypto';
@@ -13,7 +17,14 @@ import { sql, type TenantTx, type Updateable } from '../db/index.ts';
 import type { WebhookDeliveryTable, WebhookEndpointTable } from '../db/schema.ts';
 import type { WebhookNoticeKind } from '../mail/index.ts';
 import type { NotSent } from './prepare.ts';
-import { type EndpointRow, lockSending, type Turn, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_SLOW_MS } from './turn.ts';
+import {
+  type EndpointRow,
+  keepFailingSince,
+  lockSending,
+  type Turn,
+  WEBHOOK_MAX_ATTEMPTS,
+  WEBHOOK_SLOW_MS,
+} from './turn.ts';
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -31,7 +42,9 @@ const RETRY_AFTER_MS = [
   24 * HOUR,
 ];
 const FAILING_AFTER = 5;
-const PAUSED_AFTER_MS = 72 * HOUR;
+const JITTER = 0.2;
+/** The longest the ten attempts of one delivery can take: almost 91 hours. Nothing taken for so long: `paused`. */
+export const WEBHOOK_PAUSED_AFTER_MS = RETRY_AFTER_MS.reduce((a, b) => a + b, 0) * (1 + JITTER);
 /** How long an endpoint waits after 429, 502, 503 or 504 without a `Retry-After`. */
 const SLOW_MS = MINUTE;
 const SLOW_STATUS: ReadonlySet<number> = new Set([429, 502, 503, 504]);
@@ -101,6 +114,7 @@ export async function recordAttempt(
                             where c.tenant_id = d.tenant_id and c.id = d.change_entry_id)`.execute(tx.db);
       await deps.tell('webhook_undelivered');
     }
+    await keepFailingSince(tx, e.id);
     return true;
   }
 
@@ -110,30 +124,43 @@ export async function recordAttempt(
     last_duration_ms: a.kind === 'our_error' ? null : Math.round(a.durationMs),
   };
   const sameAddress = e.url === turn.endpoint.url;
+  if (turn.kind === 'ping') {
+    const taken = status !== null && status >= 200 && status < 300;
+    const set = { ...facts, finished_at: now, last_error: taken ? null : errorOf(a) };
+    if (!(await write({ ...set, state: taken ? 'delivered' : 'dead' }))) return false;
+    if (sameAddress && a.kind !== 'our_error' && (e.state === 'healthy' || e.state === 'failing'))
+      await setEndpoint(tx, e, { slow_until: slowUntilAfter(e, turn, a, now) });
+    return true;
+  }
   if (status !== null && status >= 200 && status < 300) {
     if (!(await write({ ...facts, state: 'delivered', finished_at: now, last_error: null }))) return false;
     if (sameAddress) await succeeded(tx, deps, e, facts.last_duration_ms ?? 0);
+    else await keepFailingSince(tx, e.id);
     return true;
   }
   const gone = status === 410 && sameAddress;
   const over = gone || turn.attempt >= WEBHOOK_MAX_ATTEMPTS;
-  const error =
-    a.kind === 'answered' ? answerCode(a.status) : a.kind === 'failed' ? a.code : 'internal_error';
   const written = await write({
     ...facts,
-    last_error: error,
+    last_error: errorOf(a),
     ...(over
       ? { state: 'dead', finished_at: now }
       : { state: 'waiting', next_attempt_at: retryAt(turn, now) }),
   });
   if (!written) return false;
   const stopped = a.kind === 'our_error' || !sameAddress ? false : await failed(tx, deps, e, turn, a, over);
-  if (over && !stopped) await deps.tell('webhook_undelivered');
+  if (over && !stopped) {
+    await deps.tell('webhook_undelivered');
+    await keepFailingSince(tx, e.id);
+  }
   return true;
 }
 
 const answerCode = (status: number): string =>
   status === 410 ? 'gone' : status >= 300 && status < 400 ? 'redirect_refused' : 'http_error';
+
+const errorOf = (a: Extract<Attempt, { kind: 'answered' | 'failed' | 'our_error' }>): string =>
+  a.kind === 'answered' ? answerCode(a.status) : a.kind === 'failed' ? a.code : 'internal_error';
 
 /** The planned time after this attempt, 20 % earlier or later, so receivers are not hit by everything at one moment. */
 function retryAt(turn: Turn, now: Date): Date {
@@ -178,6 +205,21 @@ async function succeeded(tx: TenantTx, deps: OutcomeDeps, e: EndpointRow, ms: nu
   if (recovers) await auditState(tx, deps, e, 'recovered', { failures: e.consecutive_failures });
 }
 
+/** The wait of the whole endpoint after an answer, or after none: what the receiver asked for, and the mark of a slow one. */
+function slowUntilAfter(
+  e: EndpointRow,
+  turn: Turn,
+  a: Extract<Attempt, { kind: 'answered' | 'failed' }>,
+  now: Date,
+): Date | null {
+  const wasSlow = a.durationMs >= WEBHOOK_SLOW_MS ? later(e.slow_until, now, 0) : e.slow_until;
+  if (a.kind !== 'answered' || !SLOW_STATUS.has(a.status)) return wasSlow;
+  // `Retry-After: 1` must not mean a request every second: at least this attempt's own wait, up to a minute
+  const least = Math.min(SLOW_MS, RETRY_AFTER_MS[turn.attempt - 1] ?? SLOW_MS);
+  const asked = a.retryAfterSeconds === undefined ? SLOW_MS : a.retryAfterSeconds * SECOND;
+  return later(wasSlow, now, Math.max(least, asked));
+}
+
 /** Counts a failure of the receiver. Answers whether the endpoint is stopped now (or was already). */
 async function failed(
   tx: TenantTx,
@@ -189,33 +231,24 @@ async function failed(
 ): Promise<boolean> {
   if (e.state === 'paused' || e.state === 'disabled') return true;
   const { now } = deps;
-  const wasSlow = a.durationMs >= WEBHOOK_SLOW_MS ? later(e.slow_until, now, 0) : e.slow_until;
   const slowDown = a.kind === 'answered' && SLOW_STATUS.has(a.status);
   const failures = e.consecutive_failures + (slowDown ? 0 : 1);
   const since = e.failing_since ?? now;
   const failing = failures >= FAILING_AFTER;
-  // Every attempt of a delivery failed, and nothing else got through in all that time. Or 3 days without a success, which a long
-  // queue reaches first; `since` moves with a hold (turn.ts). A receiver that asks for long waits gets all its attempts.
+  // Every attempt of a delivery failed, and nothing else got through in all that time. Or as long a time without a success, which
+  // a long queue and a receiver that asks for long waits reach first; `since` moves with a hold (turn.ts).
   const wholePeriod = over && (e.last_success_at === null || e.last_success_at < turn.createdAt);
-  const longWait = slowDown && (a.retryAfterSeconds ?? 0) * SECOND >= HOUR;
   const state =
     a.kind === 'answered' && a.status === 410
       ? 'disabled'
-      : (failing || slowDown) &&
-          (wholePeriod || (!longWait && now.getTime() - since.getTime() >= PAUSED_AFTER_MS))
+      : (failing || slowDown) && (wholePeriod || now.getTime() - since.getTime() >= WEBHOOK_PAUSED_AFTER_MS)
         ? 'paused'
         : failing
           ? 'failing'
           : e.state;
   const stopped = state === 'paused' || state === 'disabled';
 
-  let slowUntil = wasSlow;
-  if (slowDown) {
-    // `Retry-After: 1` must not mean a request every second: at least this attempt's own wait, up to a minute
-    const least = Math.min(SLOW_MS, RETRY_AFTER_MS[turn.attempt - 1] ?? SLOW_MS);
-    const asked = a.retryAfterSeconds === undefined ? SLOW_MS : a.retryAfterSeconds * SECOND;
-    slowUntil = later(slowUntil, now, Math.max(least, asked));
-  }
+  let slowUntil = slowUntilAfter(e, turn, a, now);
   if (failing) slowUntil = later(slowUntil, now, probePause(failures));
   const changed = state !== e.state;
   await setEndpoint(tx, e, {

@@ -23,6 +23,8 @@ const CLOSE_BATCH = 1_000;
 export interface Turn {
   deliveryId: string;
   attempt: number;
+  /** `ping`: a test a person asked for (history.ts); it has no entry */
+  kind: 'change' | 'ping';
   entryId: string | null;
   createdAt: Date;
   endpoint: { id: string; url: string; clientId: string };
@@ -102,6 +104,20 @@ const sendingNow = async (tx: TenantTx, endpointId: string): Promise<{ n: number
   return r.rows[0] ?? { n: 0, until: null };
 };
 
+/**
+ * The clock of `paused` (`failing_since`) runs only while a change that was tried and failed is still owed. Called when a delivery
+ * ended without an answer that says so itself: the clock then starts at the oldest one that is left, or stops when there is none.
+ */
+export async function keepFailingSince(tx: TenantTx, endpointId: string): Promise<void> {
+  await sql`
+    update platform.webhook_endpoint e
+       set failing_since = (select case when count(*) > 0 then greatest(e.failing_since, min(d.created_at)) end
+                              from platform.webhook_delivery d
+                             where d.endpoint_id = ${endpointId} and d.state in ('waiting', 'sending')
+                               and d.kind = 'change' and d.attempts > 0)
+     where e.id = ${endpointId} and e.failing_since is not null`.execute(tx.db);
+}
+
 /** Until when the endpoint takes no request, or null: `Retry-After`, the pause of a failing endpoint, and its rate. */
 function waitsUntil(e: EndpointRow, now: Date): Date | null {
   const rate =
@@ -130,9 +146,13 @@ export async function takeTurn(
   /** a delivery died here, without an answer of the receiver */
   onDeath: () => Promise<void>,
 ): Promise<Turn | null> {
-  const e = await lockSending(tx, endpointId);
+  let e = await lockSending(tx, endpointId);
   if (!e || !(await tenantRuns(tx))) return null;
-  if ((await takeBack(tx, endpointId, now)).died) await onDeath();
+  if ((await takeBack(tx, endpointId, now)).died) {
+    await onDeath();
+    await keepFailingSince(tx, endpointId);
+    e = (await lockSending(tx, endpointId)) ?? e;
+  }
   const closed = await closedBecause(tx, e);
   if (closed) {
     await sql`
@@ -165,7 +185,7 @@ export async function takeTurn(
       last_attempt_at: now,
     }))
     .where('id', '=', next.id)
-    .returning(['id', 'attempts', 'change_entry_id', 'created_at'])
+    .returning(['id', 'attempts', 'kind', 'change_entry_id', 'created_at'])
     .executeTakeFirstOrThrow();
   // Time in which nothing could be tried is not time in which the receiver failed. Measured from the moment this request could
   // have gone, under the row lock and together with `next_send_at`: whichever sender comes first after a hold finds it, once.
@@ -188,6 +208,7 @@ export async function takeTurn(
   return {
     deliveryId: d.id,
     attempt: d.attempts,
+    kind: d.kind,
     entryId: d.change_entry_id,
     createdAt: new Date(d.created_at),
     endpoint: { id: e.id, url: e.url as string, clientId: e.service_client_id },
