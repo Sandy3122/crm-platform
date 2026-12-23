@@ -140,6 +140,8 @@ runtime.automation.registerTrigger({
 registerWorkflowMessaging(runtime.automation, { clock, registry, sendPath: () => send });
 registerContactGuards(runtime.automation);
 
+/** a move of a clinic that erased somebody needs the key of those erasures (M12-02f) */
+const ERASURE_KEYS = fingerprintKeys(randomBytes(32));
 let t: TestDb;
 let root: Awaited<ReturnType<TestDb['raw']>>;
 /** a superuser session with triggers and foreign keys off: it plays the disaster that deletes rows */
@@ -155,7 +157,7 @@ beforeAll(async () => {
   await wipe.query('set session_replication_role = replica');
   dir = mkdtempSync(join(tmpdir(), 'crm-restore-workflows-test-'));
   files = createFiles({ dir, encryptionKey: randomBytes(32) });
-  registerTenantExport(registry, { db: t.db, clock, files });
+  registerTenantExport(registry, { db: t.db, clock, files, fingerprintKeys: ERASURE_KEYS });
   registerRestoreRebuildKinds(registry);
   registry.register(contactErasureKind(t.db));
 }, 90_000);
@@ -671,7 +673,7 @@ describe('a move', () => {
     await live(3);
     await t.db.withTenant(w.tenantId, (tx) =>
       eraseContact(ctxOf(tx), w.contactId, {
-        keys: fingerprintKeys(randomBytes(32)),
+        keys: ERASURE_KEYS,
         grants: new Grants(
           [
             'contacts.erase',
