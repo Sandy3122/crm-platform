@@ -501,6 +501,8 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
   exported from M12-04 on; until then the opt-out is taken from the live source, M12-02c.)
 - [ ] An export and a restore into the same tenant never run together. A restore in place still accepts an older export.
 - [ ] A person whose rights were removed while the export ran gets no result; another tenant's export id is refused.
+- [ ] Small follow-up from M12-04: a source whose offboarding was requested before maintenance is refused as `offboarding_started`, before the
+  target is claimed. Today it is refused as `source_live`, which names the wrong cause, and the target is already claimed.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
