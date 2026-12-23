@@ -29,7 +29,11 @@ export const notConnectedResolver: LeadAdsResolver = async () => {
 };
 
 /** The earliest moment a tenant's sweep of a Page may ask for: `since`, or later (see `createSweepStart`). */
-export type SweepStart = (page: { tenantId: string; pageExternalId: string; since: Date }) => Promise<Date>;
+export type SweepStart = (page: { tenantId: string; pageExternalId: string; since: Date }) => Promise<{
+  from: Date;
+  /** the other clinic is itself in a move and gave nothing away: `from` is the own connect, not the end of its time */
+  otherInMove: boolean;
+}>;
 
 /**
  * M12-02e. A Page can go from one clinic to another. Meta gives its leads of the last 48 hours to whoever has a token for it, so a
@@ -50,21 +54,23 @@ export function createSweepStart(db: Database): SweepStart {
     );
     const connectedAt = own ? new Date(own.connected_at as string | Date) : null;
     // nobody else can have had it after the own connect
-    if (connectedAt === null || connectedAt.getTime() <= since.getTime()) return since;
+    if (connectedAt === null || connectedAt.getTime() <= since.getTime())
+      return { from: since, otherInMove: false };
     const holders = await db.withRouter((tx) => otherHolders(tx, 'meta_leadgen', pageExternalId, tenantId));
-    if (holders.length === 0) return since;
+    if (holders.length === 0) return { from: since, otherInMove: false };
     const clinic = await firstTenantOf(db, tenantId);
     let start = since;
     let last: { end: number; keepsLeads: boolean } | undefined;
     for (const other of holders) {
       const end = await heldUntil(db, other, pageExternalId);
-      if (end === null) return connectedAt; // connected there at this very moment
+      if (end === null) return { from: connectedAt, otherInMove: false }; // connected there at this very moment
       const own = clinic !== null && (await firstTenantOf(db, other)) === clinic;
       if (!own && end.getTime() > start.getTime()) start = end;
       if (last === undefined || end.getTime() >= last.end)
         last = { end: end.getTime(), keepsLeads: !own && (await inMove(db, other, end, since)) };
     }
-    return last?.keepsLeads || start.getTime() > connectedAt.getTime() ? connectedAt : start;
+    if (last?.keepsLeads) return { from: connectedAt, otherInMove: true };
+    return { from: start.getTime() > connectedAt.getTime() ? connectedAt : start, otherInMove: false };
   };
 }
 
@@ -105,7 +111,7 @@ export function createLeadLister(
       };
       inTime();
       const channel = await resolve({ tenantId, routeId, pageExternalId });
-      const since = start ? await start({ tenantId, pageExternalId, since: lookback }) : lookback;
+      const since = start ? (await start({ tenantId, pageExternalId, since: lookback })).from : lookback;
       inTime();
       const forms = await channel.listForms(pageExternalId, { deadline });
       const out: VendorLead[] = [];

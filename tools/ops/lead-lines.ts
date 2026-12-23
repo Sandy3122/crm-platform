@@ -12,16 +12,19 @@ export function leadLines(l: LeadsLeft): string[] {
     );
   if (l.notComing.length > 0)
     out.push(
-      `WARNING: ${l.notComing.length} lead(s) of the old clinic are NOT in the new tenant and do NOT come by themselves (made more than 48 hours before an opening now, or before another clinic had the Page, or their Page was given up). Get them from Meta by hand. Inbox ids in the old clinic:`,
+      `WARNING: ${l.notComing.length} lead(s) of the old clinic are NOT in the new tenant and do NOT come by themselves (made more than 48 hours before an opening now, or in a time when the Page was, or may still have been, another clinic's, or their Page was given up). Get them from Meta by hand. Inbox ids in the old clinic:`,
       ...l.notComing.map((id) => `  ${id}`),
     );
   return out;
 }
 
 /** `openUntil` in src/platform/restore/leads-left.ts */
-export function openBeforeLine({ openBefore: at, leadsFrom }: OpenUntil, now: Date): string {
+export function openBeforeLine({ openBefore: at, leadsFrom, otherInMove }: OpenUntil, now: Date): string {
+  const who = otherInMove
+    ? 'a Page was last held by another clinic that is itself being moved, or was moved a short time ago. This tenant connected it at'
+    : 'another clinic had a Page until';
   const other = leadsFrom
-    ? `\nWARNING: another clinic had a Page until ${leadsFrom.toISOString()}. Leads made in the gap before that are NOT found by themselves: get them from Meta by hand.`
+    ? `\nWARNING: ${who} ${leadsFrom.toISOString()}. Leads made in the gap before that are NOT found by themselves${otherInMove ? ", because they may be the other clinic's" : ''}: get them from Meta by hand.`
     : '';
   const left = at.getTime() - now.getTime();
   const line =

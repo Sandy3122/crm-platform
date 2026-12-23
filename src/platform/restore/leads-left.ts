@@ -48,7 +48,11 @@ export async function leadsLeft(
   opening: Date,
 ): Promise<LeadsLeft> {
   const since = new Date(opening.getTime() - SWEEP_LOOKBACK_MS);
-  const start = await createSweepStart(d.db)({ tenantId: i.to, pageExternalId: page.pageId, since });
+  const { from: start } = await createSweepStart(d.db)({
+    tenantId: i.to,
+    pageExternalId: page.pageId,
+    since,
+  });
   const line = Math.max(start.getTime(), since.getTime() + SWEEP_START_MS);
   const out: LeadsLeft = { toSweep: 0, notComing: [], maybeErased: 0 };
   for (let after: string | undefined; ; ) {
@@ -123,18 +127,22 @@ export interface OpenUntil {
   openBefore: Date;
   /** another clinic had a Page during the gap: leads made before this are not found by the sweep; null: from the gap's start on */
   leadsFrom: Date | null;
+  /** that other clinic is itself in a move: `leadsFrom` is when this tenant connected the Page, not when the other one stopped */
+  otherInMove: boolean;
 }
 /** Until when the target must be open, by the sweep's own start function. */
 export async function openUntil(db: Database, to: string, gap: ConnectionGap): Promise<OpenUntil> {
   const start = createSweepStart(db);
   let from = gap.startedAt;
+  let otherInMove = false;
   for (const pageExternalId of await livePages(db, to)) {
     const s = await start({ tenantId: to, pageExternalId, since: gap.startedAt });
-    if (s.getTime() > from.getTime()) from = s;
+    if (s.from.getTime() > from.getTime()) ({ from, otherInMove } = s);
   }
   return {
     openBefore: new Date(gap.startedAt.getTime() + SWEEP_LOOKBACK_MS),
     leadsFrom: from.getTime() > gap.startedAt.getTime() ? from : null,
+    otherInMove,
   };
 }
 
