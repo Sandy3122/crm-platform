@@ -1007,8 +1007,9 @@ Open follow-ups (found by the audit, not built here):
   same code in every clinic's export. Two clinics that put their exports side by side could see which patients they share. A key per clinic, or a
   new code for each export, would end that. From before this task.
 
-Known limits: a connection that was made by hand and whose coming visits are all over brings the visits of the last weeks a second time (the runbook says: never do
-that). No code asks for a write to Unite today, and sending is off unless it is switched on.
+Known limits: a connection made by hand after the last coming visit is over brings the visits of the last 30 days a second time. No patient gets a message by that: the
+first load of a connection starts no automation, and a later change in Unite is said once, about the visit that is tied to Unite (C: "a new connection made
+after the last coming visit"). The visits are then twice in the calendar and in the reports; the runbook says what to tell the clinic. No code asks for a write to Unite today, and sending is off unless it is switched on.
 Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 
 ## M12-06c Late secrets: two small gaps when a clinic is deleted
