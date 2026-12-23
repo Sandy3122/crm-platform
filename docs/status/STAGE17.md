@@ -1226,8 +1226,10 @@ Owner decisions recorded:
     "left out". A permission the clinic took away after the export never comes back by itself; a role that lacks one for no known reason is
     listed by name for a person. A wait for another command is the named refusal `waited_too_long`. The history
     connections of M12-04 that a stopped load leaves are used by the next run, never doubled.
-115. **M12-05 built 2026-12-23, waiting for review (branch `m12-05-export-forms-history-links`, no migration).** The export (format 4) now holds website forms,
+115. **M12-05 built 2026-12-23, waiting for review (branch `m12-05-export-forms-history-links`; migration 000080 is written in `migrations/current.sql`, not committed).** The export (format 4) now holds website forms,
     lead form questions and field maps, answers without a place, where each lead came from, links to visits, referrer, bulk and inactivity
     changes, contact merges and deal links. A load starts none of them again; an older export still loads and says what is missing. A website form
     goes on in the new tenant after a move. Each run of an export writes in its own folder, and step 4 of the offboarding and the
-    deletion read every file back first: a damaged export is refused and nothing is deleted.
+    deletion read every file back first: a damaged export is refused and nothing is deleted; `export` then makes a new one, also during the
+    30-day wait, which starts again (needs 000080). After the two reviews: a website form takes nothing while its clinic is being moved (the visitor sees
+    "not sent"), entries only the other clinic of a move has are named and must be accepted, and a Meta lead that is here makes no second Lead.

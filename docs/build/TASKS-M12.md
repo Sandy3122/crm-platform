@@ -690,7 +690,7 @@ For M12-05: a lead or form still waiting in `inbound.inbox` at the export is not
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-05 Export and restore 3: forms, lead history, record links
-Status: built 2026-12-23, waiting for review (Claude Code; branch `m12-05-export-forms-history-links`; no migration) · Depends on: M12-04 · Migration: no · Decisions: PADR-030, 029
+Status: built 2026-12-23, waiting for review (Claude Code; branch `m12-05-export-forms-history-links`; migration 000080 written, not committed) · Depends on: M12-04 · Migration: yes (000080: step 4 -> 3 for a damaged export) · Decisions: PADR-030, 029
 Steps: sources and sinks for `forms`, `lead_history`, `record_links`. Preview and bulk-job rows are history only. For any of
 these tables that turns out to be an old copy or pure working state, move it to `NOT_CLINIC_RECORDS` with the reason.
 Tests: F = `test/restore-forms-history.test.ts` (real export, move, erasure and queue; no provider), O = `test/offboarding.test.ts`, E = `test/export.test.ts`.
@@ -709,12 +709,24 @@ worker had completed; step 4 and the start of the deletion compared only the che
 - [x] (low) A file left behind by a worker that crashed between writing it and checking whether its export had ended goes with the
   cleanup of that export. (E "a file finished by a worker that died before it could look")
 **From the re-check of M12-02h (low; built here after M12-02h is taken in, because it is the same code):**
-- [ ] Ids in an export file are compared with exact case, so an id in capitals makes every second run fail (`23505`) after the old clinic is
+- [x] Ids in an export file are compared with exact case, so an id in capitals makes every second run fail (`23505`) after the old clinic is
   closed (`src/platform/messaging/export-messages.ts`, `known` in `keepConnectionsAsHistory`). `checkExport` puts every uuid column in lower
-  case once, lists of ids (`inquiry_bulk_jobs.ids`) too; the one-off comparisons of M12-02h then go. The groups of this task follow the same rule.
-- [ ] A test of `mergeRoles` (`src/platform/restore/core.ts`) for a role whose permissions fall into two batches: 3 permissions with batch size 2,
-  listed once with all 3.
-Reviewers: isolation-auditor.
+  case once, lists of ids (`inquiry_bulk_jobs.ids`) too; the one-off comparisons of M12-02h then go. The groups of this task follow the same rule. (`test/restore-stopped.test.ts`
+  "an export file with its ids in capitals")
+- [x] A test of `mergeRoles` (`src/platform/restore/core.ts`) for a role whose permissions fall into two batches: 3 permissions with batch size 2,
+  listed once with all 3. (`test/restore-stopped.test.ts`)
+**From the two reviews of 2026-12-23:**
+- [x] No visitor is told "received" for an entry that can be lost: a website form is unknown from the start of a move until the new clinic was opened. Ordinary
+  maintenance accepts and holds, as before. (F "the website form around a move")
+- [x] A Meta lead whose id is already on a Lead of the clinic makes no second Lead. (`test/lead-processing.test.ts` "the inbox was lost, the Lead was not")
+- [x] `first_touch_identifier` and M12-02e: the load writes no inbox entries of its own for moved leads, and the sweep of the new clinic makes no second Lead of one.
+  (F "the Page keeps its field maps") `connect-target` may still mark them as processed; it runs only after the load has finished.
+- [x] Website entries and Meta leads that only the other tenant has are named by id and must be accepted: at the move, at the first opening and at a cancel.
+  (F "entries the other clinic of the move received"; the commands: `test/export-move-cli.test.ts`)
+- [x] A confirmed export that was damaged during the wait is replaced by a new one: back to step 3, receipt and wait cleared, the full wait again. Never while it is
+  whole, never once the deletion began. (O "a file missing, shortened, exchanged or altered on disk", "the database itself: step 4 goes back to 3")
+- [x] Damage includes the run's own `manifest.json`; a storage error is thrown and not called damage. (O, the same test)
+Reviewers: isolation-auditor, migration-reviewer (000080: ready to commit, no high or medium finding).
 
 Where this text did not fit the code, and what was done:
 - **A Meta lead form belongs to a Page connection, and that is never restored.** A question, field map or answer whose route is not in the target gets a
@@ -725,8 +737,8 @@ Where this text did not fit the code, and what was done:
 - **`hosted_submission` is not a record:** the raw answers go when the entry is processed. It is now named with the messages and leads not processed yet.
 - **`platform.inquiry`, `inquiry_link` and `referrer`** are stand-ins of migration 000009 that no code writes: `NOT_CLINIC_RECORDS`.
 - **After a move the website form exists twice, with one key.** The public lookup answered "unknown" for a key in two tenants, so the clinic's website
-  form would have stopped. For copies of one form it now takes the one whose tenant was not moved to the other. Anything else in two tenants
-  stays unknown. (F "the website form goes on")
+  form would have stopped. For copies of one form it now takes the one whose clinic is open after the move. Anything else in two tenants
+  stays unknown.
 
 Choices made while building:
 - Export format 4. An older export still loads; its Leads get a first touch "unknown" (without one a Lead is shown nowhere) and are listed.
@@ -734,17 +746,18 @@ Choices made while building:
 - In a move no id of the old clinic's staff is kept; a bulk job, which must name somebody, names nobody (the zero id).
 - A first touch whose named source is not in the target keeps its category and is listed. A stage change never waits for the inactivity change that made it.
 - Merge requests: a live open proposal wins. A row about the same Contact that cannot go in beside it is listed for review.
-- An export that turns out damaged at step 3 is replaced by running `export` again. At step 4 the database does not allow another export: the stored
-  files must come back from the storage backup.
+- An export that turns out damaged at step 3 or 4 is replaced by running `export` again; the damaged one ends `failed` and its files are removed.
+- The list of entries left behind can name one too many (processed while the export was being written), never one too few. WhatsApp entries are not in it.
+- A cancelled bulk or inactivity change has no field for a reason: staff see "cancelled", the operator's list says why. Its counts stay as they were, so they
+  can be higher than its list of Leads.
 - Existing exports have no run folder in their manifest and are read as before.
 
 For the merge with other branches:
-- M12-02h: `everyEntity` in `test/support/restore-world.ts` needs a row per new entity; `resignManifest` must use `exportFileKey` (`test/support/export-files.ts`);
-  `mergeSink` (contact) must pass `present` on, less the held rows.
 - M12-02e: `exportedPurposes` must read through `exportFolder(exportId, manifest)`; `leadsOfPage` should leave out entries with event type `history`
-  (without that, a second move within two days can count one as "maybe a person who was erased"; nothing is created).
-Known limit: in a restore in place that lost `inbound.inbox`, the hourly sweep lists the leads of the last 48 hours again and makes a second Lead for them
-(older than this task). The runbook says so.
+  (without that, a second move within two days can count one as "maybe a person who was erased"; nothing is created). `connect-target` must refuse
+  until the load has finished (`move_loaded_at`). `lifecycle.ts`, `cancel-move.ts` and the two tools were changed by both branches.
+Known limit: a file that an export run is still writing when the clean-up looks for the last time (twice the longest run after the export ended) stays until the
+clinic is deleted. No list names it, and nobody can download it.
 
 ## M12-06a Export and restore 4: booking details, settings, access history
 Status: todo · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023

@@ -63,7 +63,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-02f | People erased in the old clinic stay erased in the new one (privacy) | A | To do |
 | M12-03 | Export and restore: workflows, notification settings, templates (templates of a moved clinic come with M12-02e, its reminders with M12-02c) | A | Done 2026-12-23 |
 | M12-04 | Export and restore: messages and messaging choices | A | Done 2026-12-23 |
-| M12-05 | Export and restore: forms, lead history, record links; a damaged export stops a deletion | A | Built 2026-12-23, in review |
+| M12-05 | Export and restore: forms, lead history, record links; a damaged export stops a deletion and is made again | A | Built 2026-12-23, in review; its migration 000080 waits to be committed |
 | M12-06a | Export and restore: booking details, settings, access history | A | To do |
 | M12-06b | Export and restore: connected systems and money | A | To do |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups; old messages of a moved clinic are cleared | C | Done 2026-12-23 |
