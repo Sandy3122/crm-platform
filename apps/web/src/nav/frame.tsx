@@ -22,8 +22,6 @@ import { label, msg } from './labels';
 const FOCUS =
   'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
 
-/** A page that shows one item in place (`?endpoint=<id>`, `?client=<id>`, an id and nothing else). */
-const IN_PLACE = ['endpoint', 'client'];
 const ITEM_CRUMB: Msg = { id: 'nav.crumb.item', message: 'Details' };
 
 export function ScreenFrame({ item, children }: { item: NavItem; children: ReactNode }) {
@@ -32,7 +30,7 @@ export function ScreenFrame({ item, children }: { item: NavItem; children: React
   const crumbs = breadcrumbs(pathname, NAV).map((c) => ({ label: label(c.label), to: c.to }));
   // with one item open, the page's crumb is the way back to its list, and the item is a plain "Details" (never its name)
   const last = crumbs[crumbs.length - 1];
-  if (last && crumbs.length > 1 && IN_PLACE.some((p) => params.has(p))) {
+  if (last && crumbs.length > 1 && item.inPlace && params.has(item.inPlace)) {
     last.to = pathname;
     crumbs.push({ label: msg(ITEM_CRUMB), to: undefined });
   }
