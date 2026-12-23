@@ -1177,7 +1177,7 @@ Owner decisions recorded:
     stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
     The same question covers hosted forms: one published from a sandbox would collect real people's details (today the partner is told not to).
     Open: that a sandbox sends webhooks is proven in M12-13.
-108. **M12-09 in review 2026-12-23 (branch `m12-09-remove-unused-sign-ins`, migration 000079 not committed yet).** After a clinic is deleted, the
+108. **M12-09 in review 2026-12-23 (branch `m12-09-remove-unused-sign-ins`, migration 000079 committed, reviewed blob de65f331).** After a clinic is deleted, the
     offboarding command removes the e-mail sign-ins of its people that nothing else uses, with address and second factors. A person who
     belongs or belonged to another clinic, and every operator, is kept: the database itself refuses. For a clinic deleted before this version, run
     `npm run ops:offboard-tenant -- identities` once (`docs/runbooks/offboard-tenant.md`, step 5). A new database role,
