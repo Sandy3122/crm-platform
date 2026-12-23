@@ -1135,7 +1135,7 @@ Owner decisions recorded:
     WhatsApp connection are gone has a way out: `--webhook-removed-by-hand` (runbook section 4). Processed raw WhatsApp messages of a
     moved-out clinic are cleared after 30 days in maintenance and while it is offboarded; one never processed is kept until the deletion
     and reported daily. Tests show that deleting the old clinic does not touch the number or Page of the new one.
-    Open: a very small gap that needs one database grant to close fully (follow-up "M12-07-F1" under M12-06b in the task file).
+    Open: a very small gap that needs one database grant to close fully (follow-up "M12-07-F1", now M12-06c in the task file).
 100. **Owner-decision list, for the owner to look at: PADR-099 (`05f` §34), PROPOSED, drafted 2026-12-23 in M12-12b under the owner's M12
     instruction.** Five choices for the partner API, and three for webhook delivery: a sandbox is a marked tenant in the one deployment; webhooks are signed `v2a`, or
     `v1` on request; an endpoint belongs to one service client and sends only what that client may see; https on port 443 only;
@@ -1299,3 +1299,6 @@ Owner decisions recorded:
     each visit, hours and rules, the settings, and who had emergency or operator access. A load brings a visit back together with its slot, never makes
     the sign-in rule or the IP list looser, and never loads an old access. A visit whose time was given away meanwhile is kept, marked and listed.
     Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 10 to 12 in the task file).
+127. **M12-06b in progress (branch `m12-06b-export-connected-systems`; no migration): written, not yet run or reviewed.** The export (format 6) also holds the Unite connection
+    without its key, its maps, open items and unsent changes, the Meta Pages without their token, invoices, and the closed months. A load never sends a change that was on its way to
+    Unite, and gives it to a person; it never changes a month that is closed. Two small gaps about late secrets are now a task of their own, M12-06c (migration 000082).

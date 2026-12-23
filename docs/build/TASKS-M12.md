@@ -955,35 +955,52 @@ Known limits: what happened to a list or a sign-in rule after the export is know
 visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list.
 
 ## M12-06b Export and restore 5: connected systems and money
-Status: todo · Depends on: M12-06a · Migration: no · Decisions: PADR-030, 031, 046, 047
-Steps: sources and sinks for `connected_system_setup` (with `visit_type_raw`) and `money_and_referrals`. Connections are exported
-without secrets; in a move they arrive switched off. Unite writes (`external_operation`) that were open are loaded finished:
-`pending`, `submitting` and `outcome_unknown` all as `needs_attention`, so a change that never reached Unite is not dropped in
-silence (that state does not stop the poll, 000035 93-99). Reason: a work item for the write may still be
-held by the maintenance and would find the row again, and an open row also stops the poll of its Location.
-Attention items (`sync_attention_item`) keep their state, open included: no job retries them, and an open one is what
-stops a reminder for an appointment that is gone in Unite. Closing them on load would send that reminder.
+Status: in progress (Claude Code; branch `m12-06b-export-connected-systems`; written, the tests have not run yet) · Depends on: M12-06a, M12-02c · Migration: no · Decisions: PADR-030, 031, 046, 047, 049
+Steps: sources and sinks for `connected_system_setup` (with `visit_type_raw`) and `money_and_referrals`; export format 6. Built so:
+- **A load never makes a connection**: its key is in no file. In place a lost Unite connection or Location binding is listed. In a move
+  `connect-unite` makes it, and the same move, run a second time, then brings the doctor and visit type maps, the items and the changes.
+  The Meta Page connection is exported and never loaded.
+- **A change that was on its way to Unite** (`pending`, `submitting`, `outcome_unknown`) is never sent after a load. It is stored as
+  `needs_attention` with the code `restored_open`, also when it is still open in the live clinic, and staff get one item
+  (`operation_unknown`), which also holds the reminder of the visit. One that finished here since the export is left alone.
+- **Items** keep their state, open included; `resolved_by` stays empty in a move. Of a visit with an erased person nothing comes back.
+- **A month closed here is never changed**; when the export has other numbers it is listed. A lost close comes back with its correction
+  lines in one transaction, before the reports are rebuilt. No line goes into a month that is closed here.
+- `set-up-reminders` also reads the open items and changes of the old clinic, so a clinic that moves without Unite calls these patients.
+- CHECK list: `unite_writes_open`, `unite_items_not_loaded`, `unite_connection_missing`, `unite_location_missing`, `month_close_kept`, `invoice_without_visit`.
+- From the audit of M12-06a: `sign_in_policy_lost` no longer appears when the clinic's last choice was the code by e-mail, which is what no row means.
+Tests: C = `test/restore-connected.test.ts`, S = `test/restore-stopped.test.ts` (stops at every type; a second clinic with the same ids at Unite and the same invoice numbers stays as it was).
 - [ ] Restore in place with a live Unite connection, an open write in the export and its work item still held: after the reopening
-  no Unite write call is made, the poll of the Location runs, and a person sees every write that was open.
-- [ ] An open "missing" item is still open after the restore and still holds the reminder.
-- [ ] A moved clinic makes no call to Unite, Gallabox or Meta until a person connects it again.
+  no Unite write call is made, the poll of the Location runs, and a person sees every write that was open. (C, first test)
+- [ ] An open "missing" item is still open after the restore and still holds the reminder. (C)
+- [ ] A moved clinic makes no call to Unite, Gallabox or Meta until a person connects it again. (C: two days of the whole worker)
 - [ ] After a move a Location that Unite ran is closed for our own bookings until Unite is connected again or a person decides otherwise. M12-02c builds the
-  gate; this task only checks that it holds. (criterion added by the coordinator in M12-06a)
-- [ ] A restore in place never overwrites a live month close.
-- [ ] No secret, secret reference or key is in any export file (a scan test over all sources).
-- [ ] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those.
+  gate; this task only checks that it holds. (criterion added by the coordinator in M12-06a) (C)
+- [ ] A restore in place never overwrites a live month close. (C)
+- [ ] No secret, secret reference or key is in any export file (a scan test over all sources). (C reads every file; `test/export.test.ts` checks the columns of every source)
+- [ ] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those. (Two lines are left: the content of messages, and the
+  notes of emergency accesses. `test/offboarding.test.ts`)
 - [ ] A full export, move and deletion on one clinic with every group filled passes end to end. Both runbooks are updated.
-Follow-up **M12-07-F1, a late connection row in a deleted clinic** (from M12-07, not built, needs a migration): a worker process that dies
-right after it saved a WhatsApp or Meta connection, with the whole deletion finished between its two questions, leaves a connection row
-and its active route in a deleted clinic. Closing it needs two read grants for `crm_connector`: `id, state, moved_out_at` of
-`platform.tenant` and `id, state, attempt` of `platform.work_item`, so the check can be made in the transaction that saves.
+
+Known limits: a change that is still open in the live clinic, of a patient who was erased after the export, is not settled by the load. A Unite connection made
+new in place gets a new id, so the visits of the export do not fit it. No code asks for a write to Unite today, and sending is off unless it is switched on.
+Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
+
+## M12-06c Late secrets: two small gaps when a clinic is deleted
+Status: todo (split off M12-06b) · Depends on: M12-06b · Migration: yes, 000082 · Decisions: PADR-031, 041
+**M12-07-F1, a late connection row in a deleted clinic** (from M12-07): a worker process that dies right after it saved a WhatsApp or Meta
+connection, with the whole deletion finished between its two questions, leaves a connection row and its active route in a deleted clinic.
+Steps: two read grants for `crm_connector`: `state, moved_out_at` of `platform.tenant` (`id, kind` are there since 000078) and `id, state, attempt` of
+`platform.work_item`; row level security limits both to the transaction's tenant. The check moves into the transactions that save
+(`src/platform/messaging/connection.ts`, `src/platform/leadads/connection.ts`). Careful: `stillClaimedIn` locks the row (`for update`), which needs a right
+this role must not have; use a plain read. The lifecycle lock still makes "the clinic is closed" exact, and a claim lost in between is found by the question asked after the save, as today.
 - [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
   new grants show `crm_connector` nothing of another clinic.
-Follow-up **M12-12b-F1, a webhook secret that no row names** (from M12-12b, not built): a request that dies in the moment between a
-secret store that answered after its row was gone and the request's own removal leaves one secret in the store. It signs nothing. Fix: one
-prefix per tenant in the store, so the offboarding clears everything under it.
+**M12-12b-F1, a secret that no row names** (from M12-12b): a request that dies in the moment between a secret store that answered after its row
+was gone and the request's own removal leaves one secret in the store. It signs nothing. The references name no clinic today, and the store cannot
+list or clear by clinic. Steps: the clinic in every new reference, one call per store that removes all of a clinic, used by the offboarding; old references keep working. The AWS store that comes later must do the same.
 - [ ] After an offboarding the store holds nothing under the tenant's prefix, also when a secret had no row.
-Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
+Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
 Status: done 2026-12-23 (branch `m12-07-offboarding-secrets`) · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
@@ -1037,7 +1054,7 @@ Decided while building:
 Known limit: a worker process that dies between Gallabox registering a webhook and its id being saved leaves that webhook with no
 record and no alert; the operator checks Gallabox by channel before the final confirmation (runbook, step 5).
 Known limit: a worker process that dies in the moment after it saved and before it asks again can leave a connection row in a deleted
-clinic: follow-up M12-07-F1, under M12-06b.
+clinic: follow-up M12-07-F1, now M12-06c.
 Reviewers: isolation-auditor.
 
 ## M12-08 The provisioning role can only insert a tenant in the first state
@@ -1245,7 +1262,7 @@ Offboarding: the step `webhook_keys` removes each secret, then its row, and stop
 write takes the shared lifecycle lock of M12-07, so no key is reserved after the freeze; a request whose store answered after its
 row was gone removes the secret itself. Remaining gap: that request's process dying in the moment between the two (or the
 store refusing the removal, logged as `webhook.key_left_in_store`) leaves one secret that signs nothing: follow-up M12-12b-F1,
-under M12-06b.
+now M12-06c.
 Choices: staff need a fresh second factor to add, rotate or change the address; a second rotation inside the 24 hours is 409
 `key_overlap_active`, and `POST .../previous-key/revoke` ends them early; changing subscriptions asks for no second factor (ids only;
 open choice in PADR-099); a deleted endpoint keeps a row without its address until its
