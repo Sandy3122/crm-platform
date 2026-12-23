@@ -969,20 +969,29 @@ describe('the connections that only hold history (M12-04)', () => {
     );
     const { id, manifest } = await takeExport(s);
     const filled = [...new Set(EXPORT_SOURCES.flatMap((x) => (x.table ? [x.table] : [])))];
-    const counts = async (tenantId: string) => {
-      const out: Record<string, number> = {};
+    type Row = { key: string; name: string | null };
+    /** each row by its key, and by its name where it has one */
+    const rowsIn = async (tenantId: string) => {
+      const out: Record<string, Row[]> = {};
       for (const table of filled)
-        out[table] = Number(
-          (await root.query(`select count(*) as n from ${table} where tenant_id = $1`, [tenantId])).rows[0].n,
-        );
+        out[table] = (
+          await root.query<Row>(
+            `select (select coalesce(jsonb_object_agg(a.attname, to_jsonb(x) -> a.attname::text), '{}')::text
+                       from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any (i.indkey)
+                      where i.indrelid = '${table}'::regclass and i.indisprimary and a.attname <> 'tenant_id') as key,
+                    coalesce(to_jsonb(x) ->> 'name', to_jsonb(x) ->> 'label', to_jsonb(x) ->> 'key', to_jsonb(x) ->> 'code') as name
+               from ${table} x where x.tenant_id = $1 order by 1`,
+            [tenantId],
+          )
+        ).rows;
       return out;
     };
     await rowsOfExport(s.tenantId, id, manifest);
-    const before = await counts(s.tenantId);
-    expect(Object.keys(before).filter((k) => before[k] === 0)).toEqual([]);
+    const before = await rowsIn(s.tenantId);
+    expect(filled.filter((table) => before[table]?.length === 0)).toEqual([]);
     const { tenantId: to } = await emptyTarget('whole-way');
     // its first admin, the starter workflows and the like: not from the old clinic
-    const own = await counts(to);
+    const own = await rowsIn(to);
     await maintenance(s.tenantId);
     await maintenance(to);
     const report = await moveTenant(deps(), {
@@ -1019,25 +1028,48 @@ describe('the connections that only hold history (M12-04)', () => {
     const refused = await open({ acceptEntriesLeft: true }).catch((e) => e);
     expect(refused).toMatchObject({ code: 'location_not_on_unite' });
     await open({ acceptEntriesLeft: true, acceptNotOnUnite: refused.ids });
-    const moved = await counts(to);
+    const moved = await rowsIn(to);
 
     // every group arrived, but for what the report says stays behind and what names the Unite connection, which nobody made here
-    const staysBehind = new Set([
-      ...filled.filter((table) =>
-        EXPORT_SOURCES.every((x) => x.table !== table || report.notRestored[x.entity] !== undefined),
+    const HISTORY = ['inbound.whatsapp_connection', 'inbound.route'];
+    const staysBehind = [
+      ...filled.filter(
+        (table) =>
+          !HISTORY.includes(table) &&
+          EXPORT_SOURCES.every((x) => x.table !== table || report.notRestored[x.entity] !== undefined),
       ),
       'platform.booking_external_link',
       'platform.unite_doctor_map',
       'platform.unite_visit_type_map',
       'platform.sync_attention_item',
       'platform.external_operation',
-    ]);
-    expect(filled.filter((table) => moved[table] === own[table]).sort()).toEqual([...staysBehind].sort());
-    // and no group arrived in part
-    const fewer = filled.filter(
-      (table) => !staysBehind.has(table) && (moved[table] as number) < (before[table] as number),
+    ];
+    const missing = (from: Row[], here: Row[]) => {
+      const known = new Set(here.map((r) => r.key));
+      return from.filter((r) => !known.has(r.key));
+    };
+    const cameTo = (table: string) => missing(moved[table] ?? [], own[table] ?? []);
+    expect(filled.filter((table) => !HISTORY.includes(table) && cameTo(table).length === 0).sort()).toEqual(
+      staysBehind.sort(),
     );
-    expect(fewer).toEqual([]);
+    // no group arrived in part, row by row. A row may be missing only when the new clinic had one of the same name itself (a starter)
+    const lost = filled
+      .filter((table) => !HISTORY.includes(table) && !staysBehind.includes(table))
+      .flatMap((table) =>
+        missing(before[table] ?? [], moved[table] ?? [])
+          .filter((r) => r.name === null || !own[table]?.some((o) => o.name === r.name))
+          .map((r) => `${table} ${r.key} ${r.name}`),
+      );
+    expect(lost).toEqual([]);
+    // the number and the Page came only as the rows that hold the history of the threads and leads: nothing is connected
+    expect(HISTORY.filter((table) => cameTo(table).length === 0)).toEqual([]);
+    const live = await root.query(
+      `select 'route' as what from inbound.route where tenant_id = $1 and status <> 'disconnected'
+       union all select 'number' from inbound.whatsapp_connection where tenant_id = $1 and (status <> 'removed' or secret_ref is not null)
+       union all select 'page' from inbound.meta_page_connection where tenant_id = $1`,
+      [to],
+    );
+    expect(live.rows).toEqual([]);
 
     const actor = { tenantId: s.tenantId, ...OPS, clock };
     await requestOffboarding(t.db, actor);
@@ -1065,9 +1097,9 @@ describe('the connections that only hold history (M12-04)', () => {
       outside: [],
       acceptNotExported: asked,
     });
-    const after = await counts(s.tenantId);
-    expect(Object.keys(after).filter((k) => after[k] !== 0)).toEqual([]);
-    expect(await counts(to), 'the new clinic').toEqual(moved);
+    const after = await rowsIn(s.tenantId);
+    expect(filled.filter((table) => after[table]?.length !== 0)).toEqual([]);
+    expect(await rowsIn(to), 'the new clinic').toEqual(moved);
   }, 120_000);
 
   it('a cancelled move: the target can only be offboarded, and its deletion removes them', async () => {
