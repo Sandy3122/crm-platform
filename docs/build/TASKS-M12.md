@@ -298,11 +298,10 @@ row of it is half written or doubled; but the refused command is then a stopped 
 - No deadlock: the load lock is always the first lock of its transaction and is taken nowhere else. Lifecycle commands, the
   claim, the seal and the marker take the lifecycle lock only; the source is closed before the first batch, in its own transactions.
 - A load that waits longer than the statement limit (5 seconds by default) for the other one's transaction stops with a raw
-  database error. The same already holds for the lifecycle lock. A named refusal: M12-02h.
+  database error. The same already holds for the lifecycle lock. Since M12-02h it is a named refusal (`waited_too_long`).
 - **Running a stopped load again does not repair everything** (found in the review; older than this task). The permissions of a
   custom role go only into roles the same run inserted. If the first run stopped after the roles, the next run leaves their
-  permissions out and still counts them as already present. The data steps for an older export have the same gap. Until M12-02h
-  is done: after any stopped load, check the custom roles by hand (`docs/runbooks/restore-tenant.md` section 2).
+  permissions out and still counts them as already present. The data steps for an older export have the same gap. Closed by M12-02h.
 - The marker and the call list are outside the load lock. When two loads interleave, each one's audit row counts only the rows it
   inserted itself, so the counts of one run alone are partial.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -408,25 +407,52 @@ Gallabox for messages of that time and handles each STOP and cancellation by han
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02h A load that stopped is finished by the next run
-Status: todo · Depends on: M12-02b, M12-02g · Migration: no · Decisions: PADR-021
-Why: found in the review of M12-02g. Role permissions (`onlyInto`, `restore/core.ts`) and the data steps for an older export work only on
-the ids the same run inserted. After a stopped load the next run finds the roles present, never inserts their permissions, and
-reports them as already present (`restore/run.ts`). The clinic then opens with custom roles that allow nothing, and nobody is told.
-- [ ] `onlyInto` entities and data steps also finish what a stopped earlier run of the same export left.
-- [ ] Rows that `onlyInto` left out are reported as left out, never as already present.
-- [ ] Role permissions that the clinic changed on purpose after the export are not overwritten and not added back.
-- [ ] A lock wait that times out (57014) is a named refusal that says to run the command again, not a raw error.
-- [ ] From M12-04: a load that stopped can leave removed WhatsApp connections that only hold history, with their routes, and no thread
-  on them yet. The database never lets their status change, and they can do nothing. The next run of the same load uses them.
-  `abandon-restore` leaves them where they are and does not count them as a live connection; the target of a cancelled move can only
-  be offboarded, and its deletion removes them. A test for both.
-- [ ] From M12-04: the state of the clinic is checked in the transaction right before these rows are written, because the connector
-  role cannot read it. If maintenance ends between the two, the rows stay and the next batch is refused. Closing that needs a
-  migration (the role may read state, mode and the move mark of its own tenant); decide here whether it is worth one.
-- [ ] From M12-04: those rows are written before the first batch and without `stillThisRun` (`restore/run.ts`, `sink.before`). When the
-  clinic was opened and closed again since the run began, that write belongs to no run of this stay. Begin the run again there too.
-- [ ] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load.
-Reviewers: isolation-auditor, independent-reviewer.
+Status: done 2026-12-23 (Claude Code; branch `m12-02h-finish-stopped-load`; isolation audit and independent review passed) · Depends on: M12-02b, M12-02g · Migration: no · Decisions: PADR-021
+Why: found in the review of M12-02g. Role permissions (`onlyInto`, `restore/core.ts`) and the data steps for an older export worked only on
+the ids the same run inserted. After a stopped load the next run found the roles present, never inserted their permissions, and
+reported them as already present. The clinic then opened with custom roles that allow nothing, and nobody was told.
+
+How: a role and its permissions are written in one transaction, and so are a row and its data steps. A stop leaves both or neither,
+so the next run never has to guess what an earlier one did.
+
+- [x] A stopped load leaves no role without its permissions and no row without its data steps. (New wording, confirmed by the
+  coordinator 2026-12-23; before: "`onlyInto` entities and data steps also finish what a stopped earlier run left".)
+  (`restore-stopped.test.ts` "a move, with an export of an older version whose data step must run exactly once per row", "stopped
+  between a role and its permissions")
+- [x] Rows that `onlyInto` left out are reported as left out, never as already present. "Already there" is now looked up by the row's own
+  key; the command prints a third word, "left out". (both acceptance tests: every exported row is in exactly one count)
+- [x] Role permissions that the clinic changed on purpose after the export are not overwritten and not added back. The audit rows that the
+  export does not hold tell this, no clock is compared. ("a load stops, the clinic opens, an administrator takes a permission away",
+  "a permission taken away after the export stays away when the role itself is lost later")
+- [x] A wait that times out (57014, or the lock limit 55P03) is the named refusal `waited_too_long`, for a restore, a move and a cancelled move.
+  It says to run the command again. ("another command holds the clinic": the test sees that the wait was for the other session's lock;
+  only 57014 is made to happen)
+- [x] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load. It goes through every
+  registered sink, also inside a type's second batch and in a rebuild, for a move and in place; another clinic stays unchanged. It fails with the name of an entity type that has no row in `test/support/restore-world.ts`.
+  It was seen to fail with the old way of writing permissions and with the old, late data steps.
+- [x] From M12-04: a load that stopped can leave removed WhatsApp connections that only hold history, with their routes, and no thread
+  on them yet. The next run of the same load uses them: one row per connection, no second one. After `abandon-restore` they stay where
+  they are, as no live connection. The target of a cancelled move can only be offboarded, and its deletion removes them.
+  ("a move that stopped right after they were written", "a restore in place that is given up", "a cancelled move")
+- [x] From M12-04: the clinic can be opened between the check and the write of these rows, because the connector role cannot read its
+  state. Decided: no migration. The state is asked once more right after the write, so the load stops there; the rows stay, and they
+  can do nothing. ("the clinic was opened and closed again": opened and left open, both before and after the check)
+- [x] From M12-04: those rows now belong to a run of this stay in maintenance (`stillThisRun`, before and after the write). When the clinic
+  was opened and closed again, the run begins again, so an older comparison with Unite no longer counts. (same test; seen to fail
+  without either of the two)
+
+- When nothing can tell why a role lacks a permission, nothing is added (nobody's access is widened) and the command lists the role by id
+  with the permissions. The names are printed last, in a part marked as not for the ticket; they are never in the audit data or a log.
+- A permission that was taken away and given again after the export does not come back with a role that was lost: it is listed.
+- A data step now runs in the transaction of its rows: it sees them and what loaded before them, never rows of a later stage.
+  It declares what else it reads (`reads`); one that reads the same or a later stage is refused before the first write.
+- Entities written with their parent (`into`) may have no `owners` and no `before`: `checkSinks` refuses it, or an erased person's row could
+  come back unseen.
+- The refusals M12-04 asks before the old clinic is closed are asked of every run. In a second run the old clinic is already closed, and
+  they still change nothing in the new one; `messages_waiting` needs `--accept-waiting-left-behind` again.
+- By reading the code, not tested: not the same as an undisturbed load, and harmless: when the WhatsApp connection itself was lost, a first restore in place leaves its
+  templates out (missing a reference), and a later run puts them back, blocked, on the removed connection.
+Reviewers: isolation-auditor (safe to merge), independent-reviewer (ready), 2026-12-23; their low findings are worked in.
 
 ## M12-02c Reminders set up again after a restore or move
 Status: todo · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
@@ -1132,7 +1158,7 @@ PADR-050's slow-endpoint **notice** is built: at the second slow success in a ro
 slow receiver that answers 200"). It looks at the 200 deliveries around the last one, so among old retries it can come one answer late.
 
 ## M12-15 Settings screen: webhooks and service-client usage
-Status: built, in review 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen`, not pushed); all JavaScript is 557.8 kB of 560 kB by `size-limit`, but the start page's real first load is about 7 kB bigger (see Bundle) · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
+Status: done 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen`; ui-reviewer review passed); all JavaScript is 557.8 kB of 560 kB by `size-limit`, but the start page's real first load is about 7 kB bigger (see Bundle) · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
 Steps: run `modern-web-guidance` first. Settings, then Developers: endpoints with their state, add and edit, the key shown once,
 recent deliveries, replay, ping, and usage per client. Reuse the existing settings list, sheet and table. Make room in the
 bundle first.

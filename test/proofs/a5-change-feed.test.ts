@@ -530,6 +530,7 @@ describe('A5 (1): real restore and migration write paths (M11-13)', () => {
       since: 1,
       entity: 'contacts',
       feed: 'contact',
+      reads: [],
       async apply(tx, ids) {
         const r = await tx.db
           .updateTable('contact.contact')
