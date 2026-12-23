@@ -14,6 +14,18 @@ import { RECIPIENT_ERASED } from './send.ts';
 /** The error code of an attempt that was still waiting in the export: it was not sent, and nothing sends it any more. */
 export const RESTORED_UNSENT = 'restored_unsent';
 
+/**
+ * M12-02f: not the number of an erased person whose deletion job has not run yet. The erasure ends in its request, but these two tables are
+ * keyed by the number and are emptied by that job, which waits in maintenance and in an offboarding. Left out is what the job
+ * will delete: rows from before the erasure, of a number that was the person's alone and that no Contact uses again.
+ */
+const notErased = (since: string) => sql<boolean>`not exists (
+  select 1 from contact.contact_point p
+    join platform.erasure_ledger e on e.entity_type = 'contact' and p.id = any(e.related_ids)
+   where p.kind = 'phone' and p.value = '+' || ltrim(t.contact_wa_id, '+')
+     and ${sql.ref(`t.${since}`)} <= e.erased_at
+     and not exists (select 1 from contact.contact_point_link l where l.contact_point_id = p.id))`;
+
 export const messageExportSources: readonly ExportSource[] = [
   tableSource({
     entity: 'whatsapp_conversations',
@@ -35,11 +47,13 @@ export const messageExportSources: readonly ExportSource[] = [
       'created_at',
       'updated_at',
     ],
+    where: notErased('created_at'),
   }),
   tableSource({
     entity: 'whatsapp_consents',
     table: 'inbound.whatsapp_consent',
     columns: ['id', 'connection_id', 'contact_wa_id', 'category', 'granted', 'evidence', 'recorded_at'],
+    where: notErased('recorded_at'),
   }),
   tableSource({
     entity: 'contact_time_preferences',
