@@ -1167,3 +1167,6 @@ Owner decisions recorded:
     each one listed for the clinic. A deletion now asks by the export the clinic confirmed, not by what the release exports.
     WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Two
     criteria stay open: templates in a move (M12-02e) and "a moved clinic's reminder goes out once" (M12-02c).
+106. **M12-22 built 2026-12-23, in review (branch `m12-22-worker-survives-failed-save`, no migration).** A database error while the worker saves how
+    an item ended no longer stops the whole worker: the item is tried again after its lease, and a log line and a counter say so. An item
+    that goes back to waiting while a newer one with the same key waits is merged with it, so nothing is lost or doubled.

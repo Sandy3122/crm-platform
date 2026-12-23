@@ -1030,3 +1030,31 @@ Notes for later: the direct Meta WhatsApp route (`webhooks.ts`, system `whatsapp
 lock before it is ever enabled. The index was built in the migration because nothing is deployed; a later index change on a filled
 `inbound.inbox` is built concurrently, in its own migration.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+
+## M12-22 The worker survives a result it cannot save
+Status: in review 2026-12-23 (Claude Code; branch `m12-22-worker-survives-failed-save`) · Depends on: nothing · Migration: no · Decisions: PADR-049, 005
+Found in the review of M12-13. (1) When the database refused to save how a work item ended, nobody caught the error and Node ended the
+worker with all its pools, patient messages included. (2) An item that went back to waiting while a newer one with the same
+dedupe key waited was refused by the database (one waiting item per key), which led to (1); its failure was not counted.
+Tests: W = `test/work-save-failure.test.ts` (real PostgreSQL; the first one starts a real worker process).
+- [x] A result that cannot be saved ends neither the process, nor the loop, nor the stop. The item stays claimed until its lease ends;
+  the log line `work.outcome_not_saved` and the counter `work_outcome_not_saved_total` name pool, kind and code only. (W "the process,
+  its other items and its stop go on")
+- [x] A clash on a retry: the failure is counted, one item waits for both and keeps its place in its ordering key. (W "retry")
+- [x] A clash on a reschedule: the earlier time and the later expiry stay. (W "reschedule")
+- [x] Work cancelled by its key after a clash does not come back. (W "work cancelled by its key")
+
+Choices made while building:
+- **The two items become one.** The item that goes back keeps its key, failures and place; the newer waiting one ends `dropped` with
+  code `merged`. It is what already happens when the same work is asked for while an item waits. The first idea, the item gives up its key
+  and both run, was not taken: `dropWaiting` could not find the item without a key, so a cancelled message could still go out; three mail
+  kinds (billing, usage, clinic state) read what to send from their own key; and one sweep would become two for good.
+- The merge runs under the lock of the item's own claim, so a worker that lost its claim never ends the waiting item.
+- `runOnce` (tests only) still rejects, so a test sees the error. There is no global handler for unknown errors.
+Known limits: an item whose result can never be saved is tried again after each lease, without counting, and is told each time. Work
+cancelled by key while an item of that key is RUNNING is left to its handler, as before (`dropWaiting` says so): the handler must check.
+Other loops and timers without a wait, read one by one: the hourly arming in `src/app/worker.ts`, the sampling timer in
+`runtime/index.ts`, the usage counts, the mails after a commit and the dead-letter hooks of `leadads/requests.ts` and
+`inbound/hosted-purge.ts` all catch their errors; none can end the process. Two are silent: a claim round that fails and the sampling timer log nothing (follow-up).
+Later: M12-13 clears its own key when it starts (`webhooks/deliver.ts`, `#take`); that line is no longer needed for the clash.
+Reviewers: isolation-auditor, independent-reviewer.
