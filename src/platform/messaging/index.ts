@@ -78,6 +78,7 @@ export type {
   ConnectionRequestKind,
   ConnectionRequestView,
   LocationLink,
+  MoveRequest,
   NewConnectionRequest,
   SettingsConnection,
   SettingsTemplate,
@@ -92,6 +93,7 @@ export {
   connectionRequestKind,
   connectionRequestSweepKind,
   createConnectionRequest,
+  endMoveRequestDone,
   endRequestWithoutSecret,
   GALLABOX_SECRET_PURPOSE,
   getChecklist,
@@ -103,12 +105,15 @@ export {
   listSettingsConnections,
   listSettingsTemplates,
   lockLiveConnection,
+  moveRequestsIn,
+  openMoveRequest,
   RequestKeyUsed,
   registerConnectionRequestKind,
   requestSecrets,
   setChecklistItem,
   setLocationConnection,
   setTemplatePlatformCategory,
+  takeMoveRequest,
   unsetLocationConnection,
 } from './settings.ts';
 export {
@@ -130,6 +135,7 @@ export type {
   StricterTemplateTasks,
 } from './templates.ts';
 export {
+  applyTemplates,
   assertMessagingKindsRegistered,
   ensureMessagingChecks,
   HEALTH_INTERVAL_MS,
