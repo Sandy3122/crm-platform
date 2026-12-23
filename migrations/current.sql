@@ -4,13 +4,15 @@
 -- numbers and addresses into the new tenant. The key of a fingerprint is derived from the tenant id, so a copied row matches only
 -- under the key of the tenant that made it: `key_owner` says which one. Empty = the tenant's own key, as for every row until now.
 --  * No default: `current_tenant_id()` would be worked out once, by this migration, for all old rows. Old code goes on inserting.
---  * No foreign key to platform.tenant: the id belongs to another tenant, and a foreign key check ignores row level security. It
---    is only the input of a key, never followed to a row, and it stays good after the old tenant is deleted.
---  * The primary key stays (tenant_id, kind, key_version, fingerprint): two keys do not give the same 256-bit value.
+--  * No foreign key to platform.tenant: its check ignores row level security, so an insert would reveal whether another tenant's id
+--    exists, and it locks a row of platform.tenant. The id is only the input of a key and is never followed to a row.
+--  * The primary key stays (tenant_id, kind, key_version, fingerprint): two keys practically never give the same value (HMAC-SHA-256).
 --  * Row level security, the policy and the grants stay: crm_app may select and insert the whole table (000018), never update or
 --    delete, and crm_deleter removes the rows with the tenant.
--- Expand only and re-runnable. The column is empty, so the check reads the table once and finds nothing; the table is small (one
--- row per erased number), and nothing is deployed yet, so the index is built non-concurrently (the rule in 000043).
+-- Expand only and re-runnable. The column is empty, so the check reads the table once and finds nothing. The table is small and nothing
+-- is deployed yet, so the check is validated at once and the index is built non-concurrently (the rule in 000043). Reads of the table wait
+-- too while this runs, and it gives up when it does not get its lock within 5 seconds. Once something is deployed, a change like
+-- this one adds the check as `not valid` and validates it later, and builds the index concurrently.
 set local lock_timeout = '5s';
 
 alter table platform.erasure_fingerprint add column if not exists key_owner uuid;
