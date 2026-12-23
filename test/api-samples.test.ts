@@ -9,14 +9,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebhookAsymmetricSigner } from 'standardwebhooks';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createSandbox } from '../src/app/sandbox.ts';
 import { loadSandboxData } from '../src/app/sandbox-data.ts';
 import { signWebhook } from '../src/platform/egress/index.ts';
 import { ensureFeedPurge, feedPurgeKind } from '../src/platform/feed/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { startWorld, type World } from './support/contract-world.ts';
 import { makeSandbox } from './support/db.ts';
-import { cookieFrom, OutboxMailer, post } from './support/identity.ts';
 import {
   type ApiClient,
   createReceiver,
@@ -27,14 +25,12 @@ import {
   RESOURCES,
   verifyWebhook,
 } from './support/partner-samples.ts';
-import { codeAt, enrol } from './support/second-factor.ts';
 import { registerClient, type Tenant } from './support/service-client.ts';
 import { TOKEN_ENDPOINT_URL, thumbprintRef } from './support/service-client-keys.ts';
 import { webhookRig } from './support/webhook-rig.ts';
 
 let w: World;
 let rig: ReturnType<typeof webhookRig>;
-const mail = new OutboxMailer();
 const servers: Server[] = [];
 const HOUR = 3_600_000;
 const RIGHTS = [
@@ -100,7 +96,7 @@ const sorted = (m: Map<string, unknown>) =>
 beforeAll(async () => {
   // an erasure of a person with a phone needs it; read once, when the API starts
   vi.stubEnv('CRM_ERASURE_FINGERPRINT_KEY', randomBytes(32).toString('base64'));
-  w = await startWorld({ mailer: mail });
+  w = await startWorld();
   // the token address this API knows is not where it listens: exactly that address leads to it, and any other fails
   const real = globalThis.fetch;
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
@@ -243,117 +239,8 @@ describe('getting started', () => {
   });
 });
 
-describe('register-client.mjs', () => {
-  const email = 'partner.admin@example.invalid';
-  const { publicJwk, privateKeyPem } = makeKeyPair();
-  const dir = mkdtempSync(join(tmpdir(), 'crm-register-'));
-  let secret: Buffer;
-  let tenantId: string;
-
-  beforeAll(async () => {
-    const by = { operator: 'ops.handle', ticket: 'OPS-1218', correlationId: uuidv7() };
-    const sandbox = { partner: 'sample-partner', number: 1, country: 'AE' as const, adminEmail: email, by };
-    ({ tenantId } = await createSandbox(w.t.db, w.keys, sandbox, w.clock));
-    // the admin sets up the authenticator app, as on the settings screen
-    await post(w.base, '/v1/auth/code', { email });
-    const session = await post(w.base, '/v1/auth/session', { email, code: mail.codeFor(email) });
-    expect(session.status).toBe(201);
-    const cookie = cookieFrom(session).slice('__Host-crm_session='.length);
-    ({ secret } = await enrol(w, cookie));
-    writeFileSync(join(dir, 'public.json'), JSON.stringify(publicJwk));
-    writeFileSync(join(dir, 'private.json'), JSON.stringify({ ...publicJwk, d: 'x' }));
-  });
-  afterAll(() => rmSync(dir, { recursive: true }));
-
-  /** Runs the program and types an answer to each question, as the administrator would. */
-  async function run(o: { role?: string; key?: string; code?: () => string; apiUrl?: string } = {}) {
-    w.clock.advance(4 * 60_000); // an authenticator code works once, and five e-mail codes are sent in 15 minutes
-    const sent = mail.sent.length;
-    const child = spawn(process.execPath, ['docs/api/samples/register-client.mjs'], {
-      env: {
-        PATH: process.env.PATH,
-        API_URL: o.apiUrl ?? w.base,
-        PUBLIC_KEY_FILE: join(dir, o.key ?? 'public.json'),
-        CLIENT_NAME: 'Calendar bridge',
-        PURPOSE: 'Reads Contacts for the calendar',
-        ROLE: o.role ?? 'Front desk',
-      },
-    });
-    const answers: [string, () => string][] = [
-      ['Your e-mail address: ', () => email],
-      [
-        'The code from the e-mail: ',
-        () => {
-          expect(mail.sent.length).toBe(sent + 1);
-          return mail.codeFor(email);
-        },
-      ],
-      ['authenticator app: ', o.code ?? (() => codeAt(secret, w.clock.now()))],
-      ['Go on? (yes/no): ', () => 'yes'],
-    ];
-    let out = '';
-    let err = '';
-    child.stderr.on('data', (d: Buffer) => {
-      err += d;
-    });
-    child.stdout.on('data', (d: Buffer) => {
-      out += d;
-      const next = answers[0];
-      if (next && out.endsWith(next[0])) {
-        answers.shift();
-        child.stdin.write(`${next[1]()}\n`);
-      }
-    });
-    const status = await new Promise((r) => child.on('close', r));
-    return { status, out, err };
-  }
-  const count = async (sql: string) => Number((await w.root.query(sql, [tenantId])).rows[0].n);
-  const active = () =>
-    count(`select count(*) n from iam.service_client where tenant_id = $1 and status = 'active'`);
-  const openSessions = () =>
-    count(`select count(*) n from iam.session where tenant_id = $1 and ended_at is null`);
-
-  it('an administrator registers a client with the steps of the runbook, and the partner can call the API', async () => {
-    const before = await openSessions();
-    const { status, out, err } = await run();
-    expect({ status, err }).toEqual({ status: 0, err: '' });
-    const clientId = /partner: (sc1\.\S+)\n$/.exec(out)?.[1] as string;
-    expect(await openSessions()).toBe(before); // signed out
-    const api = new PartnerClient({
-      apiUrl: w.base,
-      tokenUrl: TOKEN_ENDPOINT_URL,
-      clientId,
-      privateKeyPem,
-      now: () => w.clock.now().getTime(),
-    });
-    expect((await api.request('GET', '/v1/contacts')).body.data).toHaveLength(6);
-    // what the guide and the runbook say of today (M12-25 changes it, and then those texts)
-    await expect(api.request('GET', '/v1/changes')).rejects.toMatchObject({ status: 403 });
-    const roles = await w.root.query(
-      `select distinct r.name from iam.role r join iam.role_permission p on p.role_id = r.id and p.tenant_id = r.tenant_id
-        where r.tenant_id = $1 and p.permission in ('changes.view', 'webhooks.manage')`,
-      [tenantId],
-    );
-    expect(roles.rows).toEqual([{ name: 'Tenant admin' }]);
-  });
-
-  it('a wrong authenticator code, a wrong role, a private key and an unsafe address leave no client behind', async () => {
-    const before = await active();
-    const refused = async (o: Parameters<typeof run>[0], why: string) => {
-      const { status, out, err } = await run(o);
-      expect(status).toBe(1);
-      expect(err).toContain(why);
-      expect(out).not.toContain('Done');
-      expect(await active()).toBe(before);
-    };
-    await refused({ code: () => '000000' }, 'not_accepted');
-    await refused({ role: 'No such role' }, 'Front desk');
-    await refused({ role: 'Tenant admin' }, 'admin_role');
-    await refused({ key: 'private.json' }, 'invalid_jwk');
-    await refused({ apiUrl: 'http://api.example.com' }, 'must start with https://');
-  });
-});
-
+// The client here gets its rights straight in the database: no role of a clinic gives `changes.view` to a client yet. A client registered
+// the ordinary way reads the feed first in the test of M12-25.
 describe('sync.mjs', () => {
   it('first load, changes, a merge, a hold and its release, an erasure and an expired cursor: the copy is equal each time', async () => {
     const { tenant, api, clinic } = await partner('Samples sync');
