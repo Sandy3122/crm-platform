@@ -107,14 +107,14 @@ const lookFirst = (look: () => Promise<void>) => ({
   rebuilds: [{ name: 'look', kinds: [], run: look }, ...RESTORE_REBUILDS],
 });
 /** the registered sinks, but the process dies when the load reaches `entity` */
-const dyingAt = (entity: string): RestoreSink[] =>
-  SINKS.map((s) =>
+const dyingAt = (entity: string, sinks = SINKS): RestoreSink[] =>
+  sinks.map((s) =>
     s.entity === entity ? { ...s, load: () => Promise.reject(new Error(`stopped at ${entity}`)) } : s,
   );
 
 /** the process dies in the second batch of `entity`: its first batch is written */
-const dyingInSecondBatch = (entity: string): RestoreSink[] =>
-  SINKS.map((s) => {
+const dyingInSecondBatch = (entity: string, sinks = SINKS): RestoreSink[] =>
+  sinks.map((s) => {
     if (s.entity !== entity) return s;
     let batch = 0;
     return {
@@ -252,6 +252,10 @@ const outside = async (tenantId: string) =>
 /**
  * Stops `run` at each entity type in turn, one further every time, also inside each type that has a second batch, then in a
  * rebuild; then lets it finish.
+ *
+ * The run after a stop goes on from there: it finishes the type that was stopped and leaves out those already found whole,
+ * or the time grows with the square of the number of types. Every type is still loaded again over its own rows: in the run at
+ * the start of each later stage, which begins at the first type as the real command does, and in the last two, which take all.
  */
 async function stopEverywhere(
   loaded: readonly RestoreSink[],
@@ -263,7 +267,18 @@ async function stopEverywhere(
   run: (sinks: readonly RestoreSink[], more?: object) => Promise<RestoreReport>,
 ): Promise<RestoreReport> {
   for (const [i, sink] of loaded.entries()) {
-    await expect(run(dyingAt(sink.entity))).rejects.toThrow(`stopped at ${sink.entity}`);
+    const open = loaded.slice(Math.max(i - 1, 0));
+    const sinks =
+      sink.stage !== loaded[i - 1]?.stage
+        ? SINKS
+        : SINKS.filter(
+            (s) =>
+              open.includes(s) ||
+              // the test's data step belongs to it; a type written with its parent needs the parent
+              s.entity === 'contacts' ||
+              open.some((o) => o.into?.entity === s.entity),
+          );
+    await expect(run(dyingAt(sink.entity, sinks))).rejects.toThrow(`stopped at ${sink.entity}`);
     const now = minus(await held(tenantId), before);
     // everything before the stop is whole, data steps and permissions included
     for (const done of loaded.slice(0, i))
@@ -275,7 +290,9 @@ async function stopEverywhere(
     );
     expect(roles.rows[0].n, `roles without permissions, stopped at ${sink.entity}`).toBe(0);
     if ((rows[sink.entity] ?? 0) <= 2) continue;
-    await expect(run(dyingInSecondBatch(sink.entity))).rejects.toThrow(`stopped inside ${sink.entity}`);
+    await expect(run(dyingInSecondBatch(sink.entity, sinks))).rejects.toThrow(
+      `stopped inside ${sink.entity}`,
+    );
     // the first batch is there, each of its rows as an undisturbed load leaves it
     const half = minus(await held(tenantId), before)[sink.entity] ?? [];
     expect(

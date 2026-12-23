@@ -117,6 +117,9 @@ const MOVE_SKIPS: Record<string, string> = {
   whatsapp_connections: 'reconnect',
   whatsapp_templates: 'reconnect',
   lead_form_pages: 'reconnect',
+  emergency_access_grants: 'history_only',
+  operator_access_requests: 'history_only',
+  saved_views: 'invite_again',
 };
 
 let t: TestDb;
@@ -254,7 +257,8 @@ describe('criterion 1: full round trip — export, move into an empty tenant, ex
         expect(rowsIn(after.manifest, e), e).toBeGreaterThanOrEqual(own + f.rows);
         continue;
       }
-      const expected = MOVE_SKIPS[e] ? own : own + f.rows;
+      // one row per clinic: the new clinic's own stays
+      const expected = MOVE_SKIPS[e] || e === 'field_settings' ? own : own + f.rows;
       expect(rowsIn(after.manifest, e), `rows of ${e}`).toBe(expected);
       // the same bytes when the target had none of its own and no column was cleared on the way
       if (own === 0 && !MOVE_SKIPS[e] && !CLEARED_ON_MOVE.has(e) && f.rows > 0)
@@ -552,6 +556,8 @@ describe('in place: conversations, audit, role assignments, relationships', () =
     expect(inPlace.notRestored).toEqual({
       memberships: 'invite_again',
       service_clients: 'reconnect',
+      emergency_access_grants: 'history_only',
+      operator_access_requests: 'history_only',
       webhook_endpoints: 'reconnect',
       webhook_subscriptions: 'reconnect',
       whatsapp_connections: 'reconnect',
