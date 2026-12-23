@@ -24,7 +24,7 @@ const LOCATION = 'platform.location';
 const MEMBERSHIP = 'iam.membership';
 
 /**
- * M12-02c: a Location's language and time settings are not in the export. One this load brings starts with the pack of its country,
+ * M12-02c: a Location's settings row (language, holidays, business hours) is not in the export. One this load brings starts with the pack of its country,
  * as a new Location does (src/platform/tenancy/locations.ts): without a settings row no message about a visit can be sent.
  */
 function locationSink(): RestoreSink {
