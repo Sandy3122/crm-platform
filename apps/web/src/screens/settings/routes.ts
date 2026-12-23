@@ -28,6 +28,8 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
   '/settings/automations/workflows': () => import('./automations.tsx'),
   '/settings/automations/standard-messages': () => import('./notification-types.tsx'),
+  '/settings/developers/webhooks': () => import('./webhooks.tsx'),
+  '/settings/developers/api-usage': () => import('./api-usage.tsx'),
 };
 
 // Integrations (UI1-11) moved out of Settings to its own top-level module (owner decision, 2026-12-08); the
