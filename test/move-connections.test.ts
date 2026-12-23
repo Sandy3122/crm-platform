@@ -1,0 +1,789 @@
+// M12-02e: the WhatsApp number, the Meta Page and the Unite connection of a moved clinic go from the old tenant to the new
+// one. Written from the task's criteria (docs/build/TASKS-M12.md). Real PostgreSQL 18, the real export and move, the real
+// Gallabox and Graph clients against the local fakes; nothing leaves the machine. Synthetic data only.
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { connectUnite, moveConnectionDeps } from '../src/app/restore-connections.ts';
+import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
+import { type ContactCtx, createContact } from '../src/modules/contact/index.ts';
+import { createInquiry, ensureInquirySetup } from '../src/modules/inquiry/index.ts';
+import { bindLocation, createConnection } from '../src/modules/integration/connections.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import type { TenantTx } from '../src/platform/db/index.ts';
+import { requestExport } from '../src/platform/export/index.ts';
+import { createFiles } from '../src/platform/files/index.ts';
+import { addStaffMember } from '../src/platform/identity/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { connectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
+import { connectMetaPage, createPageResolver, type PageDeps } from '../src/platform/leadads/connection.ts';
+import { GRAPH_BASE_URL } from '../src/platform/leadads/graph.ts';
+import { createLogger } from '../src/platform/log/index.ts';
+import { GALLABOX_BASE_URL } from '../src/platform/messaging/gallabox.ts';
+import {
+  type ConnectDeps,
+  connectGallaboxStored,
+  listSettingsTemplates,
+  setConnectionPaused,
+  setLocationConnection,
+  setTemplatePlatformCategory,
+} from '../src/platform/messaging/index.ts';
+import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
+import { confirmGap, connectTarget } from '../src/platform/restore/connect-target.ts';
+import { cancelMove, moveTenant } from '../src/platform/restore/index.ts';
+import { prepareKeys, releaseConnections } from '../src/platform/restore/release-connections.ts';
+import type { SecretRef } from '../src/platform/secrets/index.ts';
+import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { WorkerPool } from '../src/platform/work/index.ts';
+import { grantPermissions } from './support/api.ts';
+import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
+import { FAKE_ACCOUNT, FAKE_KEY, FAKE_SECRET, GallaboxFake } from './support/gallabox-fake.ts';
+import { testKeys } from './support/identity.ts';
+import { WatchedSecrets } from './support/leadads-page-rig.ts';
+import { FAKE_APP_ID, FAKE_TOKEN, FAKE_VERSION, MetaGraphFake } from './support/meta-graph-fake.ts';
+
+const HOUR = 3_600_000;
+const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
+const clock = new TestClock('2026-12-23T06:00:00Z');
+const logger = createLogger({ clock, destination: { write: () => true } as never });
+const catalogue = platformPermissions();
+
+/** A secret store a test can stop at one call. */
+class StoppingSecrets extends WatchedSecrets {
+  stopPut = false;
+  stopRemove = false;
+  override async putAt(ref: SecretRef, value: string): Promise<void> {
+    if (this.stopPut) {
+      this.stopPut = false;
+      throw new Error('stopped (injected)');
+    }
+    await super.putAt(ref, value);
+  }
+  override async remove(ref: SecretRef): Promise<void> {
+    if (this.stopRemove) {
+      this.stopRemove = false;
+      throw new Error('stopped (injected)');
+    }
+    await super.remove(ref);
+  }
+}
+
+let t: TestDb;
+let root: Awaited<ReturnType<TestDb['raw']>>;
+let dir: string;
+let files: ReturnType<typeof createFiles>;
+let deps: ReturnType<typeof moveConnectionDeps>;
+const gallabox = new GallaboxFake();
+const meta = new MetaGraphFake();
+const secrets = new StoppingSecrets();
+let realFetch: typeof fetch;
+let seq = 0;
+
+beforeAll(async () => {
+  t = await createTestDb({ appPoolSize: 8 });
+  root = await t.raw('postgres');
+  dir = mkdtempSync(join(tmpdir(), 'crm-move-connections-'));
+  files = createFiles({ dir, encryptionKey: randomBytes(32) });
+  await gallabox.start();
+  await meta.start();
+  // the worker kinds of the composed runtime carry the providers' own addresses: they are sent to the fakes, and any other
+  // address is refused, so nothing can leave the machine
+  realFetch = globalThis.fetch;
+  globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith(GRAPH_BASE_URL)) return realFetch(url.replace(GRAPH_BASE_URL, meta.baseUrl), init);
+    if (url.startsWith(GALLABOX_BASE_URL))
+      return realFetch(url.replace(GALLABOX_BASE_URL, gallabox.baseUrl), init);
+    if (url.startsWith('http://127.0.0.1')) return realFetch(input, init);
+    throw new Error(`blocked outside request: ${new URL(url).host}`);
+  }) as typeof fetch;
+  deps = moveConnectionDeps({
+    db: t.db,
+    clock,
+    logger,
+    config: {
+      http: { publicBaseUrl: 'https://crm.example.test' },
+      meta: { appId: FAKE_APP_ID, graphVersion: FAKE_VERSION },
+      unite: { sandboxUrl: undefined, productionUrl: undefined },
+    } as never,
+    secrets,
+    files,
+    gallaboxBaseUrl: gallabox.baseUrl,
+    graphBaseUrl: meta.baseUrl,
+  });
+  registerTenantExport(deps.registry, { db: t.db, clock, files });
+  registerRestoreRebuildKinds(deps.registry);
+  if (deps.runtime.inbound.leads)
+    deps.runtime.inbound.leads = {
+      ...deps.runtime.inbound.leads,
+      resolve: createPageResolver({ db: t.db, openChannel: (deps.pages as PageDeps).openChannel }),
+    };
+}, 90_000);
+afterAll(async () => {
+  globalThis.fetch = realFetch;
+  await gallabox.stop();
+  await meta.stop();
+  await t?.dispose();
+  rmSync(dir, { recursive: true, force: true });
+});
+beforeEach(async () => {
+  gallabox.failAllWith = undefined;
+  meta.harness(undefined as never).failAll(null);
+  secrets.stopPut = false;
+  secrets.stopRemove = false;
+  await root.query("update platform.work_item set state = 'dropped' where state in ('ready', 'claimed')");
+});
+
+// ---- a clinic with a number, a Page and leads ---------------------------------------------------------------------------------
+interface Clinic {
+  tenantId: string;
+  memberId: string;
+  locationId: string;
+  contactId: string;
+  wa: string;
+  channelId: string;
+  page: string;
+  pageId: string;
+  formId: string;
+}
+const ctxOf = (tx: TenantTx): ContactCtx => ({
+  tx,
+  clock,
+  registry: deps.registry,
+  actor: { actorType: 'system', actorId: null, correlationId: uuidv7() },
+  origin: 'user',
+});
+/** the fake serves one channel's templates at a time */
+function serve(c: { channelId: string }, templates = ['reminder']): void {
+  gallabox.channelId = c.channelId;
+  gallabox.clearTemplates();
+  for (const name of templates) gallabox.addTemplate(name, 'en', 'UTILITY', 'approved');
+}
+const connectWa = async (tenantId: string, channelId: string): Promise<string> =>
+  (
+    await connectGallaboxStored(deps.whatsapp as ConnectDeps, tenantId, {
+      secretRef: await secrets.put(
+        'gallabox_keys',
+        JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }),
+      ),
+      accountId: FAKE_ACCOUNT,
+      channelId,
+      displayPhone: '+971 4 000 1205',
+    })
+  ).id;
+const connectPage = async (tenantId: string, pageId: string): Promise<string> =>
+  (
+    await connectMetaPage(deps.pages as PageDeps, tenantId, {
+      secretRef: await secrets.put('meta_page_token', FAKE_TOKEN),
+      pageId,
+      pageName: 'Synthetic Page',
+    })
+  ).id;
+
+async function clinic(): Promise<Clinic> {
+  const n = ++seq;
+  const { tenantId } = await makeTenant(t.db, `Connections ${n}`, 'AE');
+  const m = await addStaffMember(t.db, testKeys(), { tenantId, email: `conn-${n}@example.invalid` });
+  await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, [
+    'export.run',
+    'health_data.view',
+    'sensitive_data.view',
+    'revenue.view',
+  ]);
+  const channelId = `chan-move-${n}`;
+  const pageId = `17700${String(n).padStart(3, '0')}`;
+  const formId = `2${pageId}`;
+  serve({ channelId });
+  meta.harness(undefined as never).seedForm({ pageId, formId });
+  const wa = await connectWa(tenantId, channelId);
+  const page = await connectPage(tenantId, pageId);
+  await drain(); // the first template sync
+  const ids = await t.db.withTenant(tenantId, async (tx) => {
+    const l = await tx.db.selectFrom('platform.location').select('id').executeTakeFirstOrThrow();
+    await setLocationConnection(tx, l.id, wa);
+    const [tpl] = await listSettingsTemplates(tx, wa);
+    await setTemplatePlatformCategory(tx, deps.registry, clock, tpl?.id as string, 'transactional', uuidv7());
+    await ensureInquirySetup(ctxOf(tx));
+    const c = await createContact(ctxOf(tx), { name: `Synthetic ${n}`, locationId: l.id });
+    return { locationId: l.id, contactId: c.id };
+  });
+  await drain();
+  return { tenantId, memberId: m.membershipId, wa, channelId, page, pageId, formId, ...ids };
+}
+/** a lead as Meta holds it and as the old clinic stored it; `made` = with its Inquiry */
+async function lead(c: Clinic, o: { made: boolean; processed?: boolean }): Promise<string> {
+  const leadId = `9${String(++seq).padStart(9, '0')}`;
+  meta.harness(undefined as never).seedLead({
+    leadId,
+    formId: c.formId,
+    createdAt: clock.now(),
+    adId: null,
+    adsetId: null,
+    campaignId: null,
+    isOrganic: true,
+    answers: [
+      { key: 'full_name', values: [`Synthetic Lead ${seq}`] },
+      { key: 'phone_number', values: [`+97150000${String(5000 + seq)}`] },
+    ],
+    consents: [],
+  });
+  await t.db.withTenant(c.tenantId, async (tx) => {
+    const r = await tx.db
+      .selectFrom('inbound.route')
+      .select('id')
+      .where('external_id', '=', c.pageId)
+      .where('status', '=', 'active')
+      .executeTakeFirstOrThrow();
+    const e = await storeInboxEntry(tx, {
+      routeId: r.id,
+      system: 'meta_leadgen',
+      vendorEventId: leadId,
+      eventType: 'leadgen',
+      source: 'webhook',
+      receivedAt: clock.now(),
+    });
+    if (o.made)
+      await createInquiry(ctxOf(tx), {
+        contactId: c.contactId,
+        locationId: c.locationId,
+        identifiers: { metaLeadId: leadId },
+      });
+    if (o.processed !== false)
+      await tx.db
+        .updateTable('inbound.inbox')
+        .set({ processed: true, processed_at: clock.now(), lead_outcome: 'created' })
+        .where('id', '=', e.id)
+        .execute();
+  });
+  return leadId;
+}
+async function drain(): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    let n = 0;
+    for (const pool of ['a', 'b', 'c', 'd', 'e'] as const)
+      n += (
+        await new WorkerPool(t.db, deps.registry, clock, {
+          pool,
+          workerId: `conn-${pool}`,
+          concurrency: 4,
+          holdsPermission: (tx, id, permission, locationId) =>
+            createAccess({ tx, catalogue, actor: { kind: 'membership', id }, clock }).can(
+              permission,
+              locationId ?? undefined,
+            ),
+        }).runOnce()
+      ).length;
+    if (n === 0) return;
+  }
+  throw new Error('queue did not drain');
+}
+const command = (tenantId: string) => ({ tenantId, reason: 'move', ...OPS, clock, registry: deps.registry });
+const open = (tenantId: string) => endMaintenance(t.db, command(tenantId));
+async function takeExport(c: Clinic): Promise<string> {
+  const { id } = await t.db.withTenant(c.tenantId, (tx) =>
+    requestExport(
+      tx,
+      { registry: deps.registry, clock },
+      { membershipId: c.memberId, correlationId: uuidv7() },
+    ),
+  );
+  await drain();
+  return id;
+}
+async function target(): Promise<string> {
+  const { tenantId } = await makeTenant(t.db, `Connections target ${++seq}`, 'AE');
+  await startMaintenance(t.db, command(tenantId));
+  return tenantId;
+}
+const move = (from: string, exportId: string, to: string) =>
+  moveTenant(
+    { db: t.db, clock, registry: deps.registry, files },
+    { fromTenantId: from, exportId, toTenantId: to, confirm: true, ...OPS },
+  );
+/** exported, closed and moved */
+async function moved(c: Clinic): Promise<string> {
+  const exportId = await takeExport(c);
+  await startMaintenance(t.db, command(c.tenantId));
+  const to = await target();
+  await move(c.tenantId, exportId, to);
+  return to;
+}
+const keysOf = (c: Clinic) => ({
+  whatsapp: [{ id: c.wa, apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }],
+  pages: [{ id: c.page, token: FAKE_TOKEN }],
+});
+const step = (c: Clinic, to: string, confirm = true) => ({ from: c.tenantId, to, confirm, ...OPS });
+const prepare = (c: Clinic, to: string, keys = keysOf(c), confirm = true) =>
+  prepareKeys(deps, { ...step(c, to, confirm), keys });
+const release = (
+  c: Clinic,
+  to: string,
+  o: { side?: 'source' | 'target'; leave?: string[]; dry?: boolean } = {},
+) => releaseConnections(deps, { ...step(c, to, !o.dry), side: o.side ?? 'source', leave: o.leave ?? [] });
+const connect = (c: Clinic, to: string, o: { leave?: string[]; dry?: boolean } = {}) =>
+  connectTarget(deps, { ...step(c, to, !o.dry), leave: o.leave ?? [] });
+const confirm = (c: Clinic, to: string) => confirmGap(deps, step(c, to));
+const codeOf = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+    return 'ok';
+  } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code !== 'string') throw e;
+    return code;
+  }
+};
+const rows = async (q: string, p: unknown[] = []) => (await root.query(q, p)).rows;
+const activeRoutes = (tenantId: string) =>
+  rows(
+    "select external_id from inbound.route where tenant_id = $1 and status = 'active' and system in ('gallabox_channel','meta_leadgen') order by 1",
+    [tenantId],
+  ).then((r) => r.map((x) => x.external_id));
+/** everything outside a tenant holds: connections, routes, requests and the secrets that are alive */
+async function outside(tenantId: string): Promise<string> {
+  const wa = await rows('select * from inbound.whatsapp_connection where tenant_id = $1 order by id', [
+    tenantId,
+  ]);
+  const pg = await rows('select * from inbound.meta_page_connection where tenant_id = $1 order by id', [
+    tenantId,
+  ]);
+  const rt = await rows('select * from inbound.route where tenant_id = $1 order by id', [tenantId]);
+  const alive = [...wa, ...pg].map((r) => secrets.live.has(r.secret_ref));
+  return JSON.stringify([wa, pg, rt, alive]);
+}
+/** secrets named by nothing but ended or removed rows, and live rows without their secret */
+async function strays(tenantId: string): Promise<string[]> {
+  const live = await rows(
+    `select secret_ref as r from inbound.whatsapp_connection where tenant_id = $1 and status <> 'removed'
+     union all select secret_ref from inbound.meta_page_connection where tenant_id = $1 and status in ('active','paused')`,
+    [tenantId],
+  );
+  const dead = await rows(
+    `select secret_ref as r from inbound.whatsapp_connection where tenant_id = $1 and status = 'removed' and secret_ref is not null
+     union all select secret_ref from inbound.meta_page_connection where tenant_id = $1 and status not in ('active','paused')
+     union all select secret_ref from inbound.connection_request where tenant_id = $1 and status = 'pending'
+     union all select secret_ref from inbound.meta_page_request where tenant_id = $1 and status = 'pending'`,
+    [tenantId],
+  );
+  return [
+    ...live.filter((x) => !secrets.live.has(x.r)).map(() => 'missing'),
+    ...dead.filter((x) => secrets.live.has(x.r)).map(() => 'left'),
+  ];
+}
+const deletes = () => gallabox.requests.filter((r) => r.method === 'DELETE').length;
+const inbox = (tenantId: string) =>
+  rows(
+    "select vendor_event_id as id, processed, lead_outcome from inbound.inbox where tenant_id = $1 and system = 'meta_leadgen' order by vendor_event_id",
+    [tenantId],
+  );
+
+// ====================================================================================================================
+describe('the way through', () => {
+  it('number, Page, Locations, template purposes and leads arrive in the new tenant; nobody else is touched; the clinic opens only after the gap is confirmed, sends nothing by it, and a lead of the gap arrives once', async () => {
+    const other = await clinic();
+    const c = await clinic();
+    const known = await lead(c, { made: true });
+    const erased = await lead(c, { made: false });
+    const exportId = await takeExport(c);
+    const late = await lead(c, { made: true }); // processed in the old clinic after the export
+    const waiting = await lead(c, { made: false, processed: false }); // came, was never processed
+    await startMaintenance(t.db, command(c.tenantId));
+    const to = await target();
+    await move(c.tenantId, exportId, to);
+    // changed in the old clinic after the export: the export counts, not the live row
+    await root.query('set session_replication_role = replica');
+    await root.query(
+      "update inbound.whatsapp_template set platform_category = 'marketing' where tenant_id = $1",
+      [c.tenantId],
+    );
+    await root.query('set session_replication_role = origin');
+    serve(c, ['reminder', 'brand_new']);
+    const third = await outside(other.tenantId);
+    const before = await outside(c.tenantId);
+    const messages = gallabox.messages.size;
+
+    // the move alone released nothing, and dry runs write nothing
+    expect(await activeRoutes(c.tenantId)).toEqual([c.pageId, c.channelId].sort());
+    expect(await prepare(c, to, keysOf(c), false)).toMatchObject([{ keys: 'missing' }, { keys: 'missing' }]);
+    expect(await codeOf(release(c, to, { dry: true }))).toBe('keys_missing');
+    expect(await prepare(c, to)).toMatchObject([
+      { id: c.wa, what: 'whatsapp', keys: 'checked' },
+      { id: c.page, what: 'page', keys: 'checked' },
+    ]);
+    expect(await release(c, to, { dry: true })).toMatchObject({ dryRun: true, gapStartedAt: null });
+    expect(await outside(c.tenantId)).toBe(before);
+    expect(await codeOf(connect(c, to))).toBe('nothing_released');
+
+    const stored = await inbox(c.tenantId);
+    clock.advance(1000);
+    const gapStart = clock.now();
+    expect(await release(c, to)).toMatchObject({
+      complete: true,
+      byHand: [],
+      gapStartedAt: gapStart,
+      connections: [{ outcome: 'released' }, { outcome: 'released' }],
+    });
+    expect(await activeRoutes(c.tenantId)).toEqual([]);
+    expect(await strays(c.tenantId)).toEqual([]);
+    expect(await inbox(c.tenantId)).toEqual(stored); // what waited still waits, unprocessed
+    expect(await codeOf(open(to))).toBe('connection_gap_open');
+    expect(await codeOf(confirm(c, to))).toBe('gap_not_ended');
+
+    clock.advance(HOUR);
+    const inGap = `8${known.slice(1)}`;
+    meta.harness(undefined as never).seedLead({
+      leadId: inGap,
+      formId: c.formId,
+      createdAt: clock.now(),
+      adId: null,
+      adsetId: null,
+      campaignId: null,
+      isOrganic: true,
+      answers: [
+        { key: 'full_name', values: ['Synthetic Gap'] },
+        { key: 'phone_number', values: ['+971500009911'] },
+      ],
+      consents: [],
+    });
+    const r = await connect(c, to);
+    expect(r).toMatchObject({
+      complete: true,
+      gapStartedAt: gapStart,
+      gapEndedAt: clock.now(),
+      openBefore: new Date(gapStart.getTime() + 48 * HOUR),
+      whatsapp: [
+        {
+          id: c.wa,
+          outcome: 'connected',
+          locations: 1,
+          purposesRead: true,
+          withoutPurpose: ['brand_new (en)'],
+        },
+      ],
+      pages: [
+        { id: c.page, outcome: 'connected', leads: { marked: 1, leftToSweep: 1, maybeErased: 1, lost: [] } },
+      ],
+    });
+    expect(await activeRoutes(to)).toEqual([c.pageId, c.channelId].sort());
+    expect(await strays(to)).toEqual([]);
+    expect(
+      await rows(
+        `select t.template_name, t.platform_category, t.awaiting_platform_category as waits, t.meta_status, t.meta_category
+           from inbound.whatsapp_template t join inbound.whatsapp_connection c on c.id = t.connection_id and c.tenant_id = t.tenant_id
+          where t.tenant_id = $1 and c.status = 'active' order by 1`,
+        [to],
+      ),
+    ).toEqual([
+      expect.objectContaining({ template_name: 'brand_new', waits: true }),
+      {
+        template_name: 'reminder',
+        platform_category: 'transactional',
+        waits: false,
+        meta_status: 'APPROVED',
+        meta_category: 'UTILITY',
+      },
+    ]);
+    expect(await inbox(to)).toEqual([{ id: known, processed: true, lead_outcome: 'created' }]);
+
+    // again: nothing is connected, marked or released twice
+    const webhooks = gallabox.webhooks.size;
+    expect(await connect(c, to)).toMatchObject({ complete: true });
+    expect(await release(c, to)).toMatchObject({ complete: true, connections: [] });
+    expect(gallabox.webhooks.size).toBe(webhooks);
+    expect(await inbox(to)).toHaveLength(1);
+
+    expect(await codeOf(open(to))).toBe('connection_gap_open');
+    await confirm(c, to);
+    expect(await outside(other.tenantId)).toBe(third);
+    await open(to);
+    for (let h = 0; h < 3; h++) {
+      await drain();
+      clock.advance(HOUR);
+    }
+    await drain();
+    const made = await rows(
+      'select meta_lead_id as id, count(*)::int as n from inquiry.first_touch_identifier where tenant_id = $1 group by 1',
+      [to],
+    );
+    // the late, the waiting and the gap lead came by the sweep, once; the marked one was not made again. The lead without an
+    // Inquiry comes back too: the open case of M12-02f
+    expect(new Map(made.map((x) => [x.id, x.n]))).toEqual(
+      new Map([late, waiting, inGap, erased].map((id) => [id, 1])),
+    );
+    expect(gallabox.messages.size).toBe(messages);
+  }, 120_000);
+
+  it('a paused number stays paused, and a connection given up is not connected and does not keep the clinic closed', async () => {
+    const c = await clinic();
+    await setConnectionPaused(deps.whatsapp as ConnectDeps, c.tenantId, c.wa, true);
+    const to = await moved(c);
+    serve(c);
+    await prepare(c, to, { ...keysOf(c), pages: [] });
+    expect(await codeOf(release(c, to, { leave: [uuidv7()] }))).toBe('unknown_connection');
+    await release(c, to, { leave: [c.page] });
+    const r = await connect(c, to);
+    expect(r).toMatchObject({ complete: true, left: [c.page], pages: [] });
+    expect(await activeRoutes(to)).toEqual([c.channelId]);
+    expect(
+      await rows(
+        "select status from inbound.whatsapp_connection where tenant_id = $1 and status <> 'removed'",
+        [to],
+      ),
+    ).toEqual([{ status: 'disabled' }]);
+    expect(await codeOf(connect(c, to, { leave: [c.wa] }))).toBe('already_connected');
+    await confirm(c, to);
+    expect(await codeOf(open(to))).toBe('ok');
+  }, 60_000);
+});
+
+describe('refused before anything is released', () => {
+  it('not a finished move, a sandbox, keys that do not work, work in flight, an opened target, a cancelled move', async () => {
+    const c = await clinic();
+    const to = await target();
+    expect(await codeOf(prepare(c, to))).toBe('not_moved');
+    expect(await codeOf(release(c, to))).toBe('not_moved');
+    const box = await makeSandbox(t.db, 'Connections sandbox');
+    expect(await codeOf(release(c, box.tenantId))).toBe('sandbox_tenant');
+    expect(await codeOf(connectUnite(deps, { ...step(c, box.tenantId), keys: [], newKeys: false }))).toBe(
+      'sandbox_tenant',
+    );
+    const exportId = await takeExport(c);
+    await startMaintenance(t.db, command(c.tenantId));
+    await move(c.tenantId, exportId, to);
+    serve(c);
+    const before = await outside(c.tenantId);
+    const gone = deletes();
+
+    // the load is not finished: the old clinic's runs and messages may not have been ended
+    await root.query('set session_replication_role = replica');
+    await root.query('update platform.tenant set move_loaded_at = null where id = $1', [to]);
+    expect(await codeOf(release(c, to))).toBe('move_unfinished');
+    await root.query('update platform.tenant set move_loaded_at = $1 where id = $2', [clock.now(), to]);
+
+    // wrong keys: refused, removed again, and the row that named them is ended
+    const bad = { ...keysOf(c), whatsapp: [{ id: c.wa, apiKey: 'wrong', apiSecret: 'wrong' }] };
+    expect(await prepare(c, to, bad)).toMatchObject([{ keys: 'check_failed' }, { keys: 'checked' }]);
+    expect(await codeOf(release(c, to))).toBe('keys_missing');
+    await prepare(c, to);
+    // good when stored, refused now
+    gallabox.failAllWith = 401;
+    expect(await codeOf(release(c, to))).toBe('keys_check_failed');
+    gallabox.failAllWith = undefined;
+
+    await root.query(
+      `insert into platform.work_item (tenant_id, kind, pool, priority, state, not_before, claimed_by, lease_until, correlation_id)
+       select tenant_id, kind, pool, priority, 'claimed', not_before, 'w', $2, correlation_id
+         from platform.work_item where tenant_id = $1 limit 1`,
+      [c.tenantId, new Date(clock.now().getTime() + HOUR)],
+    );
+    expect(await codeOf(release(c, to))).toBe('work_in_flight');
+    expect(await codeOf(connect(c, to))).toBe('nothing_released'); // no gap was started by a refused release
+    await root.query("update platform.work_item set state = 'dropped' where tenant_id = $1", [c.tenantId]);
+
+    await root.query('update platform.tenant set mode_changes = mode_changes + 1 where id = $1', [to]);
+    expect(await codeOf(release(c, to))).toBe('target_opened');
+    await root.query('update platform.tenant set mode_changes = mode_changes - 1 where id = $1', [to]);
+    await root.query('set session_replication_role = origin');
+
+    expect(await codeOf(release(c, to, { side: 'target' }))).toBe('not_cancelled');
+    await cancelMove(
+      { db: t.db, clock },
+      { fromTenantId: c.tenantId, toTenantId: to, confirm: true, ...OPS },
+    );
+    expect(await codeOf(release(c, to))).toBe('move_cancelled');
+    expect(await outside(c.tenantId)).toBe(before);
+    expect(deletes()).toBe(gone);
+  }, 60_000);
+});
+
+describe('stopped, failed or run twice', () => {
+  it('release: a provider that fails keeps the number and says so; a secret left behind goes with the next run; nothing is asked twice', async () => {
+    const c = await clinic();
+    const to = await moved(c);
+    serve(c);
+    await prepare(c, to);
+    const real = (deps.whatsapp as ConnectDeps).openChannel;
+    const start = deletes();
+    (deps.whatsapp as ConnectDeps).openChannel = (ref, at) => ({
+      ...real(ref, at),
+      removeWebhook: async () => {
+        throw new Error('provider down (injected)');
+      },
+    });
+    try {
+      expect(await release(c, to)).toMatchObject({
+        complete: false,
+        connections: [
+          { id: c.wa, outcome: 'provider_failed' },
+          { id: c.page, outcome: 'not_tried' },
+        ],
+      });
+    } finally {
+      (deps.whatsapp as ConnectDeps).openChannel = real;
+    }
+    expect(await activeRoutes(c.tenantId)).toEqual([c.pageId, c.channelId].sort());
+    expect(await connect(c, to)).toMatchObject({
+      complete: false,
+      whatsapp: [{ outcome: 'still_in_old_clinic' }],
+      pages: [{ outcome: 'still_in_old_clinic' }],
+    });
+    expect(await codeOf(open(to))).toBe('connection_gap_open');
+
+    // removed at the provider and here, but the secret store stops
+    secrets.stopRemove = true;
+    await release(c, to).catch(() => undefined);
+    await release(c, to);
+    expect(await activeRoutes(c.tenantId)).toEqual([]);
+    expect(await strays(c.tenantId)).toEqual([]);
+    expect(deletes()).toBe(start + 1);
+    expect(await connect(c, to)).toMatchObject({ complete: true });
+  }, 60_000);
+
+  it('prepare-keys: stopped between the row and the value, the next run cleans up; keys in use by another run are not taken away', async () => {
+    const c = await clinic();
+    const to = await moved(c);
+    serve(c);
+    secrets.stopPut = true;
+    await expect(prepare(c, to)).rejects.toThrow('stopped');
+    await prepare(c, to);
+    const pending = () =>
+      rows("select id from inbound.connection_request where tenant_id = $1 and status = 'pending'", [to]);
+    expect(await pending()).toHaveLength(1);
+    await release(c, to);
+    // two runs at the same moment: one connects, the other must not delete the keys the connection lives on
+    const both = await Promise.allSettled([connect(c, to), connect(c, to)]);
+    expect(both.some((x) => x.status === 'fulfilled')).toBe(true);
+    clock.advance(3 * 60_000);
+    expect(await connect(c, to)).toMatchObject({ complete: true });
+    expect(await pending()).toEqual([]);
+    expect(await strays(to)).toEqual([]);
+    expect(await activeRoutes(to)).toEqual([c.pageId, c.channelId].sort());
+  }, 60_000);
+
+  it('connect-target: stopped after the claim, before the webhook: undone and asked for keys, never a second webhook', async () => {
+    const c = await clinic();
+    const to = await moved(c);
+    serve(c);
+    await prepare(c, to);
+    await release(c, to);
+    const hooks = gallabox.webhooks.size;
+    const digest = randomBytes(32).toString('hex');
+    const [req] = await rows(
+      "select secret_ref from inbound.connection_request where tenant_id = $1 and status = 'pending'",
+      [to],
+    );
+    await t.db.withConnector(to, async (tx) => {
+      await connectRoute(tx, 'gallabox_channel', c.channelId);
+      const routeId = await connectRoute(tx, 'gallabox', digest);
+      await tx.db
+        .insertInto('inbound.whatsapp_connection')
+        .values({
+          route_id: routeId,
+          provider: 'gallabox',
+          display_phone: '+971 4 000 1205',
+          provider_account_id: FAKE_ACCOUNT,
+          provider_channel_id: c.channelId,
+          webhook_token_digest: digest,
+          secret_ref: req.secret_ref,
+          last_event_at: clock.now(),
+        })
+        .execute();
+    });
+    expect(await connect(c, to)).toMatchObject({ complete: false, whatsapp: [{ outcome: 'keys_needed' }] });
+    expect(await strays(to)).toEqual([]);
+    expect(await prepare(c, to)).toMatchObject([{ keys: 'checked' }, { keys: 'connected' }]);
+    expect(await connect(c, to)).toMatchObject({ complete: true });
+    expect(gallabox.webhooks.size).toBe(hooks + 1);
+  }, 60_000);
+
+  it('a number another tenant took meanwhile is refused as unavailable and that tenant keeps it; after 48 hours leads that nothing brings are listed', async () => {
+    const c = await clinic();
+    await lead(c, { made: false, processed: false });
+    const to = await moved(c);
+    serve(c);
+    await prepare(c, to);
+    await release(c, to);
+    const { tenantId: taker } = await makeTenant(t.db, `Taker ${++seq}`, 'AE');
+    await connectWa(taker, c.channelId);
+    const theirs = await outside(taker);
+    clock.advance(50 * HOUR);
+    const r = await connect(c, to);
+    expect(r).toMatchObject({ complete: false, whatsapp: [{ outcome: 'channel_unavailable' }] });
+    expect(r.pages[0]?.leads?.lost).toHaveLength(1);
+    expect(r.openBefore.getTime()).toBeLessThan(clock.now().getTime());
+    expect(await outside(taker)).toBe(theirs);
+    expect(await strays(to)).toEqual([]);
+  }, 60_000);
+});
+
+describe('after a cancelled move', () => {
+  it('the new tenant gives back what it holds, and the old clinic connects the same number and Page again', async () => {
+    const c = await clinic();
+    const to = await moved(c);
+    serve(c);
+    await prepare(c, to);
+    await release(c, to);
+    await connect(c, to);
+    await cancelMove(
+      { db: t.db, clock },
+      { fromTenantId: c.tenantId, toTenantId: to, confirm: true, ...OPS },
+    );
+    expect(await codeOf(connect(c, to))).toBe('move_cancelled');
+    expect(await release(c, to, { side: 'target' })).toMatchObject({ complete: true });
+    expect(await activeRoutes(to)).toEqual([]);
+    expect(await strays(to)).toEqual([]);
+    await connectWa(c.tenantId, c.channelId);
+    await connectPage(c.tenantId, c.pageId);
+    expect(await activeRoutes(c.tenantId)).toEqual([c.pageId, c.channelId].sort());
+    expect(await codeOf(open(c.tenantId))).toBe('ok');
+  }, 60_000);
+});
+
+describe('the Unite connection', () => {
+  it('is made under the same id with new keys and the same Locations, once; a run that stopped is finished; keys can be replaced', async () => {
+    const c = await clinic();
+    const oldRef = await secrets.put('unite_connection', JSON.stringify({ app_id: 'a', app_key: 'old' }));
+    const id = await t.db.withTenant(c.tenantId, async (tx) => {
+      const conn = await createConnection(ctxOf(tx), {
+        name: 'Unite',
+        environment: 'sandbox',
+        credentialRef: oldRef,
+      });
+      await bindLocation(ctxOf(tx), conn.id, { locationId: c.locationId, externalClinicId: '101' });
+      return conn.id;
+    });
+    const to = await moved(c);
+    const run = (keys: { id: string; app_id: string; app_key: string }[], newKeys = false, yes = true) =>
+      connectUnite(deps, { ...step(c, to, yes), keys, newKeys });
+    const key = { id, app_id: 'a', app_key: 'new' };
+    const refOf = async (): Promise<SecretRef> =>
+      (await rows('select credential_ref as r from platform.unite_connection where tenant_id = $1', [to]))[0]
+        ?.r;
+    expect(await run([key], false, false)).toMatchObject([{ connection: 'ready' }]);
+    expect(await run([])).toMatchObject([{ connection: 'keys_needed' }]);
+    expect(await refOf()).toBeUndefined();
+    expect(await codeOf(run([{ ...key, id: uuidv7() }]))).toBe('unknown_connection');
+
+    secrets.stopPut = true; // between the row and the value
+    await expect(run([key])).rejects.toThrow('stopped');
+    const done = [{ id, connection: 'connected', locations: [{ id: c.locationId, outcome: 'bound' }] }];
+    expect(await run([key], true)).toEqual(done);
+    expect(await refOf()).not.toBe(oldRef);
+    expect(JSON.parse(await secrets.reveal(await refOf()))).toEqual({ app_id: 'a', app_key: 'new' });
+    expect(await run([])).toMatchObject([
+      { connection: 'connected', locations: [{ outcome: 'already_bound' }] },
+    ]);
+    await run([{ ...key, app_key: 'newer' }], true);
+    expect(await secrets.reveal(await refOf())).toContain('newer');
+    expect(JSON.parse(await secrets.reveal(oldRef))).toEqual({ app_id: 'a', app_key: 'old' });
+    expect(
+      await rows(
+        'select id, fallback_service_id from platform.unite_connection where tenant_id = any($1) order by tenant_id',
+        [[c.tenantId, to]],
+      ),
+    ).toMatchObject([{ id }, { id }]);
+    expect(await rows('select type from platform.business_event where tenant_id = $1', [to])).toEqual([]);
+  }, 60_000);
+});
