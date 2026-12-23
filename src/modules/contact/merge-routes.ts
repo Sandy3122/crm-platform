@@ -7,7 +7,13 @@ import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
-import { type ContactCtx, type ContactRecord, getContact, inactiveProblem } from './commands.ts';
+import {
+  type ContactCtx,
+  type ContactRecord,
+  erasedProblem,
+  getContact,
+  inactiveProblem,
+} from './commands.ts';
 import {
   cancelMerge,
   confirmMerge,
@@ -92,6 +98,12 @@ export function registerMergeRoutes(app: FastifyInstance, pipeline: Pipeline, de
     const m = await getMergeRequest(p.tx, id);
     if (!m) throw new ProblemError('not_found');
     const recs = [await visible(p, m.loserId, correlationId), await visible(p, m.survivorId, correlationId)];
+    // once the ledger has let go of an erased side, the request that names it answers like an unknown one too
+    for (const rec of recs)
+      if (rec.status === 'erased') {
+        const problem = await erasedProblem(p.tx, clock, rec.id);
+        if (problem.code === 'not_found') throw problem;
+      }
     if (manage)
       for (const rec of recs) await p.access.require('contacts.manage', rec.locationId ?? undefined);
     const canManage = recs.every((rec) => grants.has('contacts.manage', rec.locationId ?? undefined));
@@ -130,6 +142,9 @@ export function registerMergeRoutes(app: FastifyInstance, pipeline: Pipeline, de
       const r = await pipeline.runWrite(req, async (p) => {
         const loser = await visible(p, req.body.loser_id, req.id);
         const survivor = await visible(p, req.body.survivor_id, req.id);
+        // before the permission: a 403 for an erased Contact would tell that the id was once a real person
+        for (const rec of [loser, survivor])
+          if (rec.status === 'erased') throw await erasedProblem(p.tx, clock, rec.id);
         for (const rec of [loser, survivor])
           await p.access.require('contacts.manage', rec.locationId ?? undefined);
         for (const rec of [loser, survivor]) {
