@@ -33,7 +33,8 @@ export async function waitingMessages(tx: TenantTx): Promise<WaitingMessage[]> {
   return r.rows.flatMap(({ id, event_type, payload }) => {
     if (event_type === DELIVERY_NOTICE) {
       const n = readDeliveryNotice(payload);
-      const a = n?.status === 'failed' ? attempts.get(n.attemptId) : undefined;
+      if (!n) return [{ id, phone: null }]; // it cannot be read: a person looks at it
+      const a = n.status === 'failed' ? attempts.get(n.attemptId) : undefined;
       return a?.untold ? [{ id, phone: null, failed: { bookingId: a.bookingId } }] : [];
     }
     const event = parseGallaboxInbound(payload);
