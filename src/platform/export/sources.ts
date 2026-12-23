@@ -7,6 +7,7 @@
 //  * WhatsApp connections: the webhook token digest, the secret reference, the routes and the provider webhook id;
 //  * Unite booking links: the free-text visit type (M11-13);
 //  * operational and derived tables (work items, idempotency, the change feed, rollups, search, the typed index).
+import { sql } from '../db/index.ts';
 import { type ExportSource, tableSource } from './core.ts';
 
 export const platformExportSources: readonly ExportSource[] = [
@@ -88,6 +89,32 @@ export const platformExportSources: readonly ExportSource[] = [
       'key_rotated_at',
       'created_at',
       'disabled_at',
+    ],
+  }),
+  // M12-12b: the host name only. The rest of the address can hold a token of the receiver; the keys never leave
+  tableSource({
+    entity: 'webhook_endpoints',
+    table: 'platform.webhook_endpoint',
+    columns: [
+      'id',
+      'service_client_id',
+      'name',
+      'host',
+      'signature_scheme',
+      'state',
+      'created_at',
+      'updated_at',
+    ],
+    where: sql<boolean>`t.deleted_at is null`,
+  }),
+  tableSource({
+    entity: 'webhook_subscriptions',
+    table: 'platform.webhook_subscription',
+    columns: ['endpoint_id', 'resource_type', 'change_type'],
+    key: [
+      { column: 'endpoint_id', type: 'uuid' },
+      { column: 'resource_type', type: 'text' },
+      { column: 'change_type', type: 'text' },
     ],
   }),
   tableSource({
