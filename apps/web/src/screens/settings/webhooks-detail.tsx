@@ -9,7 +9,7 @@
 //   buttons only follow the state the API reported.
 import { useQueryClient } from '@tanstack/react-query';
 import { KeyRound, Pencil, Play, RefreshCw, Send, Trash2 } from 'lucide-react';
-import { type Ref, useMemo, useRef, useState } from 'react';
+import { type Ref, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
 import { RecordSection } from '@/components/patterns/record-page';
@@ -83,7 +83,10 @@ import {
 export const LIST_PATH = '/settings/developers/webhooks';
 
 export function EndpointView({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadingElement> }) {
-  const query = useEndpoint(id);
+  // true from the confirmation of a delete until it is refused or the page has left: the reads of this webhook stop,
+  // because they would answer "not found" behind the open dialog
+  const [deleting, setDeleting] = useState(false);
+  const query = useEndpoint(id, !deleting);
   if (query.status !== 'success') {
     return (
       <SettingsPage
@@ -102,15 +105,35 @@ export function EndpointView({ id, headingRef }: { id: string; headingRef: Ref<H
       </SettingsPage>
     );
   }
-  return <Loaded endpoint={query.data} headingRef={headingRef} />;
+  return (
+    <Loaded endpoint={query.data} headingRef={headingRef} deleting={deleting} setDeleting={setDeleting} />
+  );
 }
 
 type Asking = 'delete' | 'rotate' | 'overlap' | null;
 
-function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<HTMLHeadingElement> }) {
+function Loaded({
+  endpoint,
+  headingRef,
+  deleting,
+  setDeleting,
+}: {
+  endpoint: Endpoint;
+  headingRef: Ref<HTMLHeadingElement>;
+  deleting: boolean;
+  setDeleting: (deleting: boolean) => void;
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const health = useHealth(endpoint.id);
+  const health = useHealth(endpoint.id, !deleting);
+  // false once the page has been left (someone went elsewhere while the delete was sent)
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const clients = useServiceClients();
   const clientName = clients.data?.find((c) => c.id === endpoint.service_client_id)?.name ?? null;
   const clientsLoading = clients.status === 'pending';
@@ -248,7 +271,7 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
           ))}
         </ul>
       </RecordSection>
-      <Deliveries endpoint={endpoint} />
+      <Deliveries endpoint={endpoint} enabled={!deleting} />
 
       <FormSheet
         open={editing}
@@ -284,23 +307,22 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
         destructive
         write={deleteWrite}
         onConfirm={() => {
-          // The write reads this webhook's queries (it, its health, its deliveries) again, and they would answer "not
-          // found". They stop for the length of the delete; if it is refused they go on.
-          const own = [ROOT, endpoint.id];
-          queryClient.setQueryDefaults(own, { enabled: false });
+          // The write reads this webhook's queries again, and they would answer "not found" behind the open dialog:
+          // they stop from here until the delete is refused or the page has left.
+          setDeleting(true);
           void deleteWrite.submit({}).then((done) => {
             if (!done) {
-              queryClient.setQueryDefaults(own, { enabled: true });
+              setDeleting(false);
               return;
             }
             setAsking(null);
             toast(t('settings.webhooks.deleted', 'Webhook deleted'));
             // The list on screen is read again only later: take the row out of it now, so no link points at the gone
-            // webhook (focus then goes to the page heading). Its own queries stay stopped and are cleared with the page.
+            // webhook (focus then goes to the page heading).
             queryClient.setQueryData<Endpoint[]>([ROOT, 'list'], (rows) =>
               rows?.filter((e) => e.id !== endpoint.id),
             );
-            void navigate(LIST_PATH);
+            if (open.current) void navigate(LIST_PATH);
           });
         }}
       />
@@ -744,10 +766,10 @@ function ConnectionSection({
 
 const FILTERS = ['', 'waiting', 'sending', 'delivered', 'dead', 'dropped'] as const;
 
-function Deliveries({ endpoint }: { endpoint: Endpoint }) {
+function Deliveries({ endpoint, enabled }: { endpoint: Endpoint; enabled: boolean }) {
   const [filter, setFilter] = useState('');
   const filterBox = useRef<HTMLDivElement>(null);
-  const list = useDeliveries(endpoint.id, filter);
+  const list = useDeliveries(endpoint.id, filter, enabled);
   const now = Date.now();
   const columns = useMemo<ColumnDef<Delivery>[]>(
     () => [
@@ -758,16 +780,16 @@ function Deliveries({ endpoint }: { endpoint: Endpoint }) {
         cell: ({ row }) => when(row.original.last_attempt_at ?? row.original.created_at),
       },
       {
-        id: 'message',
-        header: t('settings.webhooks.deliveries.col.message', 'Message'),
-        enableSorting: false,
-        cell: ({ row }) => messageWord(row.original),
-      },
-      {
         id: 'result',
         header: t('settings.webhooks.deliveries.col.result', 'Result'),
         enableSorting: false,
         cell: ({ row }) => <Result delivery={row.original} />,
+      },
+      {
+        id: 'message',
+        header: t('settings.webhooks.deliveries.col.message', 'Message'),
+        enableSorting: false,
+        cell: ({ row }) => messageWord(row.original),
       },
       {
         id: 'actions',
