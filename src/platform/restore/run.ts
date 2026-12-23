@@ -69,6 +69,7 @@ import {
 } from '../tenancy/restore-marker.ts';
 import { recordVisitsLoaded } from '../unite/after-restore.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import { carryErasures, refuseErasuresLeft } from './carry-erasures.ts';
 import {
   byDue,
   checkSinks,
@@ -84,6 +85,7 @@ import { applyStep, checkStepOrder, type DataMigrationStep, dataMigrationsFor } 
 import { closeMoveSource, type DiscardOutbox, refuseWorkInFlight, type SourceEnded } from './moved-source.ts';
 import {
   erasedSinceLoaded,
+  erasureKeys,
   type LoadedSenders,
   noteLoadedSenders,
   refuseUnfitSenderKey,
@@ -546,7 +548,8 @@ async function refuseKnownLater(
     const ownersOf = s.owners?.(rows);
     return ownersOf && (rows.get(s.entity) ?? []).some((row) => ownersOf(row).senders.length > 0);
   });
-  if (hasSenders)
+  // a move copies every erasure of the source, so its key must fit whatever is loaded (M12-02f)
+  if (hasSenders || r.mode === 'move')
     for (const id of new Set([r.source, r.target])) await db.withTenant(id, refuseUnfitSenderKey);
   await db.withTenant(r.target, async (tx) => {
     // a value the column cannot hold is refused by its code only, as in a batch
@@ -848,9 +851,12 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const rebuilt: string[] = [];
   let callList: BookingToCall[] | null = null;
   let marked = false;
+  let carried: { entries: number; prints: number } | null = null;
   // counted again now: the old clinic's Page can bring a lead while the load runs
   const leftBehind = move ? await entriesLeft(db, r) : null;
   if (runMark) {
+    // M12-02f: the erasures first, then the look for loaded rows of erased people: who is erased after the copy is found below
+    if (move) carried = await carryErasures(db, r, erasureKeys(), (tx) => holdMaintenance(tx, r.target));
     // a move: the source's ledger is read once more after the last batch (the source's ledger cannot be read inside the
     // target's transaction). An id erased in the source while the move ran, already loaded: refused, no marker.
     if (move) {
@@ -862,6 +868,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       }
       if (await db.withTenant(r.source, (tx) => erasedSinceLoaded(tx, loadedSenders)))
         throw new RestoreRefused('source_erased_during_move');
+      await refuseErasuresLeft(db, r);
     }
     // the derived data, once, after the last batch: in one target transaction under the maintenance check
     if (rebuilds.length > 0)
@@ -890,6 +897,10 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         ...perEntity,
         erased_records_skipped: erasedRecords.size,
         bookings_to_call: callList.length,
+        // rows, never people (PADR-042 amendment 1)
+        ...(carried
+          ? { erasure_entries_copied: carried.entries, erasure_fingerprint_rows_copied: carried.prints }
+          : {}),
         // M12-04: what stayed behind unprocessed, and whether the operator accepted it (1) in a move
         ...(waiting
           ? Object.fromEntries(WAITING_CHANNELS.map((c) => [`waiting_${c}`, Number(waiting[c])]))

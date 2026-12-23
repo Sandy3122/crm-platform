@@ -85,6 +85,8 @@ export type RestoreRefusal =
    * set (PADR-029), and every later run refuses too (M12-02f). The way out is to cancel and move into a new tenant
    */
   | 'source_erased_during_move'
+  /** M12-02f: the old clinic of a move holds an erasure this tenant does not know: run the move again, which copies it */
+  | 'erasures_not_copied'
   /** M12-02h: a wait for another command's lock, or a slow statement, reached the limit: nothing of that step was written */
   | 'waited_too_long'
   /** M12-04: people were erased here, but the fingerprint key (or the version of it they were written with) is not configured, so their numbers cannot be recognised */
