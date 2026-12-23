@@ -878,11 +878,15 @@ How it works:
 
 Measured with `tools/dev/measure-restore.ts 22700` (one busy machine; 22,700 threads and visits, about 499,000 rows; Node's heap limited to 2 GB): move 97
 seconds, the same move again 25 seconds, 1.2 GB at the peak. A visit now counts two rows more towards the limit of 500,000. The limit stays.
+A clinic that is mostly visits (`tools/dev/measure-restore.ts 1000 ascii 160 60`: 60,000 visits of 20 doctors, about 317,000 rows): the first try stopped with `waited_too_long`. The rebuild of
+"who treats whom" read all visits of a doctor for every patient of that doctor, which no load had to do before it brought the doctors of the visits. It now reads each visit once
+(`src/platform/relationship/index.ts`; the change after a single visit works as before). After that: move 65 seconds, the same move again 13 seconds, 0.8 GB at the peak.
 
 `test/restore-stopped.test.ts` still stops at every type, at its start and inside its second batch. The run after a stop loads all types of the same stage again, while the later
 types of that stage are missing. It leaves out the types of the stages before, because the time grew with the square of the number of types. The first run of each stage and the
 last two take every type. Every type of this task is also stopped inside its second batch, except `field_settings` and
-`sign_in_policy` (one row for each clinic); the test names them (`ONE_BATCH`). Many older types have one or two rows in the test clinic and are stopped at only, as before. TIMES_HERE
+`sign_in_policy` (one row for each clinic); the test names them (`ONE_BATCH`). Many older types have one or two rows in the test clinic and are stopped at only, as before. After a stop inside a second batch the finished types are compared too, not only the type
+that was stopped. The two tests: 26 and 27 seconds on a calm Mac, 68 and 29 on a busy one; the limit is 180.
 
 Known limits: a list or a sign-in rule the clinic made after an export that held none, and then lost, gives no CHECK line: nothing is loaded for a type without rows. The runbook says to
 look at both settings after every loss. The calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
