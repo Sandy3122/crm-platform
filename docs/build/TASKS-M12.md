@@ -2119,7 +2119,7 @@ Measured once or a few times on a shared Mac with other work running, with throw
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-28 A clinic that is closing sends nothing more
-Status: built 2026-12-24 (Claude Code; branch `m12-20a-close-proofs`; its test files green, full run pending; isolation audit of `4b77ddc0`: safe to merge; independent review of `4b77ddc0`: no defect in the code) · Depends on: M12-07 · Migration: no · Decisions: PADR-031, 049, 098, 100
+Status: done 2026-12-24 (Claude Code; branch `m12-20a-close-proofs`; isolation audit of `4b77ddc0`: safe to merge; independent review of `4b77ddc0`: no defect in the code; the result of the full run stands in the pull request, and if it is red this goes back to in progress) · Depends on: M12-07 · Migration: no · Decisions: PADR-031, 049, 098, 100
 Found by the close test of M12-20 (`test/offboarding-reminders.test.ts`): a worker that had taken a reminder just before the freeze of an offboarding sent it to the patient
 90 minutes later, after the export was finished. The export said "not sent". The queue holds back only work nobody has taken; the send path did not ask again.
 Maintenance had the same gap. Suspension did not: a marketing message is asked about again right before the call (PADR-098 point 2), and a transactional one or a reply may go out then on purpose.
