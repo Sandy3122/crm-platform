@@ -1212,3 +1212,8 @@ Owner decisions recorded:
     rows or 400 MB is refused before anything is read (loading in a stream is a later task). A later poll or lead can still bring
     back a person the old clinic erased: M12-02f, before any real move. What is sure to refuse a move (the erasure key, a Location name in
     use) is now asked before the old clinic is closed.
+113. **M12-05 built 2026-12-23, waiting for review (branch `m12-05-export-forms-history-links`, no migration).** The export (format 4) now holds website forms,
+    lead form questions and field maps, answers without a place, where each lead came from, links to visits, referrer, bulk and inactivity
+    changes, contact merges and deal links. A load starts none of them again; an older export still loads and says what is missing. A website form
+    goes on in the new tenant after a move. Each run of an export writes in its own folder, and step 4 of the offboarding and the
+    deletion read every file back first: a damaged export is refused and nothing is deleted.

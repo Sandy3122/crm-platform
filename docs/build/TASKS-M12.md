@@ -664,25 +664,55 @@ For M12-05: a lead or form still waiting in `inbound.inbox` at the export is not
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-05 Export and restore 3: forms, lead history, record links
-Status: todo · Depends on: M12-04 · Migration: no · Decisions: PADR-030, 029
+Status: built 2026-12-23, waiting for review (Claude Code; branch `m12-05-export-forms-history-links`; no migration) · Depends on: M12-04 · Migration: no · Decisions: PADR-030, 029
 Steps: sources and sinks for `forms`, `lead_history`, `record_links`. Preview and bulk-job rows are history only. For any of
 these tables that turns out to be an old copy or pure working state, move it to `NOT_CLINIC_RECORDS` with the reason.
-- [ ] Export, then move: the groups are equal in the target; no bulk job, form or stage change starts again.
-- [ ] Answers of an erased person are not exported and not loaded back. `first_touch_identifier` (advert and lead ids, no number) is
-  checked through its Inquiry.
-- [ ] A row whose parent is missing in the target is counted and skipped, never invented.
+Tests: F = `test/restore-forms-history.test.ts` (real export, move, erasure and queue; no provider), O = `test/offboarding.test.ts`, E = `test/export.test.ts`.
+- [x] Export, then move: the groups are equal in the target; no bulk job, form or stage change starts again. (F "every group is equal, also when the
+  load stopped before each of them")
+- [x] Answers of an erased person are not exported and not loaded back. `first_touch_identifier` (advert and lead ids, no number) is
+  checked through its Inquiry. (F "is not in the export, and is not loaded back" and "in place too")
+- [x] A row whose parent is missing in the target is counted and skipped, never invented. (F "a row whose parent is missing")
 **Required here: a finished export stays whole, and no clinic is deleted on a broken one** (medium; found in the M12-22 audit, older than
-that branch, not built). A worker that lost its claim can still finish the file it is writing and overwrite one file of an export another
-worker has completed. The download and the restore refuse that file. Offboarding does not notice: step 4 and the start of the deletion
-(`src/platform/tenancy/offboarding.ts`, `manifestDigest`) compare only the checksum of the manifest, so a clinic could be deleted while its
-only export cannot be used.
-- [ ] Offboarding step 4 and the deletion itself (before anything is removed) read every file the manifest lists back on the server and
-  compare its size and checksum. A missing or different file is refused with a clear code of its own; nothing is changed or deleted.
-- [ ] Each attempt of an export writes under its own folder (or an equal protection), so a finished export is never changed: a test lets
-  a stale run finish its file after another worker completed the export, and every file still matches the manifest.
-- [ ] (low) A file left behind by a worker that crashed between writing it and checking whether its export had ended goes with the
-  cleanup of that export.
+that branch). A worker that lost its claim could finish the file it was writing and overwrite one file of an export another
+worker had completed; step 4 and the start of the deletion compared only the checksum of the manifest.
+- [x] Offboarding step 4 and the deletion itself (before anything is removed) read every file the manifest lists back on the server and
+  compare its size and checksum. A missing or different file is refused with `export_damaged`; nothing is changed or deleted. (O "a file
+  missing, shortened, exchanged or altered on disk")
+- [x] Each attempt of an export writes under its own folder, so a finished export is never changed. (E "a stale run that finishes its file")
+- [x] (low) A file left behind by a worker that crashed between writing it and checking whether its export had ended goes with the
+  cleanup of that export. (E "a file finished by a worker that died before it could look")
 Reviewers: isolation-auditor.
+
+Where this text did not fit the code, and what was done:
+- **A Meta lead form belongs to a Page connection, and that is never restored.** A question, field map or answer whose route is not in the target gets a
+  route that only holds the history: disconnected (the database never lets that change), with the real Page id. When the clinic connects the
+  Page again, the existing connect copies the field maps from it. The Pages are in the export as `lead_form_pages`, never loaded (`reconnect`).
+- **An unmapped answer needs an inbox entry, and those are not exported.** An answer that is loaded gets an empty, processed entry named `history:<id>`.
+  It makes no lead and takes no name a real lead can have.
+- **`hosted_submission` is not a record:** the raw answers go when the entry is processed. It is now named with the messages and leads not processed yet.
+- **`platform.inquiry`, `inquiry_link` and `referrer`** are stand-ins of migration 000009 that no code writes: `NOT_CLINIC_RECORDS`.
+- **After a move the website form exists twice, with one key.** The public lookup answered "unknown" for a key in two tenants, so the clinic's website
+  form would have stopped. For copies of one form it now takes the one whose tenant was not moved to the other. Anything else in two tenants
+  stays unknown. (F "the website form goes on")
+
+Choices made while building:
+- Export format 4. An older export still loads; its Leads get a first touch "unknown" (without one a Lead is shown nowhere) and are listed.
+- A bulk or inactivity change that was running is stored as cancelled and listed. Only previews that a change used are exported.
+- In a move no id of the old clinic's staff is kept; a bulk job, which must name somebody, names nobody (the zero id).
+- A first touch whose named source is not in the target keeps its category and is listed. A stage change never waits for the inactivity change that made it.
+- Merge requests: a live open proposal wins. A row about the same Contact that cannot go in beside it is listed for review.
+- An export that turns out damaged at step 3 is replaced by running `export` again. At step 4 the database does not allow another export: the stored
+  files must come back from the storage backup.
+- Existing exports have no run folder in their manifest and are read as before.
+
+For the merge with other branches:
+- M12-02h: `everyEntity` in `test/support/restore-world.ts` needs a row per new entity; `resignManifest` must use `exportFileKey` (`test/support/export-files.ts`);
+  `mergeSink` (contact) must pass `present` on, less the held rows.
+- M12-02e: `exportedPurposes` must read through `exportFolder(exportId, manifest)`; `leadsOfPage` should leave out entries with event type `history`
+  (without that, a second move within two days can count one as "maybe a person who was erased"; nothing is created).
+Known limit: in a restore in place that lost `inbound.inbox`, the hourly sweep lists the leads of the last 48 hours again and makes a second Lead for them
+(older than this task). The runbook says so.
 
 ## M12-06a Export and restore 4: booking details, settings, access history
 Status: todo · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023

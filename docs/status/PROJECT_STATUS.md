@@ -63,7 +63,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-02f | People erased in the old clinic stay erased in the new one (privacy) | A | To do |
 | M12-03 | Export and restore: workflows, notification settings, templates (templates of a moved clinic come with M12-02e, its reminders with M12-02c) | A | Done 2026-12-23 |
 | M12-04 | Export and restore: messages and messaging choices | A | Done 2026-12-23 |
-| M12-05 | Export and restore: forms, lead history, record links | A | To do |
+| M12-05 | Export and restore: forms, lead history, record links; a damaged export stops a deletion | A | Built 2026-12-23, in review |
 | M12-06a | Export and restore: booking details, settings, access history | A | To do |
 | M12-06b | Export and restore: connected systems and money | A | To do |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups; old messages of a moved clinic are cleared | C | Done 2026-12-23 |
@@ -95,7 +95,7 @@ owner's settings.
 |---|---|---|
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
 | Reminders after a restore or a tenant move (patient safety) | The system prints a call list, but a person must check every booking until the automatic step is built (M12-02b to 02e) | Build |
-| Complete the clinic export (forms, booking details, settings and more; workflows and messages are done) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-05 to M12-06b) | Build |
+| Complete the clinic export (booking details, settings and more; workflows and messages are done, forms and lead history are in review) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-05 to M12-06b) | Build |
 | Erasing a person leaves their raw WhatsApp messages in the incoming store | Built (M12-21, done). After the deployment, when no old copy of the app runs, run `npm run ops:clear-erased-messages` once for people erased earlier | Operator, after the deployment |
 | How long to keep raw Meta lead ads and website form entries | WhatsApp messages are cleared after 30 days (owner, 2026-12-22); these two are kept for good today. Recommended: 30 days | Owner |
 | First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store | Owner |
