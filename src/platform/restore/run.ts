@@ -695,7 +695,13 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       );
       await stillAllowed();
     }
-    for (let i = 0; i < all.length; i += batchSize) {
+    const readSource = move && r.confirm ? sink.readSource : undefined;
+    const sourceChanges = readSource
+      ? await db.withTenant(r.source, (tx) => readSource(tx, rows))
+      : undefined;
+    // one empty batch for a sink that has something to say about a setting the export does not hold
+    const until = all.length === 0 && sink.evenWithoutRows ? 1 : all.length;
+    for (let i = 0; i < until; i += batchSize) {
       const batch = all.slice(i, i + batchSize);
       const owned = ownersOf ? batch.map(ownersOf) : [];
       const ids = [
@@ -766,6 +772,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           exportRows: rows,
           now: deps.clock.now(),
           correlationId,
+          ...(sourceChanges ? { sourceChanges } : {}),
         };
         // a refusal of the database: the SQLSTATE and the entity code only, never its message, detail or row
         const loaded = await loading(sink.entity, () => sink.load(tx, keep, ctx));

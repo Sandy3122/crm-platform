@@ -1294,7 +1294,11 @@ Owner decisions recorded:
 125. **M12-20, first part, done 2026-12-23 (independent review: ready; branch `m12-20a-partner-end-to-end`, no migration); the rest of M12-20 is to do.** `test/m12-exit-partner.test.ts`: a partner in a sandbox as one story, from the operator's command to the day
     its access ends, with the real API, the worker's work and the sample programs a partner copies. **Found:** a copy could keep a patient's old name in a conversation, because a rename gives the conversation no entry in the feed. The sample no
     longer saves that name, and the guide and the contract warn. The coordinator chose this, not the owner; the two ways to change the product are item 9 of "Needs the owner's yes" (`docs/build/TASKS-M12.md`).
-127. **M12-02f in progress 2026-12-23: written, the tests have not run yet (branch `m12-02f-late-erasures`, migration 000081 not committed).** A move now copies the record of erased people (ids, dates and
+126. **M12-06a done 2026-12-23 (branch `m12-06a-export-booking-settings-access`; no migration; isolation audit: safe to merge; independent review: ready).** The export (format 5) also holds the doctor, room and slot of
+    each visit, hours and rules, the settings, and who had emergency or operator access. A load brings a visit back together with its slot, never makes
+    the sign-in rule or the IP list looser, and never loads an old access. A visit whose time was given away meanwhile is kept, marked and listed.
+    Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 10 to 12 in the task file).
+127. **M12-02f in progress 2026-12-23 (branch `m12-02f-late-erasures`, migration 000081 not committed).** A move now copies the record of erased people (ids, dates and
     keyed hashes, no number) into the new clinic, so a Unite poll or a lead does not make them a patient again. Found on the way and closed: when somebody was erased in the old clinic after they were
     loaded, the move was refused, but the second run went through with that person inside. **For the owner (proposals, not answered):** a late erasure refuses the
     opening, and the way out for somebody who was loaded is a new tenant; forms and Meta leads of an erased person stay refused, also when the person came back by WhatsApp; amendment 2

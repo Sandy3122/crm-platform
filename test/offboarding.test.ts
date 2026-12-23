@@ -1285,6 +1285,9 @@ describe('what the export does not carry is named (M11-18)', () => {
       'forms',
       'lead_history',
       'record_links',
+      'booking_details',
+      'settings',
+      'access_history',
     ]);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
@@ -1344,7 +1347,7 @@ describe('what the export does not carry is named (M11-18)', () => {
         ),
       ]),
     );
-    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17 });
+    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17, 5: 19 });
     expect(Math.max(...EXPORTED_SINCE.map((c) => c.since))).toBe(EXPORT_FORMAT_VERSION);
     const carried = EXPORT_SOURCES.flatMap((s) => (s.columns ?? []).map((c) => `${s.table}.${c}`));
     for (const c of EXPORTED_SINCE.flatMap((x) => [...(x.columns ?? [])])) expect(carried).toContain(c);
