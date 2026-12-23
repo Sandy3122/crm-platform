@@ -451,6 +451,10 @@ A booking and its reminder go to exactly one of three groups:
   and is on the call list: the message may be a STOP or a cancellation. One that cannot be tied to a contact is counted. The tool
   prints the number of such messages, and the target cannot be opened before that was printed and accepted by the operator.
 - [ ] After a cancelled move the source's reminders, ended by the move (`tenant_moved`), are set up again before it reopens.
+- [ ] From the last review of M12-02b: a Location whose connection is disabled or missing after the reopening gives no alert (the
+  watch does not run for it); only the runbook covers it. It is alerted or named here as well.
+- [ ] From the same review: when the one `unite.restore_loaded` row of a Location is lost, that Location polls in the ordinary way. Fix: loads
+  counted, no such row, and restored visits from Unite at the Location: a proof is still required.
 - [ ] A visit first seen by a quiet poll after the reopening (M12-02b) started no run: that poll calls the same set-up function for it, and
   its reminder is sent once. The attention item then no longer says that a reminder is missing (`after_restore: new`). A visit the
   read before the reopening found is set up by this step like any other.
