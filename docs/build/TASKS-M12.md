@@ -121,6 +121,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | Not needed: M12-15 made room (557.8 of 560 kB), and the limit is unchanged. Only 2 kB is left, so M12-25b needs room; the owner may want the check to look at the real first load of the start page (a proposal, not built) |
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
+| 7 | Jobs of one clinic start faster: a pool asks again as soon as a job finishes; the limit of 2 jobs at a time for one clinic stays, so no clinic can push out another | M12-24, **open**, blocks no task. Recommended: yes | After an empty round a pool waits 1 second, so one clinic gets about 2 job starts a second in a pool, however short the jobs are. Measured once with production settings on an idle Mac: 5 jobs had started after 2.5 s, 20 after 9.6 s. It changes how often the database is asked |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -1271,7 +1272,7 @@ PADR-050's slow-endpoint **notice** is built: at the second slow success in a ro
 slow receiver that answers 200"). It looks at the 200 deliveries around the last one, so among old retries it can come one answer late.
 
 ## M12-15 Settings screen: webhooks and service-client usage
-Status: done 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen`; ui-reviewer review passed); all JavaScript is 557.8 kB of 560 kB by `size-limit`, but the start page's real first load is about 7 kB bigger (see Bundle) · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
+Status: done 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen-2`; ui-reviewer review passed); all JavaScript is 557.8 kB of 560 kB by `size-limit`, but the start page's real first load is about 7 kB bigger (see Bundle) · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
 Steps: run `modern-web-guidance` first. Settings, then Developers: endpoints with their state, add and edit, the key shown once,
 recent deliveries, replay, ping, and usage per client. Reuse the existing settings list, sheet and table. Make room in the
 bundle first.
@@ -1688,4 +1689,84 @@ Other loops and timers without a wait, read one by one: the hourly arming in `sr
 `runtime/index.ts`, the usage counts, the mails after a commit and the dead-letter hooks of `leadads/requests.ts` and
 `inbound/hosted-purge.ts` all catch their errors; none can end the process. Two are silent: a claim round that fails and the sampling timer log nothing (follow-up).
 Later: M12-13 clears its own key when it starts (`webhooks/deliver.ts`, `#take`); that line is no longer needed for the clash.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-24 Work starts on time after a backlog, and a failed claim is told
+Status: done 2026-12-23 (Claude Code; branch `m12-24-queue-late-start-2`; isolation audit and independent review passed) · Depends on: M12-22 · Migration: no · Decisions: PADR-005, 049, 053
+Why: in proof A3 an item sometimes started seconds late although the queue was free. **A cause** was found, not proven to be the only one: when
+PostgreSQL takes its statistics during a backlog, it estimates the claim query as very expensive, also after the backlog is gone, and compiles
+it (JIT) on every run. In production the limit is 5 s: past it the pool takes nothing, and nothing said so.
+The A3 failures first reported left no plan behind, so none of them is traced to this. **Second likely cause:** at most 2 jobs at a time for one clinic,
+and the wait after an empty round ("Needs the owner's yes", item 7).
+
+- [x] The dispatcher's connections have `jit` off, and the plan of the real claim statement has no JIT part after 10,000 waiting items
+  were analyzed and deleted; with the `jit` of an app session the
+  same plan has one (P "jit is off in every session", "the plan of the real statement"). No time is measured. On a server without JIT the second test is
+  shown as skipped with the reason; the first still checks the setting
+- [x] A claim that passes the statement time limit is told with its pool and code, through the production `startWorkers`; the loop goes on and
+  takes the next item (P "a claim that passes the statement timeout")
+- [x] Every failure is counted (`work_poll_failed_total`); the log gets one line a minute for each pool and code, with no SQL and no data
+  (P "every failure is counted")
+- [x] What the operator sees and does: `docs/runbooks/work-queue.md`
+
+P = `test/work-claim-plan.test.ts`.
+
+**How it was measured** (2026-12-23, PostgreSQL 18 in Docker on a shared Mac, throwaway scripts that are not in the repository; the values show the size, not a limit):
+
+| What | How | Result |
+|---|---|---|
+| Time of one claim | idle, 21 clinics, 10,000 to 50,000 waiting items, statistics taken then | JIT 500 to 761 ms; without 5 to 23 ms. After the items were deleted: still about 500 ms, without 5 to 18 ms |
+| Time of one claim, loaded | one A3 run on a Mac loaded on purpose, statistics not touched | one claim 8.5 s at plan cost 1,850,000; that run failed |
+| A3 with JIT off | 6 runs with bad statistics made on purpose, some under load | 5 passed, 1 failed (start after 1,348 ms, loaded) |
+| Plan cost of the claim | statistics from 20,000 rows for each test clinic, then deleted | up to 15,900,000 |
+| the same | 40,000 rows over 40 clinics, then deleted | up to 35,800,000 |
+
+**Other queries that run in a loop.** JIT starts at a plan cost of 100,000. Measured with `auto_explain` while the feed, webhook and reporting tests ran, with
+20,000 rows for each clinic in **`work_item`, `change_entry` and `webhook_delivery`**, analyzed and then deleted. No other table had a backlog. All stay
+below 100,000, so only the dispatcher's setting changes:
+- dispatcher: gauge of the oldest due item 7,600; reporting health 3,000. They have the setting too, as every query of that role.
+- feed: count of entries without a number 21,500; purge 17,300; numbering 11,700; merging of waiting numbering items 8,800.
+- webhooks: "is there something to purge" 18,400; sweep for endpoints with work 8,800; purge of deliveries 6,900; the pick and the closing of
+  a delivery round 1,900 or less; fan-out 110.
+- reporting rebuilds: 60 or less, but that says little: they read tables that had no backlog.
+These read one clinic, so their cost grows with that clinic's rows only; by calculation, not measured, the largest reaches 100,000 at about 90,000 stale
+rows of one clinic. Not measured with a backlog of their own: the hourly clean-ups of idempotency keys and reservations, and the sweeps of the modules.
+
+Is JIT on by default? Looked up on 2026-12-23. PostgreSQL 18: yes (`jit` on, from a cost of 100,000; postgresql.org, "Query Planning"). AWS RDS:
+its documentation does not say so for version 18; the parameter page does not list `jit` and tells to look in `pg_settings`. So run `show jit` on the
+RDS database before the first deployment; for the dispatcher the answer no longer matters.
+
+Choices made while building:
+- Off for the dispatcher only, not for the whole database: long reports may gain from JIT, and a database setting is easily lost in a new environment.
+- The setting travels in the connection's `options`. **Check it when PgBouncer comes:** it refuses unknown `options`, or drops them silently
+  when told to ignore them; then `jit=off` must be set on the role instead.
+- The claim statement has its own file, `src/platform/work/claim-query.ts`, which the module's public interface does not export. The test asks for
+  the plan of this statement, never of a copy.
+Known limit: A3 can still fail, above all on an overloaded Mac (table above). Its limits and tests are unchanged.
+
+**Follow-ups, not built:**
+- The sampling timer in `runtime/index.ts` logs nothing when it fails, and the gauge of the oldest due item then keeps its last value. So in the same outage
+  that stops the claims, the gauge looks healthy.
+- The database pools have no time limit for connecting (`src/platform/db/index.ts`): a host that does not answer leaves a claim round waiting, without a line.
+- RDS Proxy and the connection's `options`: AWS's list of limits for PostgreSQL (RDS User Guide, "Quotas and limitations for RDS Proxy", read 2026-12-23) does not
+  mention them. Test it with `show jit` before a proxy is put in between.
+- Older than this task (found in its isolation audit): when a claim meets a duplicate key (`23505`, two dispatchers on one ordering key) five times in a row,
+  `claim` in `src/platform/work/index.ts` answers "nothing to do", without a line or a count. The next round asks again, so nothing is lost.
+
+**Proposal, needs the owner's yes (a change in `tools/checks/`): the isolation gate asks the database in fewer round trips.** Found on 2026-12-23 while
+looking for why proof A1 takes 404 s of a 410 s test run, and why some of its cases pass the 30 s limit when the Mac is busy (never with a
+wrong result). Nothing is built.
+- Cause: `checkCatalog` (`tools/checks/db-catalog.ts`) sends 9,933 small queries one after another for 149 tables. One check takes 8 to 13.5 s; the same
+  queries sent in one message take 0.32 s. About 97% is waiting for answers, 1.35 ms each through Docker's port. The copy of the database that each case
+  makes takes 0.14 to 0.57 s and its removal 0.04 to 0.55 s, so a faster copy saves almost nothing. A1 runs the check for 44 broken copies.
+- **Option 1, recommended:** the same checks with the same messages, asked in a few queries for all tables at once. Every case is still found in the full schema.
+  It also saves about 10 s in the setup of every test run, which makes the same check. How fast the changed check is has not been measured; 0.32 s is
+  the time of the queries alone. To prove before the merge: all A1 cases pass unchanged, and the old and the new check give the same complete list of
+  problems for each case and for the unbroken database.
+- Option 2, only the test file changes: the cases run on a copy with only the 17 tables they name, 4 at a time. Measured: 22 s for the 44 cases, at most
+  3.4 s each, and the same complete lists of problems as in the full schema, 44 of 44. **Not taken** (coordinator, 2026-12-23): this is the gate for
+  tenant isolation, so each break must go on being found in the full schema, among all real tables, not in a small one made for the test.
+- Also measured: full copies, 8 cases at a time: 56 s, but one case took 22 s, too near the limit of 30 s.
+Measured once or a few times on a shared Mac with other work running, with throwaway scripts that are not in the repository.
+
 Reviewers: isolation-auditor, independent-reviewer.
