@@ -246,7 +246,11 @@ class DryRun extends Error {
   }
 }
 
-const comingVisits = async (tx: TenantTx, now: Date): Promise<Visit[]> =>
+const comingVisits = async (
+  tx: TenantTx,
+  now: Date,
+  only: readonly string[] | null = null,
+): Promise<Visit[]> =>
   (
     await sql<Visit>`
       select b.id, b.location_id as "locationId", b.starts_at as "startsAt", b.rebooked_booking_id is not null as rebooked,
@@ -256,6 +260,7 @@ const comingVisits = async (tx: TenantTx, now: Date): Promise<Visit[]> =>
                         and i.kind = any(${[...ATTENTION_HOLD_KINDS]}::text[])) as "itemOpen"
         from platform.booking b
        where b.status = 'booked' and b.starts_at > ${now}
+         and (${only === null} or b.id = any(${[...(only ?? [])]}::uuid[]))
        order by b.starts_at, b.id`.execute(tx.db)
   ).rows.map((v) => ({ ...v, startsAt: new Date(v.startsAt) }));
 
@@ -503,58 +508,59 @@ export function setUpReminders(
   });
 }
 
-async function decide(
-  tx: TenantTx,
-  deps: SetUpRemindersDeps,
-  i: SetUpRemindersInput,
+/** What `judgeVisits` goes by, all read in the same transaction. */
+interface JudgedBy {
+  now: Date;
+  run: { registry: WorkRegistry; clock: Clock; correlationId: string };
+  /** the old clinic of a move, and what the read of Unite says per Location; null: neither has anything to say */
+  old: OldClinicFacts | null;
+  read: Awaited<ReturnType<typeof uniteReadState>>;
+  leftOut: ReadonlySet<string>;
+  places: ReadonlyMap<string, string>;
+  contacts: ReadonlyMap<string, Person>;
+  attendees: Awaited<ReturnType<typeof comingAttendees>>;
+  taken: ReadonlySet<string>;
+  evidence: EvidenceOf;
+  runs: ReadonlyMap<string, BookingRun[]>;
+  /** the active ones, and all of them */
+  workflows: readonly ReminderWorkflow[];
+  all: readonly ReminderWorkflow[];
+  covers: Covers;
+  waitingOf: ReadonlyMap<string, WaitingMessage[]>;
+  bound: ReadonlySet<string>;
+}
+
+/** A line of its own, whatever is said about the reminders of the visit: the patient waits for something that never arrived. */
+function sayFailed(
   old: OldClinicFacts | null,
-  exportId: string | null,
-): Promise<SetUpRemindersReport> {
-  const { clock, registry, ports } = deps;
-  const now = clock.now();
-  const correlationId = uuidv7();
-  const run = { registry, clock, correlationId };
-  const basis = await reminderBasis(tx);
-  if (!old && !(await remindersConcerned(tx, basis)) && !(await remindersEverSetUp(tx)))
-    throw new RestoreRefused('nothing_to_set_up');
-  if ((await openingBegun(tx)) && (await remindersSetUpAt(tx, basis)))
-    throw new RestoreRefused('opening_begun');
-  await refuseWorkInFlight(tx, clock);
-  const read = await uniteReadState(tx, now);
-  // a cancelled move loaded nothing here: the ordinary polls go on where they stopped
-  const loaded = old !== null || (await lastRestoreStay(tx)) === basis.mode_changes;
-  if (read === null && loaded) throw new RestoreRefused('unite_not_read');
+  { lines, tied }: { lines: ReminderLine[]; tied: Set<string> },
+  bookingId: string,
+  startsAt: Date,
+  erased: boolean,
+): void {
+  const failed = (old?.waiting ?? []).filter((m) => m.failed?.bookingId === bookingId);
+  for (const m of failed) tied.add(m.id);
+  // the line of an erased person says not to contact them
+  if (failed.length > 0 && !erased)
+    lines.push({
+      bookingId,
+      startsAt,
+      workflowId: null,
+      stepId: null,
+      group: 'call',
+      reason: 'message_failed_in_old_clinic',
+    });
+}
 
-  const leaveOut = [...new Set(i.leaveOut ?? [])];
-  const known = await bookingsAmong(tx, leaveOut);
-  const unknown = leaveOut.filter((id) => !known.has(id));
-  if (unknown.length > 0) throw new RestoreRefused('unknown_booking', unknown.join(' '));
-
-  // the opt-outs first: who can be reminded is asked after them
-  const optOuts = await takeOver(tx, deps, old, correlationId);
-
-  // a reminder that fell due in the maintenance is not sent late
-  await passOverdueReminders(tx, now, REMINDER_TIME_PASSED);
-
-  const visits = await comingVisits(tx, now);
-  const ids = visits.map((v) => v.id);
-  const leftOut = new Set([...leaveOut, ...(await givenToAPerson(tx, 'left_out'))]);
-  const places = await placesOf(tx);
-  const taken = await slotTakenAmong(tx, ids);
-  const attendees = await comingAttendees(tx, ids);
-  const contacts = await ports.contacts(
-    tx,
-    [...attendees.values()].flatMap((a) => a.map((x) => x.contactId)),
-  );
-  const ownEvidence = await sendEvidence(tx, ids);
-  const evidence = await sendEvidence(tx, ids, structuredClone(old?.evidence));
-  const runs = groupBy(await runsOfBookings(tx, ids, true), (r) => r.bookingId);
-  const all = await reminderWorkflows(tx);
-  const workflows = all.filter((w) => w.active);
-  const covers = await notificationCoverage(tx);
-  const waitingOf = groupBy(old?.waiting.filter((m) => m.phone !== null) ?? [], (m) => m.phone as string);
-
-  const bound = new Set(await boundToUnite(tx));
+/** Judges each reminder of each of these visits, starts the runs that are set up and ends those a person takes over. */
+async function judgeVisits(
+  tx: TenantTx,
+  ports: Pick<SetUpRemindersDeps['ports'], 'templateProblem'>,
+  visits: readonly Visit[],
+  by: JudgedBy,
+): Promise<{ lines: ReminderLine[]; toEnd: Set<string>; tied: Set<string>; started: number }> {
+  const { now, run, old, read, leftOut, places, contacts, attendees } = by;
+  const { taken, evidence, runs, workflows, all, covers, waitingOf, bound } = by;
 
   const templates = new Map<string, string | null>();
   const templateProblem = async (locationId: string, params: Readonly<Record<string, string>>) => {
@@ -570,25 +576,6 @@ async function decide(
   const lines: ReminderLine[] = [];
   const toEnd = new Set<string>();
   const tied = new Set<string>();
-  const failedOf = groupBy(
-    old?.waiting.filter((m) => m.failed?.bookingId) ?? [],
-    (m) => m.failed?.bookingId ?? '',
-  );
-  /** A line of its own, whatever is said about the reminders: the patient waits for something that never arrived. */
-  const sayFailed = (bookingId: string, startsAt: Date, erased: boolean) => {
-    const failed = failedOf.get(bookingId) ?? [];
-    for (const m of failed) tied.add(m.id);
-    // the line of an erased person says not to contact them
-    if (failed.length > 0 && !erased)
-      lines.push({
-        bookingId,
-        startsAt,
-        workflowId: null,
-        stepId: null,
-        group: 'call',
-        reason: 'message_failed_in_old_clinic',
-      });
-  };
   let started = 0;
 
   for (const v of visits) {
@@ -623,7 +610,7 @@ async function decide(
     // also for a visit Unite was read for: Unite does not know who was erased or changed in the CRM
     const person = old && changedPerson(old, was, contactsOf(people), contacts);
     if (person) say('call', person);
-    sayFailed(v.id, v.startsAt, person === 'person_erased_in_old_clinic');
+    sayFailed(old, { lines, tied }, v.id, v.startsAt, person === 'person_erased_in_old_clinic');
     const whole = leftOut.has(v.id)
       ? 'left_out'
       : changed
@@ -796,6 +783,80 @@ async function decide(
   }
   await endReminderRuns(tx, now, [...toEnd], REMINDER_BY_HAND);
   if (started > 0) await armReminderPrune(tx, run);
+  return { lines, toEnd, tied, started };
+}
+
+async function decide(
+  tx: TenantTx,
+  deps: SetUpRemindersDeps,
+  i: SetUpRemindersInput,
+  old: OldClinicFacts | null,
+  exportId: string | null,
+): Promise<SetUpRemindersReport> {
+  const { clock, registry, ports } = deps;
+  const now = clock.now();
+  const correlationId = uuidv7();
+  const run = { registry, clock, correlationId };
+  const basis = await reminderBasis(tx);
+  if (!old && !(await remindersConcerned(tx, basis)) && !(await remindersEverSetUp(tx)))
+    throw new RestoreRefused('nothing_to_set_up');
+  if ((await openingBegun(tx)) && (await remindersSetUpAt(tx, basis)))
+    throw new RestoreRefused('opening_begun');
+  await refuseWorkInFlight(tx, clock);
+  const read = await uniteReadState(tx, now);
+  // a cancelled move loaded nothing here: the ordinary polls go on where they stopped
+  const loaded = old !== null || (await lastRestoreStay(tx)) === basis.mode_changes;
+  if (read === null && loaded) throw new RestoreRefused('unite_not_read');
+
+  const leaveOut = [...new Set(i.leaveOut ?? [])];
+  const known = await bookingsAmong(tx, leaveOut);
+  const unknown = leaveOut.filter((id) => !known.has(id));
+  if (unknown.length > 0) throw new RestoreRefused('unknown_booking', unknown.join(' '));
+
+  // the opt-outs first: who can be reminded is asked after them
+  const optOuts = await takeOver(tx, deps, old, correlationId);
+
+  // a reminder that fell due in the maintenance is not sent late
+  await passOverdueReminders(tx, now, REMINDER_TIME_PASSED);
+
+  const visits = await comingVisits(tx, now);
+  const ids = visits.map((v) => v.id);
+  const leftOut = new Set([...leaveOut, ...(await givenToAPerson(tx, 'left_out'))]);
+  const places = await placesOf(tx);
+  const taken = await slotTakenAmong(tx, ids);
+  const attendees = await comingAttendees(tx, ids);
+  const contacts = await ports.contacts(
+    tx,
+    [...attendees.values()].flatMap((a) => a.map((x) => x.contactId)),
+  );
+  const ownEvidence = await sendEvidence(tx, ids);
+  const evidence = await sendEvidence(tx, ids, structuredClone(old?.evidence));
+  const runs = groupBy(await runsOfBookings(tx, ids, true), (r) => r.bookingId);
+  const all = await reminderWorkflows(tx);
+  const workflows = all.filter((w) => w.active);
+  const covers = await notificationCoverage(tx);
+  const waitingOf = groupBy(old?.waiting.filter((m) => m.phone !== null) ?? [], (m) => m.phone as string);
+
+  const bound = new Set(await boundToUnite(tx));
+
+  const { lines, toEnd, tied, started } = await judgeVisits(tx, ports, visits, {
+    now,
+    run,
+    old,
+    read,
+    leftOut,
+    places,
+    contacts,
+    attendees,
+    taken,
+    evidence,
+    runs,
+    workflows,
+    all,
+    covers,
+    waitingOf,
+    bound,
+  });
 
   if (old) {
     const here = new Set(ids);
@@ -817,7 +878,7 @@ async function decide(
           group: 'call',
           reason,
         });
-        sayFailed(o.id, o.startsAt, reason === 'person_erased_in_old_clinic');
+        sayFailed(old, { lines, tied }, o.id, o.startsAt, reason === 'person_erased_in_old_clinic');
       }
     lines.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || (a.bookingId < b.bookingId ? -1 : 1));
   }
@@ -871,4 +932,50 @@ async function decide(
     uniteNotWorking: [...new Set([...loose, ...notRead])].sort(),
     exportRequestedAt: own,
   };
+}
+
+/**
+ * After the opening: visits that a quiet poll (src/platform/unite/after-restore.ts) has just made. No event tells the workflows
+ * of them, so their reminders are set up by the same judgement, in the poll's own transaction. They are new here: no load and no
+ * old clinic knew them. Answers the visits that need nobody: each of their reminders now waits, for each of their people.
+ */
+export async function remindNewVisits(
+  tx: TenantTx,
+  deps: Omit<SetUpRemindersDeps, 'db'>,
+  bookingIds: readonly string[],
+  correlationId: string,
+): Promise<Set<string>> {
+  const { clock, registry, ports } = deps;
+  const now = clock.now();
+  const visits = await comingVisits(tx, now, bookingIds);
+  if (visits.length === 0) return new Set();
+  const ids = visits.map((v) => v.id);
+  const attendees = await comingAttendees(tx, ids);
+  const all = await reminderWorkflows(tx);
+  const { lines } = await judgeVisits(tx, ports, visits, {
+    now,
+    run: { registry, clock, correlationId },
+    old: null,
+    read: null,
+    leftOut: new Set(),
+    places: new Map(),
+    contacts: await ports.contacts(
+      tx,
+      [...attendees.values()].flatMap((a) => a.map((x) => x.contactId)),
+    ),
+    attendees,
+    // right only for visits this poll has just made: no message of the CRM can be about an older visit in their place
+    taken: new Set(),
+    evidence: await sendEvidence(tx, ids),
+    runs: groupBy(await runsOfBookings(tx, ids, true), (r) => r.bookingId),
+    workflows: all.filter((w) => w.active),
+    all,
+    covers: await notificationCoverage(tx),
+    waitingOf: new Map(),
+    bound: new Set(),
+  });
+  const forAPerson = new Set(lines.filter((l) => l.group === 'call').map((l) => l.bookingId));
+  return new Set(
+    lines.filter((l) => l.group === 'set_up' && !forAPerson.has(l.bookingId)).map((l) => l.bookingId),
+  );
 }

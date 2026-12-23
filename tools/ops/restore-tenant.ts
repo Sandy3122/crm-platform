@@ -36,6 +36,10 @@
 //       load or read of Unite asks for it again. Running it twice sets nothing up twice. After a move it also takes over the opt-outs the
 //       old clinic got after the export. --leave-out: visits a person tells the patient about; remembered
 //
+//   npm run ops:restore-tenant -- check-leads --tenant <uuid> --operator <handle> --ticket <ref>
+//       M12-02c: an hour after a moved clinic was opened: names the Meta leads of the old clinic that should have come by
+//       themselves and did not, by inbox id. Says "not yet" while a Page's first sweep has not succeeded. Reads only
+//
 // Without --confirm it is a dry run: it checks the tenants, the export's manifest and every file's row count and SHA-256,
 // and prints per entity type how many rows it would load and how many erased people it skips. Nothing is written.
 // With --confirm it loads in batches of 500 rows (insert by stable id: a live row is never changed or deleted, so running
@@ -60,6 +64,7 @@ import {
   registerRestoreRebuildKinds,
   registerTenantRestore,
 } from '../../src/app/tenant-export.ts';
+import { existingInquiries, inquiriesOfLeads } from '../../src/modules/inquiry/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
@@ -88,11 +93,13 @@ import {
   unfinishedRestores,
   uniteChangesSinceRestore,
 } from '../../src/platform/restore/index.ts';
+import { leadsNotHere } from '../../src/platform/restore/leads-left.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
 import { entriesHeld, entriesSinceExport, entryLines } from '../../src/platform/tenancy/entries-left.ts';
 import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
+import { notHereLines } from './lead-lines.ts';
 
 const USAGE =
   'usage: node tools/ops/restore-tenant.ts restore --tenant <uuid> --export <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
@@ -103,6 +110,7 @@ const USAGE =
   '       node tools/ops/restore-tenant.ts read-unite --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts set-up-reminders --tenant <uuid> --operator <handle> --ticket <ref> [--leave-out <booking id> ...] [--accept-unprocessed-messages <n>] [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts unite-changes --tenant <uuid> --operator <handle> --ticket <ref>\n' +
+  '       node tools/ops/restore-tenant.ts check-leads --tenant <uuid> --operator <handle> --ticket <ref>\n' +
   '       node tools/ops/restore-tenant.ts abandon-restore --tenant <uuid> --run <uuid> --operator <handle> --ticket <ref> [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
@@ -164,11 +172,12 @@ if (
     'read-unite',
     'set-up-reminders',
     'unite-changes',
+    'check-leads',
     'abandon-restore',
   ].includes(command)
 )
   fail(
-    'give exactly one command: restore, export-for-move, move, cancel-move, read-unite, set-up-reminders, unite-changes or abandon-restore',
+    'give exactly one command: restore, export-for-move, move, cancel-move, read-unite, set-up-reminders, unite-changes, check-leads or abandon-restore',
   );
 const leaveOut = args['leave-out'] ?? [];
 const acceptMessages =
@@ -191,6 +200,7 @@ if (
     'read-unite',
     'set-up-reminders',
     'unite-changes',
+    'check-leads',
     'abandon-restore',
   ].includes(command) &&
   (!args.tenant || !isUuid(args.tenant))
@@ -577,7 +587,13 @@ try {
   else if (command === 'set-up-reminders') await runSetUpReminders();
   else if (command === 'unite-changes')
     printUniteChanges(await uniteChangesSinceRestore(db, args.tenant as string));
-  else if (command === 'abandon-restore') {
+  else if (command === 'check-leads') {
+    const found = await leadsNotHere(
+      { db, leads: { inquiriesOfLeads, existingInquiries } },
+      args.tenant as string,
+    );
+    for (const line of notHereLines(found)) console.log(line);
+  } else if (command === 'abandon-restore') {
     const given = await abandonRestore(db, {
       ...actor,
       tenantId: args.tenant as string,

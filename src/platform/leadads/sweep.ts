@@ -18,6 +18,7 @@ import { firstTenantOf, moveBeingOpened, moveMarkOf } from '../tenancy/moved-out
 import type { WorkRegistry } from '../work/index.ts';
 import { recordPageRead, recordPageReadFailure } from './connection.ts';
 import { LeadAdsError } from './errors.ts';
+import { firstSweep } from './first-sweep.ts';
 import { enqueueQuestionRead, type QuestionAlert, readFormQuestionsKind } from './questions.ts';
 import type { LeadAdsResolver } from './types.ts';
 
@@ -164,6 +165,7 @@ export function registerLeadSweep(
       (tx, routeId, correlationId) => enqueueQuestionRead(tx, registry, deps.clock, routeId, correlationId),
       // each read writes the Page's health and last success (M5-04 condition (v); M5 exit demo D2)
       { ok: recordPageRead, failed: recordPageReadFailure },
+      firstSweep,
     ),
   );
   registry.register(readFormQuestionsKind(deps.clock, deps.resolve, deps.questionAlert));
