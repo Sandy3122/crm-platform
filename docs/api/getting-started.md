@@ -100,8 +100,8 @@ Use one token until it is nearly over. Do not fetch a new one for every call: to
 
 ## 5. Change your key
 
-Change the key once in a while, and at once if it may have been seen. Send the new public key to the clinic; a staff member calls
-`POST /v1/service-clients/{id}/rotate-key` (the staff app does not offer it yet: the clinic asks us, and we do it with them). Your client keeps its
+Change the key once in a while, and at once if it may have been seen. Send the new public key to the clinic; a staff member does this on the client's page in the staff app ("New key"; it is
+`POST /v1/service-clients/{id}/rotate-key`) and needs a second factor verified in the last 10 minutes. Your client keeps its
 id and its webhooks. Both keys work for 24 hours, so you can change your program without a gap. The staff member can end the old key earlier, on the client's page ("Stop the old key now"). During the 24 hours a second change is refused with 409 `key_overlap_active`.
 
 Disabling a client is final and works from its next request on ("Disable" on the client's page). A new client is needed afterwards.
