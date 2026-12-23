@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (349 KB, 3419 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (367 KB, 3610 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1379,18 +1379,31 @@
     - 3317: Security/Scalability Impact
     - 3321: Future Migration Path
     - 3326: Sources (read 2026-12-23)
-  - 3333: 36. PADR-101 — Ads: UTM values and click ids are captured by tenant setup; lead results may be sent to Google and Meta, off by default (NEW;
-    - 3338: Changes to accepted texts
-    - 3352: Decision
-    - 3368: Problem/Context
-    - 3372: Alternatives
-    - 3386: Reason
-    - 3389: Trade-offs
-    - 3397: Risks
-    - 3404: Operational Impact
-    - 3407: Security/Scalability Impact
-    - 3411: Future Migration Path
-    - 3414: Sources (read 2026-12-23)
+  - 3333: 35. PADR-100 — Maintenance holds all of a clinic's work except a short named list; the export a move needs is made after the freeze and is o
+    - 3353: Exact text that changes
+    - 3374: Decision
+    - 3422: Problem/Context
+    - 3434: Alternatives (strongest case for each)
+    - 3452: Reason
+    - 3455: Trade-offs
+    - 3461: Risks
+    - 3473: Operational Impact
+    - 3487: Security/Scalability Impact
+    - 3495: Future Migration Path
+    - 3500: Classification
+    - 3503: Sources (read 2026-12-23)
+  - 3524: 36. PADR-101 — Ads: UTM values and click ids are captured by tenant setup; lead results may be sent to Google and Meta, off by default (NEW;
+    - 3529: Changes to accepted texts
+    - 3543: Decision
+    - 3559: Problem/Context
+    - 3563: Alternatives
+    - 3577: Reason
+    - 3580: Trade-offs
+    - 3588: Risks
+    - 3595: Operational Impact
+    - 3598: Security/Scalability Impact
+    - 3602: Future Migration Path
+    - 3605: Sources (read 2026-12-23)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

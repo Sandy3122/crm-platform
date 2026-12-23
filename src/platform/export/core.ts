@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import { type RawBuilder, sql, type TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
+import { DELIVERY_NOTICE } from '../inbound/event-types.ts';
 import { checkCap, enforce } from '../limits/index.ts';
 import { limitsIn } from '../limits/resolver.ts';
 import { enqueue, type WorkRegistry } from '../work/index.ts';
@@ -181,10 +182,10 @@ export interface ExportManifest {
 export const WAITING_CHANNELS = ['whatsapp', 'meta_leads', 'website_forms'] as const;
 export type WaitingMessages = Record<(typeof WAITING_CHANNELS)[number], number>;
 
-/** What waits in the caller's tenant now. */
+/** What waits in the caller's tenant now. What became of our own messages (M12-02d) is no message somebody sent us. */
 export async function countWaiting(tx: TenantTx): Promise<WaitingMessages> {
   const r = await sql<WaitingMessages>`
-    select count(*) filter (where system in ('whatsapp', 'gallabox'))::int as whatsapp,
+    select count(*) filter (where system in ('whatsapp', 'gallabox') and event_type <> ${DELIVERY_NOTICE})::int as whatsapp,
            count(*) filter (where system = 'meta_leadgen')::int as meta_leads,
            count(*) filter (where system = 'hosted_form')::int as website_forms
       from inbound.inbox where not processed`.execute(tx.db);

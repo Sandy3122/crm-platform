@@ -8,13 +8,15 @@
 //   4 each event is checked for authenticity (account and channel, own message, listed template) before it is stored;
 //     a status event for one of THIS connection's own attempts, to the same recipient, is applied at once through the
 //     send path (never backwards; M4 review M1); a `failed` one also queues a reconcile read of the connection's
-//     statuses (the verdict's `readBack` advice, honoured where the change matters most);
+//     statuses (the verdict's `readBack` advice, honoured where the change matters most). In maintenance it is kept and applied
+//     when that ends (M12-02d, inbound/delivery-notice.ts); the provider gets the same answer;
 //   5 anything that fails a check, or that is not understood, is PARKED with keyed hashes only, never dropped;
 //   6 a duplicate message id creates nothing; the answer is a fast 200 and the work happens later.
 // Nothing from the body, the token or the ids is ever written to a log.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
+import { applyDeliveryNotice, holdDeliveryNotice } from '../../inbound/delivery-notice.ts';
 import { parkNotification, resolveRoute, storeInboxEntry } from '../../inbound/index.ts';
 import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from '../../inbound/process.ts';
 import { lockSender, senderOf } from '../../inbound/raw-messages.ts';
@@ -29,7 +31,9 @@ import {
 } from '../../messaging/index.ts';
 import { parkedIdentifier } from '../../messaging/limits.ts';
 import type { SendPath } from '../../messaging/send.ts';
-import { hasMessagingChecks, scheduleReconcile, scheduleTemplateSync } from '../../messaging/templates.ts';
+import { hasMessagingChecks, scheduleTemplateSync } from '../../messaging/templates.ts';
+import { lifecycleLock } from '../../tenancy/lifecycle-lock.ts';
+import { tenantStandingIn } from '../../tenancy/suspension.ts';
 import type { WorkRegistry } from '../../work/index.ts';
 import { ProblemError } from '../problems.ts';
 import type { RateLimiter } from '../rate-limit.ts';
@@ -124,6 +128,8 @@ export function registerGallaboxWebhookRoute(
       const event = parseGallaboxInbound(body);
       let matched: string | undefined;
       const outcome = await db.withTenant(ctx.tenantId, async (tx) => {
+        // first: a freeze waits for this event, or this event sees the freeze (M12-02d)
+        await lifecycleLock(tx, ctx.tenantId, 'shared');
         const conn = await tx.db
           .selectFrom('inbound.whatsapp_connection')
           .select(['id', 'status', 'provider_account_id', 'provider_channel_id'])
@@ -169,22 +175,27 @@ export function registerGallaboxWebhookRoute(
         if (event.kind === 'message_status' && delivery && matched !== undefined) {
           // our own attempt to the same recipient: applied through the one send path, by the attempt's id and
           // connection (never moving backwards, a repeated or late event changes nothing), dated by the provider's time
-          await delivery.applyDeliveryStatus(tx, {
+          const notice = {
+            attemptId: matched,
+            connectionId: conn.id,
             providerMessageId: event.providerMessageId,
             status: event.status,
             failureCodes: event.failureCodes,
             at: event.at ?? clock.now(),
-            attempt: { id: matched, connectionId: conn.id },
-          });
-          // a failure (a staff task, an alert) is read back from the provider at once as well
-          if (event.status === 'failed' && hasMessagingChecks(registry))
-            await scheduleReconcile(tx, registry, clock, conn.id, req.id, clock.now());
+          };
+          let duplicate = false;
+          if ((await tenantStandingIn(tx)).maintenance) {
+            const held = await holdDeliveryNotice(tx, clock, ctx.routeId, notice);
+            duplicate = held.duplicate;
+            // also of a paused connection: it is about a message of ours, and applying it asks the provider nothing
+            if (!duplicate) await enqueueInboxProcessing(tx, registry, clock, held.id, req.id);
+          } else await applyDeliveryNotice(tx, { registry, clock }, delivery, notice, req.id);
           await tx.db
             .updateTable('inbound.whatsapp_connection')
             .set({ last_event_at: clock.now() })
             .where('id', '=', conn.id)
             .execute();
-          return { kind: 'stored' as const, duplicate: false };
+          return { kind: 'stored' as const, duplicate };
         }
         if (event.kind !== 'message_received')
           return { kind: 'park' as const, reason: 'unrecognised' as const };

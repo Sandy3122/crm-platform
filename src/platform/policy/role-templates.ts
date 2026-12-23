@@ -34,6 +34,8 @@
 import { audit } from '../audit/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
+import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
+import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { type PermissionCatalogue, ROLE_SWITCH_PERMISSIONS } from './catalogue.ts';
 
 export interface RoleTemplate {
@@ -265,6 +267,8 @@ export interface BackfillResult extends RoleTemplatesResult {
   differs: string[];
   /** for each name in `differs`: how many Memberships hold that role (any scope) */
   differsHeldBy: Record<string, number>;
+  /** present only when the tenant was left alone: in maintenance nothing of it may change (a freeze, a load, a clinic that moved out; M12-02d) */
+  skipped?: 'in_maintenance';
   /** present only when this tenant's transaction failed (nothing was written for it) */
   error?: string;
 }
@@ -354,6 +358,14 @@ async function differingPartnerRole(tx: TenantTx, live: Set<string> | null): Pro
   return rows.length !== wanted.size || rows.some((r) => !wanted.has(r.permission)) ? role.id : null;
 }
 
+const NOTHING = { created: [], skippedNameTaken: [], toppedUp: [], differs: [], differsHeldBy: {} };
+
+/** Of the backfill, first in its transaction: under the lock the answer holds until the transaction ends. */
+async function mustSkip(tx: TenantTx): Promise<boolean> {
+  await lifecycleLock(tx, tx.tenantId, 'shared');
+  return (await tenantStandingIn(tx)).maintenance;
+}
+
 async function ensureFor(
   db: Database,
   tenantId: string,
@@ -363,6 +375,7 @@ async function ensureFor(
 ): Promise<Omit<BackfillResult, 'tenantId' | 'error'>> {
   const live = catalogue ? new Set(catalogue.list().map((p) => p.key)) : null;
   return db.withTenant(tenantId, async (tx) => {
+    if (topUp && (await mustSkip(tx))) return { ...NOTHING, skipped: 'in_maintenance' as const };
     const created: string[] = [];
     const skippedNameTaken: string[] = [];
     const toppedUp: TopUp[] = [];
@@ -460,8 +473,8 @@ export async function ensureRoleTemplates(
  * tenant whose run fails is recorded with its error and does not stop the rest. Audit rows carry the operator and
  * ticket codes. It also adds TEMPLATE_TOP_UPS to an existing non-system role of a template's name (M10-20; the
  * Tenant admin system role is never touched here). `dryRun` reads only: it reports which names would be created,
- * which are taken and which roles would gain which permissions. The catalogue filter applies when one is given (the
- * command passes the full one).
+ * which are taken and which roles would gain which permissions. A tenant in maintenance is skipped and named. The
+ * catalogue filter applies when one is given (the command passes the full one).
  */
 export async function backfillRoleTemplates(
   db: Database,
@@ -484,14 +497,23 @@ export async function backfillRoleTemplates(
     try {
       if (input.dryRun) {
         const live = input.catalogue ? new Set(input.catalogue.list().map((p) => p.key)) : null;
-        const { taken, pending } = await db.withTenant(tenantId, async (tx) => ({
-          taken: new Set(
-            (await tx.db.selectFrom('iam.role').select('name').where('name', 'in', names).execute()).map(
-              (r) => r.name,
-            ),
-          ),
-          pending: await pendingTopUps(tx, live),
-        }));
+        const found = await db.withTenant(tenantId, async (tx) =>
+          (await mustSkip(tx))
+            ? null
+            : {
+                taken: new Set(
+                  (
+                    await tx.db.selectFrom('iam.role').select('name').where('name', 'in', names).execute()
+                  ).map((r) => r.name),
+                ),
+                pending: await pendingTopUps(tx, live),
+              },
+        );
+        if (!found) {
+          results.push({ tenantId, ...NOTHING, skipped: 'in_maintenance' });
+          continue;
+        }
+        const { taken, pending } = found;
         results.push({
           tenantId,
           created: names.filter((n) => !taken.has(n)),
@@ -513,11 +535,7 @@ export async function backfillRoleTemplates(
     } catch (e) {
       results.push({
         tenantId,
-        created: [],
-        skippedNameTaken: [],
-        toppedUp: [],
-        differs: [],
-        differsHeldBy: {},
+        ...NOTHING,
         error: e instanceof Error ? e.message : 'unknown error',
       });
     }
