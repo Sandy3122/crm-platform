@@ -30,7 +30,14 @@ export type UsageNoticeKind = 'usage_80' | 'usage_95' | 'usage_100';
 export type RenewalNoticeKind = 'renewal_30' | 'renewal_7' | 'renewal_1';
 /** M11-08 (PADR-031): the tenant was suspended or reactivated, or its maintenance ended (a start is not mailed) */
 export type LifecycleNoticeKind = 'tenant_suspended' | 'tenant_reactivated' | 'maintenance_ended';
-export type AdminNoticeKind = UsageNoticeKind | RenewalNoticeKind | LifecycleNoticeKind;
+/** M12-13 (PADR-050): what an administrator must know about the webhook endpoints */
+export type WebhookNoticeKind =
+  | 'webhook_failing'
+  | 'webhook_paused'
+  | 'webhook_disabled'
+  | 'webhook_undelivered'
+  | 'webhook_key_lost';
+export type AdminNoticeKind = UsageNoticeKind | RenewalNoticeKind | LifecycleNoticeKind | WebhookNoticeKind;
 
 export interface UsageNoticeFacts {
   /** the limit's code, e.g. `automation_actions_month` (the mail turns it into words) */
@@ -57,12 +64,23 @@ export interface LifecycleNoticeFacts {
   link: string;
 }
 
-export type AdminNoticeFacts = UsageNoticeFacts | RenewalNoticeFacts | LifecycleNoticeFacts;
+/** M12-13: a link only (no endpoint name, no address, no error text) */
+export interface WebhookNoticeFacts {
+  /** where an administrator signs in (the staff web app) */
+  link: string;
+}
+
+export type AdminNoticeFacts =
+  | UsageNoticeFacts
+  | RenewalNoticeFacts
+  | LifecycleNoticeFacts
+  | WebhookNoticeFacts;
 
 export type AdminNoticeMail =
   | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
   | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
-  | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts };
+  | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
+  | { to: string; kind: WebhookNoticeKind; facts: WebhookNoticeFacts };
 
 export interface Mailer {
   sendLoginCode(mail: LoginCodeMail): Promise<void>;
@@ -71,6 +89,6 @@ export interface Mailer {
   sendInvite(mail: InviteMail): Promise<void>;
   /** The security notice for a changed second factor; a failed send is an event code, never an address. */
   sendSecondFactorChanged(mail: SecondFactorChangedMail): Promise<void>;
-  /** A notice to an administrator (usage, renewal, lifecycle); a failed send is an event code only. */
+  /** A notice to an administrator (usage, renewal, lifecycle, webhooks); a failed send is an event code only. */
   sendAdminNotice(mail: AdminNoticeMail): Promise<void>;
 }
