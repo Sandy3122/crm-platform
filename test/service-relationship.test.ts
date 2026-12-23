@@ -455,7 +455,7 @@ describe('rebuild equals incremental', () => {
       return r.id;
     });
     const undo = new Error('undo');
-    let [read, written, made] = [-1, -1, -1];
+    let [read, written, made, own] = [-1, -1, -1, -1];
     await expect(
       t.db.withTenant(
         C.tenantId,
@@ -467,8 +467,9 @@ describe('rebuild equals incremental', () => {
               from generate_series(1, ${ERASED}::int)`.execute(tx.db);
           const counts = async () =>
             (
-              await sql<{ read: string; written: string }>`
+              await sql<{ read: string; own: string; written: string }>`
                 select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)) as read,
+                       sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)) filter (where relname = 'service_relationship') as own,
                        sum(n_tup_ins + n_tup_upd + n_tup_del) filter (where relname = 'service_relationship') as written
                   from pg_stat_xact_user_tables
                  where (schemaname, relname) in (('platform', 'booking'), ('platform', 'booking_attendee'),
@@ -482,6 +483,9 @@ describe('rebuild equals incremental', () => {
           const after = await counts();
           read = Number(after?.read) - Number(before?.read);
           written = Number(after?.written) - Number(before?.written);
+          // in ten batches: each reads the relationships of its own people, not those of the batches before it again
+          await rebuildServiceRelationships(tx, clock, VISITS / 10);
+          own = Number((await counts())?.own) - Number(after?.own);
           made = (
             await tx.db
               .selectFrom('iam.service_relationship')
@@ -498,6 +502,8 @@ describe('rebuild equals incremental', () => {
     expect(read).toBeGreaterThan(0);
     expect.soft(read).toBeLessThan((VISITS + ERASED) * 40);
     expect(written).toBe(0);
+    expect(own).toBeGreaterThan(0);
+    expect(own).toBeLessThan(VISITS * 5);
   }, 60_000);
 
   // The derivation as it was before M12-06a-F1: the measure of "the same answer" after its check for erased people was rewritten
