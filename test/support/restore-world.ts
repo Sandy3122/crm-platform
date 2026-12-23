@@ -567,12 +567,31 @@ export function restoreWorlds(
     const loc = await first('platform.location');
     await q("insert into platform.resource_type (tenant_id, id, name) values ($1, $2, 'Dentist')", [type]);
     await q(
+      "insert into platform.resource_type (tenant_id, name) values ($1, 'Hygienist'), ($1, 'Room')",
+      [],
+    );
+    // two more Locations: some settings have one row for each
+    await q(
+      `insert into platform.location (tenant_id, name, country_code, time_zone, phone_country, created_at)
+       select l.tenant_id, l.name || n.suffix, l.country_code, l.time_zone, l.phone_country, l.created_at
+         from platform.location l, (values (' two'), (' three')) n(suffix) where l.tenant_id = $1 and l.id = $2`,
+      [loc],
+    );
+    await q(
+      `insert into platform.location_locale (tenant_id, location_id, pack_code, pack_version, settings, updated_at)
+       select o.tenant_id, o.id, l.pack_code, l.pack_version, l.settings, l.updated_at
+         from platform.location o, platform.location_locale l
+        where o.tenant_id = $1 and o.id <> $2 and l.tenant_id = $1 and l.location_id = $2`,
+      [loc],
+    );
+    await q(
       `insert into platform.bookable_resource (tenant_id, id, location_id, name, resource_type_id, created_at, updated_at) values ($1, $2, $3, 'Doctor two', $4, $5, $5)`,
       [typed, loc, type, at],
     );
     await q(
-      `insert into platform.booking_service_eligibility (tenant_id, service_id, resource_type_id) values ($1, $2, $3)`,
-      [service, type],
+      `insert into platform.booking_service_eligibility (tenant_id, service_id, resource_type_id)
+       select tenant_id, $2, id from platform.resource_type where tenant_id = $1`,
+      [service],
     );
     const slot = (link: string, resource: string, from: Date, reason: string | null) =>
       q(
@@ -613,29 +632,32 @@ export function restoreWorlds(
         [`office_${day}`, at],
       );
     }
+    for (const n of [1, 2, 3]) {
+      await q(
+        `insert into platform.resource_working_hours (tenant_id, resource_id, location_id, weekday, starts_at, ends_at) values ($1, $2, $3, $4, '09:00', '17:00')`,
+        [typed, loc, n],
+      );
+      await q(
+        `insert into platform.resource_break (tenant_id, resource_id, weekday, starts_at, ends_at) values ($1, $2, $3, '13:00', '14:00')`,
+        [typed, n],
+      );
+      await q(
+        `insert into platform.resource_time_off (tenant_id, resource_id, first_day, last_day, category) values ($1, $2, $3, $3, 'leave')`,
+        [typed, `2027-02-0${n}`],
+      );
+      await q(
+        `insert into platform.location_closure (tenant_id, location_id, first_day, last_day, category) values ($1, $2, $3, $3, 'holiday')`,
+        [loc, `2027-01-0${n}`],
+      );
+      await q(
+        `insert into platform.saved_view (tenant_id, entity_type, owner_member_id, name, created_at, updated_at) values ($1, 'contact', $2, $3, $4, $4)`,
+        [s.membershipId, `My patients ${n}`, at],
+      );
+    }
     await q(
-      `insert into platform.resource_working_hours (tenant_id, resource_id, location_id, weekday, starts_at, ends_at) values ($1, $2, $3, $4, '09:00', '17:00')`,
-      [typed, loc, 1],
-    );
-    await q(
-      `insert into platform.resource_break (tenant_id, resource_id, weekday, starts_at, ends_at) values ($1, $2, $3, '13:00', '14:00')`,
-      [typed, 1],
-    );
-    await q(
-      `insert into platform.resource_time_off (tenant_id, resource_id, first_day, last_day, category) values ($1, $2, '2027-02-01', '2027-02-05', 'leave')`,
-      [typed],
-    );
-    await q(
-      `insert into platform.location_closure (tenant_id, location_id, first_day, last_day, category) values ($1, $2, '2027-01-01', '2027-01-01', 'holiday')`,
-      [loc],
-    );
-    await q(
-      `insert into platform.location_booking_rule (tenant_id, location_id, slot_granularity_min, min_notice_min, max_days_ahead, updated_at) values ($1, $2, 15, 60, 90, $3)`,
-      [loc, at],
-    );
-    await q(
-      `insert into platform.saved_view (tenant_id, entity_type, owner_member_id, name, created_at, updated_at) values ($1, 'contact', $2, 'My patients', $3, $3)`,
-      [s.membershipId, at],
+      `insert into platform.location_booking_rule (tenant_id, location_id, slot_granularity_min, min_notice_min, max_days_ahead, updated_at)
+       select tenant_id, id, 15, 60, 90, $2 from platform.location where tenant_id = $1`,
+      [at],
     );
     await q(
       `insert into platform.tenant_sign_in_policy (tenant_id, required_methods, updated_at, updated_by_membership_id) values ($1, '{totp}', $2, $3)`,

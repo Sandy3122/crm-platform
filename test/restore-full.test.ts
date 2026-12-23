@@ -43,6 +43,7 @@ import {
   applyDataMigration,
   callListLines,
   cancelMove,
+  checkLines,
   type DataMigrationStep,
   moveTenant,
   type RestoreReport,
@@ -238,6 +239,10 @@ describe('criterion 1: full round trip — export, move into an empty tenant, ex
     const s = await world('trip');
     const source = await takeExport({ tenantId: s.tenantId, membershipId: s.membershipId });
     const target = await emptyTarget('trip');
+    // as a real new clinic starts (the test helper sets the other value)
+    await root.query("update platform.field_settings set free_text_default = 'health' where tenant_id = $1", [
+      target.tenantId,
+    ]);
     const before = await takeExport(target); // the target's own rows (its admin, role, Location, audit)
     await maintenance(s.tenantId);
     await maintenance(target.tenantId);
@@ -264,6 +269,17 @@ describe('criterion 1: full round trip — export, move into an empty tenant, ex
       if (own === 0 && !MOVE_SKIPS[e] && !CLEARED_ON_MOVE.has(e) && f.rows > 0)
         expect(shaOf(after.manifest, e), `checksum of ${e}`).toBe(f.sha256);
     }
+    // the old clinic had chosen that new text fields are no health data; the new one starts with the careful value and keeps it
+    const choice = async (tenantId: string) =>
+      (
+        await root.query('select free_text_default as v from platform.field_settings where tenant_id = $1', [
+          tenantId,
+        ])
+      ).rows;
+    expect(await choice(s.tenantId)).toEqual([{ v: 'normal' }]);
+    expect(await choice(target.tenantId)).toEqual([{ v: 'health' }]);
+    expect(report.attention.field_default_stricter).toEqual({ count: 1, ids: [] });
+    expect(checkLines(report.attention).join('\n')).toContain('the old clinic had chosen that they are not');
     // not vacuous: every part-2 entity type had rows in the source
     for (const e of ENTITIES) expect(rowsIn(source.manifest, e), `source ${e}`).toBeGreaterThan(0);
     // the cleared columns are empty in the target (the source's Membership means nothing there)
