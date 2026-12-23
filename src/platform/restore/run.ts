@@ -35,6 +35,7 @@
 // A dry run (confirm false) does 1-3 and counts the rows each entity would load (less the erased ones); it writes nothing.
 // Entity types a restore never loads are named in the report with the reason (NotRestoredReason): people are invited
 // again, connections whose secrets never leave are connected again; a move also leaves the in-place-only entities.
+import { constants } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { type BookingToCall, bookingsToCall } from '../booking/index.ts';
 import type { Clock } from '../clock/index.ts';
@@ -46,6 +47,7 @@ import {
   exportPrefix,
   MANIFEST_NAME,
   readExport,
+  WAITING_CHANNELS,
   type WaitingMessages,
 } from '../export/core.ts';
 import { recordChanges } from '../feed/index.ts';
@@ -76,6 +78,11 @@ export const RESTORE_BATCH_SIZE = 500;
  * ran with Node's heap limited to 2 GB. Above this the operator gives more memory and says so (`maxRows`).
  */
 export const RESTORE_MAX_ROWS = 500_000;
+/**
+ * The same for the size of the files: long texts cost memory, not rows. Measured with 200,000 messages of 1,000 characters
+ * and the heap limited to 2 GB: Arabic, 490 MB of files, took 2.3 GB in all; Hindi, 640 MB, took 2.4 GB. Both ran.
+ */
+export const RESTORE_MAX_BYTES = 400_000_000;
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const ENTITY = /^[a-z][a-z0-9_]{0,62}$/;
 
@@ -138,6 +145,8 @@ interface Actor {
   confirm: boolean;
   /** M12-04: more rows than RESTORE_MAX_ROWS, on a host with the memory for it */
   maxRows?: number;
+  /** more bytes of files than RESTORE_MAX_BYTES, on a host with the memory for it */
+  maxBytes?: number;
   /** the operator's handle and the ticket (short codes), stored in the audit row when given */
   operator?: string;
   ticket?: string;
@@ -442,8 +451,15 @@ async function checkSize(db: Database, r: Run): Promise<WaitingMessages | null> 
     ? (await db.withTenant(r.source, (tx) => readExport(tx, r.exportId)))?.manifest
     : undefined;
   if (!manifest) return null;
-  const rows = Array.isArray(manifest.files) ? manifest.files.reduce((n, f) => n + Number(f.rows), 0) : 0;
-  if (rows > (r.maxRows ?? RESTORE_MAX_ROWS)) throw new RestoreRefused('export_too_large');
+  const files = Array.isArray(manifest.files) ? manifest.files : [];
+  const sum = (of: 'rows' | 'bytes') => files.reduce((n, f) => n + Number(f[of]), 0);
+  if (
+    sum('rows') > (r.maxRows ?? RESTORE_MAX_ROWS) ||
+    sum('bytes') > (r.maxBytes ?? RESTORE_MAX_BYTES) ||
+    // each file is read as one string, and Node has a longest string, whatever the memory
+    files.some((f) => Number(f.bytes) > constants.MAX_STRING_LENGTH)
+  )
+    throw new RestoreRefused('export_too_large');
   return manifest.waiting ?? null;
 }
 
@@ -726,7 +742,16 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       mode: r.mode,
       ...(r.operator !== undefined ? { operator: r.operator } : {}),
       ...(r.ticket !== undefined ? { ticket: r.ticket } : {}),
-      counts: { ...perEntity, erased_records_skipped: erasedRecords.size, bookings_to_call: callList.length },
+      counts: {
+        ...perEntity,
+        erased_records_skipped: erasedRecords.size,
+        bookings_to_call: callList.length,
+        // M12-04: what stayed behind unprocessed, and whether the operator accepted it (1) in a move
+        ...(waiting
+          ? Object.fromEntries(WAITING_CHANNELS.map((c) => [`waiting_${c}`, Number(waiting[c])]))
+          : { waiting_not_counted: 1 }),
+        ...(move ? { waiting_accepted: r.acceptWaiting ? 1 : 0 } : {}),
+      },
       clock: deps.clock,
     });
     // the marker is written only while the target is still active in maintenance
