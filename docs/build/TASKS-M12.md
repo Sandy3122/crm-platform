@@ -2093,6 +2093,41 @@ Measured once or a few times on a shared Mac with other work running, with throw
 
 Reviewers: isolation-auditor, independent-reviewer.
 
+## M12-28 A clinic that is closing sends nothing more
+Status: in progress 2026-12-24 (Claude Code; branch `m12-20a-close-proofs`; the code is written, its tests are not run yet) · Depends on: M12-07 · Migration: no · Decisions: PADR-031, 049, 098, 100
+Found by the close test of M12-20 (`test/offboarding-reminders.test.ts`): a worker that had taken a reminder just before the freeze of an offboarding sent it to the patient
+90 minutes later, after the export was finished. The export said "not sent". The queue holds back only work nobody has taken; the send path did not ask again.
+Maintenance and suspension had the same gap.
+
+**The repair, two halves:**
+1. `runSend` (`src/platform/messaging/send.ts`) takes the shared lifecycle lock in its last transaction before the provider call and asks `heldNow` (`src/platform/work/index.ts`): would
+   the queue hold this item back now? The rule itself is written once (`letsRun`, `src/platform/work/claim-query.ts`), for the claim and for this question. Held: the message goes back to
+   waiting, with no attempt counted and nothing failed. It covers every kind of message, staff answers too, in an offboarding, a maintenance and a suspension.
+2. An export of a clinic that is being offboarded waits while a worker holds its work and looks again at its end, with the functions the export of a move uses
+   (`src/platform/work/beside-export.ts`). A killed worker is waited for until its lease ended and 15 minutes more. `ops:offboard-tenant status` prints why an export waits.
+
+- [ ] A reminder and a staff answer taken just before the freeze are not sent after it.
+- [ ] The same in a maintenance; when the clinic opens again each goes out once. (An offboarding cannot be cancelled after its request, so "sent later" exists only here.)
+- [ ] The export waits for a call under way and holds how it ended; a killed worker does not block it for ever.
+- [ ] Work that is taken up again while the export is written makes it end `changed_meanwhile`; the next one is whole.
+
+**What stays:** a call to WhatsApp already under way at the freeze may still finish; the export waits for it. A worker that stands still between saving "being sent" and the call itself, for longer
+than its lease and 15 minutes, can still send after the export.
+**Other work that reaches outside, looked at and not changed:** see the table below. None of it sends a message to a customer from this platform.
+
+| Work | Can it still act after the freeze? | Why |
+|---|---|---|
+| Webhook deliveries | Hardly | asks for the clinic's state right before the request, without the lock: a moment is left |
+| Connecting WhatsApp or a Meta Page | No | asks under the lock and undoes what it did (M12-07) |
+| Changes sent to Unite | Yes, once writing is switched on (`writesEnabled`, off today) | reads the operation, not the clinic's state |
+| Consent mirror to WhatsApp | Yes | no question after the claim; sets a flag at the provider, sends nothing |
+| Turning a disabled WhatsApp webhook on again | Yes | same; the deletion removes the webhook later |
+| New WhatsApp webhook address (rotation) | Yes | same |
+| E-mails to the clinic's administrators (webhook stopped, lifecycle, plan use, renewal) | Yes | the addresses are read once, then mailed |
+| Reading from Unite, Meta, WhatsApp templates and health | Reads only | nothing is changed outside; the Unite read asks for the mode, not the state, before it writes here |
+
+Reviewers: isolation-auditor, independent-reviewer.
+
 ## M12-27 `shared` on a phone or e-mail counts only the Contacts you may see
 Status: done 2026-12-23 (isolation audit: safe to merge; Claude Code; branch `m12-27-shared-only-what-you-see`) · Depends on: M12-18 (found there) · Migration: no · Decisions: PADR-028, 029, 040, 053
 Why: `shared: true` also counted Contacts on hold and Contacts outside the caller's Locations. So a caller learned that somebody they may not see has this
