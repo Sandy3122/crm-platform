@@ -38,7 +38,7 @@ import {
 } from '../../platform/retention/index.ts';
 import { deleteSearchRows, nameSweepReview, viewerFor } from '../../platform/search/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
-import { type ContactCtx, getContact } from './commands.ts';
+import { absentProblem, type ContactCtx, getContact } from './commands.ts';
 import { deleteExternalRefs } from './external-ref.ts';
 import { indexContact } from './search-index.ts';
 import { deleteContactTags } from './tags.ts';
@@ -666,6 +666,8 @@ export function registerErasureRoutes(
         const grants = await p.access.grants();
         if (!NEEDED.every((perm) => grants.hasAny(perm))) throw new ProblemError('forbidden');
         const rec = isUuid(req.params.id) ? await getContact(p.tx, req.params.id) : undefined;
+        if (!rec && isUuid(req.params.id) && NEEDED.every((perm) => grants.has(perm)))
+          throw await absentProblem(p.tx, deps.clock, grants, req.params.id);
         if (!rec || !NEEDED.every((perm) => grants.has(perm, rec.locationId ?? undefined)))
           throw new ProblemError('not_found');
         const done = await eraseContact(ctxOf(req, p), rec.id, {

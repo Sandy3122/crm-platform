@@ -32,6 +32,7 @@ import {
 import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
+  absentProblem,
   addContactPoint,
   type ContactChangeHook,
   type ContactCtx,
@@ -259,7 +260,7 @@ export function registerContactRoutes(
       throw new ProblemError('forbidden');
     if (!isUuid(id)) throw new ProblemError('not_found');
     const rec = await getContact(p.tx, id);
-    if (!rec) throw new ProblemError('not_found');
+    if (!rec) throw await absentProblem(p.tx, clock, grants, id);
     const r = await contactReadable(p.tx, clock, grants, p.principal, rec, {
       breakGlass: opts.read === true,
       held: { audit: actorOf(p, correlationId) },
