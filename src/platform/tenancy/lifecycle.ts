@@ -26,8 +26,17 @@ import type { LifecycleNoticeKind, Mailer } from '../mail/index.ts';
 import { SEND_KIND } from '../messaging/send.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
-import { entriesLeftAtOpening } from './entries-left.ts';
+import {
+  liveConnectionsIn,
+  type OldClinic,
+  type OpeningRefusal,
+  openingRefusal,
+  startOpening,
+  stayingBehind,
+} from './connection-gap.ts';
+import { entriesLeftAtOpening, type LeadFates } from './entries-left.ts';
 import { lifecycleLock } from './lifecycle-lock.ts';
+import { moveBeingOpened } from './moved-out.ts';
 
 export { lifecycleLock } from './lifecycle-lock.ts';
 
@@ -103,7 +112,11 @@ export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
 /**
  * M12-02a. `moved_out`: the clinic's records were moved to another tenant; this one can only be offboarded.
  * `move_unfinished`: the target of a move that holds only a part of the clinic yet; it cannot be opened.
- * M12-05 `entries_left_behind`: its old clinic received website entries or Meta leads that are not in it, and nobody accepted that.
+ * M12-02e, only for the target of a move: `connection_gap_open`, the old clinic's number or Page was released for this one and
+ * nobody confirmed the gap yet; `connections_not_released`, nobody ran the release; `given_up_still_connected`, one that was
+ * given up is still connected in the old clinic and the operator has not named it (`acceptLeftBehind`). Only the first opening.
+ * M12-05 `entries_left_behind`, also only the first opening: the old clinic received website entries or Meta leads that nothing brings
+ * here, and nobody accepted that (`acceptEntriesLeft`).
  */
 export type TransitionRefusal =
   | 'illegal_transition'
@@ -111,13 +124,17 @@ export type TransitionRefusal =
   | 'unknown_tenant'
   | 'moved_out'
   | 'move_unfinished'
+  | OpeningRefusal
   | 'entries_left_behind';
 
 export class TransitionRefused extends Error {
   readonly code: TransitionRefusal;
-  constructor(code: TransitionRefusal) {
+  /** the connections it is about, when it is about some */
+  readonly ids: readonly string[];
+  constructor(code: TransitionRefusal, ids: readonly string[] = []) {
     super(`tenant lifecycle command refused: ${code}`);
     this.code = code;
+    this.ids = ids;
     this.name = 'TransitionRefused';
   }
 }
@@ -133,8 +150,12 @@ export interface LifecycleInput {
   clock?: Clock;
   /** the registry the notice kind is registered in (the notice is queued through it) */
   registry: WorkRegistry;
-  /** M12-05, ending the maintenance of the target of a move: the operator saw what stays behind in the old clinic */
+  /** end maintenance of the target of a move: given-up connections that may stay with the old clinic until its offboarding */
+  acceptLeftBehind?: readonly string[];
+  /** the same moment: the operator saw the website entries and Meta leads of the old clinic that nothing brings here (M12-05) */
   acceptEntriesLeft?: boolean;
+  /** which of those leads the first sweep brings (src/platform/restore/leads-left.ts); absent: every one counts as not brought */
+  leadFates?: LeadFates;
 }
 
 export interface LifecycleResult {
@@ -178,6 +199,27 @@ async function heldByMove(db: Database, tenantId: string): Promise<'moved_out' |
   return r?.move_source != null && r.move_loaded_at === null ? 'move_unfinished' : null;
 }
 
+/** M12-02e: for the first opening of the target of a move, the move and what the old clinic still has; null for any other tenant. */
+async function firstOpening(
+  db: Database,
+  tenantId: string,
+  accepted: readonly string[],
+): Promise<{ move: { source: string; modeChanges: number }; old: OldClinic } | null> {
+  const move = await moveBeingOpened(db, tenantId);
+  if (move === null) return null;
+  return { move, old: { live: await db.withTenant(move.source, liveConnectionsIn), accepted } };
+}
+
+/** For the operator: which of the accepted ids stay with the old clinic when `tenantId` opens now. The others match nothing. */
+export async function acceptedLeftBehind(
+  db: Database,
+  tenantId: string,
+  accepted: readonly string[],
+): Promise<string[]> {
+  const first = await firstOpening(db, tenantId, accepted);
+  return first ? db.withTenant(tenantId, (tx) => stayingBehind(tx, first.old)) : [];
+}
+
 /**
  * Whether `command` may run now (the dry run's answer and every command's first step); writes nothing. Refused
  * `unknown_tenant` (no such tenant), `moved_out` or `move_unfinished` (M12-02a),
@@ -188,6 +230,7 @@ export async function checkTransition(
   db: Database,
   command: LifecycleCommand,
   tenantId: string,
+  acceptLeftBehind: readonly string[] = [],
 ): Promise<{ from: Phase; to: Phase }> {
   if (!isUuid(tenantId)) throw new TransitionRefused('unknown_tenant');
   const row = LIFECYCLE_MATRIX[command];
@@ -197,6 +240,12 @@ export async function checkTransition(
   if (held) throw new TransitionRefused(held);
   if (now.state !== row.from.state || now.mode !== row.from.mode)
     throw new TransitionRefused('illegal_transition');
+  // the early answer, for the message; `run` asks again under the lock
+  if (command === 'end_maintenance') {
+    const first = await firstOpening(db, tenantId, acceptLeftBehind);
+    const refused = first && (await db.withTenant(tenantId, (tx) => openingRefusal(tx, first.old)));
+    if (refused) throw new TransitionRefused(refused.code, refused.ids);
+  }
   if (command === 'suspend') {
     const phone = await db.withTenant(tenantId, async (tx) =>
       tx.db.selectFrom('platform.tenant').select('clinic_phone').executeTakeFirst(),
@@ -206,20 +255,41 @@ export async function checkTransition(
   return { from: phaseOf(now.state, now.mode), to: phaseOf(row.to.state, row.to.mode) };
 }
 
+/**
+ * One command, in this order. Only `end_maintenance` has the steps marked *, and they ask something only of the target of a move
+ * that opens for the first time:
+ *   1 the matrix, the move itself (`moved_out`, `move_unfinished`) and * the old clinic's number and Page (connection-gap.ts);
+ *   2 * the entries of the old clinic that nothing brings here (`extra`): after 1, because a lead comes by itself only through a Page;
+ *   3 * the number and the Page once more, under the lock, with the row that keeps a release away;
+ *   4 the write and its audit row.
+ */
 async function run(
   db: Database,
   command: LifecycleCommand,
   input: LifecycleInput,
   write: (tx: TenantTx, now: Date) => Promise<{ updated: boolean; decisionDueOn: string | null }>,
-  extra: Record<string, AuditValue> = {},
+  extra: () => Promise<Record<string, AuditValue>> = async () => ({}),
 ): Promise<LifecycleResult> {
   checkActor(input);
   const clock = input.clock ?? systemClock;
   const row = LIFECYCLE_MATRIX[command];
-  const { from, to } = await checkTransition(db, command, input.tenantId);
+  const { from, to } = await checkTransition(db, command, input.tenantId, input.acceptLeftBehind);
+  const extraData = await extra();
   const now = clock.now();
   const correlationId = uuidv7();
   let decisionDueOn: string | null = null;
+  const first =
+    command === 'end_maintenance'
+      ? await firstOpening(db, input.tenantId, input.acceptLeftBehind ?? [])
+      : null;
+  if (first) {
+    // the target of a move: under the exclusive lock, and it keeps a release away until the write below (connection-gap.ts)
+    const refused = await db.withTenant(input.tenantId, async (tx) => {
+      await lifecycleLock(tx, input.tenantId, 'exclusive');
+      return startOpening(tx, { ...input, at: now, correlationId }, first.move, first.old);
+    });
+    if (refused) throw new TransitionRefused(refused.code, refused.ids);
+  }
   try {
     await db.withProvisioner(input.tenantId, async (tx) => {
       // first, so a restore batch running now finishes before the state or mode changes (M11-12)
@@ -243,7 +313,7 @@ async function run(
           from,
           to,
           ...(decisionDueOn !== null ? { decision_due_on: decisionDueOn } : {}),
-          ...extra,
+          ...extraData,
         },
       });
     });
@@ -331,7 +401,7 @@ export function extendSuspension(
         returning decision_due_on::text as due`.execute(tx.db);
       return { updated: r.rows.length === 1, decisionDueOn: r.rows[0]?.due ?? null };
     },
-    { days },
+    async () => ({ days }),
   );
 }
 
@@ -348,9 +418,14 @@ export function startMaintenance(db: Database, input: LifecycleInput): Promise<L
 
 /** active (maintenance) -> active (normal): maintenance_since cleared. */
 export async function endMaintenance(db: Database, input: LifecycleInput): Promise<LifecycleResult> {
-  await checkTransition(db, 'end_maintenance', input.tenantId);
-  const left = (await entriesLeftAtOpening(db, input.tenantId)).length;
-  if (left > 0 && input.acceptEntriesLeft !== true) throw new TransitionRefused('entries_left_behind');
+  // step 2 of `run`. What the first sweep brings is only told; what nothing brings must be accepted
+  const entries = async (): Promise<Record<string, AuditValue>> => {
+    const at = (input.clock ?? systemClock).now();
+    const left = (await entriesLeftAtOpening(db, input.tenantId, at, input.leadFates)) ?? [];
+    const byHand = left.filter((e) => e.next === 'by_hand').length;
+    if (byHand > 0 && input.acceptEntriesLeft !== true) throw new TransitionRefused('entries_left_behind');
+    return byHand > 0 ? { entries_left_accepted: byHand } : {};
+  };
   const write: Parameters<typeof run>[3] = async (tx) => {
     const r = await sql`
       update platform.tenant set mode = 'normal', maintenance_since = null
@@ -358,7 +433,7 @@ export async function endMaintenance(db: Database, input: LifecycleInput): Promi
       returning id`.execute(tx.db);
     return { updated: updated(r), decisionDueOn: null };
   };
-  return run(db, 'end_maintenance', input, write, left > 0 ? { entries_left_accepted: left } : {});
+  return run(db, 'end_maintenance', input, write, entries);
 }
 
 /**

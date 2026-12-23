@@ -70,6 +70,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
+import { nothingToRelease } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -565,6 +566,7 @@ describe('a move', () => {
     expect(again.perEntity.workflows).toBe(0);
     expect(again.attention).toEqual(report.attention);
 
+    await nothingToRelease(t.db, clock, to);
     await reopen(to);
     const raised = (tenantId: string) =>
       t.db.withTenant(tenantId, (tx) => raiseOverdueTasks(tx, { clock, bus: runtime.bus }, 100));
@@ -650,6 +652,7 @@ describe('a move', () => {
     expect(report.attention.task_overdue_not_raised).toBeUndefined();
     clock.advance(3 * HOUR); // the Task falls due while the new clinic is still closed
     expect((await move(w, exportId, to)).attention.task_overdue_not_raised).toBeUndefined();
+    await nothingToRelease(t.db, clock, to);
     await reopen(to);
     expect(await t.db.withTenant(to, (tx) => raiseOverdueTasks(tx, { clock, bus: runtime.bus }, 100))).toBe(
       1,

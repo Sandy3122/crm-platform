@@ -270,6 +270,10 @@ async function runCancel(): Promise<void> {
     console.log(
       'WARNING: the reminders and unsent messages the move ended do NOT come back. Before you reopen the old clinic, it must check these bookings by hand (runbook, "Cancel a move").',
     );
+  if (r.releaseStarted)
+    console.log(
+      'WARNING: the release of the WhatsApp number or the Page was started for this move. The old clinic may have none any more, or one that receives nothing. Run ops:move-connections release-connections --side target, and when the old clinic is open its administrator removes what is still shown there and connects the number and the Page again (runbook, "Cancel a move").',
+    );
   printEnded(r.bookings);
   for (const line of entryLines(r.entriesLeft, 'the new tenant')) console.log(line);
 }

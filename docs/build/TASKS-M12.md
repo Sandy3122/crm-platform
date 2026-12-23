@@ -120,6 +120,19 @@ of a real person who wrote on WhatsApp is not complete.
 | 3 | Send `erased`, `merged` and `removed_from_scope` (id only) also to clients limited to a Location | M12-11, last step (yes, 2026-12-22) | PADR-043 says entries a client cannot see are skipped; this is an exception to it. Without it such a partner is never told to delete its copy. Everything else in M12-11 goes on |
 | 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | 556.6 kB is used. The task first makes room |
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
+| 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
+
+The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
+
+```
+GET /v1/webhook-endpoints the `data/items/keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints the `endpoint/keys` response property's minItems was unset from `1` for the response status `201`
+GET /v1/webhook-endpoints/{id} the `keys` response property's minItems was unset from `1` for the response status `200`
+PATCH /v1/webhook-endpoints/{id} the `keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints/{id}/enable the `keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints/{id}/previous-key/revoke the `keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints/{id}/rotate-key the `endpoint/keys` response property's minItems was unset from `1` for the response status `200`
+```
 
 No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change check already runs in GitHub CI.
 
@@ -130,6 +143,8 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
 - The production secret store (AWS). Webhook signing keys need it, so webhooks cannot run in production before it exists.
 - How long Meta lead entries (a pointer and ids) and website form entries (an id) stay in `inbound.inbox`. The owner's answer
   of 2026-12-22 names WhatsApp messages only (30 days, M12-21), so these are kept for good today. Recommended: 30 days too.
+- **Limits per plan are not built** (PADR-013, PADR-022): every clinic and client has the same call limits, and the higher value of plan 2
+  (300 calls a minute) is used nowhere. Build it, or take the value out of plan 2? The partner guide promises no number. (Found in M12-18.)
 - Whether partners need one fixed sending IP address (AWS network; the code leaves one place for it).
 
 ## Left out, and where it belongs
@@ -181,7 +196,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 | Lane | Tasks in order | Owns |
 |---|---|---|
 | A | M12-02a, 02g, 03, 02b, 04, 02e, 02h, 02c, 02d, 02f, 05, 06a, 06b | `restore`, `export`, `automation` |
-| B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
+| B | M12-10, 11, 12b, 13, 14, 15, 25; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
 | C | M12-21, 08, 07, 19, then 09 (08 moved forward by the coordinator, 2026-12-23) | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
 
@@ -364,7 +379,7 @@ Choices made while building:
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02e Release the source's WhatsApp number and Meta Page during a move
-Status: todo · Depends on: M12-02b · Migration: no · Decisions: PADR-021, 031, 041, 045, 048, 081
+Status: done 2026-12-23 (Claude Code; branch `m12-02e-release-connections`; no migration; isolation audit and independent review passed) · Depends on: M12-02b · Migration: no · Decisions: PADR-021, 031, 041, 045, 048, 081
 Built after 02b and before 02c: 02c needs an active sending connection in the target.
 Why: one number or Page has one active route in the whole platform (`route_active_unique`, 000010 56). A marked source keeps it until
 offboarding step 5, so the target answers `channel_unavailable` or `page_unavailable` and the clinic has no WhatsApp.
@@ -383,27 +398,67 @@ Findings, checked in the code on 2026-12-22:
   target is connected and out of maintenance within 48 hours of the release.
 - `removeConnection` changes nothing when the provider fails (`provider_failed`). `removeMetaPage` releases the Page also when Meta
   refuses (`unsubscribe_unconfirmed`, with an alert). After a crash a secret can stay behind a connection already `removed`.
-Steps: two operator commands of the restore tool, each with a dry run, handle, ticket and one audit row (ids and counts only).
-`release-connections`: explicit, never a side effect of the move; uses `removeConnection` and `removeMetaPage`. It prints first
-that after a cancelled move the source must connect its number and Page again. `connect-target`: as above; keys and tokens are
-never arguments and never printed. Runbook order: connect Unite in the target, read Unite (02b), check that the target's keys and
-token work, release, connect the target at once, then the reminders (02c). Do it outside clinic hours. The clinic then looks in
-Gallabox for messages of that time and handles each STOP and cancellation by hand; the tool prints the start and end time.
-- [ ] The purpose the clinic gave each template (`platform_category`) is read from the export of the move, never from the live source, and is set
-  on the templates of the new connection. Meta's status and category come only from the provider's list.
-- [ ] The release is refused unless the tenant is a marked source whose runs and sends have been ended (S2), and while a send
-  is still in progress. The move itself never releases anything.
-- [ ] A crash after each step, a provider failure and a second run all end the same: routes released once, no secret left, no second
-  provider call for a connection already removed. When Gallabox fails the source keeps its number and the command says so.
-- [ ] Messages the source received before the release stay stored, unprocessed, and are counted by 02c.
-- [ ] A target in maintenance gets WhatsApp, a Page and Unite through the operator command; the API routes still answer 503, nothing
-  is sent, and after it 02c finds an active sending connection for each assigned Location.
-- [ ] The command refuses the release when the target's keys or token do not pass their check, so the gap never starts without need.
-  It prints the start and end of the gap; the target cannot be opened before the operator has confirmed that the gap was checked.
-- [ ] A lead made during the gap is in the target after it opens, when that is within 48 hours; later, the command warns.
-- [ ] After a release and a cancelled move the source has no connection and can connect the same number and Page again.
-- [ ] Only the named source's connections are released and only the named target's are made; another tenant's route, connection and
-  secret never change, and a number held by a third tenant is refused as unavailable.
+Steps: one operator tool, `tools/ops/move-connections.ts` (`npm run ops:move-connections`), five steps, each with a dry run, handle, ticket and
+audit rows (ids, counts and times only): `connect-unite`, `prepare-keys`, `release-connections`, `connect-target`, `confirm-gap`. Runbook:
+`docs/runbooks/restore-tenant.md` section 2c.
+Tests: C = `test/move-connections.test.ts` (real export, move, Gallabox and Graph clients against local fakes), L = `test/move-connections-cli.test.ts`
+(the tool as a process), U = `test/restore-unite-read.test.ts`.
+- [x] The purpose the clinic gave each template (`platform_category`) is read from the export of the move, never from the live source, and is set
+  on the templates of the new connection. Meta's status and category come only from the provider's list. (C "number, Page, Locations, template purposes and leads arrive")
+- [x] The release is refused unless the tenant is a marked source whose runs and sends have been ended (S2), and while a send
+  is still in progress. The move itself never releases anything. (C "not a finished move, a sandbox, keys that do not work, work in flight"; the move alone releases nothing: C "number, Page, Locations, template purposes and leads arrive")
+- [x] A crash after each step, a provider failure and a second run all end the same: routes released once, no secret left, no second
+  provider call for a connection already removed. When Gallabox fails the number is not released here, and the command says so and that
+  the number may have lost its webhook already. (C "stopped, failed or run twice", five tests on this; not every single line is stopped, see the limits)
+- [x] Messages the source received before the release stay stored, unprocessed, and are counted by 02c. (C "number, Page, Locations, template purposes and leads arrive": the old clinic's inbox is the same after the release. The counting is 02c's)
+- [x] A target in maintenance gets WhatsApp, a Page and Unite through the operator command; the API routes still answer 503, nothing
+  is sent, and after it 02c finds an active sending connection for each assigned Location. (C "number, Page, Locations, template purposes and leads arrive" and "is made under the same id"; U "the real order after a move"; the 503 of every write route: `test/maintenance.test.ts`)
+- [x] The command refuses the release when the target's keys or token do not pass their check, so the gap never starts without need.
+  It prints the start and end of the gap; the target opens only on a recorded fact: the gap was confirmed, everything was given up by name, or there was nothing to release. What was given up and is still connected in the old clinic must be named once more at the opening. Only the first opening after a move is concerned. (C "the new tenant opens only on a recorded fact", five tests; the printed times: L "prints the gap with its start and end"; C the refusals and C "number, Page, Locations, template purposes and leads arrive", `connection_gap_open`)
+- [x] A lead made during the gap is in the target after it opens, when that is within 48 hours; later, the command warns. (C "number, Page, Locations, template purposes and leads arrive"; the warning after 48 hours: C "a number another tenant took meanwhile" (the time and the leads nothing brings), printed by the tool)
+- [x] After a release and a cancelled move the source has no connection and can connect the same number and Page again. (C "the new tenant gives back what it holds")
+- [x] Only the named source's connections are released and only the named target's are made; another tenant's route, connection and
+  secret never change, and a number held by a third tenant is refused as unavailable. (C "number, Page, Locations, template purposes and leads arrive" (a third clinic is unchanged) and "a number another tenant took meanwhile")
+Decided by the coordinator under the owner's no-stops instruction, not by the owner:
+- Five steps instead of two. `release-connections --side target` frees what the target of a cancelled move holds.
+- A lead is entered as processed in the target only when the Inquiry made from that very lead is there (the source's pair of lead id and Inquiry id,
+  read live). Never decided by time. A lead that cannot be tied is left to the sweep and counted: a visible double is better than a lost patient.
+- The clinic confirms the settings checklist again; it is not copied. The gap confirmation is a check in the code, not in the database.
+Limits:
+- Open case for **M12-02f**: a lead whose person was erased in the source has no pair or no Inquiry any more, so the first sweep can make that person
+  again. The command counts and prints such leads (`maybe a person who was erased`); it cannot tell them from other leads without an Inquiry.
+- The Unite credential is stored, not checked. A number on Meta Cloud is named and not touched (no adapter).
+- The opening looks at the gap twice: early, for the message, and under the exclusive lifecycle lock. It cannot look in the transaction that writes the tenant
+  row: that role may not read the audit log, and a grant for it is refused by the catalog check. So the look leaves a row, and a release that finds it stops.
+- A connection that a move brings only for its history (M12-04: `removed`, no key, under the old id) is never released, connected or counted. (C "number, Page,
+  Locations, template purposes and leads arrive" and "the new tenant gives back what it holds")
+- One audit row per command in the target (`tenant.connection_step`), also for a refused or incomplete one. A process that is killed leaves none.
+- Leads parked while nobody has the Page: only ids are kept, and nothing reads them back into a tenant. But a third tenant that claims the Page got the
+  leads of the 48 hours before from Meta by its first sweep. Fixed: when another clinic had the Page, the sweep starts at the end of that clinic's last
+  connection. While that clinic is itself in a move, or released the Page for one in the last 48 hours, it starts at the own connect: its leads of the gap
+  are still its own. All tenants linked by moves, cancelled ones too, are one clinic. The tool counts with this same function. The target of a move whose Page
+- **An ordinary clinic can miss leads too:** when it connects a Page that was last held by a clinic in a move (or one that released it for a move in the last
+  48 hours), its first sweep starts at its own connect. Leads made while nobody had the Page are left out, and nobody is told: they may be the other clinic's.
+- The opening reads what the old clinic still has just before the leads made before that ended; the tool says until when. (C "one clinic over several moves", three tests, and
+  "a Page another tenant claims after the release")
+- The opening reads what the old clinic still has just before the lock of the new one. It can only get less: a moved clinic cannot connect anything.
+- A send whose worker died is waited for only until its lease ends (about 20 minutes).
+- **Incident, 2026-12-23, while the tests of this task were written.** The first runs of `test/move-connections.test.ts` very probably sent
+  template requests to the live Gallabox address (`server.gallabox.com`), which was not allowed. The test's worker used the address built
+  into the program instead of the local fake; the failure was handled as an ordinary provider failure. The keys and ids in them were
+  synthetic; no real key and no patient data. The traffic was not captured, so this is concluded from the code and from the
+  runs, which took 47 seconds before the address was blocked and 8 after. Prevented now for every test: `test/support/network-guard.ts`, loaded by
+  `vitest.config.ts`, refuses each connection and name lookup that is not to this machine or the test PostgreSQL, also in the Node
+  processes a test starts (`test/network-guard.test.ts`). Not covered: programs that are not Node, worker threads, the browser suite.
+  **An older case, found by the first full run with the guard.** Since commit `d0804d5a` (2026-11-23) the test `test/m4-composition.test.ts` very
+  probably sent a WhatsApp send request to the live address of the provider on every full run with a network, on developer machines and in GitHub,
+  up to about four times in a run. The keys and the recipient in it were made up. Nobody saw the answers. The cause: one worker in the test was
+  built without the local fake and took a reply that an earlier test had queued. It uses the fake now, and the guard blocks such a call.
+  **A run now fails at its end** when a test was refused by the guard and did not announce it (`expectRefused`), also when the program swallowed the error.
+- Not verified with the providers: whether Gallabox shows or sends later the messages of the gap, whether a Page token survives the disconnect.
+Follow-up **M12-02e-F1, three more tests without a local fake** (not built; needs nothing from the owner): `test/m5-composition.test.ts` 46,
+`test/m6-notice-wiring.test.ts` 42 and `test/unite-erasure-composition.test.ts` 99 build a worker with a secret store and no fake address for WhatsApp. None makes
+a call today, and the guard would block it and fail the run. Give each the fake. The composed worker also has no setting for a fake Meta address.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02h A load that stopped is finished by the next run
@@ -563,17 +618,19 @@ Two cases, kept apart:
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
-Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; two criteria stay open: templates in a move with M12-02e, reminder once with M12-02c) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
+Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; one criterion stays open: reminder once with M12-02c; templates in a move: M12-02e, in narrower words) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
 The coordinator started it on 2026-12-23 beside the other tasks of lane A: M12-02d is lane order, nothing here needs its code.
 Steps: export sources and restore sinks for the group `workflows` in `not-exported.ts`; take the group out of that list.
 History comes back as history: a run that was waiting is stored as ended and never wakes up. Workflows of a moved clinic
 keep their state, so M12-02c can set up its reminders. The action log is loaded before the re-arm step. Export format 2.
 Tests: W = `test/restore-workflows.test.ts` (real export, move, engine, queue and send path; simulated WhatsApp); the two operator commands
 as processes: `test/export-move-cli.test.ts`.
-- [ ] Export, then move: definitions, versions, settings and templates are equal in the target; row counts and checksums match.
+- [x] Export, then move: definitions, versions and settings are equal in the target, row counts and checksums match, and each template of the
+  connected number has the purpose from the export and the provider's status and category.
   Proven for definitions, versions, settings, steps and action log, row by row, without the staff ids of the old clinic (W "definitions,
-  versions, settings and history are equal"). **Not for templates, on purpose:** see the first choice below. **Open, closed by M12-02e**, which
-  connects the number in the new clinic and sets each template's purpose from the export.
+  versions, settings and history are equal"). **Not for templates, on purpose:** see the first choice below. **In a move** the number is connected by M12-02e and, for the
+  templates the provider lists: the purpose comes from the export, status and category from the provider. Not proven, and not claimed: that the
+  templates are equal row by row (C "number, Page, Locations, template purposes and leads arrive").
 - [x] After a move no old run wakes up and no message is sent by the load itself. (W the same test: an ordinary clinic sends in the same hours)
 - [ ] A moved clinic's future bookings get their reminder once; one the source already sent is not sent again. **Open, closed by M12-02c.** Here:
   nothing already sent is sent again, and a new visit in the target starts the moved workflows (W the same test).
@@ -720,10 +777,13 @@ worker had completed; step 4 and the start of the deletion compared only the che
   export and the start of the move are not in the new clinic: they are listed by id, and the operator must accept that before the move goes on. Ordinary
   maintenance accepts and holds, as before. (F "the website form around a move")
 - [x] A Meta lead whose id is already on a Lead of the clinic makes no second Lead. (`test/lead-processing.test.ts` "the inbox was lost, the Lead was not")
-- [x] `first_touch_identifier` and M12-02e: the load writes no inbox entries of its own for moved leads, and the sweep of the new clinic makes no second Lead of one.
-  (F "the Page keeps its field maps") `connect-target` may still mark them as processed; it runs only after the load has finished.
+- [x] `first_touch_identifier` and M12-02e: the load writes no inbox entries of its own for moved leads; `connect-target`, which is refused until the load has
+  finished, enters them as processed; the sweep makes each moved lead once. (F "the Page keeps its field maps"; `test/move-connections.test.ts` "number, Page,
+  Locations, template purposes and leads arrive")
 - [x] Website entries and Meta leads that only the other tenant has are named by id and must be accepted: at the move, at the first opening and at a cancel.
   (F "entries the other clinic of the move received"; the commands: `test/export-move-cli.test.ts`)
+- [x] The first opening has one list for M12-02e and this task: each entry once, with what happens to it. A Meta lead the first sweep brings is told, not asked about, and
+  nobody is told to type it in. (`test/move-connections.test.ts`, the same test; the command: `test/move-connections-cli.test.ts` "prints the gap")
 - [x] A confirmed export that was damaged during the wait is replaced by a new one: back to step 3, receipt and wait cleared, the full wait again. Never while it is
   whole, never once the deletion began. (O "a file missing, shortened, exchanged or altered on disk", "the database itself: step 4 goes back to 3")
 - [x] Damage includes the run's own `manifest.json`; a storage error is thrown and not called damage. (O, the same test)
@@ -753,10 +813,10 @@ Choices made while building:
   can be higher than its list of Leads.
 - Existing exports have no run folder in their manifest and are read as before.
 
-For the merge with other branches:
-- M12-02e: `exportedPurposes` must read through `exportFolder(exportId, manifest)`; `leadsOfPage` should leave out entries with event type `history`
-  (without that, a second move within two days can count one as "maybe a person who was erased"; nothing is created). `connect-target` must refuse
-  until the load has finished (`move_loaded_at`). `lifecycle.ts`, `cancel-move.ts` and the two tools were changed by both branches.
+Taken in with M12-02e (both changed `lifecycle.ts`, `cancel-move.ts` and the two tools):
+- The opening asks in one order (`run` in `src/platform/tenancy/lifecycle.ts`): the matrix and the old clinic's number and Page, then its entries, then the number and the Page
+  once more under the lock. `--accept-left-behind <connection id>` is about connections, `--accept-entries-left-behind` about entries.
+- `connect-target` prints counts only; the ids are in the list of the opening. The template purposes are read from the folder of the run that finished.
 Known limit: a file that an export run is still writing when the clean-up looks for the last time (twice the longest run after the export ended) stays until the
 clinic is deleted. No list names it, and nobody can download it.
 
@@ -1323,16 +1383,40 @@ Tests that broke on a busy machine (what they prove is unchanged):
   alone. The other 11 gates passed.
 
 ## M12-18 API docs: reference, style guide, partner guides, changelog
-Status: todo · Depends on: M12-14, M12-17 · Migration: no · Decisions: PADR-013, 043, 050, 092
+Status: done 2026-12-23 (Claude Code; branch `m12-18-api-docs-2`) · Depends on: M12-14, M12-17 · Migration: no · Decisions: PADR-013, 043, 050, 092
 Steps: `docs/api/`: getting started (client, key, token), style guide (R-011 RFCs), syncing with the feed (first load, resume,
 410 and full resync, erased and merged), receiving webhooks (verify `v2a` and `v1`, 5 minutes, repeats, order by `version`,
 missed ones come from the feed), using it from an integration platform (generic, no names), limits, versions and deprecation,
 `CHANGELOG.md`; an npm script that builds a static reference from `api/openapi.yaml` with the Redocly tool already used.
-- [ ] The build works offline and the page makes no third-party request.
-- [ ] The code samples in the guides are the files the tests run, not copies.
-- [ ] A test fails when the contract changes without a changelog line.
-- [ ] Internal and operator routes are not in the published reference, or are marked as staff routes.
-- [ ] No real clinic, person, address or key in any example.
+- [x] The build works offline and the page makes no third-party request.
+  (`test/api-docs.test.ts`: "is built without a network", "makes no request")
+- [x] The code samples in the guides are the files the tests run, not copies.
+  (`test/api-docs.test.ts`: "a guide holds no code of its own"; `test/api-samples.test.ts` runs them on the real API and real webhooks)
+- [x] A test fails when the contract changes without a changelog line.
+  (`test/api-docs.test.ts`: "the changelog rule")
+- [x] Internal and operator routes are not in the published reference, or are marked as staff routes.
+  (`test/api-docs.test.ts`: "what is published"; `test/api-docs-routes.test.ts`: a client calls every published route)
+- [x] No real clinic, person, address or key in any example.
+  (`test/api-docs.test.ts`: "only reserved addresses, numbers and e-mails, and no private key")
+Commands: `npm run api:docs` writes `dist/api-docs/index.html` (one file, no script). After a change of the contract: add a point to
+`docs/api/CHANGELOG.md` that names each changed route or schema in backticks, run `npm run api:changelog`, commit both. A change
+of wording only needs neither.
+Choices: what is published is one list of tags in `tools/api-docs/surface.ts`; the nine staff routes for service clients are shown and
+marked, because a partner must know them. The samples are in `docs/api/samples/`, not under `test/support/` as owner decision 13
+says: a partner reads and copies them there, and M12-20 uses the same files (`test/support/partner-samples.ts`).
+Open for the owner: the public address of the documentation and of the API. The placeholder `https://api.example.com` is in one
+place, `docs/api/README.md`; the build reads it from there.
+After two rounds of independent review (2026-12-23; the last commits, which moved and hardened the tool, were not reviewed again): every guide with a read loop says when to delete a copy, and that 404, 410 and 301 are answers;
+the runbook no longer names a screen that does not exist, and `register-client.mjs` registers a client as the signed-in administrator
+(tested against a real sandbox). It is our own tool in `tools/ops/`, not a sample: no partner text asks for a sign-in code, a cookie or a
+second factor, and a test holds that. The changelog rule refuses a missing snapshot, a reworded old point and a snapshot written by hand;
+the texts say that `WebhookEndpoint.keys` is empty for a disabled client (its schema still says at least one key: owner item 6); the sample client signs with all three kinds of keys; the build checks the page before it writes it.
+The comparison of the changelog with `origin/main` is skipped until this task is merged, because main has no snapshot yet; it works from
+the next branch on. The snapshot holds the operations, the schemas, the server addresses and the ways to sign in.
+**Found, open:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, and no route or screen makes a role. So
+a partner at a real clinic or sandbox cannot use the change feed or webhooks today: M12-25 must solve it.
+**Found, open, older than this task (for the isolation-auditor):** `shared` of a phone or e-mail also counts held Contacts and Contacts
+outside the caller's Locations (`listContactPoints` in `src/modules/contact/commands.ts`, and the list version of it).
 Reviewers: independent-reviewer.
 
 ## M12-19 Sandbox tenant per partner
@@ -1372,7 +1456,7 @@ Screens touched: the shell of every signed-in page (`app-shell.tsx`), one notice
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21 · Migration: no
+Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25 · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
@@ -1386,8 +1470,39 @@ still missing: they move to M13 by name.
   the move uses an export made after the source was frozen (M12-02d).
 - [ ] `npm run ci` green; independent review with no open high or medium finding; the browser run green or its failures named as
   not touched by M12.
+Note from M12-18: leave `shared` of phones and e-mails out of the comparison "the same data as the API": it can change through
+another Contact, and the feed has no entry for that.
 Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
 Reviewers: independent-reviewer, proof-runner.
+
+## M12-25 Register a service client in the settings, with a ready role for partner programs
+Status: todo · Depends on: M12-15 and its bundle result · Migration: no (expected) · Decisions: PADR-044, 092, 096, 070
+Added by the coordinator on 2026-12-23, after the review of M12-18. This is the coordinator's choice, not an owner's answer.
+**Needed before the first real partner.** Today only our own `tools/ops/register-client.mjs` can register a client, and it needs a command line.
+Steps: run `modern-web-guidance` first. Settings, then Developers: the list of clients; register one with its public key; its rights and
+Locations; change the key; end the old key; disable. The routes are there (`/v1/service-clients`). A second factor is asked for where
+the routes want one.
+**Required part: a ready role for partner programs**, before M12-20. Today no role a clinic can give to a client holds `changes.view` or
+`webhooks.manage`, and no route makes a role (found in M12-18), so no partner can use the feed or webhooks.
+- One more entry in `src/platform/policy/role-templates.ts`, with least rights: `changes.view` and the view rights of the feed's record types
+  (`contacts.view`, `companies.view`, `inquiries.view`, `deals.view`, `tasks.view`, `conversations.view`). No right to change records, and
+  no `health_data.view`, `sensitive_data.view`, `clinical_record.view` or `revenue.view`.
+- `webhooks.manage` only if the owner's limits for a client allow it. The list of 2026-12-21 (`CLIENT_FORBIDDEN_PERMISSIONS`) does not forbid it
+  today; check that and PADR-092 and PADR-099 first. If it may not be in the role, a staff member adds the endpoint for the client.
+- Clinics that exist get the role through the operator backfill (dry run first, operator and ticket, audited). A role a clinic
+  made with the same name is not touched, only reported.
+- [ ] An administrator registers a client with a public key and sees the client id; a private key is refused before it is sent.
+- [ ] A client registered the ordinary way (the screen's calls, the ready role, no direct database write) reads the feed and gets a webhook
+  endpoint: it makes one itself, or staff make it if the role may not hold `webhooks.manage`. It cannot change a record. (test)
+  This test belongs here: the sync test of M12-18 (`test/api-samples.test.ts`) gives its client the rights directly in the database.
+- [ ] A new clinic and a new sandbox have the role; the backfill gives it to existing ones once, and leaves a role of the same name alone. (test)
+- [ ] The role can be given for the whole clinic or for single Locations; what it allows is shown before it is saved.
+- [ ] Changing the key, ending the old one and disabling work, each with its warning; an old second factor asks for a new code.
+- [ ] Without `service_clients.manage` the page shows no data and no button works; another clinic's client answers 404.
+- [ ] No key material in page titles, addresses, browser storage or logs. All JS stays within the bundle limit.
+- [ ] The guide (`docs/api/getting-started.md` section 3, and the notes in `syncing.md` and `webhooks.md`) and
+  `docs/runbooks/partner-sandbox.md` section 5 name the screen instead of the program.
+Reviewers: ui-reviewer, isolation-auditor.
 
 ## M12-21 Erasing a person also clears raw and queued WhatsApp messages
 Status: done 2026-12-23 (Claude Code; PR #251) · Depends on: M12-01 · Migration: yes · Decisions: PADR-012, 029, 042

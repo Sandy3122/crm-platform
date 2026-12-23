@@ -47,6 +47,7 @@ import {
   type RestoreSink,
   restoreTenant,
 } from '../src/platform/restore/index.ts';
+import { leadsOfPage } from '../src/platform/restore/leads-left.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { entriesLeftAtOpening } from '../src/platform/tenancy/entries-left.ts';
@@ -58,6 +59,7 @@ import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { goodBody } from './support/hosted-form-rig.ts';
 import { testKeys } from './support/identity.ts';
+import { nothingToRelease } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
@@ -569,6 +571,7 @@ describe('a move', () => {
     // after the reopening: no form entry, stage change, bulk change, message or business event by itself
     const before = await everything(to);
     const changes = await count('inquiry.stage_change', to);
+    await nothingToRelease(t.db, clock, to);
     await endMaintenance(t.db, command(to));
     await drain();
     clock.advance(2 * HOUR);
@@ -608,6 +611,11 @@ describe('a move', () => {
         vendor_event_id: `history:${e.id}`,
         lead_outcome: null,
       });
+    // and are no leads for the tools of a move: a second move would take one for a person who was erased
+    const asLeads = (tenantId: string) =>
+      t.db.withTenant(tenantId, (tx) => leadsOfPage(tx, c.page).select('e.id').execute());
+    expect(await count('inbound.inbox', to, "event_type = 'history'")).toBeGreaterThan(0);
+    expect(await asLeads(to)).toEqual([]);
 
     await wipe.query("update inbound.route set status = 'disconnected', disconnected_at = $2 where id = $1", [
       c.route,
@@ -643,6 +651,7 @@ describe('a move', () => {
       resolve: async () => sim.channel,
       intake: createLeadIntake({ clock, keys: KEYS }),
     };
+    await nothingToRelease(t.db, clock, to);
     await endMaintenance(t.db, command(to));
     const sweep = (leadId: string) =>
       t.db.withTenant(to, async (tx) => {
@@ -731,7 +740,11 @@ describe('a move', () => {
       ]);
       // one more reaches the old clinic before the new one opens
       late.push(await arrives(c.tenantId, 'meta_leadgen', 0));
-      expect((await entriesLeftAtOpening(t.db, to)).map((e) => e.id)).toEqual(late);
+      const listed = await entriesLeftAtOpening(t.db, to, clock.now());
+      expect(listed?.map((e) => [e.id, e.next])).toEqual(late.map((id) => [id, 'by_hand']));
+      // the old clinic's number and Page are asked about first, then the entries
+      expect(await code(endMaintenance(t.db, command(to)))).toBe('connections_not_released');
+      await nothingToRelease(t.db, clock, to);
       expect(await code(endMaintenance(t.db, command(to)))).toBe('entries_left_behind');
       expect(await moveMarkOf(t.db, to)).toMatchObject({ mode: 'maintenance' });
       await endMaintenance(t.db, { ...command(to), acceptEntriesLeft: true });
@@ -739,7 +752,8 @@ describe('a move', () => {
       // asked once: a later maintenance ends as in any clinic
       await enter(to);
       expect(await code(endMaintenance(t.db, command(to)))).toBe('ok');
-      expect(await entriesLeftAtOpening(t.db, stranger.tenantId)).toEqual([]);
+      for (const id of [stranger.tenantId, to])
+        expect(await entriesLeftAtOpening(t.db, id, clock.now())).toBeNull();
     });
 
     it('the new clinic: what it holds unprocessed is listed by id and stops the cancel until it is accepted', async () => {
@@ -849,6 +863,7 @@ describe('a move', () => {
       const to = await target();
       await move(c, exportId, to);
       expect(await post(c.formKey)).toMatchObject(refused);
+      await nothingToRelease(t.db, clock, to);
       await open(to);
       expect(await post(c.formKey)).toMatchObject(accepted);
       await enter(to);

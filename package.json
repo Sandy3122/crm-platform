@@ -30,6 +30,7 @@
     "ops:decision-due": "node tools/ops/decision-due.ts",
     "ops:tenant-lifecycle": "node tools/ops/tenant-lifecycle.ts",
     "ops:restore-tenant": "node tools/ops/restore-tenant.ts",
+    "ops:move-connections": "node tools/ops/move-connections.ts",
     "ops:offboard-tenant": "node tools/ops/offboard-tenant.ts",
     "ops:create-operator-identity": "node tools/ops/create-operator-identity.ts",
     "ops:create-tenant": "node tools/ops/create-tenant.ts",
@@ -52,6 +53,8 @@
     "api:lint": "redocly lint api/openapi.yaml",
     "api:bundle": "redocly bundle api/openapi.yaml -o dist/openapi.json",
     "api:types": "openapi-typescript api/openapi.yaml -o src/platform/http/api-types.gen.ts && openapi-typescript api/openapi.yaml -o apps/web/src/api/schema.gen.ts",
+    "api:docs": "node tools/api-docs/build.ts",
+    "api:changelog": "node tools/api-docs/renew-changelog.ts",
     "security:audit": "npm audit --audit-level=high",
     "ci": "node tools/ci-local.ts"
   },

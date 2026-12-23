@@ -22,7 +22,7 @@
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import type { ChecklistItem, ConnectionRequestTable } from '../db/schema.ts';
-import { isUuid } from '../ids.ts';
+import { isUuid, uuidv7 } from '../ids.ts';
 import type { Logger } from '../log/index.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
 import { outsideKind } from '../tenancy/outside.ts';
@@ -987,6 +987,98 @@ export async function requestSecrets(
 /** Ends such a request once its secret is gone, so the row says so: failed, no secret named. */
 export const endRequestWithoutSecret = (tx: TenantTx, clock: Clock, id: string): Promise<boolean> =>
   endRequest(tx, clock, id, failed('provider_failed'));
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The move of a clinic (M12-02e): an operator's connect of the target tenant, without a route, a work item or a person
+
+/** An operator's connect request; its key names the source's connection, so a stopped command finds it again. */
+export interface MoveRequest {
+  id: string;
+  /** the connection of the source tenant this one replaces */
+  sourceId: string;
+  /** null once the request ended */
+  secretRef: string | null;
+  /** the live connection made from it, if any */
+  connectionId: string | null;
+}
+export const MOVE_REQUEST_KEY = /^move:([0-9a-f-]{36}):/;
+
+/** The pending `move:` requests of this tenant, and the done ones whose connection is still live. */
+export async function moveRequestsIn(tx: TenantTx): Promise<MoveRequest[]> {
+  const rows = await tx.db
+    .selectFrom('inbound.connection_request as r')
+    .leftJoin('inbound.whatsapp_connection as c', (j) =>
+      j.onRef('c.id', '=', 'r.connection_id').on('c.status', '<>', 'removed'),
+    )
+    .select(['r.id', 'r.idempotency_key', 'r.secret_ref', 'r.status', 'c.id as live_id'])
+    .where('r.kind', '=', 'connect')
+    .where('r.idempotency_key', 'like', 'move:%')
+    .where('r.status', '<>', 'failed')
+    .orderBy('r.id')
+    .execute();
+  return rows.flatMap((r) => {
+    const sourceId = MOVE_REQUEST_KEY.exec(r.idempotency_key)?.[1];
+    if (!sourceId || (r.status === 'done' && r.live_id === null)) return [];
+    return [{ id: r.id, sourceId, secretRef: r.secret_ref, connectionId: r.live_id }];
+  });
+}
+
+/**
+ * Writes the pending request that names a secret about to be stored, and arms the sweep that ends it should nobody finish it.
+ * The caller commits this before it stores the secret, so no secret is ever left without a row that names it.
+ */
+export async function openMoveRequest(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  i: { sourceId: string; secretRef: string; accountId: string; channelId: string; correlationId: string },
+): Promise<string> {
+  const now = clock.now();
+  const r = await tx.db
+    .insertInto('inbound.connection_request')
+    .values({
+      kind: 'connect',
+      idempotency_key: `move:${i.sourceId}:${uuidv7()}`,
+      secret_ref: i.secretRef,
+      provider_account_id: i.accountId,
+      provider_channel_id: i.channelId,
+      created_at: now,
+      updated_at: now,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await scheduleRequestSweep(tx, registry, clock, i.correlationId);
+  return r.id;
+}
+
+/** How long one run of the operator command has a request for itself; a run that stopped holds it no longer than this. */
+export const MOVE_REQUEST_LEASE_MS = 2 * 60_000;
+/**
+ * Takes a pending request for one run of the operator command. False: another run has it now. Without this, a second run would
+ * fail to claim the same number or Page, and delete the secret the first run's connection lives on.
+ */
+export async function takeMoveRequest(tx: TenantTx, clock: Clock, id: string): Promise<boolean> {
+  const now = clock.now();
+  const r = await tx.db
+    .updateTable('inbound.connection_request')
+    // later than created_at, which means "never taken", also when both happen at one clock time
+    .set({ updated_at: new Date(now.getTime() + 1) })
+    .where('id', '=', id)
+    .where('status', '=', 'pending')
+    .where((eb) =>
+      eb.or([
+        eb('updated_at', '=', eb.ref('created_at')),
+        eb('updated_at', '<', new Date(now.getTime() - MOVE_REQUEST_LEASE_MS)),
+      ]),
+    )
+    .returning('id')
+    .executeTakeFirst();
+  return r !== undefined;
+}
+
+/** The request led to this connection, which now owns the secret. */
+export const endMoveRequestDone = (tx: TenantTx, clock: Clock, id: string, connectionId: string) =>
+  endRequest(tx, clock, id, { status: 'done', connectionId });
 
 /** Register the request kind and its sweep (the composition root: the API enqueues them, the worker runs them). */
 export function registerConnectionRequestKind(registry: WorkRegistry, deps: ConnectionRequestDeps): void {
