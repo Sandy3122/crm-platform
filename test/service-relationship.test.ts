@@ -424,6 +424,272 @@ describe('rebuild equals incremental', () => {
     expect(read).toBeLessThan(VISITS * 20);
   });
 
+  it('a second full rebuild of a clinic just loaded reads each visit a fixed number of times per batch and changes no row (M12-06a-F1)', async () => {
+    const VISITS = 3000;
+    const ERASED = 500;
+    const BATCHES = 10;
+    const fill = (tx: TenantTx, resourceId: string, locationId: string, serviceId: string) =>
+      sql`
+        with n as (select uuidv7() as id, i from generate_series(1, ${VISITS}::int) i),
+             b as (insert into platform.booking (id, location_id, service_id, starts_at, ends_at, capacity, status, created_at, updated_at)
+                   select id, ${locationId}, ${serviceId}, ${clock.now()}::timestamptz + i * interval '1 hour',
+                          ${clock.now()}::timestamptz + i * interval '1 hour' + interval '30 minutes', 1, 'booked', ${clock.now()}, ${clock.now()} from n),
+             l as (insert into platform.booking_resource (booking_id, resource_id) select id, ${resourceId} from n)
+        insert into platform.booking_attendee (booking_id, contact_id) select id, uuidv7() from n`.execute(
+        tx.db,
+      );
+    // what a move finds: the database knows the clinics that were there, and expects one row of the clinic just loaded
+    const drB = await doctor(B, B.locationIds[0] as string, 'Dr Known');
+    await inTenant(B, (tx) => fill(tx, drB, B.locationIds[0] as string, svcB));
+    const pg = await t.raw('postgres');
+    const tables = 'platform.booking, platform.booking_attendee, platform.booking_resource';
+    await pg.query(`analyze ${tables}, iam.service_relationship, platform.erasure_ledger`);
+    const C = await makeTenant(t.db, 'Relationship loaded');
+    const locC = C.locationIds[0] as string;
+    const drC = await doctor(C, locC, 'Dr Loaded');
+    const svcC = await inTenant(C, async ({ db }) => {
+      const r = await db
+        .insertInto('platform.booking_service')
+        .values({ name: 'Check-up', duration_minutes: 30 })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return r.id;
+    });
+    const undo = new Error('undo');
+    let [read, written, made, own, visits] = [-1, -1, -1, -1, -1];
+    await expect(
+      t.db.withTenant(
+        C.tenantId,
+        async (tx) => {
+          await fill(tx, drC, locC, svcC);
+          await sql`
+            insert into platform.erasure_ledger (entity_type, record_id, related_ids, erased_at, keep_until)
+            select 'contact', uuidv7(), array[uuidv7()], ${clock.now()}, ${clock.now()}::timestamptz + interval '1 year'
+              from generate_series(1, ${ERASED}::int)`.execute(tx.db);
+          const counts = async () =>
+            (
+              await sql<{ read: string; own: string; visits: string; written: string }>`
+                select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)) as read,
+                       sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)) filter (where relname = 'service_relationship') as own,
+                       sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)) filter (where relname like 'booking%') as visits,
+                       sum(n_tup_ins + n_tup_upd + n_tup_del) filter (where relname = 'service_relationship') as written
+                  from pg_stat_xact_user_tables
+                 where (schemaname, relname) in (('platform', 'booking'), ('platform', 'booking_attendee'),
+                       ('platform', 'booking_resource'), ('platform', 'erasure_ledger'), ('iam', 'service_relationship'))`.execute(
+                tx.db,
+              )
+            ).rows[0];
+          await rebuildServiceRelationships(tx, clock);
+          const before = await counts();
+          await rebuildServiceRelationships(tx, clock);
+          const after = await counts();
+          read = Number(after?.read) - Number(before?.read);
+          written = Number(after?.written) - Number(before?.written);
+          // in batches: each reads the relationships of its own people only, but all visits, once per statement
+          await rebuildServiceRelationships(tx, clock, VISITS / BATCHES);
+          const inBatches = await counts();
+          own = Number(inBatches?.own) - Number(after?.own);
+          visits = Number(inBatches?.visits) - Number(after?.visits);
+          made = (
+            await tx.db
+              .selectFrom('iam.service_relationship')
+              .select('contact_id')
+              .where('resource_id', '=', drC)
+              .execute()
+          ).length;
+          throw undo;
+        },
+        { statementTimeoutMs: 60_000 }, // the reads are the measure here, not the time of this machine
+      ),
+    ).rejects.toBe(undo);
+    expect(made).toBe(VISITS);
+    expect(read).toBeGreaterThan(0);
+    expect.soft(read).toBeLessThan((VISITS + ERASED) * 40);
+    expect(written).toBe(0);
+    expect(own).toBeGreaterThan(0);
+    expect(own).toBeLessThan(VISITS * 5);
+    // two statements per batch over the three booking tables, and one batch more for finding where each batch ends
+    expect(visits).toBeGreaterThan(0);
+    expect(visits).toBeLessThanOrEqual((BATCHES + 1) * 2 * 3 * VISITS);
+  }, 60_000);
+
+  // The derivation as it was before M12-06a-F1: the measure of "the same answer" after its check for erased people was rewritten
+  const derivedBefore = (tx: TenantTx) =>
+    sql<{ resource_id: string; contact_id: string; valid_from: Date; valid_until: Date }>`
+      select br.resource_id, a.contact_id, min(b.created_at) as valid_from,
+             greatest(
+               max(b.ends_at) filter (where b.status <> 'cancelled' and a.status in ('booked', 'confirmed')),
+               (max(a.attended_at) filter (where a.status = 'attended') at time zone 'UTC'
+                  + make_interval(months => ${RELATIONSHIP_MONTHS}::int)) at time zone 'UTC'
+             ) as valid_until
+        from platform.booking_resource br
+        join platform.booking_attendee a on a.tenant_id = br.tenant_id and a.booking_id = br.booking_id
+        join platform.booking b on b.tenant_id = br.tenant_id and b.id = br.booking_id
+       where (a.status = 'attended' or (b.status <> 'cancelled' and a.status in ('booked', 'confirmed')))
+         and not exists (select 1 from platform.erasure_ledger l
+                          where l.entity_type = 'contact' and (l.record_id = a.contact_id or a.contact_id = any(l.related_ids)))
+       group by br.resource_id, a.contact_id
+       order by br.resource_id, a.contact_id`
+      .execute(tx.db)
+      .then((r) => r.rows);
+  const derivedNow = (tx: TenantTx) =>
+    tx.db
+      .selectFrom('iam.service_relationship')
+      .select(['resource_id', 'contact_id', 'valid_from', 'valid_until'])
+      .where('source', '=', 'booking_derived')
+      .orderBy('resource_id')
+      .orderBy('contact_id')
+      .execute();
+  const erase = (tenant: Tenant, entityType: string, recordId: string, relatedIds: string[]) =>
+    inTenant(tenant, (tx) =>
+      sql`insert into platform.erasure_ledger (entity_type, record_id, related_ids, erased_at, keep_until)
+          values (${entityType}, ${recordId}, ${relatedIds}::uuid[], ${clock.now()}, ${clock.now()}::timestamptz + interval '1 year')`.execute(
+        tx.db,
+      ),
+    );
+  const nestedLoops = async (tx: TenantTx) =>
+    (await sql<{ v: string }>`select current_setting('enable_nestloop') as v`.execute(tx.db)).rows[0]?.v;
+
+  it('the batches give the same answer as the statement before them, on mixed data and at every batch edge (M12-06a-F1)', async () => {
+    const d1 = await doctor(A, locA, 'Dr Batch One');
+    const d2 = await doctor(A, locA, 'Dr Batch Two');
+    const p: string[] = [];
+    for (let i = 0; i < 9; i++) p.push(await person(A, `Batch ${i}`));
+    const [plain1, plain2, plain3, erasedRoot, erasedRelated, otherTenants, otherEntity, loser, survivor] =
+      p as [string, string, string, string, string, string, string, string, string];
+    const day = (n: number) => new Date(Date.UTC(2028, 0, n, 9));
+    // several people on one visit, two doctors, one person with several visits
+    const shared = await book(A, d1, [plain1], day(1));
+    for (const contactId of [plain2, erasedRoot, erasedRelated])
+      await inTenant(A, (tx) =>
+        tx.db
+          .insertInto('platform.booking_attendee')
+          .values({ booking_id: shared, contact_id: contactId, updated_at: clock.now() })
+          .execute(),
+      );
+    await book(A, d1, [plain1], day(2));
+    await book(A, d2, [plain1], day(3));
+    await book(A, d2, [erasedRoot], day(4));
+    await book(A, d2, [otherTenants], day(5));
+    await book(A, d2, [otherEntity], day(6));
+    await cancel(A, await book(A, d2, [plain3], day(7)));
+    await book(A, d1, [loser], day(8));
+    const merge = await inTenant(A, (tx) => proposeMerge(ctx(tx), { loserId: loser, survivorId: survivor }));
+    await inTenant(A, (tx) => confirmMerge(ctx(tx), merge.id, {}));
+    // erased as the entry itself, and as one of the ids erased with another entry
+    await erase(A, 'contact', erasedRoot, []);
+    await erase(A, 'contact', uuidv7(), [uuidv7(), erasedRelated]);
+    // these two say nothing about our people: another tenant's entry, and an entry of another kind
+    await erase(B, 'contact', otherTenants, [plain1]);
+    await erase(A, 'inquiry', otherEntity, [plain2]);
+    const stray = uuidv7();
+    const addStray = (tx: TenantTx, source: 'booking_derived' | 'staff_assigned') =>
+      tx.db
+        .insertInto('iam.service_relationship')
+        .values({ resource_id: d1, contact_id: stray, source, valid_from: clock.now(), valid_until: null })
+        .execute();
+    await inTenant(A, (tx) => addStray(tx, 'staff_assigned'));
+    const staffRows = async () => (await rowsOf(A)).filter((r) => r.source === 'staff_assigned');
+    const staffBefore = plain(await staffRows());
+    const seen = await inTenant(A, derivedBefore);
+    const people = new Set(seen.map((r) => r.contact_id));
+    for (const id of [plain1, plain2, otherTenants, otherEntity, survivor]) expect(people.has(id)).toBe(true);
+    for (const id of [erasedRoot, erasedRelated, plain3, loser]) expect(people.has(id)).toBe(false);
+    const otherBefore = plain(await rowsOf(B));
+
+    for (const batch of [1, 2, 3, 5000]) {
+      await inTenant(A, async (tx) => {
+        // damage at the edges of a batch: the first and the last person lose their row, one row has wrong dates, one is stray
+        const ids = [...people].sort();
+        await tx.db
+          .deleteFrom('iam.service_relationship')
+          .where('source', '=', 'booking_derived')
+          .where('contact_id', 'in', [ids[0] as string, ids[1] as string, ids.at(-1) as string])
+          .execute();
+        await sql`update iam.service_relationship set valid_until = ${clock.now()}
+                   where source = 'booking_derived' and contact_id = ${survivor}`.execute(tx.db);
+        await addStray(tx, 'booking_derived');
+      });
+      await inTenant(A, (tx) => rebuildServiceRelationships(tx, clock, batch));
+      expect(await inTenant(A, derivedNow), `batches of ${batch}`).toEqual(seen);
+      expect(plain(await staffRows())).toEqual(staffBefore);
+    }
+    // The refresh asks who is erased in a text of its own (faster for a few visits), so it is compared too: from wrong rows,
+    // the erased people among them, it reaches the same answer, for these people and for the four people of the shared visit
+    const wrongRows = (contactIds: string[]) =>
+      inTenant(A, async (tx) => {
+        await tx.db
+          .deleteFrom('iam.service_relationship')
+          .where('source', '=', 'booking_derived')
+          .where('contact_id', 'in', contactIds)
+          .execute();
+        for (const contact_id of contactIds)
+          await tx.db
+            .insertInto('iam.service_relationship')
+            .values({
+              resource_id: d1,
+              contact_id,
+              source: 'booking_derived',
+              valid_from: clock.now(),
+              valid_until: null,
+            })
+            .execute();
+      });
+    await wrongRows(p);
+    await inTenant(A, (tx) => refreshServiceRelationships(tx, clock, { contactIds: p }));
+    expect(await inTenant(A, derivedNow)).toEqual(seen);
+    await wrongRows([erasedRoot, erasedRelated]);
+    await inTenant(A, (tx) => refreshServiceRelationships(tx, clock, { bookingId: shared }));
+    expect(await inTenant(A, derivedNow)).toEqual(seen);
+    expect(plain(await rowsOf(B))).toEqual(otherBefore);
+  });
+
+  it('a batch of no people is refused, not a rebuild that does nothing (M12-06a-F1)', async () => {
+    for (const batch of [0, -1, 1.5, Number.NaN])
+      await expect(inTenant(A, (tx) => rebuildServiceRelationships(tx, clock, batch))).rejects.toThrow(
+        'at least one person',
+      );
+  });
+
+  it('nested loops are off for the rebuild only: put back after success and after a failure (M12-06a-F1)', async () => {
+    await inTenant(A, async (tx) => {
+      expect(await nestedLoops(tx)).toBe('on');
+      await rebuildServiceRelationships(tx, clock);
+      expect(await nestedLoops(tx)).toBe('on');
+      type QueryNode = Parameters<Parameters<typeof tx.db.withPlugin>[0]['transformQuery']>[0]['node'];
+      // the fourth statement fails, after the setting was changed; the ones after it still go through
+      let statements = 0;
+      const failingAtFour = (fail: () => QueryNode): TenantTx => {
+        statements = 0;
+        const db = tx.db.withPlugin({
+          transformQuery: (a) => (++statements === 4 ? fail() : a.node),
+          transformResult: (a) => Promise.resolve(a.result),
+        });
+        return { ...tx, db } as TenantTx;
+      };
+      // an error of the database (no long number in it: the privacy scan reads the database's log)
+      await sql`savepoint before_rebuild`.execute(tx.db);
+      const divided = failingAtFour(() => sql`select 1 / 0`.toOperationNode() as QueryNode);
+      await expect(rebuildServiceRelationships(divided, clock)).rejects.toMatchObject({ code: '22012' });
+      expect(statements).toBeGreaterThan(4);
+      await sql`rollback to savepoint before_rebuild`.execute(tx.db);
+      expect(await nestedLoops(tx)).toBe('on');
+      // an error that is not the database's, in the middle: the transaction goes on, and without the setting
+      const broken = failingAtFour(() => {
+        throw new Error('not the database');
+      });
+      await expect(rebuildServiceRelationships(broken, clock)).rejects.toThrow('not the database');
+      expect(statements).toBeGreaterThan(4);
+      expect(await nestedLoops(tx)).toBe('on');
+      // a caller's own value is kept, not replaced by the usual one
+      await sql`set local enable_nestloop = off`.execute(tx.db);
+      await rebuildServiceRelationships(tx, clock);
+      expect(await nestedLoops(tx)).toBe('off');
+    });
+    // a later transaction, on whichever connection it gets
+    expect(await inTenant(A, nestedLoops)).toBe('on');
+  });
+
   it('refreshing twice changes nothing (idempotent)', async () => {
     const dr = await doctor(A, locA, 'Dr Idem');
     const c = await person(A, 'Idem Patient');

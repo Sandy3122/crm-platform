@@ -11,6 +11,7 @@ import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/te
 import { recordConsent, updateContact } from '../src/modules/contact/index.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { Database } from '../src/platform/db/index.ts';
 import { requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -506,6 +507,96 @@ describe('what a move accepts', () => {
     await move(w.tenantId, exportId, second);
     expect(await arrived(second)).toEqual(all);
   });
+
+  it('the same move a second time ends within the time limit, on a clinic the database has no statistics of (M12-06a-F1)', async () => {
+    const VISITS = 5000;
+    const w = await world('second-run');
+    const loc = w.tenant.locationIds[0] as string;
+    // coming visits, each with its own person, of 20 doctors; no foreign keys while it fills the tables
+    const filler = await t.raw('postgres');
+    await filler.query('set session_replication_role = replica');
+    const id = (part: string, n = 'i') =>
+      `('00000000-0000-7000-${part}-' || lpad((${n})::text, 12, '0'))::uuid`;
+    const at = `$2::timestamptz + (1 + i / 20) * interval '1 hour'`;
+    const fill = (sql: string, args: unknown[]) => filler.query(sql, [w.tenantId, ...args]);
+    await fill(
+      `insert into platform.bookable_resource (tenant_id, id, location_id, name)
+       select $1, ${id('8010')}, $2, 'Doctor ' || i from generate_series(0, 19) i`,
+      [loc],
+    );
+    await fill(
+      `insert into contact.contact (tenant_id, id, name, location_id, created_at, updated_at)
+       select $1, ${id('8011')}, 'Synthetic ' || i, $2, now(), now() from generate_series(1, $3::int) i`,
+      [loc, VISITS],
+    );
+    await fill(
+      `insert into platform.booking (tenant_id, id, location_id, service_id, starts_at, ends_at, capacity)
+       select $1, ${id('8012')}, $3, (select service_id from platform.booking where id = $4), ${at}, ${at} + interval '30 minutes', 1
+         from generate_series(1, $5::int) i`,
+      [clock.now(), loc, w.bookingId, VISITS],
+    );
+    await fill(
+      `insert into platform.booking_attendee (tenant_id, id, booking_id, contact_id)
+       select $1, ${id('8013')}, ${id('8012')}, ${id('8011')} from generate_series(1, $2::int) i`,
+      [VISITS],
+    );
+    await fill(
+      `insert into platform.booking_resource (tenant_id, id, booking_id, resource_id)
+       select $1, ${id('8014')}, ${id('8012')}, ${id('8010', 'i % 20')} from generate_series(1, $2::int) i`,
+      [VISITS],
+    );
+    await fill(
+      `insert into platform.resource_occupancy (tenant_id, resource_id, kind, booking_resource_id, occupied)
+       select $1, ${id('8010', 'i % 20')}, 'booking', ${id('8014')}, tstzrange(${at}, ${at} + interval '30 minutes', '[)')
+         from generate_series(1, $3::int) i`,
+      [clock.now(), VISITS],
+    );
+    // the database knows the old clinic; what is loaded after this it does not know, and no background analyze may tell it
+    const background = async (on: boolean) => {
+      for (const name of [
+        'platform.booking',
+        'platform.booking_attendee',
+        'platform.booking_resource',
+        'iam.service_relationship',
+      ])
+        await root.query(
+          `alter table ${name} ${on ? 'reset (autovacuum_enabled)' : 'set (autovacuum_enabled = false)'}`,
+        );
+    };
+    // the limit of the running product, not the longer one of the other tests
+    const db = new Database({ ...t.config, statementTimeoutMs: 5000 });
+    try {
+      await background(false);
+      await root.query('analyze');
+
+      await close(w.tenantId);
+      const exportId = await ready(w);
+      const to = await newTarget('second-run-to');
+      const again = () =>
+        moveTenant(
+          { db, clock, registry, files: rig.files },
+          { fromTenantId: w.tenantId, exportId, toTenantId: to, confirm: true, acceptWaiting: true, ...OPS },
+        );
+      const treated = () =>
+        root
+          .query(
+            'select id, resource_id, contact_id, source, valid_from, valid_until from iam.service_relationship where tenant_id = $1 order by id',
+            [to],
+          )
+          .then((r) => r.rows);
+      const first = await again();
+      expect(first.marked).toBe(true);
+      const after = await treated();
+      expect(after.length).toBeGreaterThanOrEqual(VISITS);
+      const second = await again();
+      expect(second.marked).toBe(true);
+      expect(second.callList?.length).toBeGreaterThanOrEqual(VISITS);
+      expect(await treated()).toEqual(after);
+    } finally {
+      await db.close();
+      await background(true); // for the tests after this one
+    }
+  }, 120_000);
 
   it('the old clinic opened and closed, or loaded into, between the checks of the move and its closing: refused', async () => {
     const w = await world('window');

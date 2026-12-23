@@ -4,18 +4,21 @@
 //   npm run test -- test/restore-messages.test.ts        (once: it makes the template)
 //   node --env-file=.env.local tools/dev/measure-restore.ts [threads, default 20000] [ascii | arabic | hindi] [characters per text] [visits per thread, default 1]
 // Per thread: 1 sender row, 5 send attempts and 10 messages (160 characters of ASCII unless told otherwise), and (M12-06a) a
-// Contact with one visit: its seat, its doctor and its slot. So 22 rows, and 5 more for each further visit.
+// Contact with one visit still to come: its seat, its doctor and its slot. So 22 rows, and 5 more for each further visit.
+// It is the hard case on purpose (M12-06a-F1): the time limit of the running product, and no statistics of the loaded rows.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildPermissionCatalogue } from '../../src/app/compose.ts';
 import { registerRestoreRebuildKinds, registerTenantExport } from '../../src/app/tenant-export.ts';
+import { bookingsToCall } from '../../src/platform/booking/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { EXPORT_PERMISSIONS } from '../../src/platform/export/index.ts';
 import { createFiles } from '../../src/platform/files/index.ts';
 import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
+import { rebuildServiceRelationships } from '../../src/platform/relationship/index.ts';
 import { exportForMove, moveTenant } from '../../src/platform/restore/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { startMaintenance } from '../../src/platform/tenancy/lifecycle.ts';
@@ -40,7 +43,7 @@ const visits = threads * perThread;
 const rowsMade = threads * 17 + visits * 5;
 const clock = new TestClock('2026-12-23T06:00:00Z');
 const { registry } = buildRuntime(clock);
-const t = await createTestDb({ appPoolSize: 5 });
+const t = await createTestDb({ appPoolSize: 5, statementTimeoutMs: 5000 });
 const dir = mkdtempSync(join(tmpdir(), 'crm-measure-restore-'));
 const files = createFiles({ dir, encryptionKey: randomBytes(32) });
 registerTenantExport(registry, { db: t.db, clock, files });
@@ -121,7 +124,7 @@ try {
      select $1, ${id('8011', 'i')}, 'Synthetic ' || i, $2, now(), now() from generate_series(1, $3::int) i`,
     [tenant, loc, visits],
   );
-  const start = "timestamptz '2026-01-01 00:00Z' + (i / 20) * interval '30 minutes'";
+  const start = "timestamptz '2027-01-01 00:00Z' + (i / 20) * interval '30 minutes'";
   await pg.query(
     `insert into platform.booking (tenant_id, id, location_id, service_id, starts_at, ends_at, capacity)
      select $1, ${id('8012', 'i')}, $2, $3, ${start}, ${start} + interval '30 minutes', 1 from generate_series(1, $4::int) i`,
@@ -143,6 +146,15 @@ try {
        from generate_series(1, $2::int) i`,
     [tenant, visits],
   );
+  // no background analyze of what the move loads: whether one comes in time is chance. Never put back: this database is made for
+  // the measurement and removed at the end
+  for (const name of [
+    'platform.booking',
+    'platform.booking_attendee',
+    'platform.booking_resource',
+    'iam.service_relationship',
+  ])
+    await pg.query(`alter table ${name} set (autovacuum_enabled = false)`);
   await pg.query('analyze');
   console.log(`clinic: ${threads} threads, ${visits} visits, about ${rowsMade} rows`);
 
@@ -185,6 +197,19 @@ try {
         },
       ),
     );
+  // the two statements over the whole clinic at the end of a move, alone: as in the first run, with every id it loaded
+  const loadedIds = async (table: string) =>
+    (await pg.query<{ id: string }>(`select id from ${table} where tenant_id = $1`, [to.tenantId])).rows.map(
+      (r) => r.id,
+    );
+  const bookingIds = await loadedIds('platform.booking');
+  const attendeeIds = await loadedIds('platform.booking_attendee');
+  await timed('who treats whom, again', () =>
+    t.db.withTenant(to.tenantId, (tx) => rebuildServiceRelationships(tx, clock)),
+  );
+  await timed('the bookings to call', () =>
+    t.db.withTenant(to.tenantId, (tx) => bookingsToCall(tx, clock, { bookingIds, attendeeIds })),
+  );
 } finally {
   await t.dispose();
   rmSync(dir, { recursive: true, force: true });
