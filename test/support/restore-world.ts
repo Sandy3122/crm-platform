@@ -589,6 +589,10 @@ export function restoreWorlds(
       [typed, loc, type, at],
     );
     await q(
+      `insert into platform.bookable_resource (tenant_id, location_id, name, created_at, updated_at) values ($1, $2, 'Room three', $3, $3)`,
+      [loc, at],
+    );
+    await q(
       `insert into platform.booking_service_eligibility (tenant_id, service_id, resource_type_id)
        select tenant_id, $2, id from platform.resource_type where tenant_id = $1`,
       [service],

@@ -230,6 +230,8 @@ async function rowsOfExport(tenantId: string, id: string, m: ExportManifest) {
     (e) => ADDED.includes(sourceFor(e).table) && m.files.some((f) => f.entity === e && f.rows <= 2),
   );
   expect(small.sort(), 'types that are not stopped inside a second batch').toEqual(ONE_BATCH);
+  // not a type of M12-06a, but every visit needs its doctor or room
+  expect(m.files.find((f) => f.entity === 'bookable_resources')?.rows, 'a second batch').toBeGreaterThan(2);
   const audit = (
     await rig.files.get(tenantId, await exportFileKey(rig.files, tenantId, id, 'audit_entries.jsonl'))
   ).toString('utf8');
@@ -252,6 +254,17 @@ function expectSum(report: RestoreReport, rows: Record<string, number>, loaded: 
       `rows of ${e} in the report`,
     ).toBe(rows[e]);
 }
+/** visits whose time looks free. In the test clinic every visit has a slot, so none may be without one at any moment */
+const withoutSlot = async (tenantId: string) =>
+  (
+    await root.query<{ id: string }>(
+      `select b.id from platform.booking b where b.tenant_id = $1 and not exists
+         (select 1 from platform.booking_resource l
+            join platform.resource_occupancy o on o.tenant_id = l.tenant_id and o.booking_resource_id = l.id and o.active
+           where l.tenant_id = b.tenant_id and l.booking_id = b.id)`,
+      [tenantId],
+    )
+  ).rows.map((r) => r.id);
 const outside = async (tenantId: string) =>
   (
     await root.query(
@@ -306,6 +319,7 @@ async function stopEverywhere(
         );
     };
     wholeBefore(minus(await held(tenantId), before), 'at');
+    expect(await withoutSlot(tenantId), `visits without a slot, stopped at ${sink.entity}`).toEqual([]);
     const roles = await root.query(
       `select count(*)::int as n from iam.role r where r.tenant_id = $1 and not exists
          (select 1 from iam.role_permission p where p.tenant_id = r.tenant_id and p.role_id = r.id)`,
@@ -319,6 +333,7 @@ async function stopEverywhere(
     // the first batch is there, each of its rows as an undisturbed load leaves it
     const then = minus(await held(tenantId), before);
     wholeBefore(then, 'inside');
+    expect(await withoutSlot(tenantId), `visits without a slot, stopped inside ${sink.entity}`).toEqual([]);
     const half = then[sink.entity] ?? [];
     expect(
       half.filter((row) => !loadedWhole[sink.entity]?.includes(row)),
