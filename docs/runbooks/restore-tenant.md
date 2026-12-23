@@ -96,18 +96,22 @@ Without `--confirm` it checks everything and prints how many records it would lo
   - leads whose named source is not here: only its category is kept. Choose the source again if the report needs it;
   - bulk stage changes and inactivity changes that were still running: they are cancelled. Start a new one if it still matters.
 - **Doctors, rooms, times and hours** come back with the visits. `CHECK` lists:
-  - `restored visits whose time was given to another visit meanwhile`: the doctor, room or chair has two visits at that time. The calendar does not show it, so the
+  - `restored visits whose time had been given to another visit`: the doctor, room or chair can have two visits at that time. The calendar does not show it, so the
     clinic must get this list. The visit cannot be given another time. **Call the patient first** and agree the new time; then cancel it and book it
     again at a free time. Tell the patient what may come: when the clinic has the cancellation message switched on, it goes out at once, and a
     confirmation and later reminders of the new time can follow. A workflow of the clinic can also make a "book again" Task: close it;
-  - `coming visits whose doctor, room or time slot did not come back`: their time looks free, so somebody can book it twice. Check each one in the calendar before
+  - `coming visits whose doctor, room or time slot is missing or does not fit`: somebody else can be booked at that time. Check each one in the calendar before
     the clinic reopens, and book it again with its doctor where that is missing (call the patient first, as above);
-  - `opening hours, working hours, ... left out`: the clinic changed them after the export. Compare them with the clinic.
+  - `opening hours, working hours, ... NOT here`: something about that Location, doctor, room or service was changed after the export, or they do not fit. Compare with the clinic.
 - **An export of format 1 to 4** (made before M12-06a) holds no doctor, room or slot of a visit, no hours and no kinds of doctor or room. In a move every doctor or chair
   that has a kind stays behind too (counted at `bookable_resources`, missing a reference). So make a new export whenever the old clinic still exists.
   If there is none: work through the call list first, add the missing doctors and rooms and the hours, and give each coming visit its doctor before the clinic takes bookings.
-- **Settings:** what is live here always wins. The sign-in rule, the IP list and the places the operator may ask from are never made looser: a list that is not empty gets
-  nothing added, and one the clinic emptied stays empty. What differs is a `CHECK` line, with ids only. Compare it with the clinic's administrator, who changes it in the settings.
+- **Settings:** what is live here always wins. What differs is a `CHECK` line, with ids only. Compare it with the clinic's administrator, who changes it in the settings.
+  - The IP list and the places the operator may ask from: **an empty list means from anywhere**. A list that is not empty gets nothing added. A lost one comes back whole from the export,
+    unless the audit log says that it was emptied after the export. Then it stays empty and a line says `EMPTY`: ask the clinic whether it wants that.
+    Read the other two lines before the reopening: entries added after the export are missing (enter them again), and entries taken off after the export are back (take them off again).
+  - **No line can come when the export itself held no such list or no sign-in rule.** After a loss of data, open both settings with the clinic before the reopening and look.
+  - A business setting whose value is outside the limits of today is not loaded and is listed. Look at the value that counts now.
   After a move the IP list of the old clinic counts from the first sign-in on. Saved views do not move: each person makes them again.
 - **Emergency access and operator access** are `history, kept in the export and never loaded`. Nobody gets an old access back. Ask for a new one.
 - `contact_merge_requests held for an administrator`: a newer proposal about the same contact is open here and stays. Decide it, then run the same command again.

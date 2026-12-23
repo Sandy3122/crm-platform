@@ -853,8 +853,12 @@ How it works:
   then has a slot at another time; the load lists it with the same code.
 - Hours, breaks, days off, closures, rules and service choices come back only when their doctor, room, service or Location was not changed since the
   export (by audit id, no clock). Otherwise `schedule_changed_since`.
-- An empty IP list means "from anywhere". So nothing is added to a list that is not empty, a lost list comes back whole, and one emptied on purpose stays empty.
-- A business parameter: a version above the live highest is written only when no person chose the live one after the export.
+- An empty IP list means "from anywhere". So nothing is added to a list that is not empty, and a lost list comes back whole. It stays empty only when the newest audit row about
+  it after the export says that it was emptied; the operator then reads that it is EMPTY. The same for the places operators may ask from. (isolation audit; B "a list that was only changed after")
+- With a lost list also come back the entries the clinic had taken off after the export, and entries added after it are missing. Both are listed by id (the audit log holds no address).
+- A business parameter: a version above the live highest is written only when no person chose the live one after the export, and only
+  when its value is inside the limits of today (`assertInBounds`); what is outside, or has a key no code knows, is listed. (B "a parameter value outside the limits")
+- New text fields: a new clinic starts with "health data". A move keeps that and says when the old clinic had chosen otherwise. (B "a move into a clinic whose new text fields")
 - The reason text of a slot comes back as `erased` when everybody of the visit was erased.
 
 Measured with `tools/dev/measure-restore.ts 22700` (one busy machine; 22,700 threads and visits, about 499,000 rows; Node's heap limited to 2 GB): move 97
@@ -864,7 +868,8 @@ seconds, the same move again 25 seconds, 1.2 GB at the peak. A visit now counts 
 already found whole, because the time grew with the square of the number of types. The walk from the first type, as the real command does it, is made at the start of
 each stage and in the last two runs. The two tests: 75 seconds before, 43 after, on the same machine; a new type now adds about 0.3 to 0.5 seconds.
 
-Known limits: the calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
+Known limits: a list or a sign-in rule the clinic made after an export that held none, and then lost, gives no CHECK line: nothing is loaded for a type without rows. The runbook says to
+look at both settings after every loss. The calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
 visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list.
 
 ## M12-06b Export and restore 5: connected systems and money
