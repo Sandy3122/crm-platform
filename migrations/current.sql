@@ -60,8 +60,11 @@ begin
   end if;
   -- each record column changes only with its own step, and never again after it: the ticket and request time with
   -- step 1; the export with step 3 (again at step 3 when the export failed and is queued anew); the checksum and the end
-  -- of the wait with step 4 (so the wait cannot be shortened, nor the receipt swapped, later); deleted_at with the
-  -- tombstone
+  -- of the wait with step 4; deleted_at with the tombstone.
+  -- What the database guards: while the step stays 4, and from step 5 on, neither the checksum nor the end of the wait changes.
+  -- They are only cleared, both at once, by the way back to step 3 with another export (M12-05), and written anew by a new step 4.
+  -- What only the command guards (offboarding.ts): that the replaced export was damaged, that the new export and its checksum are
+  -- real, that a new wait is the full one, and that the wait is over when step 5 begins
   if (new.offboarding_ticket is distinct from old.offboarding_ticket
       or new.offboarding_requested_at is distinct from old.offboarding_requested_at)
      and not (old.offboarding_step is null and new.offboarding_step = 1) then
