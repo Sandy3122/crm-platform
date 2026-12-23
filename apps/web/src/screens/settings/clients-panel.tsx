@@ -30,26 +30,21 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
     disableWrite.reset();
   };
   return (
-    <RecordSection
-      title={t('settings.clients.section', 'Client')}
-      stacked
-      action={
-        <>
-          {keys === 'overlap' ? (
-            <Button variant="outline" onPress={() => setAsking('overlap')}>
-              <Icon icon={KeyRound} name="KeyRound" className="size-4" />
-              {t('settings.clients.overlap.open', 'Stop the old key now')}
-            </Button>
-          ) : null}
-          {active ? (
-            <Button variant="outline" onPress={() => setAsking('disable')}>
-              <Icon icon={Ban} name="Ban" className="size-4" />
-              {t('settings.clients.disable.open', 'Disable')}
-            </Button>
-          ) : null}
-        </>
-      }
-    >
+    <RecordSection title={t('settings.clients.section', 'Client')} stacked>
+      <div className="flex flex-wrap gap-2">
+        {keys === 'overlap' ? (
+          <Button variant="outline" onPress={() => setAsking('overlap')}>
+            <Icon icon={KeyRound} name="KeyRound" className="size-4" />
+            {t('settings.clients.overlap.open', 'Stop the old key now')}
+          </Button>
+        ) : null}
+        {active ? (
+          <Button variant="outline" onPress={() => setAsking('disable')}>
+            <Icon icon={Ban} name="Ban" className="size-4" />
+            {t('settings.clients.disable.open', 'Disable')}
+          </Button>
+        ) : null}
+      </div>
       <dl className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-6 gap-y-4">
         <Fact term={t('settings.clients.registeredOn', 'Registered')}>{when(client.created_at)}</Fact>
         <Fact term={t('settings.clients.thumbprint', 'Key thumbprint')}>
