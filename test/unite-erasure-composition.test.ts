@@ -197,6 +197,13 @@ describe('the worker composition wires the erasure key to the Unite sync', () =>
   }, 120_000);
 
   it('without the key the real poll leaves a new patient out, every time, and says so; the next poll with the key takes them in', async () => {
+    const said = () =>
+      keylessLogs.flatMap((l) => (l.includes('unite.held_without_erasure_key') ? [JSON.parse(l)] : []));
+    await polls(worker); // the first load, when this test runs alone
+    // the visit of the erased person has no link, so it is asked about at every poll: what is left out before the new one comes
+    await polls(keyless);
+    const before = said();
+    expect(before.length).toBeGreaterThan(0);
     sim.seed('C-1', [
       appt('Wired-New', '+971500009103', {
         PatientName: 'Returning New',
@@ -212,10 +219,10 @@ describe('the worker composition wires the erasure key to the Unite sync', () =>
     await polls(keyless);
     expect(await arrived()).toEqual([0, 0]);
     expect(await count('platform.sync_attention_item')).toBe(items);
-    const said = keylessLogs.filter((l) => l.includes('unite.held_without_erasure_key'));
-    expect(said.length).toBeGreaterThan(1);
-    // two: the new patient, and the erased one of the test above, who cannot be looked up either
-    expect(JSON.parse(said[0] as string)).toMatchObject({ reason_code: 'fingerprint_key_missing', count: 2 });
+    const after = said().slice(before.length);
+    expect(after.length).toBeGreaterThan(1);
+    for (const line of after)
+      expect(line).toMatchObject({ reason_code: 'fingerprint_key_missing', count: before[0].count + 1 });
     expect(keylessLogs.join()).not.toMatch(/Returning New|971500009103/);
 
     await polls(worker);
