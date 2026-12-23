@@ -13,12 +13,13 @@ const closed = (child: ChildProcess) => new Promise<number | null>((r) => child.
 
 /**
  * ops:create-sandbox against this test's own database. It has the real time, not a test clock. `keys`: the identity keys of the API
- * the administrator signs in at. The address goes in on standard input and must never come out again.
+ * the administrator signs in at. The address goes in on standard input and must never come out again; nor may one of `secret`, for
+ * example the address the sandbox already has.
  */
 export async function runCreateSandbox(
   t: TestDb,
   keys: IdentityKeys,
-  o: { operator: string; ticket: string; partner: string; address: string },
+  o: { operator: string; ticket: string; partner: string; address: string; secret?: string[] },
   more: string[] = [],
 ): Promise<{ code: number | null; out: string }> {
   const args = ['--operator', o.operator, '--ticket', o.ticket, '--partner', o.partner, '--country', 'AE'];
@@ -41,7 +42,7 @@ export async function runCreateSandbox(
     });
   child.stdin.end(`${o.address}\n`);
   const code = await closed(child);
-  expect(out).not.toContain(o.address);
+  for (const address of [o.address, ...(o.secret ?? [])]) expect(out).not.toContain(address);
   return { code, out };
 }
 

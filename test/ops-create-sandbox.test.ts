@@ -18,6 +18,7 @@ import { testKeys } from './support/identity.ts';
 import { runCreateSandbox } from './support/ops-programs.ts';
 
 const PARTNER_ADDRESS = 'partner.admin@example.invalid';
+const OTHER_ADDRESS = 'someone.else@example.invalid';
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1219' };
 const keys = testKeys();
 let t: TestDb;
@@ -32,7 +33,13 @@ afterAll(async () => {
 });
 
 const run = (partner: string, more: string[] = [], o: { address?: string; ticket?: string } = {}) =>
-  runCreateSandbox(t, keys, { ...OPS, address: PARTNER_ADDRESS, partner, ...o }, more);
+  // whichever of the two is typed: neither is printed, so a refusal does not tell the address the sandbox has
+  runCreateSandbox(
+    t,
+    keys,
+    { ...OPS, address: PARTNER_ADDRESS, partner, ...o, secret: [PARTNER_ADDRESS, OTHER_ADDRESS] },
+    more,
+  );
 /** everything a run makes, counted as the superuser */
 const made = async (id: string) =>
   (
@@ -66,7 +73,7 @@ describe('ops:create-sandbox', () => {
     // another address or ticket is refused, in the dry run too, and nothing changes
     for (const more of [[], ['--yes']])
       for (const [o, code] of [
-        [{ address: 'someone.else@example.invalid' }, 'other_address'],
+        [{ address: OTHER_ADDRESS }, 'other_address'],
         [{ ticket: 'OPS-9999' }, 'other_ticket'],
       ] as const) {
         const r = await run('partner-a', more, o);
@@ -107,7 +114,7 @@ describe('ops:create-sandbox', () => {
   it('two runs at once for two addresses: one admin, and the other run is refused', async () => {
     const both = await Promise.all([
       run('partner-e', ['--yes']),
-      run('partner-e', ['--yes'], { address: 'someone.else@example.invalid' }),
+      run('partner-e', ['--yes'], { address: OTHER_ADDRESS }),
     ]);
     expect(both.map((r) => r.code).sort(), both.map((r) => r.out).join()).toEqual([0, 2]);
     expect(await made(sandboxTenantId('partner-e', 1))).toEqual(WHOLE);
