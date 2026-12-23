@@ -26,22 +26,6 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     tables: ['inbound.inbox', 'inbound.hosted_submission'],
   },
   {
-    code: 'booking_details',
-    what: 'the doctor, room or chair of each booking, opening hours, closures, working hours and booking rules',
-    tables: [
-      'platform.booking_resource',
-      'platform.resource_occupancy',
-      'platform.booking_service_eligibility',
-      'platform.location_booking_rule',
-      'platform.location_closure',
-      'platform.location_opening_hours',
-      'platform.resource_break',
-      'platform.resource_time_off',
-      'platform.resource_type',
-      'platform.resource_working_hours',
-    ],
-  },
-  {
     code: 'connected_system_setup',
     what: 'Unite connection, mappings and sync history, the visit type text of Unite appointments, Meta Page connections',
     tables: [
@@ -61,25 +45,11 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     tables: ['platform.invoice', 'platform.referral_close', 'platform.referral_adjustment'],
   },
   {
-    code: 'settings',
-    what: 'saved views, language and currency settings, business parameters, sign-in and network rules',
-    tables: [
-      'platform.saved_view',
-      'platform.location_locale',
-      'platform.parameter_version',
-      'platform.field_settings',
-      'platform.tenant_ip_allowlist',
-      'platform.tenant_sign_in_policy',
-    ],
-  },
-  {
-    code: 'access_history',
-    what: 'emergency access grants and platform operator access requests',
-    tables: [
-      'iam.break_glass_grant',
-      'iam.operator_access_request',
-      'platform.tenant_operator_access_location',
-    ],
+    // M12-06a: PADR-077 says the note is never returned by the platform
+    code: 'emergency_access_notes',
+    what: 'what a person typed as the reason for an emergency access (who, whom, when and the reason code are exported)',
+    tables: [],
+    columns: ['iam.break_glass_grant.note'],
   },
 ];
 
@@ -172,6 +142,46 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     what: 'contact merge history and the people a deal is about',
     tables: ['contact.merge_request', 'deal.subject_link'],
   },
+  {
+    since: 5,
+    code: 'booking_details',
+    what: 'the doctor, room or chair of each booking, opening hours, closures, working hours and booking rules',
+    tables: [
+      'platform.booking_resource',
+      'platform.resource_occupancy',
+      'platform.booking_service_eligibility',
+      'platform.location_booking_rule',
+      'platform.location_closure',
+      'platform.location_opening_hours',
+      'platform.resource_break',
+      'platform.resource_time_off',
+      'platform.resource_type',
+      'platform.resource_working_hours',
+    ],
+  },
+  {
+    since: 5,
+    code: 'settings',
+    what: 'saved views, language and currency settings, business parameters, sign-in and network rules',
+    tables: [
+      'platform.saved_view',
+      'platform.location_locale',
+      'platform.parameter_version',
+      'platform.field_settings',
+      'platform.tenant_ip_allowlist',
+      'platform.tenant_sign_in_policy',
+    ],
+  },
+  {
+    since: 5,
+    code: 'access_history',
+    what: 'emergency access grants and platform operator access requests',
+    tables: [
+      'iam.break_glass_grant',
+      'iam.operator_access_request',
+      'platform.tenant_operator_access_location',
+    ],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -211,6 +221,11 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'inquiry.inactivity_change.cursor': 'how far a running change has come; a load never goes on with one',
   'inbound.route.system': 'only the routes of Meta lead forms are exported',
   'inbound.route.status': 'whether the route receives; the connection itself is made again',
+  'platform.resource_occupancy.reservation_id':
+    'a hold of some minutes while somebody books; only the slots of bookings are exported',
+  'iam.break_glass_grant.last_alerted_at': 'when the last alert went out, so it is given once in a while',
+  'iam.operator_access_request.requested_by':
+    "the operator's platform-wide sign-in, which is not clinic data",
   'platform.workflow.soft_warned_at': 'when the busy warning was last given, so it is given once an hour',
   'inbound.whatsapp_template.provider_template_id':
     "the provider's id of the template; the next template sync fills it in",
