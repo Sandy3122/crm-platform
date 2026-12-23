@@ -63,8 +63,8 @@ public key (a private key is refused before it is sent), picks the role (the rea
 presses the button. A second factor verified in the last 10 minutes is needed (Settings, Account, Second factor). The page then shows the client id: send
 it to the partner. If the role could not be given, the page says "No role yet" and offers "Give role": the client can do nothing until then. On the client's
 page the administrator can stop an old key at once ("Stop the old key now") and disable the client ("Disable": final, its webhooks stop too).
-A new key and a change of role are not on the screen yet: register a new client with the new key (or the other role) and disable the old one;
-add the webhooks again, because they belong to one client.
+A new key and a change of role are not on the screen yet: the administrator does them with our program (section 5), and the client keeps its id and its webhooks.
+Never register a client again for this: its webhooks belong to the first one for good.
 
 **The program below is the fallback** for a case the screen cannot do (it is the only way before the screen is deployed): the administrator runs our small
 program on their own computer. It signs in as them, holds the session in memory only, and signs out at the end. It needs somebody who can use a command line.
@@ -110,6 +110,20 @@ its `csrf_token` in the header `X-CSRF-Token`:
 | `POST /v1/service-clients` | `name`, `purpose`, `owner_membership_id`, `public_jwk` |
 | `PUT /v1/service-clients/{id}/grants` | `role_assignments`: one entry with `role_id` and `scope_type` `tenant` |
 | `POST /v1/auth/logout` | none |
+
+**A new key, or another role, for a client that exists** (a lost or leaked key; a role that was wrong). The same program, the same steps and the same
+rules (the sign-in, the second factor, the question before it changes anything), with `ACTION` and the client's id (`sc1.…`, from the partner or the page):
+
+```
+ACTION=new-key CLIENT=sc1.… PUBLIC_KEY_FILE=client-public.json API_URL=… CRM_API_HOST=… node register-client.mjs
+ACTION=change-role CLIENT=sc1.… ROLE="Partner program" API_URL=… CRM_API_HOST=… node register-client.mjs
+```
+
+`new-key` calls `GET /v1/service-clients`, `GET /v1/service-clients/{id}` and `POST /v1/service-clients/{id}/rotate-key` (If-Match). The old key keeps working for
+24 hours, as on the route; a second change inside that time is refused with `key_overlap_active`. For a key that was leaked, end the old key at once on the
+client's page ("Stop the old key now"). `change-role` calls `GET /v1/roles`, `GET /v1/service-clients/{id}/grants` and `PUT /v1/service-clients/{id}/grants`: it shows the
+roles the client has now and replaces them with the one named, for the whole clinic. A person without the right to manage service clients gets `403 forbidden` and nothing changes.
+The client keeps its id and its webhooks.
 
 | It prints | Meaning |
 |---|---|

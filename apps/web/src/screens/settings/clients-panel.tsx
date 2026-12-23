@@ -85,7 +85,7 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
             )
           : t(
               'settings.clients.key.one',
-              'This client has one key. It works until you disable the client. To change the key, register a new client with the new key and disable this one; webhooks belong to one client, so add them again for the new one.',
+              'This client has one key. It works until you disable the client. To give it a new key or another role, ask us: we do it with you, and the client keeps its id and its webhooks.',
             )}
       </p>
       {noRole ? (
