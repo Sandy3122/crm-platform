@@ -86,6 +86,29 @@ describe('a result the database does not take', () => {
   }, 60_000);
 });
 
+it('a metrics hook that throws is not an outcome that was not saved', async () => {
+  const { registry } = workerProcessRuntime();
+  const notSaved: string[] = [];
+  const boom = () => {
+    throw new Error('hook');
+  };
+  const pool = new WorkerPool(t.db, registry, systemClock, {
+    pool: 'a',
+    workerId: 'hooks',
+    concurrency: 1,
+    onClaim: boom,
+    onOutcome: boom,
+    onLeftToLease: (_item, code) => notSaved.push(code),
+  });
+  const id = await t.db.withTenant(tenant, (tx) =>
+    enqueue(tx, registry, systemClock, { kind: HEALTHY_KIND, correlationId: tenant }),
+  );
+  await pool.dispatchOnce();
+  await pool.stop();
+  expect((await itemsOf(HEALTHY_KIND)).find((i) => i.id === id)?.state).toBe('done');
+  expect(notSaved).toEqual([]);
+});
+
 describe('an item goes back to waiting while a newer one with its key waits', () => {
   /** One kind in its own queue. The first run asks for the same work again (`newer`) and then ends with `first`. */
   const rig = async (
@@ -144,11 +167,19 @@ describe('an item goes back to waiting while a newer one with its key waits', ()
       () => ({}),
     );
     expect(r.items).toMatchObject([
-      { id: r.id, state: 'ready', failures: 1, last_error_code: 'vendor_down', dedupe_key: 'same' },
+      {
+        id: r.id,
+        state: 'ready',
+        failures: 1,
+        last_error_code: 'vendor_down',
+        dedupe_key: 'same',
+        not_before: new Date(r.clock.now().getTime() + 60_000), // its own backoff, though the newer was due now
+      },
       { state: 'ready', dedupe_key: 'other' },
       { state: 'dropped', failures: 0, last_error_code: 'merged' },
     ]);
-    // the newer request was due now, so the merged item is too; the later work of the ordering key still comes after it
+    expect(await r.pool.runOnce()).toEqual([]); // the later work of the ordering key waits behind it
+    r.clock.advance(60_000);
     await r.pool.runOnce();
     await r.pool.runOnce();
     expect(await r.pool.runOnce()).toEqual([]);
