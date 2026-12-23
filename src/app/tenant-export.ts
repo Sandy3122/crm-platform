@@ -29,6 +29,7 @@ import {
 import { taskExportSources, taskRestoreSinks } from '../modules/task/index.ts';
 import { automationExportSources, automationRestoreSinks } from '../platform/automation/export-sources.ts';
 import { armHistoryPrune, HISTORY_PRUNE_KIND } from '../platform/automation/retention.ts';
+import { bookingDetailSources } from '../platform/booking/export-sources.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import {
@@ -73,6 +74,7 @@ import { deleteOutboxRows } from './send-ports.ts';
 /** Every exportable entity type: the platform's and each module's (one file each). */
 export const EXPORT_SOURCES: readonly ExportSource[] = [
   ...platformExportSources,
+  ...bookingDetailSources,
   ...automationExportSources,
   ...notificationExportSources,
   ...messagingExportSources,
