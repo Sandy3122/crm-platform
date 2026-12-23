@@ -6,13 +6,14 @@ import {
   bindMovedLocation,
   createMovedConnection,
   type MovedBinding,
+  uniteConnectionsLost,
   uniteConnectionsToMove,
 } from '../modules/integration/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import type { Database, TenantTx } from '../platform/db/index.ts';
 import type { Files } from '../platform/files/index.ts';
-import { uuidv7 } from '../platform/ids.ts';
+import { isUuid, uuidv7 } from '../platform/ids.ts';
 import { graphLeadAdsFromSecret, type PageDeps, pageAlert } from '../platform/leadads/index.ts';
 import { type Logger, MetricsRegistry } from '../platform/log/index.ts';
 import type { ConnectTargetDeps } from '../platform/restore/connect-target.ts';
@@ -23,6 +24,7 @@ import {
   recorded,
   requireMove,
 } from '../platform/restore/release-connections.ts';
+import { exportRowsOf } from '../platform/restore/run.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
 import { isStored, newSecretRef, type SecretRef, type SecretStore } from '../platform/secrets/index.ts';
 import { requireOutside } from '../platform/tenancy/outside.ts';
@@ -123,6 +125,8 @@ const PURPOSE = 'unite_connection';
 
 /**
  * The Unite connections of the old clinic, made in the target under the same ids, and their Locations bound. Never calls Unite.
+ * With the same clinic as `from` and `to`: what a restore in place found lost, from its export, under the old ids too, so that the
+ * same restore, run again, loads the links of the visits and Unite brings none of them twice.
  * `newKeys`: replaces a stored credential. A connection whose credential is not in the store asks for its keys again.
  */
 export const connectUnite = (d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> =>
@@ -141,18 +145,36 @@ export const connectUnite = (d: UniteDeps, i: UniteInput): Promise<UniteMoved[]>
     }),
   );
 
-type UniteDeps = Pick<ConnectTargetDeps, 'db' | 'clock' | 'registry' | 'secrets'>;
+type UniteDeps = Pick<ConnectTargetDeps, 'db' | 'clock' | 'registry' | 'secrets'> & {
+  /** only for a clinic that was restored in place */
+  files?: Files | undefined;
+};
 type UniteInput = ConnectionMoveActor & { keys: readonly UniteKeys[]; newKeys: boolean };
+/** After a restore in place the old clinic is this one: what it had is in the export that was loaded. */
+async function lostHere({ db, files }: UniteDeps, tenantId: string) {
+  if (!isUuid(tenantId)) throw new ConnectionMoveRefused('unknown_tenant');
+  const exportId = await db.withTenant(tenantId, async (tx) => {
+    await holdTarget(tx, tenantId);
+    return (await tx.db.selectFrom('platform.tenant').select('last_restore_export').executeTakeFirst())
+      ?.last_restore_export;
+  });
+  if (!exportId) throw new ConnectionMoveRefused('not_restored');
+  if (!files) throw new ConnectionMoveRefused('not_configured');
+  const rows = await exportRowsOf(db, files, tenantId, exportId);
+  return db.withTenant(tenantId, (tx) => uniteConnectionsLost(tx, rows));
+}
+
 async function connectAll(d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> {
   const { db, clock, registry, secrets } = d;
-  await requireMove(db, i);
+  const inPlace = i.from === i.to;
+  if (!inPlace) await requireMove(db, i);
   await db.withTenant(i.to, requireOutside);
   /** a run that stopped between the row and the value leaves a row that names nothing */
   const inStore = async (ref: string): Promise<boolean> => {
     if (!secrets) throw new ConnectionMoveRefused('not_configured');
     return isStored(secrets, ref as SecretRef);
   };
-  const wanted = await db.withTenant(i.from, uniteConnectionsToMove);
+  const wanted = inPlace ? await lostHere(d, i.to) : await db.withTenant(i.from, uniteConnectionsToMove);
   const unknown = i.keys.filter((k) => !wanted.some((w) => w.id === k.id)).map((k) => k.id);
   if (unknown.length > 0) throw new ConnectionMoveRefused('unknown_connection', unknown);
   const correlationId = uuidv7();

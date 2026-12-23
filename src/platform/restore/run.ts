@@ -358,11 +358,20 @@ async function loadLocks(tx: TenantTx, tenantId: string): Promise<void> {
   await lifecycleLock(tx, tenantId, 'shared');
 }
 
+/** The rows of an export of this very clinic, read and verified as a restore does. */
+export const exportRowsOf = async (
+  db: Database,
+  files: Files,
+  tenantId: string,
+  exportId: string,
+): Promise<ReadonlyMap<string, readonly Record<string, unknown>[]>> =>
+  (await checkExport(db, files, { source: tenantId, target: tenantId, exportId })).rows;
+
 /** Reads and verifies the whole export before anything is written: the rows of each entity type. */
 async function checkExport(
   db: Database,
   files: Files,
-  r: Run,
+  r: Pick<Run, 'source' | 'target' | 'exportId'>,
 ): Promise<{ rows: Map<string, Record<string, unknown>[]>; exportSchema: number; targetSchema: number }> {
   const record = isUuid(r.exportId)
     ? await db.withTenant(r.source, (tx) => readExport(tx, r.exportId))
