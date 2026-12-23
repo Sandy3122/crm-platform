@@ -1,0 +1,547 @@
+// The real composed API with two synthetic clinics that hold a record behind every detail route of api/openapi.yaml, and
+// the contract's operations as data (M12-17). The tests that go through "every route of the contract" read the list here,
+// so a new route is covered, or fails them, without anyone remembering it.
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import yaml from 'js-yaml';
+import type pg from 'pg';
+import { expect } from 'vitest';
+import { composeApi } from '../../src/app/compose.ts';
+import { TestClock } from '../../src/platform/clock/index.ts';
+import { loadConfig } from '../../src/platform/config/index.ts';
+import { sequence } from '../../src/platform/feed/index.ts';
+import type { ApiServer } from '../../src/platform/http/server.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
+import { connectRoute } from '../../src/platform/inbound/index.ts';
+import { createLogger } from '../../src/platform/log/index.ts';
+import { connectGallabox, createSimulatedChannel } from '../../src/platform/messaging/index.ts';
+import { createAccess, type PermissionCatalogue } from '../../src/platform/policy/index.ts';
+import type { Runtime } from '../../src/platform/runtime/index.ts';
+import { InMemorySecretStore, LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
+import { WorkerPool } from '../../src/platform/work/index.ts';
+import { DEMO_MARKETS, seedAllDemos } from '../../tools/dev/seed.ts';
+import { makeSession, withSession } from './api.ts';
+import { createTestDb, type TestDb } from './db.ts';
+import { testKeys } from './identity.ts';
+import { postToken, registerClient, tokenForm } from './service-client.ts';
+
+// biome-ignore lint/suspicious/noExplicitAny: loose JSON
+type Json = any;
+
+// ---- the contract ------------------------------------------------------------------------------------------------------
+export const spec = yaml.load(readFileSync('api/openapi.yaml', 'utf8')) as Json;
+export const deref = (n: Json): Json =>
+  typeof n?.$ref === 'string'
+    ? deref(
+        n.$ref
+          .split('/')
+          .slice(1)
+          .reduce((o: Json, k: string) => o[k], spec),
+      )
+    : n;
+
+export interface Operation {
+  method: string;
+  path: string;
+  /** `GET /v1/contacts/{id}` */
+  name: string;
+  params: { name: string; in: string; required?: boolean; schema: Json }[];
+  /** the JSON body's schema, when there is one */
+  body: Json | undefined;
+  statuses: string[];
+  /** no `security` of its own turned off: the route needs a caller */
+  secured: boolean;
+  /** the schema of the 200 answer */
+  ok: Json | undefined;
+}
+
+export const operations: Operation[] = Object.entries(spec.paths as Record<string, Json>).flatMap(
+  ([path, item]) =>
+    ['get', 'post', 'put', 'patch', 'delete']
+      .filter((m) => item[m])
+      .map((m) => {
+        const op = item[m];
+        const content = deref(op.requestBody)?.content ?? {};
+        return {
+          method: m.toUpperCase(),
+          path,
+          name: `${m.toUpperCase()} ${path}`,
+          params: [...(item.parameters ?? []), ...(op.parameters ?? [])].map(deref),
+          body: deref(content['application/json']?.schema ?? content['application/merge-patch+json']?.schema),
+          statuses: Object.keys(op.responses),
+          secured: !(Array.isArray(op.security) && op.security.length === 0),
+          ok: deref(op.responses['200'])?.content?.['application/json']?.schema,
+        };
+      }),
+);
+
+/** The smallest value a schema of a request body accepts; enough for this contract, and it throws on what it does not know. */
+export function sample(raw: Json, name = ''): Json {
+  const s = deref(raw);
+  if (s.const !== undefined) return s.const;
+  if (s.enum) return s.enum.find((v: Json) => v !== null);
+  if (s.oneOf ?? s.anyOf) return sample((s.oneOf ?? s.anyOf)[0], name);
+  if (s.allOf) return Object.assign({}, ...s.allOf.map((x: Json) => sample(x, name)));
+  const type = Array.isArray(s.type) ? s.type.find((x: string) => x !== 'null') : s.type;
+  if (type === 'object') {
+    const props = Object.entries(s.properties ?? {});
+    const need: string[] = s.required ?? [];
+    const keys = need.length ? need : props.slice(0, s.minProperties ?? 0).map(([k]) => k);
+    return Object.fromEntries(keys.map((k) => [k, sample(s.properties[k], k)]));
+  }
+  if (type === 'array') return Array.from({ length: s.minItems ?? 0 }, () => sample(s.items, name));
+  if (type === 'integer' || type === 'number') return s.minimum ?? 1;
+  if (type === 'boolean') return true;
+  if (type === 'string') {
+    if (s.examples?.[0] !== undefined) return s.examples[0];
+    if (s.format === 'uuid' || /(^|_)id$/.test(name)) return uuidv7();
+    if (s.format === 'date') return '2027-03-01';
+    if (s.format === 'date-time') return '2027-03-01T08:00:00Z';
+    if (s.format === 'email') return 'sample@example.invalid';
+    return 'a'.repeat(Math.max(1, s.minLength ?? 1));
+  }
+  throw new Error(`no sample for ${name}: ${JSON.stringify(s).slice(0, 200)}`);
+}
+
+// ---- the world ---------------------------------------------------------------------------------------------------------
+export interface Clinic {
+  tenantId: string;
+  adminMembershipId: string;
+  /** a session of an administrator who holds every permission */
+  admin: string;
+  /** an access token of a service client that holds every permission, from POST /v1/oauth/token */
+  token: string;
+  /** the id behind each path parameter, by the start of its path (see `fill`) */
+  records: [prefix: string, params: Record<string, string>][];
+}
+
+export interface World {
+  t: TestDb;
+  server: ApiServer;
+  base: string;
+  clock: TestClock;
+  runtime: Runtime;
+  permissions: PermissionCatalogue;
+  root: pg.Client;
+  logs: string[];
+  A: Clinic;
+  B: Clinic;
+  stop(): Promise<void>;
+}
+
+/** The parameters of a path for one clinic: the longest matching start wins. */
+export function paramsOf(clinic: Clinic, path: string): Record<string, string> {
+  const hit = clinic.records
+    .filter(([prefix]) => path.startsWith(prefix))
+    .sort((a, b) => b[0].length - a[0].length)[0];
+  if (!hit) throw new Error(`${path}: no record in test/support/contract-world.ts; add one to fill()`);
+  return hit[1];
+}
+export const fillPath = (path: string, params: Record<string, string>): string =>
+  path.replace(/\{(\w+)\}/g, (_, name: string) => {
+    const v = params[name];
+    if (v === undefined) throw new Error(`${path}: no value for {${name}}`);
+    return encodeURIComponent(v);
+  });
+
+export const asAdmin = (c: Clinic): Record<string, string> => withSession(c.admin).headers;
+export const asClient = (c: Clinic): Record<string, string> => ({ authorization: `Bearer ${c.token}` });
+
+export async function startWorld(): Promise<World> {
+  const t = await createTestDb({ appPoolSize: 8 });
+  const dir = mkdtempSync(join(tmpdir(), 'crm-contract-'));
+  const clock = new TestClock('2026-12-23T08:00:00Z');
+  const root = await t.raw('postgres');
+  const logs: string[] = [];
+  const logger = createLogger({ clock, destination: { write: (l: string) => logs.push(l) > 0 } as never });
+  const keys = testKeys();
+  const loaded = loadConfig({
+    ...process.env,
+    CRM_HTTP_PORT: '0',
+    CRM_META_APP_SECRET: 'synthetic-app-secret-0001',
+    CRM_META_VERIFY_TOKEN: 'synthetic-verify-token-0001',
+  } as NodeJS.ProcessEnv);
+  const many = { copies: 1, partnerPerMinute: 1e6, clientShare: 1, uiPerMinute: 1e6, preAuthPerMinute: 1e6 };
+  const signingKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' });
+  const { server, runtime, permissions } = composeApi({
+    db: t.db,
+    clock,
+    logger,
+    log: logger.with({ tenantId: 'platform', correlationId: 'test' }),
+    config: {
+      ...loaded,
+      identity: keys,
+      http: { ...loaded.http, rateLimit: many, webhookParkKey: 'p'.repeat(48) },
+      files: { root: join(dir, 'files'), encryptionKey: randomBytes(32) },
+      serviceTokens: {
+        issuer: 'https://id.test.invalid',
+        audience: 'crm-api',
+        endpointUrl: 'https://api.test.invalid/v1/oauth/token',
+        signingKey: signingKey as never,
+        signingKid: 'contract-key-1',
+      },
+    },
+    secrets: new LocalFileSecretStore(join(dir, 'secrets'), { NODE_ENV: 'test' }),
+    mailer: { send: async () => undefined } as never,
+    // only mounted: no test here signs a person in or up
+    identity: {} as never,
+    signup: {} as never,
+  });
+  const base = `http://127.0.0.1:${await server.listen()}`;
+  const demos = await seedAllDemos({ db: t.db, clock, keys });
+  const world = { t, server, base, clock, runtime, permissions, root, logs };
+  const clinics: Clinic[] = [];
+  for (const [i, demo] of demos.entries())
+    clinics.push(await fill(world, demo.tenantId, i, DEMO_MARKETS[i]?.countryCode as string));
+  return {
+    ...world,
+    A: clinics[0] as Clinic,
+    B: clinics[1] as Clinic,
+    async stop() {
+      await server.shutdown();
+      await t.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/** What the demo seed does not make, written straight to the tables: one row behind each detail route. */
+async function fill(
+  w: Omit<World, 'A' | 'B' | 'stop'>,
+  tenantId: string,
+  n: number,
+  country: string,
+): Promise<Clinic> {
+  const { root, clock, t } = w;
+  const now = clock.now();
+  const insert = async (table: string, row: Record<string, unknown>): Promise<string> => {
+    const all = { tenant_id: tenantId, ...row };
+    const cols = Object.keys(all);
+    const r = await root.query(
+      `insert into ${table} (${cols.join(', ')}) values (${cols.map((_, i) => `$${i + 1}`).join(', ')}) returning *`,
+      Object.values(all),
+    );
+    return r.rows[0].id;
+  };
+  const one = async (query: string): Promise<string> => {
+    const r = await root.query(`${query} limit 1`, [tenantId]);
+    if (!r.rows[0]) throw new Error(`the demo seed has no row for: ${query}`);
+    return String(Object.values(r.rows[0])[0]);
+  };
+
+  const adminMembershipId = await one(
+    `select a.membership_id from iam.role_assignment a join iam.role r on r.id = a.role_id
+      where r.is_system and r.name = 'Tenant admin' and a.tenant_id = $1`,
+  );
+  const every = w.permissions.list().map((p) => p.key);
+  const admin = await makeSession(t.db, tenantId, adminMembershipId, now, every);
+  await root.query(
+    `update iam.session set second_factor_verified_at = $2, second_factor_kind = 'totp' where tenant_id = $1`,
+    [tenantId, now],
+  );
+  const client = await registerClient(t.db, { tenantId, adminMembershipId } as never, { permissions: every });
+  const granted = await postToken({ base: w.base }, tokenForm(client, now));
+  expect(granted.status).toBe(200);
+  const token = ((await granted.json()) as { access_token: string }).access_token;
+
+  const contact = await one(
+    'select contact_id from conversation.conversation where tenant_id = $1 order by id',
+  );
+  const company = await one(
+    'select company_id from company.company_contact where tenant_id = $1 order by company_id',
+  );
+  const other = await one(
+    `select id from contact.contact where tenant_id = $1 and id <> '${contact}' order by id desc`,
+  );
+  const inquiry = await one(
+    `select id from inquiry.inquiry where tenant_id = $1 and contact_id = '${contact}'`,
+  );
+  const deal = await one(
+    `select id from deal.deal where tenant_id = $1 and primary_contact_id = '${contact}'`,
+  );
+  const conversation = await one(
+    `select id from conversation.conversation where tenant_id = $1 and contact_id = '${contact}'`,
+  );
+  const task = await one('select id from task.task where tenant_id = $1 order by id');
+  const stage = await one('select id from inquiry.stage where tenant_id = $1 order by position');
+  const booking = await one('select id from platform.booking where tenant_id = $1 order by id');
+  const service = await one(
+    'select service_id from platform.booking_service_eligibility where tenant_id = $1',
+  );
+  const resource = await one('select resource_id from platform.resource_working_hours where tenant_id = $1');
+  const location = await one('select location_id from platform.location_opening_hours where tenant_id = $1');
+  const workflow = await one('select id from platform.workflow where tenant_id = $1 order by id');
+
+  const merge = await insert('contact.merge_request', {
+    loser_id: other,
+    survivor_id: contact,
+    proposed_at: now,
+  });
+  await insert('deal.deal_party', { deal_id: deal, role: 'guardian', contact_id: other, created_at: now });
+  await insert('deal.subject_link', {
+    deal_id: deal,
+    subject_type: 'contact',
+    subject_id: other,
+    role: 'subject',
+    created_at: now,
+  });
+  await insert('deal.product', { name: `Synthetic product ${country}`, price_minor: 1000, currency: 'AED' });
+  await insert('platform.resource_break', {
+    resource_id: resource,
+    weekday: 1,
+    starts_at: '12:00',
+    ends_at: '12:30',
+  });
+  const days = { first_day: '2027-05-01', last_day: '2027-05-02' };
+  await insert('platform.resource_time_off', { resource_id: resource, ...days, category: 'leave' });
+  await insert('platform.location_closure', { location_id: location, ...days, category: 'holiday' });
+  await insert('platform.retention_hold', {
+    entity_type: 'contact',
+    record_id: other,
+    reason: 'dispute',
+    review_on: '2027-06-01',
+    placed_at: now,
+  });
+  const bulk = await insert('inquiry.bulk_job', {
+    state: 'done',
+    stage_id: stage,
+    planned: 1,
+    changed: 1,
+    started_by: adminMembershipId,
+    started_at: now,
+    finished_at: now,
+  });
+  await insert('inquiry.bulk_job_item', { job_id: bulk, inquiry_id: inquiry, outcome: 'changed' });
+  const preview = await insert('inquiry.inactivity_preview', {
+    days: 30,
+    base_version: 1,
+    as_of: now,
+    cutoff: now,
+    count: 0,
+    expires_at: now,
+  });
+  const inactivity = await insert('inquiry.inactivity_change', {
+    preview_id: preview,
+    version: 1,
+    mode: 'forward',
+    planned: 0,
+    state: 'done',
+    started_at: now,
+    finished_at: now,
+  });
+  await insert('platform.workflow_version', {
+    workflow_id: workflow,
+    version: 1,
+    definition: '{"steps":[]}',
+    trigger_event: 'booking.created',
+    allow_chained: false,
+    content_hash: '0'.repeat(64),
+    published_at: now,
+  });
+  const run = await insert('platform.workflow_run', {
+    workflow_id: workflow,
+    workflow_version: 1,
+    entity_type: 'booking',
+    entity_id: booking,
+    trigger_event_id: uuidv7(),
+    trigger_entity_version: 1,
+    origin: 'user',
+    chain_depth: 0,
+    correlation_id: uuidv7(),
+    created_at: now,
+    updated_at: now,
+  });
+  const view = await insert('platform.saved_view', {
+    entity_type: 'contact',
+    owner_member_id: adminMembershipId,
+    name: `Synthetic view ${country}`,
+    shared: true,
+    created_at: now,
+    updated_at: now,
+  });
+  const tag = await insert('contact.tag_definition', { code: 'synthetic', label: `Synthetic ${country}` });
+  await insert('contact.contact_tag', {
+    contact_id: contact,
+    tag_id: tag,
+    added_at: now,
+    added_by_origin: 'user',
+  });
+  await insert('platform.field_definition', {
+    entity_type: 'contact',
+    key: 'synthetic_note',
+    label: `Synthetic ${country}`,
+    field_type: 'text',
+    permission: 'sensitive_data.view',
+    created_at: now,
+    updated_at: now,
+  });
+  await insert('iam.break_glass_grant', {
+    membership_id: adminMembershipId,
+    contact_id: contact,
+    reason_code: 'other',
+    note: 'synthetic',
+    created_at: now,
+    expires_at: new Date(now.getTime() + 3_600_000),
+  });
+  const operator = uuidv7();
+  await root.query('insert into iam.identity (id, issuer, subject) values ($1, $2, $3)', [
+    operator,
+    'https://ops.example.invalid/realms/support',
+    operator,
+  ]);
+  await insert('iam.operator_access_request', {
+    requested_by: operator,
+    reason_code: 'billing_help',
+    ticket_code: 'OPS-1',
+  });
+  await insert('platform.tenant_operator_access_location', { label: `office_${n}` });
+
+  const unite = await insert('platform.unite_connection', {
+    name: `Synthetic link ${country}`,
+    credential_ref: `ref-${n}`,
+  });
+  await insert('platform.unite_visit_type_map', { unite_connection_id: unite, raw_value: 'CHECKUP' });
+  await insert('platform.unite_doctor_map', {
+    unite_connection_id: unite,
+    doctor_id: 'D-1',
+    external_name: `Dr Synthetic ${country}`,
+    resource_id: resource,
+  });
+  await insert('platform.sync_attention_item', {
+    unite_connection_id: unite,
+    location_id: location,
+    kind: 'missing',
+    appointment_id: `appt-${n}`,
+    booking_id: booking,
+  });
+
+  const channel = createSimulatedChannel({ clock }).channel;
+  const { id: whatsapp } = await connectGallabox(
+    {
+      db: t.db,
+      secrets: new InMemorySecretStore(),
+      clock,
+      registry: w.runtime.registry,
+      callbackBase: 'https://crm.example.test',
+      channelFromCredentials: () => channel,
+      openChannel: () => channel,
+    },
+    tenantId,
+    {
+      accountId: `acct-contract-${n}`,
+      channelId: `chan-contract-${n}`,
+      apiKey: 'synthetic-key',
+      apiSecret: 'synthetic-secret',
+      displayPhone: '+971 4 000 0000',
+    },
+  );
+  await insert('inbound.connection_location', { connection_id: whatsapp, location_id: location });
+  await insert('inbound.whatsapp_template', {
+    connection_id: whatsapp,
+    template_name: `synthetic_${n}`,
+    language: 'en',
+    meta_category: 'UTILITY',
+    platform_category: 'transactional',
+  });
+  const waRequest = await insert('inbound.connection_request', {
+    kind: 'pause',
+    connection_id: whatsapp,
+    idempotency_key: uuidv7(),
+    requested_by_membership: adminMembershipId,
+    created_at: now,
+    updated_at: now,
+  });
+  const pageRoute = await t.db.withConnector(tenantId, (tx) => connectRoute(tx, 'meta_leadgen', `17200${n}`));
+  const page = await insert('inbound.meta_page_connection', {
+    route_id: pageRoute,
+    page_id: `17200${n}`,
+    page_name: `Synthetic page ${country}`,
+    secret_ref: `page-ref-${n}`,
+  });
+  const pageRequest = await insert('inbound.meta_page_request', {
+    kind: 'pause',
+    connection_id: page,
+    idempotency_key: uuidv7(),
+    created_at: now,
+    updated_at: now,
+  });
+  await insert('inbound.form_question', {
+    route_id: pageRoute,
+    form_id: '2310001',
+    field_key: 'treatment',
+    label: `Which treatment ${country}?`,
+    question_type: 'CUSTOM',
+    first_seen_at: now,
+    last_seen_at: now,
+  });
+  const form = await insert('inbound.hosted_form', {
+    form_key: `synthetic-form-${n}`,
+    allowed_origins: ['https://clinic.example.com'],
+  });
+
+  const requested = await fetch(`${w.base}/v1/exports`, {
+    method: 'POST',
+    ...withSession(admin, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
+    body: '{}',
+  });
+  expect(requested.status, await requested.clone().text()).toBe(202);
+  const exported = ((await requested.json()) as { id: string }).id;
+  const worker = new WorkerPool(t.db, w.runtime.registry, clock, {
+    pool: 'd',
+    workerId: 'contract',
+    concurrency: 4,
+    holdsPermission: (tx, membershipId, permission, locationId) =>
+      createAccess({
+        tx,
+        catalogue: w.permissions,
+        actor: { kind: 'membership', id: membershipId },
+        clock,
+      }).can(permission, locationId ?? undefined),
+  });
+  const exportState = async () =>
+    (await root.query('select state from platform.tenant_export where id = $1', [exported])).rows[0]?.state;
+  for (let i = 0; i < 50 && (await exportState()) !== 'done'; i++) await worker.runOnce();
+  expect(await exportState()).toBe('done');
+  // the change feed answers an entry only once it has its number
+  for (let i = 0; i < 50; i++)
+    if ((await t.db.withTenant(tenantId, (tx) => sequence(tx, clock))).waiting === 0) break;
+
+  return {
+    tenantId,
+    adminMembershipId,
+    admin,
+    token,
+    records: [
+      ['/v1/contacts/', { id: contact, tag_id: tag }],
+      ['/v1/contacts/{id}/retention-holds', { id: other }],
+      ['/v1/contact-tags/', { id: tag }],
+      ['/v1/contact-merges/', { id: merge }],
+      ['/v1/companies/', { id: company, contactId: contact }],
+      ['/v1/inquiries/', { id: inquiry }],
+      ['/v1/inquiries/bulk-jobs/', { id: bulk }],
+      ['/v1/inquiry-settings/inactivity/changes/', { id: inactivity }],
+      ['/v1/tasks/', { id: task }],
+      ['/v1/conversations/', { id: conversation }],
+      ['/v1/deals/', { id: deal }],
+      ['/v1/locations/', { id: location }],
+      ['/v1/notification-types/', { code: 'reminder' }],
+      ['/v1/workflows/', { id: workflow, version: '1', run_id: run }],
+      ['/v1/exports/', { id: exported, name: 'manifest.json' }],
+      ['/v1/service-clients/', { id: client.id }],
+      ['/v1/saved-views/', { id: view }],
+      ['/v1/scheduling/services/', { id: service }],
+      ['/v1/scheduling/resources/', { id: resource }],
+      ['/v1/scheduling/locations/', { id: location }],
+      ['/v1/bookings/', { id: booking }],
+      ['/v1/integrations/unite/connections/', { id: unite }],
+      ['/v1/integrations/whatsapp/connections/', { id: whatsapp }],
+      ['/v1/integrations/whatsapp/requests/', { id: waRequest }],
+      ['/v1/integrations/hosted-forms/', { id: form }],
+      ['/v1/integrations/lead-ads/routes/', { id: pageRoute, formId: '2310001' }],
+      ['/v1/integrations/lead-ads/pages/', { id: page }],
+      ['/v1/integrations/lead-ads/pages/requests/', { id: pageRequest }],
+    ],
+  };
+}
