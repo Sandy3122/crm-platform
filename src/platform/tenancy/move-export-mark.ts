@@ -9,7 +9,7 @@ import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { restoresBegun } from './restore-marker.ts';
 
-const REQUESTED = 'tenant.move_export_requested';
+export const MOVE_EXPORT_REQUESTED = 'tenant.move_export_requested';
 
 export interface MoveExportMark {
   modeChanges: number;
@@ -33,7 +33,7 @@ export async function recordMoveExport(
   await audit(tx, {
     actorType: 'operator',
     actorId: null,
-    action: REQUESTED,
+    action: MOVE_EXPORT_REQUESTED,
     entityType: 'tenant',
     entityId: tx.tenantId,
     correlationId: i.correlationId,
@@ -53,7 +53,7 @@ export async function moveExportMark(tx: TenantTx, exportId: string): Promise<Mo
   const r = await sql<MoveExportMark>`
     select (data ->> 'mode_changes')::int as "modeChanges", (data ->> 'restores')::int as restores
       from platform.audit_log
-     where entity_type = 'tenant' and entity_id = ${tx.tenantId} and action = ${REQUESTED}
+     where entity_type = 'tenant' and entity_id = ${tx.tenantId} and action = ${MOVE_EXPORT_REQUESTED}
        and data ->> 'export_id' = ${exportId}
      order by id desc limit 1`.execute(tx.db);
   return r.rows[0] ?? null;
@@ -64,7 +64,7 @@ export async function newestMoveExport(tx: TenantTx): Promise<string | null> {
   const now = await stayNow(tx);
   const r = await sql<{ id: string }>`
     select data ->> 'export_id' as id from platform.audit_log
-     where entity_type = 'tenant' and entity_id = ${tx.tenantId} and action = ${REQUESTED}
+     where entity_type = 'tenant' and entity_id = ${tx.tenantId} and action = ${MOVE_EXPORT_REQUESTED}
        and data ->> 'mode_changes' = ${String(now.modeChanges)} and data ->> 'restores' = ${String(now.restores)}
      order by id desc limit 1`.execute(tx.db);
   return r.rows[0]?.id ?? null;

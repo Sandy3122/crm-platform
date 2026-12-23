@@ -402,6 +402,12 @@ describe('what a move accepts', () => {
     await readUnite(w.tenantId);
     const exportId = await ready(w);
     await readUnite(other.tenantId);
+    // the clinic itself came here by an earlier move: such a row has an id without an order, and the time it had there
+    await root.query(
+      `insert into platform.audit_log (tenant_id, id, at, actor_type, action, entity_type, entity_id, correlation_id)
+       values ($1, 'ffffffff-ffff-ffff-ffff-ffffffffffff', now() - interval '30 days', 'operator', 'tenant.unite_read', 'tenant', $2, $3)`,
+      [w.tenantId, uuidv7(), uuidv7()],
+    );
     const to = await newTarget('commands');
     expect((await move(w.tenantId, exportId, to, false)).commandsAfterExport).toEqual([]);
     await readUnite(w.tenantId);

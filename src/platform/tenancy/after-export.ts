@@ -3,6 +3,7 @@
 // Every one of them leaves an audit row in the clinic. Codes and times only.
 import { REMINDERS_SET_UP } from '../automation/reminders.ts';
 import { sql, type TenantTx } from '../db/index.ts';
+import { MOVE_EXPORT_REQUESTED } from './move-export-mark.ts';
 import { TENANT_UNITE_READ, UNITE_RESTORE_READ } from './unite-locations.ts';
 
 const HISTORY = 'a new export is not needed: only its line in the history stays behind';
@@ -34,11 +35,17 @@ export interface CommandAfterExport {
   note: string | null;
 }
 
-/** Each command once, the earliest first. Both ids are made by the database, in time order. */
+/**
+ * Each command once, the earliest first. The ids of the export and of the clinic's own rows are made in time order. The rows a move
+ * brought in have ids without an order, but keep the time they had in the old clinic: so the time of the request counts too.
+ */
 export async function commandsAfterExport(tx: TenantTx, exportId: string): Promise<CommandAfterExport[]> {
   const r = await sql<{ action: string; at: Date }>`
     select action, max(at) as at from platform.audit_log
      where actor_type = 'operator' and id > ${exportId}::uuid
+       and at >= (select min(q.at) from platform.audit_log q
+                   where q.entity_type = 'tenant' and q.entity_id = ${tx.tenantId} and q.action = ${MOVE_EXPORT_REQUESTED}
+                     and q.data ->> 'export_id' = ${exportId})
        and action in (${sql.join(Object.keys(COMMANDS))})
      group by action order by 2`.execute(tx.db);
   const last = new Map<string, CommandAfterExport>();
