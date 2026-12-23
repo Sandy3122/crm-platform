@@ -24,6 +24,7 @@ import { type IdentityKeys, staffSignInEmailsIn } from '../identity/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { createLogger } from '../log/index.ts';
 import type { LifecycleNoticeKind, Mailer } from '../mail/index.ts';
+import { waitingMessages } from '../inbound/old-clinic.ts';
 import { SEND_KIND } from '../messaging/send.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
@@ -41,8 +42,10 @@ import { lifecycleLock } from './lifecycle-lock.ts';
 import { moveBeingOpened } from './moved-out.ts';
 import {
   type OpeningReminders,
+  messagesSince,
   openingWithoutUnite,
   passAtOpening,
+  reminderBasis,
   type RemindersRefusal,
   remindersRefusal,
 } from './reminders-gate.ts';
@@ -128,7 +131,8 @@ export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
  * M12-05 `entries_left_behind`, also only the first opening: the old clinic received website entries or Meta leads that nothing brings
  * here, and nobody accepted that (`acceptEntriesLeft`).
  * M12-02c, after a restore, a move or a cancelled move (reminders-gate.ts): `reminders_not_set_up`, the reminders of the coming visits
- * are held until the reminders step ran; `location_not_on_unite`, Unite ran a Location that is not connected to it (`acceptNotOnUnite`).
+ * are held until the reminders step ran; `messages_since_reminders`, the old clinic received messages after it;
+ * `location_not_on_unite`, Unite ran a Location that is not connected to it (`acceptNotOnUnite`).
  */
 export type TransitionRefusal =
   | 'illegal_transition'
@@ -184,6 +188,8 @@ export interface LifecycleResult {
   notified: boolean;
   /** end maintenance after a restore or move: reminders whose time passed since they were set up; nobody was reminded */
   remindersPassed?: PassedReminder[];
+  /** the same moment, only when an opening that had begun was finished: messages the old clinic received since the reminders step */
+  messagesUnread?: string[];
 }
 
 const phaseOf = (state: State, mode: Mode): Phase =>
@@ -205,13 +211,11 @@ async function currentOf(db: Database, tenantId: string): Promise<{ state: State
 }
 
 /** M12-02a: why a move keeps this tenant as it is, or null (read as the tenant: the dispatcher sees id, state and mode only). */
-async function heldByMove(db: Database, tenantId: string): Promise<'moved_out' | 'move_unfinished' | null> {
-  const r = await db.withTenant(tenantId, (tx) =>
-    tx.db
-      .selectFrom('platform.tenant')
-      .select(['moved_out_at', 'move_source', 'move_loaded_at'])
-      .executeTakeFirst(),
-  );
+async function heldByMove(tx: TenantTx): Promise<'moved_out' | 'move_unfinished' | null> {
+  const r = await tx.db
+    .selectFrom('platform.tenant')
+    .select(['moved_out_at', 'move_source', 'move_loaded_at'])
+    .executeTakeFirst();
   if (r?.moved_out_at != null) return 'moved_out';
   return r?.move_source != null && r.move_loaded_at === null ? 'move_unfinished' : null;
 }
@@ -221,19 +225,30 @@ async function firstOpening(
   db: Database,
   tenantId: string,
   accepted: readonly string[],
-): Promise<{ move: { source: string; modeChanges: number }; old: OldClinic; onUnite: string[] } | null> {
+): Promise<{
+  move: { source: string; modeChanges: number };
+  old: OldClinic;
+  onUnite: string[];
+  waiting: string[];
+} | null> {
   const move = await moveBeingOpened(db, tenantId);
   if (move === null) return null;
-  const { live, onUnite } = await db.withTenant(move.source, async (tx) => ({
+  const { live, onUnite, waiting } = await db.withTenant(move.source, async (tx) => ({
     live: await liveConnectionsIn(tx),
     onUnite: await boundToUnite(tx),
+    waiting: (await waitingMessages(tx)).map((m) => m.id),
   }));
-  return { move, old: { live, accepted }, onUnite };
+  return { move, old: { live, accepted }, onUnite, waiting };
 }
 const openingOf = (
   first: Awaited<ReturnType<typeof firstOpening>>,
   accepted: readonly string[] = [],
-): OpeningReminders => ({ moveTarget: first !== null, wasOnUnite: first?.onUnite ?? [], accepted });
+): OpeningReminders => ({
+  moveTarget: first !== null,
+  wasOnUnite: first?.onUnite ?? [],
+  waiting: first?.waiting ?? [],
+  accepted,
+});
 
 /** For the operator: which of the accepted ids stay with the old clinic when `tenantId` opens now. The others match nothing. */
 export async function acceptedLeftBehind(
@@ -273,7 +288,7 @@ export async function checkTransition(
   const row = LIFECYCLE_MATRIX[command];
   const now = await currentOf(db, tenantId);
   if (!now) throw new TransitionRefused('unknown_tenant');
-  const held = await heldByMove(db, tenantId);
+  const held = await db.withTenant(tenantId, heldByMove);
   if (held) throw new TransitionRefused(held);
   if (now.state !== row.from.state || now.mode !== row.from.mode)
     throw new TransitionRefused('illegal_transition');
@@ -327,20 +342,29 @@ async function run(
   const correlationId = uuidv7();
   let decisionDueOn: string | null = null;
   let remindersPassed: PassedReminder[] | null = null;
+  let messagesUnread: string[] = [];
   if (command === 'end_maintenance') {
     const first = await firstOpening(db, input.tenantId, input.acceptLeftBehind ?? []);
     const opening = openingOf(first, input.acceptNotOnUnite);
     // under the exclusive lock; the row it leaves holds until the write below (connection-gap.ts)
     const refused = await db.withTenant(input.tenantId, async (tx) => {
       await lifecycleLock(tx, input.tenantId, 'exclusive');
-      const t = await tx.db.selectFrom('platform.tenant').select('mode').executeTakeFirst();
-      if (t?.mode !== 'maintenance') return null; // somebody else opened it: the write below answers
+      // everything the write below can refuse is asked here first: the row this leaves shuts a load, a read and the step out
+      const t = await tx.db
+        .selectFrom('platform.tenant')
+        .select(['state', 'mode', 'offboarding_step'])
+        .executeTakeFirst();
+      if (t?.state !== 'active' || t.mode !== 'maintenance') throw new TransitionRefused('illegal_transition');
+      const byMove = await heldByMove(tx);
+      if (byMove) throw new TransitionRefused(byMove);
+      if (t.offboarding_step !== null) throw new TransitionRefused('illegal_transition');
       const held =
         (first && (await openingRefusal(tx, first.old))) ?? (await remindersRefusal(tx, now, opening));
       if (held) return held;
       const actor = { operator: input.operator, ticket: input.ticket, at: now, correlationId };
       const data = { not_on_unite: await openingWithoutUnite(tx, now, opening) };
       remindersPassed = await passAtOpening(tx, now, opening);
+      messagesUnread = await messagesSince(tx, await reminderBasis(tx), opening.waiting);
       if (first) return startOpening(tx, actor, first.move, first.old, data);
       await startReopening(tx, actor, data); // any maintenance: a load may not begin between this look and the write below
       return null;
@@ -411,6 +435,7 @@ async function run(
     decisionDueOn,
     notified,
     ...(remindersPassed ? { remindersPassed } : {}),
+    ...(messagesUnread.length > 0 ? { messagesUnread } : {}),
   };
 }
 

@@ -142,6 +142,27 @@ const db = new Database(loadConfig().db);
 const clock = systemClock;
 const tenantId = args.tenant as string;
 const fates = leadFates({ db, leads: { inquiriesOfLeads, existingInquiries } });
+
+/**
+ * The target of a move, opened for the first time: what its old clinic has and it does not, each entry once, with what happens to
+ * it. True: nothing brings some of them.
+ */
+async function printEntries(): Promise<boolean> {
+  const left = await entriesLeftAtOpening(db, tenantId, clock.now(), fates);
+  for (const line of left ? openingLines(left) : []) console.log(line);
+  const until = await openUntilAtOpening(db, tenantId);
+  if (until) console.log(openBeforeLine(until, clock.now()));
+  return left?.some((e) => e.next === 'by_hand') === true;
+}
+/**
+ * Refused for one of these, the number and the Page are done, so the list is right already and is printed: there is time to work on
+ * it. Before that every Meta lead would be called BY HAND, and staff would type in what the first sweep brings.
+ */
+const LIST_IS_RIGHT: readonly string[] = [
+  'reminders_not_set_up',
+  'messages_since_reminders',
+  'location_not_on_unite',
+];
 try {
   if (phoneCommand) {
     const r = await setClinicPhone(db, {
@@ -181,6 +202,10 @@ try {
     const { from, to } = await checkTransition(db, cmd, tenantId, acceptLeftBehind, {
       acceptNotOnUnite,
       now: clock.now(),
+    }).catch(async (e: unknown) => {
+      if (cmd === 'end_maintenance' && e instanceof TransitionRefused && LIST_IS_RIGHT.includes(e.code))
+        await printEntries();
+      throw e;
     });
     console.log(`transition: ${from} -> ${to}`);
     // the impact before confirming (PADR-031 recorded change): counts only
@@ -188,18 +213,9 @@ try {
     console.log(
       `impact: ${impact.remindersDueNext7Days} reminder(s) due in the next 7 days, ${impact.openConversations} open conversation(s), ${impact.queuedSends} queued send(s)`,
     );
-    // the target of a move, opened for the first time: what its old clinic has and it does not, each entry once, with what happens to
-    // it. Said in the dry run, when there is still time, and again with the change
-    if (cmd === 'end_maintenance') {
-      const left = await entriesLeftAtOpening(db, tenantId, clock.now(), fates);
-      for (const line of left ? openingLines(left) : []) console.log(line);
-      const until = await openUntilAtOpening(db, tenantId);
-      if (until) console.log(openBeforeLine(until, clock.now()));
-      if (args.confirm !== true && !acceptEntries && left?.some((e) => e.next === 'by_hand'))
-        console.log(
-          'The opening is refused (entries_left_behind) until you add --accept-entries-left-behind.',
-        );
-    }
+    // said in the dry run, when there is still time, and again with the change
+    if (cmd === 'end_maintenance' && (await printEntries()) && args.confirm !== true && !acceptEntries)
+      console.log('The opening is refused (entries_left_behind) until you add --accept-entries-left-behind.');
     if (args.confirm !== true) {
       console.log('Dry run: nothing changed. Run again with --confirm to make the change.');
     } else {
@@ -238,6 +254,12 @@ try {
         for (const p of r.remindersPassed)
           console.log(`  ${p.bookingId}  ${p.startsAt.toISOString()}  ${p.workflowId}/${p.stepId}`);
       }
+      if (r.messagesUnread) {
+        console.log(
+          `CHECK NOW: ${r.messagesUnread.length} WhatsApp message(s) reached the old clinic after the reminders were set up. One may be a STOP or a cancelled visit. Look at them there:`,
+        );
+        for (const id of r.messagesUnread) console.log(`  ${id}`);
+      }
       if (!r.notified)
         console.log(
           'The administrators could not be told (see the log line tenant.lifecycle_notice_failed).',
@@ -274,6 +296,10 @@ try {
     if (e.code === 'reminders_not_set_up')
       console.error(
         `The reminders of ${e.ids.length} coming visit(s) are held, listed below. Run set-up-reminders (npm run ops:restore-tenant), also when it was run before: something was loaded or read since. Or cancel the move, if this is one.`,
+      );
+    if (e.code === 'messages_since_reminders')
+      console.error(
+        'These WhatsApp messages reached the old clinic after the reminders were set up. One may be a STOP or a cancelled visit. Look at them there, then run set-up-reminders again (npm run ops:restore-tenant) and open at once.',
       );
     if (e.code === 'location_not_on_unite')
       console.error(

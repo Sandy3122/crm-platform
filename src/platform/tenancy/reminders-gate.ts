@@ -17,6 +17,7 @@ import {
   REMINDERS_SET_UP,
 } from '../automation/reminders.ts';
 import { sql, type TenantTx } from '../db/index.ts';
+import { openingBegun } from './connection-gap.ts';
 import { lastRestoreStay, restoresBegun, restoreUnfinished } from './restore-marker.ts';
 import { notOnUnite, TENANT_UNITE_READ, UNITE_RESTORE_READ } from './unite-locations.ts';
 
@@ -58,7 +59,14 @@ export const recordRemindersSetUp = (
   tx: TenantTx,
   i: { at: Date; operator: string; ticket: string; correlationId: string },
   basis: ReminderBasis,
-  visits: { left_out: string[]; by_hand: string[] },
+  lists: {
+    /** visits */
+    left_out: string[];
+    by_hand: string[];
+    /** inbox ids of the old clinic of a move: their sender's visit is on the call list, or the operator looked at them */
+    messages_on_list?: string[];
+    messages_accepted?: string[];
+  },
   counts: Record<`n_${string}`, number> = {},
 ): Promise<void> =>
   audit(tx, {
@@ -74,7 +82,7 @@ export const recordRemindersSetUp = (
       at: i.at.toISOString(),
       ...counts,
       ...basis,
-      ...visits,
+      ...lists,
     } satisfies Record<string, AuditValue | AuditValue[]>,
   });
 
@@ -102,9 +110,29 @@ export async function remindersSetUpAt(tx: TenantTx, basis: ReminderBasis): Prom
   return at && !(await restoreUnfinished(tx)) ? new Date(at) : null;
 }
 
+/** Of these messages of the old clinic: the ones no step for the tenant as it is now has seen. */
+export async function messagesSince(
+  tx: TenantTx,
+  basis: ReminderBasis,
+  waiting: readonly string[],
+): Promise<string[]> {
+  if (waiting.length === 0) return [];
+  const r = await sql<{ id: string }>`
+    select distinct m.id
+      from platform.audit_log a
+     cross join lateral jsonb_array_elements_text(
+       coalesce(a.data -> 'messages_on_list', '[]') || coalesce(a.data -> 'messages_accepted', '[]')) as m(id)
+     where a.entity_type = 'tenant' and a.entity_id = ${tx.tenantId} and a.action = ${REMINDERS_SET_UP}
+       and a.data @> ${JSON.stringify(basis)}::jsonb`.execute(tx.db);
+  const seen = new Set(r.rows.map((x) => x.id));
+  return waiting.filter((id) => !seen.has(id));
+}
+
 export type RemindersRefusal =
   /** ids: the visits still to come; their reminders are held */
   | 'reminders_not_set_up'
+  /** ids: WhatsApp messages that reached the old clinic since the step; nobody has looked at them */
+  | 'messages_since_reminders'
   /** ids: the Locations */
   | 'location_not_on_unite';
 
@@ -113,6 +141,8 @@ export interface OpeningReminders {
   moveTarget: boolean;
   /** the Locations the old clinic of that move had on Unite (their ids are the same here) */
   wasOnUnite: readonly string[];
+  /** inbox ids of the messages that wait in that clinic */
+  waiting: readonly string[];
   /** Locations the operator named: they open as calendars of our own */
   accepted: readonly string[];
 }
@@ -134,7 +164,11 @@ export async function remindersRefusal(
   if (!o.moveTarget && !(await remindersConcerned(tx, basis))) return null;
   const loose = (await notOnUnite(tx, now, o.wasOnUnite)).filter((id) => !o.accepted.includes(id));
   if (loose.length > 0) return { code: 'location_not_on_unite', ids: loose };
-  if (await remindersSetUpAt(tx, basis)) return null;
+  if (await remindersSetUpAt(tx, basis)) {
+    // an opening that began can only be finished: the step cannot run any more, so there they are told (lifecycle.ts)
+    const since = (await openingBegun(tx)) ? [] : await messagesSince(tx, basis, o.waiting);
+    return since.length > 0 ? { code: 'messages_since_reminders', ids: since } : null;
+  }
   const coming = await sql<{ id: string }>`
     select id from platform.booking where status = 'booked' and starts_at > ${now} order by starts_at, id`.execute(
     tx.db,
