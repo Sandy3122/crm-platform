@@ -211,7 +211,8 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
 - `NOT DONE` for a Location: nothing was changed there. Fix the reason it prints and run the command again. If it stays, reopen only
   when the clinic has compared **every** coming visit of that Location with Unite by hand. The command prints per Location what happens after
   the reopening: see "Reopened without a complete read" below.
-  - `write_open`: a change sent to Unite has no known result. That cannot be solved in maintenance: compare by hand.
+  - `write_open`: a change for Unite has no known result. The restore settles every such change that was open in the export and gives it to a person, also when the
+    patient was erased since. This one was made after the export, so it cannot be solved in maintenance: compare by hand.
   - `mass_absence`: too many visits were missing at once. Ask the clinic whether Unite is right before you do anything else.
   - `bookings_without_link`: run the restore (or the move) again until it says "Done".
 - Exit code 3 means that not every Location was read. If the run stopped, run it again: it changes nothing twice and prints the whole list.

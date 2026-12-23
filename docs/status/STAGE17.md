@@ -1299,6 +1299,6 @@ Owner decisions recorded:
     each visit, hours and rules, the settings, and who had emergency or operator access. A load brings a visit back together with its slot, never makes
     the sign-in rule or the IP list looser, and never loads an old access. A visit whose time was given away meanwhile is kept, marked and listed.
     Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 10 to 12 in the task file).
-127. **M12-06b in progress (branch `m12-06b-export-connected-systems`; no migration): written, not yet run or reviewed.** The export (format 6) also holds the Unite connection
+130. **M12-06b in progress (branch `m12-06b-export-connected-systems`; no migration): built, in review.** The export (format 6) also holds the Unite connection
     without its key, its maps, open items and unsent changes, the Meta Pages without their token, invoices, and the closed months. A load never sends a change that was on its way to
     Unite, and gives it to a person; it never changes a month that is closed. Two small gaps about late secrets are now a task of their own, M12-06c (migration 000082).
