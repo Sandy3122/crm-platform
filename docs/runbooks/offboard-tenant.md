@@ -60,7 +60,7 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    The command is refused (`waiting_period`) before that day, again if a retention hold was placed meanwhile, if the
    receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured
    (`files_unavailable`): without it nobody could say whether files stay behind.
-   - **The export is not complete.** It does not hold the set-up of connected systems, invoices and referrals, the notes of emergency accesses and some other data (no messages when it is of format 1 or 2, no forms and lead history before format 4, no booking details, settings and access history before format 5), and this
+   - **The export is not complete.** It does not hold the notes of emergency accesses and the content of some messages (no messages when it is of format 1 or 2, no forms and lead history before format 4, no booking details, settings and access history before format 5, no set-up of connected systems, invoices and closed referral months before format 6), and this
      step deletes them for good. Pictures and voice notes come without their content, and so does the text of a pressed reply button. Messages
      and leads not processed yet at the export are not in it: the list says how many, and one may be a STOP. Run `delete` without `--confirm` first: it prints the list. The list is
      made for the export this clinic confirmed: an export from an older release holds less, so its list is longer. Send that list to the clinic

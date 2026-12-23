@@ -24,7 +24,8 @@ npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> 
 1. Get the new keys (WhatsApp, Page token, Unite) from the clinic, so that nobody waits for them later. Make the export as late as you can.
 2. Maintenance for both clinics (above).
 3. `move` (2). From here the old clinic is closed for good and its website form takes nothing.
-4. `move-connections connect-unite` (2c, step 1), then `read-unite` (2b).
+4. Only for a clinic on Unite: `move-connections connect-unite`, the **same `move` again**, `connect-unite` again (2c, step 1). The second `move` brings the links of the visits, the
+   doctor and visit type maps, the open Unite items and the changes that were on their way. Then, for every clinic, `read-unite` (2b).
 5. `prepare-keys`, then outside clinic hours `release-connections` and at once `connect-target` (2c, steps 2 to 4). From the release on there are **48 hours** to open.
 6. Somebody looks for the messages of the gap; `confirm-gap` (2c, step 5).
 7. `end-maintenance` of the new clinic (4) as an early look, **without `--confirm`**. It is refused (`reminders_not_set_up`), and before that it names the website entries
@@ -107,6 +108,17 @@ Without `--confirm` it checks everything and prints how many records it would lo
   - `coming visits whose doctor, room or time slot is missing or does not fit`: somebody else can be booked at that time. Check each one in the calendar before
     the clinic reopens, and book it again with its doctor where that is missing (call the patient first, as above);
   - `opening hours, working hours, ... NOT here`: something about that Location, doctor, room or service was changed after the export, or they do not fit. Compare with the clinic.
+- **Unite.** A load never sends anything to Unite and never makes a connection. `CHECK` lists:
+  - `changes to visits that were on their way to Unite`: they will **not** be sent, and nobody knows whether Unite has them. Compare each visit with Unite. It also stands in the
+    clinic's attention list, and its reminder waits until staff close that item;
+  - `open items of the Unite attention list and changes ... NOT here yet`: normal after the first `move`. After `connect-unite` and the same `move` again the line must be gone. If the clinic
+    has left Unite, it stays: ask the patient about each of these visits. `set-up-reminders` puts them on its call list too;
+  - `Unite connections that the clinic had and that are NOT here`: only after a loss in place. Do not make a new one: it has another id, and every visit could come a second time. Ask a developer;
+  - `Locations that were bound to a Unite clinic and are not bound here`: nothing is read from Unite for them until they are bound again.
+- **Invoices and closed months.** `closed months ... not those of the export`: the numbers here were kept, because the clinic may have paid by them. Tell the clinic which months.
+  `invoices that are here without their visit`: they count in no report by visit.
+- **An export of format 1 to 5** (made before M12-06b) holds none of the Unite items, unsent changes, maps, invoices or closed months, and **no `CHECK` line can name them**. Make a new
+  export whenever the old clinic still exists.
 - **An export of format 1 to 4** (made before M12-06a) holds no doctor, room or slot of a visit, no hours and no kinds of doctor or room. In a move every doctor or chair
   that has a kind stays behind too. So make a new export whenever the old clinic still exists. If there is none, two `CHECK` lines say what to do by hand:
   `doctors, rooms or chairs that are NOT here` (add each one again, and the hours) and `coming visits without a time slot` (give each one its doctor before the clinic takes
