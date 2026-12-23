@@ -68,8 +68,18 @@ changed after it would be lost without a word, for example a visit that was move
   Another person is refused (`not_export_admin`). When a right is taken away while the export is written, nothing is handed over (`permission_revoked`): run it again with another person.
 - Without `--confirm` nothing is asked for: it prints what waits unprocessed and whether a worker still holds work. With `--confirm` the worker writes the export.
 - **Run the same command again to see how far it is.** It never makes a second export while the first one is good. It asks for another one, with `--confirm`, only when the last one failed or a file of it is damaged.
-- Refused with `erasure_unfinished`? Somebody was erased shortly before the clinic was closed, and the job that deletes the rest of their data has not run. It waits in maintenance and would never run after the move. Open the old
-  clinic (`end-maintenance`), wait a few minutes, start maintenance again, and run this command again. The `move` refuses for the same reason. Refused a second time: the job failed, ask a developer.
+- Refused with `erasure_unfinished`? Somebody was erased shortly before the clinic was closed, and the job that deletes the rest of their data has not run. It waits in maintenance and would never run after the move. The `move` refuses for the same reason. Look at the job,
+  as the database administrator (it only reads, and shows no person):
+
+  ```
+  select state, attempt, last_error_code, not_before from platform.work_item
+   where tenant_id = '<old id>' and kind = 'contact.erasure' and state <> 'done';
+  ```
+
+  - `dead` (or anything but `ready` and `claimed`): the job failed for good. Ask a developer; opening the clinic does not help.
+  - `ready`: open the old clinic (`end-maintenance`), wait until the query shows no row, start maintenance again, and run this command again. With `attempt` above 0 it has failed before and is tried again
+    by itself after 30 seconds up to 1 hour, 10 times in all: wait for the next try (`not_before`).
+  - **Opening the old clinic lets everything go that waited:** messages, reminders and partners' webhooks are sent. Agree the time with the clinic, and not at night.
 - `Ready` prints the id for `--export`. Do not open the old clinic before the move: an export of an earlier maintenance is refused.
 - **From `export-for-move` until the move says "Done", run no other operator command on the old clinic.** The move is not refused when `read-unite`, `set-up-reminders`, `clear-ip-allowlist`, `request-operator-access`,
   `clear-erased-messages`, `reset-second-factor`, `set-plan`, `record-bundle`, `renew-feed` or `tenant-lifecycle clinic-phone` wrote there, and leaves it behind. Its dry run and the move itself print a `CHECK` line with the command and its time. The line says when a new export is not needed. The plan, a bundle and the
@@ -492,18 +502,19 @@ an earlier erasure. A partner who is not told keeps the data of a person who was
 1. List the programs, as the database administrator. This only reads and shows ids and counts, no person:
 
    ```
-   select sc.id as program, e.id as endpoint,
+   select sc.id as program, sc.status, e.id as endpoint,
             count(c.id) filter (where d.state <> 'delivered') as erasures_not_delivered
        from iam.service_client sc
        left join platform.webhook_endpoint e on e.tenant_id = sc.tenant_id and e.service_client_id = sc.id and e.deleted_at is null
        left join platform.webhook_delivery d on d.tenant_id = e.tenant_id and d.endpoint_id = e.id and d.kind = 'change'
        left join platform.change_entry c on c.tenant_id = d.tenant_id and c.id = d.change_entry_id and c.op = 'erased'
-      where sc.tenant_id = '<old id>' and sc.status = 'active'
-      group by sc.id, e.id;
+      where sc.tenant_id = '<old id>'
+      group by sc.id, sc.status, e.id;
    ```
 
    A number above 0 is an erasure that partner's webhook did not get. A program without an endpoint, or with 0, can be behind too, when it reads the feed only now and then. So every program on the list is told.
-2. The clinic asks each partner to read the feed of the **old** clinic to its end (`GET /v1/changes`, with the program's old client; reading works until the offboarding freezes the old clinic) and to delete what it calls
+   One with status `disabled` cannot read the feed any more but can still hold copies: the clinic asks that partner to delete all of them.
+2. The clinic asks each partner to read the feed of the **old** clinic to its end (`GET /v1/changes`, with the program's old client; reading works until the offboarding freezes the old clinic, also after 30 days: the clean-up of the feed waits in maintenance) and to delete what it calls
    `erased`, `merged` or `removed_from_scope`. Do not send ids of people by e-mail.
 3. The clinic registers the program again in the new clinic. The partner does the first load again and deletes every record that is in no list any more (`docs/api/syncing.md`). Ids are the same in both clinics.
 4. Write in the ticket, per program id, that the partner confirmed both. Do not begin the offboarding of the old clinic before that, or the clinic decides otherwise in writing: afterwards the old feed cannot be read any more.
