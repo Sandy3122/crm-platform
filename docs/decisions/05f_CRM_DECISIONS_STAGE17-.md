@@ -3251,7 +3251,7 @@ Points 9 to 11 were added on 2026-12-23 in M12-14. They are built, and they are 
    time in which maintenance or a suspension kept us from sending does not count. **This is a proposed amendment to PADR-050, unanswered:** PADR-050 says 429, 502, 503 and 504 only "slow
    down that endpoint". Here they still never make it `failing`, but a receiver that answers nothing else for the whole period is `paused`.
 10. **A replay is asked for one delivery at a time, and a test ping is tried once** and changes nothing in the endpoint's health. Both have limits per
-    endpoint and per tenant. **Accepted limit, proposed:** a ping shows the status code and the duration of one request to an address the caller chose, so
+    endpoint and per tenant. **A known limit (proposed):** a ping shows the status code and the duration of one request to an address the caller chose, so
     somebody with `webhooks.manage` can use it to see whether a public host answers on port 443. It never reaches a private address, sends a fixed
     signed body, shows nothing of the answer, is limited to 20 a minute for a tenant and is audited.
 11. **The delivery list does not show the entry** (PADR-050's admin view: "entry, status code, latency, attempt"). It shows the type of the change, not the
@@ -3302,6 +3302,9 @@ Rights stay in one place, a receiver never holds a key that can forge a message,
 - Real data typed into a sandbox by hand is not detected.
 - A receiver that asks for a wait at the very end of the period gets one request earlier than it asked (point 9).
 - A paused endpoint that nobody turns on stays silent; the notices and the state in the settings tell it, and the feed keeps 30 days (point 9).
+- Known limits (proposed) of points 8 and 9. A client that keeps changing its endpoint between two addresses never stays at one request at a time, so it can
+  hold 2 places of pool (c) instead of 1. The slow notice can come one answer late, or twice in one slow period, within its limit of one a day. At a quiet clinic, a
+  receiver that answers mostly 503 can let a delivery use its ten attempts and end `dead` before the pause comes; it can be replayed.
 - A ping tells whether a public host answers (point 10). The same can be learned by adding an endpoint and changing a record.
 - Three tenants with three slow receivers each can fill pool (c) of one worker process; another tenant then waits up to about 20 seconds.
 
