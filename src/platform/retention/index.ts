@@ -334,13 +334,38 @@ async function keyOwners(tx: TenantTx): Promise<string[]> {
 const madeBy = (tx: TenantTx, owner: string) =>
   sql<boolean>`f.key_owner is not distinct from ${owner === tx.tenantId ? null : owner}::uuid`;
 
-/** Was this normalized phone or e-mail erased in the caller's tenant, or in one its clinic was moved from? (Imports ask this.) */
+/** No key is configured but somebody was erased here: nobody can tell whose value this is. The caller holds its work (M12-02f). */
+export class ErasureKeyMissing extends Error {
+  readonly code = 'fingerprint_key_missing';
+  /** the latest erasure: what is known to be younger cannot be from before it */
+  readonly lastErasedAt: Date;
+  constructor(lastErasedAt: Date) {
+    super('no erasure fingerprint key configured');
+    this.lastErasedAt = lastErasedAt;
+  }
+}
+async function refuseWithoutKey(tx: TenantTx): Promise<void> {
+  const r = await sql<{ at: Date | null }>`
+    select max(l.erased_at) as at from platform.erasure_ledger l
+     where exists (select 1 from platform.erasure_fingerprint f where f.ledger_id = l.id)`.execute(tx.db);
+  const at = r.rows[0]?.at;
+  if (at) throw new ErasureKeyMissing(new Date(at));
+}
+
+/**
+ * Was this normalized phone or e-mail erased in the caller's tenant, or in one its clinic was moved from? (Imports ask this.)
+ * Without a key: no, as long as nobody was erased here; else `ErasureKeyMissing`.
+ */
 export async function isErasedValue(
   tx: TenantTx,
-  keys: FingerprintKeys,
+  keys: FingerprintKeys | undefined,
   kind: FingerprintKind,
   normalized: string,
 ): Promise<boolean> {
+  if (!keys) {
+    await refuseWithoutKey(tx);
+    return false;
+  }
   for (const owner of await keyOwners(tx))
     for (const v of keys.versions) {
       const r = await tx.db
@@ -365,7 +390,7 @@ const nth = (value: string, n: number): string => (n === 1 ? value : `${value}#a
  */
 export async function erasedValueAt(
   tx: TenantTx,
-  keys: FingerprintKeys,
+  keys: FingerprintKeys | undefined,
   kind: FingerprintKind,
   normalized: string,
 ): Promise<Date | undefined> {
@@ -374,15 +399,19 @@ export async function erasedValueAt(
 
 /**
  * `erasedValueAt` for many values at once (M12-04: a restore asks it per batch): value -> when it was last erased. A value
- * never erased is absent.
+ * never erased is absent. Without a key: as `isErasedValue`.
  */
 export async function erasedValuesAt(
   tx: TenantTx,
-  keys: FingerprintKeys,
+  keys: FingerprintKeys | undefined,
   kind: FingerprintKind,
   normalized: readonly string[],
 ): Promise<Map<string, Date>> {
   const latest = new Map<string, Date>();
+  if (!keys) {
+    await refuseWithoutKey(tx);
+    return latest;
+  }
   for (const owner of await keyOwners(tx))
     for (const v of keys.versions) {
       const key = keys.forTenant(owner, v);

@@ -136,12 +136,11 @@ export function createLeadIntake(deps: {
       const { phone, email, mapped } = who;
       const first = who.mapped ?? who.first;
 
-      if (deps.keys) {
-        if (phone !== undefined && (await isErasedValue(tx, deps.keys, 'phone', phone)))
-          return { outcome: 'erased' };
-        if (email !== undefined && (await isErasedValue(tx, deps.keys, 'email', email)))
-          return { outcome: 'erased' };
-      }
+      // no key configured, and somebody was erased here: this throws, and the inbox holds the entry (M12-02f)
+      if (phone !== undefined && (await isErasedValue(tx, deps.keys, 'phone', phone)))
+        return { outcome: 'erased' };
+      if (email !== undefined && (await isErasedValue(tx, deps.keys, 'email', email)))
+        return { outcome: 'erased' };
 
       const matches = new Set<string>();
       if (phone !== undefined)
