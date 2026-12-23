@@ -644,7 +644,7 @@ have defaults and decide nothing). The fourth test compares its list with the ta
 M12-19) must be put on one side. Follow-up for the owner (limit `tenant_self` to SELECT): `docs/status/STAGE17.md` number 101.
 
 ## M12-09 Remove sign-in identities nobody uses any more
-Status: in review 2026-12-23 (Claude Code; branch `m12-09-remove-unused-sign-ins`; migration 000079 not committed yet; owner's yes given 2026-12-22, the exact `db-catalog.ts` lines are shown in the pull request and in chat) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
+Status: in review 2026-12-23 (Claude Code; branch `m12-09-remove-unused-sign-ins`; migration 000079 not committed yet) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
 Steps: after a tenant is deleted, remove each identity (with its e-mail, credentials and open codes) that has no other
 tenant, is not an operator and is named by no operator access request. Idempotent; prints counts only. One narrow path in
 the database helper, no `SECURITY DEFINER`.
@@ -654,6 +654,8 @@ Tests: U = `test/unused-identities.test.ts`, R = `test/identity-removed-race.tes
 - [x] An invite accepted at the same moment is not broken by the removal. (U "invited at the same moment"; R the first two tests)
 - [x] The role can delete nothing else (catalog test) and no e-mail address is in the output or the logs. (U "deletes nothing
   else", "the release gate passes, and reports", "a dry run, then the run")
+Owner, two separate facts: on 2026-12-22 the owner decided to build this task and said to go on without waiting for approvals; and the
+owner is shown the exact `db-catalog.ts` lines before the merge. Being shown them is not an approval of those lines.
 Built: `src/platform/tenancy/unused-identities.ts`; it runs after `ops:offboard-tenant delete` and as the command `identities`.
 Decided while building:
 - A new role `crm_identity_remover` deletes from two tables only, `iam.identity` and `iam.identity_tenant`. The address, second factors and
