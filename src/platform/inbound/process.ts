@@ -21,6 +21,7 @@ import type { EventBus } from '../events/index.ts';
 import type { Logger } from '../log/index.ts';
 import { enqueueConsentMirror } from '../messaging/consent-mirror.ts';
 import { parseGallaboxInbound } from '../messaging/gallabox-inbound.ts';
+import { ErasureKeyMissing } from '../retention/index.ts';
 import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { applyBookingReply, type BookingReplyDeps } from './booking-reply.ts';
@@ -29,7 +30,7 @@ import { processHostedEntry } from './hosted-processing.ts';
 import { clearOptOut, linkConversation, optOut, upsertConversation } from './index.ts';
 import { keywordOf } from './keywords.ts';
 import type { InboxDeadLetterAlert } from './lead-attention.ts';
-import { type LeadWiring, processMetaLead } from './lead-processing.ts';
+import { type LeadWiring, NOT_CONNECTED_WAIT_MS, processMetaLead } from './lead-processing.ts';
 import type { InboundIdentityPort } from './port.ts';
 import { blankRawMessages, isErasedPayload, lockSender, senderOf } from './raw-messages.ts';
 
@@ -179,11 +180,15 @@ async function processGallabox(
   if (!sender) return dead('sender_unreadable');
   // written before the person was erased, handled only now: it belongs to what was erased (M12-21)
   if (erasedAt) {
-    const erased = await erasedAt(s.tx, { kind: sender.ref.kind, key: sender.key });
-    if (
-      erased &&
-      Math.min((event.at ?? s.entry.receivedAt).getTime(), clock.now().getTime()) <= erased.getTime()
-    ) {
+    const written = Math.min((event.at ?? s.entry.receivedAt).getTime(), clock.now().getTime());
+    let erased: Date | undefined;
+    try {
+      erased = await erasedAt(s.tx, { kind: sender.ref.kind, key: sender.key });
+    } catch (e) {
+      // without the key nobody can tell; written after the last erasure, it belongs to none (M12-02f)
+      if (!(e instanceof ErasureKeyMissing) || written <= e.lastErasedAt.getTime()) throw e;
+    }
+    if (erased && written <= erased.getTime()) {
       await blankRawMessages(s.tx, clock, [s.entry.id]);
       return undefined;
     }
@@ -304,7 +309,7 @@ async function processGallabox(
  * (src/platform/runtime). No default value, so the declared arity stays two.
  */
 export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKind {
-  return {
+  const kind: WorkKind = {
     name: INBOUND_PROCESS_KIND,
     pool: 'b',
     priority: 1,
@@ -375,6 +380,23 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
       if (first !== 'lead') return first;
       if (!leadWiring || !registryOf) return dead('no_lead_wiring');
       return processMetaLead(ctx, clock, registryOf, leadWiring, id);
+    },
+  };
+  return {
+    ...kind,
+    // No erasure key, in a clinic that erased somebody (M12-02f): nothing was written. The entry waits and is said every time;
+    // it never becomes a person who asked to be forgotten, and it never goes to the dead letters.
+    handler: async (ctx) => {
+      try {
+        return await kind.handler(ctx);
+      } catch (e) {
+        if (!(e instanceof ErasureKeyMissing)) throw e;
+        wiring
+          ?.logger?.()
+          ?.with({ tenantId: ctx.item.tenantId, correlationId: ctx.item.id })
+          .error('inbound.held_without_erasure_key', { reason_code: e.code });
+        return { status: 'reschedule', notBefore: new Date(clock.now().getTime() + NOT_CONNECTED_WAIT_MS) };
+      }
     },
   };
 }
