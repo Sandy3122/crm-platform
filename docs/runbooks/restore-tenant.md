@@ -10,10 +10,13 @@ step of their own, `set-up-reminders` (3), and why the clinic does not open befo
 - **People the old clinic erased stay erased in the new one** (M12-02f). The move copies the record of them; the first opening checks it once more
   (`erasures_not_copied`, step 2). **Somebody asks to be erased while the move is under way:** neither clinic can
   do it, because both are in maintenance and the API refuses. Note the request in the ticket and erase the person in the **new** clinic right after its opening. Are they
-  not there (added after the export)? Then watch for them: Unite can bring them as a new patient, and then they are erased.
+  not there (added after the export)? Then the clinic's person who decides about erasures
+  (`retention.manage`) keeps the request open and looks for the number once a day in the first week: Unite can bring them as a new patient, and that person erases them then.
 - **A move, `read-unite` after it and the first opening: only when every running copy of the API and the workers has the build that needs database schema 81.** An
   older copy looks for erased people under the clinic's own key only, and misses the ones a move brought, without any error.
   Clinics moved and opened before schema 81 are not filled in later. There are none but test clinics in development.
+- **Once a move was opened on that build, never roll the code back below it.** Old code does not see the copied rows, and erased people could come back without a word. If you
+  must: first put every clinic that was moved in maintenance, and leave it there until the new build runs again.
 - A finished export of the clinic (its id), the tenant id, your operator handle and the ticket (`OPS-1234`). Run on an
   operations host with the API's `CRM_DB_*` and file storage settings.
 - Stop what caused the damage first. Then put the clinic in maintenance (for a move: both the old and the new tenant). A
@@ -145,7 +148,8 @@ Without `--confirm` it checks everything and prints how many records it would lo
        nothing can recognise it. The first sweep looks back 48 hours from the opening, also when it runs late or has to try again. An hour after the opening, check:
        `npm run ops:restore-tenant -- check-leads --tenant <new id> --operator <you> --ticket <OPS-1234>`. It names each of these leads that is not there, for example one
        that Meta no longer gives: enter it by hand. `NOT YET` means that the sweep of that Page has not succeeded: type nothing in, and run it again an hour later;
-     - `maybe a person who was erased`: the first sweep leaves an erased person out and brings every other lead. The list cannot tell them apart: check the new Leads after the opening;
+     - `maybe a person who was erased`: the first sweep leaves out a person whose number or e-mail is on record as erased, and brings every other lead. An erasure from
+       before fingerprints existed is on record by its id only, so that person would come. The list cannot tell them apart: check the new Leads after the opening;
      - `BY HAND`: nothing brings it. The opening is refused until you add `--accept-entries-left-behind`. It is entered after the opening, because nobody can work in the
        new clinic before. A lead that comes by itself today can be `BY HAND` tomorrow: the 48 hours count from the opening.
   3. `cancel-move`: what the new tenant holds and never processed. Add `--accept-waiting-left-behind`. When the old clinic is open and its Page is connected again, the
@@ -184,8 +188,8 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `source_erased_during_move` (a move): somebody was erased in the old clinic **after** their records were loaded here. Running the move again cannot take the
   records out and is refused every time. The only way: `cancel-move`, make a new tenant, put it in maintenance, and move into that one with the same export. The
   erased person stays out of it. Never open the first tenant.
-- `erasures_not_copied` (the first `end-maintenance` of a new clinic, or `read-unite`): the old clinic erased somebody after the move, and this tenant does not know
-  it. Nobody can skip this. The refusal prints the command: run the **same move again**, then `read-unite` and `set-up-reminders` again, then
+- `erasures_not_copied` (the end of a `move`, `read-unite`, or the first `end-maintenance` of a new clinic): the old clinic erased somebody whom this tenant does not know.
+  Nobody can skip this. `end-maintenance` prints the whole next command; `move` and `read-unite` only say what to do. Run the **same move again**, then `read-unite` and `set-up-reminders` again, then
   `end-maintenance`. If that move answers `source_erased_during_move`, that person's records are here: see the point above.
 - `this export does not hold`: the export was made before the system exported these. Nothing of them was loaded.
 
@@ -223,7 +227,8 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
   The first load of a **move** cannot be given up: run the move again, or cancel it.
 - It covers visits from 30 days ago to 365 days ahead. Visits later than that stay on the call list only.
 - `fingerprint_key_missing` and `fingerprint_key_wrong`: as for the load (step 2), for this clinic or, after a move, the old one. Unite was not asked.
-- After a move it recognises everybody who was erased in the old clinic with a phone number; so do the later polls and the lead sweep. `erasures_not_copied`: see step 2.
+- After a move it recognises everybody whose phone number the old clinic has on record as erased; so do the later polls and the lead sweep. Somebody erased before fingerprints existed is
+  known by the id only. `erasures_not_copied`: see step 2.
 
 **Reopened without a complete read.** The first sync of such a Location corrects its visits, but **no message goes out about anything
 it finds**, so no patient hears about a cancellation twice. That includes a real change made in Unite between the reopening and that
