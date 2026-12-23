@@ -604,6 +604,18 @@ function assertMailSenderSettings(env: NodeJS.ProcessEnv): void {
       );
 }
 
+/**
+ * M12-09: the role that removes unused sign-ins (crm_identity_remover), with a password of its own
+ * (CRM_DB_IDENTITY_REMOVER_PASSWORD). Not part of `loadConfig`, so the API and the workers never hold it: only the operator's
+ * tool asks for it. Undefined in production when the variable is missing or is the password of the other roles; elsewhere
+ * the usual development password stands in.
+ */
+export function identityRemoverRole(env: NodeJS.ProcessEnv = process.env): DbRoleConfig | undefined {
+  const own = env.CRM_DB_IDENTITY_REMOVER_PASSWORD || undefined;
+  if (isProductionEnv(env) && (own === undefined || own === env.CRM_DB_PASSWORD)) return undefined;
+  return { user: 'crm_identity_remover', password: own ?? env.CRM_DB_PASSWORD, poolSize: 1 };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {

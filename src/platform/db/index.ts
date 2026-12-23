@@ -42,8 +42,8 @@ export interface EraserTx {
 }
 
 /**
- * The deletion role's view (PADR-031 step 5, M11-14): inside one offboarded tenant's context, deletes that tenant's rows
- * (and the identity rows of people who belonged to no other tenant). DELETE only: it reads no tenant column.
+ * The deletion role's view (PADR-031 step 5, M11-14): inside one offboarded tenant's context, deletes that tenant's rows.
+ * DELETE only: it reads no tenant column.
  */
 export interface DeleterTx {
   readonly tenantId: string;
@@ -59,6 +59,14 @@ export interface TxOptions {
 export class NestedTransactionError extends Error {
   constructor() {
     super('a database transaction is already open in this unit of work; pass the transaction instead');
+  }
+}
+
+/** M12-09: this process was not given the role that removes sign-ins (every process but the operator's tool). */
+export class IdentityRemoverUnavailable extends Error {
+  readonly code = 'identity_remover_unavailable';
+  constructor() {
+    super('identity_remover_unavailable: this process has no access to the role crm_identity_remover');
   }
 }
 
@@ -122,8 +130,10 @@ export class Database {
   readonly #eraser: Kysely<DB>;
   readonly #connector: Kysely<DB>;
   readonly #deleter: Kysely<DB>;
+  readonly #identityRemover: Kysely<DB> | undefined;
 
-  constructor(cfg: Config['db']) {
+  /** `identityRemover`: only the operator's tool gives it (config `identityRemoverRole`); without it that pool does not exist. */
+  constructor(cfg: Config['db'], opts: { identityRemover?: DbRoleConfig | undefined } = {}) {
     this.#app = makePool(cfg, cfg.app, 'app');
     this.#dispatcher = makePool(cfg, cfg.dispatcher, 'dispatcher');
     this.#provisioner = makePool(cfg, cfg.provisioner, 'provisioner');
@@ -131,6 +141,9 @@ export class Database {
     this.#eraser = makePool(cfg, cfg.eraser, 'eraser');
     this.#connector = makePool(cfg, cfg.connector, 'connector');
     this.#deleter = makePool(cfg, cfg.deleter, 'deleter');
+    this.#identityRemover = opts.identityRemover
+      ? makePool(cfg, opts.identityRemover, 'identity-remover')
+      : undefined;
   }
 
   /** BEGIN → tenant context (local to this transaction) → fn → COMMIT; ROLLBACK on error. */
@@ -194,7 +207,7 @@ export class Database {
   /**
    * Deletion role (crm_deleter) inside one tenant's context (PADR-031 step 5, M11-14). Only the offboarding tool's
    * deletion step calls it (src/platform/tenancy/offboarding.ts); its grants are DELETE on the tenant tables a deleted
-   * tenant does not keep, and the identity rows' ids (migration of M11-14).
+   * tenant does not keep (migration of M11-14).
    */
   withDeleter<T>(tenantId: string, fn: (tx: DeleterTx) => Promise<T>, opts?: TxOptions): Promise<T> {
     if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
@@ -204,8 +217,24 @@ export class Database {
     });
   }
 
+  /**
+   * The role that removes unused sign-ins (crm_identity_remover), in one deleted tenant's context (M12-09). Only
+   * src/platform/tenancy/unused-identities.ts calls it (test/identity-remover-callers.test.ts); its grants are the short list
+   * in tools/checks/db-catalog.ts. The API and the workers have no pool for it: there it fails (IdentityRemoverUnavailable).
+   */
+  withIdentityRemover<T>(tenantId: string, fn: (tx: DeleterTx) => Promise<T>): Promise<T> {
+    if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
+    const pool = this.#identityRemover;
+    if (!pool) return Promise.reject(new IdentityRemoverUnavailable());
+    return run(pool, undefined, async (trx) => {
+      await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
+      return fn({ tenantId, db: trx });
+    });
+  }
+
   async close(): Promise<void> {
     await Promise.all([
+      this.#identityRemover?.destroy(),
       this.#deleter.destroy(),
       this.#eraser.destroy(),
       this.#connector.destroy(),
