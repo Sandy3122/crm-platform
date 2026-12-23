@@ -1162,7 +1162,12 @@ Owner decisions recorded:
     offboarding leaves one behind without a row that names it, apart from one very small gap named in the task entry. Go-live: the
     production secret store must exist first. After a restore of the whole database, rotate all webhook keys
     (`docs/runbooks/restore-tenant.md` section 6).
-105. **M12-17 ready for review 2026-12-23 (branch `m12-17-stage-06-tests`, no migration).** Every point of the Stage 06 test list has
-    its test named in the task entry: 7 were covered, 10 are new, 3 wait for later tasks, 1 is left out. Fixed on the way: after the
+105. **M12-03 done 2026-12-23 (branch `m12-03-export-workflows-settings-templates`, no migration; isolation audit and code review passed).** The export (format 2) now holds
+    workflows, their history and the standard-message settings, and a restore or move loads them. Runs that were waiting come back as ended,
+    each one listed for the clinic. A deletion now asks by the export the clinic confirmed, not by what the release exports.
+    WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Two
+    criteria stay open: templates in a move (M12-02e) and "a moved clinic's reminder goes out once" (M12-02c).
+106. **M12-17 done 2026-12-23 (branch `m12-17-stage-06-tests`, no migration).** Every point of the Stage 06 test list has
+    its test named in the task entry: 7 were covered, 10 are new, 3 wait for M12-13, M12-20 and M15, 1 is left out. Fixed on the way: after the
     35 days an erased Contact could still be told from an unknown id (410 or 403 instead of 404) on its tags, holds, changes and
     merges, and a percent-encoded path skipped the check for credentials in the query string.

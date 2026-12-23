@@ -29,7 +29,6 @@ import { registerTenantExport } from '../../src/app/tenant-export.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
-import { NOT_EXPORTED } from '../../src/platform/export/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { listConnections } from '../../src/platform/messaging/index.ts';
@@ -39,6 +38,7 @@ import {
   deleteTenant,
   exportForOffboarding,
   freezeTenant,
+  notInConfirmedExport,
   OffboardingRefused,
   offboardingStatus,
   requestOffboarding,
@@ -107,10 +107,11 @@ if (byHand !== undefined && (command !== 'delete' || !isUuid(byHand)))
   fail('--webhook-removed-by-hand belongs to delete and takes one connection id (a uuid)');
 
 /** What the clinic loses for good: deleted, and not in the export it received. */
-function printNotExported(): void {
-  if (NOT_EXPORTED.length === 0) return;
+async function printNotExported(): Promise<void> {
+  const missing = await notInConfirmedExport(db, tenantId);
+  if (missing.length === 0) return;
   console.log('The export does NOT hold the following, and the deletion removes it for good:');
-  for (const c of NOT_EXPORTED) console.log(`  ${c.code}: ${c.what}`);
+  for (const c of missing) console.log(`  ${c.code}: ${c.what}`);
   console.log('If the clinic agreed to lose it, add --accept-data-not-in-export to the delete command.');
 }
 
@@ -127,7 +128,7 @@ try {
       `wait until: ${s.waitUntil ? s.waitUntil.toISOString() : 'none'}${s.movedTo ? `; moved to: ${s.movedTo}` : ''}`,
   );
   if (command === 'status' || !args.confirm) {
-    if (command === 'delete' && s.state === 'offboarding') printNotExported();
+    if (command === 'delete' && s.state === 'offboarding') await printNotExported();
     if (command !== 'status') console.log('Dry run: nothing changed. Run again with --confirm.');
   } else if (command === 'request') {
     const r = await requestOffboarding(db, actor);
@@ -194,7 +195,7 @@ try {
       console.error(
         'Nothing was changed. This is only for a WhatsApp connection of this clinic that still names a webhook and whose keys the secret store no longer has.',
       );
-    if (e.code === 'export_incomplete') printNotExported();
+    if (e.code === 'export_incomplete') await printNotExported();
     if (e.code === 'move_cancelled')
       console.error(
         'A cancelled move is half done. Run cancel-move again (ops:restore-tenant), then this command.',

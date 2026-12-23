@@ -4,9 +4,12 @@
 export * from './core.ts';
 export { tenantExportCleanupKind, tenantExportKind } from './kind.ts';
 export {
+  type AddedCategory,
+  EXPORTED_SINCE,
   NOT_CLINIC_COLUMNS,
   NOT_CLINIC_RECORDS,
   NOT_EXPORTED,
   type NotExportedCategory,
+  notExportedIn,
 } from './not-exported.ts';
 export { platformExportSources } from './sources.ts';
