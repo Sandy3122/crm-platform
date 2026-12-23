@@ -127,7 +127,7 @@ const detailSchema = obj({
 });
 const visitTypeSchema = obj({ id: S, raw_value: S, service_id: NS, first_seen_at: S, updated_at: S });
 const doctorSchema = obj({ id: S, doctor_id: S, external_name: S, resource_id: S, created_at: S });
-const attentionSchema = obj({
+const attentionBase = obj({
   id: S,
   kind: S,
   state: S,
@@ -140,9 +140,10 @@ const attentionSchema = obj({
   due_at: NS,
   created_at: S,
   resolved_at: NS,
-  after_restore: NS,
   version: { type: 'integer' },
 });
+/** `after_restore` is sent only when it applies: it is not in `required`, so a client that knows the older answer goes on */
+const attentionSchema = { ...attentionBase, properties: { ...attentionBase.properties, after_restore: S } };
 
 const iso = (d: Date | null) => (d === null ? null : new Date(d).toISOString());
 /** The response of a connection: a list of fields, so the credential reference can never slip into it. */
@@ -201,7 +202,7 @@ const presentAttention = (r: AttentionRecord, afterRestore?: 'new' | 'changed') 
   due_at: iso(r.dueAt),
   created_at: iso(r.createdAt),
   resolved_at: iso(r.resolvedAt),
-  after_restore: afterRestore ?? null,
+  ...(afterRestore ? { after_restore: afterRestore } : {}),
   version: r.version,
 });
 

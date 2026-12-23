@@ -90,7 +90,6 @@ const Q = '/v1/integrations/unite/attention';
 const PERSON = 'Zorvath Quillane'; // synthetic; must never appear in a queue answer
 const PIN = 'PIN-77031';
 const ITEM_KEYS = [
-  'after_restore',
   'appointment_id',
   'booking_id',
   'connection_id',
@@ -420,7 +419,7 @@ describe('the queue list', () => {
     expect(done.data[0].resolved_at).toEqual(expect.any(String));
   });
 
-  it('an item a quiet poll after a restore opened says so, in the list and when it is resolved; another item says null', async () => {
+  it('an item a quiet poll after a restore opened says so, in the list and when it is resolved; another item does not have the field', async () => {
     const id = await t.db.withTenant(A.tenantId, (tx) =>
       openAttention(
         tx,
@@ -438,7 +437,7 @@ describe('the queue list', () => {
     const all = ok(await get(viewer, `${Q}?location_id=${locA2}`), 200).data as Json[];
     validate('UniteAttentionItem', all[0]);
     expect(all.find((i) => i.id === id)?.after_restore).toBe('new');
-    expect(all.filter((i) => i.id !== id).every((i) => i.after_restore === null)).toBe(true);
+    expect(all.filter((i) => i.id !== id).every((i) => !('after_restore' in i))).toBe(true);
     expect(ok(await resolve(admin, id as string, 'dismissed'), 200).after_restore).toBe('new');
   });
 
