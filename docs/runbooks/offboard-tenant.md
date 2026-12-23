@@ -49,7 +49,7 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
 3. **export**: queues the full export for that admin. When the worker has written it, the admin downloads the files
    in the app (or `GET /v1/exports/{id}` and its files) and computes the SHA-256 of `manifest.json`.
    The export starts when no worker holds work of this clinic any more, so that it says truly which messages went out. Until then it stays `queued` and
-   `status` prints `work_in_flight`: it looks again every minute. After a worker process died this takes about 20 minutes, then the export starts by itself.
+   `status` prints `work_in_flight`: it looks again every minute. After a worker process died this takes usually about 20 minutes, at most about half an hour; then the export starts by itself. Longer than that: see `work_in_flight` in section 4.
    `changed_meanwhile`: work of this clinic ran while the export was written, so it was thrown away.
    If the export ended `failed`, run this step again: it queues a new one. While it is `queued` or `running` the step only repeats the
    same export. An export that stays `running` for ever holds this step up: see "An export that stays `running`" in section 4.
@@ -112,6 +112,11 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
   (`Stopped at: ...`): check that provider's status and run again; the tenant stays frozen meanwhile. `setup_requests` is
   not a provider: the secret store did not answer, or a setup finished or came in during the deletion. No row is
   deleted before its secret, so run it again. The same holds for `webhook_keys` (the signing keys of webhook endpoints).
+- **`work_in_flight` at step 3 for more than half an hour.** A worker that died gives its work up after the time that kind of work may take (3 minutes for a message, at
+  most 10) and 15 minutes more. Longer means that a worker is alive and goes on with the same piece of work, or takes it again and again. Find it, as the database administrator (this only reads):
+  `select id, kind, pool, attempt, claimed_by, claimed_at, lease_until from platform.work_item
+  where tenant_id = '<tenant id>' and state = 'claimed' order by lease_until;`
+  Give a developer the row (`kind`, `claimed_by`, how `attempt` and `lease_until` change after a minute); it holds no personal data. Do not change the table by hand and do not go on to step 4.
 - `work_in_flight` at step 5: a worker still holds a piece of this clinic's work, for example the daily clearing of old raw messages of
   a moved clinic. Nothing is wrong: wait a few minutes and run the same command again.
 - **`Stopped at: whatsapp` on every run, because the keys of the connection are gone.** The command cannot ask Gallabox to remove the

@@ -140,7 +140,7 @@ async function printNotExported(): Promise<void> {
 /** M12-28: why the export of step 3 waits or must be made again (codes: src/platform/export/kind.ts) */
 const EXPORT_CODES: Readonly<Record<string, string>> = {
   work_in_flight:
-    'a worker still holds work of this clinic, for example a message; the export looks again every minute, after a worker died for about 20 minutes',
+    'a worker still holds work of this clinic, for example a message; the export looks again every minute (after a worker died: usually about 20 minutes, at most about half an hour; longer: runbook, section 4)',
   changed_meanwhile:
     'work of this clinic ran while the export was written; run this step again for a new one',
 };
