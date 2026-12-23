@@ -1,16 +1,18 @@
 // Role templates (M10-10, PADR-007/040: "vertical modules ship default role templates, copied into the tenant at
-// provisioning"). Six ordinary roles, the owner-approved matrix of the task's plan; the provenance is the owner's
-// approval of 2026-12, not an earlier decision document.
+// provisioning"). Six ordinary roles for people, the owner-approved matrix of the task's plan (the provenance is the
+// owner's approval of 2026-12, not an earlier decision document), and since M12-25 one for a partner's program.
 //
 // Rules:
 //  - CREATE ONLY. A template is created only when no role of that name exists yet in the tenant. A role that already
 //    has the name (any `is_system` value, any permissions) is never touched: nothing added, removed or renamed. It is
-//    reported as skipped. This is the opposite of `ensureTenantAdminRole`'s top-up rule on purpose: these six are
+//    reported as skipped. This is the opposite of `ensureTenantAdminRole`'s top-up rule on purpose: these are
 //    ordinary tenant data a person may already have shaped (or narrowed through the field-visibility route), and
 //    nothing here may widen what someone holds outside the escalation rule in roles.ts.
-//  - No template holds `scheduling.overbook` or anything only the locked "Tenant admin" role holds (`roles.manage`
-//    included). M10-21 (review 3 M4, PADR-033): "Doctor" holds `break_glass.use` (emergency access, audited on every
-//    use); a tenant admin switches it per role through `POST /v1/roles/{id}/field-visibility`.
+//  - No template holds `scheduling.overbook`, `roles.manage` or another right that only the locked "Tenant admin" role
+//    has, with one exception: "Partner program" (M12-25) holds `changes.view` and `webhooks.manage`. So only somebody who
+//    holds both, today a Tenant admin, can give it (the escalation rule). It is meant for service clients, holds nothing
+//    of CLIENT_FORBIDDEN_PERMISSIONS and changes no record.
+//    M10-21 (review 3 M4, PADR-033): "Doctor" holds `break_glass.use` (emergency access, audited on every use); a tenant admin switches it per role through `POST /v1/roles/{id}/field-visibility`.
 //    M10-20 (owner decisions 2026-12-21, PADR-096): "Clinic admin" holds `roles.assign` (and
 //    `forms.submit`) so it can give the people it invites a role, and take roles away, under the escalation rule
 //    (roles.ts): it can give Manager, Front desk, Call centre and Clinic admin, never Doctor (clinical data),
@@ -66,7 +68,9 @@ const MANAGER: string[] = [
   'export.run',
 ];
 
-/** The owner-approved matrix (M10-10 plan, "Permission matrix"). */
+export const PARTNER_PROGRAM_ROLE = 'Partner program';
+
+/** The owner-approved matrix (M10-10 plan, "Permission matrix") and the partner role of M12-25. */
 export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   {
     name: 'Front desk',
@@ -151,6 +155,23 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'workflows.publish',
     ],
   },
+  {
+    // M12-25: for a partner's service client. It reads the change feed and the records behind it, and keeps its own webhook
+    // endpoints (PADR-043: "a client with the subscription permission"; PADR-099 point 3: its own only). At one Location
+    // `webhooks.manage` opens nothing (it counts tenant-wide only), so staff add the endpoint of such a client.
+    // `conversations.view` shows that a thread exists, never a message text: that needs a health permission.
+    name: PARTNER_PROGRAM_ROLE,
+    permissions: [
+      'changes.view',
+      'webhooks.manage',
+      'contacts.view',
+      'companies.view',
+      'inquiries.view',
+      'deals.view',
+      'tasks.view',
+      'conversations.view',
+    ],
+  },
 ];
 
 /**
@@ -224,7 +245,11 @@ export interface BackfillResult extends RoleTemplatesResult {
   tenantId: string;
   /** existing template roles that gained (or in a dry run would gain) their TEMPLATE_TOP_UPS permissions */
   toppedUp: TopUp[];
-  /** roles of a TEMPLATE_TOP_UPS name that lack an addition but do not have the template's earlier shape: untouched */
+  /**
+   * Untouched roles for a person to look at: one of a TEMPLATE_TOP_UPS name that lacks an addition but does not have the
+   * template's earlier shape, and a "Partner program" role that holds other permissions than the template (M12-25: a
+   * clinic may have made a role of that name itself, and an administrator would give it to a partner by its name)
+   */
   differs: string[];
   /** present only when this tenant's transaction failed (nothing was written for it) */
   error?: string;
@@ -278,7 +303,26 @@ async function pendingTopUps(
       .executeTakeFirstOrThrow();
     out.push({ roleId: role.id, name: tpl.name, added, holders: Number(holders.n) });
   }
+  if (await partnerRoleDiffers(tx, live)) differs.push(PARTNER_PROGRAM_ROLE);
   return { topUps: out, differs };
+}
+
+/** The tenant has a role named "Partner program" that does not hold exactly the template's permissions. Reads only. */
+async function partnerRoleDiffers(tx: TenantTx, live: Set<string> | null): Promise<boolean> {
+  const role = await tx.db
+    .selectFrom('iam.role')
+    .select('id')
+    .where('name', '=', PARTNER_PROGRAM_ROLE)
+    .executeTakeFirst();
+  if (!role) return false;
+  const rows = await tx.db
+    .selectFrom('iam.role_permission')
+    .select('permission')
+    .where('role_id', '=', role.id)
+    .execute();
+  const template = ROLE_TEMPLATES.find((t) => t.name === PARTNER_PROGRAM_ROLE)?.permissions ?? [];
+  const wanted = new Set(live ? template.filter((p) => live.has(p)) : template);
+  return rows.length !== wanted.size || rows.some((r) => !wanted.has(r.permission));
 }
 
 async function ensureFor(
