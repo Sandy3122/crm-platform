@@ -90,11 +90,21 @@ export async function recordChanges(
   await enqueue(tx, registry, clock, { kind: FEED_SEQUENCE_KIND, correlationId, orderingKey: 'feed' });
 }
 
-/** Number every entry that can no longer be overtaken. Returns how many were numbered and how many wait. */
+/** The entries that were just numbered: those after `after`, up to and including `through`. */
+export interface NumberedRange {
+  after: bigint;
+  through: bigint;
+}
+
+/**
+ * Number every entry that can no longer be overtaken. Returns how many were numbered and how many wait. `onNumbered` runs in
+ * the same transaction (webhook deliveries, M12-13): an entry is never numbered without what follows from it.
+ */
 export async function sequence(
   tx: TenantTx,
   clock: Clock,
   batch = 1000,
+  onNumbered?: (range: NumberedRange) => Promise<unknown>,
 ): Promise<{ numbered: number; waiting: number }> {
   const state = await sql<{ last_seq: string }>`
     select last_seq from platform.feed_state for update`.execute(tx.db);
@@ -116,6 +126,7 @@ export async function sequence(
   const numbered = Number(r.rows[0]?.n ?? 0);
   if (numbered > 0) {
     await sql`update platform.feed_state set last_seq = last_seq + ${numbered}::bigint`.execute(tx.db);
+    await onNumbered?.({ after: last, through: last + BigInt(numbered) });
   }
   const waiting = await sql<{ n: string }>`
     select count(*)::text as n from platform.change_entry where seq is null`.execute(tx.db);
@@ -213,7 +224,11 @@ export async function readFeed(tx: TenantTx, afterSeq: bigint, limit = 500): Pro
 }
 
 /** The sequencer as a work kind: pool (b), runs while the tenant is paused (PADR-043, PADR-031). */
-export function feedSequencerKind(clock: Clock, registry: () => WorkRegistry): WorkKind {
+export function feedSequencerKind(
+  clock: Clock,
+  registry: () => WorkRegistry,
+  onNumbered?: (tx: TenantTx, range: NumberedRange, correlationId: string) => Promise<unknown>,
+): WorkKind {
   return {
     name: FEED_SEQUENCE_KIND,
     pool: 'b',
@@ -238,7 +253,9 @@ export function feedSequencerKind(clock: Clock, registry: () => WorkRegistry): W
           .where('id', '<>', ctx.item.id)
           .where('not_before', '<=', clock.now())
           .execute();
-        const r = await sequence(tx, clock);
+        const r = await sequence(tx, clock, undefined, (range) =>
+          onNumbered ? onNumbered(tx, range, ctx.item.id) : Promise.resolve(),
+        );
         await ctx.completeIn(tx);
         return r;
       });

@@ -13,6 +13,7 @@ import { isUuid } from '../ids.ts';
 import type { DB } from './schema.ts';
 
 export type { Insertable, RawBuilder, Selectable, Updateable } from 'kysely';
+export { withSavepoint } from './savepoint.ts';
 export type { DB } from './schema.ts';
 export { sql };
 export type Tx = Transaction<DB>;
