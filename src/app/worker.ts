@@ -73,6 +73,7 @@ import { offboardingTenantIds, runnableTenantIds } from '../platform/tenancy/ind
 import { createUniteAlerts, ensureUniteWatches } from '../platform/unite/index.ts';
 import {
   ensureWebhookKeySweep,
+  ensureWebhookPurge,
   ensureWebhookSenders,
   registerWebhookKeySweep,
   webhookDeliveryAlert,
@@ -549,6 +550,16 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('webhook.senders_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-14: webhook deliveries older than the feed window, and rows of deleted endpoints that nothing names any more
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureWebhookPurge(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('webhook.purge_arm_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

@@ -39,6 +39,11 @@ interface Bucket {
 export const DEFAULT_INVITES_PER_INVITER_PER_HOUR = 30;
 export const DEFAULT_INVITES_PER_TENANT_PER_HOUR = 100;
 const HOUR_MS = 3_600_000;
+/** What a person or a partner may ask an endpoint to be sent, per minute (M12-14, PADR-050): for one endpoint and for one tenant. */
+export const WEBHOOK_ASKED_PER_MINUTE = {
+  ping: { endpoint: 6, tenant: 20 },
+  replay: { endpoint: 60, tenant: 120 },
+} as const;
 
 export const MAX_BUCKETS = 50_000;
 const EVICT_COUNT = 5_000;
@@ -289,6 +294,18 @@ export class RateLimiter {
         true,
         HOUR_MS,
       ],
+    ]);
+  }
+
+  /**
+   * One test ping or one replay (M12-14). Spent after the endpoint was found, so the keys are ids from the database; pinned as the
+   * invites are. It bounds what is asked for; how fast an endpoint is sent to is its own rate, in the worker.
+   */
+  webhookAsked(what: keyof typeof WEBHOOK_ASKED_PER_MINUTE, tenantId: string, endpointId: string): void {
+    const per = WEBHOOK_ASKED_PER_MINUTE[what];
+    this.#take([
+      [`webhook-${what}:${tenantId}:${endpointId}`, per.endpoint, true],
+      [`webhook-${what}:${tenantId}`, per.tenant, true],
     ]);
   }
 
