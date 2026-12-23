@@ -75,7 +75,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-12b | Webhook endpoints: tables, permission, keys, routes | B | Done 2026-12-23 |
 | M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | Done 2026-12-23 (proof A3 re-run recorded) |
 | M12-14 | Webhook history, replay, test ping | B | Done 2026-12-23 |
-| M12-15 | Settings screen for webhooks and partner usage | B | To do |
+| M12-15 | Settings screen for webhooks and partner usage | B | Built, waits for review; the bundle is 17 kB over its limit (owner yes 4) |
 | M12-16 | Usage per partner, deprecation notices | D | Done 2026-12-23 |
 | M12-17 | Partner API test list: map it and fill the gaps | D | Done 2026-12-23; two points wait for M12-20 and M15 |
 | M12-18 | API docs, style guide, partner guides, changelog | D | Done 2026-12-23 |
