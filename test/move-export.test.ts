@@ -191,6 +191,11 @@ const taken = (id: string) =>
     `update platform.work_item set state = 'claimed', attempt = attempt + 1, claimed_by = 'move-export', claimed_at = $2, lease_until = $3 where id = $1`,
     [id, clock.now(), new Date(clock.now().getTime() + MINUTE)],
   );
+const leaseUntil = (id: string, ms: number) =>
+  root.query('update platform.work_item set lease_until = $2 where id = $1', [
+    id,
+    new Date(clock.now().getTime() + ms),
+  ]);
 const ended = (id: string) =>
   root.query(
     "update platform.work_item set state = 'done', finished_at = $2, lease_until = null where id = $1",
@@ -270,6 +275,7 @@ describe('the command', () => {
     const other = await world('refusals-other');
     const few = (await emptyTarget('refusals-few')).membershipId;
     expect(await codeOf(ask(w))).toBe('not_in_maintenance');
+    expect(await codeOf(ask(w, false))).toBe('not_in_maintenance');
     expect(await codeOf(ask({ tenantId: uuidv7(), membershipId: w.membershipId }))).toBe('unknown_tenant');
     const sandbox = (await makeSandbox(t.db, 'Move export sandbox')).tenantId;
     expect(await codeOf(ask({ tenantId: sandbox, membershipId: w.membershipId }))).toBe('sandbox_tenant');
@@ -371,6 +377,25 @@ describe('what a move accepts', () => {
     expect((await move(w.tenantId, await ready(w), to)).marked).toBe(true);
   });
 
+  it('one asked for in an earlier stay never starts in a later one; one older than the maintenance is refused by its time too', async () => {
+    const w = await world('stays');
+    await close(w.tenantId);
+    const { exportId: early } = await ask(w);
+    await reopen(w.tenantId);
+    await close(w.tenantId);
+    await drain();
+    expect(await exportRow(early as string)).toEqual({ state: 'failed', error_code: 'changed_meanwhile' });
+    const exportId = await ready(w);
+    await root.query(
+      `update platform.tenant_export x set requested_at = t.maintenance_since - interval '1 second'
+         from platform.tenant t where t.id = x.tenant_id and x.id = $1`,
+      [exportId],
+    );
+    expect(await codeOf(move(w.tenantId, exportId, await newTarget('stays')))).toBe(
+      'export_before_maintenance',
+    );
+  });
+
   it('what staff changed just before the maintenance is in the new clinic; after a cancel the same export goes into another one', async () => {
     const w = await world('whole-way');
     const [contact, stopped] = w.contactIds as [string, string];
@@ -447,6 +472,13 @@ describe('what a move accepts', () => {
       (await root.query('select 1 from contact.contact where tenant_id = $1', [to])).rows,
       'nothing was loaded',
     ).toEqual([]);
+    // the old clinic is marked by then: the way out is to cancel the move, and it works
+    expect((await tenantRow(w.tenantId)).moved_to).toBe(to);
+    await cancelMove(
+      { db: t.db, clock },
+      { fromTenantId: w.tenantId, toTenantId: to, confirm: true, acceptWaiting: true, ...OPS },
+    );
+    expect(await tenantRow(w.tenantId)).toMatchObject({ mode: 'maintenance', moved_to: null });
   });
 });
 
@@ -505,6 +537,19 @@ describe('work a worker took before the maintenance', () => {
       ],
       ['an item is in the hands of a worker', 'changed_meanwhile', (_w, [a]) => taken(a as string)],
       [
+        'an old item was taken and is done',
+        'changed_meanwhile',
+        async (_w, [a]) => {
+          await taken(a as string);
+          await ended(a as string);
+        },
+      ],
+      [
+        'a worker that was given up as dead goes on',
+        'changed_meanwhile',
+        (_w, [, , dead]) => leaseUntil(dead as string, MINUTE),
+      ],
+      [
         'a new item of a kind that counts ran',
         'changed_meanwhile',
         async (w) => {
@@ -547,6 +592,11 @@ describe('work a worker took before the maintenance', () => {
       const finished = await queue(w.tenantId, 'test.counts');
       await taken(finished);
       await ended(finished);
+      // its worker is given up as dead: nobody waits for it
+      const dead = await queue(w.tenantId, 'test.held');
+      await taken(dead);
+      await leaseUntil(dead, -20 * MINUTE);
+      old.push(dead);
       await close(w.tenantId);
       let happened = false;
       whileWritten = async () => {

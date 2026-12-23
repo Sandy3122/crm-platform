@@ -226,7 +226,7 @@ const HINTS: Readonly<Record<string, string>> = {
   source_suspended:
     'The old clinic is suspended, and a suspended clinic still sends reminders. Reactivate it, start maintenance, make the export with export-for-move, and then run the move.',
   export_before_maintenance:
-    'This export was not made for a move in this maintenance of the old clinic, so what staff changed since would be lost: a moved visit, a STOP. Run export-for-move for the old clinic, wait until it says done, and give that export to the move. If the old clinic is already closed for this move, cancel the move first.',
+    'This export was not made for a move in this maintenance of the old clinic, so what staff changed since would be lost: a moved visit, a STOP. Run export-for-move for the old clinic, wait until it says Ready, and give that export to the move. If the old clinic is already closed for this move, cancel the move first.',
   not_export_admin:
     'The person given with --admin is not an active staff member of this clinic with every export permission. Nothing was asked for.',
   not_in_maintenance: 'Put the clinic in maintenance first (ops:tenant-lifecycle start-maintenance).',
@@ -345,7 +345,7 @@ async function printClosed(): Promise<void> {
 /** Why an export for a move waits, failed, or must be made again. */
 const EXPORT_CODES: Readonly<Record<string, string>> = {
   work_in_flight:
-    'a worker still holds work of the clinic; it is looked at again every minute (after a worker died, for about 20 minutes)',
+    'a worker still holds work of the clinic; it is looked at again every minute (after a worker died, for about 20 minutes; an ordinary export, up to 45 minutes)',
   restore_unfinished: 'a restore into this clinic has not finished; it is looked at again every minute',
   changed_meanwhile: 'the clinic changed while the export was written, so it does not hold everything',
   restored_meanwhile: 'something was restored into the clinic after the export was asked for',

@@ -1,7 +1,8 @@
 // Which export was made for a move, and of what (M12-02d, PADR-100 point 9): one audit row `tenant.move_export_requested`, written with
 // the request in its own transaction. It names the stay in maintenance (`mode_changes`) and how many loads had begun in the clinic
 // (`restores`). Both are counts that only grow, so "made after this freeze, and nothing was loaded since" compares counts, never the
-// clocks of two machines. The time is a second look only.
+// clocks of two machines. The time is a second look only: the command writes the later of its clock and the start of the maintenance, so
+// it says no only when one of the two rows was changed by hand.
 //
 // A move copies audit rows: they name the old tenant, so they prove nothing for the new one (`entity_id`).
 import { audit } from '../audit/index.ts';
