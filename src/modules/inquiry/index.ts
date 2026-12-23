@@ -88,6 +88,8 @@ export {
   inactivitySweepKind,
   registerInquiryKinds,
 } from './inactivity-kinds.ts';
+// M12-02e: the Meta leads of a moved clinic and their Inquiries
+export { existingInquiries, inquiriesOfLeads } from './moved-leads.ts';
 export { registerInquiryPermissions } from './permissions.ts';
 export { readableReferrerNames } from './referrer-names.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';
