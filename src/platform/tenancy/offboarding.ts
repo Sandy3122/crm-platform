@@ -395,6 +395,14 @@ export async function exportForOffboarding(
   // step 4: only in place of a damaged export, and nobody can say that it is without the files. One whose row is gone, or is not
   // `done` any more, is not whole either: the deletion would refuse it for good
   if (s.step === 4 && !a.files) throw new OffboardingRefused('files_unavailable');
+  const correlationId = uuidv7();
+  const retire = (id: string, code: 'export_damaged' | 'not_recorded') =>
+    db.withTenant(a.tenantId, (tx) =>
+      retireExport(tx, { clock, registry: () => a.registry }, id, correlationId, code),
+    );
+  // a run that stopped right after its step was recorded left the damaged export to be downloaded: it ends now
+  for (const id of await replacedExports(db, a.tenantId))
+    if (id !== s.exportId) await retire(id, 'export_damaged');
   let damagedId: string | undefined;
   if (s.step !== 2 && s.exportId) {
     const id = s.exportId;
@@ -409,7 +417,6 @@ export async function exportForOffboarding(
     }
     if (damaged) damagedId = id;
   }
-  const correlationId = uuidv7();
   const exportId = await db.withTenant(a.tenantId, async (tx) => {
     const access = createAccess({
       tx,
@@ -434,10 +441,6 @@ export async function exportForOffboarding(
     );
     return id;
   });
-  const retire = (id: string, code: 'export_damaged' | 'not_recorded') =>
-    db.withTenant(a.tenantId, (tx) =>
-      retireExport(tx, { clock, registry: () => a.registry }, id, correlationId, code),
-    );
   const now = clock.now();
   await db
     .withProvisioner(a.tenantId, async (tx) => {
@@ -473,6 +476,26 @@ export async function exportForOffboarding(
   // only now: until the line above the damaged export was the one this offboarding stands on
   if (damagedId) await retire(damagedId, 'export_damaged');
   return { step: 3, exportId, repeated: false };
+}
+
+/** The exports another one took the place of (recorded by the step), of this very offboarding and earlier ones, not ended yet. */
+async function replacedExports(db: Database, tenantId: string): Promise<string[]> {
+  return db.withTenant(tenantId, async (tx) => {
+    const rows = await tx.db
+      .selectFrom('platform.tenant_export')
+      .select('id')
+      .where('state', '=', 'done')
+      .where(
+        sql<string>`id::text`,
+        'in',
+        tx.db
+          .selectFrom('platform.tenant_offboarding_event')
+          .select(sql<string>`data ->> 'replaces_damaged'`.as('id'))
+          .where('action', '=', 'offboarding.export_queued'),
+      )
+      .execute();
+    return rows.map((r) => r.id);
+  });
 }
 
 // ---- step 4 -----------------------------------------------------------------------------------------------------------

@@ -725,6 +725,17 @@ describe('M12-05: no clinic is deleted on an export that is not whole', () => {
     expect(again).toMatchObject({ repeated: false });
     expect(again.exportId).not.toBe(exportId);
     await drain();
+    // a run that stopped right after its step was recorded: the damaged export can still be downloaded. The next run ends it
+    const old = 'select state, manifest from platform.tenant_export where id = $1';
+    expect((await root.query(old, [exportId])).rows).toEqual([{ state: 'failed', manifest: null }]);
+    await root.query(
+      `update platform.tenant_export e set state = 'done', manifest = n.manifest, error_code = null
+         from platform.tenant_export n where e.id = $1 and n.id = $2`,
+      [exportId, again.exportId],
+    );
+    expect(await queue()).toMatchObject({ exportId: again.exportId, repeated: true });
+    expect((await root.query(old, [exportId])).rows).toEqual([{ state: 'failed', manifest: null }]);
+    expect((await root.query(old, [again.exportId])).rows[0].state).toBe('done');
     const secondDigest = await digest(again.exportId);
     const { waitUntil } = await confirmReceipt(t.db, { ...actor, files, sha256: secondDigest });
     clock.set(waitUntil);
