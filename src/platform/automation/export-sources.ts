@@ -105,6 +105,7 @@ const idsOf = (rows: readonly Record<string, unknown>[]): string[] =>
  * the clinic's own workflow, with its versions and history, would be left out.
  */
 function workflowSink(): RestoreSink {
+  // same name: the workflow that is live here stays
   const base = tableSink(src('workflows'), { stage: 1, skipAnyConflict: true });
   const columns = src('workflows').columns as readonly string[];
   const set = sql.join(columns.map((c) => sql`${sql.ref(c)} = ${sql.ref(`r.${c}`)}`));
@@ -213,6 +214,7 @@ const RECORD_IS_HERE = sql<boolean>`case r.entity_type
 function runSink(): RestoreSink {
   const base = tableSink(src('workflow_runs'), {
     stage: 6,
+    // one run for each event, and one waiting run for each record: the one that is here did, or does, that work
     skipAnyConflict: true,
     // a run about an erased person or their visit is not written back, and its steps and actions are left out with it
     erasedRefs: ['entity_id'],
@@ -281,6 +283,7 @@ export const automationRestoreSinks: readonly RestoreSink[] = [
   workflowSink(),
   tableSink(src('workflow_versions'), {
     stage: 2,
+    // same number of the same workflow: runs here already follow the version that is live
     skipAnyConflict: true,
     requires: [{ column: 'workflow_id', table: 'platform.workflow' }],
     // never a version above the live one: the next publish would take that number, and runs would read the old text
@@ -294,6 +297,7 @@ export const automationRestoreSinks: readonly RestoreSink[] = [
   }),
   tableSink(src('workflow_actions'), {
     stage: 7,
+    // same execution key: that action is on record here already
     skipAnyConflict: true,
     requires: [{ column: 'run_id', table: 'platform.workflow_run' }],
   }),
