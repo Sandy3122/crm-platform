@@ -22,6 +22,7 @@ import { offboardingOutsideSteps } from '../src/app/offboarding.ts';
 import { assertResumable } from '../src/app/provision.ts';
 import { EXPORT_SOURCES, registerTenantExport } from '../src/app/tenant-export.ts';
 import { createContact } from '../src/modules/contact/index.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import {
   EXPORT_FORMAT_VERSION,
@@ -110,7 +111,7 @@ const FORMAT_ONE = [
 const FORMAT_ONE_COLUMNS = 327;
 const DAY = 86_400_000;
 const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
-const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view'];
+const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view', 'conversations.view'];
 const ADMIN = [...FULL, 'roles.manage'];
 const SECRET = 'test-app-secret-offboarding-not-real';
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1414' };
@@ -124,7 +125,7 @@ const clock = new TestClock('2026-12-22T09:00:00Z');
 const keys: IdentityKeys = testKeys();
 const runtime = buildRuntime(clock);
 const registry = runtime.registry;
-const catalogue = platformPermissions();
+const catalogue = registerConversationPermissions(platformPermissions());
 const secrets = new InMemorySecretStore();
 let seq = 0;
 
@@ -224,6 +225,7 @@ async function toStepFour(
   const { exportId } = await exportForOffboarding(t.db, {
     ...actor,
     adminMembershipId: admin.membershipId,
+    permissions: catalogue,
     registry,
   });
   await drain();
@@ -310,7 +312,12 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
     expect(await refusal(freezeTenant(t.db, actor))).toBe('out_of_order');
     expect(
       await refusal(
-        exportForOffboarding(t.db, { ...actor, adminMembershipId: admin.membershipId, registry }),
+        exportForOffboarding(t.db, {
+          ...actor,
+          adminMembershipId: admin.membershipId,
+          permissions: catalogue,
+          registry,
+        }),
       ),
     ).toBe('out_of_order');
     expect(await refusal(confirmReceipt(t.db, { ...actor, sha256: '0'.repeat(64) }))).toBe('out_of_order');
@@ -324,6 +331,7 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
     const { exportId } = await exportForOffboarding(t.db, {
       ...actor,
       adminMembershipId: admin.membershipId,
+      permissions: catalogue,
       registry,
     });
     // the export is not written yet: the confirmation waits for it
@@ -512,6 +520,7 @@ describe('while offboarding: an admin reads and downloads the export, and nothin
     const { exportId } = await exportForOffboarding(t.db, {
       ...actor,
       adminMembershipId: admin.membershipId,
+      permissions: catalogue,
       registry,
     });
     await drain();

@@ -200,6 +200,7 @@ async function world(label: string): Promise<World> {
     'health_data.view',
     'sensitive_data.view',
     'revenue.view',
+    'conversations.view',
   ]);
   const channel = createSimulatedChannel({ clock });
   const { connection, routeId } = await t.db.withConnector(tenantId, async (tx) => {

@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { offboardingOutsideSteps, webhookRemovedByHand } from '../src/app/offboarding.ts';
 import { connectionDeps } from '../src/app/template-ports.ts';
 import { registerTenantExport } from '../src/app/tenant-export.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { createWebhookEgress } from '../src/platform/egress/index.ts';
 import { createFiles } from '../src/platform/files/index.ts';
@@ -63,7 +64,14 @@ import { registerClient } from './support/service-client.ts';
 const BASE = 'https://crm.example.test';
 const APP_SECRET = 'offboarding-outside-app-secret-synthetic';
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1414' };
-const ADMIN = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view', 'roles.manage'];
+const ADMIN = [
+  'export.run',
+  'health_data.view',
+  'sensitive_data.view',
+  'revenue.view',
+  'conversations.view',
+  'roles.manage',
+];
 const DAY = 86_400_000;
 const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
 
@@ -187,7 +195,7 @@ beforeAll(async () => {
   registerTenantExport(registry, { db: t.db, clock, files });
   api = await startApi(t.db, clock, {
     registry,
-    permissions: platformPermissions(),
+    permissions: registerConversationPermissions(platformPermissions()),
     files,
     webhooks: { appSecret: APP_SECRET },
     gallabox: { parkKey: APP_SECRET },
@@ -322,7 +330,7 @@ const metaUnsubscribes = () =>
 
 // ---- the full path to step 5 -------------------------------------------------------------------------------------------
 async function drain(): Promise<void> {
-  const catalogue = platformPermissions();
+  const catalogue = registerConversationPermissions(platformPermissions());
   for (let i = 0; i < 50; i++) {
     const rounds = await Promise.all(
       POOLS.map((pool) =>
@@ -353,6 +361,7 @@ async function toStepFive(tenantId: string): Promise<void> {
   const { exportId } = await exportForOffboarding(t.db, {
     ...actor,
     adminMembershipId: m.membershipId,
+    permissions: registerConversationPermissions(platformPermissions()),
     registry,
   });
   await drain();
