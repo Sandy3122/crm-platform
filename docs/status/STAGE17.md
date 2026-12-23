@@ -783,8 +783,9 @@ Owner decisions recorded:
 
 **M16 planned and approved by the owner 2026-12-23 (branch `m16-ads-plan`, documents only).** Plan `docs/build/TASKS-M16.md` with its 12 answered decisions; **PADR-101 accepted**: it amends PADR-052, 05e section 2.8 and
 PADR-051 (results of single leads to Meta and Google, off until the business switches them on). New standing rule in `AGENTS.md`: think like a principal product manager, one general product, no added restrictions. Built right after M12.
-**Defect found while planning (read in the code, not yet repaired):** leads from Meta, website forms and the form API publish no `inquiry.created`, so "new lead" automations never start for them
-(`src/app/lead-intake.ts`). Planned as M16-01a; it can be built before the rest.
+**Defect found while planning, repaired the same day (M16-01a, branch `m16-01a-new-lead-events`):** leads from Meta, website forms and the form API published no `inquiry.created`, so "new lead" automations never started for them
+(`src/app/lead-intake.ts`). Now they publish it once, the automations start and the reports count them at once (`test/lead-starts-automations.test.ts`).
+For the owner before the release: send the note in `docs/runbooks/note-new-lead-automations.md`.
 
 ## Environment notes
 
