@@ -5,13 +5,14 @@
 // admin-tier permission, members.manage or security.manage (owner decision 2026-12-21); only the tenant and Location
 // scopes; a disabled client may only lose roles; another tenant's client, role and Location answer like unknown ones.
 // Real PostgreSQL, real HTTP; synthetic data only.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import {
   CLIENT_FORBIDDEN_PERMISSIONS,
   ensureTenantAdminRole,
+  FIELD_VISIBILITY_PERMISSIONS,
   platformPermissions,
   ROLE_SWITCH_PERMISSIONS,
 } from '../src/platform/policy/index.ts';
@@ -218,6 +219,95 @@ describe('a tenant admin gives a service client roles (M10-22)', () => {
       expect((await res.json()).errors).toEqual([{ field: 'role_assignments', code: 'admin_role' }]);
     }
     expect(await grantsOf(A, client.id)).toEqual([]);
+  });
+
+  // M12-25, the coordinator's choice: a client never sees sensitive, health or clinical fields
+  const TIER = 'health_data.view';
+  const HOLDER = [...ADMIN, ...FIELD_VISIBILITY_PERMISSIONS];
+  const flip = (cookie: string, roleId: string, permission: string, granted = true) =>
+    sfCall(api, cookie, 'POST', `/v1/roles/${roleId}/field-visibility`, { permission, granted });
+  const holds = (roleId: string) =>
+    t.db.withTenant(A.tenantId, async ({ db }) =>
+      (
+        await db
+          .selectFrom('iam.role_permission')
+          .select('permission')
+          .where('role_id', '=', roleId)
+          .orderBy('permission')
+          .execute()
+      ).map((r) => r.permission),
+    );
+
+  it('refuses a role with a field-visibility tier for a client, audited; one it already holds can be taken away', async () => {
+    const cookie = await fresh(A, HOLDER);
+    const client = await registerClient(t.db, A);
+    for (const tier of FIELD_VISIBILITY_PERMISSIONS) {
+      const res = await put(cookie, client.id, [tenantWide(await role(A, ['locations.view', tier]))]);
+      expect(res.status, tier).toBe(403);
+      expect((await res.json()).code, tier).toBe('forbidden');
+    }
+    expect(await grantsOf(A, client.id)).toEqual([]);
+    const denied = (await auditOf(A, 'access.escalation_denied')).filter((r) => r.entity_id === client.id);
+    expect(denied.map((r) => (r.data as Json).reason)).toEqual(Array(3).fill('not_allowed'));
+
+    const old = await registerClient(t.db, A, { permissions: ['locations.view', TIER] }); // from before the rule
+    expect(await grantsOf(A, old.id)).toHaveLength(1);
+    expect((await put(cookie, old.id, [])).status).toBe(200);
+    expect(await grantsOf(A, old.id)).toEqual([]);
+  });
+
+  it('refuses to switch a tier on for a role a client holds, audited; off, and after the client lost the role, it works', async () => {
+    const cookie = await fresh(A, HOLDER);
+    const client = await registerClient(t.db, A);
+    const viewer = await role(A, ['locations.view']);
+    expect((await put(cookie, client.id, [tenantWide(viewer)])).status).toBe(200);
+    for (const tier of FIELD_VISIBILITY_PERMISSIONS) {
+      const res = await flip(cookie, viewer, tier);
+      expect(res.status, tier).toBe(403);
+      expect((await res.json()).code, tier).toBe('forbidden');
+      expect((await flip(cookie, viewer, tier, false)).status, tier).toBe(200);
+    }
+    expect(await holds(viewer)).toEqual(['locations.view']);
+    const denied = (await auditOf(A, 'access.escalation_denied')).filter((r) => r.entity_id === viewer);
+    expect(denied.map((r) => (r.data as Json).attempted)).toEqual(
+      Array(3).fill('add_permission_to_client_role'),
+    );
+    expect((await put(cookie, client.id, [])).status).toBe(200);
+    expect((await flip(cookie, viewer, TIER)).status).toBe(200);
+    expect(await holds(viewer)).toEqual([TIER, 'locations.view']);
+  });
+
+  it('the grant and the switch at the same moment: one passes, never both', async () => {
+    // The row lock both take is held here first, so the two wait side by side and are then let go together.
+    // `seen` is a second connection: inside a transaction PostgreSQL shows the activity as it was at the first look.
+    const [lock, seen] = [await t.raw('postgres'), await t.raw('postgres')];
+    const [granter, switcher] = [await fresh(A, HOLDER), await fresh(A, HOLDER)];
+    for (let round = 0; round < 6; round++) {
+      const client = await registerClient(t.db, A);
+      const viewer = await role(A, ['locations.view']);
+      await lock.query('begin');
+      await lock.query('select 1 from iam.role where id = $1 for update', [viewer]);
+      const give = () => put(granter, client.id, [tenantWide(viewer)]);
+      const widen = () => flip(switcher, viewer, TIER);
+      const both = Promise.all(round % 2 ? [give(), widen()] : [widen(), give()]);
+      try {
+        await vi.waitFor(
+          async () => {
+            const w = await seen.query(
+              `select count(*)::int as n from pg_stat_activity
+                where datname = current_database() and wait_event_type = 'Lock' and query like '%iam%role%'`,
+            );
+            expect(w.rows[0].n).toBe(2);
+          },
+          { timeout: 5_000, interval: 20 },
+        );
+      } finally {
+        await lock.query('commit');
+      }
+      expect((await both).map((r) => r.status).sort(), `round ${round}`).toEqual([200, 403]);
+      const given = (await grantsOf(A, client.id)).length === 1;
+      expect((await holds(viewer)).includes(TIER), `round ${round}`).toBe(!given);
+    }
   });
 
   it('only the tenant and Location scopes: the treating-doctor scope is a 400', async () => {

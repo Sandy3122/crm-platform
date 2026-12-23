@@ -12,10 +12,18 @@
 // `roles.manage` and `members.manage` tenant-wide. Lock order for the callers: lockTenantAdmins FIRST, then any
 // Membership row lock (FOR UPDATE), so two changes in one tenant queue on the advisory lock and never deadlock
 // on each other's rows.
+//
+// A service client never sees the three field-visibility tiers (M12-25; the coordinator's choice, not yet the owner's): a role
+// that holds one is not given to a client, and a tier is not switched on for a role a client holds. Both lock the role's row
+// before they look, so the two at the same moment cannot both pass. Taking such a role away from a client always works.
 import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { TENANT_ADMIN_ROLE } from './admin-role.ts';
-import { type PermissionCatalogue, ROLE_ASSIGN_PERMISSIONS } from './catalogue.ts';
+import {
+  FIELD_VISIBILITY_PERMISSIONS,
+  type PermissionCatalogue,
+  ROLE_ASSIGN_PERMISSIONS,
+} from './catalogue.ts';
 import type { Actor, GrantScope, Grants } from './grants.ts';
 
 export type RoleDecision = { ok: true } | { ok: false; reason: 'not_allowed' | 'escalation' | 'self_assign' };
@@ -103,6 +111,11 @@ export async function addPermissionToRole(
   if (!c.actorGrants.has(permission)) return deny(c, 'escalation', 'add_permission', [permission], role);
   // a role you hold yourself would raise your own access
   if (await holdsRole(c, roleId)) return deny(c, 'self_assign', 'add_permission', [permission], role);
+  if (isTier(permission)) {
+    await lockRoles(c.tx, [roleId]);
+    if (await aClientHolds(c.tx, roleId))
+      return deny(c, 'not_allowed', 'add_permission_to_client_role', [permission], role);
+  }
   const added = await c.tx.db
     .insertInto('iam.role_permission')
     .values({ role_id: roleId, permission })
@@ -165,6 +178,32 @@ async function holdsRole(c: RoleCtx, roleId: string): Promise<boolean> {
   return mine !== undefined;
 }
 
+const TIERS: ReadonlySet<string> = new Set(FIELD_VISIBILITY_PERMISSIONS);
+const isTier = (permission: string) => TIERS.has(permission);
+
+/** Until the end of the transaction, in the order of the ids. What is read after this call is what the other one left. */
+async function lockRoles(tx: TenantTx, roleIds: readonly string[]): Promise<void> {
+  if (roleIds.length === 0) return;
+  await tx.db
+    .selectFrom('iam.role')
+    .select('id')
+    .where('id', 'in', [...roleIds])
+    .orderBy('id')
+    .forNoKeyUpdate()
+    .execute();
+}
+
+/** Any assignment counts, of a disabled client or an ended one too: a client's roles can always be taken away first. */
+async function aClientHolds(tx: TenantTx, roleId: string): Promise<boolean> {
+  const held = await tx.db
+    .selectFrom('iam.role_assignment')
+    .select('id')
+    .where('role_id', '=', roleId)
+    .where('service_client_id', 'is not', null)
+    .executeTakeFirst();
+  return held !== undefined;
+}
+
 const auditPermissionChange = (c: RoleCtx, roleId: string, permission: string, granted: boolean) =>
   audit(c.tx, {
     actorType: c.actor.kind,
@@ -189,6 +228,11 @@ async function assignDenial(
   if (permissions.some((p) => !covers(c.actorGrants, p, scope))) return 'escalation';
   return null;
 }
+
+/** `assignDenial`, and what a service client may never be given. Not for taking a role away: that must stay possible. */
+const giveDenial = async (c: RoleCtx, target: Actor, permissions: string[], scope: GrantScope) =>
+  (await assignDenial(c, target, permissions, scope)) ??
+  (target.kind === 'service_client' && permissions.some(isTier) ? 'not_allowed' : null);
 
 async function insertAssignment(
   c: RoleCtx,
@@ -217,8 +261,9 @@ export async function assignRole(
   scope: GrantScope,
   expiresAt?: Date,
 ): Promise<RoleDecision> {
+  if (target.kind === 'service_client') await lockRoles(c.tx, [roleId]);
   const permissions = await permissionsOf(c.tx, roleId);
-  const denial = await assignDenial(c, target, permissions, scope);
+  const denial = await giveDenial(c, target, permissions, scope);
   if (denial) return deny(c, denial, 'assign_role', permissions);
   await insertAssignment(c, target, roleId, scope, expiresAt);
   return { ok: true };
@@ -236,9 +281,14 @@ export async function replaceAssignments(
   assignments: readonly { roleId: string; scope: GrantScope }[],
 ): Promise<RoleDecision> {
   const checked: { roleId: string; scope: GrantScope }[] = [];
+  if (target.kind === 'service_client')
+    await lockRoles(
+      c.tx,
+      assignments.map((a) => a.roleId),
+    );
   for (const a of assignments) {
     const permissions = await permissionsOf(c.tx, a.roleId);
-    const denial = await assignDenial(c, target, permissions, a.scope);
+    const denial = await giveDenial(c, target, permissions, a.scope);
     if (denial) return deny(c, denial, 'assign_role', permissions, target);
     checked.push(a);
   }
