@@ -19,7 +19,7 @@ milestone or need AWS or live vendor access.
 
 ## Milestones
 
-The plan has 15 milestones, built one after another. When every task of a milestone is merged and its independent
+The plan has 16 milestones, built one after another (M16, ads, was added and its plan approved by the owner on 2026-12-23, to be built right after M12; the summary above still counts the first 15). When every task of a milestone is merged and its independent
 review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 
 | Milestone | What it does | Status | Released on |
@@ -39,6 +39,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M13 Import tooling | Bulk import, including the Ledsak data of the first clinic | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
 | M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Not started | — |
+| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | Plan approved 2026-12-23, built right after M12 (`docs/build/TASKS-M16.md`) | — |
 
 Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after it in the original plan
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
@@ -99,6 +100,8 @@ owner's settings.
 
 | Pending item | Why it matters | Who acts |
 |---|---|---|
+| Automations on "new lead" never start for Meta and website leads (found 2026-12-23) | A business that relies on such an automation gets no first message or task for these leads. Repair planned as M16-01a, the first build task | Build, after M12 |
+| M16: Google sign-in verification, Meta business verification and app | Outside approval can take weeks; sending results stays off without it | Owner |
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
 | Complete the clinic export (booking details, settings and more; workflows, messages, forms and lead history are done) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-06b) | Build |
 | Erasing a person leaves their raw WhatsApp messages in the incoming store | Built (M12-21, done). After the deployment, when no old copy of the app runs, run `npm run ops:clear-erased-messages` once for people erased earlier | Operator, after the deployment |

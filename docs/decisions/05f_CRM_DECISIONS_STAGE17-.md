@@ -3329,3 +3329,90 @@ PADR-043 (05c:220-250); PADR-044 (05c:252-277) with PADR-092 (§26); PADR-050 (0
 (github.com/standard-webhooks/standard-webhooks, last changed 2026-11-18); `src/platform/egress`; branch
 `m12-11-feed-visibility`, `src/platform/feed/visibility.ts`; for points 6 to 8 PADR-049 (05d:9-41), `src/platform/webhooks/turn.ts`,
 `test/webhook-slow-receiver.test.ts`; for points 9 to 11 `src/platform/webhooks/outcome.ts`, `history.ts`, `test/webhook-clock-purge.test.ts`.
+
+## 36. PADR-101 — Ads: UTM values and click ids are captured by tenant setup; lead results may be sent to Google and Meta, off by default (NEW; AMENDMENT of PADR-052, 05e §2.8 and PADR-051, and a refinement of PADR-037)
+
+Status: **ACCEPTED** by the owner on 2026-12-23, with the plan `docs/build/TASKS-M16.md` and its 12 decisions ("Yes, Think of it like a principle product manager don't restrict anything make this as a rule"). Nothing is built yet.
+(Section 35 and number 100 are used by the M12 branches.)
+
+### Changes to accepted texts
+- PADR-052 (`05d` 225), "Sending conversions back to Meta (Conversions API) is a seam ...", becomes: "Results of a lead may be sent to Meta and Google under PADR-101: off by default, per tenant and
+  platform." The condition in that bullet (the legal answer, Q-001 question 7, and opt-in rules) becomes advice from the owner's team, with no gate in the product; results follow the opt-out rule of point 6, and Google and Meta enter the list of sub-processors. The rest of that bullet stays: the click id is removed on erasure and is never in rollups, logs, the feed or reports.
+- PADR-052 classification (`05d` 264) and Future Migration Path (`05d` 261): the send-back is "built under PADR-101".
+- 05e §2.8 (`05e` 69): "Sending patient lists or conversions to Meta ... stays a switched-off seam" becomes "Sending patient **lists** (Custom Audiences, Customer Match) stays a switched-off seam;
+  results of single leads follow PADR-101."
+- PADR-037 (`05c`, Stage 07 note: attribution is "never a mapped field"): stays for the attribution itself. Added: "A tenant may also map a URL value to an option of its own choice field. The field is
+  a copy for automations and reports; the first touch stays the record of origin and is never changed by it."
+- First touch (PADR-018, 052): a tenant rule may set the source **category** of a website or webhook lead when it is created, never later and never for a Meta form lead. Linking a chat to a lead may fill **empty** click-id places; nothing in the first touch is changed.
+- PADR-051 (`05d` 80 and 90) and the rule in `src/platform/automation/conditions.ts` that free text never enters a definition: changed to "A definition may hold a typed value for a kept URL value or an
+  ordinary lead field. Never for a name, phone, e-mail, note, message, sensitive or health field, and never a value that looks like a phone number or e-mail address."
+- PADR-051, one active run per workflow and record: becomes one per workflow, Setup and record. One run per workflow version and event becomes one per version, Setup and event.
+- Not changed in PADR-051: no scripts, formulas or HTTP action; URL values are no approved field for messages to customers; consent, caps, guards and publish rights.
+
+### Decision
+1. **Capture by setup.** Each tenant decides which URL values are kept, what they mean and which source they stand for. Standard UTM names and click ids are starting rows, not code paths.
+   A name the tenant did not choose is listed by name, without its content. A lead without such values is handled as before.
+2. **Visitor id.** A random id in the visitor's browser, for one website. Our server learns it only with a form, or for 7 days after a tap on the WhatsApp button. Whether storage waits
+   for cookie consent is the tenant's setting; the default is to start at once (owner, 2026-12-23; the recommendation was to wait).
+3. **One generic incoming webhook** per lead source, with a secret, a test, a field map and the existing inbox and mapper.
+4. **Automations have Setups:** each with all, any or no conditions and its own actions. Every matching Setup runs, from top to bottom. Conditions read URL values, lead facts and ordinary fields. Actions
+   may set a field, stage, Location, working source or person, through the owning module's command. The first source is never changed (PADR-014, 018); a "working source" is an ordinary field of the tenant and enters no funnel, revenue or ad report.
+5. **Results out.** Six events (received, contacted, qualified, booked, visited, paying customer), each tied by the tenant to a stage or event. No lost or bad lead event. Never a note, message, page path, Location, or sensitive or health field.
+   Names are usual platform names or typed by the tenant. **One behaviour for every kind of business** (owner, 2026-12-23: "this is general crm", "Please don't restrict anything"): no health mode, no lock, no forced names. A risky choice shows a warning with a link and is never blocked ("We should show the warnings that's it").
+6. **Opt-out.** Results are sent for everyone except people who opted out of sharing or of marketing messages (owner, 2026-12-23). The opt-out is a record of its own, read again at sending; if it cannot be read, nothing is sent. Google is told "granted" only for a person who really said yes.
+7. **Meta:** leads of Meta forms by lead id; WhatsApp ad leads by click id, only "received" and "qualified"; website leads by Meta click behind a switch of its own; hashed phone and e-mail each behind a switch that is off. **Google:** click id through the Data Manager API; hashed phone and e-mail only when the tenant switched each on.
+8. **At most one event** per lead, platform and target (Meta event name or Google conversion action), enforced by the database. The event id comes from a random seed kept with the lead, so a retry, restore or move gives the same id. Only events after "go live" are sent. Restore, move, import and parameter changes send nothing.
+9. **Click ids are deleted 90 days after the click.** A business may copy one into its own field with an automation (point 10); that copy stays until the field is cleared or the person is erased.
+10. **Values by path.** An automation may set a field from a path such as `{{lead.utm_params.gclid}}` (owner, 2026-12-23): a plain lookup in a fixed list of lead facts and kept URL values, never a formula, script or another record.
+
+### Problem/Context
+The businesses pay for ads and cannot see which campaign brings customers, and the platforms do not learn which leads were good. Website leads store no UTM value or click id today, and they cannot be added later. Google's and
+Meta's rules on health limit what may be sent (sources below).
+
+### Alternatives
+- **Store the whole URL.** Simplest and complete. Not chosen: a URL can hold an e-mail address or a health detail that nobody asked for.
+- **Fixed UTM columns only.** Less to build. Not chosen: the owner wants setup, not fixed names.
+- **Only mapped campaigns in automations, no typed values.** Keeps PADR-051 as it is. Not chosen by the owner: every new campaign would need a click first. Mapping stays as an option for grouping.
+- **Only the first matching Setup runs.** Fewer surprises. Not chosen by the owner.
+- **An automation that overwrites the first source.** What Ledsak does. Not chosen: ad reports would then show what a rule said, not where the lead came from.
+- **Store every visit on our server.** Full visitor reports. Not chosen: much personal data about people who never contacted the business.
+- **Send only for people who clearly agreed.** The recommendation, because of health-related data and no undo. Not chosen by the owner: too few results for the platforms to learn from.
+- **Wait for cookie consent by default.** The recommendation. Not chosen by the owner; it stays as a setting per business.
+- **A stricter mode for health businesses** (neutral names, no hashed data to Google, a lock until Google's written answer). The recommendation, because the platforms limit health data. Not chosen by the owner: one general product without restrictions.
+- **Google lead forms.** Not needed (owner, 2026-12-23).
+- **A third-party tool for the send-back.** Less to build. Not chosen: a second place with customer data and its own consent handling.
+- **Leave the seam off.** No risk. Remains the state if the platforms say no; the capture part is useful alone.
+
+### Reason
+Capture is useful at once and cannot be made up later. Sending is useful only when it is allowed, so it is separate and off until the business switches it on.
+
+### Trade-offs
+- A renamed campaign silently stops matching a typed value; the try-out and the run history show it.
+- A business that uses "working source" sees two sources, and the screens must name them clearly.
+- A stage set by an automation counts as a result only when the tenant switches that on, so some results are sent later or not at all.
+- More results reach the platforms, for people who were never asked.
+- Visitors who block cookies or scripts have no visit.
+- A business types its Google numbers until Google gives the wider access that lists need.
+
+### Risks
+- Meta already limits the first clinic's website data sources as health sources, and one review was rejected (seen 2026-12-23). The product shows a block and never works around it.
+- A platform blocks or suspends a business's account over health rules. The owner accepts this risk; the product warns before the choice, then shows a refusal or block, and links the platform's rules.
+- A sent event cannot be taken back. Mitigation: a waiting time, opt-out read at sending, and an honest text at erasure.
+- Sending without a yes, and tracking without cookie consent, may not be allowed in every country. Mitigation: a warning, and advice from the owner's legal team; nothing in the product waits for it. Both can be made stricter by setting or by a small change.
+- URL values and forms are public and can be faked. They never give access or decide about care.
+
+### Operational Impact
+New alerts: access expired, platform blocked, nothing accepted for a day, webhook source failing. A yearly look at both platforms' rules and API versions. The owner keeps the Google sign-in verification and the Meta app.
+
+### Security/Scalability Impact
+All new tables under the standard tenant policy. Secrets only in the secret store; provider calls only to fixed hosts, from the work queue. The public script, form and webhook have limits per source. Google's quota is shared by all
+businesses (300 requests a minute), so each business has its own share.
+
+### Future Migration Path
+Facebook login after App Review; real payments as value once revenue is switched on; ad cost as its own decision; other platforms behind the same sender port.
+
+### Sources (read 2026-12-23)
+`05d` 178-269; `05e` 69; `05c` 60-85; `05d` 75-173; `src/platform/automation/conditions.ts`; `src/platform/inbound/`; `src/app/lead-intake.ts`. Google:
+https://support.google.com/adspolicy/answer/9472930 , https://support.google.com/adspolicy/answer/7475709 , https://developers.google.com/google-ads/api/docs/conversions/upload-offline ,
+https://developers.google.com/data-manager/api/devguides/events/google-ads/conversion-adjustments . Meta: https://www.facebook.com/business/help/1402913027039332 , https://www.facebook.com/business/help/361948878201809 ,
+https://developers.facebook.com/documentation/ads-commerce/conversions-api . The full table with dates is in `docs/build/TASKS-M16.md`, "Outside rules".
