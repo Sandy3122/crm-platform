@@ -179,6 +179,19 @@ describe('register-client.mjs', () => {
     const feed = await fetch(`${w.base}/v1/changes`, { headers });
     expect(feed.status).toBe(200);
     expect(await active()).toBe(before);
+    // a client left without a role (its second call failed): the same job gives it the role
+    await w.root.query(
+      `delete from iam.role_assignment where tenant_id = $1
+        and service_client_id = (select id from iam.service_client where tenant_id = $1 and client_id = $2)`,
+      [tenantId, clientId],
+    );
+    const bare = await run({ action: 'change-role', client: clientId, role: 'Front desk' });
+    expect({ status: bare.status, err: bare.err }).toEqual({ status: 0, err: '' });
+    expect(bare.out).toContain('Now it has: no role.');
+    const again = await postToken(w, tokenForm({ clientId, key: fresh }, w.clock.now()));
+    const given = (await again.json()) as { access_token: string };
+    const read = await fetch(`${w.base}/v1/contacts`, { headers: { authorization: `Bearer ${given.access_token}` } });
+    expect(read.status).toBe(200);
     // a client the clinic does not have is not changed, and nothing is made
     const none = await run({ action: 'new-key', client: 'sc1.nobody', key: nextFile });
     expect(none.status).toBe(1);
