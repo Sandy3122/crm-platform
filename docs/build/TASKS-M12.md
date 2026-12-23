@@ -123,9 +123,9 @@ of a real person who wrote on WhatsApp is not complete.
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
 | 7 | Jobs of one clinic start faster: a pool asks again as soon as a job finishes; the limit of 2 jobs at a time for one clinic stays, so no clinic can push out another | M12-24, **open**, blocks no task. Recommended: yes | After an empty round a pool waits 1 second, so one clinic gets about 2 job starts a second in a pool, however short the jobs are. Measured once with production settings on an idle Mac: 5 jobs had started after 2.5 s, 20 after 9.6 s. It changes how often the database is asked |
 | 8 | The 560 kB limit in `apps/web/package.json` (or room found elsewhere), so that the register form of M12-25c can come back (4.68 kB; it measured 562.39 kB) | M12-25c, **open**, blocks only M12-25c | Until then registering, a new key and a role are given with `tools/ops/register-client.mjs`, which needs somebody who can use a command line. The coordinator's choice of 2026-12-23 was the smaller cut; this is the owner's call, not decided |
-| 9 | The note a person types when they open an emergency access is not in the export, so a deletion loses it. Recommended: leave it so | M12-06a, **open** | PADR-077 says the platform never returns the note. The export holds who, whom, when and the reason code, and the deletion names the notes and asks |
-| 10 | A restore can put two visits at one time without the permission `scheduling.overbook`. Recommended: accept | M12-06a, **open** | An exception to proof A8, criterion 3. Only when a lost visit comes back and its time was given away meanwhile: both visits are real, so it is kept, marked and listed |
-| 11 | Two acceptance criteria of M12-06a have other words than planned. Recommended: accept | M12-06a, **open** | The task entry shows the old and the new words and why |
+| 10 | The note a person types when they open an emergency access is not in the export, so a deletion loses it. Recommended: leave it so | M12-06a, **open** | PADR-077 says the platform never returns the note. The export holds who, whom, when and the reason code, and the deletion names the notes and asks |
+| 11 | A restore can put two visits at one time without the permission `scheduling.overbook`. Recommended: accept | M12-06a, **open** | An exception to proof A8, criterion 3. Only when a lost visit comes back and its time was given away meanwhile: both visits are real, so it is kept, marked and listed |
+| 12 | Two acceptance criteria of M12-06a have other words than planned. Recommended: accept | M12-06a, **open** | The task entry shows the old and the new words and why |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -855,7 +855,7 @@ have no doctor and no slot, so their time looks free. Two CHECK lines name them:
 (each coming visit). The runbook says what to do. (B "an export of format 4": a move, and a restore in place)
 
 Choices of the coordinator (not of the owner; all reversible):
-- The list of places operators may ask from is loaded like the IP list: whole, and only into a clinic that has none and never emptied one on purpose.
+- The list of places operators may ask from is loaded like the IP list: only into a clinic that has none and did not empty it on purpose.
 - The note of an emergency grant is not exported. It is its own group in `NOT_EXPORTED` (`emergency_access_notes`), so a deletion asks. On the owner's list.
 - A lost visit whose time was given away meanwhile is kept, marked overbooked (`restored_slot_taken`) and listed on every run. A visit is never dropped in silence.
 - Saved views: in place yes, in a move no (a view needs an owner, and the old staff are not there). The report says so.
@@ -868,9 +868,15 @@ How it works:
   then has a slot at another time; the load lists it with the same code.
 - Hours, breaks, days off, closures, rules and service choices come back only when their doctor, room, service or Location was not changed since the
   export (by audit id, no clock). Otherwise `schedule_changed_since`.
-- An empty IP list means "from anywhere". So nothing is added to a list that is not empty, and a lost list comes back whole. It stays empty only when the newest audit row about
-  it after the export says that it was emptied; the operator then reads that it is EMPTY. The same for the places operators may ask from. (isolation audit; B "a list that was only changed after")
-- With a lost list also come back the entries the clinic had taken off after the export, and entries added after it are missing. Both are listed by id (the audit log holds no address).
+- An empty IP list means "from anywhere". So nothing is added to a list that is not empty. A lost list comes back without the entries the clinic took off after the export: a closed
+  branch must not get in again (the newest audit row about an entry decides). Only when that would leave it empty although the clinic did not empty it, all entries come back and are
+  listed (`ip_list_removed_back`). It stays empty when the newest audit row says that it was emptied; the operator then reads that it is EMPTY. Entries added after the
+  export are listed by id (the audit log holds no address). The same for the places operators may ask from. (isolation audit; B "a list that was changed after the export")
+- A list or sign-in rule that is not here and that the export does not hold is named (`ip_list_lost`, `operator_locations_lost`, `sign_in_policy_lost`), and so is a rule older than
+  the clinic's last choice (`sign_in_policy_older`). The loader asks these three types once also when the export has no row of them. In a move it also reads what the old
+  clinic's audit log says after the export; for an export of format 1 to 4 it reads the export's own audit entries. (isolation audit and independent review; B "a list made after an
+  export that held none", "made after an export that held none: no line while", "a sign-in rule chosen after the export", "an export with an older sign-in rule",
+  "a move: the sign-in rule and the lists it does not hold")
 - A business parameter: a version above the live highest is written only when no person chose the live one after the export, and only
   when its value is inside the limits of today (`assertInBounds`); what is outside, or has a key no code knows, is listed. (B "a parameter value outside the limits")
 - New text fields: a new clinic starts with "health data". A move keeps that and says when the old clinic had chosen otherwise. (B "a move into a clinic whose new text fields")
@@ -880,16 +886,15 @@ Measured with `tools/dev/measure-restore.ts 22700` (one busy machine; 22,700 thr
 seconds, the same move again 25 seconds, 1.2 GB at the peak. A visit now counts two rows more towards the limit of 500,000. The limit stays.
 A clinic that is mostly visits (`tools/dev/measure-restore.ts 1000 ascii 160 60`: 60,000 visits of 20 doctors, about 317,000 rows): the first try stopped with `waited_too_long`. The rebuild of
 "who treats whom" read all visits of a doctor for every patient of that doctor, which no load had to do before it brought the doctors of the visits. It now reads each visit once
-(`src/platform/relationship/index.ts`; the change after a single visit works as before). After that: move 65 seconds, the same move again 13 seconds, 0.8 GB at the peak.
+(`src/platform/relationship/index.ts`; the change after a single visit works as before; `test/service-relationship.test.ts` "a full rebuild reads each visit" counts the rows read). After that: move 65 seconds, the same move again 13 seconds, 0.8 GB at the peak.
 
 `test/restore-stopped.test.ts` still stops at every type, at its start and inside its second batch. The run after a stop loads all types of the same stage again, while the later
 types of that stage are missing. It leaves out the types of the stages before, because the time grew with the square of the number of types. The first run of each stage and the
 last two take every type. Every type of this task is also stopped inside its second batch, except `field_settings` and
 `sign_in_policy` (one row for each clinic); the test names them (`ONE_BATCH`). Many older types have one or two rows in the test clinic and are stopped at only, as before. After a stop inside a second batch the finished types are compared too, not only the type
-that was stopped. The two tests: 26 and 27 seconds on a calm Mac, 68 and 29 on a busy one; the limit is 180.
+that was stopped, and after every stop no visit is without its slot. `bookable_resources` is stopped inside its second batch too. The two tests: 26 and 27 seconds on a calm Mac, 68 and 29 on a busy one; the limit is 180.
 
-Known limits: a list or a sign-in rule the clinic made after an export that held none, and then lost, gives no CHECK line: nothing is loaded for a type without rows. The runbook says to
-look at both settings after every loss. The calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
+Known limits: what happened to a list or a sign-in rule after the export is known from the audit log only; when that was lost too, no line can come (the runbook says so). The calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
 visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list.
 
 ## M12-06b Export and restore 5: connected systems and money

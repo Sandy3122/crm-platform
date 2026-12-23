@@ -109,10 +109,15 @@ Without `--confirm` it checks everything and prints how many records it would lo
   `doctors, rooms or chairs that are NOT here` (add each one again, and the hours) and `coming visits without a time slot` (give each one its doctor before the clinic takes
   bookings). Work through the call list first.
 - **Settings:** what is live here always wins. What differs is a `CHECK` line, with ids only. Compare it with the clinic's administrator, who changes it in the settings.
-  - The IP list and the places the operator may ask from: **an empty list means from anywhere**. A list that is not empty gets nothing added. A lost one comes back whole from the export,
-    unless the audit log says that it was emptied after the export. Then it stays empty and a line says `EMPTY`: ask the clinic whether it wants that.
-    Read the other two lines before the reopening: entries added after the export are missing (enter them again), and entries taken off after the export are back (take them off again).
-  - **No line can come when the export itself held no such list or no sign-in rule.** After a loss of data, open both settings with the clinic before the reopening and look.
+  - The IP list and the places the operator may ask from: **an empty list means from anywhere**. A list that is not empty gets nothing added. A lost one comes back from the export
+    without the entries the clinic took off after the export. Read its `CHECK` lines before the reopening:
+    `NOT here`: entries added after the export are missing. Enter them again.
+    `are back`: the clinic had taken off every entry of the export, and without them the list would be empty. Enter the entries of today first, then take these off.
+    `EMPTY`, and the audit log says that it was emptied: it stays empty. Ask the clinic whether it wants that.
+    `EMPTY`, and the export does not hold the list: the clinic made it after the export (or the export is of format 1 to 4). Enter it again with the clinic.
+  - The sign-in rule: `NO sign-in rule here` means that the clinic had one and the export does not hold it. `not the one the clinic chose last` means that the export held an older one.
+    The program never writes a rule from the audit log: the clinic chooses it again before the reopening.
+  - These lines come from the audit log. If that was lost too, no line can come: open the three settings with the clinic and look.
   - A business setting whose value is outside the limits of today is not loaded and is listed. Look at the value that counts now.
   After a move the IP list of the old clinic counts from the first sign-in on. Saved views do not move: each person makes them again.
 - **Emergency access and operator access** are `history, kept in the export and never loaded`. Nobody gets an old access back. Ask for a new one.
