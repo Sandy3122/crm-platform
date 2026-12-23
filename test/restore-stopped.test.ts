@@ -150,6 +150,9 @@ async function everything(tenantId: string): Promise<Record<string, string>> {
 
 // ---- what a tenant holds, by the export's own tables and columns -------------------------------------------------------
 type Held = Record<string, string[]>;
+/** a Page route that only holds history has another id in every target of a move: shown by its Page */
+const shown = (c: string) =>
+  c === 'route_id' ? '(select p.external_id from inbound.route p where p.id = x.route_id)' : `x.${c}`;
 const sourceFor = (entity: string) => {
   const s = EXPORT_SOURCES.find((x) => x.entity === entity);
   if (!s?.table || !s.columns) throw new Error(`no table of ${entity}`);
@@ -164,7 +167,7 @@ async function held(tenantId: string): Promise<Held> {
     const where =
       entity === 'audit_entries' ? 'and x.correlation_id = any($2::uuid[])' : 'and $2::uuid[] is not null';
     const r = await root.query<{ r: string }>(
-      `select jsonb_build_array(${names.map((c) => `x.${c}`).join(', ')})::text as r from ${table} x where tenant_id = $1 ${where} order by 1`,
+      `select jsonb_build_array(${names.map(shown).join(', ')})::text as r from ${table} x where tenant_id = $1 ${where} order by 1`,
       [tenantId, historyOf],
     );
     out[entity] = r.rows.map((x) => x.r);
@@ -177,13 +180,26 @@ async function held(tenantId: string): Promise<Held> {
   ).rows.map((x) => x.r);
   // the connections that only hold history (M12-04) are no entity a restore loads, but a load writes them
   out.connections = await connectionsOf(tenantId);
+  // M12-05: the Page routes that only hold history, and the empty entries behind the unmapped answers
+  out.pages = (
+    await root.query<{ r: string }>(
+      `select concat_ws(' ', external_id, status) as r from inbound.route where tenant_id = $1 and system = 'meta_leadgen' order by 1`,
+      [tenantId],
+    )
+  ).rows.map((x) => x.r);
+  out.entries = (
+    await root.query<{ r: string }>(
+      `select concat_ws(' ', id, vendor_event_id, event_type, processed, payload) as r from inbound.inbox where tenant_id = $1 order by 1`,
+      [tenantId],
+    )
+  ).rows.map((x) => x.r);
   return out;
 }
-/** each WhatsApp connection with its status and each route that is no other tenant's, its own tenant's id left out */
+/** each WhatsApp connection with its status and its route, its own tenant's id left out */
 async function connectionsOf(tenantId: string): Promise<string[]> {
   const r = await root.query<{ r: string }>(
     `select concat_ws(' ', c.id, c.status, c.display_phone, r.status, replace(r.external_id, $1::text, 'here')) as r
-       from inbound.route r left join inbound.whatsapp_connection c on c.route_id = r.id where r.tenant_id = $1::uuid order by 1`,
+       from inbound.route r left join inbound.whatsapp_connection c on c.route_id = r.id where r.tenant_id = $1::uuid and r.system = 'whatsapp' order by 1`,
     [tenantId],
   );
   return r.rows.map((x) => x.r);
@@ -388,6 +404,85 @@ describe('stopped at every entity type in turn, then run again: the same as an u
 });
 
 // ====================================================================================================================
+describe('an export file with its ids in capitals (M12-05)', () => {
+  const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  const capitals = (v: unknown): unknown =>
+    typeof v === 'string' && UUID.test(v) ? v.toUpperCase() : Array.isArray(v) ? v.map(capitals) : v;
+
+  it('a move that stopped and is run again leaves what the same export in lower case leaves; a text that looks like an id stays as it was written', async () => {
+    const s = await world('capitals');
+    const { connectionId: wa } = await everyEntity(s);
+    const words = uuidv7().toUpperCase();
+    await root.query(
+      `insert into conversation.message_stub (tenant_id, conversation_id, direction, body, provider_message_id, sent_at, created_at)
+       select tenant_id, conversation_id, 'inbound', $2, 'wamid.synthetic-capitals', sent_at, created_at from conversation.message_stub where tenant_id = $1 limit 1`,
+      [s.tenantId, words],
+    );
+    const { id, manifest } = await takeExport(s);
+    const rows = await rowsOfExport(s.tenantId, id, manifest);
+    const loaded = SINKS.filter((x) => !x.inPlaceOnly);
+    await maintenance(s.tenantId);
+    const into = async (label: string) => {
+      const { tenantId } = await emptyTarget(label);
+      await maintenance(tenantId);
+      return { tenantId, before: await held(tenantId) };
+    };
+    const move = (to: string, sinks?: readonly RestoreSink[]) =>
+      moveTenant(deps(sinks), {
+        fromTenantId: s.tenantId,
+        exportId: id,
+        toTenantId: to,
+        confirm: true,
+        ...OPS,
+      });
+    const one = await into('lower');
+    await move(one.tenantId);
+    const lower = minus(await held(one.tenantId), one.before);
+    await cancelMove(
+      { db: t.db, clock },
+      { fromTenantId: s.tenantId, toTenantId: one.tenantId, confirm: true, ...OPS },
+    );
+
+    const signed = new Map<string, string>();
+    for (const f of manifest.files) {
+      const key = await exportFileKey(rig.files, s.tenantId, id, f.name);
+      const text = (await rig.files.get(s.tenantId, key)).toString('utf8');
+      const body = Buffer.from(
+        text
+          .split('\n')
+          .map((l) =>
+            l === ''
+              ? l
+              : JSON.stringify(
+                  Object.fromEntries(Object.entries(JSON.parse(l)).map(([k, v]) => [k, capitals(v)])),
+                ),
+          )
+          .join('\n'),
+      );
+      await rig.files.delete(s.tenantId, key);
+      await rig.files.put(s.tenantId, key, body);
+      signed.set(f.name, `${body.length} ${createHash('sha256').update(body).digest('hex')}`);
+    }
+    await resignManifest(s.tenantId, id, (m) => ({
+      ...m,
+      files: m.files.map((f) => {
+        const [bytes, sha256] = (signed.get(f.name) as string).split(' ') as [string, string];
+        return { ...f, bytes: Number(bytes), sha256 };
+      }),
+    }));
+    const two = await into('capitals');
+    const last = loaded.at(-1)?.entity as string;
+    await expect(move(two.tenantId, dyingAt(last))).rejects.toThrow(`stopped at ${last}`);
+    const report = await move(two.tenantId);
+    expect(report.marked).toBe(true);
+    expectSum(report, rows, loaded);
+    expect(minus(await held(two.tenantId), two.before)).toEqual(lower);
+    expect(lower.connections).toEqual([`${wa} removed +971500000000 disconnected history:here:${wa}`]);
+    expect(lower.messages?.filter((m) => m.includes(words))).toHaveLength(1);
+  }, 60_000);
+});
+
+// ====================================================================================================================
 describe('the permissions of a role', () => {
   const permissionsOf = async (roleId: string): Promise<string[]> =>
     (
@@ -462,6 +557,40 @@ describe('the permissions of a role', () => {
     expect(report.leftOut.role_permissions).toBe(1);
     expect(report.perEntity.role_permissions).toBe(0);
     expect(report.attention.role_permissions_left_out).toBeUndefined();
+  });
+
+  it('M12-05: a role whose permissions come in two batches is listed once, with all of them', async () => {
+    const s = await world('two-batches');
+    const { roleId } = await everyEntity(s);
+    await root.query(
+      "insert into iam.role_permission (tenant_id, role_id, permission) values ($1, $2, 'sensitive_data.view')",
+      [s.tenantId, roleId],
+    );
+    const { id } = await takeExport(s);
+    await wipe.query('delete from iam.role_permission where role_id = $1', [roleId]);
+    await maintenance(s.tenantId);
+    let batches = 0;
+    const counted = SINKS.map((x) => {
+      if (x.entity !== 'role_permissions') return x;
+      const load: RestoreSink['load'] = (tx, rows, ctx) => {
+        if (rows.some((r) => r.role_id === roleId)) batches++;
+        return x.load(tx, rows, ctx);
+      };
+      return { ...x, load };
+    });
+    const report = await restore(s, id, counted);
+    expect(batches, 'the role must be in two batches').toBe(2);
+    expect(report.attention.role_permissions_left_out).toEqual({
+      count: 3,
+      ids: [roleId],
+      roles: [
+        {
+          roleId,
+          name: `Billing desk ${s.tag}`,
+          permissions: ['export.run', 'revenue.view', 'sensitive_data.view'],
+        },
+      ],
+    });
   });
 
   it('a role that stands without its permissions and nobody knows why: nothing is added, and the role is listed; its name is on the screen only, not in the ticket list and not in an audit row', async () => {
