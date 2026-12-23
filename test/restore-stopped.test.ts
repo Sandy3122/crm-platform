@@ -19,12 +19,13 @@ import {
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { Database, sql } from '../src/platform/db/index.ts';
-import type { ExportManifest } from '../src/platform/export/index.ts';
+import { type ExportManifest, manifestDigest, readExport } from '../src/platform/export/index.ts';
 import { createFiles } from '../src/platform/files/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import { addPermissionToRole, removePermissionFromRole } from '../src/platform/policy/roles.ts';
 import {
+  abandonRestore,
   cancelMove,
   checkLines,
   checkSinks,
@@ -34,8 +35,17 @@ import {
   type RestoreSink,
   restoreTenant,
   screenOnlyLines,
+  unfinishedRestores,
 } from '../src/platform/restore/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import {
+  confirmReceipt,
+  deleteTenant,
+  exportForOffboarding,
+  freezeTenant,
+  notInConfirmedExport,
+  requestOffboarding,
+} from '../src/platform/tenancy/offboarding.ts';
 import { createTestDb, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
@@ -45,9 +55,8 @@ const runtime = buildRuntime(clock);
 const registry = runtime.registry;
 const catalogue = registerConversationPermissions(platformPermissions());
 const rig = {} as RestoreRig;
-const { world, everyEntity, emptyTarget, maintenance, normal, takeExport, resignManifest } = restoreWorlds(
-  rig,
-  {
+const { world, everyEntity, emptyTarget, maintenance, normal, drain, takeExport, resignManifest } =
+  restoreWorlds(rig, {
     clock,
     registry,
     catalogue,
@@ -59,8 +68,7 @@ const { world, everyEntity, emptyTarget, maintenance, normal, takeExport, resign
       'revenue.view',
       'conversations.view',
     ],
-  },
-);
+  });
 const SINKS = checkSinks(RESTORE_SINKS);
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1202' };
 
@@ -166,7 +174,18 @@ async function held(tenantId: string): Promise<Held> {
       [tenantId],
     )
   ).rows.map((x) => x.r);
+  // the connections that only hold history (M12-04) are no entity a restore loads, but a load writes them
+  out.connections = await connectionsOf(tenantId);
   return out;
+}
+/** each WhatsApp connection with its status and each route that is no other tenant's, its own tenant's id left out */
+async function connectionsOf(tenantId: string): Promise<string[]> {
+  const r = await root.query<{ r: string }>(
+    `select concat_ws(' ', c.id, c.status, c.display_phone, r.status, replace(r.external_id, $1::text, 'here')) as r
+       from inbound.route r left join inbound.whatsapp_connection c on c.route_id = r.id where r.tenant_id = $1::uuid order by 1`,
+    [tenantId],
+  );
+  return r.rows.map((x) => x.r);
 }
 /** the correlation ids of the exported audit rows: only those rows are compared, the loads write their own */
 let historyOf: string[] = [];
@@ -196,6 +215,7 @@ function expectSum(report: RestoreReport, rows: Record<string, number>, loaded: 
       (report.perEntity[e] ?? 0) +
         (report.alreadyPresent[e] ?? 0) +
         (report.leftOut[e] ?? 0) +
+        (report.leftOutErased[e] ?? 0) +
         (report.missingReferences[e] ?? 0) +
         (report.heldForReview[e]?.length ?? 0),
       `rows of ${e} in the report`,
@@ -254,7 +274,7 @@ async function stopEverywhere(
 describe('stopped at every entity type in turn, then run again: the same as an undisturbed load', () => {
   it('a move, with an export of an older version whose data step must run exactly once per row', async () => {
     const s = await world('stop-move');
-    await everyEntity(s);
+    const { connectionId: wa } = await everyEntity(s);
     const { id, manifest } = await takeExport(s);
     const rows = await rowsOfExport(s.tenantId, id, manifest);
     const schema = Number((await root.query('select platform.schema_version() as v')).rows[0].v);
@@ -296,6 +316,9 @@ describe('stopped at every entity type in turn, then run again: the same as an u
     const first = await to(one, SINKS, look);
     expectSum(first, rows, loaded);
     const undisturbed = minus(await held(one), beforeOne);
+    expect(undisturbed.connections, 'one history connection').toEqual([
+      `${wa} removed +971500000000 disconnected history:here:${wa}`,
+    ]);
     expect(first.migrated).toEqual({ 'test.touch': rows.contacts });
     expect(undisturbed.feed?.filter((f) => f.endsWith('updated migration'))).toHaveLength(
       rows.contacts as number,
@@ -345,7 +368,7 @@ describe('stopped at every entity type in turn, then run again: the same as an u
     const nothing = await held(s.tenantId);
     let loadedWhole: Held = {};
     const look = lookFirst(async () => {
-      loadedWhole = await held(s.tenantId);
+      loadedWhole = minus(await held(s.tenantId), nothing);
     });
     const first = await run(SINKS, look);
     expectSum(first, rows, SINKS);
@@ -585,5 +608,185 @@ describe('a data step reads only what is loaded before it', () => {
       await expect(move('contacts', 'contact', [reads])).rejects.toThrow('must load in an earlier stage');
     expect([await everything(s.tenantId), await everything(to)]).toEqual(before);
     expect((await move('consents', 'consent', ['contacts'])).marked).toBe(true);
+  });
+});
+
+// ====================================================================================================================
+describe('the connections that only hold history (M12-04)', () => {
+  const FIRST = 'whatsapp_conversations';
+  /** the connection row, its thread and what hangs on it are gone, as after a disaster */
+  const loseConnection = async (tenantId: string) => {
+    for (const table of [
+      'inbound.message_attempt',
+      'inbound.whatsapp_consent',
+      'inbound.whatsapp_conversation',
+      'inbound.whatsapp_template',
+      'inbound.whatsapp_connection',
+    ])
+      await wipe.query(`delete from ${table} where tenant_id = $1`, [tenantId]);
+    await wipe.query("delete from inbound.route where tenant_id = $1 and system = 'whatsapp'", [tenantId]);
+  };
+  const historyOnly = (id: string) => [`${id} removed +971500000000 disconnected history:here:${id}`];
+  const threads = async (tenantId: string) =>
+    (
+      await root.query('select count(*)::int as n from inbound.whatsapp_conversation where tenant_id = $1', [
+        tenantId,
+      ])
+    ).rows[0].n as number;
+  /** the process dies when the threads are loaded; `before` may be changed, and runs first */
+  const dyingAfterBefore = (change?: (before: NonNullable<RestoreSink['before']>) => RestoreSink['before']) =>
+    dyingAt(FIRST).map((s) => {
+      const before = s.entity === FIRST && s.before && change?.(s.before);
+      return before ? { ...s, before } : s;
+    });
+
+  it('a move that stopped right after they were written: the next run uses them; what was refused before the old clinic was closed is still asked of the second run', async () => {
+    const s = await world('history-move');
+    const { connectionId } = await everyEntity(s);
+    const { id } = await takeExport(s);
+    await resignManifest(s.tenantId, id, (m) => ({
+      ...m,
+      waiting: { whatsapp: 1, meta_leads: 0, website_forms: 0 },
+    }));
+    const to = (await emptyTarget('history-move')).tenantId;
+    await maintenance(s.tenantId);
+    await maintenance(to);
+    const move = (acceptWaiting: boolean, sinks?: readonly RestoreSink[]) =>
+      moveTenant(deps(sinks), {
+        fromTenantId: s.tenantId,
+        exportId: id,
+        toTenantId: to,
+        confirm: true,
+        acceptWaiting,
+        ...OPS,
+      });
+    const untouched = [await everything(s.tenantId), await everything(to)];
+    await expect(move(false)).rejects.toMatchObject({ code: 'messages_waiting' });
+    expect([await everything(s.tenantId), await everything(to)]).toEqual(untouched);
+
+    await expect(move(true, dyingAfterBefore())).rejects.toThrow(`stopped at ${FIRST}`);
+    expect(await connectionsOf(to)).toEqual(historyOnly(connectionId));
+    expect(await threads(to)).toBe(0);
+    const half = await everything(to);
+    await expect(move(false)).rejects.toMatchObject({ code: 'messages_waiting' });
+    expect(await everything(to)).toEqual(half);
+
+    // the target is not "in use" because of them, and they are not written twice
+    expect((await move(true)).marked).toBe(true);
+    expect(await connectionsOf(to)).toEqual(historyOnly(connectionId));
+    expect(await threads(to)).toBe(1);
+  });
+
+  it('the clinic was opened and closed again before they are written, or right after the check: the run begins again, so no comparison with Unite counts without it; opened and left open: the load stops', async () => {
+    for (const when of ['before', 'after'] as const) {
+      const s = await world(`history-stay-${when}`);
+      const { connectionId } = await everyEntity(s);
+      const { id } = await takeExport(s);
+      await loseConnection(s.tenantId);
+      await maintenance(s.tenantId);
+      const restore = (sinks?: readonly RestoreSink[]) =>
+        restoreTenant(deps(sinks), { tenantId: s.tenantId, exportId: id, confirm: true, ...OPS });
+      const openedAndClosed = async (close: boolean) => {
+        await normal(s.tenantId);
+        if (close) await maintenance(s.tenantId);
+      };
+      const dies = (close: boolean) =>
+        dyingAfterBefore((before) => async (db, c) => {
+          if (when === 'before') await openedAndClosed(close);
+          await before(db, {
+            ...c,
+            stillAllowed: async () => {
+              await c.stillAllowed();
+              if (when === 'after') await openedAndClosed(close);
+            },
+          });
+        });
+      await expect(restore(dies(true))).rejects.toThrow(`stopped at ${FIRST}`);
+      expect(await connectionsOf(s.tenantId)).toEqual(historyOnly(connectionId));
+      expect(
+        (await unfinishedRestores(t.db, s.tenantId)).map((u) => u.exportId),
+        when,
+      ).toEqual([id]);
+
+      await expect(restore(dies(false))).rejects.toMatchObject({ code: 'not_in_maintenance' });
+      await maintenance(s.tenantId);
+      expect((await restore()).marked).toBe(true);
+      expect(await connectionsOf(s.tenantId)).toEqual(historyOnly(connectionId));
+      expect(await threads(s.tenantId)).toBe(1);
+      expect(await unfinishedRestores(t.db, s.tenantId)).toEqual([]);
+    }
+  });
+
+  it('a restore in place that is given up leaves them where they are, as no live connection', async () => {
+    const s = await world('history-given-up');
+    const { connectionId } = await everyEntity(s);
+    const { id } = await takeExport(s);
+    await loseConnection(s.tenantId);
+    await maintenance(s.tenantId);
+    await expect(
+      restoreTenant(deps(dyingAfterBefore()), { tenantId: s.tenantId, exportId: id, confirm: true, ...OPS }),
+    ).rejects.toThrow(`stopped at ${FIRST}`);
+    const [open] = await unfinishedRestores(t.db, s.tenantId);
+    await abandonRestore(t.db, { tenantId: s.tenantId, runId: open?.runId as string, confirm: true, ...OPS });
+    expect(await unfinishedRestores(t.db, s.tenantId)).toEqual([]);
+    expect(await connectionsOf(s.tenantId)).toEqual(historyOnly(connectionId));
+    // the database never lets one be switched on
+    await expect(
+      root.query("update inbound.whatsapp_connection set status = 'active' where id = $1", [connectionId]),
+    ).rejects.toThrow();
+  });
+
+  it('a cancelled move: the target can only be offboarded, and its deletion removes them', async () => {
+    const s = await world('history-cancelled');
+    const { connectionId } = await everyEntity(s);
+    const { id } = await takeExport(s);
+    const { tenantId: to, membershipId } = await emptyTarget('history-cancelled');
+    await maintenance(s.tenantId);
+    await maintenance(to);
+    const input = { fromTenantId: s.tenantId, toTenantId: to, confirm: true, ...OPS };
+    await expect(moveTenant(deps(dyingAfterBefore()), { ...input, exportId: id })).rejects.toThrow(
+      `stopped at ${FIRST}`,
+    );
+    await cancelMove({ db: t.db, clock }, input);
+    expect(await connectionsOf(to)).toEqual(historyOnly(connectionId));
+
+    const actor = { tenantId: to, ...OPS, clock };
+    await requestOffboarding(t.db, actor);
+    await freezeTenant(t.db, actor);
+    const { exportId } = await exportForOffboarding(t.db, {
+      ...actor,
+      adminMembershipId: membershipId,
+      permissions: catalogue,
+      registry,
+    });
+    await drain();
+    const written = await t.db.withTenant(to, (tx) => readExport(tx, exportId));
+    const { waitUntil } = await confirmReceipt(t.db, {
+      ...actor,
+      sha256: manifestDigest(written?.manifest as ExportManifest),
+    });
+    const later = new TestClock(new Date(waitUntil.getTime() + 1000).toISOString());
+    await deleteTenant(t.db, {
+      ...actor,
+      clock: later,
+      files: rig.files,
+      outside: [],
+      acceptNotExported: (await notInConfirmedExport(t.db, to)).map((c) => c.code),
+    });
+    expect(await connectionsOf(to)).toEqual([]);
+    expect((await root.query('select state from platform.tenant where id = $1', [to])).rows[0].state).toBe(
+      'deleted',
+    );
+  });
+
+  it('a sink whose rows are written with their parent may not have owners or a preparation of its own: refused at the start', () => {
+    const child = SINKS.find((s) => s.into) as RestoreSink;
+    const withIt = (more: Partial<RestoreSink>) =>
+      RESTORE_SINKS.map((s) => (s.entity === child.entity ? { ...s, ...more } : s));
+    expect(() => checkSinks(withIt({}))).not.toThrow();
+    expect(() => checkSinks(withIt({ owners: () => () => ({ people: [], senders: [] }) as never }))).toThrow(
+      child.entity,
+    );
+    expect(() => checkSinks(withIt({ before: async () => {} }))).toThrow(child.entity);
   });
 });

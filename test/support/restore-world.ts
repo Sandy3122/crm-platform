@@ -342,7 +342,9 @@ export function restoreWorlds(
   }
 
   /** One row, at least, of each entity type `world` does not make: written as stored, before the export. */
-  async function everyEntity(s: World): Promise<{ workflowId: string; roleId: string }> {
+  async function everyEntity(
+    s: World,
+  ): Promise<{ workflowId: string; roleId: string; connectionId: string }> {
     const at = clock.now();
     const q = (text: string, args: unknown[]) => rig.root.query(text, [s.tenantId, ...args]);
     const [route, wa, thread, flow, run, tag, role] = Array.from({ length: 7 }, () => uuidv7()) as [
@@ -400,6 +402,33 @@ export function restoreWorlds(
       `insert into inbound.whatsapp_conversation (tenant_id, id, connection_id, contact_wa_id, last_inbound_at, window_expires_at, conversation_id) values ($1, $2, $3, '971507780001', $4, $4, $5)`,
       [thread, wa, at, s.conversationId],
     );
+    // what was said and sent in it (three messages: more than one batch), the "yes" to marketing and the contact times
+    await q(
+      `insert into conversation.conversation_identifier (tenant_id, conversation_id, ctwa_clid) values ($1, $2, 'click-id')`,
+      [s.conversationId],
+    );
+    for (const n of [1, 2, 3])
+      await q(
+        `insert into conversation.message_stub (tenant_id, conversation_id, direction, body, provider_message_id, sent_at, created_at) values ($1, $2, 'inbound', $3, $4, $5, $5)`,
+        [s.conversationId, `synthetic text ${n}`, `wamid.synthetic-${s.tag}-${n}`, at],
+      );
+    await q(
+      `insert into inbound.message_attempt (id, tenant_id, connection_id, location_id, category, status, recipient_hash, provider_message_id, attempt_no, idempotency_key, created_at, updated_at, wa_conversation_id)
+     select uuidv7(), $1, $2, id, 'reply', 'delivered', repeat('b', 32), $3, 1, $4, $5, $5, $6 from platform.location where tenant_id = $1 limit 1`,
+      [wa, `wamid.synthetic-out-${s.tag}`, `attempt-${s.tag}`, at, thread],
+    );
+    await q(
+      `insert into inbound.whatsapp_consent (tenant_id, connection_id, contact_wa_id, category, granted, evidence, recorded_at) values ($1, $2, '971507780001', 'marketing', true, 'synthetic evidence', $3)`,
+      [wa, at],
+    );
+    await q(
+      `insert into inbound.contact_time_preference (tenant_id, contact_id, time_window, updated_at) values ($1, $2, 'morning', $3)`,
+      [s.contactIds[0], at],
+    );
+    await q(
+      `insert into inbound.contact_time_window (tenant_id, location_id, time_window, start_minute, end_minute, updated_at) select $1, id, 'morning', 480, 720, $2 from platform.location where tenant_id = $1 limit 1`,
+      [at],
+    );
     // a workflow with an old version, a waiting run with its step and action, and the standard message it sends
     const definition = JSON.stringify({ steps: [{ id: 'wait', type: 'wait', durationMs: 3_600_000 }] });
     await q(
@@ -436,7 +465,7 @@ export function restoreWorlds(
       `insert into platform.notification_duplicate_flag (tenant_id, type_code, conversation_id, flagged_at) values ($1, 'booking_confirmation', $2, $3)`,
       [thread, at],
     );
-    return { workflowId: flow, roleId: role };
+    return { workflowId: flow, roleId: role, connectionId: wa };
   }
 
   return { world, everyEntity, ctxOf, emptyTarget, maintenance, normal, drain, takeExport, resignManifest };
