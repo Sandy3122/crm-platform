@@ -49,6 +49,7 @@ import { createAccess, Grants, platformPermissions } from '../src/platform/polic
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { loadLock, tryLoadLock } from '../src/platform/tenancy/lifecycle-lock.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import {
   type ApiHarness,
@@ -587,6 +588,39 @@ describe('permission export.run, at the route and again when the job runs (PADR-
     });
     expect((await postExport(cookie)).status).toBe(503);
     expect([await rowsOf(w.tenantId), await queuedOf(w.tenantId)]).toEqual([0, 0]);
+  });
+
+  it('two exports of one clinic that start together: neither waits for the other; a load still holds one back (M12-02d)', async () => {
+    const w = await world('together');
+    const cookie = await (await addMember(w.tenantId, 'together', FULL)).cookie();
+    const state = async (id: string) =>
+      (await root.query('select state from platform.tenant_export where id = $1', [id])).rows[0]?.state;
+    const whileHeld = async (lock: (tx: TenantTx) => Promise<unknown>, work: () => Promise<unknown>) => {
+      let taken = () => {};
+      let release = () => {};
+      const isTaken = new Promise<void>((r) => {
+        taken = r;
+      });
+      const isReleased = new Promise<void>((r) => {
+        release = r;
+      });
+      const holder = t.db.withTenant(w.tenantId, async (tx) => {
+        await lock(tx);
+        taken();
+        await isReleased;
+      });
+      await isTaken;
+      await work().finally(release);
+      await holder;
+    };
+    const ask = async () => ((await (await postExport(cookie)).json()) as { id: string }).id;
+    // the other export, stopped in the middle of its start
+    const beside = await ask();
+    await whileHeld(async (tx) => expect(await tryLoadLock(tx, w.tenantId)).toBe(true), drain);
+    expect(await state(beside)).toBe('done');
+    const behindALoad = await ask();
+    await whileHeld((tx) => loadLock(tx, w.tenantId), drain);
+    expect(await state(behindALoad)).toBe('queued');
   });
 
   it('a requester who loses export.run before the job runs: the job fails with permission_revoked and delivers no file; another requester keeps theirs', async () => {
