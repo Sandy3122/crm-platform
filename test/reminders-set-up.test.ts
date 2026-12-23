@@ -429,8 +429,8 @@ async function told(c: Clinic, attemptId: string, status: 'failed' | 'delivered'
   const a = (
     await root.query(
       `select a.provider_message_id, w.route_id from inbound.message_attempt a
-         join inbound.whatsapp_connection w on w.id = a.connection_id where a.id = $1`,
-      [attemptId],
+         join inbound.whatsapp_connection w on w.id = a.connection_id where a.id = $1 and a.tenant_id = $2`,
+      [attemptId, c.tenantId],
     )
   ).rows[0];
   return t.db.withTenant(c.tenantId, async (tx) => {
@@ -557,6 +557,7 @@ describe('a message of the clinic that did not arrive, said in maintenance (M12-
     await told(c, attempt, 'failed');
     await lose(c.tenantId);
     await restore(c, exportId);
+    await readUnite(c.tenantId);
     await setUp(c.tenantId);
     await drain();
     expect(await tasks(c.tenantId, attempt)).toBe(0);
@@ -574,7 +575,7 @@ describe('a message of the clinic that did not arrive, said in maintenance (M12-
     for (const x of names) {
       const p = await patient(c);
       visit[x] = await book(c, 48, p);
-      attempt[x] = await attempted(c, visit[x], p, 'sent', x === 'advert' ? { category: 'marketing' } : {});
+      attempt[x] = await attempted(c, visit[x], p, 'sent', x === 'advert' ? { category: 'deferrable' } : {});
     }
     await t.db.withTenant(c.tenantId, (tx) =>
       cancelBooking(tx, { clock, events: events() }, { bookingId: visit.gone, reason: 'synthetic' }),

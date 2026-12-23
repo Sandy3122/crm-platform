@@ -7,7 +7,7 @@
 //    patient's message nobody has seen: it is left as it is and said once a day (`inbound.raw_messages_unprocessed`, a
 //    warning with the tenant and a count, and a gauge), until somebody deals with it.
 //  * What became of our own message, kept in maintenance (delivery-notice.ts), is cleared like a message. A moved-out clinic never
-//    processes one, so there it is cleared after 30 days all the same, and it is not counted as unseen: the operator saw or accepted each failed
+//    processes one, so there it is cleared after 30 days all the same: the operator saw or accepted each failed
 //    one before the new clinic opened (`set-up-reminders`, `messages_since_reminders`). Only a new clinic opened later than those 30 days
 //    could miss one, about a message that is then a month old. A patient's own unread message is never cleared like that.
 //  * The entry stays (its id, message id and times), so a webhook that is repeated later still stores nothing new.
@@ -180,8 +180,7 @@ export function rawMessagePurgeKind(deps: {
               (
                 await sql<{ n: string }>`
                   select count(*)::text as n from inbound.inbox
-                   where ${STILL_RAW} and not processed and event_type <> ${DELIVERY_NOTICE}
-                     and received_at < ${cutoff}`.execute(tx.db)
+                   where ${STILL_RAW} and not processed and received_at < ${cutoff}`.execute(tx.db)
               ).rows[0]?.n ?? 0,
             );
         await ctx.completeIn(tx);
