@@ -20,7 +20,6 @@ import {
 export * from './registry.ts';
 export {
   listOutcomeUnknown,
-  NOT_SAVED_ALERT_AFTER,
   OUTCOME_UNKNOWN_ALERT_MS,
   type OutcomeUnknownSummary,
   outcomeUnknownSummary,
@@ -208,6 +207,7 @@ const CLAIM = (o: ClaimOptions) => {
     ordering_key: string | null;
     drop_after: Date | null;
     not_before: Date;
+    reclaimed: boolean;
   }>`
 with recursive tenants as (
   (select w.tenant_id from platform.work_item w
@@ -264,7 +264,7 @@ chosen as (
   select id from picked order by priority, last_served nulls first, not_before, id limit ${o.batch}
 ),
 locked as (
-  select w.id from platform.work_item w join chosen using (id)
+  select w.id, w.state as was from platform.work_item w join chosen using (id)
    where (w.state = 'ready' and w.not_before <= ${o.now})
       or (w.state = 'claimed' and w.lease_until < ${o.now})
      for update of w skip locked
@@ -276,7 +276,8 @@ update platform.work_item w
          ${o.defaultLeaseMs / 1000}::float8))
   from locked
  where w.id = locked.id
-returning w.id, w.tenant_id, w.kind, w.attempt, w.ordering_key, w.drop_after, w.not_before`;
+returning w.id, w.tenant_id, w.kind, w.attempt, w.ordering_key, w.drop_after, w.not_before,
+          locked.was = 'claimed' as reclaimed`;
 };
 
 export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[]> {
@@ -291,6 +292,7 @@ export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[
         orderingKey: x.ordering_key,
         dropAfter: x.drop_after,
         notBefore: x.not_before,
+        reclaimed: x.reclaimed,
       }));
     } catch (e) {
       // two dispatchers raced on one ordering key; the unique index refused the second: retry the round
@@ -347,10 +349,23 @@ const isKeyClash = (e: unknown): boolean => {
   return code === '23505' && constraint === 'work_item_one_ready_per_dedupe';
 };
 
+/** The waiting item with the same dedupe key stands for other work, so the two cannot become one (see #mergeWaiting). */
+class CannotMerge extends Error {}
+
 const errorCodeOf = (e: unknown): string => {
   const c = (e as { code?: unknown } | null | undefined)?.code;
   return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
 };
+
+/** what two items must have in common to stand for the same work */
+const SAME_WORK = [
+  'ref_type',
+  'ref_id',
+  'membership_id',
+  'deliver_location_id',
+  'runs_when_suspended',
+] as const;
+const MERGE_COLUMNS = [...SAME_WORK, 'drop_after', 'runs_in_maintenance', 'runs_when_offboarding'] as const;
 
 export class WorkerPool {
   readonly #db: Database;
@@ -672,8 +687,9 @@ export class WorkerPool {
       } catch (e) {
         // the refused statement ended that transaction: save again in a new one, merging with the item that waits. More
         // than once only when yet another one was asked for in between.
-        if (tries === 5 || !isKeyClash(e)) throw e;
-        merge = true;
+        if (e instanceof CannotMerge) outcome = { status: 'dead', errorCode: 'key_clash' };
+        else if (tries < 5 && isKeyClash(e)) merge = true;
+        else throw e;
       }
     }
     const { fenced, merged, deadCode } = saved;
@@ -697,17 +713,25 @@ export class WorkerPool {
    * reschedule the earlier of the two times holds, so the newer request is not made to wait; after a failure this item's own
    * time holds, so a new request never cuts a backoff or a vendor's Retry-After short. So work cancelled by its key
    * (`dropWaiting`) has no copy without a key, and a chain that arms its own successor never becomes two.
+   *
+   * Only items that stand for the same work are merged: the same reference, person, Location and answer to suspension, and
+   * a kind without `deleteWithheldResult` (its deleter cannot tell the result of the one from that of the other). Otherwise
+   * the kind's dedupe key is wrong, a code defect: `item` ends `dead` with `key_clash`, for its dead-letter owner, and the
+   * waiting item is not touched. Never dropped in silence, and nobody is handed work another person asked for. The rights
+   * to run in maintenance and while offboarding add up: only a clinic that was moved out gives them to a single item, and
+   * without them the merged item would be held for ever.
    */
   async #mergeWaiting(
     tx: TenantTx,
     item: ClaimedItem,
+    kind: WorkKind,
     now: Date,
     rescheduledTo: Date | undefined,
   ): Promise<Updateable<WorkItemTable> | undefined> {
     // our claim first, locked until the commit: a worker that lost it must not end the waiting item
     const own = await tx.db
       .selectFrom('platform.work_item')
-      .select(['dedupe_key', 'drop_after'])
+      .select(['dedupe_key', ...MERGE_COLUMNS])
       .where('id', '=', item.id)
       .where('attempt', '=', item.attempt)
       .where('state', '=', 'claimed')
@@ -715,15 +739,24 @@ export class WorkerPool {
       .executeTakeFirst();
     if (!own) return undefined;
     const waiting = await tx.db
-      .updateTable('platform.work_item')
-      .set({ state: 'dropped', finished_at: now, last_error_code: 'merged' })
+      .selectFrom('platform.work_item')
+      .select(['id', 'not_before', ...MERGE_COLUMNS])
       .where('kind', '=', item.kind)
       .where('dedupe_key', '=', own.dedupe_key)
       .where('state', '=', 'ready')
-      .returning(['not_before', 'drop_after'])
+      .forUpdate()
       .executeTakeFirst();
     if (!waiting) return undefined; // claimed or cancelled in between
+    if (kind.deleteWithheldResult !== undefined || SAME_WORK.some((c) => own[c] !== waiting[c]))
+      throw new CannotMerge();
+    await tx.db
+      .updateTable('platform.work_item')
+      .set({ state: 'dropped', finished_at: now, last_error_code: 'merged' })
+      .where('id', '=', waiting.id)
+      .execute();
     return {
+      runs_in_maintenance: own.runs_in_maintenance || waiting.runs_in_maintenance,
+      runs_when_offboarding: own.runs_when_offboarding || waiting.runs_when_offboarding,
       ...(rescheduledTo && waiting.not_before < rescheduledTo ? { not_before: waiting.not_before } : {}),
       drop_after:
         own.drop_after === null || waiting.drop_after === null
@@ -823,6 +856,7 @@ export class WorkerPool {
           ? await this.#mergeWaiting(
               tx,
               item,
+              kind,
               now,
               outcome.status === 'reschedule' ? outcome.notBefore : undefined,
             )

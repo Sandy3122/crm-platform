@@ -9,11 +9,6 @@ import type { ClaimedItem, Outcome, WorkRegistry } from './registry.ts';
 /** An item whose external effect is unknown must be looked at: older than this, it raises an alert. */
 export const OUTCOME_UNKNOWN_ALERT_MS = 15 * 60_000;
 
-/** The same item could not be saved this many times in a row: it will not get better by itself, so it raises an alert. */
-export const NOT_SAVED_ALERT_AFTER = 3;
-/** how many such items are remembered; the oldest is forgotten first */
-const NOT_SAVED_REMEMBERED = 1000;
-
 export interface OutcomeUnknownSummary {
   kind: string;
   count: number;
@@ -58,8 +53,6 @@ export function workMetrics(
   const outcomes = metrics.counter('work_outcome_total', ['pool', 'kind', 'outcome']);
   const leftToLease = metrics.counter('work_outcome_not_saved_total', ['pool', 'kind', 'result']);
   const merged = metrics.counter('work_merged_total', ['pool', 'kind']);
-  /** in this process only: how often in a row each item's outcome was not saved */
-  const notSaved = new Map<string, number>();
   const claimLatency = metrics.histogram(
     'work_claim_latency_ms',
     [10, 100, 1_000, 5_000, 30_000, 300_000],
@@ -77,7 +70,6 @@ export function workMetrics(
   return {
     onOutcome(item: ClaimedItem, outcome: Outcome | { status: 'fenced' }): void {
       const pool = poolOf(item.kind);
-      notSaved.delete(item.id);
       outcomes.inc({ pool, kind: item.kind, outcome: outcome.status });
     },
     /** Two waiting items with one dedupe key became one. */
@@ -85,24 +77,21 @@ export function workMetrics(
       merged.inc({ pool: poolOf(item.kind), kind: item.kind });
     },
     /**
-     * An outcome the database did not take: the item waits for its lease to end. Kind and code only. From the third time in a
-     * row for the same item an alert names it (its id), once per try: it would go round for ever.
+     * An outcome the database did not take: the item waits for its lease to end. Kind and code only. When the attempt before
+     * was not saved either (the claim says so, whichever worker made that attempt), it will not get better by itself: an
+     * alert names the item by its id, once per try, because it would go round for ever.
      */
     onLeftToLease(item: ClaimedItem, errorCode: string): void {
       const pool = poolOf(item.kind);
       leftToLease.inc({ pool, kind: item.kind, result: errorCode });
       log?.error('work.outcome_not_saved', { pool, work_kind: item.kind, error_code: errorCode });
-      const times = (notSaved.get(item.id) ?? 0) + 1;
-      notSaved.delete(item.id); // to the end: the oldest is first
-      notSaved.set(item.id, times);
-      if (notSaved.size > NOT_SAVED_REMEMBERED) notSaved.delete(notSaved.keys().next().value as string);
-      if (times >= NOT_SAVED_ALERT_AFTER)
+      if (item.reclaimed)
         log?.error('work.item_never_saved', {
           pool,
           work_kind: item.kind,
           work_item_id: item.id,
           error_code: errorCode,
-          count: times,
+          attempt: item.attempt,
         });
     },
     /** called when an item is claimed; first attempts only, so retries do not skew latency */

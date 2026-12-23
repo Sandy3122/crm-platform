@@ -18,6 +18,8 @@ export interface ClaimedItem {
   dropAfter: Date | null;
   /** when the item became due; claim latency is claimed-at minus this */
   notBefore: Date;
+  /** taken over from a claim whose lease ended: how the attempt before this one ended was never saved */
+  reclaimed?: boolean;
 }
 
 export interface WorkItemDetails {
