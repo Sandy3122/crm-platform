@@ -69,7 +69,7 @@ import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { offboardingTenantIds, runnableTenantIds } from '../platform/tenancy/index.ts';
-import { createUniteAlerts } from '../platform/unite/index.ts';
+import { createUniteAlerts, ensureUniteWatches } from '../platform/unite/index.ts';
 import {
   ensureWebhookKeySweep,
   registerWebhookKeySweep,
@@ -509,6 +509,18 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('webhook.key_sweep_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-22: a Unite connection whose watch died gets it back (the watch is what notices a silent Unite)
+      try {
+        const armed = await db.withTenant(t.id, (tx) =>
+          ensureUniteWatches(tx, runtime.registry, systemClock),
+        );
+        if (armed > 0)
+          baseLog.with({ tenantId: t.id, correlationId }).warn('unite.watch_rearmed', { count: armed });
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('unite.watch_arm_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {
