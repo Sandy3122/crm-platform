@@ -11,7 +11,7 @@ import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createMessageErasure } from '../src/app/message-erasure.ts';
 import { connectUnite as connectMovedUnite } from '../src/app/restore-connections.ts';
-import { setUpRemindersDeps } from '../src/app/restore-reminders.ts';
+import { remindNew, setUpRemindersDeps } from '../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../src/app/restore-unite.ts';
 import { createSendDeps } from '../src/app/send-ports.ts';
 import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
@@ -59,6 +59,7 @@ import {
 } from '../src/platform/tenancy/restore-marker.ts';
 import {
   quietAfterRestore,
+  quietWithoutWatch,
   recordQuietPoll,
   recordVisitsLoaded,
 } from '../src/platform/unite/after-restore.ts';
@@ -132,6 +133,7 @@ registerUniteKinds(registry, {
     failFollow && ++failedFollows > 0
       ? Promise.reject(new Error('refused'))
       : runtime.workflow.followBooking(...a),
+  remindNew: remindNew({ clock, registry }),
   pacerGapMs: 0,
   fetch: uniteFetch,
   alerts: {
@@ -905,6 +907,21 @@ describe('a read that cannot be trusted changes nothing for that Location', () =
   }, 60_000);
 });
 
+/** the open items a quiet poll made for staff: booking and what they say */
+const told = async (w: World): Promise<[string, string][]> =>
+  (
+    await rows<{ booking_id: string; what: string }>(
+      `select i.booking_id, a.data ->> 'after_restore' as what
+         from platform.sync_attention_item i
+         join platform.audit_log a on a.entity_type = 'sync_attention_item' and a.entity_id = i.id
+          and a.action = 'unite.sync.attention.opened'
+        where i.tenant_id = $1 and i.kind = 'operation_conflict' and i.state = 'open'`,
+      [w.tenantId],
+    )
+  )
+    .map((x): [string, string] => [x.booking_id, x.what])
+    .sort();
+
 describe('a Location that was not read before the reopening is corrected quietly', () => {
   /** two Locations with a visit each; restored, `skip` cannot be read, the clinic is open again */
   async function reopened(label: string) {
@@ -958,29 +975,13 @@ describe('a Location that was not read before the reopening is corrected quietly
         [w.locations[0]?.id, (await visit(w.tenantId, fresh)).id, true, true],
       ].sort(),
     );
-    // staff are told in the app: one item for each booking, saying whether a reminder is missing
-    const told = await rows<{ booking_id: string; what: string }>(
-      `select i.booking_id, a.data ->> 'after_restore' as what
-         from platform.sync_attention_item i
-         join platform.audit_log a on a.entity_type = 'sync_attention_item' and a.entity_id = i.id
-          and a.action = 'unite.sync.attention.opened'
-        where i.tenant_id = $1 and i.kind = 'operation_conflict' and i.state = 'open'`,
-      [w.tenantId],
-    );
-    expect(told.map((x) => [x.booking_id, x.what]).sort()).toEqual(
+    // staff are told in the app of each changed booking; the new one has its reminder and needs nobody
+    expect(await told(w)).toEqual(
       [
         [(await visit(w.tenantId, x.first)).id, 'changed'],
         [(await visit(w.tenantId, x.stale)).id, 'changed'],
-        [(await visit(w.tenantId, fresh)).id, 'new'],
       ].sort(),
     );
-    expect(
-      await count(
-        'platform.workflow_run',
-        w.tenantId,
-        `entity_id = '${(await visit(w.tenantId, fresh)).id}'`,
-      ),
-    ).toBe(0);
     const later = appoint(x.first.ClinicId, 40);
     await arrive(w, later);
     cancelInUnite(later);
@@ -988,6 +989,122 @@ describe('a Location that was not read before the reopening is corrected quietly
     expect(sentTo(w, x.stale)).toEqual(['cancelled']);
     expect(sentTo(w, x.first)).toEqual([]);
     expect(sentTo(w, later)).toEqual(['cancelled']);
+  }, 120_000);
+
+  it('a visit first seen by a quiet poll gets its reminder, once, and no item; one that cannot be reminded gets the item; a reminder that then cannot go out makes a Task', async () => {
+    const { w, one, stale, second } = await reopened('fresh');
+    onList = undefined;
+    const fresh = appoint(one.clinic, 14);
+    const blocked = appoint(one.clinic, 20);
+    const soon = appoint(one.clinic, 1.8); // two hours before it is over already
+    const noNumber = appoint(one.clinic, 16, { PatientMobile: '' });
+    await arrive(w, fresh, blocked, soon, noNumber);
+    const ids = await Promise.all([fresh, blocked, soon, noNumber].map((a) => visit(w.tenantId, a)));
+    const [freshId, blockedId, soonId, noNumberId] = ids.map((v) => v.id);
+    expect(await told(w)).toEqual(
+      [
+        [(await visit(w.tenantId, stale)).id, 'changed'],
+        [soonId, 'new'],
+        [noNumberId, 'new'],
+      ].sort(),
+    );
+    const runs = await rows<{ entity_id: string; state: string; not_before: Date }>(
+      `select r.entity_id, r.state, i.not_before from platform.workflow_run r
+         join platform.work_item i on i.ref_id = r.id and i.state = 'ready'
+        where r.tenant_id = $1 and r.entity_id = any($2::uuid[])`,
+      [w.tenantId, ids.map((v) => v.id)],
+    );
+    expect(runs.map((r) => [r.entity_id, r.state, r.not_before.getTime()]).sort()).toEqual(
+      [ids[0], ids[1]].map((v) => [v?.id, 'waiting', (v?.starts_at.getTime() ?? 0) - 2 * HOUR]).sort(),
+    );
+    // it is still on the operator's list: nobody confirmed it to the patient
+    expect((await uniteChangesSinceRestore(t.db, w.tenantId)).map((c) => c.bookingId)).toContain(freshId);
+    await live(14);
+    expect(sentTo(w, fresh)).toEqual(['reminder']);
+    expect(sentTo(w, soon)).toEqual([]);
+    await root.query("update inbound.whatsapp_template set meta_status = 'PAUSED' where tenant_id = $1", [
+      w.tenantId,
+    ]);
+    await live(7);
+    expect(sentTo(w, blocked)).toEqual([]);
+    expect(await count('task.task', w.tenantId, `booking_id = '${blockedId}'`)).toBe(1);
+    expect(sentTo(w, fresh)).toEqual(['reminder']);
+    expect(sentTo(w, second)).toEqual([]); // the clinic lives on: its other visit is still ahead
+  }, 120_000);
+
+  it('the row that says a load wrote visits here is lost: a Location that was not read stays quiet, the one that was read is ordinary, and one that only got a visit from elsewhere too', async () => {
+    const { w, one, two, first, second } = await reopened('lostrow');
+    const c = await t.raw('postgres');
+    await c.query('set session_replication_role = replica');
+    const gone = await c.query(
+      "delete from platform.audit_log where tenant_id = $1 and action = 'unite.restore_loaded'",
+      [w.tenantId],
+    );
+    expect(gone.rowCount).toBe(2);
+    onList = undefined;
+    cancelInUnite(first);
+    cancelInUnite(second);
+    const range = { from: '2027-01-01 00:00', to: '2027-01-15 23:59' };
+    const quiet = (locationId: string) =>
+      t.db.withTenant(w.tenantId, (tx) => quietAfterRestore(tx, { locationId, window: 'near', range }));
+    expect(await quiet(one.id)).toBe(1);
+    expect(await quiet(two.id)).toBeNull();
+    // a Location no load wrote into, with a loaded visit that was moved there since
+    const other = uuidv7();
+    await c.query(
+      `insert into platform.location (tenant_id, id, name, country_code, time_zone, phone_country)
+       values ($1, $2, 'Branch new', 'AE', 'Asia/Dubai', 'AE')`,
+      [w.tenantId, other],
+    );
+    const move = 'update platform.booking set location_id = $1, version = version + $2 where id = $3';
+    const moved = (await visit(w.tenantId, second)).id;
+    await c.query(move, [other, 1, moved]);
+    expect(await quiet(other)).toBeNull();
+    await c.query(move, [two.id, -1, moved]);
+    await live(4);
+    expect((await visit(w.tenantId, first)).status).toBe('cancelled');
+    expect(sentTo(w, first)).toEqual([]);
+    expect(sentTo(w, second)).toEqual(['cancelled']);
+  }, 120_000);
+
+  it('a Location that was not read and has no working Unite connection is named a day after the reopening, once; not in maintenance, not when the operator opened it without Unite', async () => {
+    const look = (w: World) => t.db.withTenant(w.tenantId, (tx) => quietWithoutWatch(tx, clock.now()));
+    const connection = (w: World, state: string) =>
+      root.query('update platform.unite_connection set state = $1 where tenant_id = $2', [state, w.tenantId]);
+    const unbind = (w: World) =>
+      root.query("update platform.location_booking_connection set state = 'disabled' where tenant_id = $1", [
+        w.tenantId,
+      ]);
+    for (const off of [(w: World) => connection(w, 'disabled'), unbind]) {
+      const { w, one } = await reopened('dead');
+      expect(await look(w)).toEqual([]);
+      clock.advance(25 * HOUR);
+      expect(await look(w)).toEqual([]); // the watch of a working connection looks after it
+      await off(w);
+      expect(await look(w)).toEqual([]); // seen for the first time
+      clock.advance(23 * HOUR);
+      expect(await look(w)).toEqual([]);
+      clock.advance(HOUR);
+      expect(await look(w)).toEqual([{ locationId: one.id, hours: 24 }]);
+      clock.advance(HOUR);
+      expect(await look(w)).toEqual([]);
+    }
+    const w = await world('dead-named');
+    const locationId = w.locations[0]?.id as string;
+    await arrive(w, appoint(w.locations[0]?.clinic as string, 90));
+    const exportId = await takeExport(w);
+    await lose(w.tenantId);
+    await enter(w.tenantId);
+    await restore(w, exportId);
+    await unbind(w);
+    expect(await look(w)).toEqual([]);
+    clock.advance(25 * HOUR);
+    expect(await look(w)).toEqual([]); // still closed
+    await remindersDone(t.db, clock, w.tenantId);
+    await endMaintenance(t.db, { ...command(w.tenantId), acceptNotOnUnite: [locationId] });
+    expect(await look(w)).toEqual([]);
+    clock.advance(25 * HOUR);
+    expect(await look(w)).toEqual([]);
   }, 120_000);
 
   it('still quiet a day after the reopening: one ops alert for that Location, none for the one that was read', async () => {
