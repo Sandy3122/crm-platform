@@ -1134,16 +1134,17 @@ describe('stopped, repeated, or crossed by another command', () => {
     await restore(w, exportId);
     await read(w.tenantId);
     expect(await state(w.tenantId)).toEqual({ [id]: 'complete' });
-    // a run that stops at its first batch
-    let calls = 0;
+    // a run that stops at its first transaction after it began
     const dying = new Proxy(t.db, {
       get: (db, k: keyof Database) => {
         const f = db[k] as unknown;
         if (typeof f !== 'function') return f;
-        return (...x: unknown[]) =>
-          k === 'withTenant' && ++calls > 6
-            ? Promise.reject(new Error('the process died'))
-            : (f as (...y: unknown[]) => unknown).apply(db, x);
+        const go = (x: unknown[]) => (f as (...y: unknown[]) => unknown).apply(db, x);
+        if (k !== 'withTenant') return (...x: unknown[]) => go(x);
+        return async (...x: unknown[]) => {
+          if ((await unfinishedRestores(t.db, w.tenantId)).length > 0) throw new Error('the process died');
+          return go(x);
+        };
       },
     });
     await expect(
