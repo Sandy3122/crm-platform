@@ -529,6 +529,17 @@ these tables that turns out to be an old copy or pure working state, move it to 
 - [ ] Answers of an erased person are not exported and not loaded back. `first_touch_identifier` (advert and lead ids, no number) is
   checked through its Inquiry.
 - [ ] A row whose parent is missing in the target is counted and skipped, never invented.
+**Required here: a finished export stays whole, and no clinic is deleted on a broken one** (medium; found in the M12-22 audit, older than
+that branch, not built). A worker that lost its claim can still finish the file it is writing and overwrite one file of an export another
+worker has completed. The download and the restore refuse that file. Offboarding does not notice: step 4 and the start of the deletion
+(`src/platform/tenancy/offboarding.ts`, `manifestDigest`) compare only the checksum of the manifest, so a clinic could be deleted while its
+only export cannot be used.
+- [ ] Offboarding step 4 and the deletion itself (before anything is removed) read every file the manifest lists back on the server and
+  compare its size and checksum. A missing or different file is refused with a clear code of its own; nothing is changed or deleted.
+- [ ] Each attempt of an export writes under its own folder (or an equal protection), so a finished export is never changed: a test lets
+  a stale run finish its file after another worker completed the export, and every file still matches the manifest.
+- [ ] (low) A file left behind by a worker that crashed between writing it and checking whether its export had ended goes with the
+  cleanup of that export.
 Reviewers: isolation-auditor.
 
 ## M12-06a Export and restore 4: booking details, settings, access history

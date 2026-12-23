@@ -41,10 +41,8 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    Reminders, sends and automation stop (only the export work runs).
 3. **export**: queues the full export for that admin. When the worker has written it, the admin downloads the files
    in the app (or `GET /v1/exports/{id}` and its files) and computes the SHA-256 of `manifest.json`.
-   If the export ended `failed`, run this step again: it queues a new one. While it is `queued` or `running` the step only repeats the same
-   export. In a database that ran a release from before M12-22, an export whose retries were used up stayed `running` for ever, with its
-   files, and holds this step up. It is one when its work item (kind `tenant.export`, `ref_id` = the export) is `dead`: ask engineering to end
-   it, so that its files go too. Only development databases can have one; look once before the first clinic goes live.
+   If the export ended `failed`, run this step again: it queues a new one. While it is `queued` or `running` the step only repeats the
+   same export. An export that stays `running` for ever holds this step up: see "An export that stays `running`" in section 4.
 4. **confirm**: the admin sends you that checksum in the ticket. A different checksum is refused
    (`checksum_mismatch`) and recorded. A match starts the 30-day wait; the output shows the first day deletion is
    allowed.
@@ -96,4 +94,13 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
   listed (`Still connected`). If it is not, it was released but the record may be missing: write it in the ticket yourself.
 - The warnings `messaging.webhook_left_behind` and `leadads.unsubscribe_unconfirmed` (with a connection id) name a webhook or a Page
   subscription the platform could not take back: remove it in the Gallabox screen or in the Meta app.
+- **An export that stays `running`.** Up to M12-22 an export whose retries were used up kept the state `running`, with its files. Since then
+  such an export ends `failed` and its files go by themselves, so these rows can only come from before M12-22. Nothing was in production then:
+  only development and test databases can hold one. Look once before the first clinic goes live, as the database administrator (the
+  application's roles see one clinic at a time); this only reads and must return no row:
+  `select e.tenant_id, e.id from platform.tenant_export e join platform.work_item w on w.tenant_id = e.tenant_id and w.ref_id = e.id
+  and w.kind = 'tenant.export' where e.state in ('queued', 'running') and w.state not in ('ready', 'claimed');`
+  If it returns a row, the database is an old development or test one: do not go live on it, set up a new, empty one. Nobody edits
+  `platform.work_item` or `platform.tenant_export` by hand: the files would stay behind. A row found after go-live is a new defect: stop the
+  offboarding of that clinic and report the two ids.
 - There is no undo after step 5. Before step 5 there is no cancel command yet: ask engineering.
