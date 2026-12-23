@@ -47,9 +47,8 @@ export async function createTestDb(opts: { appPoolSize?: number } = {}): Promise
     eraser: role('crm_eraser', 1),
     connector: role('crm_connector', 1),
     deleter: role('crm_deleter', 1),
-    identityRemover: role('crm_identity_remover', 1),
   };
-  const db = new Database(config);
+  const db = new Database(config, { identityRemover: role('crm_identity_remover', 1) });
   const clients: pg.Client[] = [];
   return {
     name,
