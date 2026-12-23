@@ -734,7 +734,8 @@ How it works:
   saw the missing erasure (found while testing; E "erased while the move runs a second time").
 - **An erasure that was running when the maintenance began:** M12-02d closes it, and goes to `main` before this task (read on its
   branch, 1a84041b). With it every request that writes takes the lifecycle lock before it reads the
-  mode, so the start of maintenance waits for it, and an erasure is committed before that or refused with 503. The API route is the only way to erase, and a moved-out clinic
+  mode, so the start of maintenance waits for it, and an erasure is committed before that or refused with 503. The API route is the only way to erase, the record of it is written in that request (its
+  later job only deletes), and a moved-out clinic
   cannot leave maintenance or be offboarded before the new one was opened. So the list of erasures of the old clinic stands still from the start of its maintenance until the
   opening. The checks at the end of the move, in `read-unite` and at the opening are a second net; their tests call the erasing function itself, past the API.
   **The test of this for the erasure route is written when M12-02d is in `main`.**
@@ -744,7 +745,10 @@ How it works:
   and a WhatsApp message written before its last erasure wait and are asked again every hour (`inbound.held_without_erasure_key`); a new patient from Unite is left out and met again by
   every poll (`unite.held_without_erasure_key`), while known visits go on, so that a cancelled visit is not reminded; a first load waits as a whole. `read-unite` already refused
   (`erasure_key_missing`). A clinic that erased nobody works as before. (`unite-sync` "no erasure key", `lead-processing` "no erasure key", `erasure-raw-messages` 6, `unite-poll`
-  "no erasure key for a first load".) This reverses a tested choice of the hotfix before M9 (the sync went on without a key); its test was rewritten.
+  "no erasure key for a first load".) Nothing of this ends in the dead letters: a wait is not counted as a failure, so it has no limit of tries, and it ends by itself when the key is set.
+  Every line carries `reason_code` = `fingerprint_key_missing`, with ids and counts only: one alarm for all. A website gets its 202 as always, and the answers of a waiting entry are not
+  deleted after 30 days; nor is an unprocessed WhatsApp message. Waiting leads stand in the list of leads that need attention. (`form-submissions-api` "no erasure key", 39 days;
+  `lead-processing`, 13 tries.) Limit: Meta keeps a lead for 90 days; one that waits longer cannot be read there any more. A WRONG key is not noticed by a look-up, only by a move. This reverses a tested choice of the hotfix before M9 (the sync went on without a key); its test was rewritten.
 - The old clinic is read in transactions that can only read.
 - The first opening and `read-unite` ask the old clinic too. Something is missing: `erasures_not_copied`, and the refusal prints the move to run again.
 - Somebody erased after they were loaded: every later run is refused, `source_erased_during_move`. Until now a second run went through, with the person inside
@@ -763,7 +767,9 @@ comment says (check `not valid` first, index `concurrently`) before it is commit
 Dependency: the plan said M12-02d. The build began on M12-02c part 1 instead, because it changes that part's commands and 02d was still being built; it is merged after M12-02d, whose
 lock is what makes the old clinic's list of erasures stand still.
 Reviews of 8b738ad2 (2026-12-23): migration COMMIT; isolation SAFE TO MERGE; independent READY AFTER FIXES (no defect in the code; the points are worked in above).
-@@RUNS@@
+Runs, one suite at a time. Head 8100d974: 27 suites, green but one test each in `restore` and `restore-workflows`, which gave the move no erasure key; tests corrected in 1f5de45f, then green with
+proof A5. On 1f5de45f 13 of 13 deliberate breaks of the code were caught; one of them is the old order (copy first, look after), with which the ordering test fails. This round, on the code of
+f3862619: `retention`, `unite-sync`, `unite-poll`, `lead-processing`, `erasure-raw-messages`, `move-erasures`, `restore-unite-read` green; the four new no-key tests failed on the code before it.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
