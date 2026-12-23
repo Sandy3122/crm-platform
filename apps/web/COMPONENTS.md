@@ -549,12 +549,10 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Shared pieces touched: `FormSheet` takes `escapeDisabled` (Escape does not close it while a key shown once is on screen) and `SheetContent` passes `isKeyboardDismissDisabled` through; `ScreenFrame` (`nav/frame.tsx`) turns the page crumb into the way back to the list, followed by a plain "Details" crumb, when the address holds `?endpoint=` or `?client=` (an id only, never a name).
 - Tests: `src/screens/settings/webhooks-rules.test.ts`, `api-usage-rules.test.ts` (unit); `tests/settings-webhooks.spec.ts` (4 browser tests, run at the milestone close) with the mocks in `tests/support/webhooks.ts`.
 
-### Settings > Developers > API clients: register a service client (M12-25b)
+### Settings > Developers > API clients: the client's panel (M12-25b)
 
-- New files in `src/screens/settings/`: `clients-rules.ts` (the pasted key check, the roles a client or a person may be offered, the key state), `clients-data.ts` (the reads and writes), `clients-form.tsx` (one sheet: register, or give a role to a client that has none), `clients-panel.tsx` (the client's id, key and roles at the top of its page, with "Stop the old key now" and "Disable"). `api-usage.tsx` gets the Register button and the panel; `team-role-rows.tsx` leaves out the role made for programs.
-- Source: project code on existing pieces (`SettingsPage`, `RecordSection`, `FormSheet`, `SheetForm`, `FormField`, `SelectField`, `ConfirmDialog`, `CopyValue`, `Note`, `Textarea`). No new package and no 21st.dev component.
-- Rules kept: the pasted key lives only in the sheet's state (no storage, address, title or log) and a private key is refused before it is sent and cleared; the client id and the thumbprint are not secret.
-- Not on the screen: a new key and a change of role (the operator program `tools/ops/register-client.mjs` does them: `ACTION=new-key`, `ACTION=change-role`).
-- Bundle cost: not measured yet (see the task entry).
-- Tests: `clients-rules.test.ts` (unit); `tests/settings-clients.spec.ts` (8 browser tests, run at the milestone close) with `tests/support/clients.ts`; `test/role-marks-client-register.test.ts` (backend, 2).
-
+- New files in `src/screens/settings/`: `clients-rules.ts` (the roles a person may be offered, the key state), `clients-data.ts` (a client's roles and the two actions), `clients-panel.tsx` (the client's id, key and roles at the top of its page, with "Stop the old key now" and "Disable"). `api-usage.tsx` shows the panel; `team-role-rows.tsx` leaves out the role made for programs.
+- Source: project code on existing pieces (`SettingsPage`, `RecordSection`, `ConfirmDialog`, `CopyValue`, `Note`). No new package and no 21st.dev component.
+- Not on the screen: registering a client, a new key and a change of role. The operator program `tools/ops/register-client.mjs` does them (`ACTION=new-key`, `ACTION=change-role`); the form is kept on the local branch `m12-25b-full-form` (562.39 kB, over the limit).
+- Bundle cost (gzip, production build): all JavaScript 559.2 kB of the 560 kB limit (557.71 kB before); entry chunk 91.38 kB.
+- Tests: `clients-rules.test.ts` (unit); `tests/settings-clients.spec.ts` (5 browser tests, run at the milestone close) with `tests/support/clients.ts`; `test/role-marks-client-register.test.ts` and `test/ops-register-client.test.ts` (backend).
