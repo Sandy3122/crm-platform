@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import type { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { composeApi } from '../src/app/compose.ts';
-import { clearEarlierErased } from '../src/app/message-erasure.ts';
+import { clearEarlierErased, senderErasedAt } from '../src/app/message-erasure.ts';
 import { composeWorkerRuntime } from '../src/app/worker.ts';
 import {
   addContactPoint,
@@ -808,5 +808,36 @@ describe('5 people erased before this existed', () => {
     expect(res[0]?.error).toBeDefined();
     expect(res[1]).toMatchObject({ rawMessages: 5 });
     for (const id of ids) expect((await entry(id))?.payload).toEqual(BLANK);
+  });
+});
+
+// last: it moves the clock past the session of the tests above
+describe('6 no erasure key configured', () => {
+  it('a message that may be from before an erasure waits, and is blanked when the key is back; one written later goes on', async () => {
+    const p = await patient('Marrowby early');
+    const late = body(p.digits, 'Marrowby late');
+    clock.advance(MIN);
+    await erase(p.contactId);
+    await drain();
+    clock.advance(MIN);
+    const other = newDigits();
+    const withKey = worker.inbound.erasedAt;
+    worker.inbound.erasedAt = senderErasedAt(undefined);
+    try {
+      await hook(late);
+      await hook(body(other, 'Marrowby new'));
+      logs.length = 0;
+      await drain('b');
+      expect((await entry(late.id))?.processed).toBe(false);
+      expect(await contactsOn(p.digits)).toEqual([]);
+      expect(await contactsOn(other)).toHaveLength(1);
+      expect(logs.filter((l) => l.includes('inbound.held_without_erasure_key'))).toHaveLength(1);
+    } finally {
+      worker.inbound.erasedAt = withKey;
+    }
+    clock.advance(60 * MIN);
+    await drain('b');
+    expect(await entry(late.id)).toMatchObject({ payload: BLANK, processed: true });
+    expect(await contactsOn(p.digits)).toEqual([]);
   });
 });
