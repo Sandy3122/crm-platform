@@ -118,7 +118,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 1 | `tools/checks/db-catalog.ts`: `provisioner_create` on `platform.tenant`, `check` from `'true'` to `(state = 'provisioning'::text)` | M12-08 (yes, 2026-12-22) | The release gate holds the exact policy text; the tighter policy fails it |
 | 2 | `tools/checks/db-catalog.ts`: the entries for removing identities that no tenant and no operator uses (a narrow role or policy on `iam.identity`, `identity_email`, `identity_tenant`, `identity_credential`, `login_challenge`, `webauthn_challenge`). The exact lines are proposed in the task's pull request | M12-09 (yes, 2026-12-22) | These tables are shared and have no tenant_id; no role may delete from them today |
 | 3 | Send `erased`, `merged` and `removed_from_scope` (id only) also to clients limited to a Location | M12-11, last step (yes, 2026-12-22) | PADR-043 says entries a client cannot see are skipped; this is an exception to it. Without it such a partner is never told to delete its copy. Everything else in M12-11 goes on |
-| 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | Not needed: M12-15 made room (557.8 of 560 kB), and the limit is unchanged. Only 2 kB is left, so M12-25 needs room; the owner may want the check to look at the real first load of the start page (a proposal, not built) |
+| 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | Not needed: M12-15 made room (557.8 of 560 kB), and the limit is unchanged. Only 2 kB is left, so M12-25b needs room; the owner may want the check to look at the real first load of the start page (a proposal, not built) |
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
 
@@ -1320,7 +1320,7 @@ Checked on the built files: start page, today, inbox, contacts, calendar, report
 (three screens throw on the crude test answer in both builds); every JS and CSS file is in the service worker's precache list, and its only route is the navigation fallback.
 
 What it costs, openly: the start page's real first load (all JavaScript it fetches, gzip) grows by about 7.4 kB (242.4 to 249.8), the team page by about 10 kB (224.5 to 234.4), the API usage page by 3 kB and the webhook page by 1.4 kB.
-Only 2.2 kB of the 560 kB is left, so M12-25 (a new screen) needs room, and the next screen will not fit without a new way to make room.
+Only 2.2 kB of the 560 kB is left, so M12-25b (a new screen) needs room, and the next screen will not fit without a new way to make room.
 A proposal for the owner, not built: check the real first load of the start page (and of the biggest screens) instead of the entry file and the sum of all files. That check would show what a person waits for; the sum of all files
 mostly shows how many small files there are. It needs a change to the measuring, which this task does not make.
 
