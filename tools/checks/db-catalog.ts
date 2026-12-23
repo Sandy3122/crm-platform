@@ -15,6 +15,7 @@ const APP_ROLES = [
   'crm_eraser',
   'crm_connector',
   'crm_deleter',
+  'crm_identity_remover',
 ] as const;
 const SKIP_SCHEMAS = ['pg_catalog', 'information_schema', 'graphile_migrate', 'pg_toast'];
 
@@ -241,6 +242,15 @@ const DELETER_KEPT = [
   'platform.retention_hold',
   'platform.tenant_offboarding_event',
 ];
+
+// Removal of unused sign-ins (M12-09, owner-approved 2026-12-22): the only role that deletes an identity or a sign-in link.
+// It reads ids, the issuer and the tenant's state, never an address; what it may delete is bounded by two triggers and the
+// foreign keys (test/unused-identities.test.ts).
+const IDENTITY_REMOVER: Record<string, { select: string[]; delete: boolean }> = {
+  'iam.identity': { select: ['id', 'issuer'], delete: true },
+  'iam.identity_tenant': { select: ['identity_id', 'sign_in_tenant'], delete: true },
+  'platform.tenant': { select: ['id', 'state'], delete: false },
+};
 
 // Append-only for the application: no UPDATE or DELETE (PADR-030 Stage 03, PADR-042).
 const APPEND_ONLY = [
@@ -612,6 +622,25 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
         await db.query(`select has_table_privilege('crm_deleter', $1::regclass, 'DELETE') as h`, [tableId])
       ).rows[0].h;
       if (deleterDelete !== deleterShould) fail(`${tableId}: crm_deleter DELETE=${deleterDelete}`);
+      // identity remover: only the listed columns, DELETE only where listed, never insert or update (M12-09)
+      const removerAllowed = IDENTITY_REMOVER[tableId] ?? { select: [], delete: false };
+      const remover = (
+        await db.query<{ del: boolean; ins: boolean; upd: boolean; sel: string[] }>(
+          `select has_table_privilege('crm_identity_remover', $1::regclass, 'DELETE') as del,
+                  has_any_column_privilege('crm_identity_remover', $1::regclass, 'INSERT') as ins,
+                  has_any_column_privilege('crm_identity_remover', $1::regclass, 'UPDATE') as upd,
+                  array(select a.attname from pg_attribute a
+                         where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped
+                           and has_column_privilege('crm_identity_remover', a.attrelid, a.attnum, 'SELECT')
+                         order by a.attname)::text[] as sel`,
+          [tableId],
+        )
+      ).rows[0];
+      if (remover?.del !== removerAllowed.delete)
+        fail(`${tableId}: crm_identity_remover DELETE=${remover?.del}`);
+      if (remover?.ins || remover?.upd) fail(`${tableId}: crm_identity_remover has INSERT or UPDATE`);
+      if (remover?.sel.join() !== [...removerAllowed.select].sort().join())
+        fail(`${tableId}: crm_identity_remover SELECT=${remover?.sel.join()}`);
       // provisioner creates rows but never reads tenant data. platform.plan is the plan catalogue (PADR-097), not
       // tenant data: the override guard on platform.tenant_plan reads it as the writer.
       if (t.name !== 'platform.tenant' && t.name !== 'iam.identity' && t.name !== 'platform.plan') {
