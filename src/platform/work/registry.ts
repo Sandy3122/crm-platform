@@ -112,6 +112,11 @@ export interface WorkKind {
    * `movedOutByItem` (M12-07): an item may be enqueued with `runsWhenMovedOut`, and then runs in maintenance and while
    * offboarding. Only for clean-up a clinic that was moved to another tenant still owes: it never leaves that state, so
    * "wait until maintenance ends" would mean never. The handler must check the mark again itself.
+   * `maintenanceByItem` (M12-02d, PADR-100): an item may be enqueued with `runsInMaintenance`; every other item of the kind is held as
+   * `maintenance` says. Only `tenant.export`, and only for the export the operator's move command asks for.
+   * `besideExport` (PADR-100 point 3): required for every kind that can run in maintenance. `harmless`: it writes nothing an export
+   * holds, so it may run while the export of a move is written. `counts`: such an export is made again. What runs in
+   * maintenance is a closed list: a kind is added to it only with a recorded decision.
    */
   pause: {
     maintenance: PauseBehaviour;
@@ -119,6 +124,8 @@ export interface WorkKind {
     suspendedByItem?: true;
     offboarding?: PauseBehaviour;
     movedOutByItem?: true;
+    maintenanceByItem?: true;
+    besideExport?: 'harmless' | 'counts';
   };
   retry: { maxAttempts: number; baseDelayMs: number; maxDelayMs: number };
   leaseMs: number;
@@ -221,7 +228,11 @@ export function validateKind(k: WorkKind): string[] {
   if (k.timeoutMs <= 0 || k.leaseMs <= k.timeoutMs) p.push(`${k.name}: lease must exceed the timeout`);
   if (k.expiry.kind === 'never' && k.expiry.reason.trim().length < 10)
     p.push(`${k.name}: say why it never expires`);
-  if (k.pool === 'e' && k.pause.maintenance === 'run') p.push(`${k.name}: AI work never runs in maintenance`);
+  const inMaintenance =
+    k.pause.maintenance === 'run' || k.pause.maintenanceByItem === true || k.pause.movedOutByItem === true;
+  if (k.pool === 'e' && inMaintenance) p.push(`${k.name}: AI work never runs in maintenance`);
+  if (inMaintenance && k.pause.besideExport !== 'harmless' && k.pause.besideExport !== 'counts')
+    p.push(`${k.name}: it can run in maintenance: say what it does beside an export (besideExport)`);
   if (Array.isArray(k.deliverPermission) && k.deliverPermission.length === 0)
     p.push(`${k.name}: deliverPermission lists no permission`);
   return p;
