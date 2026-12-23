@@ -32,6 +32,7 @@ import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
+import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
 
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1203' };
@@ -133,7 +134,7 @@ describe('the operator commands, as an operator runs them', () => {
       registry,
     });
     await writeExports();
-    const name = `exports/${exportId}/manifest.json`;
+    const name = await exportFileKey(files, tenantId, exportId, 'manifest.json');
     const m = JSON.parse((await files.get(tenantId, name)).toString('utf8')) as ExportManifest;
     const later = EXPORTED_SINCE.flatMap((c) => [...c.tables]);
     const gone = EXPORT_SOURCES.filter((s) => s.table && later.includes(s.table)).map((s) => s.entity);
@@ -148,7 +149,7 @@ describe('the operator commands, as an operator runs them', () => {
       [exportId, body.toString('utf8')],
     );
     const served = row.rows[0]?.manifest as ExportManifest;
-    await confirmReceipt(t.db, { ...actor, sha256: manifestDigest(served) });
+    await confirmReceipt(t.db, { ...actor, files, sha256: manifestDigest(served) });
 
     const r = await run('offboard-tenant', ['delete', '--tenant', tenantId]);
     expect(r.code, r.out).toBe(0);
