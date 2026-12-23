@@ -134,15 +134,17 @@ tags:
 
       What is sent: a POST with a JSON body `{ type, timestamp, data }`. `data` is the entry as `GET /v1/changes` shows it to the
       endpoint's service client at the moment of sending; what that client may not see then is not sent. `type` is
-      `<resource_type>.<change_type>`. Changes with the origin `restore`, `migration` or `import` are only in the feed.
+      `<resource_type>.<change_type>`. Changes with the origin `restore`, `migration`, `import` or
+      `parameter_change` are only in the feed.
 
 
       What the receiver does: verify `webhook-signature` against every key it trusts, answer 2xx within 15 seconds, and ignore a
-      `webhook-id` it has seen, because a delivery can arrive twice and in another order. A redirect is not followed and counts as a
-      failure. A failed delivery is tried 10 times over about 3 days with the same `webhook-id`. 429, 502, 503 and 504 slow the
-      endpoint down (`Retry-After` is respected). 410 turns it off. At most 2 requests at a time and about 5 a second go to one
+      `webhook-id` it has seen, because a delivery can arrive twice. Deliveries can also arrive in another order: keep the newest `version` of a record. A redirect is not followed and counts as a
+      failure. A failed delivery is tried 10 times over about 3 days with the same `webhook-id`. 429, 502, 503 and 504 only slow the
+      endpoint down (`Retry-After` is respected); they do not make it `failing`. A receiver that needs 5 seconds or more gets one
+      request at a time. 410 turns it off. At most 2 requests at a time and about 5 a second go to one
       endpoint. While the clinic is suspended or in maintenance nothing is sent; it follows afterwards, and what is older than 30
-      days is left out.
+      days is left out. After a gap, a pause or a long hold, read the feed from your last cursor.
   - name: Saved views
     description: >
       A name and a filter spec for one entity type, never materialized rows. Running a saved view means calling
