@@ -884,7 +884,7 @@ Known limit: a file that an export run is still writing when the clean-up looks 
 clinic is deleted. No list names it, and nobody can download it.
 
 ## M12-06a Export and restore 4: booking details, settings, access history
-Status: in review (Claude Code; branch `m12-06a-export-booking-settings-access`) · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023
+Status: done 2026-12-23 (Claude Code; branch `m12-06a-export-booking-settings-access`; isolation audit: safe to merge; independent review: ready) · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023
 Steps: sources and sinks for `booking_details` and `settings`; `access_history` is exported and never loaded (a new reason in the
 restore report). Sign-in and network rules of a live tenant are never overwritten.
 Tests: B = `test/restore-booking-settings.test.ts` (real export, load, booking commands and HTTP), S = `test/restore-stopped.test.ts` (stops at every type).
