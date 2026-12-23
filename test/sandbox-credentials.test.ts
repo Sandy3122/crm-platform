@@ -11,6 +11,7 @@ import { loadConfig } from '../src/platform/config/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { createLogger } from '../src/platform/log/index.ts';
+import { freezeTenant, offboardingStatus, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
 import { createTestDb, makeSandbox, type TestDb } from './support/db.ts';
 import { bearerCall, type Client, postToken, registerClient, tokenForm } from './support/service-client.ts';
 import { makeKey, TOKEN_ENDPOINT_URL } from './support/service-client-keys.ts';
@@ -133,4 +134,19 @@ it('each token reads its own records, and gets the answer of an unknown id for t
       expect(crossed, type).toEqual(await get(uuidv7()));
     }
   }
+});
+
+// Last in this file: it ends the sandbox above. Owner decision 14 of M12: a reset is an offboarding and a new sandbox.
+it('a reset: the old sandbox’s client is refused from the freeze, and the new one’s works with the same key', async () => {
+  const actor = { tenantId: sandbox.tenantId, operator: 'ops.handle', ticket: 'OPS-1219', clock };
+  await requestOffboarding(t.db, actor);
+  await freezeTenant(t.db, actor);
+  const old = await postToken(api, tokenForm(sandbox.client, clock.now()));
+  expect(old.status).toBe(401);
+  // the 30 days of an offboarding hold for a sandbox too
+  expect(await offboardingStatus(t.db, sandbox.tenantId)).toMatchObject({ step: 2 });
+  const next = await side('Same key sandbox 2', 'sandbox');
+  const res = await bearerCall(api, await mint(next.client), 'GET', `/v1/contacts/${next.ids.contacts}`);
+  expect(res.status).toBe(200);
+  expect(decodeJwt(await mint(clinic.client)).tenant_id).toBe(clinic.tenantId);
 });
