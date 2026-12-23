@@ -9,8 +9,9 @@
 // "Open" compares what was released with what was confirmed, never the order of two rows: a release that goes on after a
 // confirmation names more connections than were confirmed, and the gap is open again.
 //
-// The target of a move opens only when one of three things is recorded here: everything was released and the gap was confirmed;
-// everything was given up by name; or the old clinic had nothing to release. No row at all means that nobody ran the release,
+// The target of a move opens for the first time only when one of three things is recorded here: everything was released and the gap
+// was confirmed; everything was given up by name; or the old clinic had nothing to release. What was given up and is still
+// connected in the old clinic must be named once more. Later maintenance of the same tenant is not concerned. No row at all means that nobody ran the release,
 // and an opened target could never get the number any more: it would stay with the closed old clinic until its deletion.
 import { type AuditValue, audit } from '../audit/index.ts';
 import type { TenantTx } from '../db/index.ts';
@@ -86,25 +87,49 @@ export type OpeningRefusal =
   /** something was released for this tenant, and nobody has confirmed the gap of all of it */
   | 'connection_gap_open'
   /** nobody has run release-connections: the old clinic may still hold its number and its Page */
-  | 'connections_not_released';
+  | 'connections_not_released'
+  /** given up by name, but the old clinic still has it: opened now, it stays there until the old clinic's offboarding (ids: which) */
+  | 'given_up_still_connected';
 
-/** Of the target of a move that was not cancelled: the old clinic's id. Null for every other tenant. */
-export async function moveSourceIn(tx: TenantTx): Promise<string | null> {
-  const t = await tx.db
-    .selectFrom('platform.tenant')
-    .select(['move_source', 'moved_out_at'])
-    .executeTakeFirst();
-  return t?.moved_out_at === null ? t.move_source : null;
+/** The numbers and Pages the transaction's tenant has now. */
+export async function liveConnectionsIn(tx: TenantTx): Promise<Set<string>> {
+  const whatsapp = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select('id')
+    .where('status', '<>', 'removed')
+    .execute();
+  const pages = await tx.db
+    .selectFrom('inbound.meta_page_connection')
+    .select('id')
+    .where('status', 'in', ['active', 'paused'])
+    .execute();
+  return new Set([...whatsapp, ...pages].map((r) => r.id));
 }
 
-/** Why the transaction's tenant may not be opened yet, or null. Only the target of a move is ever refused. */
-export async function openingRefusal(tx: TenantTx): Promise<OpeningRefusal | null> {
-  if ((await moveSourceIn(tx)) === null) return null;
+/** What the opening knows about the old clinic: read before, because one transaction sees one tenant. It can only get less. */
+export interface OldClinic {
+  live: ReadonlySet<string>;
+  /** connections the operator named: they may stay with the old clinic */
+  accepted: readonly string[];
+}
+
+/** Why the transaction's tenant, the target of a move that was never opened since, may not be opened yet; or null. */
+export async function openingRefusal(
+  tx: TenantTx,
+  old: OldClinic,
+): Promise<{ code: OpeningRefusal; ids: string[] } | null> {
   const gap = await connectionGapIn(tx);
-  if (gap === null) return (await rowsOf(tx, GAP_NONE)).length === 0 ? 'connections_not_released' : null;
+  if (gap === null)
+    return (await nothingToRelease(tx)) ? null : { code: 'connections_not_released', ids: [] };
   const givenUp = [...gap.whatsapp, ...gap.pages].every((id) => gap.left.includes(id));
-  return givenUp || gap.confirmedAt !== null ? null : 'connection_gap_open';
+  if (!givenUp && gap.confirmedAt === null) return { code: 'connection_gap_open', ids: [] };
+  const behind = gap.left.filter((id) => old.live.has(id) && !old.accepted.includes(id));
+  return behind.length > 0 ? { code: 'given_up_still_connected', ids: behind } : null;
 }
+
+/** Whether a release looked and found that the old clinic had no number and no Page. */
+export const nothingToRelease = async (tx: TenantTx): Promise<boolean> =>
+  (await rowsOf(tx, GAP_NONE)).length > 0;
 
 async function rowsOf(tx: TenantTx, action: GapAction): Promise<Record<string, unknown>[]> {
   const rows = await tx.db
@@ -129,12 +154,19 @@ const modeChanges = async (tx: TenantTx): Promise<number> =>
 export async function startOpening(
   tx: TenantTx,
   i: { at: Date; operator: string; ticket: string; correlationId: string },
-): Promise<OpeningRefusal | null> {
-  const source = await moveSourceIn(tx);
-  if (source === null) return null;
-  const refused = await openingRefusal(tx);
+  move: { source: string; modeChanges: number },
+  old: OldClinic,
+): Promise<{ code: OpeningRefusal; ids: string[] } | null> {
+  // opened by somebody else since the move was looked at: this is no first opening any more
+  if ((await modeChanges(tx)) !== move.modeChanges) return null;
+  const refused = await openingRefusal(tx, old);
   if (refused === null)
-    await recordGap(tx, OPENING, { ...i, source }, { mode_changes: await modeChanges(tx) });
+    await recordGap(
+      tx,
+      OPENING,
+      { ...i, source: move.source },
+      { mode_changes: move.modeChanges, left_behind: old.accepted.filter((id) => old.live.has(id)) },
+    );
   return refused;
 }
 

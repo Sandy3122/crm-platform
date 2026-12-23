@@ -48,8 +48,8 @@ import {
   connectionGapIn,
   GAP_NONE,
   GAP_STARTED,
+  nothingToRelease,
   openingBegun,
-  openingRefusal,
   recordGap,
 } from '../tenancy/connection-gap.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
@@ -619,7 +619,7 @@ async function releaseAll(d: ConnectionMoveDeps, i: ReleaseInput): Promise<Relea
       const row = { ...i, source: i.from, at: clock.now(), correlationId };
       if (live.length > 0 && (await openingBegun(tx))) throw new ConnectionMoveRefused('opening_begun');
       if (gap === null && live.length === 0 && byHand.length === 0) {
-        if ((await openingRefusal(tx)) !== null) await recordGap(tx, GAP_NONE, row, {});
+        if (!(await nothingToRelease(tx))) await recordGap(tx, GAP_NONE, row, {});
         return;
       }
       if (now.length === 0 && cloud.length === 0 && leaving.length === 0) return;
