@@ -333,7 +333,8 @@ connections; the dry run prints them.
      list to the clinic.
 
    It reads the export that was loaded, so it works only after a move that said "Done" (`move_unfinished` before). `move_export_unknown`: run the same move again.
-   `export_mismatch`: the files of that export are damaged; get them back, or go on without Unite as under "Still NOT bound".
+   `export_mismatch`: the files of that export are damaged; get them back, or go on without Unite as under "Still NOT bound". Without the files no visit can be tied to Unite. So a connection
+   made in Settings brings **all** visits of the last 30 days a second time, without a message to a patient, and coming visits hold the binding back until they are over.
 
    Then run `read-unite` (2b). If that says the credential was refused, run this step again with `--keys --new-keys`.
 2. `prepare-keys --keys --confirm`: stores and checks the WhatsApp keys and the Page token of the new tenant. The old clinic keeps everything.
