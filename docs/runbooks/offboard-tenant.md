@@ -16,9 +16,13 @@ Every command is a dry run (it only shows where the tenant stands) until you add
 - **`delete` must use the same secret store as the API and the worker.** With another one it finds nothing, prints 0 and ends as done, while
   the clinic's keys stay in the real store. Nothing warns about it: compare the settings before step 5.
 - On a development machine (the store is a file): stop the API and the worker before `delete`, or run `delete` again afterwards. Two processes
-  that write the file at the same moment can bring a removed key back or lose a new one.
+  that write the file at the same moment can bring a removed key back, or lose a new key of **any** clinic in that file: a connection whose
+  key is lost must be connected again. A build from before M12-06c cannot read the new entries of this file: after going back to one, connect again.
 
 ## 2. Before the first deploy with this release
+
+The production secret store must exist, and the operations host must use the same one as the API and the worker; until then no clinic can be
+deleted there (section 1). It stands in the pending table of `docs/status/PROJECT_STATUS.md`, row "First partner, public address for the API docs, production secret store".
 
 Two roles, `crm_deleter` (deletes the clinic's rows) and `crm_identity_remover` (M12-09, removes the sign-ins nobody uses any more),
 are made by the role bootstrap (`npm run db:bootstrap`; `npm run setup:dev` in development), never by a migration. In every
@@ -120,6 +124,8 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
   command on a host with the API's secret store settings.
 - `Stopped at: secret_store`: the store did not answer when it was asked, at the very end, to remove everything of the clinic. The rows and files are
   gone, the clinic is not yet a tombstone. Check the store and run `delete` again.
+- `late_secrets_left`: `delete` was run again on a clinic that is **deleted already**, and the store did not answer. The deletion itself is finished; only a key
+  that came in late could still be in the store. Check the store and run `delete` again.
 - **A key that reaches the store after that last call** is not seen by the run. It needs a request that hung since before the freeze, or a store whose list is
   a few minutes behind (AWS says up to five). **Run `delete` again** on the deleted clinic, ten minutes later or whenever in doubt (the log line
   `webhook.key_left_in_store` is a reason): it clears the store once more and prints how many there were. It changes nothing else but the sign-ins that were busy.

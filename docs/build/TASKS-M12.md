@@ -1099,7 +1099,7 @@ after the last coming visit"). The visits are then twice in the calendar and in 
 Reviewers: isolation-auditor (`feaeeb47`: safe to merge, no finding; `684e4ae3`: safe to merge), independent-reviewer (`feaeeb47` and `684e4ae3`: ready). This closes the export gap.
 
 ## M12-06c Late secrets: two small gaps when a clinic is deleted
-Status: in progress 2026-12-23 (Claude Code; part 1, M12-12b-F1, on branch `m12-06c-secrets-of-a-clinic`: built, tests written and not run yet; part 2, M12-07-F1, to do) · Depends on: M12-06b · Migration: part 1 no; part 2 yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
+Status: in progress 2026-12-23 (Claude Code; part 1, M12-12b-F1, on branch `m12-06c-secrets-of-a-clinic`: built and tested 2026-12-24, isolation audit and independent review done; part 2, M12-07-F1, to do) · Depends on: M12-06b · Migration: part 1 no; part 2 yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
 **M12-07-F1, a late connection row in a deleted clinic** (from M12-07): a worker process that dies right after it saved a WhatsApp or Meta
 connection, with the whole deletion finished between its two questions, leaves a connection row and its active route in a deleted clinic.
 Steps: two read grants for `crm_connector`: `state, moved_out_at` of `platform.tenant` (`id, kind` are there since 000078) and `id, state, attempt` of
@@ -1112,22 +1112,23 @@ this role must not have; use a plain read. The lifecycle lock still makes "the c
 was gone and the request's own removal leaves one secret in the store. It signs nothing. Until now the store did not know whose a secret is.
 Steps: the store is told the clinic with every new secret and keeps it **beside** the reference; one call per store, `removeAllOf`, removes everything of a clinic; the
 deletion makes it last, when no row names a secret any more and just before the tombstone. The AWS store that comes later must do the same (contract in `src/platform/secrets/index.ts`).
-The same call covers a crash between the store and the commit in the WhatsApp, Meta and Unite routes. Tests: X = `test/offboarding-outside.test.ts`, S = `test/secrets.test.ts`.
-- [ ] After an offboarding the store holds nothing of the clinic, also when a secret had no row; another clinic keeps everything. (X "a secret no row names goes too"; S "everything of one tenant goes")
-- [ ] A store that fails at this last call stops the deletion as `secret_store`: no tombstone, nothing after it runs, the next run finishes. (X "a store that fails at this last call")
-- [ ] Without a secret store the deletion is refused (`secrets_unavailable`), a dry run too, and nothing is touched. (X "without a secret store the deletion is refused"; the command itself: `test/export-move-cli.test.ts` "offboard-tenant delete, dry run")
-- [ ] `delete` run again on a deleted clinic clears the store again. (X "a secret that reached the store after the last call")
-- [ ] The report and the offboarding record hold counts only, never a secret or a reference. (X "a secret no row names goes too")
+The same call also removes a key left by a crash between the store and the commit in the WhatsApp, Meta and Unite routes, but only when the clinic is deleted: until then such a key stays in the store. Tests: X = `test/offboarding-outside.test.ts`, S = `test/secrets.test.ts`.
+- [x] After an offboarding the store holds nothing of the clinic, also when a secret had no row; another clinic keeps everything. (X "a secret no row names goes too"; S "everything of one tenant goes")
+- [x] A store that fails at this last call stops the deletion as `secret_store`: no tombstone, nothing after it runs, the next run finishes. (X "a store that fails at this last call")
+- [x] Without a secret store the deletion is refused (`secrets_unavailable`), a dry run too, and nothing is touched. (X "without a secret store the deletion is refused"; the command itself: `test/export-move-cli.test.ts` "offboard-tenant delete, dry run")
+- [x] `delete` run again on a deleted clinic clears the store again; when the store fails there, the refusal is `late_secrets_left` and the command says that the clinic is deleted already. (X "a secret that reached the store after the last call"; the words: `test/unused-identities.test.ts` "a dry run, then the run")
+- [x] The report and the offboarding record hold counts only, never a secret or a reference. (X "a secret no row names goes too")
 Choices of the coordinator (not of the owner; reversible):
 - **The clinic is beside the reference, not in it.** The plan said "the clinic in every new reference" and "nothing under the tenant's prefix". The check on `platform.webhook_key.secret_ref`
   (migration 000077) allows only `sec_webhook_key_` and 32 hex characters, so a new form needs a migration, and the webhook key is the very secret of this gap. The words of the first criterion changed with it.
 - No secret store means no deletion, so **no clinic can be deleted in production before the AWS store exists** (runbook `offboard-tenant.md`; first-deployment list in `PROJECT_STATUS.md`).
-Known limits: two processes that write the development file at the same moment can bring a removed secret back or lose a new one (older than this task; runbook). A write that reaches the store after the last call is not seen by that run; the operator step is "run `delete` again" (runbook). A secret stored before this task has no clinic: it goes through the row that
+Known limits: two processes that write the development file at the same moment can bring a removed secret back or lose a new one, of any clinic (older than this task; runbook). A build from before this task cannot read the new entries of the development file:
+after going back to one, connect again there (runbook). If the record `offboarding.secrets_removed` cannot be saved after the store was cleared, the count is lost: the next run finds nothing and records 0. A write that reaches the store after the last call is not seen by that run; the operator step is "run `delete` again" (runbook). A secret stored before this task has no clinic: it goes through the row that
 names it, as before, and one without a row stays. That can only be in a developer's file: the only store of today refuses production.
 **Follow-up M12-06c-F1, a WhatsApp connect that waited for a configured worker** (found by reading, not shown by a test; to do, blocks nothing): a worker without the provider settings
 keeps the key pair and asks for a retry, so that a configured worker can take it (`src/platform/messaging/settings.ts`, `connection_deps_unavailable`). Every claim raises `attempt`, so that worker
 takes the request for a crashed one, removes the pair and ends it as `provider_failed`. It fails visibly and nothing is left behind, but staff must connect again.
-- [ ] A connect that only waited for a configured worker is carried out by it; one that really crashed is still reconciled and never connected twice.
+Done when: a connect that only waited for a configured worker is carried out by it, and one that really crashed is still reconciled and never connected twice.
 Reviewers: isolation-auditor, independent-reviewer; part 2 also migration-reviewer.
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
