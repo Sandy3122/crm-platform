@@ -2,6 +2,8 @@
 // pools and real HTTP to receivers on this machine. The clock of `paused` and the purge: test/webhook-clock-purge.test.ts.
 import { WebhookAsymmetric } from 'standardwebhooks';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildPermissionCatalogue } from '../src/app/compose.ts';
+import { feedRules } from '../src/app/feed-rules.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { createWebhookEgress } from '../src/platform/egress/index.ts';
@@ -47,6 +49,8 @@ beforeAll(async () => {
   rig = webhookRig(t, clock, [one, two], { 'inside.example.com': ['10.0.0.5'] });
   api = await startApi(t.db, clock, {
     registry: rig.registry,
+    feedRules,
+    permissions: buildPermissionCatalogue(),
     rateLimit: BIG,
     webhookEndpoints: { egress: createWebhookEgress({ clock, testSeams: PUBLIC }), secrets: rig.secrets },
     logSink: (l) => logs.push(l),
@@ -347,6 +351,25 @@ describe('replay', () => {
     expect(await rig.deliveries(s.tenant, e.id)).toMatchObject([
       { state: 'dropped', error: 'not_subscribed' },
     ]);
+  });
+
+  it('a client is not shown a delivery dropped because it may not read the record; staff see it', async () => {
+    const s = await side();
+    const e = await rig.endpoint(s, one);
+    await rig.change(s, 1, { entityId: crypto.randomUUID() }); // a type it may view, a record it cannot read
+    clock.advance(1_000); // two fan-outs of one moment have no order between them
+    await rig.change(s);
+    await rig.drain('c');
+    expect(one.hits).toHaveLength(1);
+    const staffSees = (await json(staff(s.cookie, 'GET', `${e.id}/deliveries`))).data as Json[];
+    expect(staffSees.map((d) => d.last_error)).toEqual([null, 'not_visible']);
+    const path = `${e.id}/deliveries`;
+    const own = (await json(partner(s.tenant, s.client, 'GET', path))).data as Json[];
+    expect(own.map((d) => d.id)).toEqual([staffSees[0]?.id]);
+    const dropped = await json(partner(s.tenant, s.client, 'GET', `${path}?state=dropped`));
+    expect(dropped).toEqual({ data: [], next_cursor: null });
+    await json(staff(s.cookie, 'GET', `${path}/${staffSees[1]?.id}`));
+    await json(partner(s.tenant, s.client, 'GET', `${path}/${staffSees[1]?.id}`), 404);
   });
 
   it('many replays take no more of the queue than one delivery, stay within the rate, and others go on', async () => {

@@ -255,7 +255,7 @@ async function auditProvisioning(
 
 /**
  * The idempotent admin steps for an existing tenant (also the repair path, `--resume`): the admin by e-mail (an existing
- * Membership is reused, never a second one), the "Tenant admin" role, the six role templates and the starters.
+ * Membership is reused, never a second one), the "Tenant admin" role, the role templates and the starters.
  */
 export async function ensureEmailAdmin(
   db: Database,
@@ -284,7 +284,7 @@ export async function finishTenant(
       membershipId: input.adminMembershipId,
       catalogue,
     });
-    // The six role templates (M10-10), create-only. Its own transaction, after the admin role: a failure here leaves
+    // The role templates (M10-10), create-only. Its own transaction, after the admin role: a failure here leaves
     // the admin role intact, and `ensureRoleTemplates` can simply be run again (an existing name is never touched).
     // Only with a first admin, like the admin role: a tenant without one has no roles at all.
     await ensureRoleTemplates(db, { tenantId: input.tenantId, catalogue });

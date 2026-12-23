@@ -4836,7 +4836,8 @@ paths:
         access) can be set here; taking `break_glass.use` away from a role closes its holders' open grants at
         their next request. The escalation rule
         and its mirror: the caller must hold the permission to give it or to take it away, and may not
-        change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. Every
+        change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. A
+        field-visibility permission cannot be switched on for a role that a service client holds. Every
         refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited
         (`role_permission.changed`, ids and codes only). Another tenant's role, an unknown id and a malformed id
         answer the same 404. Setting a permission the role already has (or lacks) changes nothing.
@@ -4906,7 +4907,8 @@ paths:
         Needs `members.manage`; a change of roles also needs `roles.manage` or `roles.assign`. One change per request: `status`
         (`removed` ends the member's sessions and drops its roles at once; `active` brings a removed member back
         with NO roles) or `role_assignments` (the whole new set, each a role for the tenant or for one Location).
-        Nobody can give out more than they hold for that scope (403, and the denied attempt is audited). The mirror
+        Nobody can give out more than they hold for that scope (403, and the denied attempt is audited). The ready
+        role "Partner program" is for service clients: giving it to a member is refused the same way. The mirror
         rule: nobody can take away what they could not give. A removal, or a new set of roles, needs the right to
         grant every assignment the member loses (for a removal: all of them); otherwise 403 `forbidden`, nothing
         changes and the denial is audited with the member as its entity (ids and codes only). This check comes
@@ -6220,7 +6222,8 @@ paths:
         rule and its mirror apply as for a person: the caller must hold what it gives and what it takes away;
         a refusal is 403 `forbidden` and is audited (`access.escalation_denied`). A client is a key, not a person: only
         the `tenant` and `location` scopes, and never the locked Tenant admin role or a role holding an admin-tier
-        permission, `members.manage` or `security.manage` (400, error code `admin_role`). A disabled client may only
+        permission, `members.manage` or `security.manage` (400, error code `admin_role`). A role holding a
+        field-visibility permission is refused like an escalation (403 `forbidden`, audited). A disabled client may only
         lose roles (400 `client_disabled`). A change is audited (`service_client.roles_changed`, ids and codes only).
         Another tenant's client, an unknown or malformed id, an unknown role and an unknown Location answer the same
         404. The new set takes effect at the client's next request.
@@ -6577,7 +6580,8 @@ paths:
       description: >
         Needs `webhooks.manage`. Newest first, at most 30 days back. Time, status code and duration are those of the **last attempt
         only**; earlier attempts are counted in `attempts` and not kept. No record id, body or address. An endpoint you may not see
-        answers 404.
+        answers 404. A service client does not see a delivery that was never sent when it has no right to view that type of record,
+        and none that was dropped because it may not read the record.
       parameters:
         - name: id
           in: path

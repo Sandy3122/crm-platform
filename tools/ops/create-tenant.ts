@@ -7,7 +7,7 @@
 //       process list and the shell history). A DRY RUN: checks everything and says what it would make; changes nothing.
 //   ... the same with --yes
 //       makes the tenant and its Locations, adds the admin by e-mail (they sign in with the e-mailed code), gives them
-//       "Tenant admin", creates the six role templates and the starter workflows, and writes one audit row
+//       "Tenant admin", creates the role templates and the starter workflows, and writes one audit row
 //       `tenant.provisioned` in the new tenant (your handle, the ticket and ids). Prints ids only.
 //   npm run ops:create-tenant -- --operator <handle> --ticket <OPS-1234> --resume <tenant uuid> [--yes]
 //       repairs a tenant whose run stopped half way: the same admin steps again (the address on stdin; an existing
@@ -159,7 +159,7 @@ try {
     await assertResumable(db, keys, { tenantId: resume, adminEmail });
     if (!args.yes) {
       console.log(
-        `Dry run: tenant ${resume}: would ensure the admin by e-mail, "Tenant admin", the six role templates and the starter workflows. Nothing changed. Run again with --yes to write.`,
+        `Dry run: tenant ${resume}: would ensure the admin by e-mail, "Tenant admin", the role templates and the starter workflows. Nothing changed. Run again with --yes to write.`,
       );
     } else {
       const out = await resumeTenantForEmailAdmin(db, keys, { tenantId: resume, adminEmail, by });
@@ -169,7 +169,7 @@ try {
     }
   } else if (!args.yes) {
     console.log(
-      `Dry run: would make one tenant (${country}) with ${locations.length} Location(s), the admin by e-mail with "Tenant admin", the six role templates and the starter workflows; sign-in policy left at e-mail code. Nothing changed. Run again with --yes to write.`,
+      `Dry run: would make one tenant (${country}) with ${locations.length} Location(s), the admin by e-mail with "Tenant admin", the role templates and the starter workflows; sign-in policy left at e-mail code. Nothing changed. Run again with --yes to write.`,
     );
   } else {
     const out = await provisionTenantForEmailAdmin(

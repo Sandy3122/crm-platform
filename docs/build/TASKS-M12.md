@@ -118,7 +118,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 1 | `tools/checks/db-catalog.ts`: `provisioner_create` on `platform.tenant`, `check` from `'true'` to `(state = 'provisioning'::text)` | M12-08 (yes, 2026-12-22) | The release gate holds the exact policy text; the tighter policy fails it |
 | 2 | `tools/checks/db-catalog.ts`: the entries for removing identities that no tenant and no operator uses (a narrow role or policy on `iam.identity`, `identity_email`, `identity_tenant`, `identity_credential`, `login_challenge`, `webauthn_challenge`). The exact lines are proposed in the task's pull request | M12-09 (yes, 2026-12-22) | These tables are shared and have no tenant_id; no role may delete from them today |
 | 3 | Send `erased`, `merged` and `removed_from_scope` (id only) also to clients limited to a Location | M12-11, last step (yes, 2026-12-22) | PADR-043 says entries a client cannot see are skipped; this is an exception to it. Without it such a partner is never told to delete its copy. Everything else in M12-11 goes on |
-| 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | Not needed: M12-15 made room (557.8 of 560 kB), and the limit is unchanged. Only 2 kB is left, so M12-25 needs room; the owner may want the check to look at the real first load of the start page (a proposal, not built) |
+| 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | Not needed: M12-15 made room (557.8 of 560 kB), and the limit is unchanged. Only 2 kB is left, so M12-25b needs room; the owner may want the check to look at the real first load of the start page (a proposal, not built) |
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
 
@@ -196,7 +196,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 | Lane | Tasks in order | Owns |
 |---|---|---|
 | A | M12-02a, 02g, 03, 02b, 04, 02e, 02h, 02c, 02d, 02f, 05, 06a, 06b | `restore`, `export`, `automation` |
-| B | M12-10, 11, 12b, 13, 14, 15, 25; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
+| B | M12-10, 11, 12b, 13, 14, 25, 15, 25b; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
 | C | M12-21, 08, 07, 19, then 09 (08 moved forward by the coordinator, 2026-12-23) | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
 
@@ -1320,7 +1320,7 @@ Checked on the built files: start page, today, inbox, contacts, calendar, report
 (three screens throw on the crude test answer in both builds); every JS and CSS file is in the service worker's precache list, and its only route is the navigation fallback.
 
 What it costs, openly: the start page's real first load (all JavaScript it fetches, gzip) grows by about 7.4 kB (242.4 to 249.8), the team page by about 10 kB (224.5 to 234.4), the API usage page by 3 kB and the webhook page by 1.4 kB.
-Only 2.2 kB of the 560 kB is left, so M12-25 (a new screen) needs room, and the next screen will not fit without a new way to make room.
+Only 2.2 kB of the 560 kB is left, so M12-25b (a new screen) needs room, and the next screen will not fit without a new way to make room.
 A proposal for the owner, not built: check the real first load of the start page (and of the biggest screens) instead of the entry file and the sum of all files. That check would show what a person waits for; the sum of all files
 mostly shows how many small files there are. It needs a change to the measuring, which this task does not make.
 
@@ -1461,7 +1461,7 @@ the texts say that `WebhookEndpoint.keys` is empty for a disabled client (its sc
 The comparison of the changelog with `origin/main` is skipped until this task is merged, because main has no snapshot yet; it works from
 the next branch on. The snapshot holds the operations, the schemas, the server addresses and the ways to sign in.
 **Found, open:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, and no route or screen makes a role. So
-a partner at a real clinic or sandbox cannot use the change feed or webhooks today: M12-25 must solve it.
+a partner at a real clinic or sandbox could not use the change feed or webhooks: solved by the ready role of M12-25.
 **Found, open, older than this task (for the isolation-auditor):** `shared` of a phone or e-mail also counts held Contacts and Contacts
 outside the caller's Locations (`listContactPoints` in `src/modules/contact/commands.ts`, and the list version of it).
 Reviewers: independent-reviewer.
@@ -1503,7 +1503,7 @@ Screens touched: the shell of every signed-in page (`app-shell.tsx`), one notice
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25 · Migration: no
+Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25, M12-25b · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
@@ -1522,33 +1522,62 @@ another Contact, and the feed has no entry for that.
 Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
 Reviewers: independent-reviewer, proof-runner.
 
-## M12-25 Register a service client in the settings, with a ready role for partner programs
-Status: todo · Depends on: M12-15 and its bundle result · Migration: no (expected) · Decisions: PADR-044, 092, 096, 070
-Added by the coordinator on 2026-12-23, after the review of M12-18. This is the coordinator's choice, not an owner's answer.
-**Needed before the first real partner.** Today only our own `tools/ops/register-client.mjs` can register a client, and it needs a command line.
+## M12-25 A ready role for partner programs
+Status: done 2026-12-23 (Claude Code; branch `m12-25-partner-role-and-client-screen-2`; no migration; isolation audit and its re-check passed) · Depends on: M12-11, M12-13, M12-18 · Migration: no · Decisions: PADR-040, 043, 044, 092, 096, 099
+Added by the coordinator on 2026-12-23, after the review of M12-18, and split the same day: this task is the backend, the screen is M12-25b.
+**Every choice below marked (C) is the coordinator's, not an owner's answer.**
+What it is: the role template "Partner program" with `changes.view`, `webhooks.manage`, `contacts.view`, `companies.view`, `inquiries.view` and
+`conversations.view`. `webhooks.manage` is allowed for a client by PADR-043 ("a client with the subscription permission") and PADR-044, and the owner's
+list of 2026-12-21 (`CLIENT_FORBIDDEN_PERMISSIONS`) does not name it; a client reaches its own endpoints only.
+Tests: P = `test/partner-role.test.ts` (real API and worker, no direct database write for the client), G = `test/service-client-grants.test.ts`,
+T = `test/role-templates.test.ts`, A = `test/clinic-admin-roles.test.ts`, R = `test/restore-full.test.ts`.
+- [x] A client registered the ordinary way with this role reads the feed and the records, makes its own webhook endpoint and gets a signed
+  delivery. It cannot change a record, and another clinic's records answer like unknown ones. (P "for the whole clinic")
+- [x] For one Location it sees that Location's records and all Companies, in the feed and in webhooks. It cannot add an endpoint: staff do. (P "for one Location")
+- [x] (C) It opens no Deals and no tasks, because a Deal shows its amount and lost reason and a task its title and note to everybody with the view
+  right: 403, no feed entry, no webhook, not even a count. (P "nothing of Deals and tasks")
+- [x] It holds no right a client may never have, no protected field, money, export or report, and no right to change anything but its own
+  webhooks. (T '"Partner program" holds nothing a client may never have')
+- [x] (C) A service client is not given a field-visibility permission (sensitive, health, clinical): such a role is refused for a client, and the
+  switch is refused for a role a client holds, also at the same moment. 403, audited; taking the role away always works. (G, three tests)
+- [x] (C) The role is not given to a person: 403, audited. Taking it away works. (A "a Tenant admin cannot give a person")
+- [x] A new clinic and a new sandbox have it; the operator backfill gives it to older ones once and leaves a role of the same name alone, reported as
+  different. A move keeps the target's own role; a restore leaves a person without it and lists the assignment for review. (T, R,
+  `test/ops-create-sandbox.test.ts`, `test/ops-backfill-role-templates.test.ts`)
+- [x] The partner guides and the runbook name the role and its limits. (`test/ops-register-client.test.ts` registers a client with it)
+**Found and closed on the way:** a client could see in its webhook history, and in the number that waits, how many changes there were of record types it may
+not view. It now sees a delivery that was never sent only when it may view that type, and none that was dropped because it may not read the
+record. Staff see all. (P "nothing of Deals and tasks"; `test/webhook-history.test.ts` "a client is not shown a delivery dropped")
+**Known limits:**
+- The role is known by its NAME (`forPrograms` on the template in code). Renamed in the database by hand, it is not known any more; a clinic's own
+  role of that name counts as one. No route creates or renames a role today. **Whoever builds such a route needs a sure mark first: a column on
+  `iam.role`, so a migration.**
+- A role that is refused for a person is refused also when the person already holds it and is given another role in the same change: take it away first.
+- A client that got a role with a field-visibility permission before this task keeps it until somebody takes the role away.
+- The numbers and empty pages of the feed let a client estimate how many changes the clinic has in all, without type or record.
+After the release: one operator run for older clinics (`docs/runbooks/partner-sandbox.md` section 6).
+For the owner (recommended, NOT answered): (1) Deals and tasks for partners later: first give the amount, currency, product and lost reason of a Deal, and
+the title and note of a task, rights of their own, then add the two view rights to the role. (2) Put the three field-visibility permissions on the list of what a
+client may never hold (`CLIENT_FORBIDDEN_PERMISSIONS`); today roles.ts refuses them without that list. Recommended: yes.
+Proposal, not built: leave the three field-visibility permissions out of a service client's rights when they are read (`loadGrants` in
+`src/platform/policy/grants.ts`), so that a client with an older role loses them too, whatever way it got them.
+Follow-up, not built: a share per client of the plan's number of webhook endpoints, because one client can use them all.
+Reviewers: isolation-auditor.
+
+## M12-25b Register a service client in the settings
+Status: todo · Depends on: M12-15 and its bundle result (room in the bundle first), M12-25 · Migration: no · Decisions: PADR-044, 092, 096, 070
+Split from M12-25 by the coordinator on 2026-12-23. **Needed before the first real partner.** Today only our own `tools/ops/register-client.mjs` can
+register a client, and it needs a command line.
 Steps: run `modern-web-guidance` first. Settings, then Developers: the list of clients; register one with its public key; its rights and
 Locations; change the key; end the old key; disable. The routes are there (`/v1/service-clients`). A second factor is asked for where
-the routes want one.
-**Required part: a ready role for partner programs**, before M12-20. Today no role a clinic can give to a client holds `changes.view` or
-`webhooks.manage`, and no route makes a role (found in M12-18), so no partner can use the feed or webhooks.
-- One more entry in `src/platform/policy/role-templates.ts`, with least rights: `changes.view` and the view rights of the feed's record types
-  (`contacts.view`, `companies.view`, `inquiries.view`, `deals.view`, `tasks.view`, `conversations.view`). No right to change records, and
-  no `health_data.view`, `sensitive_data.view`, `clinical_record.view` or `revenue.view`.
-- `webhooks.manage` only if the owner's limits for a client allow it. The list of 2026-12-21 (`CLIENT_FORBIDDEN_PERMISSIONS`) does not forbid it
-  today; check that and PADR-092 and PADR-099 first. If it may not be in the role, a staff member adds the endpoint for the client.
-- Clinics that exist get the role through the operator backfill (dry run first, operator and ticket, audited). A role a clinic
-  made with the same name is not touched, only reported.
+the routes want one. The Team screen must not offer "Partner program" for a person, and the client screen must not offer a role that the API refuses.
 - [ ] An administrator registers a client with a public key and sees the client id; a private key is refused before it is sent.
-- [ ] A client registered the ordinary way (the screen's calls, the ready role, no direct database write) reads the feed and gets a webhook
-  endpoint: it makes one itself, or staff make it if the role may not hold `webhooks.manage`. It cannot change a record. (test)
-  This test belongs here: the sync test of M12-18 (`test/api-samples.test.ts`) gives its client the rights directly in the database.
-- [ ] A new clinic and a new sandbox have the role; the backfill gives it to existing ones once, and leaves a role of the same name alone. (test)
 - [ ] The role can be given for the whole clinic or for single Locations; what it allows is shown before it is saved.
 - [ ] Changing the key, ending the old one and disabling work, each with its warning; an old second factor asks for a new code.
 - [ ] Without `service_clients.manage` the page shows no data and no button works; another clinic's client answers 404.
 - [ ] No key material in page titles, addresses, browser storage or logs. All JS stays within the bundle limit.
-- [ ] The guide (`docs/api/getting-started.md` section 3, and the notes in `syncing.md` and `webhooks.md`) and
-  `docs/runbooks/partner-sandbox.md` section 5 name the screen instead of the program.
+- [ ] The guide (`docs/api/getting-started.md` sections 3 and 5) and `docs/runbooks/partner-sandbox.md` sections 3 to 5 name the screen instead of the
+  program.
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## M12-21 Erasing a person also clears raw and queued WhatsApp messages
