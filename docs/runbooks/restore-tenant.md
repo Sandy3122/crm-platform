@@ -303,6 +303,8 @@ What the step does by itself:
 - `switched_off_in_old_clinic`: the old clinic paused this automation or switched the message type off after the export. Ask whether it is still wanted.
 - A reminder that already waits ends when its visit goes on the call list, so nobody is told twice.
 - `changed_in_old_clinic`: the visit was cancelled, moved, given to another person or another Location there after the export. `only_in_old_clinic`: it was made there after the export and must be entered by hand.
+- `location_changed_in_old_clinic`: the Location got another name or time zone there after the export, so a message would name the wrong place or hour. Check both in the old clinic, call,
+  and correct the Location in the new clinic.
 - `slot_taken`: another patient has that time by now. Call, **cancel the visit and book it again**; it cannot be moved.
 - `no_location_settings`: the Location has no settings row (language, currency, holidays, business hours), so no message about a visit can go out. Its time zone does come
   with the export. A load gives a Location the settings row of its country; this appears only for a country without a pack. Ask a developer before you open.
@@ -333,7 +335,7 @@ npm run ops:tenant-lifecycle -- end-maintenance --tenant <id> --reason <code> --
 `end-maintenance` prints `CALL NOW` with every reminder whose time passed between step 3 and the opening. Those are not sent late: the clinic calls. So open soon after step 3.
 
 If the opening stopped half way, run it again. Until then nothing can be loaded or read any more (`opening_begun`). Messages that reached the old clinic meanwhile no longer
-stop it: they are printed as `CHECK NOW`.
+stop it: they are printed as `CHECK NOW`. **Known limit:** a message that arrives in the very moment of the opening can miss that list. Look at the old clinic's messages once more after it.
 
 Search, custom field filters and reports are rebuilt by the worker after maintenance ends.
 

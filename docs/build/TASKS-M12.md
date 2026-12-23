@@ -594,7 +594,7 @@ Found while building:
   or `tenant.move_target_opening`), so an ordinary end of maintenance has two audit rows.
 - **From the isolation audit and the independent review of part 1** (each with a test, in R unless named):
   - The people of a visit are compared with the old clinic: erased, merged, on hold, another number (also another main number, or none), another person,
-    another Location. No automatic reminder; the call list says whom not to contact and which number not to use ("people changed in the old clinic").
+    another Location, or a Location with another name or time zone. No automatic reminder; the call list says whom not to contact and which number not to use ("people changed in the old clinic").
     A reminder switched off there after the export is not sent by itself either ("switched off").
   - A waiting run that counts from an old visit time is ended and judged anew; one whose visit goes on the call list ends ("a reminder that waits").
     Through the real Unite read the run follows the visit by itself: `test/restore-unite-read.test.ts`, "changed in Unite after the reminders were set up".

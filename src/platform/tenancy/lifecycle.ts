@@ -220,6 +220,8 @@ async function heldByMove(tx: TenantTx): Promise<'moved_out' | 'move_unfinished'
   return r?.move_source != null && r.move_loaded_at === null ? 'move_unfinished' : null;
 }
 
+const waitingIds = async (tx: TenantTx): Promise<string[]> => (await waitingMessages(tx)).map((m) => m.id);
+
 /** M12-02e: for the first opening of the target of a move, the move and what the old clinic still has; null for any other tenant. */
 async function firstOpening(
   db: Database,
@@ -236,7 +238,7 @@ async function firstOpening(
   const { live, onUnite, waiting } = await db.withTenant(move.source, async (tx) => ({
     live: await liveConnectionsIn(tx),
     onUnite: await boundToUnite(tx),
-    waiting: (await waitingMessages(tx)).map((m) => m.id),
+    waiting: await waitingIds(tx),
   }));
   return { move, old: { live, accepted }, onUnite, waiting };
 }
@@ -365,12 +367,18 @@ async function run(
       const actor = { operator: input.operator, ticket: input.ticket, at: now, correlationId };
       const data = { not_on_unite: await openingWithoutUnite(tx, now, opening) };
       remindersPassed = await passAtOpening(tx, now, opening);
-      messagesUnread = await messagesSince(tx, await reminderBasis(tx), opening.waiting);
       if (first) return startOpening(tx, actor, first.move, first.old, data);
       await startReopening(tx, actor, data); // any maintenance: a load may not begin between this look and the write below
       return null;
     });
     if (refused) throw new TransitionRefused(refused.code, refused.ids);
+    if (first) {
+      // read again behind the mark, without a lock: a message that came after the first look, or after an opening that stopped, is named
+      const waiting = await db.withTenant(first.move.source, waitingIds);
+      messagesUnread = await db.withTenant(input.tenantId, async (tx) =>
+        messagesSince(tx, await reminderBasis(tx), waiting),
+      );
+    }
   }
   try {
     await db.withProvisioner(input.tenantId, async (tx) => {
