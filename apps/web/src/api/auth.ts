@@ -22,7 +22,11 @@ const toSession = (s: Started): ClientSession => ({
 async function loadStanding(): Promise<void> {
   try {
     const s = await api().GET('/v1/auth/session/standing').then(unwrap);
-    standingStore.set({ tenantState: s.tenant_state, tenantMode: s.tenant_mode });
+    standingStore.set({
+      tenantState: s.tenant_state,
+      tenantMode: s.tenant_mode,
+      ...(s.tenant_kind ? { tenantKind: s.tenant_kind } : {}),
+    });
   } catch {
     // quiet
   }

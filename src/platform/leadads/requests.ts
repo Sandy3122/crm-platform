@@ -27,6 +27,7 @@ import type { MetaPageRequestTable } from '../db/schema.ts';
 import { isUuid } from '../ids.ts';
 import type { Logger } from '../log/index.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
+import { outsideKind } from '../tenancy/outside.ts';
 import { enqueue, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import {
   connectMetaPage,
@@ -658,6 +659,6 @@ export const endPageRequestWithoutSecret = (tx: TenantTx, clock: Clock, id: stri
 
 /** Registers the request kind and its sweep (the composition root: the API enqueues them, the worker runs them). */
 export function registerPageRequestKinds(registry: WorkRegistry, deps: PageRequestDeps): void {
-  registry.register(pageRequestKind(deps));
+  registry.register(outsideKind(pageRequestKind(deps))); // M12-19: never in a sandbox
   registry.register(pageRequestSweepKind(deps));
 }

@@ -210,7 +210,8 @@ describe('GET /v1/auth/session/standing (M11-16)', () => {
       expect(r.status).toBe(200);
       expect(r.headers.get('cache-control')).toBe('no-store');
       const b = (await r.json()) as Record<string, string>;
-      expect(Object.keys(b).sort()).toEqual(['tenant_mode', 'tenant_state']); // two codes, nothing else
+      expect(Object.keys(b).sort()).toEqual(['tenant_kind', 'tenant_mode', 'tenant_state']); // three codes, nothing else
+      expect(b.tenant_kind).toBe('standard'); // M12-19
       return `${b.tenant_state}/${b.tenant_mode}`;
     };
     const ops = {

@@ -138,7 +138,7 @@ export function registerAuthRoutes(
   });
 
   // M11-16: the standing of the session's OWN tenant (row security shows only its row), for the staff client's notice
-  // bar: two codes, nothing else about the tenant. Its own read, so the session answer's contract stays as it was.
+  // bar: three codes (M12-19: the kind), nothing else about the tenant. Its own read, so the session answer's contract stays as it was.
   app.get('/v1/auth/session/standing', async (req, reply) => {
     reply.header('cache-control', 'no-store');
     const standing = await pipeline.run(req, async ({ tx, principal }) => {
@@ -148,6 +148,7 @@ export function registerAuthRoutes(
     return reply.code(200).send({
       tenant_state: standing.suspended ? 'suspended' : 'active',
       tenant_mode: standing.maintenance ? 'maintenance' : 'normal',
+      tenant_kind: standing.sandbox ? 'sandbox' : 'standard',
     });
   });
 

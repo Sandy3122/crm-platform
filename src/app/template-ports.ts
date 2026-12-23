@@ -42,6 +42,7 @@ import {
 } from '../platform/messaging/templates.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
+import { outsideKind, requireOutside } from '../platform/tenancy/outside.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { channelForPort } from './send-ports.ts';
 
@@ -208,6 +209,7 @@ export function createCheckDeps(o: CheckPortOptions): MessagingCheckDeps {
     rotate: async ({ tenantId, connectionId }) => {
       const deps = connectionDeps(o);
       if (!deps) return 'unavailable';
+      await o.db.withTenant(tenantId, requireOutside); // M12-19: before the provider is called
       try {
         await rotateWebhookToken(deps, tenantId, connectionId);
       } catch (e) {
@@ -239,7 +241,7 @@ export function registerMessagingCheckPorts(
   registerMessagingChecks(runtime.registry, checkDeps);
   // the consent mirror (PADR-081 item 9(d)): the provider's flags follow a recorded STOP or START, best effort
   runtime.registry.register(
-    consentMirrorKind({ clock: o.clock, logger: o.logger, channelFor: checkDeps.channelFor }),
+    outsideKind(consentMirrorKind({ clock: o.clock, logger: o.logger, channelFor: checkDeps.channelFor })),
   );
   const secrets = o.secrets;
   registerConnectionRequestKind(runtime.registry, {
