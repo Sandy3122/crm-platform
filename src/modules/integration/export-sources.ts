@@ -17,7 +17,9 @@ import {
   sourceOf,
   tableSink,
 } from '../../platform/restore/index.ts';
+import { noteWasOnUnite } from '../../platform/tenancy/unite-locations.ts';
 import { openAttention } from './attention.ts';
+import type { MovedUniteConnection } from './moved-connection.ts';
 
 type Row = Record<string, unknown>;
 
@@ -114,6 +116,63 @@ export const integrationExportSources: readonly ExportSource[] = [
 ];
 
 const src = (entity: string) => sourceOf(integrationExportSources, entity);
+
+/**
+ * After a restore in place: the connections and Locations of the export that are lost here, to be made again under their old ids
+ * (`connect-unite`). A Location whose row is still here was unbound by the clinic, and one that is served by another connection
+ * now stays there.
+ */
+export async function uniteConnectionsLost(
+  tx: TenantTx,
+  exportRows: ReadonlyMap<string, readonly Row[]>,
+): Promise<MovedUniteConnection[]> {
+  const here = await connectionsHere(tx);
+  const bound = await tx.db
+    .selectFrom('platform.location_booking_connection')
+    .select(['id', 'location_id', 'unite_connection_id', 'state'])
+    .execute();
+  const ids = new Set(bound.map((b) => b.id));
+  const servedBy = new Map(
+    bound.flatMap((b) => (b.state === 'active' ? [[b.location_id, b.unite_connection_id] as const] : [])),
+  );
+  const lost = (exportRows.get(LOCATIONS) ?? []).filter((l) => {
+    const now = servedBy.get(String(l.location_id));
+    return (
+      l.state === 'active' &&
+      (now === undefined ? !ids.has(String(l.id)) : now === l.unite_connection_id && !ids.has(String(l.id)))
+    );
+  });
+  return (exportRows.get(CONNECTIONS) ?? []).flatMap((c) => {
+    const bindings = lost.flatMap((l) =>
+      l.unite_connection_id === c.id && typeof l.external_clinic_id === 'string'
+        ? [
+            {
+              locationId: String(l.location_id),
+              clinicId: l.external_clinic_id,
+              financeClinicId: (l.finance_clinic_id as string | null) ?? null,
+            },
+          ]
+        : [],
+    );
+    if (bindings.length === 0 && (here.has(c.id) || c.state !== 'active')) return [];
+    return [
+      {
+        id: String(c.id),
+        name: String(c.name),
+        environment: c.environment as MovedUniteConnection['environment'],
+        state: c.state as MovedUniteConnection['state'],
+        paused: false,
+        fallbackServiceId: (c.fallback_service_id as string | null) ?? null,
+        sync: {
+          mode: c.sync_mode as MovedUniteConnection['sync']['mode'],
+          times: c.sync_times as string[],
+          days: c.sync_days as number[],
+        },
+        bindings,
+      },
+    ];
+  });
+}
 const CONNECTION = { column: 'unite_connection_id', table: 'platform.unite_connection' };
 const BOOKING = { column: 'booking_id', table: 'platform.booking' };
 /** as for a visit's link to Unite: when one of the visit's people is erased, nothing about its appointment comes back */
@@ -144,6 +203,8 @@ function comparedOnly(
   code: string,
   /** what the list shows of a row; also what another active row can stand in for */
   shown: 'id' | 'location_id',
+  /** what is written down about the active rows that are lost here, also those another row serves */
+  note: (tx: TenantTx, lost: readonly Row[], ctx: LoadCtx) => Promise<void> = async () => undefined,
 ): RestoreSink {
   const { table, columns } = src(entity);
   return {
@@ -153,7 +214,7 @@ function comparedOnly(
     inPlaceOnly: true,
     moveReason: 'reconnect',
     ...(columns ? { columns } : {}),
-    async load(tx, rows) {
+    async load(tx, rows, ctx) {
       const r = await sql<{ id: string }>`
         select id from ${sql.table(table as string)} where id = any(${rows.map((x) => String(x.id))}::uuid[])`.execute(
         tx.db,
@@ -165,6 +226,9 @@ function comparedOnly(
         tx.db,
       );
       const served = new Set<unknown>(now.rows.map((x) => x.v));
+      // one that was switched off does nothing, so nobody misses it
+      const lost = rows.filter((x) => !here.has(x.id) && x.state === 'active');
+      await note(tx, lost, ctx);
       return {
         eligible: rows.length,
         inserted: 0,
@@ -172,10 +236,7 @@ function comparedOnly(
         changed: [],
         attention: listed(
           code,
-          // one that was switched off does nothing, so nobody misses it
-          rows
-            .filter((x) => !here.has(x.id) && x.state === 'active' && !served.has(x[shown]))
-            .map((x) => x[shown]),
+          lost.filter((x) => !served.has(x[shown])).map((x) => x[shown]),
         ),
       };
     },
@@ -267,13 +328,20 @@ const writeSink: RestoreSink = {
       ctx,
     );
     const here = await connectionsHere(tx);
+    const lost = await withoutVisit(tx, rows.filter(isOpen));
     return {
       ...loaded,
       attention: {
         ...listed('unite_writes_open', await notLookedAt(tx, open)),
         ...listed(
+          'unite_writes_without_visit',
+          lost.map((r) => r.booking_id),
+        ),
+        ...listed(
           NOT_LOADED,
-          rows.filter((r) => isOpen(r) && !here.has(r.unite_connection_id)).map((r) => r.booking_id),
+          rows
+            .filter((r) => isOpen(r) && !here.has(r.unite_connection_id) && !lost.includes(r))
+            .map((r) => r.booking_id),
         ),
       },
     };
@@ -312,6 +380,17 @@ async function tellStaff(tx: TenantTx, ids: readonly string[], ctx: LoadCtx): Pr
     );
 }
 
+/** Open changes whose visit is not here: no item can name them, and Unite may have the appointment all the same. */
+async function withoutVisit(tx: TenantTx, rows: readonly Row[]): Promise<Row[]> {
+  const r = await sql<{ id: string }>`
+    select w.id from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as w(id uuid, booking_id uuid)
+     where not exists (select 1 from platform.booking b where b.id = w.booking_id)
+       and not exists (select 1 from platform.external_operation o
+                        where o.id = w.id and o.error_code is distinct from ${SETTLED})`.execute(tx.db);
+  const ids = new Set<unknown>(r.rows.map((x) => x.id));
+  return rows.filter((x) => ids.has(x.id));
+}
+
 /** The visits of settled changes whose item is still open: from what is in the database, so a second run says the same. */
 async function notLookedAt(tx: TenantTx, ids: readonly string[]): Promise<string[]> {
   const r = await sql<{ booking_id: string }>`
@@ -326,7 +405,14 @@ async function notLookedAt(tx: TenantTx, ids: readonly string[]): Promise<string
 
 export const integrationRestoreSinks: readonly RestoreSink[] = [
   comparedOnly(CONNECTIONS, 'unite_connection_missing', 'id'),
-  comparedOnly(LOCATIONS, 'unite_location_missing', 'location_id'),
+  // the opening asks about these Locations, and their visits go on the call list, until they are connected (M12-02c)
+  comparedOnly(LOCATIONS, 'unite_location_missing', 'location_id', (tx, lost, ctx) =>
+    noteWasOnUnite(
+      tx,
+      lost.map((x) => String(x.location_id)),
+      ctx.correlationId,
+    ),
+  ),
   // the clinic's own choice of today wins: a doctor, a Resource or a visit type has one row
   tableSink(src(DOCTORS), {
     stage: 2,

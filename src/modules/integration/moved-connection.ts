@@ -60,7 +60,7 @@ export async function uniteConnectionsToMove(tx: TenantTx): Promise<MovedUniteCo
   return out;
 }
 
-/** False: the connection's fallback service is not in this tenant yet (the load of the move brings it). Writes nothing then. */
+/** False: the connection's fallback service is not in this tenant yet (the load brings it). Writes nothing then. */
 export async function createMovedConnection(
   c: IntegrationCtx,
   m: MovedUniteConnection,
@@ -74,11 +74,18 @@ export async function createMovedConnection(
       .executeTakeFirst();
     if (!service) return false;
   }
+  const named = await c.tx.db
+    .selectFrom('platform.unite_connection')
+    .select('id')
+    .where('name', '=', m.name)
+    .executeTakeFirst();
+  // one that was made by hand since the loss keeps the name; the clinic can rename both later
+  const name = named ? `${m.name.slice(0, 80)} (${m.id.slice(-6)})` : m.name;
   const row = await c.tx.db
     .insertInto('platform.unite_connection')
     .values({
       id: m.id,
-      name: m.name,
+      name,
       environment: m.environment,
       state: m.state,
       health: m.paused ? 'paused' : 'healthy',
@@ -109,11 +116,17 @@ export async function createMovedConnection(
   return true;
 }
 
-export type MovedBinding = 'bound' | 'already_bound' | 'location_missing' | 'live_bookings_exist';
+export type MovedBinding =
+  | 'bound'
+  | 'already_bound'
+  | 'location_missing'
+  | 'live_bookings_exist'
+  /** another Location here has this Unite clinic */
+  | 'clinic_taken';
 
 /**
  * Binds one Location as it was bound in the old clinic. `live_bookings_exist`: its visits are here without their links to Unite,
- * so binding it now would load every one of them a second time. The same move, run again, loads the links.
+ * so binding it now would load every one of them a second time. The same move or restore, run again, loads the links.
  */
 export async function bindMovedLocation(
   c: IntegrationCtx,
@@ -144,8 +157,9 @@ export async function bindMovedLocation(
     return 'bound';
   } catch (e) {
     // thrown before anything is written
-    if (e instanceof ProblemError && e.extra?.errors?.some((x) => x.code === 'live_bookings_exist'))
-      return 'live_bookings_exist';
+    const code = e instanceof ProblemError ? e.extra?.errors?.[0] : undefined;
+    if (code?.code === 'live_bookings_exist') return 'live_bookings_exist';
+    if (code?.code === 'already_bound' && code.field === 'external_clinic_id') return 'clinic_taken';
     throw e;
   }
 }
