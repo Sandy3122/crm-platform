@@ -347,6 +347,7 @@ describe('criterion 2 / A5 (1): restore and migration origins', () => {
       since: schema,
       entity: 'contacts',
       feed: 'contact',
+      reads: [],
       async apply(tx, ids) {
         const r = await tx.db
           .updateTable('contact.contact')
@@ -395,6 +396,7 @@ describe('criterion 2 / A5 (1): restore and migration origins', () => {
       since: 1,
       entity: 'contacts',
       feed: 'contact',
+      reads: [],
       async apply(tx, ids) {
         const first = [...ids].sort()[0] as string;
         const r = await tx.db
