@@ -9,7 +9,7 @@ export function leadLines(l: LeadsLeft): string[] {
   ];
   if (l.maybeErased > 0)
     out.push(
-      `WARNING: ${l.maybeErased} lead(s) have no Inquiry in the old clinic any more: maybe a person who was erased. The first sweep may bring them back: check the new leads after the opening.`,
+      `WARNING: ${l.maybeErased} lead(s) have no Inquiry in the old clinic any more: maybe a person who was erased. The first sweep leaves such a person out and brings the others: check the new leads after the opening.`,
     );
   if (l.notComing.length > 0)
     out.push(

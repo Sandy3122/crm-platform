@@ -4,7 +4,7 @@ import type { CallReason, SetUpRemindersReport } from './reminders.ts';
 
 const WHY: Readonly<Record<CallReason, string>> = {
   person_erased_in_old_clinic:
-    'a person of this visit was erased in the old clinic after the export: do NOT contact that person, and have them erased here too',
+    'a person of this visit was erased in the old clinic after the export: do NOT contact that person. The clinic cannot open like this: run the move again, it says how to go on',
   number_changed_in_old_clinic:
     'the patient has another number in the old clinic, and the one here may belong to somebody else: do not use it, look it up in the old clinic',
   person_changed_in_old_clinic:
