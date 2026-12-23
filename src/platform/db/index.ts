@@ -84,9 +84,9 @@ const openTransaction = new AsyncLocalStorage<true>();
 
 /**
  * No just-in-time compilation for the dispatcher (M12-24). It runs short queries over the whole work queue, every second and
- * in every pool. After a backlog PostgreSQL estimates the claim as very expensive and compiles it on every run: 0.5 s and more for
- * 6 ms of work, until the table's statistics are renewed. Sent when a connection opens: check it when PgBouncer comes, which
- * refuses or ignores `options` unless it is configured for it.
+ * in every pool. After a backlog PostgreSQL estimates the claim as very expensive and compiles it on every run, which takes far
+ * longer than the query, until the table's statistics are renewed. It is sent when a connection opens, so test it before PgBouncer or
+ * RDS Proxy is put in between: PgBouncer refuses or drops `options` unless it is configured for it.
  */
 const DISPATCHER_OPTIONS = '-c jit=off';
 
