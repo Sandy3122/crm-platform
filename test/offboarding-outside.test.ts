@@ -1437,6 +1437,111 @@ describe('M12-07: "webhook removed by hand" for one connection whose key pair is
 
 // =====================================================================================================================
 // M12-12b: the signing keys of webhook endpoints. Only their row names the secret; the step removes the secret, then the row.
+describe('M12-06c: after the deletion the store holds nothing of the clinic', () => {
+  const STORE = { code: 'outside_failed', system: 'secret_store' };
+  /** a secret of the clinic that no row names */
+  const stray = async (tenantId: string): Promise<string> => {
+    const ref = newSecretRef('webhook_key');
+    await secrets.putAt(tenantId, ref, 'synthetic-stray');
+    return ref;
+  };
+  const counted = async (id: string) =>
+    (await events(id)).filter((e) => e.action === 'offboarding.secrets_removed').map((e) => e.data);
+
+  it('a secret no row names goes too, another clinic keeps everything; counts only, never a reference', async () => {
+    const a = await tenantAt5('Stray Alpha');
+    const { tenantId: b } = await makeTenant(t.db, 'Stray Beta', 'AE');
+    const refs = [await stray(a), await stray(a)];
+    const pending = await seedMeta(a); // has a row: it goes with its own step and is not counted below
+    const kept = [await stray(b), (await seedWa(b)).ref].sort();
+
+    const report = await del(a);
+    expect(await stateOf(a)).toBe('deleted');
+    expect(secrets.refs(a)).toEqual([]);
+    expect(alive(pending.ref)).toBe(false);
+    expect(report).toMatchObject({ secretsWithoutRow: 2, outside: { setup_requests: 1 } });
+    expect(await counted(a)).toEqual([{ secrets: 2 }]);
+    expect(secrets.refs(b).sort()).toEqual(kept);
+    const said = JSON.stringify([report, await events(a)]);
+    for (const ref of refs) expect(said).not.toContain(ref);
+    expect(said).not.toMatch(/sec_[a-z]/);
+  }, 60_000);
+
+  it('a store that fails at this last call: no tombstone, named as secret_store, nothing after it runs; the next run finishes', async () => {
+    const a = await tenantAt5('Stray Gamma');
+    const ref = await stray(a);
+    secrets.failAll = 1;
+    const refused = await refusedAt(del(a));
+    expect(refused).toMatchObject(STORE);
+    expect(refused.text).not.toContain(ref);
+    expect(alive(ref)).toBe(true);
+    expect(await stateOf(a)).toBe('offboarding');
+    expect((await events(a)).at(-1)).toMatchObject({
+      action: 'offboarding.outside_failed',
+      data: { system: 'secret_store' },
+    });
+    expect((await del(a)).secretsWithoutRow).toBe(1);
+    expect(await stateOf(a)).toBe('deleted');
+    expect(secrets.refs(a)).toEqual([]);
+  }, 60_000);
+
+  it('a connection that came in late keeps its keys until its own step has used them', async () => {
+    const a = await tenantAt5('Stray Delta');
+    // a request that is written after the tables were emptied, just before the last look
+    const ref = await secrets.put(a, 'gallabox_keys', 'synthetic-late');
+    await root.query(`create function public.late_request_06c() returns trigger language plpgsql security definer as $$
+      begin
+        if new.action = 'offboarding.tables_deleted' then
+          insert into inbound.connection_request
+            (tenant_id, kind, idempotency_key, secret_ref, provider_account_id, provider_channel_id, created_at, updated_at)
+          values (new.tenant_id, 'connect', 'late-06c', '${ref}', 'acct', 'chan', now(), now());
+        end if;
+        return new;
+      end $$`);
+    await root.query(`create trigger late_request_06c after insert on platform.tenant_offboarding_event
+      for each row execute function public.late_request_06c()`);
+    try {
+      expect(await refusedAt(del(a))).toMatchObject(SETUP);
+      expect(alive(ref)).toBe(true);
+    } finally {
+      await root.query('drop trigger late_request_06c on platform.tenant_offboarding_event');
+      await root.query('drop function public.late_request_06c()');
+    }
+    await del(a);
+    expect(alive(ref)).toBe(false);
+  }, 60_000);
+
+  it('without a secret store the deletion is refused and nothing was touched', async () => {
+    const a = await tenantAt5('Stray Epsilon');
+    const pending = await seedWa(a);
+    const ref = await stray(a);
+    const before = await events(a);
+    expect((await refusedAt(del(a, steps(), { secrets: undefined }))).code).toBe('secrets_unavailable');
+    expect(await request('connection_request', pending.id)).toEqual({
+      status: 'pending',
+      secret_ref: pending.ref,
+    });
+    expect([alive(pending.ref), alive(ref)]).toEqual([true, true]);
+    expect(await events(a)).toEqual(before);
+  }, 60_000);
+
+  it('a secret that reached the store after the last call goes when the operator runs delete again', async () => {
+    const a = await tenantAt5('Stray Zeta');
+    await del(a);
+    expect(await counted(a)).toEqual([{ secrets: 0 }]);
+    const ref = await stray(a);
+    expect((await refusedAt(del(a, steps(), { secrets: undefined }))).code).toBe('secrets_unavailable');
+    secrets.failAll = 1;
+    expect(await refusedAt(del(a))).toMatchObject(STORE);
+    expect(alive(ref)).toBe(true);
+    expect(await del(a)).toMatchObject({ alreadyDeleted: true, secretsWithoutRow: 1 });
+    expect(alive(ref)).toBe(false);
+    expect(await del(a)).toMatchObject({ alreadyDeleted: true, secretsWithoutRow: 0 });
+    expect(await counted(a)).toEqual([{ secrets: 0 }, { secrets: 1 }]); // a run that found nothing writes nothing
+    expect(await stateOf(a)).toBe('deleted');
+  }, 60_000);
+});
+
 describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
   const KEYS = { code: 'outside_failed', system: 'webhook_keys' };
   const HOOKS = '/v1/webhook-endpoints';
@@ -1637,107 +1742,3 @@ describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
 
 // =====================================================================================================================
 // M12-06c: a request that died between the store and its own clean-up left a secret that no row names.
-describe('M12-06c: after the deletion the store holds nothing of the clinic', () => {
-  const STORE = { code: 'outside_failed', system: 'secret_store' };
-  /** a secret of the clinic that no row names */
-  const stray = async (tenantId: string): Promise<string> => {
-    const ref = newSecretRef('webhook_key');
-    await secrets.putAt(tenantId, ref, 'synthetic-stray');
-    return ref;
-  };
-  const counted = async (id: string) =>
-    (await events(id)).filter((e) => e.action === 'offboarding.secrets_removed').map((e) => e.data);
-
-  it('a secret no row names goes too, another clinic keeps everything; counts only, never a reference', async () => {
-    const a = await tenantAt5('Stray Alpha');
-    const { tenantId: b } = await makeTenant(t.db, 'Stray Beta', 'AE');
-    const refs = [await stray(a), await stray(a)];
-    const pending = await seedMeta(a); // has a row: it goes with its own step and is not counted below
-    const kept = [await stray(b), (await seedWa(b)).ref].sort();
-
-    const report = await del(a);
-    expect(await stateOf(a)).toBe('deleted');
-    expect(secrets.refs(a)).toEqual([]);
-    expect(alive(pending.ref)).toBe(false);
-    expect(report).toMatchObject({ secretsWithoutRow: 2, outside: { setup_requests: 1 } });
-    expect(await counted(a)).toEqual([{ secrets: 2 }]);
-    expect(secrets.refs(b).sort()).toEqual(kept);
-    const said = JSON.stringify([report, await events(a)]);
-    for (const ref of refs) expect(said).not.toContain(ref);
-    expect(said).not.toMatch(/sec_[a-z]/);
-  }, 60_000);
-
-  it('a store that fails at this last call: no tombstone, named as secret_store, nothing after it runs; the next run finishes', async () => {
-    const a = await tenantAt5('Stray Gamma');
-    const ref = await stray(a);
-    secrets.failAll = 1;
-    const refused = await refusedAt(del(a));
-    expect(refused).toMatchObject(STORE);
-    expect(refused.text).not.toContain(ref);
-    expect(alive(ref)).toBe(true);
-    expect(await stateOf(a)).toBe('offboarding');
-    expect((await events(a)).at(-1)).toMatchObject({
-      action: 'offboarding.outside_failed',
-      data: { system: 'secret_store' },
-    });
-    expect((await del(a)).secretsWithoutRow).toBe(1);
-    expect(await stateOf(a)).toBe('deleted');
-    expect(secrets.refs(a)).toEqual([]);
-  }, 60_000);
-
-  it('a connection that came in late keeps its keys until its own step has used them', async () => {
-    const a = await tenantAt5('Stray Delta');
-    // a request that is written after the tables were emptied, just before the last look
-    const ref = await secrets.put(a, 'gallabox_keys', 'synthetic-late');
-    await root.query(`create function public.late_request_06c() returns trigger language plpgsql security definer as $$
-      begin
-        if new.action = 'offboarding.tables_deleted' then
-          insert into inbound.connection_request
-            (tenant_id, kind, idempotency_key, secret_ref, provider_account_id, provider_channel_id, created_at, updated_at)
-          values (new.tenant_id, 'connect', 'late-06c', '${ref}', 'acct', 'chan', now(), now());
-        end if;
-        return new;
-      end $$`);
-    await root.query(`create trigger late_request_06c after insert on platform.tenant_offboarding_event
-      for each row execute function public.late_request_06c()`);
-    try {
-      expect(await refusedAt(del(a))).toMatchObject(SETUP);
-      expect(alive(ref)).toBe(true);
-    } finally {
-      await root.query('drop trigger late_request_06c on platform.tenant_offboarding_event');
-      await root.query('drop function public.late_request_06c()');
-    }
-    await del(a);
-    expect(alive(ref)).toBe(false);
-  }, 60_000);
-
-  it('without a secret store the deletion is refused and nothing was touched', async () => {
-    const a = await tenantAt5('Stray Epsilon');
-    const pending = await seedWa(a);
-    const ref = await stray(a);
-    const before = await events(a);
-    expect((await refusedAt(del(a, steps(), { secrets: undefined }))).code).toBe('secrets_unavailable');
-    expect(await request('connection_request', pending.id)).toEqual({
-      status: 'pending',
-      secret_ref: pending.ref,
-    });
-    expect([alive(pending.ref), alive(ref)]).toEqual([true, true]);
-    expect(await events(a)).toEqual(before);
-  }, 60_000);
-
-  it('a secret that reached the store after the last call goes when the operator runs delete again', async () => {
-    const a = await tenantAt5('Stray Zeta');
-    await del(a);
-    expect(await counted(a)).toEqual([{ secrets: 0 }]);
-    const ref = await stray(a);
-    expect((await refusedAt(del(a, steps(), { secrets: undefined }))).code).toBe('secrets_unavailable');
-    secrets.failAll = 1;
-    expect(await refusedAt(del(a))).toMatchObject(STORE);
-    expect(alive(ref)).toBe(true);
-    expect(await del(a)).toMatchObject({ alreadyDeleted: true, secretsWithoutRow: 1 });
-    expect(alive(ref)).toBe(false);
-    expect(await del(a)).toMatchObject({ alreadyDeleted: true, secretsWithoutRow: 0 });
-    expect(await counted(a)).toEqual([{ secrets: 0 }, { secrets: 1 }]); // a run that found nothing writes nothing
-    expect(await stateOf(a)).toBe('deleted');
-  }, 60_000);
-});
