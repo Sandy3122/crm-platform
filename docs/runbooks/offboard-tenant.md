@@ -44,9 +44,13 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    owner must release it first.
 2. **freeze**: the tenant goes to `offboarding`. Service clients are disabled and every staff session except the
    admins' is ended. From now on admins can only read and download the export and sign out; everyone else is refused.
-   Reminders, sends and automation stop (only the export work runs).
+   Reminders, sends and automation stop (only the export work runs). A message a worker had already taken goes back and waits with the rest;
+   only a call to WhatsApp that was already under way at that moment may still finish.
 3. **export**: queues the full export for that admin. When the worker has written it, the admin downloads the files
    in the app (or `GET /v1/exports/{id}` and its files) and computes the SHA-256 of `manifest.json`.
+   The export starts when no worker holds work of this clinic any more, so that it says truly which messages went out. Until then it stays `queued` and
+   `status` prints `work_in_flight`: it looks again every minute. After a worker process died this takes about 20 minutes, then the export starts by itself.
+   `changed_meanwhile`: work of this clinic ran while the export was written, so it was thrown away.
    If the export ended `failed`, run this step again: it queues a new one. While it is `queued` or `running` the step only repeats the
    same export. An export that stays `running` for ever holds this step up: see "An export that stays `running`" in section 4.
 4. **confirm**: the admin sends you that checksum in the ticket. A different checksum is refused

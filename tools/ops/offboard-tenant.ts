@@ -34,6 +34,7 @@ import { registerTenantExport } from '../../src/app/tenant-export.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { identityRemoverRole, loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
+import { readExport } from '../../src/platform/export/core.ts';
 import { waitingLine } from '../../src/platform/export/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
@@ -136,6 +137,22 @@ async function printNotExported(): Promise<void> {
   );
 }
 
+/** M12-28: why the export of step 3 waits or must be made again (codes: src/platform/export/kind.ts) */
+const EXPORT_CODES: Readonly<Record<string, string>> = {
+  work_in_flight:
+    'a worker still holds work of this clinic, for example a message; the export looks again every minute, after a worker died for about 20 minutes',
+  changed_meanwhile:
+    'work of this clinic ran while the export was written; run this step again for a new one',
+};
+async function printExport(exportId: string): Promise<void> {
+  const e = await db.withTenant(tenantId, (tx) => readExport(tx, exportId));
+  if (!e) return;
+  const why = e.error_code
+    ? ` (${e.error_code}${EXPORT_CODES[e.error_code] ? `: ${EXPORT_CODES[e.error_code]}` : ''})`
+    : '';
+  console.log(`export: ${e.state}${why}`);
+}
+
 const signIns = (r: UnusedIdentities, verb: string): string =>
   `Sign-ins of the clinic's people: ${r.candidates}; ${verb} ${r.removed}, kept for another clinic ${r.otherClinic}, ` +
   `kept because still known in another clinic ${r.memberElsewhere}, busy now ${r.busy}, not an e-mail sign-in ${r.notEmail}.` +
@@ -159,6 +176,7 @@ try {
     `state: ${s.state}; step: ${s.step ?? 'none'}; export: ${s.exportId ?? 'none'}; ` +
       `wait until: ${s.waitUntil ? s.waitUntil.toISOString() : 'none'}${s.movedTo ? `; moved to: ${s.movedTo}` : ''}`,
   );
+  if (s.step === 3 && s.exportId) await printExport(s.exportId);
   if (command === 'status' || !args.confirm) {
     if (command === 'delete' && s.state === 'offboarding') await printNotExported();
     if (command === 'identities')
