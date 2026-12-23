@@ -1337,6 +1337,24 @@ describe('an erased person does not come back', () => {
     const calls = fake.calls.length;
     expect(await codeOf(read(w.tenantId, { deps: deps({ keys: undefined }) }))).toBe('erasure_key_missing');
     await refusesUnfitKeys(w.tenantId);
+    // switched on after the check at the start (the third transaction reads the Location): checked again before Unite is asked
+    const connection = (to: string) =>
+      root.query('update platform.unite_connection set state = $2 where tenant_id = $1', [w.tenantId, to]);
+    for (const [keys, code] of [
+      [undefined, 'erasure_key_missing'],
+      [fingerprintKeys(randomBytes(32)), 'fingerprint_key_wrong'],
+    ] as const) {
+      await connection('disabled');
+      let n = 0;
+      const db: typeof t.db = Object.assign(Object.create(t.db), {
+        withTenant: async (...a: Parameters<typeof t.db.withTenant>) => {
+          if (++n === 3) await connection('active');
+          return t.db.withTenant(...a);
+        },
+      });
+      expect(await codeOf(read(w.tenantId, { deps: deps({ keys, db }) }))).toBe(code);
+      expect(n).toBeGreaterThanOrEqual(3);
+    }
     expect(fake.calls.length).toBe(calls);
     const r = await read(w.tenantId);
     expect(r.changes).toHaveLength(1);
