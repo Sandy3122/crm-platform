@@ -59,7 +59,11 @@ changed after it would be lost without a word, for example a visit that was move
 - `Ready` prints the id for `--export`. Do not open the old clinic before the move: an export of an earlier maintenance is refused.
 - **From `export-for-move` until the move says "Done", run no other operator command on the old clinic.** The move is not refused when `read-unite`, `set-up-reminders`, `clear-ip-allowlist`, `request-operator-access`,
   `clear-erased-messages`, `reset-second-factor`, `set-plan`, `record-bundle`, `renew-feed` or `tenant-lifecycle clinic-phone` wrote there, and leaves it behind. Its dry run and the move itself print a `CHECK` line with the command and its time. The line says when a new export is not needed. The plan, a bundle and the
-  clinic phone are in no export: set them in the new clinic. `read-unite` changes visits. When one had to run: open the old clinic, close it again and run `export-for-move` again (while it stays closed the command gives back the same export). If the old clinic was already marked as moved, cancel the move first.
+  clinic phone are in no export: set them in the new clinic. What `read-unite` corrected, the new clinic's own `read-unite` (step 5) finds again.
+  One limit: a **past** visit about 30 days old can keep its older state in the new clinic, because the read looks back 30 days only. Run both reads on the same day and it does not happen.
+- **When the dry run of `move` prints a `CHECK` line without a note in brackets, stop there** and make a new export before you add `--confirm`: open the old clinic, close it again and run `export-for-move` (while it stays closed the command gives back the same export).
+  After a confirmed move it costs more: cancel it (5), run `set-up-reminders` on the old clinic, because it does not open without that, open it, close it, export again, and use **another new tenant** for the next move.
+- **How long a large clinic stays closed is not known yet.** It was never measured with a clinic of real size. Measure it before the first real move, and tell the clinic a time only after that.
   One exception: `set-up-reminders` after a cancelled move (5). The new clinic sets its own reminders up again; give it the same `--leave-out` ids.
 - `work_in_flight`: a worker still held a message or a reminder when the clinic was closed. The export waits for it and looks again every minute; after a worker died, for about 20 minutes.
   When it was an ordinary export of the clinic, up to 45 minutes.

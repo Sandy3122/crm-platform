@@ -130,7 +130,6 @@ of a real person who wrote on WhatsApp is not complete.
 | 13 | A visit first found in Unite after a restored clinic reopened: (a) when all its reminders wait, no item for staff; it stands only in the operator's list `unite-changes`; (b) an item for each such visit | M12-02c, part 2, **open**, blocks no task. Recommended: (a), built so | The patient gets the reminder but no confirmation message. (b) tells the clinic of each one, but after a restore that can be many items that need nothing |
 | 14 | The shell's **Lock** button does nothing yet (`apps/web/src/components/layout/sidebar.tsx`: an empty handler, waiting for the PIN decision). A visible button that does nothing can make staff think the screen is locked. Suggested: hide it until lock-and-switch exists | M12-25c (found in the UI review; not changed in that task) | Sign-out, tenant switch and an ended session do empty what a sheet holds (the pasted key included); only Lock does not exist |
 | 15 | PADR-100 (`05f` section 35): the export a move needs is made in maintenance, and maintenance holds all other work except a short named list; the move's copy counts in the daily export limit but is never refused because of it | M12-02d (yes, 2026-12-23) | Changes between the export and the freeze were lost in a move, in silence. The accepted text of maintenance held every job |
-| 18 | Shall a move refuse, instead of only warn, when an operator command wrote into the old clinic after the export? It extends point 9 of PADR-100 | M12-02d, **open**, blocks no task. Recommended: yes for `read-unite`, a warning is enough for the others | `read-unite` corrects visits in the old clinic; the new one gets the older ones until it reads Unite itself. Today the move only prints a `CHECK` line |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -706,16 +705,18 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
 | `backfill-role-templates` | Skips a clinic in maintenance |
 | `register-client` | Goes through the API as an administrator: 503 in maintenance |
 | `move-connections` | Works only after the old clinic is marked as moved, and writes connections and history there |
-| `restore-tenant` read-unite | **Not refused, named.** Holds the lock and needs maintenance, so it can run between the export and the move. It corrects visits; the new clinic would get the older ones, until its own `read-unite` |
+| `restore-tenant` read-unite | **Not refused, named.** Holds the lock and needs maintenance, so it can run between the export and the move. It corrects visits; the new clinic gets the older ones and corrects them with its own `read-unite`, before it opens |
 | `restore-tenant` set-up-reminders | **Not refused, named.** After a cancelled move it is the right step; the new clinic sets its own reminders up again (R "a cancelled move, the reminders step in the old clinic, then the move again") |
-| `clear-ip-allowlist`, `request-operator-access` | **Not refused, named.** Without the lock. The new clinic gets the old list of addresses, or misses the request |
+| `clear-ip-allowlist` | **Not refused, named.** Without the lock. The new clinic gets the old list of addresses, so a new export is needed |
 | `set-plan`, `record-bundle`, `tenant-lifecycle clinic-phone` | **Not refused, named.** Without the lock. No export holds what they write; the operator sets it in the new clinic |
-| `clear-erased-messages`, `reset-second-factor`, `renew-feed` | **Not refused, named.** Without the lock. They write what no export holds, or what belongs to erased people; only their line in the history is left behind |
+| `request-operator-access`, `clear-erased-messages`, `reset-second-factor`, `renew-feed` | **Not refused, named.** Without the lock. They write what no export holds, what belongs to erased people, or what comes back only as history; only their line in the history is left behind |
 | `create-tenant`, `create-sandbox`, `create-operator-identity` | Write nothing in a clinic that works |
 
   The move does not refuse such an export. Its dry run and the move itself print a `CHECK` line: which command wrote after the export was asked for, and when; no names. Each of these commands leaves an audit row, so none is missed (`tenancy/after-export.ts`; G "an operator command that wrote"). The runbook (1a) says that none of them runs in that time, and what to do when one had to.
-- [ ] **Follow-up, open (owner list, row 18):** let the move refuse an export when `read-unite` wrote in the old clinic after it; for the other commands the warning is enough. It extends point 9 of PADR-100, so it needs the owner's yes.
+- Row 18 of the owner list (shall the move refuse, instead of only warn?) was withdrawn on the day it was written. The new clinic must read Unite itself before it opens, over the same range, and finds what `read-unite` corrected in the old one; a refusal would only keep the clinic closed longer. PADR-100 stays as accepted.
+  Not repaired, named limits: a **past** visit that was 30 days old at the read in the old clinic and is older at the read in the new one (a midnight between the two) keeps its older state; a Location the new clinic cannot read, or that opens off Unite, is compared by hand (runbook 2b).
 - [ ] **Follow-up, open, due before the first real move:** measure how long the old clinic is closed with a clinic of real size (`tools/dev/measure-restore.ts`), and write it in the runbook.
+- [ ] **Follow-up, open, due before the first real move (PADR-100, risk 2):** the check of every held item runs twice for each export and has no index of its own. Measure it with a large queue.
 - Reminders and opt-outs of the old clinic are still read live after a move (M12-02c). They should find nothing new now; they stay as the second guard.
 Reviewers: isolation-auditor, independent-reviewer.
 
