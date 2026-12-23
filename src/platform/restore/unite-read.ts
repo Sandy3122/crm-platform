@@ -21,6 +21,7 @@ import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { carryErasure, erasureOfValue, type FingerprintKeys, type LedgerEntry } from '../retention/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
+import { requireOutside } from '../tenancy/outside.ts';
 import {
   abandonRestoreRun,
   lastRestoreStay,
@@ -266,7 +267,10 @@ export async function readUniteBeforeReopen(
     const s = await holdStay(tx, 'shared');
     // a poll, an event or a timer claimed before maintenance may still write (as before a move)
     await refuseWorkInFlight(tx, clock);
-    return { stay: s, bindings: await bindingsOf(tx) };
+    const found = await bindingsOf(tx);
+    // M12-19: this read builds a Unite client outside the work queue. The database lets no sandbox have a connection; ask all the same
+    if (found.length > 0) await requireOutside(tx);
+    return { stay: s, bindings: found };
   });
   const atSource = stay.moveSource ? await boundInSource(db, stay.moveSource, tenantId) : [];
   const loose = await db.withTenant(tenantId, (tx) => notConnected(tx, clock.now(), atSource));
