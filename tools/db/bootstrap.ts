@@ -28,6 +28,9 @@ const ROLES = [
   // under RLS inside that tenant's context; DELETE only (no reads of tenant columns), never the kept invoice records.
   // Used only by the offboarding tool (src/platform/tenancy/offboarding.ts)
   { name: 'crm_deleter', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  // unused sign-ins (M12-09; owner-approved 2026-12-22): deletes a sign-in identity and its links to a deleted clinic, nothing
+  // else; reads ids and the issuer, never an address. Used only by src/platform/tenancy/unused-identities.ts
+  { name: 'crm_identity_remover', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
 ] as const;
 
 export async function bootstrapRoles(rootUrl: string, password: string): Promise<void> {
@@ -77,7 +80,7 @@ export async function prepareDatabase(rootUrl: string, name: string): Promise<vo
     const db = pg.escapeIdentifier(name);
     await c.query(`revoke all on database ${db} from public`);
     await c.query(
-      `grant connect on database ${db} to crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser, crm_connector, crm_deleter`,
+      `grant connect on database ${db} to crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser, crm_connector, crm_deleter, crm_identity_remover`,
     );
     await c.query('revoke all on schema public from public');
   } finally {
