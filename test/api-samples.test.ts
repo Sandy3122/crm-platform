@@ -1,7 +1,7 @@
 // M12-18: the code samples of the partner guides, run as a partner would run them: against the real composed API with the
 // made-up records of a sandbox, and against webhooks signed by the CRM. No outside address is used. Synthetic data only.
-import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -9,12 +9,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebhookAsymmetricSigner } from 'standardwebhooks';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createSandbox } from '../src/app/sandbox.ts';
 import { loadSandboxData } from '../src/app/sandbox-data.ts';
 import { signWebhook } from '../src/platform/egress/index.ts';
 import { ensureFeedPurge, feedPurgeKind } from '../src/platform/feed/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { startWorld, type World } from './support/contract-world.ts';
 import { makeSandbox } from './support/db.ts';
+import { cookieFrom, OutboxMailer, post } from './support/identity.ts';
 import {
   type ApiClient,
   createReceiver,
@@ -25,12 +27,14 @@ import {
   RESOURCES,
   verifyWebhook,
 } from './support/partner-samples.ts';
+import { codeAt, enrol } from './support/second-factor.ts';
 import { registerClient, type Tenant } from './support/service-client.ts';
 import { TOKEN_ENDPOINT_URL, thumbprintRef } from './support/service-client-keys.ts';
 import { webhookRig } from './support/webhook-rig.ts';
 
 let w: World;
 let rig: ReturnType<typeof webhookRig>;
+const mail = new OutboxMailer();
 const servers: Server[] = [];
 const HOUR = 3_600_000;
 const RIGHTS = [
@@ -96,12 +100,18 @@ const sorted = (m: Map<string, unknown>) =>
 beforeAll(async () => {
   // an erasure of a person with a phone needs it; read once, when the API starts
   vi.stubEnv('CRM_ERASURE_FINGERPRINT_KEY', randomBytes(32).toString('base64'));
-  w = await startWorld();
+  w = await startWorld({ mailer: mail });
+  // the token address this API knows is not where it listens: exactly that address leads to it, and any other fails
+  const real = globalThis.fetch;
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+    real(url === TOKEN_ENDPOINT_URL ? `${w.base}/v1/oauth/token` : url, init),
+  );
   vi.unstubAllEnvs();
   rig = webhookRig(w.t, w.clock, []);
   rig.registry.register(feedPurgeKind({ clock: w.clock, registry: () => rig.registry }));
 }, 180_000);
 afterAll(async () => {
+  vi.unstubAllGlobals();
   for (const s of servers) {
     s.closeAllConnections();
     s.close();
@@ -151,12 +161,11 @@ describe('getting started', () => {
     );
     const dir = mkdtempSync(join(tmpdir(), 'crm-sample-'));
     writeFileSync(join(dir, 'client-key.pem'), settings.privateKeyPem);
-    const { spawn } = await import('node:child_process');
     const child = spawn(process.execPath, ['docs/api/samples/first-call.mjs'], {
       env: {
         PATH: process.env.PATH,
         API_URL: base,
-        TOKEN_URL: settings.tokenUrl,
+        TOKEN_URL: `${base}/another/place/token`, // the token address as given, not one made from API_URL
         CLIENT_ID: settings.clientId,
         PRIVATE_KEY_FILE: join(dir, 'client-key.pem'),
       },
@@ -168,7 +177,7 @@ describe('getting started', () => {
     await new Promise((r) => child.on('close', r));
     rmSync(dir, { recursive: true });
     expect(out).toBe('id-1\n');
-    expect(seen).toEqual(['POST /v1/oauth/token', 'GET /v1/contacts?limit=5 Bearer not-a-real-token']);
+    expect(seen).toEqual(['POST /another/place/token', 'GET /v1/contacts?limit=5 Bearer not-a-real-token']);
 
     const other = new PartnerClient({ ...settings, privateKeyPem: makeKeyPair().privateKeyPem });
     await expect(other.request('GET', '/v1/contacts')).rejects.toMatchObject({
@@ -177,6 +186,26 @@ describe('getting started', () => {
     });
     const printed = spawnSync(process.execPath, ['docs/api/samples/make-key.mjs'], { encoding: 'utf8' });
     expect(printed.stdout).toContain('"crv": "P-256"');
+  });
+
+  it.each([
+    ['ES256', () => generateKeyPairSync('ec', { namedCurve: 'P-256' })],
+    ['EdDSA', () => generateKeyPairSync('ed25519')],
+    ['RS256', () => generateKeyPairSync('rsa', { modulusLength: 2048 })],
+  ])('client.mjs signs with the algorithm of its key: %s', async (alg, make) => {
+    const tenant = await makeSandbox(w.t.db, `Samples ${alg} ${uuidv7().slice(-6)}`);
+    const pair = make();
+    const publicJwk = pair.publicKey.export({ format: 'jwk' });
+    const key = { alg, publicJwk, thumbprint: thumbprintRef(publicJwk) } as never;
+    const { clientId } = await registerClient(w.t.db, tenant, { permissions: ['contacts.view'], key });
+    const api = new PartnerClient({
+      apiUrl: w.base,
+      tokenUrl: TOKEN_ENDPOINT_URL,
+      clientId,
+      privateKeyPem: pair.privateKey.export({ format: 'pem', type: 'pkcs8' }) as string,
+      now: () => w.clock.now().getTime(),
+    });
+    expect((await api.request('GET', '/v1/contacts')).status).toBe(200);
   });
 
   it('waits as long as it is told, repeats with the same Idempotency-Key, and gives up in the end', async () => {
@@ -198,7 +227,7 @@ describe('getting started', () => {
     const waits: number[] = [];
     const api = new PartnerClient({
       apiUrl: base,
-      tokenUrl: TOKEN_ENDPOINT_URL,
+      tokenUrl: `${base}/v1/oauth/token`,
       clientId: 'sc1.example',
       privateKeyPem: makeKeyPair().privateKeyPem,
       wait: async (ms) => void waits.push(ms),
@@ -211,6 +240,117 @@ describe('getting started', () => {
     keys.length = 0;
     await expect(api.request('GET', '/v1/contacts')).rejects.toMatchObject({ status: 500 });
     expect(keys).toHaveLength(5);
+  });
+});
+
+describe('register-client.mjs', () => {
+  const email = 'partner.admin@example.invalid';
+  const { publicJwk, privateKeyPem } = makeKeyPair();
+  const dir = mkdtempSync(join(tmpdir(), 'crm-register-'));
+  let secret: Buffer;
+  let tenantId: string;
+
+  beforeAll(async () => {
+    const by = { operator: 'ops.handle', ticket: 'OPS-1218', correlationId: uuidv7() };
+    const sandbox = { partner: 'sample-partner', number: 1, country: 'AE' as const, adminEmail: email, by };
+    ({ tenantId } = await createSandbox(w.t.db, w.keys, sandbox, w.clock));
+    // the admin sets up the authenticator app, as on the settings screen
+    await post(w.base, '/v1/auth/code', { email });
+    const session = await post(w.base, '/v1/auth/session', { email, code: mail.codeFor(email) });
+    expect(session.status).toBe(201);
+    const cookie = cookieFrom(session).slice('__Host-crm_session='.length);
+    ({ secret } = await enrol(w, cookie));
+    writeFileSync(join(dir, 'public.json'), JSON.stringify(publicJwk));
+    writeFileSync(join(dir, 'private.json'), JSON.stringify({ ...publicJwk, d: 'x' }));
+  });
+  afterAll(() => rmSync(dir, { recursive: true }));
+
+  /** Runs the program and types an answer to each question, as the administrator would. */
+  async function run(o: { role?: string; key?: string; code?: () => string; apiUrl?: string } = {}) {
+    w.clock.advance(4 * 60_000); // an authenticator code works once, and five e-mail codes are sent in 15 minutes
+    const sent = mail.sent.length;
+    const child = spawn(process.execPath, ['docs/api/samples/register-client.mjs'], {
+      env: {
+        PATH: process.env.PATH,
+        API_URL: o.apiUrl ?? w.base,
+        PUBLIC_KEY_FILE: join(dir, o.key ?? 'public.json'),
+        CLIENT_NAME: 'Calendar bridge',
+        PURPOSE: 'Reads Contacts for the calendar',
+        ROLE: o.role ?? 'Front desk',
+      },
+    });
+    const answers: [string, () => string][] = [
+      ['Your e-mail address: ', () => email],
+      [
+        'The code from the e-mail: ',
+        () => {
+          expect(mail.sent.length).toBe(sent + 1);
+          return mail.codeFor(email);
+        },
+      ],
+      ['authenticator app: ', o.code ?? (() => codeAt(secret, w.clock.now()))],
+      ['Go on? (yes/no): ', () => 'yes'],
+    ];
+    let out = '';
+    let err = '';
+    child.stderr.on('data', (d: Buffer) => {
+      err += d;
+    });
+    child.stdout.on('data', (d: Buffer) => {
+      out += d;
+      const next = answers[0];
+      if (next && out.endsWith(next[0])) {
+        answers.shift();
+        child.stdin.write(`${next[1]()}\n`);
+      }
+    });
+    const status = await new Promise((r) => child.on('close', r));
+    return { status, out, err };
+  }
+  const count = async (sql: string) => Number((await w.root.query(sql, [tenantId])).rows[0].n);
+  const active = () =>
+    count(`select count(*) n from iam.service_client where tenant_id = $1 and status = 'active'`);
+  const openSessions = () =>
+    count(`select count(*) n from iam.session where tenant_id = $1 and ended_at is null`);
+
+  it('an administrator registers a client with the steps of the runbook, and the partner can call the API', async () => {
+    const before = await openSessions();
+    const { status, out, err } = await run();
+    expect({ status, err }).toEqual({ status: 0, err: '' });
+    const clientId = /partner: (sc1\.\S+)\n$/.exec(out)?.[1] as string;
+    expect(await openSessions()).toBe(before); // signed out
+    const api = new PartnerClient({
+      apiUrl: w.base,
+      tokenUrl: TOKEN_ENDPOINT_URL,
+      clientId,
+      privateKeyPem,
+      now: () => w.clock.now().getTime(),
+    });
+    expect((await api.request('GET', '/v1/contacts')).body.data).toHaveLength(6);
+    // what the guide and the runbook say of today (M12-25 changes it, and then those texts)
+    await expect(api.request('GET', '/v1/changes')).rejects.toMatchObject({ status: 403 });
+    const roles = await w.root.query(
+      `select distinct r.name from iam.role r join iam.role_permission p on p.role_id = r.id and p.tenant_id = r.tenant_id
+        where r.tenant_id = $1 and p.permission in ('changes.view', 'webhooks.manage')`,
+      [tenantId],
+    );
+    expect(roles.rows).toEqual([{ name: 'Tenant admin' }]);
+  });
+
+  it('a wrong authenticator code, a wrong role, a private key and an unsafe address leave no client behind', async () => {
+    const before = await active();
+    const refused = async (o: Parameters<typeof run>[0], why: string) => {
+      const { status, out, err } = await run(o);
+      expect(status).toBe(1);
+      expect(err).toContain(why);
+      expect(out).not.toContain('Done');
+      expect(await active()).toBe(before);
+    };
+    await refused({ code: () => '000000' }, 'not_accepted');
+    await refused({ role: 'No such role' }, 'Front desk');
+    await refused({ role: 'Tenant admin' }, 'admin_role');
+    await refused({ key: 'private.json' }, 'invalid_jwk');
+    await refused({ apiUrl: 'http://api.example.com' }, 'must start with https://');
   });
 });
 
