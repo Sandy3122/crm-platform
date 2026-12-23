@@ -47,6 +47,7 @@ import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { OutsideRefused } from '../src/platform/tenancy/outside.ts';
 import {
   beginRestoreRun,
   restoresBegun,
@@ -1256,6 +1257,18 @@ describe('stopped, repeated, or crossed by another command', () => {
     expect(opened).toBe(true);
     expect(r).toBe('not_in_maintenance'); // the run could not be closed as finished
     expect((await visit(w.tenantId, a)).status).toBe('cancelled');
+  }, 60_000);
+
+  it('a sandbox of a partner that has a connection all the same: refused, and Unite is not asked', async () => {
+    const w = await world('sandbox');
+    await arrive(w, appoint(w.locations[0]?.clinic as string, 48));
+    await enter(w.tenantId);
+    const force = await t.raw('postgres'); // past the triggers that keep this from ever being stored
+    await force.query('set session_replication_role = replica');
+    await force.query("update platform.tenant set kind = 'sandbox' where id = $1", [w.tenantId]);
+    const calls = fake.calls.length;
+    await expect(read(w.tenantId)).rejects.toBeInstanceOf(OutsideRefused);
+    expect(fake.calls.length).toBe(calls);
   }, 60_000);
 
   it('a clinic without an active Unite connection: skipped and said, and that counts as done', async () => {
