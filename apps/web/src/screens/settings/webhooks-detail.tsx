@@ -8,9 +8,9 @@
 //   delete. The last three ask first, in plain words (ConfirmDialog). The server's answer decides what is allowed; the
 //   buttons only follow the state the API reported.
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, KeyRound, Pencil, Play, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { KeyRound, Pencil, Play, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { type Ref, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
 import { RecordSection } from '@/components/patterns/record-page';
 import { LoadingState } from '@/components/patterns/states';
@@ -28,6 +28,7 @@ import { Select, SelectItem } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { EmptyPlace } from '@/records/display';
+import { useFallbackFocus } from '@/records/focus';
 import { FormSheet } from '@/records/form-sheet';
 import { LoadMoreFooter } from '@/records/load-more-table';
 import { RecordProblem } from '@/records/record-states';
@@ -48,7 +49,7 @@ import {
   useServiceClients,
 } from './webhooks-data';
 import { KeyPanel, WebhookForm } from './webhooks-form';
-import { CopyValue, Fact, Note, QUIET, StateBadge } from './webhooks-parts';
+import { CopyValue, Fact, Note, QUIET, SecondFactorLink, StateBadge } from './webhooks-parts';
 import {
   answerTime,
   canEnable,
@@ -68,28 +69,16 @@ import {
   takesMessages,
 } from './webhooks-rules';
 import {
+  changeLine,
   deliveryErrorWord,
   deliveryStateWord,
+  droppedWhy,
   durationWord,
-  resourceWord,
   subscriptionLine,
   when,
 } from './webhooks-words';
 
 export const LIST_PATH = '/settings/developers/webhooks';
-
-function BackToList({ ref }: { ref?: Ref<HTMLAnchorElement> }) {
-  return (
-    <Link
-      ref={ref}
-      to={LIST_PATH}
-      className="inline-flex w-fit items-center gap-1.5 rounded-[var(--radius-control)] text-[length:var(--text-sm)] text-[var(--color-muted)] outline-none hover:text-[var(--color-ink)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
-    >
-      <Icon icon={ArrowLeft} name="ArrowLeft" className="size-4" />
-      {t('settings.webhooks.back', 'All webhooks')}
-    </Link>
-  );
-}
 
 export function EndpointView({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadingElement> }) {
   const query = useEndpoint(id);
@@ -103,7 +92,6 @@ export function EndpointView({ id, headingRef }: { id: string; headingRef: Ref<H
           'State, key and recent deliveries of one webhook.',
         )}
       >
-        <BackToList />
         {query.status === 'pending' ? (
           <LoadingState variant="record" />
         ) : (
@@ -122,19 +110,26 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
   const health = useHealth(endpoint.id);
   const clients = useServiceClients();
   const clientName = clients.data?.find((c) => c.id === endpoint.service_client_id)?.name ?? null;
+  const clientsLoading = clients.status === 'pending';
   const shown = shownState(endpoint);
   const [editing, setEditing] = useState(false);
   const [asking, setAsking] = useState<Asking>(null);
   const [key, setKey] = useState<KeyResult | null>(null);
-  const focusHeading = useRef<() => void>(() => undefined);
-  focusHeading.current = () =>
-    headingRef && 'current' in headingRef ? headingRef.current?.focus() : undefined;
+  const [stepUp, setStepUp] = useState(false);
+  const heading = () => (headingRef && 'current' in headingRef ? headingRef.current : null);
+  const focusHeading = useRef(() => heading()?.focus());
+  focusHeading.current = () => heading()?.focus();
 
   const deleteWrite = useEndpointWrite<object, { id: string }>({
     endpoint,
     send: (_b, h) => remove(endpoint, h),
   });
-  const rotateWrite = useEndpointWrite<object, KeyResult>({ endpoint, send: (_b, h) => rotate(endpoint, h) });
+  const rotateWrite = useEndpointWrite<object, KeyResult>({
+    endpoint,
+    typed: false,
+    send: (_b, h) => rotate(endpoint, h),
+    onStepUp: setStepUp,
+  });
   const overlapWrite = useEndpointWrite<object, Endpoint>({
     endpoint,
     send: (_b, h) => endOverlap(endpoint, h),
@@ -146,6 +141,8 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
     send: (_b, h) => ping(endpoint, h),
   });
 
+  // the button that made the key is disabled while the old key works: focus goes to the heading when the key dialog closes
+  useFallbackFocus(key !== null, heading);
   const old = replacedKey(endpoint, Date.now());
   const sendsOk = takesMessages(endpoint);
 
@@ -195,7 +192,7 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
             </Button>
           ) : null}
           {shown === 'client_disabled' ? null : (
-            <Button variant="outline" onPress={() => setAsking('rotate')}>
+            <Button variant="outline" isDisabled={old !== null} onPress={() => setAsking('rotate')}>
               <Icon icon={KeyRound} name="KeyRound" className="size-4" />
               {t('settings.webhooks.rotate', 'Make new key')}
             </Button>
@@ -207,7 +204,15 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
         </>
       }
     >
-      <BackToList />
+      {old ? (
+        <p className={QUIET} data-hint="overlap">
+          {t(
+            'settings.webhooks.rotate.blocked',
+            'A new key is not possible until {time}, because the old key still works. Stop the old key first to make another one.',
+            { time: when(old.expires_at) },
+          )}
+        </p>
+      ) : null}
       {[enableWrite, pingWrite].map((w, i) =>
         w.message ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: two fixed writes
@@ -221,6 +226,7 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
       <ConnectionSection
         endpoint={endpoint}
         clientName={clientName}
+        clientsLoading={clientsLoading}
         old={old}
         onStopOld={() => setAsking('overlap')}
       />
@@ -287,24 +293,39 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
         open={asking === 'rotate'}
         onClose={() => {
           setAsking(null);
+          setStepUp(false);
           rotateWrite.reset();
         }}
         title={t('settings.webhooks.rotate.title', 'Make a new key?')}
         description={t(
           'settings.webhooks.rotate.body',
-          'The new key signs from now on. For {hours} hours every message carries two signatures, one from the new key and one from the old key, then the old key stops working. Give your receiver the new key within that time. Needs a second factor verified in the last 10 minutes.',
-          { hours: num(OVERLAP_HOURS) },
+          'The new key signs from now on. For {hours} hours every message carries two signatures, one from the new key and one from the old key, then the old key stops working. Give your receiver the new key within that time. {shown} Needs a second factor verified in the last 10 minutes.',
+          {
+            hours: num(OVERLAP_HOURS),
+            shown:
+              endpoint.signature_scheme === 'v1'
+                ? t(
+                    'settings.webhooks.rotate.shownOnce',
+                    'The new secret is shown once, right after you confirm.',
+                  )
+                : t(
+                    'settings.webhooks.rotate.shownPublic',
+                    'The new public key is shown right after you confirm.',
+                  ),
+          },
         )}
         confirmLabel={t('settings.webhooks.rotate.confirm', 'Make new key')}
         pendingLabel={t('settings.webhooks.rotate.pending', 'Making key…')}
         write={rotateWrite}
-        onConfirm={() =>
+        {...(stepUp ? { action: <SecondFactorLink /> } : {})}
+        onConfirm={() => {
+          setStepUp(false);
           void rotateWrite.submit({}).then((done) => {
             if (!done) return;
             setAsking(null);
             setKey(done);
-          })
-        }
+          });
+        }}
       />
       <ConfirmDialog
         open={asking === 'overlap'}
@@ -321,6 +342,7 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
         pendingLabel={t('settings.webhooks.overlap.pending', 'Stopping…')}
         destructive
         write={overlapWrite}
+        fallbackFocus={heading}
         onConfirm={() =>
           void overlapWrite.submit({}).then((done) => {
             if (!done) return;
@@ -335,6 +357,7 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
           if (!open) setKey(null);
         }}
         isDismissable={false}
+        isKeyboardDismissDisabled
       >
         <DialogHeader>
           <DialogTitle>{t('settings.webhooks.newKey.title', 'New signing key')}</DialogTitle>
@@ -345,7 +368,9 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
         <div className="px-6 pt-4">{key ? <KeyPanel result={key} rotated /> : null}</div>
         <DialogFooter>
           <Button autoFocus onPress={() => setKey(null)}>
-            {t('settings.webhooks.done', 'Done')}
+            {key?.signing_secret
+              ? t('settings.webhooks.doneCopied', 'Done, I have copied it')
+              : t('settings.webhooks.done', 'Done')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -428,7 +453,7 @@ function StateNote({
         <p>
           {t(
             'settings.webhooks.note.paused.body',
-            'Nothing was taken for the whole retry period (up to {hours} hours), so nothing new is sent. Fix your receiver, then enable it again: what still waits is sent at once, and the failure count starts from zero.',
+            'Nothing was accepted for the whole retry period (up to {hours} hours), so nothing new is sent. Fix your receiver, then enable it again: what still waits is sent at once, and the failure count starts from zero.',
             { hours: num(PAUSE_AFTER_HOURS) },
           )}
         </p>
@@ -526,7 +551,7 @@ function HealthFacts({ health, endpoint }: { health: Health; endpoint: Endpoint 
                 },
               )}
         </Fact>
-        <Fact term={t('settings.webhooks.health.lastSuccess', 'Last message taken')}>
+        <Fact term={t('settings.webhooks.health.lastSuccess', 'Last message accepted')}>
           {health.last_success_at
             ? when(health.last_success_at)
             : t('settings.webhooks.health.noSuccess', 'None yet')}
@@ -568,7 +593,7 @@ function HealthFacts({ health, endpoint }: { health: Health; endpoint: Endpoint 
               )
             : t(
                 'settings.webhooks.health.sample',
-                'From the last {count, plural, one {# answer} other {# answers}} of the past 7 days. Test messages and requests that got no answer are not counted. A receiver that takes 5 seconds or more is sent one request at a time for 10 minutes.',
+                'From the last {count, plural, one {# answer} other {# answers}} of the past 7 days. Test messages and requests with no answer are not counted. Slow means 5 seconds or more.',
                 { count: answer.sample },
               )}
         </p>
@@ -582,11 +607,13 @@ function HealthFacts({ health, endpoint }: { health: Health; endpoint: Endpoint 
 function ConnectionSection({
   endpoint,
   clientName,
+  clientsLoading,
   old,
   onStopOld,
 }: {
   endpoint: Endpoint;
   clientName: string | null;
+  clientsLoading: boolean;
   old: Endpoint['keys'][number] | null;
   onStopOld: () => void;
 }) {
@@ -597,7 +624,8 @@ function ConnectionSection({
       <div className="flex flex-col gap-4">
         <dl className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-6 gap-y-4">
           <Fact term={t('settings.webhooks.connection.client', 'Service client')}>
-            {clientName ?? t('settings.webhooks.connection.clientUnknown', 'Not shown to you')}
+            {clientName ??
+              (clientsLoading ? '' : t('settings.webhooks.connection.clientUnknown', 'Not shown to you'))}
           </Fact>
           <Fact term={t('settings.webhooks.connection.signing', 'Signed with')}>
             {v1
@@ -623,10 +651,15 @@ function ConnectionSection({
         </div>
         {v1 ? (
           <p className={QUIET}>
-            {t(
-              'settings.webhooks.connection.v1Help',
-              'The shared secret was shown once, when it was made. If it is lost, make a new key.',
-            )}
+            {old
+              ? t(
+                  'settings.webhooks.connection.v1HelpOverlap',
+                  'The shared secret was shown once, when it was made.',
+                )
+              : t(
+                  'settings.webhooks.connection.v1Help',
+                  'The shared secret was shown once, when it was made. If it is lost, make a new key.',
+                )}
           </p>
         ) : current?.public_key ? (
           <div className="flex flex-col gap-1">
@@ -679,6 +712,7 @@ const FILTERS = ['', 'waiting', 'sending', 'delivered', 'dead', 'dropped'] as co
 
 function Deliveries({ endpoint }: { endpoint: Endpoint }) {
   const [filter, setFilter] = useState('');
+  const filterBox = useRef<HTMLDivElement>(null);
   const list = useDeliveries(endpoint.id, filter);
   const now = Date.now();
   const columns = useMemo<ColumnDef<Delivery>[]>(
@@ -709,7 +743,11 @@ function Deliveries({ endpoint }: { endpoint: Endpoint }) {
         enableSorting: false,
         cell: ({ row }) =>
           canReplay(endpoint, row.original, now) ? (
-            <ReplayButton endpoint={endpoint} delivery={row.original} />
+            <ReplayButton
+              endpoint={endpoint}
+              delivery={row.original}
+              onQueued={() => filterBox.current?.querySelector('button')?.focus()}
+            />
           ) : null,
       },
     ],
@@ -725,7 +763,7 @@ function Deliveries({ endpoint }: { endpoint: Endpoint }) {
         { days: num(FEED_DAYS) },
       )}
       action={
-        <div className="w-44">
+        <div ref={filterBox} className="w-44">
           <Select
             aria-label={filterLabel}
             selectedKey={filter === '' ? 'all' : filter}
@@ -752,12 +790,17 @@ function Deliveries({ endpoint }: { endpoint: Endpoint }) {
               : t('settings.webhooks.deliveries.empty.filtered', 'No deliveries in this state')
           }
           description={
-            filter === ''
-              ? t(
-                  'settings.webhooks.deliveries.empty.description',
-                  'A delivery appears here when a change is sent. Send a test message to try the address.',
-                )
-              : t('settings.webhooks.deliveries.empty.filteredBody', 'Show all deliveries to see the others.')
+            filter !== ''
+              ? t('settings.webhooks.deliveries.empty.filteredBody', 'Show all deliveries to see the others.')
+              : takesMessages(endpoint)
+                ? t(
+                    'settings.webhooks.deliveries.empty.description',
+                    'A delivery appears here when a change is sent. Send a test message to try the address.',
+                  )
+                : t(
+                    'settings.webhooks.deliveries.empty.descriptionOff',
+                    'A delivery appears here when a change is sent.',
+                  )
           }
         />
       ) : (
@@ -790,10 +833,9 @@ function Deliveries({ endpoint }: { endpoint: Endpoint }) {
 
 function messageWord(d: Delivery): string {
   if (d.kind === 'ping') return t('settings.webhooks.deliveries.ping', 'Test message');
-  if (!d.type) return t('settings.webhooks.deliveries.change', 'Change');
-  const dot = d.type.indexOf('.');
-  const record = dot > 0 ? d.type.slice(0, dot) : d.type;
-  return dot > 0 ? `${resourceWord(record)} · ${d.type.slice(dot + 1)}` : resourceWord(record);
+  const dot = d.type?.indexOf('.') ?? -1;
+  if (!d.type || dot < 1) return t('settings.webhooks.deliveries.change', 'Change');
+  return changeLine(d.type.slice(0, dot), d.type.slice(dot + 1));
 }
 
 const STATE_VARIANT: Record<string, 'secondary' | 'success' | 'danger' | 'warning'> = {
@@ -803,6 +845,9 @@ const STATE_VARIANT: Record<string, 'secondary' | 'success' | 'danger' | 'warnin
   dead: 'danger',
   dropped: 'warning',
 };
+
+/** The receiver gave no answer, so there is no answer time to show. */
+const NO_ANSWER = new Set(['timeout', 'interrupted']);
 
 /** The state in words, the status code of the last attempt, and why it failed, in a sentence. */
 function Result({ delivery }: { delivery: Delivery }) {
@@ -825,16 +870,17 @@ function Result({ delivery }: { delivery: Delivery }) {
         {t('settings.webhooks.deliveries.attempts', '{count, plural, one {# attempt} other {# attempts}}', {
           count: delivery.attempts,
         })}
-        {delivery.last_duration_ms === null
+        {delivery.last_duration_ms === null || NO_ANSWER.has(delivery.last_error ?? '')
           ? ''
           : t('settings.webhooks.deliveries.took', ', answered in {time}', {
               time: durationWord(delivery.last_duration_ms),
             })}
       </span>
+      {delivery.state === 'dropped' ? <span className={QUIET}>{droppedWhy()}</span> : null}
       {why && delivery.state !== 'delivered' ? <span className={QUIET}>{why}</span> : null}
       {delivery.state === 'waiting' && delivery.next_attempt_at ? (
         <span className={QUIET}>
-          {t('settings.webhooks.deliveries.next', 'Next attempt after {time}', {
+          {t('settings.webhooks.deliveries.next', 'Next attempt not before {time}', {
             time: when(delivery.next_attempt_at),
           })}
         </span>
@@ -843,7 +889,15 @@ function Result({ delivery }: { delivery: Delivery }) {
   );
 }
 
-function ReplayButton({ endpoint, delivery }: { endpoint: Endpoint; delivery: Delivery }) {
+function ReplayButton({
+  endpoint,
+  delivery,
+  onQueued,
+}: {
+  endpoint: Endpoint;
+  delivery: Delivery;
+  onQueued: () => void;
+}) {
   const write = useEndpointWrite<object, Delivery>({
     endpoint,
     noMatch: true,
@@ -857,7 +911,10 @@ function ReplayButton({ endpoint, delivery }: { endpoint: Endpoint; delivery: De
         isPending={write.pending}
         onPress={() =>
           void write.submit({}).then((done) => {
-            if (done) toast(t('settings.webhooks.replay.queued', 'Queued to send again'));
+            if (done) {
+              toast(t('settings.webhooks.replay.queued', 'Queued to send again'));
+              onQueued();
+            }
           })
         }
         aria-label={t('settings.webhooks.replay.named', 'Send again: {message}', {

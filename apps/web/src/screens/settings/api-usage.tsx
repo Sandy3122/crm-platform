@@ -10,7 +10,7 @@
 // Designed states: loading, empty (no client; no call in the window), error with a retry, not permitted (403), and a disabled
 // client (it still answers; its past calls stay readable).
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, RefreshCw, Users } from 'lucide-react';
+import { RefreshCw, Users } from 'lucide-react';
 import { type Ref, useEffect, useMemo, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, unwrap } from '@/api/client';
@@ -55,18 +55,6 @@ function useClientUsage(id: string, days: number) {
         await api().GET('/v1/service-clients/{id}/usage', { params: { path: { id }, query: { days } } }),
       ),
   });
-}
-
-function BackToList() {
-  return (
-    <Link
-      to={LIST_PATH}
-      className="inline-flex w-fit items-center gap-1.5 rounded-[var(--radius-control)] text-[length:var(--text-sm)] text-[var(--color-muted)] outline-none hover:text-[var(--color-ink)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
-    >
-      <Icon icon={ArrowLeft} name="ArrowLeft" className="size-4" />
-      {t('settings.apiUsage.back', 'All service clients')}
-    </Link>
-  );
 }
 
 const statusBadge = (c: Client) =>
@@ -284,7 +272,6 @@ function ClientUsage({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadi
         </>
       }
     >
-      <BackToList />
       {client?.status === 'disabled' ? (
         <Note
           tone="info"
@@ -338,7 +325,7 @@ function ClientUsage({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadi
               <p>
                 {t(
                   'settings.apiUsage.deprecated.next',
-                  'Answers to those calls carry the Deprecation, Sunset and Link headers. Sunset is the date it stops working, and Link names what replaces it.',
+                  'The answers to those calls carry Deprecation, Sunset and Link headers: the date it stops working, and what replaces it.',
                 )}
               </p>
             </Note>
@@ -375,7 +362,7 @@ function ClientUsage({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadi
             <p className={`${QUIET} mt-4`}>
               {t(
                 'settings.apiUsage.approx',
-                'The counts are approximate: they are written about once a minute, and a restart can lose up to a minute. They are not a bill. A repeat is a call answered again from a stored answer because it reused an Idempotency-Key.',
+                'The counts are approximate and not a bill: a restart can lose up to a minute. A repeat is a call answered again from a stored answer, because it reused an Idempotency-Key.',
               )}
             </p>
           </RecordSection>
