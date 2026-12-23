@@ -852,6 +852,9 @@ Runs, one suite at a time. Head 8100d974: 27 suites, green but one test each in 
 proof A5. On 1f5de45f 13 of 13 deliberate breaks of the code were caught; one of them is the old order (copy first, look after), with which the ordering test fails. The next
 round: 30 files green on 4753f32f and 150577fb (`retention`, `unite-sync`, `unite-poll`, `lead-processing`, `form-submissions-api`, `erasure-raw-messages`, `move-erasures`, eight `restore*` files, the inbox and
 move commands), and 22 of 22 breaks caught. The new no-key tests and the test of a visit of two people failed on the code before them. With M12-02d (a trial merge, same code): `move-erasures` 15, `freeze-lock` 13.
+Last round, 2026-12-24, on 6940a466 (with #289 and #290 in it): 41 files, 607 tests, all green: every `restore*`, `erasure*`, `offboarding*` and move file, `export`, `moved-out`, `retention`, `freeze-lock`, `lifecycle`,
+`unite-sync`, `leadads-sweep`, the contact files and the operator commands. The three tests of the deletion job failed on the code before it. Not in this round: proof A5 and the whole suite (they come with the full run), and
+`unite-poll`, `lead-processing`, `form-submissions-api` and the hosted-form files, last green on 0c758bc4.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
