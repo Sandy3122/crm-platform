@@ -1,0 +1,839 @@
+// M12-05 (PADR-029, 030): forms, the history around a Lead and the links between records in the export, the restore and
+// the move. Written from the task's criteria (docs/build/TASKS-M12.md, M12-05). Real PostgreSQL 18, the real export, move,
+// erasure and worker pools; no provider is called and none is configured. The rows are written straight into the tables, so
+// each case is exact. Synthetic data only; time from the TestClock.
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { contactTimeErasureHook } from '../src/app/compose.ts';
+import { createMessageErasure } from '../src/app/message-erasure.ts';
+import {
+  RESTORE_SINKS,
+  registerRestoreRebuildKinds,
+  registerTenantExport,
+} from '../src/app/tenant-export.ts';
+import {
+  type ContactCtx,
+  contactErasureKind,
+  createContact,
+  eraseContact,
+} from '../src/modules/contact/index.ts';
+import {
+  conversationErasureHook,
+  registerConversationPermissions,
+} from '../src/modules/conversation/index.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import type { TenantTx } from '../src/platform/db/index.ts';
+import { type ExportManifest, requestExport } from '../src/platform/export/index.ts';
+import { createFiles, type Files } from '../src/platform/files/index.ts';
+import { addStaffMember } from '../src/platform/identity/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { copyFieldMappingsFromEarlierRoute } from '../src/platform/inbound/form-map-store.ts';
+import { lookupHostedFormByKey } from '../src/platform/inbound/hosted-form-public.ts';
+import { connectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
+import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
+import {
+  cancelMove,
+  checkLines,
+  moveTenant,
+  type RestoreSink,
+  restoreTenant,
+} from '../src/platform/restore/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { WorkerPool } from '../src/platform/work/index.ts';
+import { grantPermissions } from './support/api.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { exportFileKey } from './support/export-files.ts';
+import { testKeys } from './support/identity.ts';
+
+const HOUR = 3_600_000;
+const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
+const KEYS = fingerprintKeys(Buffer.alloc(32, 5));
+const clock = new TestClock('2026-12-23T06:00:00Z');
+const { registry } = buildRuntime(clock);
+const catalogue = registerConversationPermissions(platformPermissions());
+
+/** the entity types of format 4, in the order of their load, with their table and what a move does not carry over */
+const GROUPS: Record<string, { table: string; key?: string; changed?: string[] }> = {
+  hosted_forms: { table: 'inbound.hosted_form' },
+  form_questions: { table: 'inbound.form_question', changed: ['route_id'] },
+  form_field_maps: { table: 'inbound.form_field_map', changed: ['route_id'] },
+  inquiry_inactivity_previews: { table: 'inquiry.inactivity_preview', changed: ['created_by'] },
+  inquiry_inactivity_changes: {
+    table: 'inquiry.inactivity_change',
+    changed: ['started_by', 'state', 'finished_at', 'cursor'],
+  },
+  contact_merge_requests: { table: 'contact.merge_request', changed: ['proposed_by', 'decided_by'] },
+  unmapped_answers: { table: 'inbound.unmapped_answer', changed: ['route_id'] },
+  inquiry_first_touches: { table: 'inquiry.first_touch', key: 'inquiry_id' },
+  inquiry_first_touch_identifiers: { table: 'inquiry.first_touch_identifier', key: 'inquiry_id' },
+  inquiry_attendee_links: { table: 'inquiry.attendee_link' },
+  inquiry_referrer_changes: { table: 'inquiry.referrer_change', changed: ['membership_id'] },
+  inquiry_bulk_jobs: {
+    table: 'inquiry.bulk_job',
+    changed: ['started_by', 'state', 'finished_at', 'cursor'],
+  },
+  inquiry_inactivity_preview_items: { table: 'inquiry.inactivity_preview_item', key: 'inquiry_id' },
+  inquiry_bulk_job_items: { table: 'inquiry.bulk_job_item', key: 'inquiry_id' },
+  deal_subject_links: { table: 'deal.subject_link' },
+};
+const NEW_ENTITIES = [...Object.keys(GROUPS), 'lead_form_pages'];
+
+let t: TestDb;
+let root: Awaited<ReturnType<TestDb['raw']>>;
+/** triggers and foreign keys off: it writes the rows, and plays the disaster that deletes them */
+let wipe: Awaited<ReturnType<TestDb['raw']>>;
+let files: Files;
+let dir: string;
+let seq = 0;
+
+beforeAll(async () => {
+  t = await createTestDb({ appPoolSize: 8 });
+  root = await t.raw('postgres');
+  wipe = await t.raw('postgres');
+  await wipe.query('set session_replication_role = replica');
+  dir = mkdtempSync(join(tmpdir(), 'crm-restore-forms-test-'));
+  files = createFiles({ dir, encryptionKey: randomBytes(32) });
+  registerTenantExport(registry, { db: t.db, clock, files, fingerprintKeys: KEYS });
+  registerRestoreRebuildKinds(registry);
+  registry.register(contactErasureKind(t.db));
+}, 90_000);
+afterAll(async () => {
+  await t?.dispose();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// ---- a clinic ------------------------------------------------------------------------------------------------------------
+const ago = (hours: number) => new Date(clock.now().getTime() - hours * HOUR);
+const ctxOf = (tx: TenantTx): ContactCtx => ({
+  tx,
+  clock,
+  registry,
+  actor: { actorType: 'system', actorId: null, correlationId: uuidv7() },
+  origin: 'user',
+});
+const insert = async (table: string, row: Record<string, unknown>): Promise<string> => {
+  const cols = Object.keys(row);
+  await wipe.query(
+    `insert into ${table} (${cols.join(', ')}) values (${cols.map((_, i) => `$${i + 1}`).join(', ')})`,
+    Object.values(row),
+  );
+  return String(row.id ?? '');
+};
+type Person = { contact: string; lead: string };
+
+/** a clinic with rows in every group; two of the answers and pairs carry a word that can be searched for */
+async function clinic(label: string) {
+  const n = ++seq;
+  const { tenantId, locationIds } = await makeTenant(t.db, `Forms ${label} ${n}`, 'AE');
+  const loc = locationIds[0] as string;
+  const member = (await addStaffMember(t.db, testKeys(), { tenantId, email: `forms-${n}@example.invalid` }))
+    .membershipId;
+  await grantPermissions(t.db, tenantId, { kind: 'membership', id: member }, [
+    'export.run',
+    'health_data.view',
+    'sensitive_data.view',
+    'revenue.view',
+    'conversations.view',
+  ]);
+  const put = async (table: string, row: Record<string, unknown> = {}) => {
+    const id = uuidv7();
+    await insert(table, { tenant_id: tenantId, id, ...row });
+    return id;
+  };
+  const bare = (table: string, row: Record<string, unknown>) =>
+    insert(table, { tenant_id: tenantId, ...row });
+  const at = ago(5);
+  const stage = await put('inquiry.stage', {
+    key: 'new_enquiry',
+    label: 'New',
+    category: 'open',
+    position: 0,
+    is_initial: true,
+    is_inactivity_target: false,
+    created_at: at,
+    updated_at: at,
+  });
+  const source = await put('inquiry.source', {
+    key: 'advert',
+    label: 'Advert',
+    category: 'website',
+    created_at: at,
+  });
+  const person = async (): Promise<Person> => {
+    const contact = await t.db.withTenant(
+      tenantId,
+      async (tx) => (await createContact(ctxOf(tx), { name: `Synthetic ${++seq}`, locationId: loc })).id,
+    );
+    const lead = await put('inquiry.inquiry', {
+      contact_id: contact,
+      location_id: loc,
+      stage_id: stage,
+      outcome: 'open',
+      patient_kind: 'new',
+      last_activity_at: at,
+      custom_values: '{}',
+      created_at: at,
+      updated_at: at,
+    });
+    await bare('inquiry.first_touch', {
+      inquiry_id: lead,
+      provenance: 'captured',
+      source_category: 'website',
+      source_id: source,
+      campaign_id: 'campaign-1',
+      first_touch_at: at,
+      captured_at: at,
+    });
+    await bare('inquiry.first_touch_identifier', { inquiry_id: lead, meta_lead_id: `lead-of-${contact}` });
+    return { contact, lead };
+  };
+  const [a, b, c] = [await person(), await person(), await person()];
+  const page = `17700${n}`;
+  const route = await put('inbound.route', {
+    system: 'meta_leadgen',
+    external_id: page,
+    status: 'active',
+    connected_at: ago(100),
+  });
+  const formKey = randomBytes(24).toString('base64url');
+  const form = await put('inbound.hosted_form', {
+    form_key: formKey,
+    allowed_origins: ['https://site.example.com'],
+    created_at: at,
+  });
+  await put('inbound.form_question', {
+    route_id: route,
+    form_id: 'form-1',
+    field_key: 'which_day',
+    label: 'Which day?',
+    question_type: 'CUSTOM',
+    first_seen_at: at,
+    last_seen_at: at,
+  });
+  const map = { form_id: 'form-1', field_key: 'phone', kind: 'contact', target: '{"field":"phone"}' };
+  await put('inbound.form_field_map', { ...map, route_id: route, created_at: at, updated_at: at });
+  await put('inbound.form_field_map', {
+    ...map,
+    form_id: 'hosted',
+    hosted_form_id: form,
+    created_at: at,
+    updated_at: at,
+  });
+  const answer = async (o: { route?: string; form?: string; contact: string | null; value?: string }) => {
+    const inbox = await put('inbound.inbox', {
+      route_id: o.route ?? null,
+      hosted_form_id: o.form ?? null,
+      system: o.form ? 'hosted_form' : 'meta_leadgen',
+      vendor_event_id: o.contact ? `lead-of-${o.contact}` : uuidv7(),
+      event_type: 'leadgen',
+      source: o.form ? 'hosted_form' : 'webhook',
+      processed: true,
+      processed_at: at,
+      received_at: at,
+    });
+    return put('inbound.unmapped_answer', {
+      route_id: o.route ?? null,
+      hosted_form_id: o.form ?? null,
+      form_id: 'form-1',
+      field_key: 'which_day',
+      reason: 'no_mapping',
+      raw_values: o.value ? [o.value] : [],
+      inbox_id: inbox,
+      contact_id: o.contact,
+      created_at: at,
+    });
+  };
+  await answer({ route, contact: a.contact, value: `answer-of-${a.contact}` });
+  await answer({ form, contact: b.contact, value: `answer-of-${b.contact}` });
+  await answer({ route, contact: null });
+
+  const service = await put('platform.booking_service', {
+    name: 'Check-up',
+    duration_minutes: 30,
+    created_at: at,
+    updated_at: at,
+  });
+  const booking = await put('platform.booking', {
+    location_id: loc,
+    service_id: service,
+    starts_at: ago(3),
+    ends_at: ago(2),
+    capacity: 1,
+    status: 'booked',
+    created_at: at,
+    updated_at: at,
+  });
+  const attendee = await put('platform.booking_attendee', {
+    booking_id: booking,
+    contact_id: a.contact,
+    status: 'booked',
+    created_at: at,
+    updated_at: at,
+  });
+  await put('inquiry.attendee_link', {
+    inquiry_id: a.lead,
+    booking_attendee_id: attendee,
+    method: 'staff_confirmed',
+    linked_at: at,
+  });
+  const referrer = await put('inquiry.referrer', {
+    contact_id: c.contact,
+    status: 'active',
+    created_at: at,
+  });
+  await put('inquiry.referrer_change', {
+    inquiry_id: a.lead,
+    to_referrer_id: referrer,
+    origin: 'user',
+    membership_id: member,
+    changed_at: at,
+  });
+  const job = async (state: string) => {
+    const id = await put('inquiry.bulk_job', {
+      state,
+      stage_id: stage,
+      ids: [a.lead, b.lead],
+      planned: 2,
+      changed: 1,
+      started_by: member,
+      started_at: at,
+      finished_at: state === 'running' ? null : at,
+    });
+    await bare('inquiry.bulk_job_item', { job_id: id, inquiry_id: b.lead, outcome: 'changed' });
+    return id;
+  };
+  await job('done');
+  const runningJob = await job('running');
+  const preview = () =>
+    put('inquiry.inactivity_preview', {
+      days: 30,
+      base_version: 1,
+      as_of: at,
+      cutoff: at,
+      count: 1,
+      created_by: member,
+      expires_at: ago(4),
+    });
+  const change = async (state: string) => {
+    const p = await preview();
+    await bare('inquiry.inactivity_preview_item', { preview_id: p, inquiry_id: b.lead });
+    return put('inquiry.inactivity_change', {
+      preview_id: p,
+      version: 2,
+      mode: 'backlog',
+      planned: 1,
+      state,
+      started_by: member,
+      started_at: at,
+      finished_at: state === 'running' ? null : at,
+    });
+  };
+  const doneChange = await change('done');
+  const runningChange = await change('running');
+  await put('inquiry.stage_change', {
+    inquiry_id: b.lead,
+    from_stage_id: stage,
+    to_stage_id: stage,
+    outcome: 'open',
+    origin: 'user',
+    changed_at: at,
+    inactivity_change_id: doneChange,
+  });
+  const merge = (loser: string, survivor: string, status: string) =>
+    put('contact.merge_request', {
+      loser_id: loser,
+      survivor_id: survivor,
+      status,
+      proposed_by: member,
+      proposed_at: at,
+      decided_by: status === 'proposed' ? null : member,
+      decided_at: status === 'proposed' ? null : at,
+      moved: status === 'confirmed' ? '{"consents": 1}' : null,
+      version: status === 'proposed' ? 1 : 2,
+    });
+  // the same Contact proposed, cancelled, proposed again, superseded, and proposed once more: only the last one is open
+  const mergesOfB = [
+    await merge(b.contact, a.contact, 'cancelled'),
+    await merge(b.contact, a.contact, 'superseded'),
+    await merge(b.contact, a.contact, 'proposed'),
+  ];
+  await merge(c.contact, a.contact, 'confirmed');
+  const deal = await put('deal.deal', {
+    inquiry_id: a.lead,
+    primary_contact_id: a.contact,
+    location_id: loc,
+    amount_minor: 100,
+    currency: 'AED',
+    outcome: 'open',
+    custom_values: '{}',
+    created_at: at,
+    updated_at: at,
+  });
+  await put('deal.subject_link', {
+    deal_id: deal,
+    subject_type: 'patient',
+    subject_id: uuidv7(),
+    role: 'subject',
+    created_at: at,
+  });
+  return {
+    ...{ tenantId, loc, member, a, b, c, page, route, form, formKey, source, attendee, deal, referrer },
+    ...{ runningJob, runningChange, doneChange, mergesOfB, put, bare, merge, preview },
+  };
+}
+type Clinic = Awaited<ReturnType<typeof clinic>>;
+
+// ---- the engine -----------------------------------------------------------------------------------------------------------
+async function drain(): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    let n = 0;
+    for (const pool of ['a', 'b', 'c', 'd', 'e'] as const)
+      n += (
+        await new WorkerPool(t.db, registry, clock, {
+          pool,
+          workerId: `forms-${pool}`,
+          concurrency: 4,
+          holdsPermission: (tx, id, permission, locationId) =>
+            createAccess({ tx, catalogue, actor: { kind: 'membership', id }, clock }).can(
+              permission,
+              locationId ?? undefined,
+            ),
+        }).runOnce()
+      ).length;
+    if (n === 0) return;
+  }
+  throw new Error('queue did not drain');
+}
+const command = (tenantId: string) => ({ tenantId, reason: 'move', ...OPS, clock, registry });
+const enter = (tenantId: string) => startMaintenance(t.db, command(tenantId));
+async function target(): Promise<string> {
+  const { tenantId } = await makeTenant(t.db, `Forms target ${++seq}`, 'AE');
+  await enter(tenantId);
+  return tenantId;
+}
+async function takeExport(c: Clinic): Promise<string> {
+  const { id } = await t.db.withTenant(c.tenantId, (tx) =>
+    requestExport(tx, { registry, clock }, { membershipId: c.member, correlationId: uuidv7() }),
+  );
+  await drain();
+  return id;
+}
+const manifestOf = async (exportId: string): Promise<ExportManifest> =>
+  (await root.query('select manifest from platform.tenant_export where id = $1', [exportId])).rows[0]
+    .manifest;
+const deps = (sinks?: readonly RestoreSink[]) => ({
+  db: t.db,
+  clock,
+  registry,
+  files,
+  batchSize: 2,
+  ...(sinks ? { sinks } : {}),
+});
+const move = (c: Clinic, exportId: string, to: string, sinks?: readonly RestoreSink[]) =>
+  moveTenant(deps(sinks), {
+    fromTenantId: c.tenantId,
+    exportId,
+    toTenantId: to,
+    confirm: true,
+    ...OPS,
+  });
+const restore = (c: Clinic, exportId: string) =>
+  restoreTenant(deps(), { tenantId: c.tenantId, exportId, confirm: true, ...OPS });
+const erase = (c: Clinic, contactId: string) =>
+  t.db.withTenant(c.tenantId, (tx) =>
+    eraseContact(ctxOf(tx), contactId, {
+      keys: KEYS,
+      messages: createMessageErasure(KEYS),
+      hooks: [conversationErasureHook, contactTimeErasureHook],
+      grants: new Grants(
+        [
+          'contacts.erase',
+          'retention_hold.view',
+          'retention.manage',
+          'health_data.view',
+          'sensitive_data.view',
+        ].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
+      ),
+    }),
+  );
+const count = async (table: string, tenantId: string, where = 'true'): Promise<number> =>
+  (
+    await root.query(`select count(*)::int as n from ${table} t where tenant_id = $1 and (${where})`, [
+      tenantId,
+    ])
+  ).rows[0].n;
+/** the rows of a group as JSON, without the tenant and the named columns */
+const rowsOf = async (table: string, tenantId: string, without: string[] = []): Promise<unknown[]> =>
+  (
+    await root.query(
+      `select to_jsonb(t) - 'tenant_id' - $2::text[] as r from ${table} t where tenant_id = $1 order by 1`,
+      [tenantId, without],
+    )
+  ).rows.map((x: { r: unknown }) => x.r);
+const everything = async (tenantId: string) =>
+  Object.fromEntries(
+    await Promise.all(Object.values(GROUPS).map(async (g) => [g.table, await rowsOf(g.table, tenantId)])),
+  );
+const lose = async (tenantId: string, tables: string[]) => {
+  for (const x of tables) await wipe.query(`delete from ${x} where tenant_id = $1`, [tenantId]);
+};
+const TABLES = Object.values(GROUPS).map((g) => g.table);
+const work = async (tenantId: string) =>
+  (
+    await root.query(
+      `select distinct kind from platform.work_item where tenant_id = $1 and kind ~ '^(inbound|inquiry|contact|messaging|workflow|leadads)' and kind !~ 'search|prune' order by 1`,
+      [tenantId],
+    )
+  ).rows.map((x: { kind: string }) => x.kind);
+
+// ==========================================================================================================================
+describe('a move', () => {
+  it('every group is equal, also when the load stopped before each of them; changes that were running are ended and listed; nothing starts', async () => {
+    const c = await clinic('move');
+    const other = await clinic('bystander');
+    const third = await everything(other.tenantId);
+    await c.preview(); // looked at, never used: a screen's working state
+    const exportId = await takeExport(c);
+    const manifest = await manifestOf(exportId);
+    expect(manifest.format_version).toBe(4);
+    for (const e of NEW_ENTITIES)
+      expect(manifest.files.find((f) => f.entity === e)?.rows, e).toBeGreaterThan(0);
+    expect(manifest.files.find((f) => f.entity === 'inquiry_inactivity_previews')?.rows).toBe(2);
+
+    await enter(c.tenantId);
+    const to = await target();
+    for (const e of Object.keys(GROUPS)) {
+      const stopped = RESTORE_SINKS.map((s) =>
+        s.entity === e ? { ...s, load: () => Promise.reject(new Error(`stopped at ${e}`)) } : s,
+      );
+      await expect(move(c, exportId, to, stopped)).rejects.toThrow(`stopped at ${e}`);
+    }
+    const report = await move(c, exportId, to);
+    expect(report.marked).toBe(true);
+    for (const e of Object.keys(GROUPS)) expect(report.missingReferences[e], e).toBe(0);
+    expect(report.heldForReview).toEqual({});
+    expect(report.notRestored.lead_form_pages).toBe('reconnect');
+
+    for (const g of Object.values(GROUPS)) {
+      const without = g.changed ?? [];
+      const unused = g.table === 'inquiry.inactivity_preview' ? 1 : 0;
+      const now = await rowsOf(g.table, to, without);
+      const then = await rowsOf(g.table, c.tenantId, without);
+      expect(now.length, g.table).toBe(then.length - unused);
+      expect(then, g.table).toEqual(expect.arrayContaining(now));
+    }
+    // running in the export: ended, listed, and no work goes on with them
+    expect(await count('inquiry.bulk_job', to, "state = 'running'")).toBe(0);
+    expect(await count('inquiry.inactivity_change', to, "state = 'running'")).toBe(0);
+    expect(report.attention).toMatchObject({
+      bulk_changes_ended: { count: 1, ids: [c.runningJob] },
+      inactivity_changes_ended: { count: 1, ids: [c.runningChange] },
+    });
+    expect(checkLines(report.attention).join('\n')).toContain('are now cancelled');
+    expect(await count('inquiry.stage_change', to, `inactivity_change_id = '${c.doneChange}'`)).toBe(1);
+    // no id of the old clinic's people
+    for (const g of Object.values(GROUPS))
+      expect(JSON.stringify(await rowsOf(g.table, to)), g.table).not.toContain(c.member);
+    // the change feed has each merge once, as it stands now
+    expect(
+      await count('platform.change_entry', to, "entity_type = 'contact_merge' and origin = 'restore'"),
+    ).toBe(4);
+
+    // after the reopening: no form entry, stage change, bulk change, message or business event by itself
+    const before = await everything(to);
+    const changes = await count('inquiry.stage_change', to);
+    await endMaintenance(t.db, command(to));
+    await drain();
+    clock.advance(2 * HOUR);
+    await drain();
+    expect(await everything(to)).toEqual(before);
+    expect(await count('inquiry.stage_change', to)).toBe(changes);
+    expect(await count('platform.business_event', to)).toBe(0);
+    expect(await count('inbound.message_outbox', to)).toBe(0);
+    expect(await count('inbound.inbox', to, 'not processed')).toBe(0);
+    expect(await work(to)).toEqual([]);
+    // and the clinic next door is as it was
+    expect(await everything(other.tenantId)).toEqual(third);
+  }, 120_000);
+
+  it('the Page keeps its field maps when it is connected again, its old route receives nothing, and a lead that came across can still be marked as here', async () => {
+    const c = await clinic('page');
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    await move(c, exportId, to);
+
+    const routes = await rowsOf('inbound.route', to);
+    expect(routes).toEqual([
+      expect.objectContaining({ system: 'meta_leadgen', external_id: c.page, status: 'disconnected' }),
+    ]);
+    expect((routes[0] as { id: string }).id).not.toBe(c.route);
+    // the entries behind the answers are empty, processed, and take no name a lead could have
+    for (const e of (await rowsOf('inbound.inbox', to)) as Record<string, unknown>[])
+      expect(e).toMatchObject({
+        processed: true,
+        payload: {},
+        vendor_event_id: `history:${e.id}`,
+        lead_outcome: null,
+      });
+
+    await wipe.query("update inbound.route set status = 'disconnected', disconnected_at = $2 where id = $1", [
+      c.route,
+      clock.now(),
+    ]);
+    const routeId = await t.db.withConnector(to, (tx) => connectRoute(tx, 'meta_leadgen', c.page));
+    const copied = await t.db.withTenant(to, (tx) =>
+      copyFieldMappingsFromEarlierRoute(tx, { routeId, pageId: c.page }, clock.now()),
+    );
+    expect(copied).toBe(1);
+
+    // what M12-02e reads: the pair (Meta's lead id, Inquiry) is in both, with the same Inquiry; its own entry is new here
+    const pair = `meta_lead_id = 'lead-of-${c.a.contact}' and inquiry_id = '${c.a.lead}'`;
+    expect(await count('inquiry.first_touch_identifier', c.tenantId, pair)).toBe(1);
+    expect(await count('inquiry.first_touch_identifier', to, pair)).toBe(1);
+    const mark = () =>
+      t.db.withTenant(to, (tx) =>
+        storeInboxEntry(tx, {
+          routeId,
+          system: 'meta_leadgen',
+          vendorEventId: `lead-of-${c.a.contact}`,
+          eventType: 'leadgen',
+          source: 'sweep',
+        }),
+      );
+    expect((await mark()).duplicate).toBe(false);
+    expect((await mark()).duplicate).toBe(true);
+    expect(await count('inquiry.inquiry', to)).toBe(3);
+  });
+
+  it("the website form goes on under the same key in the new clinic, goes back when the move is cancelled, and another clinic's copy of a key stays unknown", async () => {
+    const c = await clinic('key');
+    const tenantOf = async () => (await lookupHostedFormByKey(t.db, c.formKey))?.tenantId;
+    expect(await tenantOf()).toBe(c.tenantId);
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    await move(c, exportId, to);
+    expect(await tenantOf()).toBe(to);
+
+    // a stranger with the same key and even the same form id: nobody is picked
+    const stranger = await clinic('stranger');
+    const copy = { form_key: c.formKey, allowed_origins: ['https://other.example.com'] };
+    await stranger.bare('inbound.hosted_form', { ...copy, id: c.form });
+    expect(await tenantOf()).toBeUndefined();
+    await wipe.query('delete from inbound.hosted_form where tenant_id = $1 and id = $2', [
+      stranger.tenantId,
+      c.form,
+    ]);
+
+    await cancelMove(deps(), { fromTenantId: c.tenantId, toTenantId: to, confirm: true, ...OPS });
+    expect(await tenantOf()).toBe(c.tenantId);
+  });
+
+  it('a row whose parent is missing is counted and left out, and none is invented', async () => {
+    const c = await clinic('orphans');
+    const lost = { inquiry_id: uuidv7() };
+    const at = ago(1);
+    await c.bare('inquiry.first_touch', {
+      ...lost,
+      provenance: 'captured',
+      source_category: 'website',
+      captured_at: at,
+    });
+    await c.put('inquiry.referrer_change', {
+      ...lost,
+      to_referrer_id: c.referrer,
+      origin: 'user',
+      changed_at: at,
+    });
+    await c.put('inquiry.attendee_link', {
+      inquiry_id: c.b.lead,
+      booking_attendee_id: uuidv7(),
+      method: 'staff_confirmed',
+      linked_at: at,
+    });
+    await c.put('deal.subject_link', {
+      deal_id: uuidv7(),
+      subject_type: 'patient',
+      subject_id: uuidv7(),
+      role: 'subject',
+      created_at: at,
+    });
+    const map = { form_id: 'form-9', field_key: 'phone', kind: 'ignore', target: '{}' };
+    await c.put('inbound.form_field_map', {
+      ...map,
+      route_id: uuidv7(),
+      created_at: at,
+      updated_at: at,
+    });
+    await c.put('inbound.unmapped_answer', {
+      hosted_form_id: uuidv7(),
+      form_id: 'form-9',
+      field_key: 'x',
+      reason: 'no_mapping',
+      raw_values: [],
+      inbox_id: uuidv7(),
+      created_at: at,
+    });
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    const report = await move(c, exportId, to);
+    for (const e of [
+      'inquiry_first_touches',
+      'inquiry_referrer_changes',
+      'inquiry_attendee_links',
+      'deal_subject_links',
+      'form_field_maps',
+      'unmapped_answers',
+    ])
+      expect(report.missingReferences[e], e).toBe(1);
+    expect(await count('inquiry.inquiry', to)).toBe(3);
+    expect(await count('inbound.route', to)).toBe(1);
+    expect(await count('inbound.inbox', to)).toBe(3);
+  });
+});
+
+describe('an erased person', () => {
+  it('is not in the export, and is not loaded back when the erasure came after it: neither by id nor through the Lead', async () => {
+    const c = await clinic('erased');
+    await erase(c, c.a.contact);
+    await drain();
+    const exportId = await takeExport(c);
+    const manifest = await manifestOf(exportId);
+    const words = (p: Person) => [`answer-of-${p.contact}`, `lead-of-${p.contact}`];
+    const read = async (e: string) =>
+      (await files.get(c.tenantId, await exportFileKey(files, c.tenantId, exportId, `${e}.jsonl`))).toString(
+        'utf8',
+      );
+    for (const f of manifest.files) {
+      if (f.rows === 0) continue;
+      const text = await read(f.entity);
+      for (const w of words(c.a)) expect(text, f.entity).not.toContain(w);
+    }
+    expect(await read('unmapped_answers')).toContain(`answer-of-${c.b.contact}`);
+    // every merge names the erased person on one side
+    expect(manifest.files.find((f) => f.entity === 'contact_merge_requests')?.rows).toBe(0);
+
+    // now the second one, after the export: a move asks the ledger of the old clinic
+    await erase(c, c.b.contact);
+    await drain();
+    await enter(c.tenantId);
+    const to = await target();
+    await move(c, exportId, to);
+    const all = JSON.stringify([await everything(to), await rowsOf('inbound.inbox', to)]);
+    for (const w of [...words(c.a), ...words(c.b), c.b.contact, c.b.lead]) expect(all).not.toContain(w);
+    expect(await count('inquiry.bulk_job_item', to)).toBe(0);
+    expect(await count('inquiry.inactivity_preview_item', to)).toBe(0);
+    expect(all).toContain(`lead-of-${c.c.contact}`);
+  });
+
+  it('in place too: what the erasure removed after the export stays away', async () => {
+    const c = await clinic('erased in place');
+    const exportId = await takeExport(c);
+    await erase(c, c.a.contact);
+    await drain();
+    await lose(c.tenantId, [...TABLES, 'inbound.inbox']);
+    await enter(c.tenantId);
+    await restore(c, exportId);
+    const all = JSON.stringify(await everything(c.tenantId));
+    expect(all).not.toContain(`answer-of-${c.a.contact}`);
+    expect(all).not.toContain(`lead-of-${c.a.contact}`);
+    expect(all).toContain(`answer-of-${c.b.contact}`);
+    expect(await count('contact.merge_request', c.tenantId)).toBe(0);
+  });
+});
+
+describe('a restore in place', () => {
+  it('brings lost rows back on their own routes with their own people, changes nothing the second time, and never replaces a live proposal', async () => {
+    const c = await clinic('place');
+    const before = await everything(c.tenantId);
+    const exportId = await takeExport(c);
+    await lose(c.tenantId, [...TABLES, 'inbound.inbox']);
+    // meanwhile somebody proposed the same Contact again
+    const live = await c.merge(c.b.contact, c.c.contact, 'proposed');
+    await enter(c.tenantId);
+    const report = await restore(c, exportId);
+    const after = await everything(c.tenantId);
+    const endedTables = ['inquiry.bulk_job', 'inquiry.inactivity_change', 'contact.merge_request'];
+    for (const x of TABLES.filter((y) => !endedTables.includes(y))) expect(after[x], x).toEqual(before[x]);
+    expect(await count('inquiry.bulk_job', c.tenantId, `started_by = '${c.member}'`)).toBe(2);
+    expect(await count('inbound.route', c.tenantId)).toBe(1);
+    expect(report.heldForReview.contact_merge_requests).toEqual(c.mergesOfB);
+    // even a closed one can only go in through an open one: it is listed until the live proposal is decided
+    expect(await count('contact.merge_request', c.tenantId, `id = '${live}' and status = 'proposed'`)).toBe(
+      1,
+    );
+
+    const again = await restore(c, exportId);
+    for (const e of Object.keys(GROUPS)) expect(again.perEntity[e], e).toBe(0);
+    expect(again.heldForReview.contact_merge_requests).toEqual(c.mergesOfB);
+    expect(await everything(c.tenantId)).toEqual(after);
+  });
+
+  it('a Lead keeps its first touch when its named source is not here: the source is cleared and the Lead is listed', async () => {
+    const c = await clinic('source');
+    const exportId = await takeExport(c);
+    await lose(c.tenantId, ['inquiry.first_touch', 'inquiry.source']);
+    // the clinic made the source again meanwhile, under the same key
+    await c.put('inquiry.source', {
+      key: 'advert',
+      label: 'Advert',
+      category: 'website',
+      created_at: ago(1),
+    });
+    await enter(c.tenantId);
+    const leads = [c.a.lead, c.b.lead, c.c.lead].sort();
+    for (const _ of [1, 2]) {
+      const report = await restore(c, exportId);
+      expect(report.attention.lead_source_cleared).toEqual({ count: 3, ids: leads });
+      expect(report.missingReferences.inquiry_first_touches).toBe(0);
+    }
+    expect(
+      await count(
+        'inquiry.first_touch',
+        c.tenantId,
+        "source_id is null and source_category = 'website' and campaign_id = 'campaign-1'",
+      ),
+    ).toBe(3);
+  });
+});
+
+describe('an export older than format 4', () => {
+  it('still loads: its Leads get an unknown first source and are listed, and the report names what it does not hold', async () => {
+    const c = await clinic('older');
+    const exportId = await takeExport(c);
+    const key = await exportFileKey(files, c.tenantId, exportId, 'manifest.json');
+    const m = await manifestOf(exportId);
+    m.format_version = 3;
+    m.files = m.files.filter((f) => !NEW_ENTITIES.includes(f.entity));
+    await files.delete(c.tenantId, key);
+    await files.put(c.tenantId, key, Buffer.from(JSON.stringify(m)));
+    await root.query('update platform.tenant_export set manifest = $2::jsonb where id = $1', [
+      exportId,
+      JSON.stringify(m),
+    ]);
+    await enter(c.tenantId);
+    const to = await target();
+    const report = await move(c, exportId, to);
+    expect([...report.notInExport].sort()).toEqual(Object.keys(GROUPS).sort());
+    expect(report.attention.lead_source_unknown).toEqual({
+      count: 3,
+      ids: [c.a.lead, c.b.lead, c.c.lead].sort(),
+    });
+    expect(
+      await count(
+        'inquiry.first_touch',
+        to,
+        "provenance = 'imported:old_export' and source_category = 'unknown' and first_touch_at is null",
+      ),
+    ).toBe(3);
+    // the stage change is the record: it comes without the change that made it
+    expect(await count('inquiry.stage_change', to, 'inactivity_change_id is null')).toBe(1);
+  });
+});
