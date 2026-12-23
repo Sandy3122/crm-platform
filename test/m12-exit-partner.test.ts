@@ -6,7 +6,7 @@
 //   1 the operator makes the sandbox with ops:create-sandbox; its administrator signs in, sets up the authenticator app and
 //     registers the partner's client with register-client.mjs, with the ready role "Partner program";
 //   2 the partner gets a token, reads everything, and makes its webhook endpoint; a change arrives as a signed webhook that the
-//     sample receiver AND the outside package `standardwebhooks` accept, and starts the next sync;
+//     sample receiver AND the outside package `standardwebhooks` accept, and starts the next sync; no old name stays in the copy;
 //   3 the receiver answers 410: the endpoint is off. The clinic changes, merges and erases; the partner catches up from the feed;
 //   4 the endpoint is on again and one lost webhook is sent again with the same `webhook-id`; a repeat is dropped, an old one refused;
 //   5 the key is changed: for 24 hours the old and the new key both fit, after that only the new one;
@@ -297,6 +297,7 @@ let clientId = '';
 let partner: ApiClient;
 let sync: InstanceType<typeof PartnerSync>;
 let endpointId = '';
+let one = '';
 let two = '';
 
 describe('M12-20: a partner in a sandbox, end to end', () => {
@@ -330,7 +331,7 @@ describe('M12-20: a partner in a sandbox, end to end', () => {
 
   it('step 2: the first full read, the endpoint, and a change that arrives as a signed webhook', async () => {
     two = await A.contact('Sample Person Two');
-    const one = await A.contact('Sample Person One');
+    one = await A.contact('Sample Person One');
     await A.call('POST', '/v1/conversations', { channel: 'whatsapp', contact_id: one });
     await number(A.tenantId);
     await sync.run();
@@ -373,6 +374,14 @@ describe('M12-20: a partner in a sandbox, end to end', () => {
     ]);
     await reactToWebhooks();
     expect(store.records.get(`contact/${two}`)?.name).toBe('Sample Person 2');
+
+    // the person in the conversation gets another name: the old one is nowhere in the copy
+    expect(JSON.stringify([...store.records])).toContain('Sample Person One');
+    await A.rename(one, 'Sample Person Renamed');
+    await work(A.tenantId);
+    await reactToWebhooks();
+    expect(store.records.get(`contact/${one}`)?.name).toBe('Sample Person Renamed');
+    expect(JSON.stringify([...store.records])).not.toContain('Sample Person One');
     await copyIsEqual();
   });
 
@@ -392,7 +401,7 @@ describe('M12-20: a partner in a sandbox, end to end', () => {
     expect(lost.filter((d) => d.last_status === 410)).toHaveLength(front.hits.length);
 
     // no webhook tells the partner of these
-    const [one, three] = [await A.contact('Sample Person One'), await A.contact('Sample Person Three')];
+    const three = await A.contact('Sample Person Three');
     const ofOne = ['inquiry', 'conversation'].flatMap((type) => store.idsOfContact(type, one));
     expect(ofOne).toHaveLength(2);
     const merge = (await A.call('POST', '/v1/contact-merges', { loser_id: one, survivor_id: seven })).body;
