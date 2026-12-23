@@ -407,7 +407,7 @@ Gallabox for messages of that time and handles each STOP and cancellation by han
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02h A load that stopped is finished by the next run
-Status: built 2026-12-23, waiting for review (Claude Code; branch `m12-02h-finish-stopped-load`) · Depends on: M12-02b, M12-02g · Migration: no · Decisions: PADR-021
+Status: done 2026-12-23 (Claude Code; branch `m12-02h-finish-stopped-load`; isolation audit and independent review passed) · Depends on: M12-02b, M12-02g · Migration: no · Decisions: PADR-021
 Why: found in the review of M12-02g. Role permissions (`onlyInto`, `restore/core.ts`) and the data steps for an older export worked only on
 the ids the same run inserted. After a stopped load the next run found the roles present, never inserted their permissions, and
 reported them as already present. The clinic then opened with custom roles that allow nothing, and nobody was told.

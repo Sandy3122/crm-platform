@@ -1221,7 +1221,7 @@ Owner decisions recorded:
     its own, `CRM_DB_IDENTITY_REMOVER_PASSWORD`, which the API and the workers never get.
     On its lines in `tools/checks/db-catalog.ts`: the owner decided on 2026-12-22 to build it; these lines were shown to the owner in the session chat on 2026-12-23, with no separate answer. **For the owner (a proposal):** hold the caller rule and
     the foreign-key rule in `tools/checks` as release gates; today normal tests hold them. Recommended: yes.
-114. **M12-02h built 2026-12-23, waiting for review (branch `m12-02h-finish-stopped-load`, no migration).** A restore or move that stopped is finished
+114. **M12-02h done 2026-12-23 (branch `m12-02h-finish-stopped-load`, no migration; isolation audit and independent review passed).** A restore or move that stopped is finished
     by the next run: a role comes with its permissions, and a record with its upgrade steps, or not at all. The report has a third word,
     "left out". A permission the clinic took away after the export never comes back by itself; a role that lacks one for no known reason is
     listed by name for a person. A wait for another command is the named refusal `waited_too_long`. The history
