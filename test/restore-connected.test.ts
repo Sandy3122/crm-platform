@@ -14,7 +14,7 @@ import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/te
 import { contactErasureKind, eraseContact } from '../src/modules/contact/index.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { openAttention } from '../src/modules/integration/attention.ts';
-import { bindLocation, createConnection } from '../src/modules/integration/connections.ts';
+import { bindLocation, createConnection, unbindLocation } from '../src/modules/integration/connections.ts';
 import { registerUniteKinds } from '../src/modules/integration/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { createFiles } from '../src/platform/files/index.ts';
@@ -675,15 +675,20 @@ describe('a Unite connection that is lost in place', () => {
       },
     );
   /** a new connection made in the settings, and the Location bound to it */
-  const connectAnew = (c: Clinic) =>
-    t.db.withTenant(c.tenantId, async (tx) => {
+  const connectAnew = async (c: Clinic) => {
+    const credentialRef = await secrets.put(
+      'unite_connection',
+      JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
+    );
+    await t.db.withTenant(c.tenantId, async (tx) => {
       const conn = await createConnection(ctxOf(tx), {
         name: 'Unite made again',
         environment: 'sandbox',
-        credentialRef: `ref-${uuidv7()}`,
+        credentialRef,
       });
       await bindLocation(ctxOf(tx), conn.id, { locationId: c.loc, externalClinicId: c.clinic });
     });
+  };
   const refusedAnew = async (c: Clinic) =>
     expect(await connectAnew(c).catch((e) => e.extra?.errors)).toEqual([
       expect.objectContaining({ code: 'live_bookings_exist' }),
@@ -717,6 +722,48 @@ describe('a Unite connection that is lost in place', () => {
     expect(await bookings(c)).toEqual(before);
   }, 120_000);
 
+  it('a new connection made after the last coming visit: the visits of the last weeks come a second time, and nobody gets a message about them', async () => {
+    const c = await clinicOnUnite('late-connection');
+    const old = (await visits(c, 6, 7)) as [Visit, Visit];
+    const { id: exportId } = await takeExport(c);
+    for (const table of [...NAMES_IT, 'platform.unite_connection']) await lose(c.tenantId, table);
+    await enter(c.tenantId);
+    clock.advance(60_000);
+    await restore(c.tenantId, exportId);
+    await read(c.tenantId);
+    await setUp(c.tenantId);
+    await endMaintenance(t.db, { ...command(c.tenantId), acceptNotOnUnite: [c.loc] });
+    clock.advance(9 * HOUR);
+    // one person came and one did not: the two moves that a review request and a no-show message start from
+    const [came, missed] = old.map((v) => v.appointment) as [UniteAppointment, UniteAppointment];
+    sim.seed(c.clinic, [
+      { ...came, StatusCode: 'APH' },
+      { ...missed, StatusCode: 'NSW' },
+    ]);
+    const before = new Set((await bookings(c)).map((b) => b.id));
+    await connectAnew(c);
+    await poll();
+    const twice = (await bookings(c)).filter((b) => !before.has(b.id)).map((b) => b.id);
+    expect(twice).toHaveLength(2);
+    const events = async () =>
+      (
+        await root.query<{ type: string; entity_id: string }>(
+          'select type, entity_id from platform.business_event where tenant_id = $1 and entity_id = any($2::uuid[])',
+          [c.tenantId, [...twice, ...old.map((v) => v.id)]],
+        )
+      ).rows;
+    expect((await events()).filter((e) => twice.includes(e.entity_id))).toEqual([]);
+    expect((await events()).filter((e) => e.type.startsWith('attendance.'))).toEqual([]);
+    expect(await rowsOf('platform.workflow_run', c.tenantId)).toEqual([]);
+    // the clinic corrects one later: that is said once, about the visit that is tied to Unite, never about both
+    sim.seed(c.clinic, [{ ...missed, StatusCode: 'APH' }]);
+    await poll();
+    for (let i = 0; i < 8; i++) await poll();
+    const said = (await events()).filter((e) => e.type === 'attendance.attended');
+    expect(said).toHaveLength(1);
+    expect(twice).toContain(said[0]?.entity_id);
+  }, 120_000);
+
   it('an export that names no Location, only the links of its visits: the opening asks as well', async () => {
     const c = await clinicOnUnite('lost-links');
     await visits(c, 40);
@@ -729,6 +776,31 @@ describe('a Unite connection that is lost in place', () => {
       code: 'location_not_on_unite',
       ids: [c.loc],
     });
+  }, 120_000);
+
+  it('a Location without any visit: the opening asks too; one that the clinic took off Unite after the export stays off and is not asked about', async () => {
+    const lost = await clinicOnUnite('lost-empty');
+    const left = await clinicOnUnite('left-unite');
+    for (const c of [lost, left]) {
+      const { id: exportId } = await takeExport(c);
+      if (c === lost)
+        for (const table of [...NAMES_IT, 'platform.unite_connection']) await lose(c.tenantId, table);
+      else await t.db.withTenant(c.tenantId, (tx) => unbindLocation(ctxOf(tx), c.connectionId, c.loc));
+      await enter(c.tenantId);
+      await restore(c.tenantId, exportId);
+      await read(c.tenantId);
+      await setUp(c.tenantId);
+    }
+    await expect(endMaintenance(t.db, command(lost.tenantId))).rejects.toMatchObject({
+      code: 'location_not_on_unite',
+      ids: [lost.loc],
+    });
+    expect(await reconnect(left, false)).toEqual([]);
+    await endMaintenance(t.db, command(left.tenantId));
+    // it was accepted once: a later maintenance does not ask again
+    await endMaintenance(t.db, { ...command(lost.tenantId), acceptNotOnUnite: [lost.loc] });
+    await enter(lost.tenantId);
+    await endMaintenance(t.db, command(lost.tenantId));
   }, 120_000);
 
   it('connect-unite makes it again under its old id: the same restore ties each visit to its appointment, and Unite brings none a second time', async () => {
@@ -755,7 +827,7 @@ describe('a Unite connection that is lost in place', () => {
     expect(again.attention).not.toHaveProperty('unite_connection_missing');
     expect(await rowsOf('platform.booking_external_link', c.tenantId)).toEqual(links);
     expect(await reconnect(c)).toMatchObject([{ locations: [{ id: c.loc, outcome: 'bound' }] }]);
-    expect(await reconnect(c)).toEqual([]);
+    expect(await reconnect(c)).toMatchObject([{ locations: [{ id: c.loc, outcome: 'already_bound' }] }]);
     const before = (await bookings(c)).map((b) => b.id);
     clock.advance(60_000);
     expect((await read(c.tenantId)).locations).toMatchObject([{ locationId: c.loc, outcome: 'complete' }]);
