@@ -13,7 +13,8 @@
 // Membership row lock (FOR UPDATE), so two changes in one tenant queue on the advisory lock and never deadlock
 // on each other's rows.
 //
-// A service client never sees the three field-visibility tiers (M12-25; the coordinator's choice, not yet the owner's): a role
+// A service client is not given the three field-visibility tiers (M12-25; the coordinator's choice, not yet the owner's; a client
+// that held one before keeps it until it is taken away): a role
 // that holds one is not given to a client, and a tier is not switched on for a role a client holds. Both lock the role's row
 // before they look, so the two at the same moment cannot both pass. Taking such a role away from a client always works.
 // The other way round, a role made for programs (`forPrograms` on its template) is not given to a person.
