@@ -121,6 +121,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | 556.6 kB is used. The task first makes room |
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
+| 7 | The note a person types when they open an emergency access is not in the export, so a deletion loses it. Recommended: leave it so | M12-06a, **open** | PADR-077 says the platform never returns the note. The export holds who, whom, when and the reason code, and the deletion names the notes and asks |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -824,14 +825,47 @@ Known limit: a file that an export run is still writing when the clean-up looks 
 clinic is deleted. No list names it, and nobody can download it.
 
 ## M12-06a Export and restore 4: booking details, settings, access history
-Status: todo · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023
+Status: in review (Claude Code; branch `m12-06a-export-booking-settings-access`) · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023
 Steps: sources and sinks for `booking_details` and `settings`; `access_history` is exported and never loaded (a new reason in the
 restore report). Sign-in and network rules of a live tenant are never overwritten.
-- [ ] After a move the doctor, room, opening hours and rules of every booking are equal, and no double booking appears.
-- [ ] An export with an open emergency grant, an approved operator request and an operator location gives no access after a restore
-  or move: the grant, the operator and the location are refused.
-- [ ] A restore in place does not loosen the live sign-in policy or IP list.
+Tests: B = `test/restore-booking-settings.test.ts` (real export, load, booking commands and HTTP), S = `test/restore-stopped.test.ts` (stops at every type).
+- [x] After a move the doctor, room, opening hours and rules of every booking are equal, and there is no double booking that nobody was told of.
+  (B "a move: the doctor, room, slot", "in place: a visit whose time was given away", "a load that stopped right after the visits"; S)
+- [x] An export with an open emergency grant, an approved operator request and an operator location gives no access after a restore or move: the grant and
+  the operator are refused, and loading never lets an operator in from more places than the live clinic allows. (B "the access history opens nothing")
+- [x] A restore in place does not loosen the live sign-in policy or IP list. (B "sign-in rule and IP list in place")
+- [x] What the clinic changed after the export stays: hours, a deleted view, a newer parameter. (B "hours and choices", "a parameter, a saved view")
 Reviewers: isolation-auditor.
+
+**Gap in older exports:** exports of format 1 to 4 hold no `resource_type`. A move from one drops every doctor or chair that has a type, and its visits
+have no doctor and no slot, so their time looks free. The runbook says what to do. (B "an export of format 4")
+
+Choices of the coordinator (not of the owner; all reversible):
+- The list of places operators may ask from is loaded like the IP list: whole, and only into a clinic that has none and never emptied one on purpose.
+- The note of an emergency grant is not exported. It is its own group in `NOT_EXPORTED` (`emergency_access_notes`), so a deletion asks. On the owner's list.
+- A lost visit whose time was given away meanwhile is kept, marked overbooked (`restored_slot_taken`) and listed on every run. A visit is never dropped in silence.
+- Saved views: in place yes, in a move no (a view needs an owner, and the old staff are not there). The report says so.
+
+How it works:
+- Export format 5. A link and its slot are written in the transaction of their visit. One that was lost alone comes back only when the visit has the same
+  version as in the export; a coming visit without it is listed (`booking_slot_not_restored`).
+- The files are read one after the other, not at one moment. `visit_resources` and `visit_slots` are read after `bookings`. A visit moved in between
+  then has a slot at another time; the load lists it with the same code.
+- Hours, breaks, days off, closures, rules and service choices come back only when their doctor, room, service or Location was not changed since the
+  export (by audit id, no clock). Otherwise `schedule_changed_since`.
+- An empty IP list means "from anywhere". So nothing is added to a list that is not empty, a lost list comes back whole, and one emptied on purpose stays empty.
+- A business parameter: a version above the live highest is written only when no person chose the live one after the export.
+- The reason text of a slot comes back as `erased` when everybody of the visit was erased.
+
+Measured with `tools/dev/measure-restore.ts 22700` (one busy machine; 22,700 threads and visits, about 499,000 rows; Node's heap limited to 2 GB): move 97
+seconds, the same move again 25 seconds, 1.2 GB at the peak. A visit now counts two rows more towards the limit of 500,000. The limit stays.
+
+`test/restore-stopped.test.ts` still stops at every type, at its start and inside its second batch. The run after a stop now goes on from there and leaves out the types
+already found whole, because the time grew with the square of the number of types. The walk from the first type, as the real command does it, is made at the start of
+each stage and in the last two runs. The two tests: 75 seconds before, 43 after, on the same machine; a new type now adds about 0.3 to 0.5 seconds.
+
+Known limits: the calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
+visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list.
 
 ## M12-06b Export and restore 5: connected systems and money
 Status: todo · Depends on: M12-06a · Migration: no · Decisions: PADR-030, 031, 046, 047
@@ -846,6 +880,8 @@ stops a reminder for an appointment that is gone in Unite. Closing them on load 
   no Unite write call is made, the poll of the Location runs, and a person sees every write that was open.
 - [ ] An open "missing" item is still open after the restore and still holds the reminder.
 - [ ] A moved clinic makes no call to Unite, Gallabox or Meta until a person connects it again.
+- [ ] After a move a Location that Unite ran is closed for our own bookings until Unite is connected again or a person decides otherwise. M12-02c builds the
+  gate; this task only checks that it holds. (criterion added by the coordinator in M12-06a)
 - [ ] A restore in place never overwrites a live month close.
 - [ ] No secret, secret reference or key is in any export file (a scan test over all sources).
 - [ ] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those.

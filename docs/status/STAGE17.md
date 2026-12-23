@@ -1259,3 +1259,7 @@ Owner decisions recorded:
     "not sent"), entries only the other clinic of a move has are named and must be accepted, and a Meta lead that is here makes no second Lead. Taken in with M12-02e: the first opening asks about the
     number and the Page first and then about the entries, with one list that says which leads come by themselves.
     Open, in M12-02c: the first lead sweep after an opening must look back from the opening, not from its own run; until then the operator checks each lead of the list.
+118. **M12-06a in review (branch `m12-06a-export-booking-settings-access`; no migration).** The export (format 5) also holds the doctor, room and slot of
+    each visit, hours and rules, the settings, and who had emergency or operator access. A load brings a visit back together with its slot, never makes
+    the sign-in rule or the IP list looser, and never loads an old access. A visit whose time was given away meanwhile is kept, marked and listed.
+    Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (item 7 in the task file).
