@@ -391,17 +391,25 @@ describe('A3 fairness and priority', () => {
 });
 
 describe('A3 bulkhead: a slow kind in one pool delays nothing in another', () => {
-  it('slow receiver times out and retries; transactional sends stay fast', async () => {
+  it('every send is done while every place of the slow pool is still occupied', async () => {
     const reg = new WorkRegistry();
+    const places = 2;
     const sendTimes: number[] = [];
+    const slowBusyAtSend: number[] = [];
+    let slowBusy = 0;
+    let openGate = () => {};
+    const gate = new Promise<void>((r) => (openGate = r));
     reg.register({
       ...base,
       name: 'test.webhook_delivery',
       pool: 'c',
-      timeoutMs: 1_500,
-      leaseMs: 5_000,
+      // longer than the whole test: only the gate frees a slow place
+      timeoutMs: 120_000,
+      leaseMs: 180_000,
       handler: async () => {
-        await new Promise((r) => setTimeout(r, 2_500));
+        slowBusy++;
+        await gate;
+        slowBusy--;
         return { status: 'done' };
       },
     });
@@ -414,47 +422,55 @@ describe('A3 bulkhead: a slow kind in one pool delays nothing in another', () =>
         const s = Date.now();
         await ctx.inTenant((tx) => ctx.completeIn(tx));
         sendTimes.push(Date.now() - s);
+        slowBusyAtSend.push(slowBusy);
         return { status: 'done' };
       },
     });
-    const ids: string[] = [];
-    await t.db.withTenant(B, async (tx) => {
-      for (let i = 0; i < 6; i++)
-        ids.push(
-          (await enqueue(tx, reg, systemClock, { kind: 'test.webhook_delivery', correlationId: B })) ?? '',
-        );
-    });
-    const c = new WorkerPool(t.db, reg, systemClock, {
-      pool: 'c',
-      workerId: 'c1',
-      concurrency: 2,
-      pollMs: 20,
-    });
-    const a = new WorkerPool(t.db, reg, systemClock, {
-      pool: 'a',
-      workerId: 'a1',
-      concurrency: 2,
-      pollMs: 20,
-    });
+    // more slow items than places, so the slow pool also has a queue behind it
+    for (let i = 0; i < 6; i++) await enq(B, reg, systemClock, 'test.webhook_delivery');
+    const pool = (name: 'a' | 'c') =>
+      new WorkerPool(t.db, reg, systemClock, {
+        pool: name,
+        workerId: `${name}1`,
+        concurrency: places,
+        inflightCapPerTenant: places, // one clinic may fill the pool
+        pollMs: 20,
+      });
+    const until = async (done: () => boolean) => {
+      for (const end = Date.now() + 20_000; !done() && Date.now() < end; )
+        await new Promise((r) => setTimeout(r, 20));
+    };
+    const c = pool('c');
+    const a = pool('a');
     c.start();
     a.start();
-    const started = Date.now();
-    for (let i = 0; i < 20; i++) {
-      await enq(B, reg, systemClock, 'test.transactional_send');
-      await new Promise((r) => setTimeout(r, 50));
+    try {
+      await until(() => slowBusy === places);
+      expect(slowBusy, 'the slow pool is full before the first send').toBe(places);
+      for (let i = 0; i < 20; i++) await enq(B, reg, systemClock, 'test.transactional_send');
+      await until(() => sendTimes.length === 20);
+      expect(sendTimes, 'sends done while the slow pool is full').toHaveLength(20);
+      expect(slowBusyAtSend).toEqual(Array(20).fill(places));
+      expect(Math.max(...sendTimes)).toBeLessThan(500);
+    } finally {
+      openGate();
+      await Promise.all([a.stop(), c.stop()]);
     }
-    await new Promise((r) => setTimeout(r, 1_800));
-    await c.stop();
-    // a busy machine may still be claiming the last sends; how long each one took is checked below
-    for (const end = Date.now() + 15_000; sendTimes.length < 20 && Date.now() < end; )
-      await new Promise((r) => setTimeout(r, 20));
-    await a.stop();
-    expect(sendTimes).toHaveLength(20);
-    expect(Math.max(...sendTimes)).toBeLessThan(500);
-    const s0 = await state(ids[0] ?? '', B);
-    expect(s0).toMatchObject({ state: 'ready', last_error_code: 'timeout', failures: 1 });
-    expect(Date.now() - started).toBeGreaterThan(1_500);
-  }, 30_000);
+  }, 60_000);
+
+  it('a slow receiver times out and is tried again', async () => {
+    const reg = new WorkRegistry();
+    reg.register({
+      ...base,
+      name: 'test.webhook_timeout',
+      pool: 'c',
+      timeoutMs: 100,
+      handler: () => forever(),
+    });
+    const id = (await enq(B, reg, systemClock, 'test.webhook_timeout')) ?? '';
+    await new WorkerPool(t.db, reg, systemClock, { pool: 'c', workerId: 'c2', concurrency: 1 }).runOnce();
+    expect(await state(id, B)).toMatchObject({ state: 'ready', last_error_code: 'timeout', failures: 1 });
+  });
 });
 
 describe('A3 expiry, retries, dead letters, pause', () => {

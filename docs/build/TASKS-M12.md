@@ -969,8 +969,11 @@ Where the list does not fit the code (left as it is):
 - `GET /v1/reports/breakdown/inquiries` on an unreadable field answers 200 with `omitted: true`, not 403.
 
 Tests that broke on a busy machine (what they prove is unchanged):
-- Three older ones now wait with a deadline: `moved-out` (its hours went on after a timeout and moved
-  the clock of the next test), `proofs/a1-m2-coverage` (feed numbers), `proofs/a3-work-queue` (the last of 20 sends).
+- Two older ones now wait with a deadline: `moved-out` (its hours went on after a timeout and moved
+  the clock of the next test), `proofs/a1-m2-coverage` (feed numbers).
+- `proofs/a3-work-queue`, slow pool against fast pool: the slow pool now stays full until the test opens a gate, and all 20 sends
+  must be done while it is full. With both kinds in one pool the test fails (0 of 20 sends). The timeout and retry of a slow
+  receiver is its own small case. Five runs in a row pass.
 - Last full `npm run ci` (2026-12-23, machine load far above its cores): the test gate was red with 11 of 6,398 tests in three
   files, all "timed out in 30000ms": `unite-sync`, `proofs/a1-tenant-isolation`, `proofs/a10-webhook-limits`. Each file passes
   alone. The other 11 gates passed.
