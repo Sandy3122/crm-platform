@@ -8,6 +8,7 @@ import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { platformExportSources } from '../export/sources.ts';
 import { isUuid } from '../ids.ts';
+import { bookingDetailSinks } from './booking-sinks.ts';
 import {
   type LoadCtx,
   type NotRestoredReason,
@@ -16,6 +17,7 @@ import {
   sourceOf,
   tableSink,
 } from './core.ts';
+import { settingsSinks } from './settings-sinks.ts';
 
 const src = (entity: string) => sourceOf(platformExportSources, entity);
 const LOCATION = 'platform.location';
@@ -356,6 +358,8 @@ export const platformRestoreSinks: readonly RestoreSink[] = [
     selfRef: 'rebooked_attendee_id',
   }),
   bookingExternalLinkSink,
+  ...bookingDetailSinks,
+  ...settingsSinks,
   auditSink(),
 ];
 
@@ -369,4 +373,7 @@ export const platformNotRestored: Readonly<Record<string, NotRestoredReason>> = 
   // their keys and full addresses never leave: added again under a client of the target
   webhook_endpoints: 'reconnect',
   webhook_subscriptions: 'reconnect',
+  // M12-06a: an old grant or approval must never open anything again
+  emergency_access_grants: 'history_only',
+  operator_access_requests: 'history_only',
 };
