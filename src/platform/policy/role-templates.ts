@@ -39,6 +39,8 @@ import { type PermissionCatalogue, ROLE_SWITCH_PERMISSIONS } from './catalogue.t
 export interface RoleTemplate {
   name: string;
   permissions: string[];
+  /** made for service clients: never given to a person (roles.ts, and the restore) */
+  forPrograms?: true;
 }
 
 const MANAGER: string[] = [
@@ -163,6 +165,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     // No Deals and no tasks (the coordinator's choice, not the owner's; on the owner's list): a Deal shows its amount and its
     // lost reason, and a task its title and note, to every holder of the view right.
     name: PARTNER_PROGRAM_ROLE,
+    forPrograms: true,
     permissions: [
       'changes.view',
       'webhooks.manage',
@@ -173,6 +176,15 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     ],
   },
 ];
+
+/**
+ * The names of the roles made for programs (M12-25; the coordinator's choice, not the owner's). The database holds no mark, so
+ * such a role is known by its name: renamed there by hand (no route does it) it is not known any more, and a clinic's own role
+ * of the same name counts as one. A sure mark needs a column on `iam.role`. The system role never counts.
+ */
+export const PROGRAM_ROLE_NAMES: readonly string[] = ROLE_TEMPLATES.filter((t) => t.forPrograms).map(
+  (t) => t.name,
+);
 
 /**
  * Permissions added to a template after it first shipped (M10-20). The operator backfill adds exactly these, and only
