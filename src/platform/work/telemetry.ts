@@ -4,10 +4,13 @@
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql } from '../db/index.ts';
 import type { BoundLogger, MetricsRegistry } from '../log/index.ts';
-import type { ClaimedItem, Outcome, WorkRegistry } from './registry.ts';
+import type { ClaimedItem, Outcome, Pool, WorkRegistry } from './registry.ts';
 
 /** An item whose external effect is unknown must be looked at: older than this, it raises an alert. */
 export const OUTCOME_UNKNOWN_ALERT_MS = 15 * 60_000;
+
+/** A pool whose claim rounds fail writes one line per error code in this time; the counter counts every failure. */
+export const POLL_FAILED_LOG_MS = 60_000;
 
 export interface OutcomeUnknownSummary {
   kind: string;
@@ -52,6 +55,9 @@ export function workMetrics(
 ) {
   const outcomes = metrics.counter('work_outcome_total', ['pool', 'kind', 'outcome']);
   const leftToLease = metrics.counter('work_outcome_not_saved_total', ['pool', 'kind', 'result']);
+  const pollFailed = metrics.counter('work_poll_failed_total', ['pool', 'result']);
+  /** per pool and error code: when the last line was written, and the failures since that have none */
+  const pollLines = new Map<string, { at: number; unsaid: number }>();
   const merged = metrics.counter('work_merged_total', ['pool', 'kind']);
   const claimLatency = metrics.histogram(
     'work_claim_latency_ms',
@@ -93,6 +99,22 @@ export function workMetrics(
           error_code: errorCode,
           attempt: item.attempt,
         });
+    },
+    /**
+     * A claim round failed, so the pool took no work in it. Every failure is counted; the log gets the first one and then at most
+     * one line a minute, with the number of failures since the last line, so a database that is away does not flood it.
+     */
+    onPollFailed(pool: Pool, errorCode: string): void {
+      pollFailed.inc({ pool, result: errorCode });
+      const key = `${pool}:${errorCode}`;
+      const now = clock.now().getTime();
+      const last = pollLines.get(key);
+      if (last && now - last.at < POLL_FAILED_LOG_MS) {
+        last.unsaid++;
+        return;
+      }
+      log?.error('work.poll_failed', { pool, error_code: errorCode, count: (last?.unsaid ?? 0) + 1 });
+      pollLines.set(key, { at: now, unsaid: 0 });
     },
     /** called when an item is claimed; first attempts only, so retries do not skew latency */
     onClaim(item: ClaimedItem): void {

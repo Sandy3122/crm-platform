@@ -196,7 +196,8 @@ export interface ClaimOptions {
 //   maintenance; suspension holds every kind that does not run when suspended;
 // - expired leases are reclaimed (attempt + 1 fences the previous worker);
 // - the lock step repeats the whole eligibility rule (READ COMMITTED re-check on the newest row).
-const CLAIM = (o: ClaimOptions) => {
+// Exported for its test, which asks PostgreSQL for the plan of this very statement; everything else calls `claim`.
+export const CLAIM = (o: ClaimOptions) => {
   const kinds = [...o.leaseMsByKind.keys()];
   const leases = [...o.leaseMsByKind.values()].map((ms) => ms / 1000);
   return sql<{
@@ -335,13 +336,24 @@ export interface WorkerPoolOptions {
    * item stays claimed until its lease ends and is then tried again. `errorCode` is a short code, never the error's text.
    */
   onLeftToLease?: (item: ClaimedItem, errorCode: string) => void;
+  /**
+   * Called when a claim round of the loop failed: nothing was claimed, and the loop asks again after `pollMs`. `errorCode` is a
+   * short code, never the error's text.
+   */
+  onPollFailed?: (pool: Pool, errorCode: string) => void;
   /** called when `item` went back to waiting and the newer waiting item with its dedupe key was merged into it */
   onMerged?: (item: ClaimedItem) => void;
   /** PADR-074 Decision 3: re-checks a kind's declared permission at the delivery fence (see PermissionAtFence) */
   holdsPermission?: PermissionAtFence;
 }
 
-type OptionalHooks = 'onOutcome' | 'onClaim' | 'onLeftToLease' | 'onMerged' | 'holdsPermission';
+type OptionalHooks =
+  | 'onOutcome'
+  | 'onClaim'
+  | 'onLeftToLease'
+  | 'onPollFailed'
+  | 'onMerged'
+  | 'holdsPermission';
 
 /** An item went back to `ready` while another one with its dedupe key waits (at most one may). */
 const isKeyClash = (e: unknown): boolean => {
@@ -446,7 +458,10 @@ export class WorkerPool {
     this.#running = true;
     this.#loop = (async () => {
       while (this.#running) {
-        const got = await this.dispatchOnce().catch(() => []);
+        const got = await this.dispatchOnce().catch((e): ClaimedItem[] => {
+          this.#tell(() => this.#o.onPollFailed?.(this.#o.pool, errorCodeOf(e)));
+          return [];
+        });
         if (got.length === 0) await new Promise((r) => setTimeout(r, this.#o.pollMs));
       }
     })();
