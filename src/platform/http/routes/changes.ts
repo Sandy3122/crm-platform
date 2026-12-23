@@ -8,6 +8,7 @@ import {
   CursorExpired,
   type FeedPosition,
   type FeedRules,
+  publicEntry,
   readFeedPage,
   visibleEntries,
 } from '../../feed/index.ts';
@@ -93,16 +94,7 @@ export function registerChangeFeedRoutes(
           log.error('feed.type_without_rule', { ref_type: 'tenant', ref_id: tx.tenantId, reason_code: type });
         const resume = encodeCursor(page.resume);
         return {
-          data: seen.entries.map((r) => ({
-            resource_type: r.entity_type,
-            id: r.entity_id,
-            change_type: r.op,
-            version: r.entity_version,
-            occurred_at: new Date(r.occurred_at).toISOString(),
-            origin: r.origin,
-            // only a merge entry carries the field; one written before the column existed says null
-            ...(r.op === 'merged' ? { merged_into: r.merged_into } : {}),
-          })),
+          data: seen.entries.map(publicEntry),
           next_cursor: page.hasMore ? resume : null,
           resume_cursor: resume,
         };
