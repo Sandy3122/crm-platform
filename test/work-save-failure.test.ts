@@ -41,6 +41,7 @@ const itemsOf = (kind: string) =>
         'last_error_code',
         'not_before',
         'drop_after',
+        'runs_when_suspended',
       ])
       .where('kind', '=', kind)
       .orderBy('id')
@@ -151,6 +152,7 @@ describe('an item goes back to waiting while a newer one with its key waits', ()
           correlationId: tenant,
           orderingKey: name,
           dedupeKey: 'same',
+          ...(declared.pause?.suspendedByItem ? { runsWhenSuspended: false } : {}),
           ...extra,
         }),
       );
@@ -230,6 +232,11 @@ describe('an item goes back to waiting while a newer one with its key waits', ()
     ['record', { refType: 'thing', refId: uuidv7() }, {}],
     ['person', { membershipId: uuidv7() }, {}],
     ['location', { deliverLocationId: uuidv7() }, {}],
+    [
+      'suspension',
+      { runsWhenSuspended: true },
+      { pause: { maintenance: 'hold', suspended: 'hold', suspendedByItem: true } },
+    ],
     ['result', {}, { deleteWithheldResult: async () => undefined }],
   ])(
     'not the same work (%s): the item goes to its dead-letter owner, the waiting one stays',
@@ -248,6 +255,23 @@ describe('an item goes back to waiting while a newer one with its key waits', ()
       expect(dead).toEqual(['key_clash']);
     },
   );
+
+  it("a release that changes the kind's answer to suspension does not end a running chain", async () => {
+    const pause: WorkKind['pause'] = { maintenance: 'hold', suspended: 'run' };
+    const r = await rig(
+      'test.clash_release',
+      () => ({ status: 'retry', errorCode: 'vendor_down' }),
+      () => {
+        pause.suspended = 'hold'; // the newer item is asked for by the new release
+        return {};
+      },
+      { pause },
+    );
+    expect(r.items.filter((i) => i.id === r.id || i.last_error_code === 'merged')).toMatchObject([
+      { id: r.id, state: 'ready', last_error_code: 'vendor_down', runs_when_suspended: false },
+      { state: 'dropped', runs_when_suspended: false },
+    ]);
+  });
 
   it("a merge never touches another tenant's waiting item with the same kind and key", async () => {
     const other = (await makeTenant(t.db, 'Clinic Other', 'IN')).tenantId;

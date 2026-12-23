@@ -358,14 +358,14 @@ const errorCodeOf = (e: unknown): string => {
 };
 
 /** what two items must have in common to stand for the same work */
-const SAME_WORK = [
-  'ref_type',
-  'ref_id',
-  'membership_id',
-  'deliver_location_id',
+const SAME_WORK = ['ref_type', 'ref_id', 'membership_id', 'deliver_location_id'] as const;
+const MERGE_COLUMNS = [
+  ...SAME_WORK,
   'runs_when_suspended',
+  'drop_after',
+  'runs_in_maintenance',
+  'runs_when_offboarding',
 ] as const;
-const MERGE_COLUMNS = [...SAME_WORK, 'drop_after', 'runs_in_maintenance', 'runs_when_offboarding'] as const;
 
 export class WorkerPool {
   readonly #db: Database;
@@ -714,12 +714,13 @@ export class WorkerPool {
    * time holds, so a new request never cuts a backoff or a vendor's Retry-After short. So work cancelled by its key
    * (`dropWaiting`) has no copy without a key, and a chain that arms its own successor never becomes two.
    *
-   * Only items that stand for the same work are merged: the same reference, person, Location and answer to suspension, and
-   * a kind without `deleteWithheldResult` (its deleter cannot tell the result of the one from that of the other). Otherwise
+   * Only items that stand for the same work are merged: the same reference, person and Location, for a kind with
+   * `suspendedByItem` the same answer to suspension, and a kind without `deleteWithheldResult` (its deleter cannot tell the result of the one from that of the other). Otherwise
    * the kind's dedupe key is wrong, a code defect: `item` ends `dead` with `key_clash`, for its dead-letter owner, and the
    * waiting item is not touched. Never dropped in silence, and nobody is handed work another person asked for. The rights
    * to run in maintenance and while offboarding add up: only a clinic that was moved out gives them to a single item, and
-   * without them the merged item would be held for ever.
+   * without them the merged item would be held for ever. Where the kind answers for suspension, its answer of today holds: two
+   * items differ there only because a release changed that answer in between, which is no defect of the key.
    */
   async #mergeWaiting(
     tx: TenantTx,
@@ -747,7 +748,12 @@ export class WorkerPool {
       .forUpdate()
       .executeTakeFirst();
     if (!waiting) return undefined; // claimed or cancelled in between
-    if (kind.deleteWithheldResult !== undefined || SAME_WORK.some((c) => own[c] !== waiting[c]))
+    const byItem = kind.pause.suspendedByItem === true;
+    if (
+      kind.deleteWithheldResult !== undefined ||
+      SAME_WORK.some((c) => own[c] !== waiting[c]) ||
+      (byItem && own.runs_when_suspended !== waiting.runs_when_suspended)
+    )
       throw new CannotMerge();
     await tx.db
       .updateTable('platform.work_item')
@@ -755,6 +761,7 @@ export class WorkerPool {
       .where('id', '=', waiting.id)
       .execute();
     return {
+      runs_when_suspended: byItem ? own.runs_when_suspended : kind.pause.suspended === 'run',
       runs_in_maintenance: own.runs_in_maintenance || waiting.runs_in_maintenance,
       runs_when_offboarding: own.runs_when_offboarding || waiting.runs_when_offboarding,
       ...(rescheduledTo && waiting.not_before < rescheduledTo ? { not_before: waiting.not_before } : {}),
