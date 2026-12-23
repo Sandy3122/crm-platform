@@ -5,7 +5,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { byMethod, expect, expectWrite, recordWrites, test } from './fixtures';
 import { CLIENTS_PAGE, ME, PRIVATE, PROGRAM, PUBLIC, REPORTS, ROLES, visit, world } from './support/clients';
-import { chooseOption, expectNoSeriousViolations, storageText } from './support/forms';
+import { expectNoSeriousViolations, storageText } from './support/forms';
 import { forbidden, id, json, mockApi, page1, refuse } from './support/synthetic';
 import { client, clientId } from './support/webhooks';
 
@@ -20,25 +20,38 @@ async function fill(page: Page, key = PUBLIC) {
   return sheet;
 }
 
+/** The role and place of the register sheet, by their labels. */
+async function chooseRolePlace(page: Page, sheet: Locator, role: string, place: string | null) {
+  await sheet.getByRole('button', { name: /Role$/ }).click();
+  await page.getByRole('option', { name: role, exact: true }).click();
+  if (place === null) return;
+  await sheet.getByRole('button', { name: /Applies to$/ }).click();
+  await page.getByRole('option', { name: place, exact: true }).click();
+}
+
 /** One row of the roles editor: its two selects are the role (first) and the place (second). */
 async function pick(page: Page, row: Locator, which: 0 | 1, option: string) {
   await row.getByRole('button').nth(which).click();
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
-test('registers a client with its public key and a role; a private key is stopped first; no key in storage, address or title', async ({ browser }) => {
+test('registers a client with its public key and a role in a place; a private key is stopped first; no key in storage, address or title', async ({ browser }) => {
   const w = world();
   const page = await visit(browser, w);
   await page.getByRole('button', { name: 'Register client' }).first().click();
   let sheet = await fill(page, PRIVATE);
-  await chooseOption(page, sheet, 'Role', 'Partner program');
+  await chooseRolePlace(page, sheet, 'Partner program', null);
   await sheet.getByRole('button', { name: 'Register client' }).click();
-  await expect(sheet.getByText('This is a private key.', { exact: false })).toBeVisible();
+  await expect(sheet.getByText('This is, or holds, a private key.', { exact: false })).toBeVisible();
   await expect(sheet.getByLabel('Public key')).toHaveValue('');
+  // no place is chosen for the person
+  await expect(sheet.getByText('Choose where this role applies.')).toBeVisible();
   expect(w.sent).toHaveLength(0);
   sheet = await fill(page);
   await expectNoSeriousViolations(page);
   await expect(sheet.locator('[data-role-allows]')).toContainText('Read the change feed');
+  await sheet.getByRole('button', { name: /Applies to$/ }).click();
+  await page.getByRole('option', { name: 'Whole workspace', exact: true }).click();
   await sheet.getByRole('button', { name: 'Register client' }).click();
   await expect(sheet.getByText('Client registered')).toBeVisible();
   await expect(sheet.getByRole('button', { name: /Copy client id/ })).toBeVisible();
@@ -59,19 +72,22 @@ test('registers a client with its public key and a role; a private key is stoppe
   await expect(page.getByRole('link', { name: 'Lab system' })).toBeVisible();
 });
 
-test('a missing second factor keeps what was typed; when the role call fails the client has no role and the same button repeats only that call', async ({ browser }) => {
-  const w = world({ refuseOnce: { register: refuse(403, 'second_factor_required', 'Second factor needed'), grants: forbidden } });
+test('an answer that never came locks the fields so that a retry is the same request; when the role call then fails the client has no role and the same button repeats only that call', async ({ browser }) => {
+  const w = world({ refuseOnce: { register: refuse(500, 'internal_error', 'Server error'), grants: forbidden } });
   const page = await visit(browser, w);
   await page.getByRole('button', { name: 'Register client' }).first().click();
   const sheet = await fill(page);
-  await chooseOption(page, sheet, 'Role', 'Partner program');
+  await chooseRolePlace(page, sheet, 'Partner program', 'Whole workspace');
   await sheet.getByRole('button', { name: 'Register client' }).click();
-  await expect(sheet.getByText('This needs a second factor verified in the last 10 minutes', { exact: false })).toBeVisible();
-  await expect(sheet.getByRole('link', { name: /second factor page/i })).toBeVisible();
-  await expect(sheet.getByLabel('Name')).toHaveValue('Lab system');
-  await expect(sheet.getByLabel('Public key')).toHaveValue(PUBLIC);
+  await expect(sheet.locator('[data-state="register-unsure"]')).toContainText('look at the list');
+  await expect(sheet.getByLabel('Name')).toBeDisabled();
+  await expect(sheet.getByLabel('Public key')).toBeDisabled();
+  await expectNoSeriousViolations(page);
   await sheet.getByRole('button', { name: 'Register client' }).click();
   await expect(sheet.locator('[data-state="no-role-yet"]')).toBeVisible();
+  // the same request, so the same key: the server cannot make a second client
+  expect(w.sent[1]?.headers['idempotency-key']).toBe(w.sent[0]?.headers['idempotency-key']);
+  expect(w.sent[1]?.body).toEqual(w.sent[0]?.body);
   await sheet.getByRole('button', { name: 'Give the role again' }).click();
   await expect(sheet.getByText('Client registered')).toBeVisible();
   expect(w.sent.map((s) => s.method)).toEqual(['POST', 'POST', 'PUT', 'PUT']);
@@ -119,6 +135,17 @@ test('Change roles sends the complete set with several roles; the sheet warns fi
   await expect(sheet.locator('[data-state="roles-widen"]')).toBeVisible();
   await expect(sheet.locator('[data-role-allows]')).toContainText('Read the change feed');
   await expectNoSeriousViolations(page);
+  // another administrator changes the roles while the sheet is open: nothing is sent, the current roles are loaded
+  w.grants[clientId(1)] = [held, { ...held, scope_type: 'tenant', location_id: null }];
+  await sheet.getByRole('button', { name: 'Save roles' }).click();
+  await expect(sheet.locator('[data-state="roles-changed"]')).toContainText('Someone changed this program’s roles. These are the current ones.');
+  expect(w.sent).toHaveLength(0);
+  await expect(sheet.getByRole('group', { name: 'Role 2' })).toBeVisible();
+  await expect(sheet.getByRole('group', { name: 'Role 3' })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Add a role' }).click();
+  const third = sheet.getByRole('group', { name: 'Role 3' });
+  await pick(page, third, 0, 'Partner program');
+  await pick(page, third, 1, 'Whole workspace');
   await sheet.getByRole('button', { name: 'Save roles' }).click();
   await expect.poll(() => w.sent.length).toBe(1);
   expectWrite(w.sent[0], {
@@ -127,6 +154,7 @@ test('Change roles sends the complete set with several roles; the sheet warns fi
     body: {
       role_assignments: [
         { role_id: REPORTS, scope_type: 'location', location_id: MARINA },
+        { role_id: REPORTS, scope_type: 'tenant' },
         { role_id: PROGRAM, scope_type: 'tenant' },
       ],
     },
@@ -134,8 +162,8 @@ test('Change roles sends the complete set with several roles; the sheet warns fi
   await expect(page.getByText('Partner program, whole workspace', { exact: false })).toBeVisible();
 });
 
-test('New key says first what happens to the old key, refuses a private key, sends If-Match, and is reached by keyboard', async ({ browser }) => {
-  const w = world();
+test('New key says first what happens to the old key, refuses a private key, keeps the text when a second factor is missing, sends If-Match, and is reached by keyboard', async ({ browser }) => {
+  const w = world({ refuseOnce: { rotate: refuse(403, 'second_factor_required', 'Second factor needed') } });
   const page = await visit(browser, w, { path: detail(1) });
   const open = page.getByRole('button', { name: 'New key' });
   await open.focus();
@@ -148,13 +176,17 @@ test('New key says first what happens to the old key, refuses a private key, sen
   await open.click();
   await sheet.getByLabel('Public key').fill(PRIVATE);
   await sheet.getByRole('button', { name: 'Register new key' }).click();
-  await expect(sheet.getByText('This is a private key.', { exact: false })).toBeVisible();
+  await expect(sheet.getByText('This is, or holds, a private key.', { exact: false })).toBeVisible();
   await expect(sheet.getByLabel('Public key')).toHaveValue('');
   expect(w.sent).toHaveLength(0);
   await sheet.getByLabel('Public key').fill(PUBLIC);
   await sheet.getByRole('button', { name: 'Register new key' }).click();
-  await expect.poll(() => w.sent.length).toBe(1);
-  expect(w.sent[0]).toMatchObject({
+  await expect(sheet.getByText('This needs a second factor verified in the last 10 minutes', { exact: false })).toBeVisible();
+  await expect(sheet.getByRole('link', { name: /second factor page/i })).toBeVisible();
+  await expect(sheet.getByLabel('Public key')).toHaveValue(PUBLIC);
+  await sheet.getByRole('button', { name: 'Register new key' }).click();
+  await expect.poll(() => w.sent.length).toBe(2);
+  expect(w.sent[1]).toMatchObject({
     method: 'POST',
     path: `/v1/service-clients/${clientId(1)}/rotate-key`,
     headers: { 'if-match': '"1"' },
@@ -187,7 +219,7 @@ test('a disabled client offers no key or role action and says nothing about a ke
   const gone = client(1, { status: 'disabled', disabled_at: '2030-03-01T08:00:00.000Z', previous_key_thumbprint: 'thumb-old', previous_key_expires_at: '2030-03-12T08:00:00.000Z' });
   const page = await visit(browser, world({ clients: [gone] }), { path: detail(1) });
   await expect(page.locator('[data-state="client-disabled"]')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Stop the old key|Disable|New key|Change roles|Give role/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Stop the old key|Disable|New key|Register a key|Change roles|Give role/ })).toHaveCount(0);
   await expect(page.getByText(/still works|It works until/)).toHaveCount(0);
 });
 
