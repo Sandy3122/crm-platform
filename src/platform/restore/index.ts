@@ -27,6 +27,7 @@ export {
   type RestoreDeps,
   type RestoreReport,
   restoreTenant,
+  useExportTables,
   useNotRestored,
   useOutboxDiscard,
   useRestoreRebuilds,

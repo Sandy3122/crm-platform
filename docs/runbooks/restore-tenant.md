@@ -18,6 +18,21 @@ changed or deleted. They send no message and start no automation (workflows are 
 npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> --operator <you> --ticket <OPS-1234> --confirm
 ```
 
+**A move, in this order.** Each step names its section. Every command is first run without `--confirm`.
+
+1. Get the new keys (WhatsApp, Page token, Unite) from the clinic, so that nobody waits for them later. Make the export as late as you can.
+2. Maintenance for both clinics (above).
+3. `move` (2). From here the old clinic is closed for good and its website form takes nothing.
+4. `move-connections connect-unite` (2c, step 1), then `read-unite` (2b).
+5. `prepare-keys`, then outside clinic hours `release-connections` and at once `connect-target` (2c, steps 2 to 4). From the release on there are **48 hours** to open.
+6. Somebody looks for the messages of the gap; `confirm-gap` (2c, step 5).
+7. The clinic goes through the call list (3) and the `CHECK` lists (2).
+8. `end-maintenance` of the new clinic: the dry run early, because it names the website entries and Meta leads that do not come by themselves (4).
+9. After the opening: wait one hour for the first lead sweep. Then check **every** Meta lead of that list, also those marked `COMES BY ITSELF`, and enter by hand what
+   is still missing (2, "Entries left behind"). Run
+   `unite-changes` (2b). The clinic confirms its WhatsApp settings checklist again.
+10. When the clinic has confirmed its records: the offboarding of the old clinic (4).
+
 ## 2. Load the export
 
 ```
@@ -76,6 +91,38 @@ Without `--confirm` it checks everything and prints how many records it would lo
   Pictures and voice notes are not in an export: those messages come back without a text.
 - After a move the old WhatsApp number stays as a removed connection that only holds the history. The number is connected again as a new one (section 2c). Whoever
   said STOP on the old number still gets no marketing.
+- **Forms and lead history** come back as history too: no form entry is processed, no stage changes. More `CHECK` lists:
+  - leads with an unknown first source: the export is older than format 4 and did not hold it. Reports by source count them as unknown;
+  - leads whose named source is not here: only its category is kept. Choose the source again if the report needs it;
+  - bulk stage changes and inactivity changes that were still running: they are cancelled. Start a new one if it still matters.
+- `contact_merge_requests held for an administrator`: a newer proposal about the same contact is open here and stays. Decide it, then run the same command again.
+- The **website form during a move**: from the moment the move closes the old clinic until the new clinic is opened, the form takes nothing. The visitor
+  sees "not sent" (never "received"), so tell the clinic to show its phone number for that time. From the opening on the form goes on by itself in the new clinic,
+  with the same key. After `cancel-move` the old clinic takes entries again. Ordinary maintenance is different: entries are accepted and wait for the reopening.
+- After a move the Facebook Page is connected again in section 2c (`connect-target`); the field maps of its lead forms are copied by that. Check them once.
+- After a restore in place that lost the store of incoming entries, the lead sweep brings the Meta leads of the last 48 hours a second time. One whose
+  Lead came back is recognised by its Meta id and makes no second Lead. A lead that came after the export is a new Lead again: that is right, its first one is lost.
+- **Entries left behind** (`entries_left_behind`): website form entries and Meta leads that the other tenant of a move received and this one does not have.
+  Each one is printed with its id, its time and whether it was processed there. Copy the list into the ticket. You are asked at three moments:
+  1. `move`: what the old clinic received or processed after its export, or still holds. Best: do not accept. Reopen the old clinic, let it process them, start the
+     maintenance again, make a new export and move with that. Otherwise add `--accept-waiting-left-behind`. Type nothing in yet; the list of point 2 decides.
+  2. The first `end-maintenance` of the new clinic (`ops:tenant-lifecycle`; the dry run prints it too). **This is the one list**: each entry once, with what happens to it:
+     - `COMES BY ITSELF`: a Meta lead that the first sweep after the opening brings. **Do not type it in before that sweep has run**: that makes a second Lead, and
+       nothing can recognise it. The sweep looks back 48 hours from its own run, not from the opening. When its first good run is later than about 15 minutes after the
+       opening, it can miss the oldest ones. So **check every one of these after the first sweep too**, and enter a missing one by hand;
+     - `maybe a person who was erased`: the first sweep can bring that person back until M12-02f is built. Check the new Leads after the opening and erase that person again;
+     - `BY HAND`: nothing brings it. The opening is refused until you add `--accept-entries-left-behind`. It is entered after the opening, because nobody can work in the
+       new clinic before. A lead that comes by itself today can be `BY HAND` tomorrow: the 48 hours count from the opening.
+  3. `cancel-move`: what the new tenant holds and never processed. Add `--accept-waiting-left-behind`. When the old clinic is open and its Page is connected again, the
+     first sweep there brings the Meta leads of the last 48 hours. Older ones: by hand.
+  **By hand, after the opening.** Website entries at once. A Meta lead, whatever the list says about it, only when the first sweep has run (one hour after the opening, with the
+  Page connected), and only when it is still not there: search the phone number first, always. Was the Page left out of the move (`--leave`, `--give-up`)? Then wait until the clinic's
+  administrator has connected it, and one hour more: that first sweep looks back 48 hours too.
+  "processed there" means it is a Lead in that tenant: people who may sign in there still read it during maintenance; sort the Leads by date. "NOT processed": a Meta lead
+  is in the Leads Centre of the clinic's Facebook Page for 90 days. A website entry that was not processed can only be processed by its own tenant (point 1), or ask a
+  developer before the tenant is deleted.
+  The list can name one too many: an entry processed while the export was being written may be in it.
+  WhatsApp messages are not in this list: those not processed at the export are in "Received but not yet processed" below, those of the gap are in section 2c, step 5.
 - **Received but not yet processed.** Every run prints how many messages and leads the clinic had received and not processed when the export was
   made. They are not in it, and one may be a STOP. A move refuses to load (`messages_waiting`) until you add `--accept-waiting-left-behind`.
   Better: let the old clinic process them first and make a new export. "Not known" means an older export that did not count them.
@@ -172,7 +219,7 @@ connections; the dry run prints them.
    **Run it also when the old clinic has no number and no Page:** it records that, and the new tenant cannot be opened without a record.
    `--give-up <id>`: takes this one from the old clinic too and connects it **nowhere**. Its patients reach nobody by it from then on, so tell the clinic.
 4. `connect-target --confirm`, **at once**: connects them, gives the number to the same Locations and sets each template's purpose as it was in the
-   export. It prints when the gap began and ended, templates without a purpose, and leads that need a person.
+   export. It prints when the gap began and ended, templates without a purpose, and how many leads do not come by themselves. Type none of them in now.
 5. Somebody looks for the messages of the gap: in the Gallabox inbox of that number between the two times. **Each STOP and each cancellation is handled
    by hand.** Write in the ticket who looked. Then `confirm-gap --confirm`.
 
@@ -183,14 +230,12 @@ connections; the dry run prints them.
   new tenant is open, nothing can be released any more. If that never works, or the number is on Meta Cloud, name each one at the opening:
   `end-maintenance --accept-left-behind <id>`. It then stays with the closed old clinic until its offboarding, and nobody reads what arrives there.
 - **Open the new tenant within 48 hours of step 3.** The first sweep then brings the Meta leads of the gap. Later ones must be fetched from Meta by hand.
-  Leads the old clinic held that are not in the new tenant are listed by id when they do not come by themselves. The 48 hours count from the **opening**, so
-  `end-maintenance` counts again and prints the list: do its dry run early.
+  The 48 hours count from the **opening**, so only `end-maintenance` names the leads, each once with what happens to it (section 2, "Entries left behind"): do
+  its dry run early. A lead made while no clinic had the Page, and too old for the sweep, is in no list, because nobody received it: it is only at Meta.
 - `another clinic had a Page until ...`: a third clinic of this platform had the Page during the gap. The first sweep brings only leads made after that time,
   because the ones before may be the other clinic's. Get your clinic's leads of the gap from Meta by hand.
   `a Page was last held by another clinic that is itself being moved`: the same, but the time is when this tenant connected the Page.
 - `... matches nothing` at `--accept-left-behind`: the id is mistyped, or that connection was released after all. Compare it with the ids of the refusal.
-- `maybe a person who was erased`: such a lead has no Inquiry in the old clinic any more. The first sweep can bring that person back until M12-02f
-  is built. Check the new leads after the opening and erase that person again.
 - `NOT released: the provider did not confirm`: the number is still the old clinic's here, but **it may already have lost its webhook, and then nobody
   receives its messages**. Run step 3 again until it says released. If you cancel the move instead, the old clinic must connect it again (section 5).
   `did not confirm` for a Page: it is released here, but Meta may still hold the subscription; remove the app from the Page at Meta if step 4 fails too.
@@ -250,8 +295,12 @@ first.
 ## 4. Reopen
 
 **After a move, first finish section 2c.** The new tenant is refused (`connections_not_released`) until `release-connections` was run, also when the old clinic had
-no number and no Page. The dry run of the command below prints the leads that will not come by themselves. What was given up and the old clinic
-still has must be released before this, or be named here with `--accept-left-behind <id>`. Later maintenance of the same tenant asks none of this.
+no number and no Page. The first opening then asks about two different things, in this order. Later maintenance of the same tenant asks neither.
+
+| Refusal | What it is about | What you add |
+|---|---|---|
+| `given_up_still_connected` | a **WhatsApp number or Page** you gave up and the old clinic still has. Better: release it first (2c) | `--accept-left-behind <connection id>`, one for each |
+| `entries_left_behind` | **website entries and Meta leads** in the old clinic that nothing brings here (2, "Entries left behind") | `--accept-entries-left-behind`, once, without an id |
 
 Reopen only after the clinic has checked its records, has gone through the call list and every `CHECK` list (step 2), and a staff member signed off in the ticket:
 

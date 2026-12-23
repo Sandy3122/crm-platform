@@ -7,8 +7,8 @@ import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { SWEEP_LOOKBACK_MS } from '../inbound/sweep.ts';
 import { createSweepStart } from '../leadads/index.ts';
 import { type ConnectionGap, connectionGapIn } from '../tenancy/connection-gap.ts';
+import type { EntryNext, LeadFates } from '../tenancy/entries-left.ts';
 import { moveBeingOpened } from '../tenancy/moved-out.ts';
-import { sourceConnections } from './release-connections.ts';
 
 /** The Inquiry module's part; each call is made in the tenant transaction it is given. */
 export interface MovedLeadsPort {
@@ -31,22 +31,34 @@ const BATCH = 500;
 /** The first sweep runs some minutes after the opening. A lead this close to the line is called lost: a name too many, not too few. */
 const SWEEP_START_MS = 15 * 60_000;
 
-/** The old clinic's stored leads of one Page, over every connection it had with it. */
+/**
+ * The old clinic's stored leads of one Page, over every connection it had with it. An entry of the type `history` is no lead: an
+ * earlier load made it to carry an answer (M12-05).
+ */
 export const leadsOfPage = (tx: TenantTx, pageId: string) =>
   tx.db
     .selectFrom('inbound.inbox as e')
     .innerJoin('inbound.route as r', 'r.id', 'e.route_id')
     .where('e.system', '=', 'meta_leadgen')
+    .where('e.event_type', '<>', 'history')
     .where('r.system', '=', 'meta_leadgen')
     .where('r.external_id', '=', pageId);
 
-export async function leadsLeft(
+interface Fate {
+  id: string;
+  receivedAt: Date;
+  processed: boolean;
+  next: EntryNext | 'none';
+}
+/** What happens to each stored lead of one Page when the target opens at `opening`. */
+async function eachLead(
   d: { db: Database; leads: MovedLeadsPort },
   i: { from: string; to: string },
   /** swept: the target has this Page, so its sweep runs; false: the Page was given up, nothing comes */
   page: { pageId: string; swept: boolean },
   opening: Date,
-): Promise<LeadsLeft> {
+  tell: (f: Fate) => void,
+): Promise<void> {
   const since = new Date(opening.getTime() - SWEEP_LOOKBACK_MS);
   const { from: start } = await createSweepStart(d.db)({
     tenantId: i.to,
@@ -54,7 +66,6 @@ export async function leadsLeft(
     since,
   });
   const line = Math.max(start.getTime(), since.getTime() + SWEEP_START_MS);
-  const out: LeadsLeft = { toSweep: 0, notComing: [], maybeErased: 0 };
   for (let after: string | undefined; ; ) {
     const from = after;
     const { rows, made } = await d.db.withTenant(i.from, async (tx) => {
@@ -76,7 +87,7 @@ export async function leadsLeft(
         ),
       };
     });
-    if (rows.length === 0) return out;
+    if (rows.length === 0) return;
     const { here, stored } = await d.db.withTenant(i.to, async (tx) => ({
       here: await d.leads.existingInquiries(tx, [...made.values()]),
       stored: new Set(
@@ -96,18 +107,52 @@ export async function leadsLeft(
     }));
     for (const r of rows) {
       const inquiry = made.get(r.vendor_event_id);
-      if (stored.has(r.vendor_event_id) || (inquiry !== undefined && here.has(inquiry))) continue;
+      const known = stored.has(r.vendor_event_id) || (inquiry !== undefined && here.has(inquiry));
       const seconds = Number(r.made_at ?? Number.NaN);
       const madeAt = Number.isFinite(seconds) ? seconds * 1000 : r.received_at.getTime();
       const comes = page.swept && madeAt > line;
-      if (r.processed && inquiry === undefined) {
-        if (comes) out.maybeErased++;
-      } else if (comes) out.toSweep++;
-      else out.notComing.push(r.id);
+      const gone = r.processed && inquiry === undefined;
+      const next = known ? 'none' : comes ? (gone ? 'maybe_erased' : 'sweep') : gone ? 'none' : 'by_hand';
+      tell({ id: r.id, receivedAt: r.received_at, processed: r.processed, next });
     }
     after = rows.at(-1)?.id;
   }
 }
+
+/** Counted for one Page, for `connect-target`. The ids and what to do with each are the opening's to say (`leadFates`). */
+export async function leadsLeft(
+  d: { db: Database; leads: MovedLeadsPort },
+  i: { from: string; to: string },
+  page: { pageId: string; swept: boolean },
+  opening: Date,
+): Promise<LeadsLeft> {
+  const out: LeadsLeft = { toSweep: 0, notComing: [], maybeErased: 0 };
+  await eachLead(d, i, page, opening, ({ id, next }) => {
+    if (next === 'sweep') out.toSweep++;
+    if (next === 'maybe_erased') out.maybeErased++;
+    if (next === 'by_hand') out.notComing.push(id);
+  });
+  return out;
+}
+
+/** For the first opening of the target (tenancy/entries-left.ts): the same answer, over every Page the old clinic ever had. */
+export const leadFates =
+  (d: { db: Database; leads: MovedLeadsPort }): LeadFates =>
+  async (i, opening) => {
+    const live = await livePages(d.db, i.to);
+    const pages = await d.db.withTenant(i.from, (tx) =>
+      tx.db
+        .selectFrom('inbound.route')
+        .select('external_id')
+        .distinct()
+        .where('system', '=', 'meta_leadgen')
+        .execute(),
+    );
+    const out = new Map<string, Fate>();
+    for (const { external_id: pageId } of pages)
+      await eachLead(d, i, { pageId, swept: live.has(pageId) }, opening, (f) => out.set(f.id, f));
+    return out;
+  };
 
 const livePages = async (db: Database, tenantId: string): Promise<Set<string>> =>
   new Set(
@@ -146,21 +191,9 @@ export async function openUntil(db: Database, to: string, gap: ConnectionGap): P
   };
 }
 
-/** For the opening of the target of a move, the first time only: what its first sweep will not bring. Null for any other tenant. */
-export async function leadsAtOpening(
-  d: { db: Database; leads: MovedLeadsPort },
-  to: string,
-  opening: Date,
-): Promise<{ until: OpenUntil | null; pages: { id: string; leads: LeadsLeft }[] } | null> {
-  const from = (await moveBeingOpened(d.db, to))?.source;
-  if (from === undefined) return null;
-  const gap = await d.db.withTenant(to, connectionGapIn);
-  const live = await livePages(d.db, to);
-  const pages = [];
-  for (const p of (await sourceConnections(d.db, from, gap)).pages)
-    pages.push({
-      id: p.id,
-      leads: await leadsLeft(d, { from, to }, { pageId: p.pageId, swept: live.has(p.pageId) }, opening),
-    });
-  return { until: gap && gap.pages.length > 0 ? await openUntil(d.db, to, gap) : null, pages };
+/** `openUntil` for the first opening of the target of a move whose Page was released; null for any other tenant. */
+export async function openUntilAtOpening(db: Database, to: string): Promise<OpenUntil | null> {
+  if ((await moveBeingOpened(db, to)) === null) return null;
+  const gap = await db.withTenant(to, connectionGapIn);
+  return gap && gap.pages.length > 0 ? openUntil(db, to, gap) : null;
 }

@@ -6,7 +6,8 @@
 // goes. The result is handed over ONLY through `deliverIn`: the requester's Membership and every export permission
 // (EXPORT_PERMISSIONS, tenant-wide) are re-checked there (PADR-074), and the export becomes `done` with its manifest in
 // that same transaction. Whenever the item ends without a delivery (withheld, dead, dropped, expired) the export row ends
-// `failed` and, in that same transaction, a `tenant.export_cleanup` item is queued that removes its files through the
+// `failed` and, in that same transaction, a `tenant.export_cleanup` item is queued that removes its files (M12-05: the
+// files of all its runs, and those of the unfinished runs of an export that ends `done`) through the
 // files helper (never an outside call inside the fence). Withheld by the fence: error_code `permission_revoked`.
 //
 // Logs nothing itself; codes only reach the work item (`last_error_code`) and the export row (`error_code`).
@@ -14,6 +15,7 @@ import { createHash } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import type { Files } from '../files/index.ts';
+import { uuidv7 } from '../ids.ts';
 import {
   type ClaimedItem,
   enqueue,
@@ -30,6 +32,7 @@ import {
   EXPORT_PERMISSIONS,
   type ExportManifest,
   type ExportSource,
+  exportFolder,
   exportPrefix,
   MANIFEST_NAME,
   type ManifestFile,
@@ -38,6 +41,12 @@ import {
 } from './core.ts';
 
 export const EXPORT_PAGE_SIZE = 500;
+const RUN_TIMEOUT_MS = 1_500_000;
+/**
+ * The cleanup looks once more this long after the export ended. By then no earlier run writes any more: a run stops at its
+ * timeout, so a file it finished and could not remove itself (its worker died just then) is there to be found.
+ */
+export const EXPORT_LATE_FILES_MS = 2 * RUN_TIMEOUT_MS;
 
 /**
  * Marks the export of this item failed, unless it already ended (a done export is never undone), and queues the removal
@@ -68,13 +77,54 @@ async function failExport(
     .where('state', 'in', ['queued', 'running'])
     .executeTakeFirst();
   if (r.numUpdatedRows !== 1n) return;
-  await enqueue(tx, deps.registry(), clock, {
+  await queueCleanup(tx, deps, ref.ref_id, ref.correlation_id);
+}
+
+async function queueCleanup(
+  tx: TenantTx,
+  deps: { clock: Clock; registry: () => WorkRegistry },
+  exportId: string,
+  correlationId: string,
+  dedupeKey = `cleanup:${exportId}`,
+): Promise<void> {
+  await enqueue(tx, deps.registry(), deps.clock, {
     kind: TENANT_EXPORT_CLEANUP_KIND,
-    correlationId: ref.correlation_id,
+    correlationId,
     refType: 'tenant_export',
-    refId: ref.ref_id,
-    dedupeKey: `cleanup:${ref.ref_id}`,
+    refId: exportId,
+    dedupeKey,
   });
+}
+
+/**
+ * M12-05: ends an export of an offboarding that nothing stands on: a damaged one after another took its place, or a new one that could
+ * not be recorded. It is `failed` with `code`, so nobody downloads it and its work item drops, and its files are removed. False when it
+ * has already failed.
+ */
+export async function retireExport(
+  tx: TenantTx,
+  deps: { clock: Clock; registry: () => WorkRegistry },
+  exportId: string,
+  correlationId: string,
+  code: 'export_damaged' | 'not_recorded',
+): Promise<boolean> {
+  const row = await tx.db
+    .selectFrom('platform.tenant_export')
+    .select('state')
+    .where('id', '=', exportId)
+    .where('state', '<>', 'failed')
+    .forUpdate()
+    .executeTakeFirst();
+  if (!row) return false;
+  await tx.db
+    .updateTable('platform.tenant_export')
+    .set({ state: 'failed', finished_at: deps.clock.now(), manifest: null, error_code: code })
+    .where('id', '=', exportId)
+    .execute();
+  // one that no worker took yet has no files
+  if (row.state !== 'queued')
+    await queueCleanup(tx, deps, exportId, correlationId, `cleanup:${exportId}:${code}`);
+  return true;
 }
 
 /** Notes why the export will not finish; the row ends `failed` with it when the item ends (deleteWithheldResult). */
@@ -90,22 +140,28 @@ async function noteError(ctx: WorkContext, exportId: string, code: string): Prom
 }
 
 /**
- * After each file: a run that was timed out or lost its claim may still be writing when its export has ended `failed` and
- * the cleanup has already been through the folder. It then removes the file it just wrote itself. When the export is not
- * failed yet, the cleanup comes later and finds the file. A file of an export that runs again or is done is never touched.
+ * After each file: a run that lost its claim (or whose export has ended) stops, and takes its own folder with it. Nobody else
+ * writes or reads there, so this can never touch the files of the run that finished.
  */
-async function removeIfEnded(ctx: WorkContext, files: Files, exportId: string, key: string): Promise<void> {
-  const row = await ctx.inTenant((tx) =>
-    tx.db.selectFrom('platform.tenant_export').select('state').where('id', '=', exportId).executeTakeFirst(),
-  );
-  if (row?.state !== 'failed') return;
-  await files.delete(ctx.item.tenantId, key);
+async function stopIfLost(ctx: WorkContext, files: Files, exportId: string, folder: string): Promise<void> {
+  const mine = await ctx.inTenant(async (tx) => {
+    const row = await tx.db
+      .selectFrom('platform.tenant_export')
+      .select('state')
+      .where('id', '=', exportId)
+      .executeTakeFirst();
+    return row?.state === 'running' && (await ctx.stillClaimedIn(tx));
+  });
+  if (mine) return;
+  const tenantId = ctx.item.tenantId;
+  for (const key of await files.list(tenantId, folder)) await files.delete(tenantId, key);
   throw new FencedOut(ctx.item.id, ctx.item.attempt);
 }
 
 /**
- * Removes every file of a failed export (idempotent: deleting a missing file is not an error, and a second item finds an
- * empty folder). Only an export whose row is `failed`: a done export's files are the tenant's result.
+ * Removes the files nobody will ask for: all of a failed export, and of a done one those of the runs that did not finish it
+ * (never the folder its manifest names). Idempotent: deleting a missing file is not an error. It looks a second time
+ * EXPORT_LATE_FILES_MS after the export ended, for a file a run finished after the first look.
  */
 export function tenantExportCleanupKind(opts: { files: Files | undefined }): WorkKind {
   return {
@@ -125,21 +181,23 @@ export function tenantExportCleanupKind(opts: { files: Files | undefined }): Wor
     handler: async (ctx) => {
       const exportId = (await ctx.details()).refId;
       if (exportId === null) return { status: 'dead', errorCode: 'export_no_ref' };
-      const state = await ctx.inTenant(
-        async (tx) =>
-          (
-            await tx.db
-              .selectFrom('platform.tenant_export')
-              .select(['state'])
-              .where('id', '=', exportId)
-              .executeTakeFirst()
-          )?.state,
+      const row = await ctx.inTenant((tx) =>
+        tx.db
+          .selectFrom('platform.tenant_export')
+          .select(['state', 'manifest', 'finished_at'])
+          .where('id', '=', exportId)
+          .executeTakeFirst(),
       );
+      const run = (row?.manifest as ExportManifest | null | undefined)?.run;
       const files = opts.files;
-      if (state === 'failed' && files) {
+      // a done export that names no run was made before each run had its folder: nothing of it is left over
+      if (files && row?.finished_at && (row.state === 'failed' || (row.state === 'done' && run))) {
         const tenantId = ctx.item.tenantId;
+        const keep = row.state === 'done' ? exportFolder(exportId, { run }) : undefined;
         for (const key of await files.list(tenantId, exportPrefix(exportId)))
-          await files.delete(tenantId, key);
+          if (!keep || !key.startsWith(keep)) await files.delete(tenantId, key);
+        const lastLook = new Date(row.finished_at.getTime() + EXPORT_LATE_FILES_MS);
+        if (ctx.clock.now() < lastLook) return { status: 'reschedule', notBefore: lastLook };
       }
       await ctx.inTenant((tx) => ctx.completeIn(tx));
       return { status: 'done' };
@@ -170,7 +228,7 @@ export function tenantExportKind(opts: {
     retry: { maxAttempts: 5, baseDelayMs: 60_000, maxDelayMs: 1_800_000 },
     // long: a whole tenant, page by page; the lease is renewed after every page
     leaseMs: 1_800_000,
-    timeoutMs: 1_500_000,
+    timeoutMs: RUN_TIMEOUT_MS,
     // a file that cannot be written or a source that fails is a platform defect, not something the clinic can fix
     deadLetterOwner: 'platform_operations',
     deliverPermission: EXPORT_PERMISSIONS,
@@ -210,7 +268,8 @@ export function tenantExportKind(opts: {
         return { status: 'dead', errorCode: 'files_unavailable' };
       }
 
-      const prefix = exportPrefix(exportId);
+      const run = uuidv7();
+      const folder = exportFolder(exportId, { run });
       const written: ManifestFile[] = [];
       for (const source of sources) {
         const name = `${source.entity}.jsonl`;
@@ -241,11 +300,11 @@ export function tenantExportKind(opts: {
           }
         }
         try {
-          await files.put(tenantId, `${prefix}${name}`, lines());
+          await files.put(tenantId, `${folder}${name}`, lines());
         } catch (e) {
           throw failure ?? e;
         }
-        await removeIfEnded(ctx, files, exportId, `${prefix}${name}`);
+        await stopIfLost(ctx, files, exportId, folder);
         written.push({
           name,
           entity: source.entity,
@@ -265,13 +324,14 @@ export function tenantExportKind(opts: {
         format_version: EXPORT_FORMAT_VERSION,
         schema_version: schemaVersion,
         export_id: exportId,
+        run,
         generated_at: ctx.clock.now().toISOString(),
         files: written,
         waiting,
       };
       const manifestText = JSON.stringify(manifest);
-      await files.put(tenantId, `${prefix}${MANIFEST_NAME}`, Buffer.from(manifestText, 'utf8'));
-      await removeIfEnded(ctx, files, exportId, `${prefix}${MANIFEST_NAME}`);
+      await files.put(tenantId, `${folder}${MANIFEST_NAME}`, Buffer.from(manifestText, 'utf8'));
+      await stopIfLost(ctx, files, exportId, folder);
 
       let delivered = false;
       await ctx.inTenant(async (tx) => {
@@ -282,6 +342,8 @@ export function tenantExportKind(opts: {
             .where('id', '=', exportId)
             .where('state', '=', 'running')
             .execute();
+          // an earlier run may have left its folder, or still be writing in it
+          if (ctx.item.attempt > 1) await queueCleanup(tx, opts, exportId, details.correlationId);
           delivered = true;
         });
         // held back: the fence already ended the row failed (deleteWithheldResult); say why

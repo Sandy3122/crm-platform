@@ -868,6 +868,7 @@ describe('cancelling a move', () => {
       repeated: false,
       releaseStarted: false,
       bookings: [b],
+      entriesLeft: [],
     });
     expect((await moveMarkOf(t.db, w.tenantId))?.movedTo).toBe(to); // the dry run wrote nothing
     expect((await moveMarkOf(t.db, to))?.movedTo).toBeNull();
@@ -880,6 +881,7 @@ describe('cancelling a move', () => {
       repeated: false,
       releaseStarted: false,
       bookings: [b],
+      entriesLeft: [],
     });
     expect(await codeOf(cancel(to, w.tenantId))).toBe('wrong_way_round');
     expect(await moveMarkOf(t.db, w.tenantId)).toMatchObject({ movedTo: null, mode: 'maintenance' });
@@ -891,6 +893,7 @@ describe('cancelling a move', () => {
       repeated: true,
       releaseStarted: false,
       bookings: [b],
+      entriesLeft: [],
     });
     expect(await audits(w.tenantId, 'tenant.move_cancelled')).toBe(1);
     expect(await codeOf(reopen(w.tenantId))).toBe('ok');

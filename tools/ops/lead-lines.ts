@@ -1,5 +1,6 @@
-// The lines about Meta leads that two operator commands print after a move (M12-02e): ops:move-connections when it connects the Page,
-// and ops:tenant-lifecycle when the new tenant is opened. Counts, inbox ids and times only.
+// The lines about Meta leads after a move (M12-02e): ops:move-connections prints the counts when it connects the Page, and until when
+// the new tenant must be open; ops:tenant-lifecycle prints that too. The leads themselves are named in one place only, the list of the
+// opening (src/platform/tenancy/entries-left.ts, openingLines). Counts and times only.
 import type { LeadsLeft, OpenUntil } from '../../src/platform/restore/leads-left.ts';
 
 export function leadLines(l: LeadsLeft): string[] {
@@ -12,8 +13,7 @@ export function leadLines(l: LeadsLeft): string[] {
     );
   if (l.notComing.length > 0)
     out.push(
-      `WARNING: ${l.notComing.length} lead(s) of the old clinic are NOT in the new tenant and do NOT come by themselves (made more than 48 hours before an opening now, or in a time when the Page was, or may still have been, another clinic's, or their Page was given up). Get them from Meta by hand. Inbox ids in the old clinic:`,
-      ...l.notComing.map((id) => `  ${id}`),
+      `WARNING: ${l.notComing.length} lead(s) of the old clinic do NOT come by themselves (made more than 48 hours before an opening now, or in a time when the Page was, or may still have been, another clinic's). Type nothing in yet: the dry run of the opening (ops:tenant-lifecycle end-maintenance) names each one.`,
     );
   return out;
 }

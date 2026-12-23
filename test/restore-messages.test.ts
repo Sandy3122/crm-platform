@@ -59,6 +59,7 @@ import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecy
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
 import { nothingToRelease } from './support/move.ts';
 
@@ -467,7 +468,8 @@ describe('a move', () => {
     ).rows[0].manifest as ExportManifest;
     for (const e of ['messages', 'message_attempts', 'whatsapp_conversations', 'whatsapp_consents']) {
       expect(manifest.files.find((f) => f.entity === e)?.rows, e).toBeGreaterThan(0);
-      const text = (await files.get(c.tenantId, `exports/${exportId}/${e}.jsonl`)).toString('utf8');
+      const key = await exportFileKey(files, c.tenantId, exportId, `${e}.jsonl`);
+      const text = (await files.get(c.tenantId, key)).toString('utf8');
       expect(text, e).not.toMatch(/provider-|secret|token|digest/);
     }
 

@@ -24,9 +24,9 @@
 //     became a Contact are purged after 30 days of platform time, warned from day 23;
 //   8 a second tenant sees none of it (404 byte-identical to unknown ids) while its own data is visible and untouched; a Page
 //     removed by tenant A is then connected by tenant B as a new route with none of A's maps.
-// Synthetic data only (invented names, example.* hosts, phone range 97150000xxxx). Time: the TestClock only (2032: later
-// than the database's own clock, because an inbox entry's `received_at` is the database's now() and lead-attention lists
-// entries older than 15 minutes of platform time).
+// Synthetic data only (invented names, example.* hosts, phone range 97150000xxxx). Time: the TestClock only (2032, far from
+// the database's own now(): an inbox entry's `received_at` is platform time, and lead-attention lists entries older than
+// 15 minutes of it).
 //
 // Not covered (honest list):
 //   * the real Meta wire and live Meta (only the local fake: the owner's live demo on a Meta test Page is owner item 3 in docs/status/M5-CLOSE.md);
@@ -72,7 +72,7 @@ import { RateLimiter } from '../src/platform/http/rate-limit.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { purgeAlert, registerHostedAnswersPurge } from '../src/platform/inbound/hosted-purge.ts';
-import { inboxDeadLetterAlert } from '../src/platform/inbound/lead-attention.ts';
+import { ATTENTION_GRACE_MS, inboxDeadLetterAlert } from '../src/platform/inbound/lead-attention.ts';
 import { sweepAlert } from '../src/platform/inbound/sweep.ts';
 import { createGraphLeadAds } from '../src/platform/leadads/graph.ts';
 import {
@@ -1211,6 +1211,9 @@ describe('step 7: a lead that cannot be processed is shown and said; unprocessed
   it('lead-attention lists both (dead first, with the code and ids only); it is said on the tenant log line, never for B', async () => {
     const forbidden = await call(await staff(A, 'day-nobody-a', ['locations.view']), 'GET', ATTENTION);
     expect(forbidden.status).toBe(403);
+    // both arrived minutes ago by the platform clock: not listed before the 15 minutes are over
+    expect(ok(await call(sessions.admin, 'GET', ATTENTION), 200).total).toBe(0);
+    clock.advance(ATTENTION_GRACE_MS);
     const r = await call(sessions.admin, 'GET', ATTENTION);
     expect(header(r, 'cache-control')).toBe('no-store');
     const body = JSON.parse(r.body) as Json;

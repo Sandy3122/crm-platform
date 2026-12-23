@@ -6203,6 +6203,11 @@ export interface components {
             schema_version: number;
             /** Format: uuid */
             export_id: string;
+            /**
+             * Format: uuid
+             * @description The run of the export job that wrote these files. Absent in an export made before runs were told apart.
+             */
+            run?: string;
             /** Format: date-time */
             generated_at: string;
             files: {

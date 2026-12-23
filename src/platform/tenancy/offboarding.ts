@@ -7,9 +7,11 @@
 //   3 export   the PADR-030 export, queued for the tenant admin the operator names; the files reach the admin only
 //              through the API (the file gate)
 //   4 confirm  the admin's confirmation of receipt: the SHA-256 of the manifest they downloaded must equal the step 3
-//              export's; then the 30-day wait (platform clock)
+//              export's, and (M12-05) every file of the export is read back and must be as the manifest says; then the
+//              30-day wait (platform clock)
 //   5 delete   refused before the wait ends or while a hold is open, and (M11-18) until the operator accepts, by a
-//              separate flag, that the data the export does not carry is lost (export_incomplete); resumable and
+//              separate flag, that the data the export does not carry is lost (export_incomplete); before the first row
+//              goes, every file of the export is read back once more (export_damaged: step 3 then makes another); resumable and
 //              idempotent: outside systems first
 //              (while their ids are still in rows), the tenant's files, every tenant table children first (one table per
 //              transaction, through the deletion role), then the tombstone
@@ -31,7 +33,9 @@ import {
   requestExport,
   type WaitingMessages,
 } from '../export/core.ts';
+import { retireExport } from '../export/kind.ts';
 import { type NotExportedCategory, notExportedIn } from '../export/not-exported.ts';
+import { exportIsWhole } from '../export/verify.ts';
 import type { Files } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import {
@@ -89,6 +93,8 @@ export type OffboardingRefusal =
   | 'not_export_admin'
   | 'export_not_ready'
   | 'checksum_mismatch'
+  /** M12-05: a file of the export is missing or is not what the manifest says: the clinic could be left with nothing */
+  | 'export_damaged'
   | 'waiting_period'
   | 'work_in_flight'
   | 'outside_failed'
@@ -365,7 +371,9 @@ export async function freezeTenant(
  * Step 3: the export, for the tenant admin the operator names (an active staff Membership holding every
  * EXPORT_PERMISSIONS entry tenant-wide: the delivery fence re-checks that person). The export runs on the worker (its
  * kinds run while offboarding); the admin downloads it through the API. A repeat at step 3 queues a new export only when
- * the recorded one failed.
+ * the recorded one failed, or (M12-05) when it is done and a file of it is missing or changed. For such a damaged one it runs at step 4
+ * too, also after the wait: back to step 3 with the receipt and the wait cleared, so the clinic confirms the new export and the whole wait
+ * starts again. Never while the confirmed export is whole, and never once the deletion began.
  */
 export async function exportForOffboarding(
   db: Database,
@@ -374,20 +382,41 @@ export async function exportForOffboarding(
     registry: WorkRegistry;
     /** the whole catalogue (the export needs a permission of the conversation module) */
     permissions: PermissionCatalogue;
+    /** the one files helper: needed to see that a finished export is damaged and must be made again */
+    files?: Files | undefined;
   },
 ): Promise<{ step: 3; exportId: string; repeated: boolean }> {
   checkActor(a);
   if (!isUuid(a.adminMembershipId)) throw new OffboardingRefused('not_export_admin');
   const clock = a.clock ?? systemClock;
   const s = await liveStatus(db, a.tenantId);
-  if (s.state !== 'offboarding' || !(s.step === 2 || s.step === 3))
+  if (s.state !== 'offboarding' || !(s.step === 2 || s.step === 3 || s.step === 4))
     throw new OffboardingRefused('out_of_order');
-  if (s.step === 3 && s.exportId) {
+  // step 4: only in place of a damaged export, and nobody can say that it is without the files. One whose row is gone, or is not
+  // `done` any more, is not whole either: the deletion would refuse it for good
+  if (s.step === 4 && !a.files) throw new OffboardingRefused('files_unavailable');
+  const correlationId = uuidv7();
+  const retire = (id: string, code: 'export_damaged' | 'not_recorded') =>
+    db.withTenant(a.tenantId, (tx) =>
+      retireExport(tx, { clock, registry: () => a.registry }, id, correlationId, code),
+    );
+  // a run that stopped right after its step was recorded left the damaged export to be downloaded: it ends now
+  for (const id of await replacedExports(db, a.tenantId))
+    if (id !== s.exportId) await retire(id, 'export_damaged');
+  let damagedId: string | undefined;
+  if (s.step !== 2 && s.exportId) {
     const id = s.exportId;
     const prior = await db.withTenant(a.tenantId, (tx) => readExport(tx, id));
-    if (prior && prior.state !== 'failed') return { step: 3, exportId: id, repeated: true };
+    const damaged =
+      prior?.state === 'done' &&
+      a.files !== undefined &&
+      !(prior.manifest && (await exportIsWhole(a.files, a.tenantId, id, prior.manifest)));
+    if (prior && prior.state !== 'failed' && !damaged) {
+      if (s.step === 4) throw new OffboardingRefused('out_of_order');
+      return { step: 3, exportId: id, repeated: true };
+    }
+    if (damaged) damagedId = id;
   }
-  const correlationId = uuidv7();
   const exportId = await db.withTenant(a.tenantId, async (tx) => {
     const access = createAccess({
       tx,
@@ -417,8 +446,11 @@ export async function exportForOffboarding(
     .withProvisioner(a.tenantId, async (tx) => {
       await lifecycleLock(tx, a.tenantId, 'exclusive');
       const r = await sql`
-        update platform.tenant set offboarding_step = 3, offboarding_export_id = ${exportId}
-         where id = ${a.tenantId} and state = 'offboarding' and offboarding_step in (2, 3)
+        update platform.tenant
+           set offboarding_step = 3, offboarding_export_id = ${exportId},
+               offboarding_receipt_sha256 = null, offboarding_wait_until = null
+         where id = ${a.tenantId} and state = 'offboarding' and offboarding_step = ${s.step}
+           and offboarding_export_id is not distinct from ${s.exportId}
         returning id`.execute(tx.db);
       if (!touched(r)) throw new OffboardingRefused('out_of_order');
       await recordEvent(tx, {
@@ -427,11 +459,43 @@ export async function exportForOffboarding(
         action: 'offboarding.export_queued',
         operator: a.operator,
         ticket: a.ticket,
-        data: { export_id: exportId, admin_membership_id: a.adminMembershipId },
+        data: {
+          export_id: exportId,
+          admin_membership_id: a.adminMembershipId,
+          ...(damagedId ? { replaces_damaged: damagedId } : {}),
+          ...(s.step === 4 ? { receipt_cleared: true } : {}),
+        },
       });
     })
-    .catch(asRefusal);
+    .catch(async (e: unknown) => {
+      // a lost race, or a schema before 80 at step 4: the export just queued belongs to no step, so it ends here. When that fails
+      // too, the first error is the one to show
+      await retire(exportId, 'not_recorded').catch(() => undefined);
+      return asRefusal(e);
+    });
+  // only now: until the line above the damaged export was the one this offboarding stands on
+  if (damagedId) await retire(damagedId, 'export_damaged');
   return { step: 3, exportId, repeated: false };
+}
+
+/** The exports another one took the place of (recorded by the step), of this very offboarding and earlier ones, not ended yet. */
+async function replacedExports(db: Database, tenantId: string): Promise<string[]> {
+  return db.withTenant(tenantId, async (tx) => {
+    const rows = await tx.db
+      .selectFrom('platform.tenant_export')
+      .select('id')
+      .where('state', '=', 'done')
+      .where(
+        sql<string>`id::text`,
+        'in',
+        tx.db
+          .selectFrom('platform.tenant_offboarding_event')
+          .select(sql<string>`data ->> 'replaces_damaged'`.as('id'))
+          .where('action', '=', 'offboarding.export_queued'),
+      )
+      .execute();
+    return rows.map((r) => r.id);
+  });
 }
 
 // ---- step 4 -----------------------------------------------------------------------------------------------------------
@@ -439,11 +503,12 @@ export async function exportForOffboarding(
 /**
  * Step 4: the admin confirmed receiving the export; `sha256` is the checksum of the manifest they downloaded (entered by
  * the operator from the admin's message). It must equal the step 3 export's manifest digest; then the deletion waits
- * OFFBOARDING_WAIT_DAYS. A mismatch is recorded and refused, nothing else changes.
+ * OFFBOARDING_WAIT_DAYS. A mismatch is recorded and refused, nothing else changes. The checksum only says that the clinic has
+ * the manifest; so every file it lists is read back here as well (`export_damaged`: nothing changes, take a new export).
  */
 export async function confirmReceipt(
   db: Database,
-  a: OffboardingActor & { sha256: string },
+  a: OffboardingActor & { sha256: string; files: Files | undefined },
 ): Promise<{ step: 4; waitUntil: Date; repeated: boolean }> {
   checkActor(a);
   const clock = a.clock ?? systemClock;
@@ -470,6 +535,9 @@ export async function confirmReceipt(
     );
     throw new OffboardingRefused('checksum_mismatch');
   }
+  if (!a.files) throw new OffboardingRefused('files_unavailable');
+  if (!(await exportIsWhole(a.files, a.tenantId, exportId, record.manifest)))
+    throw new OffboardingRefused('export_damaged');
   const waitUntil = new Date(now.getTime() + OFFBOARDING_WAIT_DAYS * DAY_MS);
   await db
     .withProvisioner(a.tenantId, async (tx) => {
@@ -849,14 +917,20 @@ export async function deleteTenant(
       : undefined;
     if (!exported?.manifest || manifestDigest(exported.manifest as ExportManifest) !== s.receiptSha256)
       throw new OffboardingRefused('checksum_mismatch');
+    // and its files are still there, byte for byte: after this the export is all the clinic has
+    if (!(await exportIsWhole(files, a.tenantId, s.exportId as string, exported.manifest)))
+      throw new OffboardingRefused('export_damaged');
     const waiting = exported.manifest.waiting ?? null;
     const identities = await identityCandidates(db, a.tenantId);
     await db
       .withProvisioner(a.tenantId, async (tx) => {
         await lifecycleLock(tx, a.tenantId, 'exclusive');
+        // exactly what was checked above: step 4 can have begun again meanwhile, with another export and a new wait (M12-05)
         const r = await sql`
           update platform.tenant set offboarding_step = 5
            where id = ${a.tenantId} and state = 'offboarding' and offboarding_step = 4
+             and offboarding_export_id = ${s.exportId} and offboarding_receipt_sha256 = ${s.receiptSha256}
+             and offboarding_wait_until <= ${now}
           returning id`.execute(tx.db);
         if (!touched(r)) throw new OffboardingRefused('out_of_order');
         await recordEvent(tx, {
