@@ -10,7 +10,7 @@
 import { audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { operatorIssuers } from '../config/index.ts';
-import type { Database, TenantTx } from '../db/index.ts';
+import type { Database, PlatformTx, TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { isPlainAddress, type Mailer } from '../mail/index.ts';
 import { isLocationLabel, listOperatorAccessLocations, locationAllowedBy } from '../security/index.ts';
@@ -202,7 +202,7 @@ export function createEmailCodeProvider(deps: EmailCodeProviderDeps): IdentityPr
       const code = newCode();
       const now = clock.now();
 
-      const send = await db.withPlatform(async ({ db: tx }) => {
+      const issue = async ({ db: tx }: PlatformTx): Promise<boolean> => {
         const limited = (await limitedFor(tx, 'request', attempts, now)) !== null;
         await recordAttempt(tx, 'request', attempts, now);
         await sweepStale(tx, now);
@@ -223,6 +223,12 @@ export function createEmailCodeProvider(deps: EmailCodeProviderDeps): IdentityPr
           })
           .execute();
         return known !== undefined;
+      };
+      // M12-09: the identity was removed between the read and the insert (its last clinic is deleted): nothing was stored, so
+      // run once more; the address is unknown now and the answer stays the same
+      const send = await db.withPlatform(issue).catch((e: unknown) => {
+        if ((e as { code?: string }).code === '23503') return db.withPlatform(issue);
+        throw e;
       });
 
       // After the response path is decided: mail latency must not tell known from unknown addresses.
@@ -339,8 +345,11 @@ export async function ensureIdentity(
   try {
     return await once();
   } catch (e) {
-    // two first invites for one address at the same moment: the loser's transaction is gone, so read again
-    if ((e as { code?: string }).code === '23505') return once();
+    // two first invites for one address at the same moment: the loser's transaction is gone, so read again. The same when
+    // the identity was removed between the read and the link (M12-09, 23503): the second run makes a new one. An unknown
+    // tenant is also 23503 and fails again the same way
+    const code = (e as { code?: string }).code;
+    if (code === '23505' || code === '23503') return once();
     throw e;
   }
 }
