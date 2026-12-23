@@ -20,7 +20,7 @@ export function webhookFanOutKind(deps: {
     priority: 2,
     orderingKey: 'none',
     expiry: { kind: 'never', reason: 'the entries of the range still owe their deliveries' },
-    pause: { maintenance: 'run', suspended: 'run' }, // as the numbering; the deliveries themselves wait
+    pause: { maintenance: 'run', suspended: 'run', besideExport: 'harmless' }, // as the numbering; the deliveries themselves wait
     retry: { maxAttempts: 50, baseDelayMs: 5_000, maxDelayMs: 3_600_000 }, // about 40 hours
     leaseMs: 60_000,
     timeoutMs: 30_000,

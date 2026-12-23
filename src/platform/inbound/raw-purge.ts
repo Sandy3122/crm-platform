@@ -128,7 +128,8 @@ export function rawMessagePurgeKind(deps: {
     priority: 3,
     orderingKey: 'none',
     expiry: { kind: 'never', reason: 'a late run still clears the same messages' },
-    pause: { maintenance: 'hold', suspended: 'run', movedOutByItem: true },
+    // it blanks stored messages, which an export holds (PADR-100)
+    pause: { maintenance: 'hold', suspended: 'run', movedOutByItem: true, besideExport: 'counts' },
     retry: { maxAttempts: 8, baseDelayMs: 30_000, maxDelayMs: 15 * 60_000 },
     leaseMs: 120_000,
     timeoutMs: 60_000,
