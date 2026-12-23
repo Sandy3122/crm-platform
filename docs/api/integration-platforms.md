@@ -23,7 +23,8 @@ private key to a service that shows it in clear text.
 
 | You get | What to do, here and in every program after you |
 |---|---|
-| 404 or 410 on the read, or `change_type` `erased` | delete the record and everything about the person that was made from it. Read again the other records you hold of that Contact |
+| 404 on the read of an Inquiry, Deal, task, conversation or Company | delete that record only |
+| 404 or 410 on the read of a Contact, or `change_type` `erased` | delete the Contact and everything about the person that was made from it. Read again the other records you hold of that Contact |
 | `removed_from_scope` | delete the record. For a Contact, delete also its Inquiries, Deals, tasks and conversations |
 | 301 on the read, or `change_type` `merged` | delete the old Contact. Read the one named in `merged_into` and pass it on as the record to keep. Its Inquiries, Deals, tasks and conversations are now under the kept one: read those again. When `merged_into` is null, only delete |
 
