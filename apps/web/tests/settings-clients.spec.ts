@@ -80,8 +80,10 @@ test('an answer that never came locks the fields so that a retry is the same req
   await chooseRolePlace(page, sheet, 'Partner program', 'Whole workspace');
   await sheet.getByRole('button', { name: 'Register client' }).click();
   await expect(sheet.locator('[data-state="register-unsure"]')).toContainText('look at the list');
-  await expect(sheet.getByLabel('Name')).toBeDisabled();
-  await expect(sheet.getByLabel('Public key')).toBeDisabled();
+  await expect(sheet.getByLabel('Name')).toHaveAttribute('readonly', '');
+  await expect(sheet.getByLabel('Public key')).toHaveAttribute('readonly', '');
+  await expect(sheet.getByLabel('Purpose')).toHaveAttribute('readonly', '');
+  await expect(sheet.getByText('Locked: we got no clear answer yet', { exact: false }).first()).toBeVisible();
   await expectNoSeriousViolations(page);
   await sheet.getByRole('button', { name: 'Register client' }).click();
   await expect(sheet.locator('[data-state="no-role-yet"]')).toBeVisible();
@@ -138,7 +140,7 @@ test('Change roles sends the complete set with several roles; the sheet warns fi
   // another administrator changes the roles while the sheet is open: nothing is sent, the current roles are loaded
   w.grants[clientId(1)] = [held, { ...held, scope_type: 'tenant', location_id: null }];
   await sheet.getByRole('button', { name: 'Save roles' }).click();
-  await expect(sheet.locator('[data-state="roles-changed"]')).toContainText('Someone changed this program’s roles. These are the current ones.');
+  await expect(sheet.locator('[data-state="roles-changed"]')).toContainText('Someone changed this client’s roles. These are the current ones.');
   expect(w.sent).toHaveLength(0);
   await expect(sheet.getByRole('group', { name: 'Role 2' })).toBeVisible();
   await expect(sheet.getByRole('group', { name: 'Role 3' })).toHaveCount(0);

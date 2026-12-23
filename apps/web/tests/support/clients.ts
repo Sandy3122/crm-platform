@@ -15,8 +15,10 @@ export const PROGRAM = '01900000-0000-7000-8000-d800000000a1';
 export const REPORTS = '01900000-0000-7000-8000-d800000000a2';
 export const DOCTOR = '01900000-0000-7000-8000-d800000000a3';
 /** What a public key looks like to the form: JSON with a type and plain marker words, nothing that looks like a secret. */
-export const PUBLIC = JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'public-marker-x', y: 'public-marker-y' });
-export const PRIVATE = JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'public-marker-x', y: 'public-marker-y', d: 'private-marker-d' });
+// a P-256 coordinate is 43 characters of base64url; the marker is what the storage check looks for
+const COORD = (c: string) => `public-marker-${c.repeat(29)}`;
+export const PUBLIC = JSON.stringify({ kty: 'EC', crv: 'P-256', x: COORD('x'), y: COORD('y') });
+export const PRIVATE = JSON.stringify({ kty: 'EC', crv: 'P-256', x: COORD('x'), y: COORD('y'), d: 'private-marker-d' });
 
 const role = (id: string, name: string, over: Partial<S['Role']> = {}): S['Role'] => ({
   id,

@@ -377,6 +377,27 @@ describe('rotate', () => {
     });
   });
 
+  it('an active client with no key at all gets its first key from the API: no previous key, no overlap, it mints at once, and key_rotated is audited once', async () => {
+    const tenant = await newTenant();
+    const legacy = await registerLegacyClient(t.db, tenant);
+    const cookie = await fresh(tenant);
+    expect((await rowOf(legacy.id)).public_key_thumbprint).toBeNull();
+    const res = await rotate(cookie, legacy.id, legacy.key);
+    expect(res.status, await res.clone().text()).toBe(200);
+    const body = await json(res);
+    expect(body.public_key_thumbprint).toBe(legacy.key.thumbprint);
+    expect(body.previous_key_thumbprint).toBeNull();
+    expect(body.previous_key_expires_at).toBeNull();
+    const row = await rowOf(legacy.id);
+    expect(row.public_jwk).toEqual(legacy.key.publicJwk);
+    expect(row.previous_public_jwk).toBeNull();
+    expect((await mintWith(legacy, legacy.key)).status).toBe(200);
+    expect((await auditRows(tenant)).map((r) => r.action)).toEqual(['service_client.key_rotated']);
+    // a caller without service_clients.manage is refused on this route (the table of routes below holds every route)
+    const denied = await rotate(await fresh(tenant, ['locations.view']), legacy.id, makeKey('ES256'), '"x"');
+    expect(denied.status).toBe(403);
+  });
+
   it('needs If-Match: without it a 428', async () => {
     const tenant = await newTenant();
     const c = await registerClient(t.db, tenant);
