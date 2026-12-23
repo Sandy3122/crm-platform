@@ -993,7 +993,7 @@ visit is cancelled, the time is offered again. Such a visit cannot be moved, onl
 (`test/reminders-set-up.test.ts`, "every case of the table": the real load writes the mark, the step reads it).
 
 ## M12-06b Export and restore 5: connected systems and money
-Status: done 2026-12-23 (Claude Code; branch `m12-06b-export-connected-systems`; isolation audit of `feaeeb47`: safe to merge, no finding; independent review of `feaeeb47`: ready) · Depends on: M12-06a, M12-02c · Migration: no · Decisions: PADR-030, 031, 046, 047, 049
+Status: in progress (Claude Code; branch `m12-06b-export-connected-systems`; built, repairs of the review in work; criteria are ticked again when the tests ran on the final commit) · Depends on: M12-06a, M12-02c · Migration: no · Decisions: PADR-030, 031, 046, 047, 049
 Steps: sources and sinks for `connected_system_setup` (with `visit_type_raw`) and `money_and_referrals`; export format 6. Built so:
 - **A load never makes a connection**: its key is in no file. In place a lost Unite connection or Location binding is listed. In a move
   `connect-unite` makes it, and the same move, run a second time, then brings the doctor and visit type maps, the items and the changes.
@@ -1016,17 +1016,17 @@ Steps: sources and sinks for `connected_system_setup` (with `visit_type_raw`) an
   `unite_writes_without_visit`, `invoice_without_visit`.
 - From the audit of M12-06a: `sign_in_policy_lost` no longer appears when the clinic's last choice was the code by e-mail, which is what no row means.
 Tests: C = `test/restore-connected.test.ts`, S = `test/restore-stopped.test.ts` (stops at every type; a second clinic with the same ids at Unite and the same invoice numbers stays as it was).
-- [x] Restore in place with a live Unite connection, an open write in the export and its work item still held: after the reopening
-  no Unite write call is made, the poll of the Location runs, and a person sees every write that was open. (C: "in place: none is sent …")
-- [x] An open "missing" item is still open after the restore and still holds the reminder. (C: "in place: a lost item of a visit that is gone in Unite is open again …")
-- [x] A moved clinic makes no call to Unite, Gallabox or Meta until a person connects it again. (C: "a move to a clinic that is not on Unite …", two days of the whole worker)
-- [x] After a move a Location that Unite ran is closed for our own bookings until Unite is connected again or a person decides otherwise. M12-02c builds the
-  gate; this task only checks that it holds. (criterion added by the coordinator in M12-06a) (C: the same test)
-- [x] A restore in place never overwrites a live month close. (C: "a month closed here keeps its numbers …" and "a month that is closed while the load writes …")
-- [x] No secret, secret reference or key is in any export file (a scan test over all sources). (C: "no file of an export holds a reference to a secret …" reads every file; `test/export.test.ts` checks the columns of every source)
-- [x] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those. (Two lines are left: the content of messages, and the
+- [ ] Restore in place with a live Unite connection, an open write in the export and its work item still held: after the reopening
+  no Unite write call is made, the poll of the Location runs, and a person sees every write that was open. (C, first test)
+- [ ] An open "missing" item is still open after the restore and still holds the reminder. (C)
+- [ ] A moved clinic makes no call to Unite, Gallabox or Meta until a person connects it again. (C: two days of the whole worker)
+- [ ] After a move a Location that Unite ran is closed for our own bookings until Unite is connected again or a person decides otherwise. M12-02c builds the
+  gate; this task only checks that it holds. (criterion added by the coordinator in M12-06a) (C)
+- [ ] A restore in place never overwrites a live month close. (C)
+- [ ] No secret, secret reference or key is in any export file (a scan test over all sources). (C reads every file; `test/export.test.ts` checks the columns of every source)
+- [ ] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those. (Two lines are left: the content of messages, and the
   notes of emergency accesses. `test/offboarding.test.ts`)
-- [x] A full export, move and deletion on one clinic with every group filled passes end to end. Both runbooks are updated. (S: "the whole way of a clinic with every group filled")
+- [ ] A full export, move and deletion on one clinic with every group filled passes end to end. Both runbooks are updated. (S: "the whole way of a clinic with every group filled")
 
 Different from the plan:
 1. The load context carries the work registry, because a load opens items for staff. The export has a new kind of key, a date.
@@ -1053,7 +1053,7 @@ Open follow-ups (found by the audit, not built here):
 Known limits: a connection made by hand after the last coming visit is over brings the visits of the last 30 days a second time. No patient gets a message by that: the
 first load of a connection starts no automation, and a later change in Unite is said once, about the visit that is tied to Unite (C: "a new connection made
 after the last coming visit"). The visits are then twice in the calendar and in the reports; the runbook says what to tell the clinic. No code asks for a write to Unite today, and sending is off unless it is switched on.
-Reviewers: isolation-auditor (`feaeeb47`: safe to merge, no finding), independent-reviewer (`feaeeb47`: ready). This closes the export gap.
+Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 
 ## M12-06c Late secrets: two small gaps when a clinic is deleted
 Status: todo (split off M12-06b) · Depends on: M12-06b · Migration: yes, 000082 · Decisions: PADR-031, 041

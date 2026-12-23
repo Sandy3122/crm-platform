@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-23 (M11 released; M12 in progress, 33 of 36 build tasks done).
+Last updated: 2026-12-23 (M11 released; M12 in progress, 32 of 36 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 33 of 36 build tasks done (M12-06b, M12-25c, M12-02c, M12-06a, M12-27, M12-26, M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
+M12 is in progress: 32 of 36 build tasks done (M12-25c, M12-02c, M12-06a, M12-27, M12-26, M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -66,7 +66,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-04 | Export and restore: messages and messaging choices | A | Done 2026-12-23 |
 | M12-05 | Export and restore: forms, lead history, record links; a damaged export stops a deletion and is made again | A | Done 2026-12-23 |
 | M12-06a | Export and restore: booking details, settings, access history | A | Done 2026-12-23 |
-| M12-06b | Export and restore: connected systems and money | A | Done 2026-12-23 |
+| M12-06b | Export and restore: connected systems and money | A | In progress |
 | M12-06c | Late secrets: two small gaps when a clinic is deleted (split off M12-06b) | C | To do |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups; old messages of a moved clinic are cleared | C | Done 2026-12-23 |
 | M12-08 | A new clinic can only be created in the first state | C | Done 2026-12-23 |
@@ -104,7 +104,7 @@ owner's settings.
 | Automations on "new lead" never start for Meta and website leads (found 2026-12-23) | A business that relies on such an automation gets no first message or task for these leads. Repair planned as M16-01a, the first build task | Build, after M12 |
 | M16: Google sign-in verification, Meta business verification and app | Outside approval can take weeks; sending results stays off without it | Owner |
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
-| No move, restore or deletion of a real clinic yet | The clinic export is complete since M12-06b. A late change or an erasure between two runs of a move can still be missed until M12-02d part 2 and M12-02f are merged | Build |
+| Complete the clinic export (only the connected systems, invoices and closed months are missing in `main`; the rest is done) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-06b) | Build |
 | Erasing a person leaves their raw WhatsApp messages in the incoming store | Built (M12-21, done). After the deployment, when no old copy of the app runs, run `npm run ops:clear-erased-messages` once for people erased earlier | Operator, after the deployment |
 | A restore can put two visits at one time, without the overbooking permission (M12-06a; exception to proof A8) | It happens only when a lost visit comes back and its time was given away. Both visits are real, so it is kept, marked and listed. Recommended: accept | Owner |
 | Two acceptance criteria of M12-06a have other words than planned | The task file shows the old and the new words and why. Recommended: accept | Owner |
@@ -134,7 +134,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 ## What comes next
 
-1. Build M12, going on with M12-02d and M12-02f (a safe move: no late change lost, erased people stay erased), then two small gaps when a clinic is deleted (M12-06c).
+1. Build M12, going on with M12-02d and M12-02f (a safe move: no late change lost, erased people stay erased) and the rest of the clinic export (M12-06b).
 2. Owner: no M12 task waits for an answer (the four questions were answered on 2026-12-22, `docs/build/TASKS-M12.md`). Still open:
    how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
