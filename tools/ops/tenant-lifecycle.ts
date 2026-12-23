@@ -11,6 +11,8 @@
 //       end-maintenance of the new tenant of a move, the first time, asks two things of you, in this order:
 //         a number or Page that was given up and is still connected in the old clinic: --accept-left-behind <connection id>, for each
 //         website entries and Meta leads of the old clinic that nothing brings here:   --accept-entries-left-behind
+//       After a restore, a move or a cancelled move it asks for ops:restore-tenant set-up-reminders first (M12-02c), and for each Location
+//         that Unite ran and that is not connected to it now: --accept-not-on-unite <location id>
 //       It prints those entries, and the Meta leads that come by themselves, in one list
 //   ... --confirm
 //       makes the change, writes one audit row and tells the tenant's administrators
@@ -35,6 +37,7 @@ import { leadFates, openUntilAtOpening } from '../../src/platform/restore/leads-
 import { entriesLeftAtOpening, openingLines } from '../../src/platform/tenancy/entries-left.ts';
 import {
   acceptedLeftBehind,
+  acceptedNotOnUnite,
   checkTransition,
   endMaintenance,
   extendSuspension,
@@ -51,7 +54,7 @@ import { WorkRegistry } from '../../src/platform/work/index.ts';
 import { openBeforeLine } from './lead-lines.ts';
 
 const USAGE =
-  'usage: node tools/ops/tenant-lifecycle.ts (suspend | reactivate | extend --days <n> | start-maintenance | end-maintenance [--accept-left-behind <connection id> ...] [--accept-entries-left-behind]) --tenant <uuid> --reason <code> --operator <handle> --ticket <ref> [--confirm]\n' +
+  'usage: node tools/ops/tenant-lifecycle.ts (suspend | reactivate | extend --days <n> | start-maintenance | end-maintenance [--accept-left-behind <connection id> ...] [--accept-entries-left-behind] [--accept-not-on-unite <location id> ...]) --tenant <uuid> --reason <code> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/tenant-lifecycle.ts clinic-phone --tenant <uuid> (--phone <E.164> | --clear) --operator <handle> --ticket <ref> [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const COMMANDS: Record<string, LifecycleCommand> = {
@@ -78,6 +81,7 @@ let args: {
   phone?: string;
   clear?: boolean;
   'accept-left-behind'?: string[];
+  'accept-not-on-unite'?: string[];
   confirm?: boolean;
   'accept-entries-left-behind'?: boolean;
 };
@@ -92,6 +96,7 @@ try {
       phone: { type: 'string' },
       clear: { type: 'boolean', default: false },
       'accept-left-behind': { type: 'string', multiple: true },
+      'accept-not-on-unite': { type: 'string', multiple: true },
       confirm: { type: 'boolean', default: false },
       'accept-entries-left-behind': { type: 'boolean', default: false },
     },
@@ -110,6 +115,10 @@ const acceptLeftBehind = args['accept-left-behind'] ?? [];
 if (acceptLeftBehind.length > 0 && command !== 'end_maintenance')
   fail('--accept-left-behind belongs to end-maintenance');
 if (!acceptLeftBehind.every(isUuid)) fail('--accept-left-behind takes connection ids (uuids)');
+const acceptNotOnUnite = args['accept-not-on-unite'] ?? [];
+if (acceptNotOnUnite.length > 0 && command !== 'end_maintenance')
+  fail('--accept-not-on-unite belongs to end-maintenance');
+if (!acceptNotOnUnite.every(isUuid)) fail('--accept-not-on-unite takes Location ids (uuids)');
 const acceptEntries = args['accept-entries-left-behind'] === true;
 if (acceptEntries && command !== 'end_maintenance')
   fail('--accept-entries-left-behind belongs to end-maintenance');
@@ -160,7 +169,19 @@ try {
             : `WARNING: ${id} matches nothing: it is no connection that was given up in this move and that the old clinic still has.`,
         );
     }
-    const { from, to } = await checkTransition(db, cmd, tenantId, acceptLeftBehind);
+    if (acceptNotOnUnite.length > 0) {
+      const opens = await acceptedNotOnUnite(db, tenantId, acceptNotOnUnite, clock.now());
+      for (const id of acceptNotOnUnite)
+        console.log(
+          opens.includes(id)
+            ? `accepted: Location ${id} opens WITHOUT Unite, as a calendar of our own. Visits made in Unite are not seen here, so staff can book over them.`
+            : `WARNING: ${id} matches nothing: it is no Location that Unite ran and that is not connected to it now.`,
+        );
+    }
+    const { from, to } = await checkTransition(db, cmd, tenantId, acceptLeftBehind, {
+      acceptNotOnUnite,
+      now: clock.now(),
+    });
     console.log(`transition: ${from} -> ${to}`);
     // the impact before confirming (PADR-031 recorded change): counts only
     const impact = await previewImpact(db, tenantId, clock, lifecycleImpactPorts);
@@ -195,6 +216,7 @@ try {
         acceptEntriesLeft: acceptEntries,
         leadFates: fates,
         acceptLeftBehind,
+        acceptNotOnUnite,
       };
       const r =
         cmd === 'suspend'
@@ -209,6 +231,13 @@ try {
       console.log(
         `Done: ${r.from} -> ${r.to}.${r.decisionDueOn ? ` Decision due on ${r.decisionDueOn}.` : ''}`,
       );
+      if (r.remindersPassed && r.remindersPassed.length > 0) {
+        console.log(
+          `CALL NOW: ${r.remindersPassed.length} reminder(s) whose time passed since they were set up. They are not sent late. Booking id, visit time (UTC), reminder:`,
+        );
+        for (const p of r.remindersPassed)
+          console.log(`  ${p.bookingId}  ${p.startsAt.toISOString()}  ${p.workflowId}/${p.stepId}`);
+      }
       if (!r.notified)
         console.log(
           'The administrators could not be told (see the log line tenant.lifecycle_notice_failed).',
@@ -241,6 +270,14 @@ try {
     if (e.code === 'given_up_still_connected')
       console.error(
         'These were given up for the move, but the old clinic still has them. Once this tenant is open they cannot be released any more: they stay with the old clinic until its offboarding, and nobody reads what arrives there. First run release-connections again (npm run ops:move-connections). If that never works, or the number is on Meta Cloud, add --accept-left-behind <id> for each.',
+      );
+    if (e.code === 'reminders_not_set_up')
+      console.error(
+        `The reminders of ${e.ids.length} coming visit(s) are held, listed below. Run set-up-reminders (npm run ops:restore-tenant), also when it was run before: something was loaded or read since. Or cancel the move, if this is one.`,
+      );
+    if (e.code === 'location_not_on_unite')
+      console.error(
+        'Unite ran these Locations, and they are not connected to it now. Opened like this, staff could book over visits made in Unite. Connect each one (connect-unite), then read-unite and set-up-reminders. Only if the Location has left Unite for good: --accept-not-on-unite <location id> for each.',
       );
     for (const id of e.ids) console.error(`  ${id}`);
     process.exitCode = 2;
