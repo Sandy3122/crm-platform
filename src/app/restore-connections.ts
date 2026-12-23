@@ -24,7 +24,7 @@ import {
   requireMove,
 } from '../platform/restore/release-connections.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
-import { newSecretRef, SecretError, type SecretStore } from '../platform/secrets/index.ts';
+import { isStored, newSecretRef, type SecretRef, type SecretStore } from '../platform/secrets/index.ts';
 import { requireOutside } from '../platform/tenancy/outside.ts';
 import { composeRuntime } from './compose.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
@@ -150,13 +150,7 @@ async function connectAll(d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> {
   /** a run that stopped between the row and the value leaves a row that names nothing */
   const inStore = async (ref: string): Promise<boolean> => {
     if (!secrets) throw new ConnectionMoveRefused('not_configured');
-    try {
-      await secrets.reveal(ref as ReturnType<typeof newSecretRef>);
-      return true;
-    } catch (e) {
-      if (e instanceof SecretError && e.code === 'not_found') return false;
-      throw e;
-    }
+    return isStored(secrets, ref as SecretRef);
   };
   const wanted = await db.withTenant(i.from, uniteConnectionsToMove);
   const unknown = i.keys.filter((k) => !wanted.some((w) => w.id === k.id)).map((k) => k.id);
