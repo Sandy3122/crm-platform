@@ -133,6 +133,7 @@ import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { createMessageErasure } from './message-erasure.ts';
 import { publisherRemovedNotices } from './publisher-removed.ts';
+import { remindNew } from './restore-reminders.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
 import { registerTenantExport } from './tenant-export.ts';
@@ -290,6 +291,7 @@ export function composeRuntime(
     clock,
     bus,
     followBooking: runtime.workflow.followBooking,
+    remindNew: remindNew({ clock, registry }),
     ...unite,
   });
   // the hourly lead sweep (M5-03): the API enqueues it when a Page is connected (M5-04), the worker runs it

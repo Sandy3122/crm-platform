@@ -11,6 +11,7 @@ import { registerUniteKinds } from '../src/modules/integration/index.ts';
 import { systemClock as clock } from '../src/platform/clock/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute, disconnectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
+import { firstSweep } from '../src/platform/leadads/first-sweep.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { GAP_ENDED, GAP_STARTED, recordGap } from '../src/platform/tenancy/connection-gap.ts';
 import { startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
@@ -164,7 +165,7 @@ describe('move-connections, as an operator runs it', () => {
         return { id: c.id, routeId };
       });
     const old = await page(from, 'removed');
-    await page(to, 'active');
+    const live = await page(to, 'active');
     // received by the old clinic, never processed: one is young, one was made 50 hours ago and arrived late, one is a week old
     const lead = (madeAt: Date, receivedAt: Date) =>
       t.db.withTenant(from, (tx) =>
@@ -229,5 +230,31 @@ describe('move-connections, as an operator runs it', () => {
       }
     }
     expect((await moveMarkOf(t.db, to))?.mode).toBe('normal');
+
+    // an hour later (M12-02c): not yet, and after the first sweep the one that should have come and did not
+    const check = (tenant: string) =>
+      run(['check-leads', '--tenant', tenant, ...who().slice(4)], undefined, 'restore-tenant');
+    const soon = await check(to);
+    expect(soon.code, soon.out).toBe(0);
+    expect(soon.out).toContain(`Page ${pageId}: NOT YET`);
+    await t.db.withTenant(to, async (tx) => {
+      const opening = await firstSweep.openingOf(tx, live.routeId);
+      await firstSweep.succeeded(tx, live.routeId, opening as Date, uuidv7());
+    });
+    const after = await check(to);
+    expect(after.code, after.out).toBe(0);
+    expect(after.out).toContain(`  ${young.id}  received`);
+    expect(after.out).not.toContain(late.id);
+    expect((await check(from)).out).toContain('never opened as the new tenant of a move');
+    // its record of the opening names a clinic that was never moved here: that clinic is not read
+    const stranger = (await makeTenant(t.db, 'Command stranger', 'AE')).tenantId;
+    await (await t.raw('postgres')).query(
+      `insert into platform.audit_log (tenant_id, actor_type, action, entity_type, entity_id, correlation_id, data)
+       values ($1, 'operator', 'tenant.move_target_opening', 'tenant', $1, $2, $3)`,
+      [to, uuidv7(), { at: new Date(Date.now() + 60_000).toISOString(), other_tenant: stranger }],
+    );
+    const other = await check(to);
+    expect(other.code, other.out).toBe(2);
+    expect(other.out).toContain('Refused (not_the_source)');
   }, 120_000);
 });

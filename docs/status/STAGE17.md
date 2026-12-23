@@ -1258,7 +1258,7 @@ Owner decisions recorded:
     30-day wait, which starts again (needs 000080). After the two reviews: a website form takes nothing while its clinic is being moved (the visitor sees
     "not sent"), entries only the other clinic of a move has are named and must be accepted, and a Meta lead that is here makes no second Lead. Taken in with M12-02e: the first opening asks about the
     number and the Page first and then about the entries, with one list that says which leads come by themselves.
-    Open, in M12-02c: the first lead sweep after an opening must look back from the opening, not from its own run; until then the operator checks each lead of the list.
+    The first lead sweep after an opening looks back from the opening, not from its own run: built in M12-02c, part 2 (in review).
 118. **M12-15 done 2026-12-23 (branch `m12-15-webhook-settings-screen-2`, no migration; ui-reviewer review passed).** Settings > Developers has two new screens: Webhooks (add and edit,
     the key shown once, health, 30 days of deliveries, test message, replay of one dead delivery, new key, enable again, delete) and API usage (per client and day, errors in plain words, deprecation notice).
     All JavaScript is 557.8 kB of the 560 kB limit (entry 91.4 kB); the limit and the measuring were not changed. To fit, `vite.config.ts` has one chunk group for small shared modules. **The price:** the start page's real first
@@ -1283,7 +1283,8 @@ Owner decisions recorded:
     sets each certain reminder up again before a restored or moved clinic opens, and prints a call list with a reason for the rest. The clinic does not
     open before it. Never sent again: what was sent here or in the old clinic, or may have been. Found by the test that goes the whole real way: after a move no reminder
     would have been sent, because a Location's settings row (language, holidays, business hours; not its time zone) does not come with it; a load now gives it that of its country.
-    Pull request 2: the watch after the opening, visits the quiet polls find, and the first lead sweep counted from the opening.
+    Part 2 (branch `m12-02c-part-2`, no migration, in review): a visit first found by the quiet syncs after the reopening gets its reminder; a Location without a working Unite connection
+    gives one alert after a day; a lost row about a load no longer makes a Location message early; the first lead sweep counts from the opening, and `check-leads` names what did not come.
 123. **M12-26 done 2026-12-23 (branch `m12-26-sandbox-two-at-once`; no migration).** Repairs the chance failure on `main` of the test "two runs at once for two addresses" (runs 51277635728 and 51296721241, codes `[0, 0]`). Cause: a sandbox run compared its address with the admin early, but after
     taking its lock it used an admin that had appeared in between without comparing again, so the second address was told "Done" for a sandbox it never joined (one admin, the first address). Now the second run is refused with `other_address`. The same address twice is unchanged; no new lock, limit or retry. A test holds the window open with the run's own lock and fails every time without the repair.
 124. **M12-27 done 2026-12-23 (isolation audit: safe to merge; branch `m12-27-shared-only-what-you-see`, no migration).** `shared` on a phone or e-mail counts only the other Contacts the caller may see, by the same Location and treating parts as the list

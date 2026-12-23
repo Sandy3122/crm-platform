@@ -31,8 +31,8 @@ npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> 
    and Meta leads that do not come by themselves. Before step 6 is done it does not print them: every lead would look as if it had to be typed in.
 8. `set-up-reminders` (3), last of all before the opening. The clinic goes through its call list and the `CHECK` lists (2).
 9. `end-maintenance` with `--confirm`, at once.
-10. After the opening: wait one hour for the first lead sweep. Then check **every** Meta lead of that list, also those marked `COMES BY ITSELF`, and enter by hand what
-   is still missing (2, "Entries left behind"). Run
+10. After the opening: wait one hour for the first lead sweep, then run `check-leads` (2, "Entries left behind"). It names the leads marked `COMES BY ITSELF`
+   that did not come. Enter those and the ones marked `BY HAND`. Run
    `unite-changes` (2b). The clinic confirms its WhatsApp settings checklist again.
 11. When the clinic has confirmed its records: the offboarding of the old clinic (4).
 
@@ -137,15 +137,16 @@ Without `--confirm` it checks everything and prints how many records it would lo
      maintenance again, make a new export and move with that. Otherwise add `--accept-waiting-left-behind`. Type nothing in yet; the list of point 2 decides.
   2. The first `end-maintenance` of the new clinic (`ops:tenant-lifecycle`; the dry run prints it too). **This is the one list**: each entry once, with what happens to it:
      - `COMES BY ITSELF`: a Meta lead that the first sweep after the opening brings. **Do not type it in before that sweep has run**: that makes a second Lead, and
-       nothing can recognise it. The sweep looks back 48 hours from its own run, not from the opening. When its first good run is later than about 15 minutes after the
-       opening, it can miss the oldest ones. So **check every one of these after the first sweep too**, and enter a missing one by hand;
+       nothing can recognise it. The first sweep looks back 48 hours from the opening, also when it runs late or has to try again. An hour after the opening, check:
+       `npm run ops:restore-tenant -- check-leads --tenant <new id> --operator <you> --ticket <OPS-1234>`. It names each of these leads that is not there, for example one
+       that Meta no longer gives: enter it by hand. `NOT YET` means that the sweep of that Page has not succeeded: type nothing in, and run it again an hour later;
      - `maybe a person who was erased`: the first sweep can bring that person back until M12-02f is built. Check the new Leads after the opening and erase that person again;
      - `BY HAND`: nothing brings it. The opening is refused until you add `--accept-entries-left-behind`. It is entered after the opening, because nobody can work in the
        new clinic before. A lead that comes by itself today can be `BY HAND` tomorrow: the 48 hours count from the opening.
   3. `cancel-move`: what the new tenant holds and never processed. Add `--accept-waiting-left-behind`. When the old clinic is open and its Page is connected again, the
      first sweep there brings the Meta leads of the last 48 hours. Older ones: by hand.
-  **By hand, after the opening.** Website entries at once. A Meta lead, whatever the list says about it, only when the first sweep has run (one hour after the opening, with the
-  Page connected), and only when it is still not there: search the phone number first, always. Was the Page left out of the move (`--leave`, `--give-up`)? Then wait until the clinic's
+  **By hand, after the opening.** Website entries at once. A Meta lead, whatever the list says about it, only when the first sweep has run (`check-leads` no longer says
+  `NOT YET`), and only when it is still not there: search the phone number first, always. Was the Page left out of the move (`--leave`, `--give-up`)? Then wait until the clinic's
   administrator has connected it, and one hour more: that first sweep looks back 48 hours too.
   "processed there" means it is a Lead in that tenant: people who may sign in there still read it during maintenance; sort the Leads by date. "NOT processed": a Meta lead
   is in the Leads Centre of the clinic's Facebook Page for 90 days. A website entry that was not processed can only be processed by its own tenant (point 1), or ask a
@@ -223,10 +224,17 @@ or longer while the connection is paused. Later changes are messaged as usual. S
 npm run ops:restore-tenant -- unite-changes --tenant <id> --operator <you> --ticket <OPS-1234>
 ```
 
-and give the clinic the new lines (`after the reopening`). The clinic also sees each of them in the app under Needs attention, "New booking" or "Changed booking found
-after a restore"; a new visit found then has **no reminder**: the second part of M12-02c changes that. If a Location is still not corrected after a day, the alert
-`unite.quiet_after_restore` comes: look at its connection. It works at any time and changes nothing. A Location that is switched off or not
-connected gets no sync at all: the clinic compares its visits by hand.
+and give the clinic the new lines (`after the reopening`). It works at any time and changes nothing. The clinic also sees in the app, under Needs attention, each changed
+booking, and each new one for which at least one reminder could not be set up. A new visit found then gets its **reminder** like any other, but **no confirmation message**: only this list
+names it. If the reminder later cannot be sent, the clinic gets a Task, as always.
+
+If a Location is still not corrected after a day, the alert `unite.quiet_after_restore` comes, once: look at its connection. It comes too for a Location whose Unite connection
+is switched off or gone while it still has visits from Unite ahead. That one gets no sync at all: connect it, or let the clinic compare its visits by hand. No alert
+comes for a Location you opened with `--accept-not-on-unite`.
+
+The system knows by an audit row that a load wrote visits into a Location. If that row is ever lost, it still sees it in the change feed, but only for **30 days** after the load.
+After that, a Location that was never read syncs in the ordinary way: what its first sync finds is messaged to the patients, also a cancellation they were told of before the
+restore. So do not leave a Location unread for weeks: connect it, or have its visits compared by hand.
 
 ## 2c. After a move: Unite, the WhatsApp number and the Meta Page (M12-02e)
 
