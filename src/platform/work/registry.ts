@@ -163,8 +163,11 @@ export interface WorkKind {
    * result an earlier attempt built would otherwise survive all of those.
    *
    * Never for a retry that will run again, and never by a worker that lost its claim: both ask after the item's own row is
-   * locked. `outcome_unknown` is not an end: a person still decides. Code that ends waiting items itself (`dropWaiting`, a
-   * move) does not call it, so do not use that for a kind that declares one.
+   * locked. `outcome_unknown` is not an end: a person still decides.
+   *
+   * Paths that end or remove an item WITHOUT calling it: `dropWaiting` and the updates of a move (do not use them for a
+   * kind that declares one); the merge of two waiting items, which refuses such a kind (`key_clash`); and the deletion of
+   * a clinic (offboarding step 5), which deletes its work items and then its whole files folder and rows.
    *
    * A throw rolls that transaction back, so the item stays claimed, its lease expires and it is tried again: a
    * result that cannot be deleted must not be written off as finished. A deleter that always throws therefore
