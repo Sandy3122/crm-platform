@@ -40,7 +40,7 @@ import {
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import { confirmGap, connectTarget } from '../src/platform/restore/connect-target.ts';
 import { cancelMove, moveTenant } from '../src/platform/restore/index.ts';
-import { leadFates, openUntil } from '../src/platform/restore/leads-left.ts';
+import { leadFates, leadsNotHere, openUntil } from '../src/platform/restore/leads-left.ts';
 import { holdTarget, prepareKeys, releaseConnections } from '../src/platform/restore/release-connections.ts';
 import type { SecretRef } from '../src/platform/secrets/index.ts';
 import {
@@ -53,7 +53,7 @@ import { entriesLeftAtOpening } from '../src/platform/tenancy/entries-left.ts';
 import { acceptedLeftBehind, endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { claimMoveTarget, markMovedOut, moveMarkOf } from '../src/platform/tenancy/moved-out.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
-import { openBeforeLine } from '../tools/ops/lead-lines.ts';
+import { notHereLines, openBeforeLine } from '../tools/ops/lead-lines.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
 import { FAKE_ACCOUNT, FAKE_KEY, FAKE_SECRET, GallaboxFake } from './support/gallabox-fake.ts';
@@ -275,8 +275,11 @@ async function seeded(c: Clinic): Promise<string> {
   return leadId;
 }
 /** a lead as Meta holds it and as the old clinic stored it; `made` = with its Inquiry */
-async function lead(c: Clinic, o: { made: boolean; processed?: boolean }): Promise<string> {
-  const leadId = await seeded(c);
+async function lead(
+  c: Clinic,
+  o: { made: boolean; processed?: boolean; goneAtMeta?: boolean },
+): Promise<string> {
+  const leadId = o.goneAtMeta ? `9${String(++seq).padStart(9, '0')}` : await seeded(c);
   await t.db.withTenant(c.tenantId, async (tx) => {
     const r = await tx.db
       .selectFrom('inbound.route')
@@ -1090,6 +1093,82 @@ describe('stopped, failed or run twice', () => {
     expect(await activeRoutes(to)).toEqual([c.pageId]);
     expect(await outside(taker)).toBe(theirs);
   }, 60_000);
+});
+
+describe('the first lead sweep after the opening', () => {
+  it('runs late and fails twice: it still asks from 48 hours before the opening, once; what Meta no longer gives is named', async () => {
+    const c = await clinic();
+    const exportId = await takeExport(c);
+    clock.advance(HOUR);
+    const tooOld = await lead(c, { made: false, processed: false });
+    clock.advance(1.5 * HOUR);
+    const oldest = await lead(c, { made: false, processed: false });
+    const lost = await lead(c, { made: false, processed: false, goneAtMeta: true });
+    clock.advance(45 * HOUR);
+    await startMaintenance(t.db, command(c.tenantId));
+    const to = await target();
+    await move(c.tenantId, exportId, to);
+    serve(c);
+    await prepare(c, to);
+    await release(c, to);
+    await connect(c, to);
+    await confirm(c, to);
+    clock.advance(2.5 * HOUR); // the oldest lead is 47.5 hours old
+    expect(await listed(c.tenantId, to)).toEqual(
+      [
+        [tooOld, 'by_hand'],
+        [oldest, 'sweep'],
+        [lost, 'sweep'],
+      ].sort(),
+    );
+    const check = () => leadsNotHere({ db: t.db, leads: deps.leads }, to);
+    expect(await check()).toBeNull(); // not opened yet
+    await open(to, [], true);
+    const openedAt = clock.now();
+    const asked = () =>
+      meta.requests
+        .map((r) => decodeURIComponent(r.url))
+        .filter((u) => u.includes(c.formId) && u.includes('time_created'))
+        .map((u) => Number(/"value":(\d+)/.exec(u)?.[1]) * 1000);
+    const from = asked().length;
+    clock.advance(HOUR); // no worker for an hour, then Meta does not answer
+    meta.harness(undefined as never).failAll('unavailable');
+    await drain();
+    expect(await check()).toEqual({ openedAt, waiting: [c.pageId], missing: [] });
+    meta.harness(undefined as never).failAll(null);
+    // Meta answers, but the leads cannot be stored: that is no success either
+    await root.query(
+      `alter table inbound.inbox add constraint test_refuses check (vendor_event_id <> '${oldest}' or tenant_id <> '${to}')`,
+    );
+    clock.advance(20 * 60_000);
+    await drain();
+    expect(asked().length).toBeGreaterThan(from);
+    expect(await inbox(to)).toEqual([]);
+    expect(await check()).toMatchObject({ waiting: [c.pageId] });
+    await root.query('alter table inbound.inbox drop constraint test_refuses');
+    clock.advance(20 * 60_000);
+    await drain();
+    expect((await inbox(to)).map((x) => x.id)).toEqual([oldest]);
+    expect(asked().slice(from)).toEqual(
+      asked()
+        .slice(from)
+        .fill(openedAt.getTime() - 48 * HOUR),
+    );
+    const missing = await check();
+    const [lostId] = (await rows('select id from inbound.inbox where vendor_event_id = $1', [lost])).map(
+      (r) => r.id,
+    );
+    expect(missing).toMatchObject({ waiting: [], missing: [{ id: lostId }] });
+    const words = notHereLines(missing).join('\n');
+    expect(words).toContain(lostId);
+    expect(words).not.toContain(lost);
+    // from now on as always, and nothing comes twice
+    const done = asked().length;
+    clock.advance(HOUR);
+    await drain();
+    expect(asked().slice(done)).toEqual([clock.now().getTime() - 48 * HOUR]);
+    expect((await inbox(to)).map((x) => x.id)).toEqual([oldest]);
+  }, 90_000);
 });
 
 describe('after a cancelled move', () => {

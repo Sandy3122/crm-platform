@@ -270,13 +270,25 @@ const patient = (c: Clinic): Promise<Patient> =>
   });
 const at = (hours: number) => new Date(clock.now().getTime() + hours * HOUR);
 const events = () => ({ bus: runtime.bus, origin: 'user' as const, correlationId: uuidv7() });
-async function book(c: Clinic, inHours: number, ...people: Patient[]): Promise<string> {
+const book = async (c: Clinic, inHours: number, ...people: Patient[]): Promise<string> =>
+  bookIn(
+    c,
+    await t.db.withTenant(
+      c.tenantId,
+      async (tx) =>
+        (
+          await tx.db
+            .insertInto('platform.bookable_resource')
+            .values({ location_id: c.loc, name: `Chair ${++seq}` })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        ).id,
+    ),
+    inHours,
+    ...people,
+  );
+async function bookIn(c: Clinic, chair: string, inHours: number, ...people: Patient[]): Promise<string> {
   const id = await t.db.withTenant(c.tenantId, async (tx) => {
-    const r = await tx.db
-      .insertInto('platform.bookable_resource')
-      .values({ location_id: c.loc, name: `Chair ${++seq}` })
-      .returning('id')
-      .executeTakeFirstOrThrow();
     return (
       await createBooking(
         tx,
@@ -285,7 +297,7 @@ async function book(c: Clinic, inHours: number, ...people: Patient[]): Promise<s
           locationId: c.loc,
           serviceId: c.serviceId,
           startsAt: at(inHours),
-          resourceIds: [r.id],
+          resourceIds: [chair],
           contactIds: people.map((p) => p.id),
         },
       )
@@ -735,8 +747,16 @@ describe('a clinic restored in place', () => {
     );
     await drain();
     const exportId = await takeExport(c);
-    await enter(c.tenantId);
+    const chair = (
+      await root.query('select resource_id from platform.booking_resource where booking_id = $1', [
+        visit.slot,
+      ])
+    ).rows[0].resource_id as string;
     await lose(c.tenantId);
+    // before the clinic is closed, another patient gets the time of a lost visit; the real load (M12-06a) marks that visit
+    const taker = await patient(c);
+    const taken = await bookIn(c, chair, 48, taker);
+    await enter(c.tenantId);
     clock.advance(2 * HOUR);
     await restore(c, exportId);
     await readUnite(c.tenantId);
@@ -750,22 +770,6 @@ describe('a clinic restored in place', () => {
       [who.noPhone.id, h2.id],
     ]);
     await stop(c.tenantId, who.stopped);
-    // a loaded visit whose time another patient has: the load of M12-06a writes its resource with this mark
-    const link = await insert('platform.booking_resource', {
-      tenant_id: c.tenantId,
-      booking_id: visit.slot,
-      resource_id: (
-        await root.query('select id from platform.bookable_resource where tenant_id = $1 limit 1', [
-          c.tenantId,
-        ])
-      ).rows[0].id,
-    });
-    await wipe.query(
-      `insert into platform.resource_occupancy (id, tenant_id, resource_id, kind, booking_resource_id, occupied, overbooked, overbook_reason)
-       select $2, r.tenant_id, r.resource_id, 'booking', r.id, tstzrange(b.starts_at, b.ends_at), true, 'restored_slot_taken'
-         from platform.booking_resource r join platform.booking b on b.id = r.booking_id where r.id = $1`,
-      [link, uuidv7()],
-    );
     await wipe.query('update platform.booking set rebooked_booking_id = $2 where id = $1', [
       visit.rebooked,
       visit.ok,
@@ -810,6 +814,8 @@ describe('a clinic restored in place', () => {
     });
     expect(said(r.lines, partly)).toEqual(['call partly_sent']);
     expect(said(r.lines, some)).toEqual(['set_up set_up', 'call some_contacts_not_usable']);
+    // the visit that took the time was made here after the export: its own reminder still waits
+    expect(said(r.lines, taken)).toEqual(['nothing already_waiting']);
     for (const id of [past, off, theirs]) expect(said(r.lines, id)).toEqual([]);
     // the list names nobody
     const text = reminderLines(r, clock.now()).join('\n');
@@ -822,6 +828,7 @@ describe('a clinic restored in place', () => {
     await open(c.tenantId);
     await live(48);
     for (const n of names) expect([n, sentTo(c, who[n])]).toEqual([n, n === 'ok' ? 1 : 0]);
+    expect(sentTo(c, taker)).toBe(1);
     expect([g1, g2, h1, h2].map((p) => sentTo(c, p))).toEqual([0, 0, 1, 0]);
     expect(sentTo(stranger, other)).toBe(1); // the clinic next door is reminded as always, once
   }, 120_000);

@@ -38,6 +38,14 @@ export interface SweepReadHealth {
   failed(tx: TenantTx, routeId: string, error: unknown): Promise<void>;
 }
 
+/** What the first sweep of a Page after the opening of a moved clinic needs (M12-02c; src/platform/leadads/first-sweep.ts). */
+export interface FirstSweep {
+  /** the opening whose leads no sweep of this Page has stored yet; null: this is an ordinary sweep */
+  openingOf(tx: TenantTx, routeId: string): Promise<Date | null>;
+  /** in the transaction that stores the leads and completes the item, so a run that failed anywhere is no success */
+  succeeded(tx: TenantTx, routeId: string, opening: Date, correlationId: string): Promise<void>;
+}
+
 /** The production alert: one event code and one counter, IDs and numbers only. */
 export function sweepAlert(log: BoundLogger, metrics: MetricsRegistry): SweepAlert {
   const failing = metrics.counter('inbound_sweep_failing_total');
@@ -154,6 +162,8 @@ export function inboundSweepKind(
   afterSweep?: (tx: TenantTx, routeId: string, correlationId: string) => Promise<void>,
   /** the Page's read health (M5-04 (v)); absent for a system without one */
   readHealth?: SweepReadHealth,
+  /** absent for a system no clinic is moved in */
+  first?: FirstSweep,
 ): WorkKind {
   return {
     name: INBOUND_SWEEP_KIND,
@@ -202,13 +212,16 @@ export function inboundSweepKind(
           alert?.healthNotWritten?.({ routeId });
         }
       };
+      // the operator was told "comes by itself" counted from the opening, so a late or repeated first sweep asks from there
+      const opening = first ? await ctx.inTenant((tx) => first.openingOf(tx, routeId)) : null;
+      const from = Math.min(now.getTime(), opening?.getTime() ?? now.getTime());
       let leads: VendorLead[];
       try {
         leads = await lister.listLeads({
           tenantId: ctx.item.tenantId,
           routeId,
           pageExternalId: route.external_id,
-          since: new Date(now.getTime() - SWEEP_LOOKBACK_MS),
+          since: new Date(from - SWEEP_LOOKBACK_MS),
           deadline: new Date(now.getTime() + SWEEP_VENDOR_BUDGET_MS),
           onSkipped: (count) => {
             if (count > 0) alert?.skipped?.({ count, routeId });
@@ -266,6 +279,7 @@ export function inboundSweepKind(
           new Date(now.getTime() + SWEEP_INTERVAL_MS),
         );
         await afterSweep?.(tx, routeId, ctx.item.id);
+        if (first && opening) await first.succeeded(tx, routeId, opening, ctx.item.id);
         await ctx.completeIn(tx);
         return { status: 'done' as const };
       });

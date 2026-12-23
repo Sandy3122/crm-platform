@@ -1,14 +1,17 @@
 // What became of the old clinic's Meta leads that are not in the new tenant of a move (M12-02e; PADR-045). The first sweep after the
-// opening asks Meta for the leads MADE in the 48 hours before it. So the line between "comes by itself" and "never comes" is
-// 48 hours before the OPENING, not before the command that connected the Page: connect-target counts as if the tenant were opened
-// at once, and the opening command counts again (tools/ops/tenant-lifecycle.ts). Later than that when another clinic had the Page in
-// between: the sweep's own start function says from when on it asks. Reads only; ids, counts and times.
+// opening asks Meta for the leads MADE in the 48 hours before the opening, however late it runs (../leadads/first-sweep.ts). So the
+// line between "comes by itself" and "never comes" is 48 hours before the OPENING, not before the command that connected the Page:
+// connect-target counts as if the tenant were opened at once, and the opening command counts again (tools/ops/tenant-lifecycle.ts).
+// Later than that when another clinic had the Page in between: the sweep's own start function says from when on it asks. An hour
+// after the opening `leadsNotHere` compares again (M12-02c). Reads only; ids, counts and times.
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { SWEEP_LOOKBACK_MS } from '../inbound/sweep.ts';
+import { firstSweeps, moveOpening } from '../leadads/first-sweep.ts';
 import { createSweepStart } from '../leadads/index.ts';
 import { type ConnectionGap, connectionGapIn } from '../tenancy/connection-gap.ts';
 import type { EntryNext, LeadFates } from '../tenancy/entries-left.ts';
-import { moveBeingOpened } from '../tenancy/moved-out.ts';
+import { moveBeingOpened, moveMarkOf } from '../tenancy/moved-out.ts';
+import { RestoreRefused } from './core.ts';
 
 /** The Inquiry module's part; each call is made in the tenant transaction it is given. */
 export interface MovedLeadsPort {
@@ -28,8 +31,8 @@ export interface LeadsLeft {
 }
 
 const BATCH = 500;
-/** The first sweep runs some minutes after the opening. A lead this close to the line is called lost: a name too many, not too few. */
-const SWEEP_START_MS = 15 * 60_000;
+/** The list is made some seconds before the opening writes its time. A lead this close to the line is called lost: a name too many. */
+const LIST_TO_OPENING_MS = 60_000;
 
 /**
  * The old clinic's stored leads of one Page, over every connection it had with it. An entry of the type `history` is no lead: an
@@ -65,7 +68,7 @@ async function eachLead(
     pageExternalId: page.pageId,
     since,
   });
-  const line = Math.max(start.getTime(), since.getTime() + SWEEP_START_MS);
+  const line = Math.max(start.getTime(), since.getTime() + LIST_TO_OPENING_MS);
   for (let after: string | undefined; ; ) {
     const from = after;
     const { rows, made } = await d.db.withTenant(i.from, async (tx) => {
@@ -153,6 +156,52 @@ export const leadFates =
       await eachLead(d, i, { pageId, swept: live.has(pageId) }, opening, (f) => out.set(f.id, f));
     return out;
   };
+
+export interface LeadsNotHere {
+  openedAt: Date;
+  /** Pages whose first sweep since the opening has not succeeded yet: what is missing for them says nothing so far */
+  waiting: string[];
+  /** inbox ids of the old clinic: the opening said that these come by themselves, the first sweep ran, and they are not here */
+  missing: { id: string; receivedAt: Date }[];
+}
+
+/**
+ * About an hour after the opening of a moved clinic (M12-02c): which of the leads that should have come by themselves did not. By
+ * the recorded opening time, so it asks the same question as the opening and the sweep. Null: this tenant was never opened as the
+ * target of a move. Reads only.
+ */
+export async function leadsNotHere(
+  d: { db: Database; leads: MovedLeadsPort },
+  tenantId: string,
+): Promise<LeadsNotHere | null> {
+  const found = await d.db.withTenant(tenantId, async (tx) => {
+    const opening = await moveOpening(tx);
+    return opening && { opening, pages: await firstSweeps(tx, opening.at) };
+  });
+  if (!found) return null;
+  const { opening, pages } = found;
+  const old = await moveMarkOf(d.db, opening.source);
+  if (old?.movedTo !== tenantId) throw new RestoreRefused('not_the_source');
+  // its leads are gone with it: "nothing is missing" would be no answer
+  if (old.state === 'deleted') throw new RestoreRefused('tenant_deleted');
+  const out: LeadsNotHere = { openedAt: opening.at, waiting: [], missing: [] };
+  for (const { pageId, done } of pages) {
+    if (!done) {
+      out.waiting.push(pageId);
+      continue;
+    }
+    await eachLead(
+      d,
+      { from: opening.source, to: tenantId },
+      { pageId, swept: true },
+      opening.at,
+      ({ id, receivedAt, next }) => {
+        if (next === 'sweep') out.missing.push({ id, receivedAt });
+      },
+    );
+  }
+  return out;
+}
 
 const livePages = async (db: Database, tenantId: string): Promise<Set<string>> =>
   new Set(
