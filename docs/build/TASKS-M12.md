@@ -992,7 +992,7 @@ missed ones come from the feed), using it from an integration platform (generic,
 Reviewers: independent-reviewer.
 
 ## M12-19 Sandbox tenant per partner
-Status: in progress 2026-12-23 (Claude Code; branch `m12-19-sandbox-tenants`; schema 78 in `migrations/current.sql`, not committed; reviews pending) · Depends on: M12-07 · Migration: yes · Decisions: PADR-044, 060, 021, 022
+Status: done 2026-12-23 with one criterion partly open (webhooks, M12-13) (Claude Code; branch `m12-19-sandbox-tenants`; migration 000078; migration review, isolation audit and UI review passed) · Depends on: M12-07 · Migration: yes · Decisions: PADR-044, 060, 021, 022
 Steps: `kind` (`standard` or `sandbox`, default `standard`) on `platform.tenant`, set only when the tenant is made and by nobody
 later; `npm run ops:create-sandbox` through the same provisioning command; a made-up data set built with the modules' own
 commands (not `tools/dev/seed.ts`, which is for local databases); reset as in owner decision 14, in a runbook; one check, which
@@ -1017,7 +1017,8 @@ does not look at the kind, and do NOT use `requireOutside` or `outsideKind` (`sr
 delivery. If the code must know the kind, use `tenantKindIn(tx)` from that file. M12-13 adds the test "a sandbox (`makeSandbox` in
 `test/support/db.ts`) gets its webhook delivered", which closes the open part above.
 From the reviews (2026-12-23): the database also refuses the two connection REQUESTS, because the worker calls the provider before it
-writes the connection; both request kinds (`messaging.connection_request`, `leadads.page_request`) are wrapped in `outsideKind`.
+writes the connection; both request kinds (`messaging.connection_request`, `leadads.page_request`) are wrapped in `outsideKind`. The audit
+row of the command holds the ticket and the operator, nothing about the partner's admin: a repeat finds the address through the sign-in lookup.
 Open question for the owner: may a partner put anything but made-up data into a sandbox? Recommended, NOT answered: no; the partner
 confirms "made-up data only" before the sandbox is made (`docs/runbooks/partner-sandbox.md` section 2). Part of the same question: a hosted
 form works in a sandbox, so a published one would collect real people's details. Today the partner is only told not to publish one;
