@@ -5,6 +5,9 @@
 //
 // Counted: every item maintenance holds, and every item that runs in maintenance unless its kind says it is harmless beside an
 // export. A kind this process does not know counts.
+//
+// M12-28: the export of an offboarding asks the same (`closing`). Its own item, and any other export, runs while offboarding without
+// running in maintenance, so there every kind counts unless it says it is harmless.
 import { sql, type TenantTx } from '../db/index.ts';
 import type { WorkRegistry } from './registry.ts';
 
@@ -19,22 +22,32 @@ export interface FirstLook {
   attempts: number[];
 }
 
-const counted = (registry: WorkRegistry) => {
+/** `move`: the clinic is in maintenance; `closing`: it is being offboarded */
+export type BesideExport = 'move' | 'closing';
+
+const counted = (registry: WorkRegistry, beside: BesideExport) => {
   const harmless = registry
     .all()
     .filter((k) => k.pause.besideExport === 'harmless')
     .map((k) => k.name);
-  return sql<boolean>`(not w.runs_in_maintenance or w.kind <> all(${harmless}::text[]))`;
+  return beside === 'closing'
+    ? sql<boolean>`(w.kind <> all(${harmless}::text[]))`
+    : sql<boolean>`(not w.runs_in_maintenance or w.kind <> all(${harmless}::text[]))`;
 };
 const inAWorkersHands = (now: Date) =>
   sql<boolean>`(w.state = 'claimed' and w.lease_until > ${new Date(now.getTime() - LEASE_MARGIN_MS)})`;
 
 /** One statement, so one moment: what is held, and what the end is compared with. */
-export async function firstLook(tx: TenantTx, registry: WorkRegistry, now: Date): Promise<FirstLook> {
+export async function firstLook(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  now: Date,
+  beside: BesideExport = 'move',
+): Promise<FirstLook> {
   const r = await sql<{ id: string; attempt: number; held: boolean }>`
     select w.id, w.attempt, ${inAWorkersHands(now)} as held
       from platform.work_item w
-     where ${counted(registry)} and (w.state in ('ready', 'claimed') or w.runs_in_maintenance)`.execute(
+     where ${counted(registry, beside)} and (w.state in ('ready', 'claimed') or w.runs_in_maintenance)`.execute(
     tx.db,
   );
   return {
@@ -64,14 +77,15 @@ export async function sameSince(
   registry: WorkRegistry,
   first: FirstLook,
   now: Date,
+  beside: BesideExport = 'move',
 ): Promise<boolean> {
   const before = sql`unnest(${first.ids}::uuid[], ${first.attempts}::int[]) as b(id, attempt)`;
   const r = await sql<{ changed: boolean }>`
     select exists (select 1 from ${before} left join platform.work_item w on w.id = b.id
                     where w.id is null or w.attempt <> b.attempt)
-        or exists (select 1 from platform.work_item w where ${counted(registry)} and ${inAWorkersHands(now)})
+        or exists (select 1 from platform.work_item w where ${counted(registry, beside)} and ${inAWorkersHands(now)})
         or exists (select 1 from platform.work_item w
-                    where ${counted(registry)} and w.runs_in_maintenance and w.attempt > 0
+                    where ${counted(registry, beside)} and w.runs_in_maintenance and w.attempt > 0
                       and w.id not in (select b.id from ${before})) as changed`.execute(tx.db);
   return r.rows[0]?.changed === false;
 }
