@@ -286,7 +286,7 @@ describe('the active Contacts only, and no id that tells who had the number firs
     await t.db.withTenant(A.tenantId, async ({ db }) => {
       const point = await db
         .insertInto('contact.contact_point')
-        .values({ kind: 'phone', value: BULK })
+        .values({ kind: 'phone', value: BULK, created_at: new Date() })
         .returning('id')
         .executeTakeFirstOrThrow();
       await sql`insert into contact.contact_point_link (contact_id, contact_point_id, created_at)
