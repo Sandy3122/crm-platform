@@ -1,8 +1,13 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
+import { DB_HOST, DB_PORT, ROOT_DATABASE_URL } from './test/support/env.ts';
+import { guardChildren } from './test/support/network-guard.ts';
 import { loadLocalEnv } from './tools/env.ts';
 
 loadLocalEnv(); // .env.local on developer machines; forked test workers inherit it
+// no test process, and no Node process a test starts, may reach anything but this machine and the test PostgreSQL
+const root = new URL(ROOT_DATABASE_URL);
+guardChildren([`${DB_HOST}:${DB_PORT}`, `${root.hostname}:${root.port || 5432}`]);
 
 // Database tests run on real PostgreSQL 18 (PADR-057 A2, PADR-069). Each test file gets its own
 // database cloned from a migrated template, so files can run in parallel without sharing rows.

@@ -91,6 +91,7 @@ import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/in
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import { registerRawMessagePurge } from '../platform/inbound/raw-purge.ts';
 import {
+  createSweepStart,
   notConnectedResolver,
   pageDefaultLocation,
   registerLeadSweep,
@@ -296,6 +297,7 @@ export function composeRuntime(
   registerLeadSweep(registry, {
     clock,
     resolve: (r) => (runtime.inbound.leads?.resolve ?? notConnectedResolver)(r),
+    start: createSweepStart(db),
   });
   // M5-06: a Meta lead becomes a Contact and an Inquiry; every Page answers "not connected" (the lead waits, hourly)
   // here; composeApi sets the Page resolver (M5-04) and adds the erasure fingerprint keys.

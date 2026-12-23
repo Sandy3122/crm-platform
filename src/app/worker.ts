@@ -48,6 +48,7 @@ import {
 } from '../platform/inbound/raw-purge.ts';
 import { sweepAlert } from '../platform/inbound/sweep.ts';
 import {
+  createSweepStart,
   notConnectedResolver,
   pageDefaultLocation,
   questionAlert,
@@ -183,6 +184,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     clock,
     // one resolver for the sweep and for processing: whatever the lead wiring holds (M5-04 sets the real one there)
     resolve: (r) => (runtime.inbound.leads?.resolve ?? notConnectedResolver)(r),
+    start: createSweepStart(db),
     alert: sweepAlert(log, new MetricsRegistry()),
     questionAlert: questionAlert(rootLogger, new MetricsRegistry()),
   });

@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-23 (M11 released; M12 in progress, 21 of 32 build tasks done).
+Last updated: 2026-12-23 (M11 released; M12 in progress, 22 of 32 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 21 of 32 build tasks done (M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02g, M12-02h, M12-03, M12-04, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
+M12 is in progress: 22 of 32 build tasks done (M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -56,7 +56,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-02a | A moved clinic can only live in one place, so no double reminders | A | Done 2026-12-23 |
 | M12-02g | Two restores or moves into one clinic at the same moment take turns (found by GitHub) | A | Done 2026-12-23 |
 | M12-02b | Read Unite once before a restored clinic reopens | A | Done 2026-12-23 |
-| M12-02e | Free the old clinic's WhatsApp number and Meta Page in a move, and connect them in the new one | A | To do |
+| M12-02e | Free the old clinic's WhatsApp number and Meta Page in a move, and connect them in the new one | A | Done 2026-12-23 |
 | M12-02h | A restore or move that stopped is fully finished by the next run, and roles that lack a permission are listed by name | A | Done 2026-12-23 |
 | M12-02c | Set reminders up again after a restore or move (patient safety) | A | To do |
 | M12-02d | A move uses an export made after the old clinic was frozen, so no late change is lost | A | To do |

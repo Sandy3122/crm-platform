@@ -8,6 +8,8 @@
 //       <command>: suspend | reactivate | extend --days <1-365> | start-maintenance | end-maintenance
 //       a dry run: checks the transition and prints the impact (counts only: reminders due in the next 7 days, open
 //       conversations, queued sends); changes nothing
+//       end-maintenance of the new tenant of a move also prints the Meta leads that will not come by themselves. It is refused while a
+//       number or Page that was given up is still connected in the old clinic, until you name it: --accept-left-behind <id>
 //   ... --confirm
 //       makes the change, writes one audit row and tells the tenant's administrators
 //
@@ -22,11 +24,14 @@
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/tenant-lifecycle.ts ...
 import { parseArgs } from 'node:util';
 import { lifecycleImpactPorts, registerLifecycleNotices } from '../../src/app/lifecycle-notices.ts';
+import { existingInquiries, inquiriesOfLeads } from '../../src/modules/inquiry/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
+import { leadsAtOpening } from '../../src/platform/restore/leads-left.ts';
 import {
+  acceptedLeftBehind,
   checkTransition,
   endMaintenance,
   extendSuspension,
@@ -40,9 +45,10 @@ import {
   TransitionRefused,
 } from '../../src/platform/tenancy/lifecycle.ts';
 import { WorkRegistry } from '../../src/platform/work/index.ts';
+import { leadLines, openBeforeLine } from './lead-lines.ts';
 
 const USAGE =
-  'usage: node tools/ops/tenant-lifecycle.ts (suspend | reactivate | extend --days <n> | start-maintenance | end-maintenance) --tenant <uuid> --reason <code> --operator <handle> --ticket <ref> [--confirm]\n' +
+  'usage: node tools/ops/tenant-lifecycle.ts (suspend | reactivate | extend --days <n> | start-maintenance | end-maintenance [--accept-left-behind <id> ...]) --tenant <uuid> --reason <code> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/tenant-lifecycle.ts clinic-phone --tenant <uuid> (--phone <E.164> | --clear) --operator <handle> --ticket <ref> [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const COMMANDS: Record<string, LifecycleCommand> = {
@@ -68,6 +74,7 @@ let args: {
   days?: string;
   phone?: string;
   clear?: boolean;
+  'accept-left-behind'?: string[];
   confirm?: boolean;
 };
 try {
@@ -80,6 +87,7 @@ try {
       days: { type: 'string' },
       phone: { type: 'string' },
       clear: { type: 'boolean', default: false },
+      'accept-left-behind': { type: 'string', multiple: true },
       confirm: { type: 'boolean', default: false },
     },
     strict: true,
@@ -93,6 +101,10 @@ if (positionals.length !== 1) fail('give exactly one command');
 const phoneCommand = name === 'clinic-phone';
 const command = COMMANDS[name];
 if (!phoneCommand && !command) fail(`unknown command "${name}"`);
+const acceptLeftBehind = args['accept-left-behind'] ?? [];
+if (acceptLeftBehind.length > 0 && command !== 'end_maintenance')
+  fail('--accept-left-behind belongs to end-maintenance');
+if (!acceptLeftBehind.every(isUuid)) fail('--accept-left-behind takes connection ids (uuids)');
 if (!args.tenant || !isUuid(args.tenant)) fail('--tenant is required (the tenant id, a uuid)');
 if (!args.operator) fail('--operator is required (your operator handle, not your name)');
 if (!args.ticket) fail('--ticket is required (the support ticket that asked for this)');
@@ -129,13 +141,37 @@ try {
       );
   } else {
     const cmd = command as LifecycleCommand;
-    const { from, to } = await checkTransition(db, cmd, tenantId);
+    // before the check, so that a mistyped id is named also when the opening is refused because of it
+    if (acceptLeftBehind.length > 0) {
+      const stays = await acceptedLeftBehind(db, tenantId, acceptLeftBehind);
+      for (const id of acceptLeftBehind)
+        console.log(
+          stays.includes(id)
+            ? `accepted: ${id} stays with the old clinic until the offboarding of that clinic, and nobody reads what arrives there.`
+            : `WARNING: ${id} matches nothing: it is no connection that was given up in this move and that the old clinic still has.`,
+        );
+    }
+    const { from, to } = await checkTransition(db, cmd, tenantId, acceptLeftBehind);
     console.log(`transition: ${from} -> ${to}`);
     // the impact before confirming (PADR-031 recorded change): counts only
     const impact = await previewImpact(db, tenantId, clock, lifecycleImpactPorts);
     console.log(
       `impact: ${impact.remindersDueNext7Days} reminder(s) due in the next 7 days, ${impact.openConversations} open conversation(s), ${impact.queuedSends} queued send(s)`,
     );
+    // the target of a move, opened for the first time: what its first lead sweep will not bring (M12-02e). Said in the dry run,
+    // when there is still time, and again with the change; it never stops the opening
+    if (cmd === 'end_maintenance') {
+      const left = await leadsAtOpening(
+        { db, leads: { inquiriesOfLeads, existingInquiries } },
+        tenantId,
+        clock.now(),
+      );
+      for (const p of left?.pages ?? []) {
+        console.log(`page ${p.id} of the old clinic:`);
+        for (const line of leadLines(p.leads)) console.log(`  ${line}`);
+      }
+      if (left?.until) console.log(openBeforeLine(left.until, clock.now()));
+    }
     if (args.confirm !== true) {
       console.log('Dry run: nothing changed. Run again with --confirm to make the change.');
     } else {
@@ -149,6 +185,7 @@ try {
         ticket: args.ticket as string,
         clock,
         registry,
+        acceptLeftBehind,
       };
       const r =
         cmd === 'suspend'
@@ -180,6 +217,19 @@ try {
       console.error(
         'This tenant is the target of a move whose load has not finished: it holds only a part of the clinic. Run the move again until it says Done, or cancel it.',
       );
+    if (e.code === 'connection_gap_open')
+      console.error(
+        'The WhatsApp number or Meta Page of the old clinic was released for this tenant. Finish connect-target, look for the messages of that time, then run confirm-gap (npm run ops:move-connections).',
+      );
+    if (e.code === 'connections_not_released')
+      console.error(
+        'This tenant is the target of a move, and nobody has run release-connections (npm run ops:move-connections; runbook restore-tenant.md, 2c). Opened now, it could never get the number and the Page of the old clinic. Run it also when the old clinic has none: it records that.',
+      );
+    if (e.code === 'given_up_still_connected')
+      console.error(
+        'These were given up for the move, but the old clinic still has them. Once this tenant is open they cannot be released any more: they stay with the old clinic until its offboarding, and nobody reads what arrives there. First run release-connections again (npm run ops:move-connections). If that never works, or the number is on Meta Cloud, add --accept-left-behind <id> for each.',
+      );
+    for (const id of e.ids) console.error(`  ${id}`);
     process.exitCode = 2;
   } else throw e;
 } finally {
