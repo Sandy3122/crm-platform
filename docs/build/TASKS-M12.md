@@ -364,7 +364,7 @@ Choices made while building:
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02e Release the source's WhatsApp number and Meta Page during a move
-Status: in review 2026-12-23 (Claude Code; branch `m12-02e-release-connections`; no migration; reviewed once, 12 findings fixed, second review open) · Depends on: M12-02b · Migration: no · Decisions: PADR-021, 031, 041, 045, 048, 081
+Status: in review 2026-12-23 (Claude Code; branch `m12-02e-release-connections`; no migration; reviewed twice, 12 and then 4 findings fixed, last re-check open) · Depends on: M12-02b · Migration: no · Decisions: PADR-021, 031, 041, 045, 048, 081
 Built after 02b and before 02c: 02c needs an active sending connection in the target.
 Why: one number or Page has one active route in the whole platform (`route_active_unique`, 000010 56). A marked source keeps it until
 offboarding step 5, so the target answers `channel_unavailable` or `page_unavailable` and the clinic has no WhatsApp.
@@ -393,12 +393,13 @@ Tests: C = `test/move-connections.test.ts` (real export, move, Gallabox and Grap
 - [x] The release is refused unless the tenant is a marked source whose runs and sends have been ended (S2), and while a send
   is still in progress. The move itself never releases anything. (C "not a finished move, a sandbox, keys that do not work, work in flight"; the move alone releases nothing: C "number, Page, Locations, template purposes and leads arrive")
 - [x] A crash after each step, a provider failure and a second run all end the same: routes released once, no secret left, no second
-  provider call for a connection already removed. When Gallabox fails the source keeps its number and the command says so. (C "stopped, failed or run twice", five tests on this; not every single line is stopped, see the limits)
+  provider call for a connection already removed. When Gallabox fails the number is not released here, and the command says so and that
+  the number may have lost its webhook already. (C "stopped, failed or run twice", five tests on this; not every single line is stopped, see the limits)
 - [x] Messages the source received before the release stay stored, unprocessed, and are counted by 02c. (C "number, Page, Locations, template purposes and leads arrive": the old clinic's inbox is the same after the release. The counting is 02c's)
 - [x] A target in maintenance gets WhatsApp, a Page and Unite through the operator command; the API routes still answer 503, nothing
   is sent, and after it 02c finds an active sending connection for each assigned Location. (C "number, Page, Locations, template purposes and leads arrive" and "is made under the same id"; U "the real order after a move"; the 503 of every write route: `test/maintenance.test.ts`)
 - [x] The command refuses the release when the target's keys or token do not pass their check, so the gap never starts without need.
-  It prints the start and end of the gap; the target opens only on a recorded fact: the gap was confirmed, everything was given up by name, or there was nothing to release. (C "the new tenant opens only on a recorded fact", four tests; the printed times: L "prints the gap with its start and end"; C the refusals and C "number, Page, Locations, template purposes and leads arrive", `connection_gap_open`)
+  It prints the start and end of the gap; the target opens only on a recorded fact: the gap was confirmed, everything was given up by name, or there was nothing to release. What was given up and is still connected in the old clinic must be named once more at the opening. Only the first opening after a move is concerned. (C "the new tenant opens only on a recorded fact", five tests; the printed times: L "prints the gap with its start and end"; C the refusals and C "number, Page, Locations, template purposes and leads arrive", `connection_gap_open`)
 - [x] A lead made during the gap is in the target after it opens, when that is within 48 hours; later, the command warns. (C "number, Page, Locations, template purposes and leads arrive"; the warning after 48 hours: C "a number another tenant took meanwhile" (the time and the leads nothing brings), printed by the tool)
 - [x] After a release and a cancelled move the source has no connection and can connect the same number and Page again. (C "the new tenant gives back what it holds")
 - [x] Only the named source's connections are released and only the named target's are made; another tenant's route, connection and
@@ -418,8 +419,12 @@ Limits:
   Locations, template purposes and leads arrive" and "the new tenant gives back what it holds")
 - One audit row per command in the target (`tenant.connection_step`), also for a refused or incomplete one. A process that is killed leaves none.
 - Leads parked while nobody has the Page: only ids are kept, and nothing reads them back into a tenant. But a third tenant that claims the Page got the
-  leads of the 48 hours before from Meta by its first sweep. Fixed: when another clinic had the Page, the sweep starts at the own connect; the two tenants
-  of one move count as one clinic. Who claims a Page after a third tenant had it loses its older leads that way, also the target of a move.
+  leads of the 48 hours before from Meta by its first sweep. Fixed: when another clinic had the Page, the sweep starts at the end of that clinic's last
+  connection. While that clinic is itself in a move, or released the Page for one in the last 48 hours, it starts at the own connect: its leads of the gap
+  are still its own. All tenants linked by moves, cancelled ones too, are one clinic. The tool counts with this same function. The target of a move whose Page
+  a third tenant had in the gap does not get the leads made before that ended; the tool says until when. (C "one clinic over several moves", three tests, and
+  "a Page another tenant claims after the release")
+- The opening reads what the old clinic still has just before the lock of the new one. It can only get less: a moved clinic cannot connect anything.
 - A send whose worker died is waited for only until its lease ends (about 20 minutes).
 - **Incident, 2026-12-23, while the tests of this task were written.** The first runs of `test/move-connections.test.ts` very probably sent
   template requests to the live Gallabox address (`server.gallabox.com`), which was not allowed. The test's worker used the address built

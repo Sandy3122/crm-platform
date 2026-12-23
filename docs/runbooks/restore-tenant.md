@@ -176,20 +176,25 @@ connections; the dry run prints them.
 5. Somebody looks for the messages of the gap: in the Gallabox inbox of that number between the two times. **Each STOP and each cancellation is handled
    by hand.** Write in the ticket who looked. Then `confirm-gap --confirm`.
 
-- The new tenant opens only when one of these is recorded: step 5 was done; everything was given up by name; or step 3 found nothing to release.
+- The new tenant opens for the first time only when one of these is recorded: step 5 was done; everything was given up by name; or step 3 found nothing to release.
   Otherwise: `connections_not_released` (nobody ran step 3) or `connection_gap_open`. This is a check in the program, not in the database: never open
   a tenant by SQL. A tenant opened without step 3 could never get the number, which would stay with the closed old clinic until its deletion.
+- `given_up_still_connected`: something was given up, but the old clinic still has it. **Before the opening**, run step 3 again until it says released: once the
+  new tenant is open, nothing can be released any more. If that never works, or the number is on Meta Cloud, name each one at the opening:
+  `end-maintenance --accept-left-behind <id>`. It then stays with the closed old clinic until its offboarding, and nobody reads what arrives there.
 - **Open the new tenant within 48 hours of step 3.** The first sweep then brings the Meta leads of the gap. Later ones must be fetched from Meta by hand.
   Leads the old clinic held that are not in the new tenant are listed by id when they do not come by themselves. The 48 hours count from the **opening**, so
   `end-maintenance` counts again and prints the list: do its dry run early.
+- `another clinic had a Page until ...`: a third clinic of this platform had the Page during the gap. The first sweep brings only leads made after that time,
+  because the ones before may be the other clinic's. Get your clinic's leads of the gap from Meta by hand.
 - `maybe a person who was erased`: such a lead has no Inquiry in the old clinic any more. The first sweep can bring that person back until M12-02f
   is built. Check the new leads after the opening and erase that person again.
 - `NOT released: the provider did not confirm`: the number is still the old clinic's here, but **it may already have lost its webhook, and then nobody
   receives its messages**. Run step 3 again until it says released. If you cancel the move instead, the old clinic must connect it again (section 5).
   `did not confirm` for a Page: it is released here, but Meta may still hold the subscription; remove the app from the Page at Meta if step 4 fails too.
 - `Refused (busy)`: another run is using the keys, or one stopped a moment ago. Wait two minutes.
-- `Refused (meta_cloud_number)`: this tool cannot release such a number. Give it up by name and the move goes on without it: it stays with the closed old
-  clinic until its offboarding, and nobody reads what arrives there.
+- `Refused (meta_cloud_number)`: this tool cannot release such a number. Give it up by name and the move goes on without it. The opening asks for it once more
+  (`--accept-left-behind <id>`): it stays with the closed old clinic until its offboarding, and nobody reads what arrives there.
 - The clinic confirms its WhatsApp settings checklist again after the opening. It is not copied.
 
 **When it goes wrong in the gap** (you are alone, at night). While the gap lasts nobody receives the patients' messages, so do not wait for an answer:
@@ -243,7 +248,8 @@ first.
 ## 4. Reopen
 
 **After a move, first finish section 2c.** The new tenant is refused (`connections_not_released`) until `release-connections` was run, also when the old clinic had
-no number and no Page. The dry run of the command below prints the leads that will not come by themselves.
+no number and no Page. The dry run of the command below prints the leads that will not come by themselves. What was given up and the old clinic
+still has must be released before this, or be named here with `--accept-left-behind <id>`. Later maintenance of the same tenant asks none of this.
 
 Reopen only after the clinic has checked its records, has gone through the call list and every `CHECK` list (step 2), and a staff member signed off in the ticket:
 

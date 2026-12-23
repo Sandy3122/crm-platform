@@ -1229,7 +1229,8 @@ Owner decisions recorded:
 115. **M12-02e built 2026-12-23, in review (branch `m12-02e-release-connections`, no migration).** `npm run ops:move-connections` takes the WhatsApp
     number and the Meta Page from the old clinic of a move and connects them, and Unite, in the new one, in five steps. Between the release and the
     connection nobody receives what patients write; the new clinic opens only when an operator confirmed that somebody looked for
-    those messages, gave the number and the Page up by name, or the tool recorded that there was nothing to release. The clinic's
+    those messages, gave the number and the Page up by name, or the tool recorded that there was nothing to release. What the old clinic
+    still has then must be named once more (`--accept-left-behind`). The clinic's
     template purposes come from the export. Not verified with Gallabox: whether it shows the messages of that time.
     **Incident, for the owner to know:** the first runs of its tests very probably called the live Gallabox address, with synthetic keys and ids
     only. The traffic was not captured. Since then no Node test process can reach anything but this machine and the test database
