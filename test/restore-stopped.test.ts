@@ -4,7 +4,7 @@
 //
 // The acceptance tests go through EVERY registered sink, never through a list of names: a new entity type is stopped at and
 // compared by itself, and the test fails with its name while the clinic of test/support/restore-world.ts has no row of it.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,6 +32,7 @@ import {
   type RestoreReport,
   type RestoreSink,
   restoreTenant,
+  screenOnlyLines,
 } from '../src/platform/restore/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { createTestDb, type TestDb } from './support/db.ts';
@@ -94,6 +95,42 @@ const dyingAt = (entity: string): RestoreSink[] =>
   SINKS.map((s) =>
     s.entity === entity ? { ...s, load: () => Promise.reject(new Error(`stopped at ${entity}`)) } : s,
   );
+
+/** the process dies in the second batch of `entity`: its first batch is written */
+const dyingInSecondBatch = (entity: string): RestoreSink[] =>
+  SINKS.map((s) => {
+    if (s.entity !== entity) return s;
+    let batch = 0;
+    return {
+      ...s,
+      load: (...args) =>
+        ++batch === 2 ? Promise.reject(new Error(`stopped inside ${entity}`)) : s.load(...args),
+    };
+  });
+/** every rebuild has written, then the process dies before their transaction ends */
+const dyingInRebuild = {
+  rebuilds: [
+    ...RESTORE_REBUILDS,
+    { name: 'dies', kinds: [], run: () => Promise.reject(new Error('stopped in a rebuild')) },
+  ],
+};
+
+/** every row of a tenant in every table that has a tenant, as one checksum per table */
+async function everything(tenantId: string): Promise<Record<string, string>> {
+  const tables = await root.query<{ t: string }>(
+    `select c.oid::regclass::text as t from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attname = 'tenant_id'
+      where c.relkind = 'r' and c.relnamespace::regnamespace::text !~ '^pg_' order by 1`,
+  );
+  const out: Record<string, string> = {};
+  for (const { t: table } of tables.rows)
+    out[table] = (
+      await root.query<{ sum: string }>(
+        `select count(*) || ' ' || md5(coalesce(string_agg(x::text, '|' order by x::text), '')) as sum from ${table} x where tenant_id = $1`,
+        [tenantId],
+      )
+    ).rows[0]?.sum as string;
+  return out;
+}
 
 // ---- what a tenant holds, by the export's own tables and columns -------------------------------------------------------
 type Held = Record<string, string[]>;
@@ -166,14 +203,18 @@ const outside = async (tenantId: string) =>
     )
   ).rows[0];
 
-/** Stops `run` at each entity type in turn, one further every time, then lets it finish. */
+/**
+ * Stops `run` at each entity type in turn, one further every time, also inside each type that has a second batch, then in a
+ * rebuild; then lets it finish.
+ */
 async function stopEverywhere(
   loaded: readonly RestoreSink[],
   tenantId: string,
   before: Held,
   /** what an undisturbed load holds after its last batch */
   loadedWhole: Held,
-  run: (sinks: readonly RestoreSink[]) => Promise<RestoreReport>,
+  rows: Record<string, number>,
+  run: (sinks: readonly RestoreSink[], more?: object) => Promise<RestoreReport>,
 ): Promise<RestoreReport> {
   for (const [i, sink] of loaded.entries()) {
     await expect(run(dyingAt(sink.entity))).rejects.toThrow(`stopped at ${sink.entity}`);
@@ -187,7 +228,18 @@ async function stopEverywhere(
       [tenantId],
     );
     expect(roles.rows[0].n, `roles without permissions, stopped at ${sink.entity}`).toBe(0);
+    if ((rows[sink.entity] ?? 0) <= 2) continue;
+    await expect(run(dyingInSecondBatch(sink.entity))).rejects.toThrow(`stopped inside ${sink.entity}`);
+    // the first batch is there, each of its rows as an undisturbed load leaves it
+    const half = minus(await held(tenantId), before)[sink.entity] ?? [];
+    expect(
+      half.filter((row) => !loadedWhole[sink.entity]?.includes(row)),
+      `half of ${sink.entity}`,
+    ).toEqual([]);
+    if (sink.entity === 'contacts') expect(half).toHaveLength(2);
   }
+  await expect(run(SINKS, dyingInRebuild)).rejects.toThrow('stopped in a rebuild');
+  expect(minus(await held(tenantId), before), 'stopped in a rebuild').toEqual(loadedWhole);
   return run(SINKS);
 }
 
@@ -206,6 +258,7 @@ describe('stopped at every entity type in turn, then run again: the same as an u
       since: schema,
       entity: 'contacts',
       feed: 'contact',
+      reads: [],
       async apply(tx, ids) {
         const r = await sql<{ id: string; version: number }>`
           update contact.contact set version = version + 1 where id = any(${[...ids]}::uuid[]) returning id, version::int as version`.execute(
@@ -220,7 +273,11 @@ describe('stopped at every entity type in turn, then run again: the same as an u
         { fromTenantId: s.tenantId, exportId: id, toTenantId: tenantId, confirm: true, ...OPS },
       );
     const loaded = SINKS.filter((x) => !x.inPlaceOnly);
+    expect(rows.contacts, 'the data step must run in more than one batch').toBeGreaterThan(2);
     await maintenance(s.tenantId);
+    const stranger = await world('stranger');
+    await everyEntity(stranger);
+    const strangerBefore = await everything(stranger.tenantId);
 
     const one = (await emptyTarget('undisturbed')).tenantId;
     await maintenance(one);
@@ -245,7 +302,10 @@ describe('stopped at every entity type in turn, then run again: the same as an u
     await maintenance(two);
     const beforeTwo = await held(two);
     const quiet = await outside(two);
-    const last = await stopEverywhere(loaded, two, beforeTwo, loadedWhole, (sinks) => to(two, sinks));
+    const last = await stopEverywhere(loaded, two, beforeTwo, loadedWhole, rows, (sinks, more) =>
+      to(two, sinks, more),
+    );
+    expect(await everything(stranger.tenantId), 'another clinic').toEqual(strangerBefore);
     expect(minus(await held(two), beforeTwo)).toEqual(undisturbed);
     expectSum(last, rows, loaded);
     expect(last.leftOut).toEqual(first.leftOut);
@@ -261,6 +321,9 @@ describe('stopped at every entity type in turn, then run again: the same as an u
     const { id, manifest } = await takeExport(s);
     const rows = await rowsOfExport(s.tenantId, id, manifest);
     await maintenance(s.tenantId);
+    const stranger = await world('stranger-place');
+    await everyEntity(stranger);
+    const strangerBefore = await everything(stranger.tenantId);
     const lose = async () => {
       for (const { entity } of SINKS)
         await wipe.query(`delete from ${sourceFor(entity).table} where tenant_id = $1`, [s.tenantId]);
@@ -282,7 +345,8 @@ describe('stopped at every entity type in turn, then run again: the same as an u
     const undisturbed = await held(s.tenantId);
     for (const { entity } of SINKS) expect(undisturbed[entity]?.length, entity).toBeGreaterThan(0);
     await lose();
-    const last = await stopEverywhere(SINKS, s.tenantId, nothing, loadedWhole, run);
+    const last = await stopEverywhere(SINKS, s.tenantId, nothing, loadedWhole, rows, run);
+    expect(await everything(stranger.tenantId), 'another clinic').toEqual(strangerBefore);
     expect(await held(s.tenantId)).toEqual(undisturbed);
     expectSum(last, rows, SINKS);
     expect(last.leftOut).toEqual(first.leftOut);
@@ -367,7 +431,7 @@ describe('the permissions of a role', () => {
     expect(report.attention.role_permissions_left_out).toBeUndefined();
   });
 
-  it('a role that stands without its permissions and nobody knows why: nothing is added, and the role is listed by name; the name is in no audit row', async () => {
+  it('a role that stands without its permissions and nobody knows why: nothing is added, and the role is listed; its name is on the screen only, not in the ticket list and not in an audit row', async () => {
     const { s, id, roleId, name } = await clinic('old-half');
     await wipe.query('delete from iam.role_permission where role_id = $1', [roleId]);
     await maintenance(s.tenantId);
@@ -380,9 +444,10 @@ describe('the permissions of a role', () => {
         ids: [roleId],
         roles: [{ roleId, name, permissions: ['export.run', 'revenue.view'] }],
       });
-      expect(checkLines(report.attention).join('\n')).toContain(
-        `role "${name}" ${roleId}: export.run, revenue.view`,
-      );
+      const forTheTicket = checkLines(report.attention).join('\n');
+      expect(forTheTicket).toContain(`role ${roleId}: export.run, revenue.view`);
+      expect(forTheTicket).not.toContain(name);
+      expect(screenOnlyLines(report.attention).join('\n')).toContain(`role ${roleId} = "${name}"`);
     }
     const audits = await root.query(
       'select count(*)::int as n from platform.audit_log where tenant_id = $1 and data::text like $2',
@@ -399,6 +464,22 @@ describe('the permissions of a role', () => {
     await admin(s, addPermissionToRole, roleId, 'export.run');
     await loseRole(roleId);
     await maintenance(s.tenantId);
+    // the file may write the role's uuid in capitals: still the same role, still not given back
+    const key = `exports/${id}/role_permissions.jsonl`;
+    const body = Buffer.from(
+      (await rig.files.get(s.tenantId, key)).toString('utf8').replaceAll(roleId, roleId.toUpperCase()),
+    );
+    expect(body.toString('utf8')).toContain(roleId.toUpperCase());
+    await rig.files.delete(s.tenantId, key);
+    await rig.files.put(s.tenantId, key, body);
+    await resignManifest(s.tenantId, id, (m) => ({
+      ...m,
+      files: m.files.map((f) =>
+        f.entity === 'role_permissions'
+          ? { ...f, sha256: createHash('sha256').update(body).digest('hex') }
+          : f,
+      ),
+    }));
     const report = await restore(s, id);
     expect(await permissionsOf(roleId)).toEqual([]);
     expect(report.perEntity.roles).toBe(1);
@@ -424,28 +505,78 @@ describe('a wait that runs out', () => {
     await maintenance(s.tenantId);
     await maintenance(to);
     const before = await held(to);
-    const impatient = new Database({ ...t.config, statementTimeoutMs: 300 });
+    const impatient = new Database({ ...t.config, statementTimeoutMs: 2_000 });
     const input = { fromTenantId: s.tenantId, toTenantId: to, confirm: true, ...OPS };
     const other = await t.raw('postgres');
+    const otherPid = (await other.query('select pg_backend_pid() as pid')).rows[0].pid as number;
+    /** runs a command that must be refused, and looks who it waited for: only the other session's lock may be the cause */
+    const refused = async (command: Promise<unknown>, expected: object) => {
+      let ended = false;
+      let waitedForOther = false;
+      const outcome = command.then(
+        () => 'not refused',
+        (e: unknown) => e,
+      );
+      void outcome.then(() => {
+        ended = true;
+      });
+      while (!ended) {
+        const r = await root.query(
+          'select 1 from pg_stat_activity where datname = current_database() and $1::int = any(pg_blocking_pids(pid))',
+          [otherPid],
+        );
+        waitedForOther ||= r.rows.length > 0;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(await outcome).toMatchObject(expected);
+      expect(waitedForOther, 'it waited for the other session').toBe(true);
+    };
     try {
       await other.query('begin');
       await other.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`tenant-load:${to}`]);
-      await expect(
-        moveTenant({ ...deps(), db: impatient }, { ...input, exportId: id }),
-      ).rejects.toMatchObject({ code: 'waited_too_long', sqlstate: '57014' });
+      await refused(moveTenant({ ...deps(), db: impatient }, { ...input, exportId: id }), {
+        code: 'waited_too_long',
+        sqlstate: '57014',
+      });
       expect(await held(to)).toEqual(before);
       await other.query('rollback');
       // the row a cancel must change is held by somebody else
       await other.query('begin');
       await other.query('select 1 from platform.tenant where id = $1 for update', [to]);
-      await expect(cancelMove({ db: impatient, clock }, input)).rejects.toMatchObject({
-        code: 'waited_too_long',
-      });
+      await refused(cancelMove({ db: impatient, clock }, input), { code: 'waited_too_long' });
       await other.query('rollback');
     } finally {
       await other.query('rollback');
       await impatient.close();
     }
     expect((await moveTenant(deps(), { ...input, exportId: id })).marked).toBe(true);
+  });
+});
+
+// ====================================================================================================================
+describe('a data step reads only what is loaded before it', () => {
+  it('a step that reads a later stage, its own stage or an unknown entity type is refused before anything is written, and the old clinic stays open', async () => {
+    const s = await world('step-order');
+    const { id } = await takeExport(s);
+    const schema = Number((await root.query('select platform.schema_version() as v')).rows[0].v);
+    await resignManifest(s.tenantId, id, (m) => ({ ...m, schema_version: schema - 1 }));
+    const to = (await emptyTarget('step-order')).tenantId;
+    await maintenance(s.tenantId);
+    await maintenance(to);
+    const before = [await everything(s.tenantId), await everything(to)];
+    const stage = (entity: string) => SINKS.find((x) => x.entity === entity)?.stage ?? -1;
+    expect(stage('consents')).toBeGreaterThan(stage('contacts'));
+    const move = (entity: string, feed: DataMigrationStep['feed'], reads: string[]) =>
+      moveTenant(
+        {
+          ...deps(),
+          dataMigrations: [{ name: 'test.reads', since: schema, entity, feed, reads, apply: async () => [] }],
+        },
+        { fromTenantId: s.tenantId, exportId: id, toTenantId: to, confirm: true, ...OPS },
+      );
+    for (const reads of ['consents', 'contacts', 'no_such_entity'])
+      await expect(move('contacts', 'contact', [reads])).rejects.toThrow('must load in an earlier stage');
+    expect([await everything(s.tenantId), await everything(to)]).toEqual(before);
+    expect((await move('consents', 'consent', ['contacts'])).marked).toBe(true);
   });
 });
