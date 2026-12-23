@@ -7798,11 +7798,12 @@ export interface components {
             /** Format: date-time */
             resolved_at: string | null;
             /**
-             * @description Present only when the first sync after a restore or move opened the item: nobody was told of this change. `new`: a booking
-             *     first seen then, with no reminder set up. `changed`: a booking that was cancelled, moved or changed.
+             * @description Present only when the first sync after a restore or move found a change of this booking: nobody was told of this change. `new`: a booking
+             *     first seen then, with no reminder set up. `changed`: a booking that was cancelled, moved or changed. With
+             *     `conflict_` in front: the item is also about a change made here that clashed with one made in Unite.
              * @enum {string}
              */
-            after_restore?: "new" | "changed";
+            after_restore?: "new" | "changed" | "conflict_new" | "conflict_changed";
             version: number;
         };
         UniteAttentionPage: {
