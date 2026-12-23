@@ -91,7 +91,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-25c | Register a partner's program on the screen, give it a new key or other roles | B | Done 2026-12-23 (ui review: ready). The owner said "Yes, raise the JavaScript limit to 570 kB." on 2026-12-23 (566.64 kB used). Open: the roles of a client have no version yet (backend follow-up: ETag and If-Match on `PUT .../grants`), and the shell's Lock button does nothing (owner item 14 in the task file) |
 | M12-26 | Two runs of the sandbox command at once: the second address is refused (a chance failure on main) | C | Done 2026-12-23 |
 | M12-27 | "Shared" on a phone number counts only the contacts you may see (privacy, found in a review) | B | Done 2026-12-23 (isolation audit: safe to merge) |
-| M12-28 | A clinic that is closing, in maintenance or suspended sends nothing more, also not a message a worker had already taken; its export waits for such work (found by a close test) | C | Built 2026-12-24, in review |
+| M12-28 | A clinic that is closing or in maintenance sends nothing more, also not a message a worker had already taken; its export waits for such work (found by a close test) | C | Built 2026-12-24, reviewed; full run pending |
 | M12-20 | Exit: partner test end to end, proofs, review, release | — | In progress: the partner test is done (2026-12-23); the rest is to do |
 
 M11, the last released milestone: task file `docs/build/TASKS-M11.md`, close note `docs/status/M11-CLOSE.md`.
