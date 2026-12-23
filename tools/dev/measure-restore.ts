@@ -8,16 +8,18 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildPermissionCatalogue } from '../../src/app/compose.ts';
 import { registerRestoreRebuildKinds, registerTenantExport } from '../../src/app/tenant-export.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
-import { requestExport } from '../../src/platform/export/index.ts';
+import { EXPORT_PERMISSIONS } from '../../src/platform/export/index.ts';
 import { createFiles } from '../../src/platform/files/index.ts';
 import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
-import { moveTenant } from '../../src/platform/restore/index.ts';
+import { exportForMove, moveTenant } from '../../src/platform/restore/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { startMaintenance } from '../../src/platform/tenancy/lifecycle.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
+import { grantPermissions } from '../../test/support/api.ts';
 import { createTestDb, makeTenant } from '../../test/support/db.ts';
 import { testKeys } from '../../test/support/identity.ts';
 
@@ -102,9 +104,16 @@ try {
   await pg.query('analyze');
   console.log(`clinic: ${threads} threads, about ${threads * 17} rows`);
 
-  const { id: exportId } = await t.db.withTenant(tenant, (tx) =>
-    requestExport(tx, { registry, clock }, { membershipId: m.membershipId, correlationId: uuidv7() }),
+  const ops = { operator: 'measure', ticket: 'MEASURE-1' };
+  for (const tenantId of [from.tenantId, to.tenantId])
+    await startMaintenance(t.db, { tenantId, reason: 'move', ...ops, clock, registry });
+  await grantPermissions(t.db, tenant, { kind: 'membership', id: m.membershipId }, [...EXPORT_PERMISSIONS]);
+  // the real order (M12-02d): the clinic is closed while its export is written, so this time counts too
+  const { exportId } = await exportForMove(
+    { db: t.db, clock, registry, files, permissions: buildPermissionCatalogue() },
+    { tenantId: from.tenantId, membershipId: m.membershipId, confirm: true, ...ops },
   );
+  if (exportId === null) throw new Error('no export was asked for');
   await timed('export', async () => {
     const pool = new WorkerPool(t.db, registry, clock, {
       pool: 'd',
@@ -120,9 +129,6 @@ try {
     [exportId],
   );
   for (const f of rows) console.log(`  ${f.entity}: ${Math.round(Number(f.bytes) / 1e6)} MB`);
-  const ops = { operator: 'measure', ticket: 'MEASURE-1' };
-  for (const tenantId of [from.tenantId, to.tenantId])
-    await startMaintenance(t.db, { tenantId, reason: 'move', ...ops, clock, registry });
   for (const name of ['move', 'the same move again'])
     await timed(name, () =>
       moveTenant(
