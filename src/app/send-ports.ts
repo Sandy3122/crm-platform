@@ -74,6 +74,7 @@ import type { ContactRef, MessagingChannel, OutboundContent } from '../platform/
 import { activeHold } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
+import { requireOutside } from '../platform/tenancy/outside.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 
 /** A fixed code, never a value. */
@@ -275,6 +276,7 @@ export function staffTaskPort(clock: Clock, registry: WorkRegistry) {
 /** The channel of a stored connection, from the secret store (the Gallabox client is the only reader of the secret). */
 export function channelForPort(clock: Clock, secrets: SecretStore | undefined, gallaboxBaseUrl?: string) {
   return async (connectionId: string, tx: TenantTx): Promise<MessagingChannel> => {
+    await requireOutside(tx); // M12-19: never in a partner's sandbox, whatever connection row is there
     const c = await tx.db
       .selectFrom('inbound.whatsapp_connection')
       .select(['provider', 'status', 'secret_ref', 'provider_account_id', 'provider_channel_id'])
