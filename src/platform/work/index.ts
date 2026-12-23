@@ -209,7 +209,7 @@ export async function heldNow(tx: TenantTx, itemId: string): Promise<boolean> {
       from platform.work_item w join platform.tenant tn on tn.id = w.tenant_id where w.id = ${itemId}`.execute(
     tx.db,
   );
-  return r.rows[0]?.held === true;
+  return r.rows[0]?.held !== false; // no row: held, never free
 }
 
 export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[]> {

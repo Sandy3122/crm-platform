@@ -42,6 +42,8 @@ export interface UniteKindOptions {
   /**
    * The live-write switch (default OFF). No write is sent to Unite until the owner has agreed a live write test with
    * Unite; while off, a requested write goes to a person at once and nothing is called. Tests of the write path turn it on.
+   * NOT to be switched on for any clinic before M12-28-F1 is done (docs/build/TASKS-M12.md): a change a worker already holds would
+   * still reach Unite after the clinic was frozen, put in maintenance or suspended.
    */
   writesEnabled?: boolean | undefined;
   /** tests give a local fake; production leaves it out (the global fetch) */
