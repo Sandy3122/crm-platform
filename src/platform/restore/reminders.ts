@@ -440,7 +440,8 @@ function changedPerson(
     const [a, b] = [old.people.get(id), here.get(id)];
     return a && b ? [[a, b] as const] : [];
   });
-  if (both.some(([a, b]) => a.status !== b.status || a.held !== b.held)) return 'person_changed_in_old_clinic';
+  if (both.some(([a, b]) => a.status !== b.status || a.held !== b.held))
+    return 'person_changed_in_old_clinic';
   return both.some(([a, b]) => a.number !== b.number) ? 'number_changed_in_old_clinic' : null;
 }
 

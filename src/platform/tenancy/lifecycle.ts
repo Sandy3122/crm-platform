@@ -22,9 +22,9 @@ import { type Clock, systemClock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { type IdentityKeys, staffSignInEmailsIn } from '../identity/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
+import { waitingMessages } from '../inbound/old-clinic.ts';
 import { createLogger } from '../log/index.ts';
 import type { LifecycleNoticeKind, Mailer } from '../mail/index.ts';
-import { waitingMessages } from '../inbound/old-clinic.ts';
 import { SEND_KIND } from '../messaging/send.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
@@ -41,12 +41,12 @@ import { entriesLeftAtOpening, type LeadFates } from './entries-left.ts';
 import { lifecycleLock } from './lifecycle-lock.ts';
 import { moveBeingOpened } from './moved-out.ts';
 import {
-  type OpeningReminders,
   messagesSince,
+  type OpeningReminders,
   openingWithoutUnite,
   passAtOpening,
-  reminderBasis,
   type RemindersRefusal,
+  reminderBasis,
   remindersRefusal,
 } from './reminders-gate.ts';
 import { boundToUnite } from './unite-locations.ts';
@@ -354,7 +354,8 @@ async function run(
         .selectFrom('platform.tenant')
         .select(['state', 'mode', 'offboarding_step'])
         .executeTakeFirst();
-      if (t?.state !== 'active' || t.mode !== 'maintenance') throw new TransitionRefused('illegal_transition');
+      if (t?.state !== 'active' || t.mode !== 'maintenance')
+        throw new TransitionRefused('illegal_transition');
       const byMove = await heldByMove(tx);
       if (byMove) throw new TransitionRefused(byMove);
       if (t.offboarding_step !== null) throw new TransitionRefused('illegal_transition');

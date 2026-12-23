@@ -2,7 +2,13 @@
 // be reminded, and the opt-outs the old clinic of a move recorded after its export. Set-based: a clinic has thousands of visits.
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
-import { type ContactCtx, effectiveConsents, getContacts, listContactPointsFor, logWrite } from './commands.ts';
+import {
+  type ContactCtx,
+  effectiveConsents,
+  getContacts,
+  listContactPointsFor,
+  logWrite,
+} from './commands.ts';
 
 /** A phone number a message can go to, as the send action reads it (src/app/workflow-messaging.ts). */
 const SENDABLE = /^\+?[1-9]\d{5,14}$/;
