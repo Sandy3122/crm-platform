@@ -7,14 +7,17 @@ import http from 'node:http';
 import http2 from 'node:http2';
 import https from 'node:https';
 import net, { type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import tls from 'node:tls';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
-import { BLOCKED } from './support/network-guard.ts';
+import { BLOCKED, expectRefused, takeUnannounced } from './support/network-guard.ts';
 
 const NAME = 'example.invalid';
 const V4 = '192.0.2.1';
 const V6 = '2001:db8::1';
+expectRefused(NAME, V4, V6);
 interface Failure {
   code?: string;
   message?: string;
@@ -92,4 +95,24 @@ it('covers the Node processes a test starts, also with an environment of their o
   const nested = `require('node:child_process').execFile(process.execPath, ['-e', ${JSON.stringify(script)}], { env: {} }, (e, out) => console.log(out))`;
   const { stdout } = await promisify(execFile)(process.execPath, ['-e', nested], { env });
   expect(stdout.trim()).toBe(BLOCKED);
+});
+
+it('writes down a refusal that the program swallows, so the run can fail for it, unless the test announced the host', () => {
+  const log = process.env.TEST_NETWORK_GUARD_LOG;
+  const swallow = `fetch('http://${V4}/').catch(() => {})`;
+  const run = () => expect(spawnSync(process.execPath, ['-e', swallow]).status).toBe(0);
+  process.env.TEST_NETWORK_GUARD_LOG = join(tmpdir(), `crm-network-guard-own-${process.pid}.log`);
+  try {
+    expectRefused(NAME);
+    run();
+    expect(takeUnannounced()).toEqual([
+      expect.stringMatching(/network-guard\.test\.ts\tconnection\t192\.0\.2\.1:80$/),
+    ]);
+    expectRefused(V4);
+    run();
+    expect(takeUnannounced()).toEqual([]);
+  } finally {
+    process.env.TEST_NETWORK_GUARD_LOG = log;
+    expectRefused(NAME, V4, V6);
+  }
 });
