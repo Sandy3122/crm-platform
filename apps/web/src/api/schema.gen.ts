@@ -1281,7 +1281,7 @@ export interface paths {
         };
         /**
          * List conversations
-         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters (M4-08): `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
+         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
          */
         get: operations["listConversations"];
         put?: never;
@@ -2157,7 +2157,7 @@ export interface paths {
         };
         /**
          * Read the signup countries and the hosting country
-         * @description The countries a clinic may sign up in (ISO 3166 alpha-2 codes; each has a locale pack) and the country its data is hosted in, shown before signup (PADR-060). Public; never cached (`Cache-Control: no-store`).
+         * @description The countries a clinic may sign up in (ISO 3166 alpha-2 codes; each has a locale pack) and the country its data is hosted in, shown before signup. Public; never cached (`Cache-Control: no-store`).
          */
         get: operations["readSignupOptions"];
         put?: never;
@@ -2259,7 +2259,7 @@ export interface paths {
         put?: never;
         /**
          * Switch one field-visibility or emergency-access permission on or off for one role
-         * @description Needs `roles.manage`. Only the three field-visibility (tier) permissions and `break_glass.use` (emergency access, M10-21) can be set here; taking `break_glass.use` away from a role closes its holders' open grants at their next request. The escalation rule and its mirror (PADR-040): the caller must hold the permission to give it or to take it away, and may not change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. A field-visibility permission cannot be switched on for a role that a service client holds. Every refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited (`role_permission.changed`, ids and codes only). Another tenant's role, an unknown id and a malformed id answer the same 404. Setting a permission the role already has (or lacks) changes nothing.
+         * @description Needs `roles.manage`. Only the three field-visibility (tier) permissions and `break_glass.use` (emergency access) can be set here; taking `break_glass.use` away from a role closes its holders' open grants at their next request. The escalation rule and its mirror: the caller must hold the permission to give it or to take it away, and may not change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. A field-visibility permission cannot be switched on for a role that a service client holds. Every refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited (`role_permission.changed`, ids and codes only). Another tenant's role, an unknown id and a malformed id answer the same 404. Setting a permission the role already has (or lacks) changes nothing.
          */
         post: operations["setRoleFieldVisibility"];
         delete?: never;
@@ -2361,7 +2361,7 @@ export interface paths {
         };
         /**
          * Read the tenant's custom-field settings
-         * @description Needs `custom_fields.manage`. `free_text_default` is the classification a new `text` custom field gets when it is created without an explicit one (PADR-093). A tenant that never wrote a setting reads `normal`, version 0, ETag `"0"`. Never cached (`Cache-Control: no-store`).
+         * @description Needs `custom_fields.manage`. `free_text_default` is the classification a new `text` custom field gets when it is created without an explicit one. A tenant that never wrote a setting reads `normal`, version 0, ETag `"0"`. Never cached (`Cache-Control: no-store`).
          */
         get: operations["getCustomFieldSettings"];
         put?: never;
@@ -2899,7 +2899,7 @@ export interface paths {
         put?: never;
         /**
          * Get an access token for a service client
-         * @description The client-credentials grant (RFC 6749 section 4.4) with a signed assertion (RFC 7523 section 2.2, PADR-092). The client signs a JWT with its own private key: `iss` and `sub` are its `client_id`, `aud` is this endpoint's configured URL, `exp` is at most 5 minutes after `iat`, algorithm ES256, EdDSA or RS256 (2048 bits or more). The answer is a 15-minute access token for the client's own tenant; it names no permission (the client's grants decide, at each request). After a key rotation the previous key also works until its 24-hour overlap ends. An unknown, malformed, disabled or keyless client, another tenant's client and a bad assertion all answer the same 401 `invalid_client`. Credentials in the query string answer 400 `credentials_in_query`. Rate-limited per source and per client (429). Every answer is `Cache-Control: no-store`.
+         * @description The client-credentials grant (RFC 6749 section 4.4) with a signed assertion (RFC 7523 section 2.2). The client signs a JWT with its own private key: `iss` and `sub` are its `client_id`, `aud` is this endpoint's configured URL, `exp` is at most 5 minutes after `iat`, algorithm ES256, EdDSA or RS256 (2048 bits or more). The answer is a 15-minute access token for the client's own tenant; it names no permission (the client's grants decide, at each request). After a key rotation the previous key also works until its 24-hour overlap ends. An unknown, malformed, disabled or keyless client, another tenant's client and a bad assertion all answer the same 401 `invalid_client`. Credentials in the query string answer 400 `credentials_in_query`. Rate-limited per source and per client (429). Every answer is `Cache-Control: no-store`.
          */
         post: operations["issueServiceToken"];
         delete?: never;
@@ -3021,7 +3021,7 @@ export interface paths {
         };
         /**
          * How a service client used the API, per day
-         * @description M12-16. Needs `service_clients.manage` and a signed-in staff member. Per UTC day: all calls made with the client's access tokens, answers replayed from an `Idempotency-Key`, calls that used a deprecated route or field, and the calls that ended in each stable error code. Token requests are not counted. The counts are kept for 90 days, are written about once a minute and are approximate: a restart can lose up to a minute, and a broken connection can count a call twice. They are not a bill. A disabled client still answers. Another tenant's client, an unknown and a malformed id all answer the same 404.
+         * @description Needs `service_clients.manage` and a signed-in staff member. Per UTC day: all calls made with the client's access tokens, answers replayed from an `Idempotency-Key`, calls that used a deprecated route or field, and the calls that ended in each stable error code. Token requests are not counted. The counts are kept for 90 days, are written about once a minute and are approximate: a restart can lose up to a minute, and a broken connection can count a call twice. They are not a bill. A disabled client still answers. Another tenant's client, an unknown and a malformed id all answer the same 404.
          */
         get: operations["getServiceClientUsage"];
         put?: never;
@@ -3046,7 +3046,7 @@ export interface paths {
         get: operations["listServiceClientGrants"];
         /**
          * Replace the role assignments of a service client
-         * @description M10-22. Needs `service_clients.manage` AND one of `roles.manage` or `roles.assign`, a signed-in staff member (a service client is refused) and a second factor within the last 10 minutes (403 `second_factor_required`). The escalation rule and its mirror apply as for a person (PADR-040): the caller must hold what it gives and what it takes away; a refusal is 403 `forbidden` and is audited (`access.escalation_denied`). A client is a key, not a person: only the `tenant` and `location` scopes, and never the locked Tenant admin role or a role holding an admin-tier permission, `members.manage` or `security.manage` (400, error code `admin_role`). A role holding a field-visibility permission is refused like an escalation (403 `forbidden`, audited). A disabled client may only lose roles (400 `client_disabled`). A change is audited (`service_client.roles_changed`, ids and codes only). Another tenant's client, an unknown or malformed id, an unknown role and an unknown Location answer the same 404. The new set takes effect at the client's next request.
+         * @description Needs `service_clients.manage` AND one of `roles.manage` or `roles.assign`, a signed-in staff member (a service client is refused) and a second factor within the last 10 minutes (403 `second_factor_required`). The escalation rule and its mirror apply as for a person: the caller must hold what it gives and what it takes away; a refusal is 403 `forbidden` and is audited (`access.escalation_denied`). A client is a key, not a person: only the `tenant` and `location` scopes, and never the locked Tenant admin role or a role holding an admin-tier permission, `members.manage` or `security.manage` (400, error code `admin_role`). A role holding a field-visibility permission is refused like an escalation (403 `forbidden`, audited). A disabled client may only lose roles (400 `client_disabled`). A change is audited (`service_client.roles_changed`, ids and codes only). Another tenant's client, an unknown or malformed id, an unknown role and an unknown Location answer the same 404. The new set takes effect at the client's next request.
          */
         put: operations["replaceServiceClientGrants"];
         post?: never;
@@ -3328,7 +3328,7 @@ export interface paths {
         put?: never;
         /**
          * Save a filter as a named view
-         * @description Needs that entity type's own view permission (403 without it). Stores a name and a filter spec only; it is never materialized. Every key in `filters` besides `field_id`/`eq`/`gte`/`lte` must be one of that entity type's named built-in filters (an id or a fixed enum value; 400 otherwise, never free text). `field_id`, if given, must resolve to a real field of `entity_type` (400 otherwise) that the CALLER can read (403 `filter_not_permitted`, the same check a write or a sort gets, so an archived field fails closed too) and whose type is one PADR-053 allows as a list filter -- `choice`, `number`, `boolean`, `date` or `datetime`, never `text` (400 otherwise). The caller becomes the owner.
+         * @description Needs that entity type's own view permission (403 without it). Stores a name and a filter spec only; it is never materialized. Every key in `filters` besides `field_id`/`eq`/`gte`/`lte` must be one of that entity type's named built-in filters (an id or a fixed enum value; 400 otherwise, never free text). `field_id`, if given, must resolve to a real field of `entity_type` (400 otherwise) that the CALLER can read (403 `filter_not_permitted`, the same check a write or a sort gets, so an archived field fails closed too) and whose type is one the API allows as a list filter -- `choice`, `number`, `boolean`, `date` or `datetime`, never `text` (400 otherwise). The caller becomes the owner.
          */
         post: operations["createSavedView"];
         delete?: never;
@@ -3490,7 +3490,7 @@ export interface paths {
         };
         /**
          * List bookable resources
-         * @description Needs `scheduling.view`. With the permission for some Locations only, the list holds the resources fixed to those Locations and the people who work at one of them. `location_id` narrows the list. `crm_link` is the setup check of PADR-033: `missing` lists the resources that are neither linked to a Membership nor marked "no CRM user" (a doctor in that state sees no patients, and nobody is told), `linked` those with a Membership, `none` those marked "no CRM user".
+         * @description Needs `scheduling.view`. With the permission for some Locations only, the list holds the resources fixed to those Locations and the people who work at one of them. `location_id` narrows the list. `crm_link` is the setup check: `missing` lists the resources that are neither linked to a Membership nor marked "no CRM user" (a doctor in that state sees no patients, and nobody is told), `linked` those with a Membership, `none` those marked "no CRM user".
          */
         get: operations["listBookableResources"];
         put?: never;
@@ -3524,7 +3524,7 @@ export interface paths {
         head?: never;
         /**
          * Change a bookable resource (JSON Merge Patch)
-         * @description Needs `scheduling.manage` for the resource's Location (the whole tenant when it has none) and If-Match. The Location of a resource never changes. Changing `membership_id` or `no_crm_user` (the link between a person and their Membership, PADR-033) needs `scheduling.manage` for the whole tenant; a Membership that is unknown, removed, not a staff member or another tenant's answers 400 `bad_request` with errors[] code `unknown_reference`; a Membership already linked to another resource answers 400 `already_exists`; linking a resource to the caller's own Membership answers 403; naming a Membership while the result also has `no_crm_user` true answers 400 `link_conflict`. `422 field_owned_by_external_system` when the Location's bookings are kept in an external system (nothing is stored).
+         * @description Needs `scheduling.manage` for the resource's Location (the whole tenant when it has none) and If-Match. The Location of a resource never changes. Changing `membership_id` or `no_crm_user` (the link between a person and their Membership) needs `scheduling.manage` for the whole tenant; a Membership that is unknown, removed, not a staff member or another tenant's answers 400 `bad_request` with errors[] code `unknown_reference`; a Membership already linked to another resource answers 400 `already_exists`; linking a resource to the caller's own Membership answers 403; naming a Membership while the result also has `no_crm_user` true answers 400 `link_conflict`. `422 field_owned_by_external_system` when the Location's bookings are kept in an external system (nothing is stored).
          */
         patch: operations["updateBookableResource"];
         trace?: never;
@@ -4066,7 +4066,7 @@ export interface paths {
         };
         /**
          * The funnel by Location and month
-         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), `to` not before `from`, at most 36 months. Read from stored rollups on the primary database: `data_as_of` is the oldest transaction time among the rows shown (null when there are none), and a row with `pending: true` has a recompute waiting, so its numbers may change. `revenue` (minor units per currency) is omitted, never 0, without `revenue.view` for that Location, and it is omitted for everyone while the platform switch for revenue is off. The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the definition versions and the data watermark (the latest recompute, and recomputes waiting). Send it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, for another scope or range, and it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), `to` not before `from`, at most 36 months. Read from totals worked out ahead of time, in the primary database: `data_as_of` is the oldest transaction time among the rows shown (null when there are none), and a row with `pending: true` has a recompute waiting, so its numbers may change. `revenue` (minor units per currency) is omitted, never 0, without `revenue.view` for that Location, and it is omitted for everyone while the platform switch for revenue is off. The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the definition versions and the data watermark (the latest recompute, and recomputes waiting). Send it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, for another scope or range, and it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
          */
         get: operations["getFunnelReport"];
         put?: never;
@@ -4106,7 +4106,7 @@ export interface paths {
         };
         /**
          * The referral report for one month
-         * @description Needs `referral_report.view`; with it for some Locations only, the report covers those. `month` is a first-of-month date (`YYYY-MM-01`). Per referrer: counts of enquiries, booked and attended, split new and existing patients, on the activity basis. `referrer_id` null is "no referrer". There is no money in it. An open month is read from stored rollups and `data_as_of` is the oldest recompute shown (null when there is no data); a closed month is frozen with the IDs that made it and `data_as_of` is when it was closed. `adjustments` are the +1 / -1 changes that earlier closed months pushed into this one, summed per group. The patient list behind a count opens through the normal Inquiry list. `referrer_name` is there only for a referrer whose Contact the caller may read; it is omitted, never null, for everyone else, and the numbers are the same either way. The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the definition versions, the data watermark (the latest recompute, and recomputes waiting) and the names shown. Send it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, when a name shown changes or goes, for another scope or range, and it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
+         * @description Needs `referral_report.view`; with it for some Locations only, the report covers those. `month` is a first-of-month date (`YYYY-MM-01`). Per referrer: counts of enquiries, booked and attended, split new and existing patients, on the activity basis. `referrer_id` null is "no referrer". There is no money in it. An open month is read from totals worked out ahead of time and `data_as_of` is the oldest recompute shown (null when there is no data); a closed month is frozen with the IDs that made it and `data_as_of` is when it was closed. `adjustments` are the +1 / -1 changes that earlier closed months pushed into this one, summed per group. The patient list behind a count opens through the normal Inquiry list. `referrer_name` is there only for a referrer whose Contact the caller may read; it is omitted, never null, for everyone else, and the numbers are the same either way. The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the definition versions, the data watermark (the latest recompute, and recomputes waiting) and the names shown. Send it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, when a name shown changes or goes, for another scope or range, and it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
          */
         get: operations["getReferralReport"];
         put?: never;
@@ -4226,7 +4226,7 @@ export interface paths {
         };
         /**
          * What waits for a person, in every queue the caller may open
-         * @description Needs `reports.view`. One answer for the day-one queues: the Unite sync's `needs_attention`, `missing` and `possible_rebooking` (and `sync_other` for every other open kind), leads that need attention (`lead_attention`), form answers no mapping takes (`unmapped_answers`), threads held because the sender could not be identified (`unresolved_identity`, by the caller's Locations), dead work items by who owns the dead letter (`dead_clinic_needs_attention` with `integrations.view`, `dead_tenant_admin` with `integrations.manage`; the platform's own dead letters are never in a tenant's answer) and `import_review`, which says `not_available` until import tooling exists. The sync, lead, unmapped and dead-item queues need `integrations.view` for the whole tenant, as the lists they point to do. A queue the caller may not open is absent, never a zero. `count` is the number of items the caller may open (a held record is never counted for someone who may not see it), `capped` means at least that many, `oldest_at` is when the oldest arrived, and `path` is the API path of the list (null where no cross-list exists). Ids, counts and times only. Read live: `data_as_of` is the moment of the read.
+         * @description Needs `reports.view`. One answer for the day-one queues: the Unite sync's `needs_attention`, `missing` and `possible_rebooking` (and `sync_other` for every other open kind), leads that need attention (`lead_attention`), form answers no mapping takes (`unmapped_answers`), threads held because the sender could not be identified (`unresolved_identity`, by the caller's Locations), jobs that failed for good, by who has to act (`dead_clinic_needs_attention` with `integrations.view`, `dead_tenant_admin` with `integrations.manage`; the platform's own failed jobs are never in a tenant's answer) and `import_review`, which says `not_available` until import tooling exists. The sync, lead, unmapped and failed-job queues need `integrations.view` for the whole tenant, as the lists they point to do. A queue the caller may not open is absent, never a zero. `count` is the number of items the caller may open (a held record is never counted for someone who may not see it), `capped` means at least that many, `oldest_at` is when the oldest arrived, and `path` is the API path of the list (null where no cross-list exists). Ids, counts and times only. Read live: `data_as_of` is the moment of the read.
          */
         get: operations["getQueuesReport"];
         put?: never;
@@ -4516,7 +4516,7 @@ export interface paths {
         put?: never;
         /**
          * Bind a Location to a Unite clinic
-         * @description Needs `integrations.manage` for the whole tenant. From then on the Location's bookings belong to Unite. A switch is a planned cutover (PADR-061): refused with 400 `bad_request`, error code `live_bookings_exist`, while the Location still has live Scheduling bookings (booked and ending in the future). A Location that already has an active booking connection, or a clinic already bound on this connection, is 400 with the error code `already_bound`. Polling of the Location starts at once.
+         * @description Needs `integrations.manage` for the whole tenant. From then on the Location's bookings belong to Unite. A switch is a planned cutover: refused with 400 `bad_request`, error code `live_bookings_exist`, while the Location still has live Scheduling bookings (booked and ending in the future). A Location that already has an active booking connection, or a clinic already bound on this connection, is 400 with the error code `already_bound`. Polling of the Location starts at once.
          */
         post: operations["bindUniteLocation"];
         delete?: never;
@@ -4778,7 +4778,7 @@ export interface paths {
         };
         /**
          * The connection checklist
-         * @description Needs `integrations.view`. Every Gallabox setting that must be off for the number (PADR-081 item 9) and whether the tenant admin has confirmed it; `complete` when all are confirmed.
+         * @description Needs `integrations.view`. Every Gallabox setting that must be off for the number and whether the tenant admin has confirmed it; `complete` when all are confirmed.
          */
         get: operations["getWhatsAppChecklist"];
         put?: never;
@@ -4942,7 +4942,7 @@ export interface paths {
         };
         /**
          * Contact-time windows and the tenant default
-         * @description Needs `integrations.view`. PADR-035: deferrable messages wait for the recipient's preferred window; replies and transactional messages never wait. Each Location's morning, afternoon and evening (minutes after local midnight in the Location's time zone; defaults 09:00-12:00, 12:00-17:00, 17:00-20:00) and the default for a Contact with no preference of their own.
+         * @description Needs `integrations.view`. Deferrable messages wait for the recipient's preferred window; replies and transactional messages never wait. Each Location's morning, afternoon and evening (minutes after local midnight in the Location's time zone; defaults 09:00-12:00, 12:00-17:00, 17:00-20:00) and the default for a Contact with no preference of their own.
          */
         get: operations["getWhatsAppContactTime"];
         put?: never;
@@ -5482,7 +5482,7 @@ export interface components {
         SignupOptions: {
             /** @description The ISO 3166 alpha-2 codes a clinic may sign up in. */
             countries: string[];
-            /** @description The ISO 3166 alpha-2 code of the country the clinic's data is hosted in (PADR-060). */
+            /** @description The ISO 3166 alpha-2 code of the country the clinic's data is hosted in. */
             hosting_country: string;
         };
         SignupStartRequest: {
@@ -5523,7 +5523,7 @@ export interface components {
         };
         RoleFieldVisibilityChange: {
             /**
-             * @description One of the three field-visibility (tier) permissions, or `break_glass.use` (emergency access to one Contact the holder does not otherwise see, time-limited and audited; M10-21, PADR-033).
+             * @description One of the three field-visibility (tier) permissions, or `break_glass.use` (emergency access to one Contact the holder does not otherwise see, time-limited and audited).
              * @enum {string}
              */
             permission: "sensitive_data.view" | "health_data.view" | "clinical_record.view" | "break_glass.use";
@@ -5540,7 +5540,7 @@ export interface components {
             role_id: string;
             role_name: string;
             /**
-             * @description `treating_doctor` (M2-08): the permission applies to the Contacts that the Resources linked to this Membership treat (`location_id` is null).
+             * @description `treating_doctor`: the permission applies to the Contacts that the Resources linked to this Membership treat (`location_id` is null).
              * @enum {string}
              */
             scope_type: "tenant" | "location" | "treating_doctor";
@@ -5725,7 +5725,7 @@ export interface components {
             revoked_at: string | null;
             /** Format: date-time */
             created_at: string;
-            /** @description The location label the operator gave when asking (M10-03), or null when none was given. SELF-DECLARED and NOT VERIFIED: a policy label the operator typed, not a network check; treat it as a claim, never as proof. */
+            /** @description The location label the operator gave when asking, or null when none was given. SELF-DECLARED and NOT VERIFIED: a policy label the operator typed, not a network check; treat it as a claim, never as proof. */
             requested_location?: string | null;
         };
         OperatorAccessRequestList: {
@@ -5908,7 +5908,7 @@ export interface components {
              * @enum {string}
              */
             state: "healthy" | "failing" | "paused" | "disabled";
-            /** @description The current key first, then a replaced key that still signs. */
+            /** @description The current key first, then a replaced key that still signs. Empty when the service client is disabled. */
             keys: components["schemas"]["WebhookKey"][];
             /** Format: date-time */
             created_at: string;
@@ -6427,7 +6427,7 @@ export interface components {
             /** @description A phone written the way people write it in the Contact's Location country. */
             display: string;
             primary: boolean;
-            /** @description More than one active Contact uses this point (worked out, never stored). */
+            /** @description More than one active Contact uses this point (worked out, never stored). It can change through another Contact, and then this Contact gets no entry in the change feed. */
             shared: boolean;
         };
         Contact: {
@@ -6825,7 +6825,7 @@ export interface components {
             updated_at: string;
             /**
              * Format: uuid
-             * @description The staff member the thread is assigned to (M4-08).
+             * @description The staff member the thread is assigned to.
              */
             assignee_membership_id?: string | null;
             /** Format: date-time */
@@ -6865,7 +6865,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /**
-             * @description A staff reply's delivery state (M4-08): `queued` (waiting for or in its send), `accepted` (the provider took it), then the provider's `sent`, `delivered`, `read` (never moving backwards), or `failed` (refused, failed on delivery, or expired). Omitted for inbound messages, for a message with no send attempt, and while the outcome of a send is unknown (it may have reached the person: it is not shown as failed).
+             * @description A staff reply's delivery state: `queued` (waiting for or in its send), `accepted` (the provider took it), then the provider's `sent`, `delivered`, `read` (never moving backwards), or `failed` (refused, failed on delivery, or expired). Omitted for inbound messages, for a message with no send attempt, and while the outcome of a send is unknown (it may have reached the person: it is not shown as failed).
              * @enum {string}
              */
             delivery_status?: "queued" | "accepted" | "sent" | "delivered" | "read" | "failed";
@@ -7053,7 +7053,7 @@ export interface components {
             name?: string;
             /**
              * @description A phone in any format the front desk types: the trailing digits (6+), or a whole number in the local format
-             *     of one of the tenant's Locations ("050 123 4567") or the international one ("+971 50 123 4567", "0091 ...").
+             *     of one of the tenant's Locations ("050 ...") or the international one ("+971 50 ...", "0091 ...").
              */
             phone?: string;
             /** @description An exact External Reference value. */
@@ -7283,7 +7283,7 @@ export interface components {
             name: string;
             location_id: string | null;
             resource_type_id: string | null;
-            /** @description The Membership of the person this resource is (PADR-033); null for a thing or an unlinked person. Their patients are found through it. */
+            /** @description The Membership of the person this resource is; null for a thing or an unlinked person. Their patients are found through it. */
             membership_id: string | null;
             /** @description True when the person explicitly has no CRM user; never true together with `membership_id`. */
             no_crm_user: boolean;
@@ -8352,7 +8352,7 @@ export interface components {
             has_draft: boolean;
             /** Format: date-time */
             draft_updated_at: string | null;
-            /** @description Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system workflow is read here but changed only on the notification-type routes. */
+            /** @description Which notification type this workflow is, or null for an ordinary one. A protected system workflow is read here but changed only on the notification-type routes. */
             system_type: string | null;
         };
         Workflow: {
@@ -8373,7 +8373,7 @@ export interface components {
             has_draft: boolean;
             /** Format: date-time */
             draft_updated_at: string | null;
-            /** @description Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system workflow is read here but changed only on the notification-type routes. */
+            /** @description Which notification type this workflow is, or null for an ordinary one. A protected system workflow is read here but changed only on the notification-type routes. */
             system_type: string | null;
             definition: components["schemas"]["WorkflowDefinition"] | null;
             draft: components["schemas"]["WorkflowDraft"] | null;
@@ -8470,7 +8470,7 @@ export interface components {
                 entity_types: string[];
             }[];
             guards: string[];
-            /** @description The platform's own safety limits on an automation (PADR-051 `05d` 106-112, `05e` 12.1). Platform operations only: no tenant can raise them. Read so a screen can say what they are before someone publishes, instead of repeating numbers that only change on a deploy. */
+            /** @description The platform's own safety limits on an automation. Platform operations only: no tenant can raise them. Read so a screen can say what they are before someone publishes, instead of repeating numbers that only change on a deploy. */
             caps?: {
                 /** @description The most steps one automation may have. */
                 max_steps: number;
@@ -8478,7 +8478,7 @@ export interface components {
                 breaker_fixed_cap_per_hour: number;
                 /** @description How many days an automation counts as new. */
                 new_workflow_days: number;
-                /** @description Marketing messages one automation may send to one conversation in an hour (a transactional send is exempt, PADR-088). */
+                /** @description Marketing messages one automation may send to one conversation in an hour (a transactional send is exempt). */
                 per_conversation_per_hour_per_workflow: number;
                 /** @description Automated messages one conversation may receive in a day, across every automation. */
                 per_conversation_per_day: number;

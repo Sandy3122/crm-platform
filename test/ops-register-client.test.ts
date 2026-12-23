@@ -1,0 +1,192 @@
+// M12-18: tools/ops/register-client.mjs, our own tool with which a clinic's administrator registers a partner's client until the screen
+// of M12-25 exists (docs/runbooks/partner-sandbox.md section 5). It handles sign-in codes and a session, so its refusals are tested:
+// the host, a private key, codes on the screen, and Ctrl-C. Real API, real sign-in, synthetic data only.
+import { spawn } from 'node:child_process';
+import { createPrivateKey } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createSandbox } from '../src/app/sandbox.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { startWorld, type World } from './support/contract-world.ts';
+import { cookieFrom, OutboxMailer, post } from './support/identity.ts';
+import { makeKeyPair } from './support/partner-samples.ts';
+import { codeAt, enrol } from './support/second-factor.ts';
+import { postToken, tokenForm } from './support/service-client.ts';
+
+const TOOL = 'tools/ops/register-client.mjs';
+const tool = await import(new URL(`../${TOOL}`, import.meta.url).href);
+const email = 'partner.admin@example.invalid';
+const mail = new OutboxMailer();
+const { publicJwk, privateKeyPem } = makeKeyPair();
+const dir = mkdtempSync(join(tmpdir(), 'crm-register-'));
+const publicKeyFile = join(dir, 'public.json');
+let w: World;
+let tenantId: string;
+let secret: Buffer;
+
+beforeAll(async () => {
+  w = await startWorld({ mailer: mail });
+  const by = { operator: 'ops.handle', ticket: 'OPS-1218', correlationId: uuidv7() };
+  const sandbox = { partner: 'sample-partner', number: 1, country: 'AE' as const, adminEmail: email, by };
+  ({ tenantId } = await createSandbox(w.t.db, w.keys, sandbox, w.clock));
+  // the admin sets up the authenticator app, as on the settings screen
+  await post(w.base, '/v1/auth/code', { email });
+  const session = await post(w.base, '/v1/auth/session', { email, code: mail.codeFor(email) });
+  expect(session.status).toBe(201);
+  ({ secret } = await enrol(w, cookieFrom(session).slice('__Host-crm_session='.length)));
+  writeFileSync(publicKeyFile, JSON.stringify(publicJwk));
+}, 180_000);
+afterAll(async () => {
+  rmSync(dir, { recursive: true });
+  await w?.stop();
+});
+
+/** Runs the program and types an answer to each question, as the administrator would. `stopAt`: Ctrl-C at that question. */
+async function run(
+  o: { role?: string; key?: string; factor?: string; apiUrl?: string; stopAt?: string } = {},
+) {
+  w.clock.advance(4 * 60_000); // an authenticator code works once, and five e-mail codes are sent in 15 minutes
+  const child = spawn(process.execPath, [TOOL], {
+    env: {
+      PATH: process.env.PATH,
+      API_URL: o.apiUrl ?? w.base,
+      CRM_API_HOST: 'api.example.com',
+      PUBLIC_KEY_FILE: o.key ?? publicKeyFile,
+      CLIENT_NAME: 'Calendar bridge',
+      PURPOSE: 'Reads Contacts for the calendar',
+      ROLE: o.role ?? 'Front desk',
+    },
+  });
+  const answers: [question: string, answer: () => string][] = [
+    ['the address we gave you? (yes/no): ', () => 'yes'],
+    ['Your e-mail address: ', () => email],
+    ['The code from the e-mail (not shown): ', () => mail.codeFor(email)],
+    ['authenticator app (not shown): ', () => o.factor ?? codeAt(secret, w.clock.now())],
+    ['Register it? (yes/no): ', () => 'yes'],
+  ];
+  let out = '';
+  let err = '';
+  child.stderr.on('data', (d: Buffer) => {
+    err += d;
+  });
+  child.stdout.on('data', (d: Buffer) => {
+    out += d;
+    const next = answers[0];
+    if (!next || !out.endsWith(next[0])) return;
+    answers.shift();
+    if (o.stopAt && next[0].includes(o.stopAt)) child.kill('SIGINT');
+    else child.stdin.write(`${next[1]()}\n`);
+  });
+  const status = await new Promise((r) => child.on('close', r));
+  return { status, out, err };
+}
+const count = async (sql: string) => Number((await w.root.query(sql, [tenantId])).rows[0].n);
+const active = () =>
+  count(`select count(*) n from iam.service_client where tenant_id = $1 and status = 'active'`);
+const openSessions = () =>
+  count(`select count(*) n from iam.session where tenant_id = $1 and ended_at is null`);
+
+describe('register-client.mjs', () => {
+  it('registers a client with the steps of the runbook, signs out, and the partner can call the API', async () => {
+    const before = await openSessions();
+    const { status, out, err } = await run();
+    expect({ status, err }).toEqual({ status: 0, err: '' });
+    expect(out).toContain(`You will sign in at: ${new URL(w.base).host}`);
+    expect(await openSessions()).toBe(before);
+    const clientId = /partner: (sc1\.\S+)$/m.exec(out)?.[1] as string;
+    const key = { alg: 'ES256' as const, privateKey: createPrivateKey(privateKeyPem) };
+    const granted = await postToken(w, tokenForm({ clientId, key }, w.clock.now()));
+    const { access_token } = (await granted.json()) as { access_token: string };
+    const get = (path: string) =>
+      fetch(w.base + path, { headers: { authorization: `Bearer ${access_token}` } });
+    expect(((await (await get('/v1/contacts')).json()) as { data: unknown[] }).data).toHaveLength(6);
+    // what the guides and the runbook say of today (M12-25 changes it, and then those texts)
+    expect((await get('/v1/changes')).status).toBe(403);
+    const roles = await w.root.query(
+      `select distinct r.name from iam.role r join iam.role_permission p on p.role_id = r.id and p.tenant_id = r.tenant_id
+        where r.tenant_id = $1 and p.permission in ('changes.view', 'webhooks.manage')`,
+      [tenantId],
+    );
+    expect(roles.rows).toEqual([{ name: 'Tenant admin' }]);
+  });
+
+  it.each([
+    ['a wrong authenticator code', { factor: '000000' }, 'not_accepted'],
+    ['a role that does not exist', { role: 'No such role' }, 'Front desk'],
+    ['a role a client may not have', { role: 'Tenant admin' }, 'admin_role'],
+    ['Ctrl-C after signing in', { stopAt: 'Register it?' }, 'stopped'],
+  ])('%s: no client is left, and the session is ended', async (_what, o, why) => {
+    const before = [await active(), await openSessions()];
+    const { status, out, err } = await run(o);
+    expect(status).toBe(1);
+    expect(err).toContain(why);
+    expect(out).toContain('Signed out.');
+    expect(out).not.toContain('Done');
+    expect([await active(), await openSessions()]).toEqual(before);
+  });
+
+  it('a private key is refused before anything is sent, and is not printed', async () => {
+    let requests = 0;
+    const server = createServer((_req, res) => {
+      requests++;
+      res.end('{}');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const apiUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const file = join(dir, 'private.json');
+    for (const part of ['d', 'p', 'q', 'dp', 'dq', 'qi', 'k']) {
+      writeFileSync(file, JSON.stringify({ kty: 'RSA', n: 'x', [part]: 'made-up-value' }));
+      expect(() => tool.readPublicKey(file), part).toThrow(/PRIVATE key/);
+    }
+    const { status, out, err } = await run({ key: file, apiUrl });
+    server.close();
+    expect({ status, requests }).toEqual({ status: 1, requests: 0 });
+    expect(out + err).not.toContain('made-up-value');
+    writeFileSync(file, privateKeyPem);
+    expect(() => tool.readPublicKey(file)).toThrow(
+      /^PUBLIC_KEY_FILE cannot be read as a public key in JSON form$/,
+    );
+  });
+
+  it('talks only to this computer and the one configured host, unless the flag is given', () => {
+    const at = tool.checkedOrigin;
+    expect(at('http://127.0.0.1:3000', undefined)).toBe('http://127.0.0.1:3000');
+    expect(at('https://api.example.com/x', 'api.example.com')).toBe('https://api.example.com');
+    expect(() => at('http://api.example.com', 'api.example.com')).toThrow(/https/);
+    for (const other of ['https://evil.example.net', 'https://api.example.com.evil.example.net'])
+      expect(() => at(other, 'api.example.com')).toThrow(/not our host/);
+    expect(() => at('https://api.example.com', undefined)).toThrow(/not our host/);
+    expect(at('https://test.example.net', 'api.example.com', true)).toBe('https://test.example.net');
+    expect(() => at('http://test.example.net', undefined, true)).toThrow(/https/);
+  });
+
+  it('in a terminal a code is not shown while it is typed, and Ctrl-C reaches the program', async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let shown = '';
+    let interrupted = 0;
+    output.on('data', (d: Buffer) => {
+      shown += d;
+    });
+    const onInterrupt = () => void interrupted++;
+    const prompt = tool.createPrompt({ input, output, terminal: true, onInterrupt });
+    const name = prompt.ask('Name');
+    input.write('visible\r');
+    expect(await name).toBe('visible');
+    const code = prompt.ask('Code', { secret: true });
+    input.write('246810\r');
+    expect(await code).toBe('246810');
+    expect(shown).toContain('visible');
+    expect(shown).toContain('Code: ');
+    expect(shown).not.toMatch(/246|810/);
+    input.write('\x03');
+    await new Promise((r) => setImmediate(r));
+    expect(interrupted).toBe(1);
+    prompt.close();
+  });
+});

@@ -1,0 +1,10 @@
+{
+  "endpoint_id": "00000000-0000-7000-8000-0000000000aa",
+  "public_key": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+  "headers": {
+    "webhook-id": "00000000-0000-7000-8000-0000000000ee",
+    "webhook-timestamp": "1798012800",
+    "webhook-signature": "v2a,bvIWcTxJvXVPkvvK0qfZLOid0UJYiwGsqXcmOSnqWgj38ad7jnNHDrSMl1qmoghvLvUdmcPP/M/pujT5I+C2DA=="
+  },
+  "body": "{\"type\":\"contact.updated\",\"timestamp\":\"2026-12-23T08:00:00.000Z\",\"data\":{\"resource_type\":\"contact\",\"id\":\"00000000-0000-7000-8000-0000000000c1\",\"change_type\":\"updated\",\"version\":\"4\",\"occurred_at\":\"2026-12-23T08:00:00.000Z\",\"origin\":\"user\"}}"
+}

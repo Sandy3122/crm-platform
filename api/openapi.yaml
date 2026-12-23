@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: CRM platform API
   version: 1.0.0
-  summary: Tenant-scoped REST API (PADR-013). Additive changes only within /v1.
+  summary: Tenant-scoped REST API. Additive changes only within /v1.
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -14,7 +14,7 @@ security:
 tags:
   - name: Reports
     description: >
-      Reports and dashboards read from stored rollups. Every answer says when its data is as of; revenue is omitted, never 0.
+      Reports and dashboards read from totals that are worked out ahead of time. Every answer says when its data is as of; revenue is omitted, never 0.
   - name: Contacts
     description: >
       People the tenant deals with. Another tenant's id, an unknown id and a malformed id answer the same 404.
@@ -39,37 +39,37 @@ tags:
       data.
   - name: Conversations
     description: >
-      Threads with a person on one channel, linked to a Contact or held for staff, with logged messages. No
-      sending here. Message bodies are health data: shown only with `health_data.view`, every body read audited,
+      Threads with a person on one channel, linked to a Contact or held for staff, with logged messages. A
+      reply is sent with `POST /v1/conversations/{id}/reply`. Message bodies are health data: shown only with `health_data.view`, every body read audited,
       never in URLs, the change feed, the audit data or the idempotency store, and deleted when the Contact is
       erased (the thread stays, detached).
   - name: Inquiry settings
     description: The tenant's Inquiry stages, lost reasons, sources and Referrers.
   - name: Retention
     description: >
-      Retention holds (PADR-029, 042): the tenant keeps a record as it is for a reason it names (a dispute, a legal
+      Retention holds: the tenant keeps a record as it is for a reason it names (a dispute, a legal
       request). Holds and erasure decisions need `retention.manage`; seeing held records needs `retention_hold.view`.
   - name: Break-glass
     description: >
-      Time-limited, reasoned and audited access to ONE Contact the caller does not otherwise see (PADR-007, 033). It
+      Time-limited, reasoned and audited access to ONE Contact the caller does not otherwise see. It
       needs `break_glass.use`. The reason code and a short note are required; the note is staff free text, never
       shown again, logged, audited or put in the change feed. Every read of that Contact through a grant is audited and
       raises an alert (at most one alert per grant every 10 minutes). The grant opens the Contact's own record only, not
       lists or search, and it ends at `expires_at` (at most 4 hours).
   - name: Search
     description: >
-      One search for the records a caller may see (PADR-040, 053). The text is in the request body, never in the URL
+      One search for the records a caller may see. The text is in the request body, never in the URL
       or in logs. Results are references with display names; read the record itself for its fields.
   - name: Locations
     description: The tenant's places of work (read only for now).
   - name: Authentication
     description: >
-      Staff sign-in with an e-mailed one-time code (PADR-071), sign-out and tenant switch. These actions take no
+      Staff sign-in with an e-mailed one-time code, sign-out and tenant switch. These actions take no
       Idempotency-Key: their responses carry a session secret, which is never stored for replay, and a code
       works once.
   - name: Signup
     description: >
-      Self-serve signup of a new clinic (PADR-021, 060): the countries offered and the hosting country, an e-mailed
+      Self-serve signup of a new clinic: the countries offered and the hosting country, an e-mailed
       one-time code, and the check of that code, which provisions the clinic (tenant, one Location named after it,
       plan 1, the country's locale settings) and signs its first admin in. Public, no session; JSON bodies only. No
       Idempotency-Key: a code works once and the answer carries a session secret.
@@ -83,51 +83,51 @@ tags:
       field's key; a definition is never deleted (archive is one way) and its key is never reused.
   - name: Security
     description: >
-      The tenant's security settings (PADR-017). First: the tenant-wide IP allow-list. An empty list means every
+      The tenant's security settings. First: the tenant-wide IP allow-list. An empty list means every
       address may call the API; a non-empty one refuses an authenticated request from any other address with 403
       `ip_not_allowed`. Responses and errors never echo an address the caller sent. Second: the sign-in policy, which
       second factor the tenant's admins must have verified on their session (answers 403 `second_factor_required`
       until they have).
   - name: Usage
     description: >
-      The tenant's plan limits and this month's usage (PADR-022, PADR-097): every limit with its plan value, override and
+      The tenant's plan limits and this month's usage: every limit with its plan value, override and
       effective value, the monthly allowances with their warning level and grace, the capacity counts and WhatsApp volume.
       Codes and numbers only. Notices at 80 % and 95 % go once by e-mail; at 100 % one notice a day (a Task and an e-mail)
       until the usage is back under the limit or the month turns.
   - name: Billing
     description: >
-      The tenant's subscription bundle and invoice records (PADR-097, manual payment adapter): the bundle's term, dates,
+      The tenant's subscription bundle and invoice records: the bundle's term, dates,
       days left and recorded payment state, the bundle recorded after it, and the CRM's own invoice records. The operator
       records purchases and payments; nothing here is written through the API, and no card data exists. Renewal
       reminders go to holders of `billing.view` 30, 7 and 1 days before a bundle ends; a bundle's end never suspends
       the tenant by itself.
   - name: Exports
     description: >
-      The tenant export (PADR-030): one JSON Lines file per entity type with stable UUIDs, plus a manifest with the
+      The tenant export: one JSON Lines file per entity type with stable UUIDs, plus a manifest with the
       schema version and each file's row count and SHA-256, written in the background and encrypted at rest. Files are
       read only through this API, never through a link. Secrets, keys, session and sign-in material, operational and
       derived data and erased records are never exported.
   - name: Second factor
     description: >
-      The signed-in person's own second factor (PADR-091): an authenticator app (TOTP). Needed today to approve operator
+      The signed-in person's own second factor: an authenticator app (TOTP). Needed today to approve operator
       access, within 10 minutes of a verification on the same session. Any signed-in person; a service client is refused.
       Every answer is `Cache-Control: no-store`.
   - name: Operator access
     description: >
-      Time-limited, read-only access of a platform operator to this tenant (PADR-023). The operator asks through the
+      Time-limited, read-only access of a platform operator to this tenant. The operator asks through the
       platform's operations tool (there is no API route for the request); the tenant's admin approves, denies or
       revokes it here. Access lasts the requested minutes (default 120, at most 480) from the approval and ends by
       itself; while it lasts the operator holds a fixed read-only list of permissions that never includes health
       data, clinical records, sensitive data, revenue or retention holds.
   - name: Service clients
     description: >
-      Machine identities of the tenant (PADR-044, 092). A client registers only a public key, signs a short JWT with its
+      Machine identities of the tenant. A client registers only a public key, signs a short JWT with its
       private key at the token endpoint and gets a 15-minute access token for its own tenant. What it may do is the roles
       it is given. Rotating its key keeps the old key valid for 24 hours; ending that overlap or disabling the client
       stops its tokens at their next request.
   - name: Webhooks
     description: >
-      Addresses that are told about changes (PADR-043, 050): ids, codes and versions only, signed by the Standard Webhooks
+      Addresses that are told about changes: ids, codes and versions only, signed by the Standard Webhooks
       specification. A webhook is a nudge; the change feed is the source of truth, so a receiver that missed one reads
       `GET /v1/changes`.
 
@@ -158,13 +158,15 @@ tags:
     description: >
       A name and a filter spec for one entity type, never materialized rows. Running a saved view means calling
       that entity's own list route with its filters, so every viewer's own permissions and field visibility
-      apply every time (PADR-036); a shared view never shows the creator's rows to another viewer. A private
+      apply every time; a shared view never shows the creator's rows to another viewer. A private
       view is seen only by its owner.
   - name: Changes
     description: >
-      The change feed (PADR-043): IDs, versions and codes only, never field values or free text. A cursor older
+      The change feed: IDs, versions and codes only, never field values or free text. A cursor older
       than the retention window answers 410 `cursor_expired`; restart from a full read through the list routes.
-      One permission (`changes.view`) gates the whole feed; it is not yet filtered per entity type or record.
+      It needs `changes.view`. An entry `created` or `updated` is shown only when the caller may read the record with its other
+      rights. `erased`, `merged` and `removed_from_scope` (ids only) go to every client with the view right of that record
+      type, also when the record was outside its Locations: delete your copy if you have one.
   - name: Scheduling
     description: >
       Configuration of bookable services, resources and Locations: services and who may perform them, resources with
@@ -190,7 +192,7 @@ tags:
       404.
   - name: Workflows
     description: >
-      Tenant automations (PADR-051): a draft is written and edited freely, a publish makes an immutable version the
+      Tenant automations: a draft is written and edited freely, a publish makes an immutable version the
       runs follow, and pause, resume and archive control what may start. Reading needs `workflows.view` tenant-wide;
       writing needs `workflows.manage`, publishing `workflows.publish` (and `workflows.publish_chained` for a workflow
       that may start another). Publishing also needs every permission the workflow's own actions need, so nobody can
@@ -199,7 +201,7 @@ tags:
   - name: Notification types
     description: >
       The five booking notifications - confirmation, reminder, same-day reminder, reschedule notice, cancellation
-      notice - are platform-defined and run as protected system workflows (PADR-062). A tenant sets the wording (an
+      notice - are platform-defined and run as protected system workflows. A tenant sets the wording (an
       approved template), the timing within the platform's bounds and the Locations, and switches each type on from a
       start time T; it never changes the trigger and cannot add a sixth type. Switching on needs the admin's recorded
       confirmation that the old sender of that type is off, and a template Meta classes as marketing is refused. At T
@@ -2756,7 +2758,7 @@ paths:
         Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held
         Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit`
         entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes
-        only; a message body is never a filter. Shared inbox filters (M4-08): `mine` (assigned to the caller),
+        only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller),
         `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply`
         (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired);
         `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
@@ -4703,7 +4705,7 @@ paths:
       summary: Read the signup countries and the hosting country
       description: >
         The countries a clinic may sign up in (ISO 3166 alpha-2 codes; each has a locale pack) and the country its
-        data is hosted in, shown before signup (PADR-060). Public; never cached (`Cache-Control: no-store`).
+        data is hosted in, shown before signup. Public; never cached (`Cache-Control: no-store`).
       security: []
       responses:
         '200':
@@ -4831,9 +4833,9 @@ paths:
       summary: Switch one field-visibility or emergency-access permission on or off for one role
       description: >
         Needs `roles.manage`. Only the three field-visibility (tier) permissions and `break_glass.use` (emergency
-        access, M10-21) can be set here; taking `break_glass.use` away from a role closes its holders' open grants at
+        access) can be set here; taking `break_glass.use` away from a role closes its holders' open grants at
         their next request. The escalation rule
-        and its mirror (PADR-040): the caller must hold the permission to give it or to take it away, and may not
+        and its mirror: the caller must hold the permission to give it or to take it away, and may not
         change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. A
         field-visibility permission cannot be switched on for a role that a service client holds. Every
         refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited
@@ -5079,7 +5081,7 @@ paths:
       summary: Read the tenant's custom-field settings
       description: >
         Needs `custom_fields.manage`. `free_text_default` is the classification a new `text` custom field gets
-        when it is created without an explicit one (PADR-093). A tenant that never wrote a setting reads `normal`,
+        when it is created without an explicit one. A tenant that never wrote a setting reads `normal`,
         version 0, ETag `"0"`. Never cached (`Cache-Control: no-store`).
       responses:
         '200':
@@ -5923,7 +5925,7 @@ paths:
       tags: [Service clients]
       summary: Get an access token for a service client
       description: >
-        The client-credentials grant (RFC 6749 section 4.4) with a signed assertion (RFC 7523 section 2.2, PADR-092). The
+        The client-credentials grant (RFC 6749 section 4.4) with a signed assertion (RFC 7523 section 2.2). The
         client signs a JWT with its own private key: `iss` and `sub` are its `client_id`, `aud` is this endpoint's
         configured URL, `exp` is at most 5 minutes after `iat`, algorithm ES256, EdDSA or RS256 (2048 bits or more). The
         answer is a 15-minute access token for the client's own tenant; it names no permission (the client's grants
@@ -6159,7 +6161,7 @@ paths:
       tags: [Service clients]
       summary: How a service client used the API, per day
       description: >
-        M12-16. Needs `service_clients.manage` and a signed-in staff member. Per UTC day: all calls made with the client's
+        Needs `service_clients.manage` and a signed-in staff member. Per UTC day: all calls made with the client's
         access tokens, answers replayed from an `Idempotency-Key`, calls that used a deprecated route or field, and
         the calls that ended in each stable error code. Token requests are not counted. The counts are kept for 90 days, are
         written about once a minute and are approximate: a restart can lose up to a minute, and a broken connection can count
@@ -6215,9 +6217,9 @@ paths:
       tags: [Service clients]
       summary: Replace the role assignments of a service client
       description: >
-        M10-22. Needs `service_clients.manage` AND one of `roles.manage` or `roles.assign`, a signed-in staff member (a
+        Needs `service_clients.manage` AND one of `roles.manage` or `roles.assign`, a signed-in staff member (a
         service client is refused) and a second factor within the last 10 minutes (403 `second_factor_required`). The escalation
-        rule and its mirror apply as for a person (PADR-040): the caller must hold what it gives and what it takes away;
+        rule and its mirror apply as for a person: the caller must hold what it gives and what it takes away;
         a refusal is 403 `forbidden` and is audited (`access.escalation_denied`). A client is a key, not a person: only
         the `tenant` and `location` scopes, and never the locked Tenant admin role or a role holding an admin-tier
         permission, `members.manage` or `security.manage` (400, error code `admin_role`). A role holding a
@@ -6802,7 +6804,7 @@ paths:
         entity type's named built-in filters (an id or a fixed enum value; 400 otherwise, never free text).
         `field_id`, if given, must resolve to a real field of `entity_type` (400 otherwise) that the CALLER can
         read (403 `filter_not_permitted`, the same check a write or a sort gets, so an archived field fails
-        closed too) and whose type is one PADR-053 allows as a list filter -- `choice`, `number`, `boolean`,
+        closed too) and whose type is one the API allows as a list filter -- `choice`, `number`, `boolean`,
         `date` or `datetime`, never `text` (400 otherwise). The caller becomes the owner.
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
@@ -7217,7 +7219,7 @@ paths:
       tags: [Scheduling]
       summary: List bookable resources
       description: >
-        Needs `scheduling.view`. With the permission for some Locations only, the list holds the resources fixed to those Locations and the people who work at one of them. `location_id` narrows the list. `crm_link` is the setup check of PADR-033: `missing` lists the resources that are neither linked to a Membership nor marked "no CRM user" (a doctor in that state sees no patients, and nobody is told), `linked` those with a Membership, `none` those marked "no CRM user".
+        Needs `scheduling.view`. With the permission for some Locations only, the list holds the resources fixed to those Locations and the people who work at one of them. `location_id` narrows the list. `crm_link` is the setup check: `missing` lists the resources that are neither linked to a Membership nor marked "no CRM user" (a doctor in that state sees no patients, and nobody is told), `linked` those with a Membership, `none` those marked "no CRM user".
       parameters:
         - name: limit
           in: query
@@ -7307,7 +7309,7 @@ paths:
       tags: [Scheduling]
       summary: Change a bookable resource (JSON Merge Patch)
       description: >
-        Needs `scheduling.manage` for the resource's Location (the whole tenant when it has none) and If-Match. The Location of a resource never changes. Changing `membership_id` or `no_crm_user` (the link between a person and their Membership, PADR-033) needs `scheduling.manage` for the whole tenant; a Membership that is unknown, removed, not a staff member or another tenant's answers 400 `bad_request` with errors[] code `unknown_reference`; a Membership already linked to another resource answers 400 `already_exists`; linking a resource to the caller's own Membership answers 403; naming a Membership while the result also has `no_crm_user` true answers 400 `link_conflict`. `422 field_owned_by_external_system` when the Location's bookings are kept in an external system (nothing is stored).
+        Needs `scheduling.manage` for the resource's Location (the whole tenant when it has none) and If-Match. The Location of a resource never changes. Changing `membership_id` or `no_crm_user` (the link between a person and their Membership) needs `scheduling.manage` for the whole tenant; a Membership that is unknown, removed, not a staff member or another tenant's answers 400 `bad_request` with errors[] code `unknown_reference`; a Membership already linked to another resource answers 400 `already_exists`; linking a resource to the caller's own Membership answers 403; naming a Membership while the result also has `no_crm_user` true answers 400 `link_conflict`. `422 field_owned_by_external_system` when the Location's bookings are kept in an external system (nothing is stored).
       parameters:
         - name: id
           in: path
@@ -8419,7 +8421,7 @@ paths:
       summary: The funnel by Location and month
       description: >
         Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month
-        dates (`YYYY-MM-01`), `to` not before `from`, at most 36 months. Read from stored rollups on the primary database:
+        dates (`YYYY-MM-01`), `to` not before `from`, at most 36 months. Read from totals worked out ahead of time, in the primary database:
         `data_as_of` is the oldest transaction time among the rows shown (null when there are none), and a row with
         `pending: true` has a recompute waiting, so its numbers may change. `revenue` (minor units per currency) is
         omitted, never 0, without `revenue.view` for that Location, and it is omitted for everyone while the platform
@@ -8501,7 +8503,7 @@ paths:
         Needs `referral_report.view`; with it for some Locations only, the report covers those. `month` is a
         first-of-month date (`YYYY-MM-01`). Per referrer: counts of enquiries, booked and attended, split new and
         existing patients, on the activity basis. `referrer_id` null is "no referrer". There is no money in it. An open
-        month is read from stored rollups and `data_as_of` is the oldest recompute shown (null when there is no data); a
+        month is read from totals worked out ahead of time and `data_as_of` is the oldest recompute shown (null when there is no data); a
         closed month is frozen with the IDs that made it and `data_as_of` is when it was closed. `adjustments` are the
         +1 / -1 changes that earlier closed months pushed into this one, summed per group. The patient list behind a count opens through
         the normal Inquiry list.
@@ -8715,10 +8717,10 @@ paths:
         Needs `reports.view`. One answer for the day-one queues: the Unite sync's `needs_attention`, `missing` and
         `possible_rebooking` (and `sync_other` for every other open kind), leads that need attention
         (`lead_attention`), form answers no mapping takes (`unmapped_answers`), threads held because the sender could not
-        be identified (`unresolved_identity`, by the caller's Locations), dead work items by who owns the dead letter
+        be identified (`unresolved_identity`, by the caller's Locations), jobs that failed for good, by who has to act
         (`dead_clinic_needs_attention` with `integrations.view`, `dead_tenant_admin` with `integrations.manage`; the
-        platform's own dead letters are never in a tenant's answer) and `import_review`, which says `not_available` until
-        import tooling exists. The sync, lead, unmapped and dead-item queues need `integrations.view` for the whole tenant,
+        platform's own failed jobs are never in a tenant's answer) and `import_review`, which says `not_available` until
+        import tooling exists. The sync, lead, unmapped and failed-job queues need `integrations.view` for the whole tenant,
         as the lists they point to do. A queue the caller may not open is absent, never a zero. `count` is the number of items the caller
         may open (a held record is never counted for someone who may not see it), `capped` means at least that many,
         `oldest_at` is when the oldest arrived, and `path` is the API path of the list (null where no cross-list exists).
@@ -9235,7 +9237,7 @@ paths:
       summary: Bind a Location to a Unite clinic
       description: >
         Needs `integrations.manage` for the whole tenant. From then on the Location's bookings belong to Unite. A switch
-        is a planned cutover (PADR-061): refused with 400 `bad_request`, error code `live_bookings_exist`, while the
+        is a planned cutover: refused with 400 `bad_request`, error code `live_bookings_exist`, while the
         Location still has live Scheduling bookings (booked and ending in the future). A Location that already has an
         active booking connection, or a clinic already bound on this connection, is 400 with the error code
         `already_bound`. Polling of the Location starts at once.
@@ -9683,7 +9685,7 @@ paths:
       tags: [Integrations]
       summary: The connection checklist
       description: >
-        Needs `integrations.view`. Every Gallabox setting that must be off for the number (PADR-081 item 9) and whether
+        Needs `integrations.view`. Every Gallabox setting that must be off for the number and whether
         the tenant admin has confirmed it; `complete` when all are confirmed.
       parameters:
         - name: id
@@ -9941,7 +9943,7 @@ paths:
       tags: [Integrations]
       summary: Contact-time windows and the tenant default
       description: >
-        Needs `integrations.view`. PADR-035: deferrable messages wait for the recipient's preferred window; replies and
+        Needs `integrations.view`. Deferrable messages wait for the recipient's preferred window; replies and
         transactional messages never wait. Each Location's morning, afternoon and evening (minutes after local midnight in
         the Location's time zone; defaults 09:00-12:00, 12:00-17:00, 17:00-20:00) and the default for a Contact with no
         preference of their own.
@@ -11064,7 +11066,7 @@ components:
         hosting_country:
           type: string
           pattern: '^[A-Z]{2}$'
-          description: The ISO 3166 alpha-2 code of the country the clinic's data is hosted in (PADR-060).
+          description: The ISO 3166 alpha-2 code of the country the clinic's data is hosted in.
     SignupStartRequest:
       type: object
       required: [email, clinic_name, country]
@@ -11129,7 +11131,7 @@ components:
           enum: [sensitive_data.view, health_data.view, clinical_record.view, break_glass.use]
           description: >
             One of the three field-visibility (tier) permissions, or `break_glass.use` (emergency access to one
-            Contact the holder does not otherwise see, time-limited and audited; M10-21, PADR-033).
+            Contact the holder does not otherwise see, time-limited and audited).
         granted:
           type: boolean
           description: true gives the permission to the role, false takes it away.
@@ -11156,7 +11158,7 @@ components:
           type: string
           enum: [tenant, location, treating_doctor]
           description: >-
-            `treating_doctor` (M2-08): the permission applies to the Contacts that the Resources linked to this
+            `treating_doctor`: the permission applies to the Contacts that the Resources linked to this
             Membership treat (`location_id` is null).
         location_id: { type: [string, 'null'], format: uuid }
     Member:
@@ -11216,7 +11218,7 @@ components:
                 required: [role_id, scope_type]
                 additionalProperties: false
                 description: >-
-                  The patients the person's own Resources treat (M2-08, PADR-033). The caller may give it for a
+                  The patients the person's own Resources treat. The caller may give it for a
                   permission they hold tenant-wide or as a treating doctor themselves; every other rule of this route
                   (escalation, last admin) is unchanged.
                 properties:
@@ -11378,7 +11380,7 @@ components:
           type: [string, 'null']
           pattern: '^[a-z][a-z0-9_]{0,63}$'
           description: >
-            The location label the operator gave when asking (M10-03), or null when none was given. SELF-DECLARED and
+            The location label the operator gave when asking, or null when none was given. SELF-DECLARED and
             NOT VERIFIED: a policy label the operator typed, not a network check; treat it as a claim, never as proof.
     OperatorAccessRequestList:
       type: object
@@ -11578,7 +11580,7 @@ components:
           type: array
           minItems: 1
           maxItems: 2
-          description: The current key first, then a replaced key that still signs.
+          description: The current key first, then a replaced key that still signs. Empty when the service client is disabled.
           items: { $ref: '#/components/schemas/WebhookKey' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time, description: 'The last change by a person or a client.' }
@@ -12179,7 +12181,7 @@ components:
         value: { type: string, description: 'E.164 for a phone; lower case for an e-mail.' }
         display: { type: string, description: "A phone written the way people write it in the Contact's Location country." }
         primary: { type: boolean }
-        shared: { type: boolean, description: 'More than one active Contact uses this point (worked out, never stored).' }
+        shared: { type: boolean, description: 'More than one active Contact uses this point (worked out, never stored). It can change through another Contact, and then this Contact gets no entry in the change feed.' }
     Contact:
       type: object
       required: [id, name, date_of_birth, is_minor, preferred_language, location_id, contact_points, custom_fields, version]
@@ -12638,7 +12640,7 @@ components:
         assignee_membership_id:
           type: [string, 'null']
           format: uuid
-          description: The staff member the thread is assigned to (M4-08).
+          description: The staff member the thread is assigned to.
         last_message_at: { type: [string, 'null'], format: date-time }
         last_message_direction: { type: [string, 'null'], enum: [inbound, outbound, null] }
         window_open:
@@ -12692,7 +12694,7 @@ components:
           type: string
           enum: [queued, accepted, sent, delivered, read, failed]
           description: >
-            A staff reply's delivery state (M4-08): `queued` (waiting for or in its send), `accepted` (the provider
+            A staff reply's delivery state: `queued` (waiting for or in its send), `accepted` (the provider
             took it), then the provider's `sent`, `delivered`, `read` (never moving backwards), or `failed` (refused,
             failed on delivery, or expired). Omitted for inbound messages, for a message with no send attempt, and
             while the outcome of a send is unknown (it may have reached the person: it is not shown as failed).
@@ -12931,7 +12933,7 @@ components:
           maxLength: 40
           description: |
             A phone in any format the front desk types: the trailing digits (6+), or a whole number in the local format
-            of one of the tenant's Locations ("050 123 4567") or the international one ("+971 50 123 4567", "0091 ...").
+            of one of the tenant's Locations ("050 ...") or the international one ("+971 50 ...", "0091 ...").
         external_ref: { type: string, maxLength: 100, description: An exact External Reference value. }
         external_ref_scope:
           type: string
@@ -13240,7 +13242,7 @@ components:
         resource_type_id: { type: [string, 'null'] }
         membership_id:
           type: [string, 'null']
-          description: The Membership of the person this resource is (PADR-033); null for a thing or an unlinked person. Their patients are found through it.
+          description: The Membership of the person this resource is; null for a thing or an unlinked person. Their patients are found through it.
         no_crm_user:
           type: boolean
           description: True when the person explicitly has no CRM user; never true together with `membership_id`.
@@ -14624,7 +14626,7 @@ components:
         system_type:
           type: [string, 'null']
           description: >
-            Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system
+            Which notification type this workflow is, or null for an ordinary one. A protected system
             workflow is read here but changed only on the notification-type routes.
     # Spelled out, not `allOf` with WorkflowSummary: that schema is `additionalProperties: false`, and inside an
     # allOf branch that keyword sees only its own branch's properties, so `definition`, `draft` and `run_counts`
@@ -14647,7 +14649,7 @@ components:
         system_type:
           type: [string, 'null']
           description: >
-            Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system
+            Which notification type this workflow is, or null for an ordinary one. A protected system
             workflow is read here but changed only on the notification-type routes.
         definition:
           oneOf:
@@ -14772,7 +14774,7 @@ components:
         caps:
           type: object
           description: >
-            The platform's own safety limits on an automation (PADR-051 `05d` 106-112, `05e` 12.1). Platform
+            The platform's own safety limits on an automation. Platform
             operations only: no tenant can raise them. Read so a screen can say what they are before someone
             publishes, instead of repeating numbers that only change on a deploy.
           required: [max_steps, breaker_fixed_cap_per_hour, new_workflow_days, per_conversation_per_hour_per_workflow, per_conversation_per_day]
@@ -14785,7 +14787,7 @@ components:
             new_workflow_days: { type: integer, description: 'How many days an automation counts as new.' }
             per_conversation_per_hour_per_workflow:
               type: integer
-              description: 'Marketing messages one automation may send to one conversation in an hour (a transactional send is exempt, PADR-088).'
+              description: 'Marketing messages one automation may send to one conversation in an hour (a transactional send is exempt).'
             per_conversation_per_day:
               type: integer
               description: 'Automated messages one conversation may receive in a day, across every automation.'
