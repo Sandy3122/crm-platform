@@ -1284,4 +1284,4 @@ Owner decisions recorded:
 126. **M12-06a in review (branch `m12-06a-export-booking-settings-access`; no migration).** The export (format 5) also holds the doctor, room and slot of
     each visit, hours and rules, the settings, and who had emergency or operator access. A load brings a visit back together with its slot, never makes
     the sign-in rule or the IP list looser, and never loads an old access. A visit whose time was given away meanwhile is kept, marked and listed.
-    Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 9 to 11 in the task file).
+    Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 10 to 12 in the task file).
