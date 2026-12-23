@@ -308,6 +308,17 @@ export const NAV: NavItem[] = [
           ),
         ],
       },
+      {
+        id: 'developers',
+        label: m('nav.developers', 'Developers'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'developers',
+        children: [
+          page('webhooks', 'webhooks', m('nav.webhooks', 'Webhooks'), 'webhooks.manage'),
+          page('api-usage', 'api-usage', m('nav.apiUsage', 'API usage'), 'service_clients.manage'),
+        ],
+      },
     ],
   },
   {
