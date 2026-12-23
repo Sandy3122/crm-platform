@@ -3,7 +3,8 @@ export { type AddressRefusal, auditedHost, type CheckedAddress, checkWebhookAddr
 export { type WebhookDeliveryAlert, webhookDeliveryAlert } from './alert.ts';
 export { ensureWebhookSenders, type WebhookSender, webhookDeliverKind } from './deliver.ts';
 export * from './endpoints.ts';
-export { fanOutChanges, WEBHOOK_DELIVER_KIND } from './fan-out.ts';
+export { fanOutOrQueue, WEBHOOK_DELIVER_KIND, WEBHOOK_FAN_OUT_KIND } from './fan-out.ts';
+export { webhookFanOutKind } from './fan-out-again.ts';
 export {
   type NewWebhookKey,
   newWebhookKey,

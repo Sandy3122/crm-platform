@@ -20,6 +20,8 @@ export interface WebhookDeliveryAlert {
   broke(info: At & { code: string }): void;
   /** a record type nobody gave a visibility rule */
   typeWithoutRule(info: At & { type: string }): void;
+  /** deliveries of numbered entries could not be made; they are tried again, or (`dead`) no longer */
+  fanOutFailed(info: { tenantId: string; workItemId: string; errorCode: string; dead: boolean }): void;
   /** a sender ended in the dead letters; the hourly pass brings it back */
   senderDied(info: { tenantId: string; workItemId: string; errorCode: string }): void;
 }
@@ -51,6 +53,16 @@ export function webhookDeliveryAlert(logger: Logger, metrics: MetricsRegistry): 
     typeWithoutRule(i) {
       faults.inc({ kind: 'type_without_rule' });
       line(i).error('feed.type_without_rule', { ...endpoint(i), reason_code: i.type });
+    },
+    fanOutFailed({ tenantId, workItemId, errorCode, dead }) {
+      faults.inc({ kind: dead ? 'fan_out_dead' : 'fan_out' });
+      logger
+        .with({ tenantId, correlationId: workItemId })
+        .error(dead ? 'webhook.fan_out_dead_lettered' : 'webhook.fan_out_failed', {
+          ref_type: 'work_item',
+          ref_id: workItemId,
+          error_code: errorCode,
+        });
     },
     senderDied({ tenantId, workItemId, errorCode }) {
       died.inc();
