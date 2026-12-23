@@ -846,7 +846,8 @@ export interface ContactReach {
 
 /**
  * "This Contact is in the caller's reach" as a condition on a Contact's id and Location columns (names as the statement
- * knows them, such as `c.id`). The one place the rule is written: the list, and the `shared` hint, both use it.
+ * knows them, such as `c.id`). The list and the `shared` hint both use it. It is the SQL form of `readableAmong` (reach.ts,
+ * without break-glass): the rule exists twice, and `test/contact-reach-twice.test.ts` fails when only one of them changes.
  * Only for a reach that is not `'all'`.
  */
 export function inReach(tx: TenantTx, reach: ContactReach, idColumn: string, locationColumn: string) {
@@ -865,8 +866,8 @@ export function inReach(tx: TenantTx, reach: ContactReach, idColumn: string, loc
 
 /**
  * Of these Contacts' phones and e-mails, which does ANOTHER active Contact use that the caller may see (`inReach`, not on
- * hold)? Keys are `contactId:pointId`. One statement, and each (Contact, point) stops at its first match, so a number
- * that thousands of Contacts share costs no more than one that two do.
+ * hold)? Keys are `contactId:pointId`. One pass in SQL, each (Contact, point) stopping at its first match; only page-sized
+ * results leave the database, however many Contacts share a number.
  */
 export async function pointsUsedByOthersInReach(
   tx: TenantTx,

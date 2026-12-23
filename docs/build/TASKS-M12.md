@@ -1824,7 +1824,10 @@ scope". PADR-029 (05b:308): a held Contact is visible only to a role with its ow
 
 All in `test/contact-shared-in-sight.test.ts`, through the list and the single read; the first three failed on the old code.
 
-Built: `pointsSharedInSight` (`src/modules/contact/reach.ts`) asks the one existing rule, `readableAmong`. `GET /v1/contacts` and `GET /v1/contacts/{id}` use it.
+Built: `pointsSharedInSight` (`src/modules/contact/reach.ts`) works out `shared` in SQL (`pointsUsedByOthersInReach`, with `inReach`, the same Location and treating parts as the list). `GET /v1/contacts` and `GET /v1/contacts/{id}` use it.
+**The visibility rule now exists twice:** `readableAmong` (TypeScript) and `inReach` (SQL). `test/contact-reach-twice.test.ts` ties them together: for seven kinds of caller (whole clinic, one Location, treating doctor, doctor plus Location,
+service client, emergency access, no right) and five kinds of Contact (at the Location, at another Location, without a Location, on hold, merged away) the list, `readableAmong` and the `shared` read must name the same Contacts, and the ones written down in the test.
+Whoever changes one rule changes the other, or that test fails.
 The two searches never answered `shared`, so they no longer work it out. Sending, incoming messages, Unite and erasure count over the whole clinic as before.
 Contract: only descriptions changed. The meaning changed, so the partner changelog has a point.
 Price: staff of one Location lose the hint "Another contact uses this phone" when that Contact is at another Location or on hold.
