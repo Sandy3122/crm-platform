@@ -29,9 +29,11 @@ question fails too, the gauge keeps its last value.
 3. Still slow: check that the setting `jit=off` of the dispatcher arrives. Both checks only read:
    - Open a session with the worker's own options, at the same address as the worker (so through the same pooler, if there is one), as
      `crm_dispatcher`: `PGOPTIONS='-c jit=off' psql ...`, then `show jit`. It must say `off`. `on`, or a refused connection: something in between
-     does not pass the connection's `options` on (PgBouncer does not, unless configured for it).
-   - In that session ask for the plan of the claim. Its text is in the database's log under the cancelled statement (`STATEMENT:`),
-     with `$1`, `$2` in it; else in `src/platform/work/claim-query.ts`. Put `explain (generic_plan)` before it. The plan must have no part `JIT`.
+     does not pass the connection's `options` on (PgBouncer does not, unless configured for it). This is the check of the setting.
+   - The plan of the claim, asked for in that session, shows why it is slow (cost, whole-table reads). It says nothing about the setting: with
+     `jit` off a plan never has a part `JIT`. Put `explain (generic_plan)` before the text of the claim. The text is in
+     `src/platform/work/claim-query.ts`: write `$1`, `$2` and so on in place of each `${...}`, no values needed. The database's log should also have it under the cancelled statement (`STATEMENT:`), but that way
+     has not been tried.
    **Never `explain analyze` the claim, not even in a transaction that is rolled back.** It really runs the claim: the
    items are taken, and wait for the end of their lease; rolled back, they are still locked meanwhile.
 4. `econnrefused`, `57p01`, `57p03` or `53300`: the database is away, restarting, or has no free connection. The worker goes on by itself.
