@@ -121,15 +121,18 @@ Without `--confirm` it checks everything and prints how many records it would lo
   refuse it (`live_bookings_exist`) while a visit is still to come, but later it no longer does (see "Somebody made a new connection" below). Do this, still in the maintenance:
   1. Get the clinic's Unite keys. Write them into a file as for a move (2c), with the connection's id from the `CHECK` line.
   2. `npm run ops:move-connections -- connect-unite --from <id> --to <id> --operator <you> --ticket <OPS-1234> --keys --confirm < <keys file>`, with the **same clinic** twice.
-     It makes the connection again under its old id, from the export that was restored. It says `NOT bound: its visits are here without their links`: right so far.
-     When only the Location was lost, no keys are needed, and it is bound at once: go on with step 5.
+     It makes the connection again under its old id, from the export that was restored. Then read what it says about each Location:
+     - `bound`: every visit here is tied to Unite already (only the Location was lost; no keys are needed then), or it has no visit of the last 30 days and none ahead. Go on with
+       step 3 all the same: it brings the older links, the maps and the open items.
+     - `NOT bound: its visits are here without their links`: right so far. Bound now, Unite would bring these visits a second time.
   3. The **same restore** again. It ties each visit to its appointment.
-  4. The command of step 2 again. It must say that the Location is bound.
+  4. Was it `NOT bound`? The command of step 2 again. It must say that the Location is bound.
   5. `read-unite` (2b), `set-up-reminders` (3), then the reopening.
   **Somebody made a new connection** after the reopening, when no visit was ahead: the past visits of the last 30 days are then in the calendar twice, at the same time with
   the same person. **No patient gets a message about them**, and Unite is not changed. One of the two follows Unite; the other stays as it was at the loss. Neither can be
   taken away in the program. Tell the clinic: visit and no-show numbers of those 30 days are too high, and corrections are made in Unite. New visits come once.
-  `not_restored`: no restore has finished in this maintenance; do that first. `NOT bound: another Location here has this Unite clinic`: somebody bound it elsewhere since; ask the
+  `not made again: its Locations are on another connection now`: nothing to do for that one; do not type its keys.
+  `not_restored`: no restore of this clinic's own export has finished in this maintenance; do that first. `NOT bound: another Location here has this Unite clinic`: somebody bound it elsewhere since; ask the
   clinic which Location is right. If the clinic has left Unite for good, skip all this and accept the Location at the reopening (section 4).
 - **Invoices and closed months.** `closed months ... not those of the export`: the numbers here were kept, because the clinic may have paid by them. Tell the clinic which months.
   `invoices that are here without their visit`: they count in no report by visit.

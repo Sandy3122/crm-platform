@@ -185,6 +185,12 @@ if (args.keys) {
 
 // ---- what the answers mean ---------------------------------------------------------------------------------------------------
 
+const UNITE_SAYS = {
+  ready: 'can be connected',
+  keys_needed: 'keys are needed (--keys)',
+  connected: 'connected',
+  replaced: 'not made again: its Locations are on another connection now, or were taken off Unite',
+} as const;
 const HINTS: Readonly<Record<string, string>> = {
   same_tenant: '--from and --to are the same tenant.',
   sandbox_tenant: 'One of the two is a sandbox of a partner. A sandbox is never moved.',
@@ -217,7 +223,7 @@ const HINTS: Readonly<Record<string, string>> = {
   service_missing:
     'The fallback service of this Unite connection is not here. Run the same move or restore again.',
   not_restored:
-    'Nothing was restored into this clinic in this maintenance. For a move, --from is the old clinic and --to the new tenant.',
+    'No export of this very clinic was restored into it in this maintenance. For a move, --from is the old clinic and --to the new tenant.',
   work_in_flight:
     'A worker still holds work of the clinic (a message may be on its way). Run the command again in a few minutes (after a worker died: about 20).',
 };
@@ -298,16 +304,14 @@ try {
           : 'The old clinic has no Unite connection. Nothing to do.',
       );
     for (const c of r) {
-      console.log(
-        `unite ${c.id}: ${c.connection === 'keys_needed' ? 'keys are needed (--keys)' : c.connection === 'ready' ? 'can be connected' : 'connected'}`,
-      );
+      console.log(`unite ${c.id}: ${UNITE_SAYS[c.connection]}`);
       for (const l of c.locations) if (l.outcome !== 'not_tried') say('  location', l.id, l.outcome);
     }
     if (!actor.confirm) console.log(DRY);
     else if (
       r.some(
         (c) =>
-          c.connection !== 'connected' ||
+          (c.connection !== 'connected' && c.connection !== 'replaced') ||
           c.locations.some((l) => l.outcome !== 'bound' && l.outcome !== 'already_bound'),
       )
     )
