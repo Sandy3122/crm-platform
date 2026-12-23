@@ -1043,6 +1043,10 @@ describe('the connections that only hold history (M12-04)', () => {
       'platform.unite_visit_type_map',
       'platform.sync_attention_item',
       'platform.external_operation',
+      // a person's number in Unite
+      'contact.external_ref',
+      // one row, which the new clinic has from its first day and keeps: looked at below
+      'platform.field_settings',
     ];
     const missing = (from: Row[], here: Row[]) => {
       const known = new Set(here.map((r) => r.key));
@@ -1051,6 +1055,14 @@ describe('the connections that only hold history (M12-04)', () => {
     const cameTo = (table: string) => missing(moved[table] ?? [], own[table] ?? []);
     expect(filled.filter((table) => !HISTORY.includes(table) && cameTo(table).length === 0).sort()).toEqual(
       staysBehind.sort(),
+    );
+    const freeText = await root.query<{ free_text_default: string }>(
+      'select free_text_default from platform.field_settings where tenant_id = any($1::uuid[])',
+      [[s.tenantId, to]],
+    );
+    expect(freeText.rows).toHaveLength(2);
+    expect(new Set(freeText.rows.map((r) => r.free_text_default)).size).toBe(
+      report.attention.field_default_differs || report.attention.field_default_stricter ? 2 : 1,
     );
     // no group arrived in part, row by row. A row may be missing only when the new clinic had one of the same name itself (a starter)
     const lost = filled
