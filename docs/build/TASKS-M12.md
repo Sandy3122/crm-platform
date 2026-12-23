@@ -129,6 +129,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 12 | Two acceptance criteria of M12-06a have other words than planned. Recommended: accept | M12-06a, **open** | The task entry shows the old and the new words and why |
 | 13 | A visit first found in Unite after a restored clinic reopened: (a) when all its reminders wait, no item for staff; it stands only in the operator's list `unite-changes`; (b) an item for each such visit | M12-02c, part 2, **open**, blocks no task. Recommended: (a), built so | The patient gets the reminder but no confirmation message. (b) tells the clinic of each one, but after a restore that can be many items that need nothing |
 | 14 | The shell's **Lock** button does nothing yet (`apps/web/src/components/layout/sidebar.tsx`: an empty handler, waiting for the PIN decision). A visible button that does nothing can make staff think the screen is locked. Suggested: hide it until lock-and-switch exists | M12-25c (found in the UI review; not changed in that task) | Sign-out, tenant switch and an ended session do empty what a sheet holds (the pasted key included); only Lock does not exist |
+| 15 | PADR-100 (`05f` section 35): the export a move needs is made in maintenance, and maintenance holds all other work except a short named list; the move's copy counts in the daily export limit but is never refused because of it | M12-02d (yes, 2026-12-23) | Changes between the export and the freeze were lost in a move, in silence. The accepted text of maintenance held every job |
 | 16 | May a person who was erased be entered again on purpose with `POST /v1/contacts`? Recommended: staff yes, because the person may come back as a new patient; a partner program is refused | M12-02f review, **open**, blocks no task | The route has no erasure check, in every clinic. Unite, lead ads and forms are checked. Not built: a refusal for programs changes what the API answers |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
@@ -625,7 +626,7 @@ Found while building:
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02d A move uses an export made after the source was frozen for the move
-Status: todo · Depends on: M12-02c · Migration: no (to be confirmed) · Decisions: PADR-021, 030, 074
+Status: in progress 2026-12-23 (Claude Code; branch `m12-02d-freeze-lock`; part 1 of 2, a complete freeze, done 2026-12-23: isolation audit and independent review passed) · Depends on: M12-02c · Migration: no · Decisions: PADR-021, 030, 074, 100 (pull request 2)
 Why: today an export can only run before maintenance starts, so every change between the export and the start of maintenance is
 lost in a move, in silence. Found while preparing M12-02a.
 Finding, checked in the code on 2026-12-22: `tenant.export` and its cleanup declare `maintenance: 'hold'` (`export/kind.ts` 105,
@@ -646,8 +647,41 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
   exported from M12-04 on; until then the opt-out is taken from the live source, M12-02c.)
 - [ ] An export and a restore into the same tenant never run together. A restore in place still accepts an older export.
 - [ ] A person whose rights were removed while the export ran gets no result; another tenant's export id is refused.
-- [ ] Small follow-up from M12-04: a source whose offboarding was requested before maintenance is refused as `offboarding_started`, before the
+- [x] Small follow-up from M12-04: a source whose offboarding was requested before maintenance is refused as `offboarding_started`, before the
   target is claimed. Today it is refused as `source_live`, which names the wrong cause, and the target is already claimed.
+  (F "refused as offboarding_started", "requested after the first look")
+
+F = `test/freeze-lock.test.ts`. **Pull request 1** (no migration, no change of the API contract) makes the freeze complete. The points still open need the export inside
+maintenance, which is pull request 2. Until that is merged, a change made between the export and the freeze is still lost in a move, and no real clinic is moved.
+- **What was wrong.** A request read "not in maintenance", and could save after maintenance had begun. Now a request of the staff or of a service client that maintenance refuses holds the
+  clinic's lifecycle lock (shared) from its first statement to its commit, so a freeze begins before it or after it. An invite link and the WhatsApp webhook do the same.
+  This is the half of "a write in progress is in the export" that is about staff. The half about work items is pull request 2. (F "a write that is open when maintenance begins")
+- **What still writes without the lock, and why that is safe.** The webhook of Meta leads: it only stores the entry, which is in no export; its processing is held in maintenance, and a move names what is left
+  (`entries_left_behind`). Sign-out, a switch of the clinic and the second factor: maintenance allows them, and they write only sign-in data, which no export holds. The operator commands `clear-ip-allowlist`,
+  `reset-second-factor`, `register-client` and `set-plan`: the operator runs them, one at a time, and does not run them during a move.
+- **A WhatsApp notice that arrives in maintenance** ("delivered", "failed") was applied at once: a failed one made a staff Task in a clinic that, after a move, nobody opens again. Now it is kept as an inbox entry
+  (ids, a status and a time; no number, no text), WhatsApp gets the same answer, and it is applied once when the maintenance ends, also after a restore in place. In a move a failed message that was promised to a
+  patient puts its visit on the call list (`message_failed_in_old_clinic`); without a coming visit it is printed by id with its visit, and must be accepted like an unread message. One that comes after the reminders
+  step stops the opening (`messages_since_reminders`). It is no message of a patient, so an export does not count it as waiting. It is cleared after 30 days like a message. In a moved-out clinic one
+  that was never processed is cleared only after its offboarding was asked for, because that is refused until the new clinic has opened. (`test/m4-composition.test.ts` "M12-02d", `test/reminders-set-up.test.ts` "a message of the clinic that did not arrive", `test/raw-message-purge.test.ts`)
+- **The backfill of role templates** skips a clinic in maintenance and names it, in the dry run too. (`test/ops-backfill-role-templates.test.ts`)
+- **What the lock costs a write request**, measured 2026-12-23 on the development machine while other tests ran (small write through the real API and PostgreSQL 18, half with the lock and half without, mixed):
+  on a busy Mac with the database on the same machine:
+  one after another 10.9 ms before, 11.3 ms after (median of 1,500 each; the slowest 5 % from 14.0 and 14.4 ms). Ten at once: 20 to 26 ms before, 21 to 29 ms after, with no steady difference above the noise.
+  In production it is one more round trip to the database for each write, plus the wait behind a command: at most about 5 seconds in all, for that clinic only.
+- **No command waits without an end.** New writes of a clinic stand behind a command that waits for the lock alone. So a command waits 2 seconds, lets the others through for one second, tries once more, and is
+  then refused as `waited_too_long`. Of `end-maintenance` the first half may be written by then: it says so, and the same command finishes the opening.
+  Every other refusal of the second half says it too, and never "Nothing changed". A read of Unite before the opening that waited too long names its Location `waited_too_long`. When step 3 of an offboarding waited
+  too long, one retired row of its export stays; the next run makes a new one. (F "a command that waited too long")
+- **A load does not begin or go on beside an export of the same clinic** (`export_running`). This pull request looks from the side of the load only; the side of the export follows in pull request 2. It is asked in the dry run, and under the locks before every batch. A dead worker is waited for until its lease and 15 minutes are
+  over. An ordinary export is not started in maintenance, so looking from the side of the load is enough today. A restore in place takes an older
+  export as before. (F "a load and an export of the same clinic")
+- Found: a clinic whose offboarding was requested cannot be put in maintenance at all (the database refuses it). So "put it in maintenance first" was no way out for it.
+- Lock order where one transaction takes several: load lock, lifecycle lock, other advisory locks, rows. The freeze of an offboarding and a request that renews its session: tested in both orders, no deadlock.
+- **It also closes a part of the known limit of M12-02f** (an erasure already running when maintenance begins; the limit is written in the entry of M12-02f, on its branch, not in `main` yet).
+  Closed for the request itself: every write request takes the lock before it reads the mode. Not closed here: an erasure work item claimed before the freeze. That is pull request 2.
+- [ ] **Follow-up, open** (found by the isolation audit, 2026-12-23): WhatsApp can report a failure of the old clinic's message only after `release-connections`. The old clinic does not get it any more, and the
+  new one cannot match it, because an export does not hold `provider_message_id`. So nobody is told. Choose: export that id, or match the notices of moved messages. Until then the runbook says it.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one

@@ -49,6 +49,7 @@ import {
   exportFolder,
   MANIFEST_NAME,
   readExport,
+  TENANT_EXPORT_KIND,
   WAITING_CHANNELS,
   type WaitingMessages,
 } from '../export/core.ts';
@@ -68,7 +69,7 @@ import {
   tenantStateAndMode,
 } from '../tenancy/restore-marker.ts';
 import { recordVisitsLoaded } from '../unite/after-restore.ts';
-import type { WorkRegistry } from '../work/index.ts';
+import { type WorkRegistry, workInProgress } from '../work/index.ts';
 import { copyErasures, erasuresOfSource, refuseErasuresLeft } from './carry-erasures.ts';
 import {
   byDue,
@@ -283,6 +284,9 @@ async function checkTenants(
   // M12-19: made-up records never go into a clinic, and a clinic's records never into a partner's sandbox
   if (r.mode === 'move' && (from?.kind !== 'standard' || to?.kind !== 'standard'))
     throw new RestoreRefused('sandbox_tenant');
+  // M12-02d: before the target is claimed, and by its own name: a clinic that is being offboarded could never be marked as moved
+  if (r.mode === 'move' && from && !from.movedTo && from.offboardingStep !== null)
+    throw new RestoreRefused('offboarding_started');
   // maintenance exists only while active (M11-08), and the provisioning role marks only an active tenant
   if (target.state !== 'active' || target.mode !== 'maintenance')
     throw new RestoreRefused('not_in_maintenance');
@@ -296,6 +300,7 @@ async function checkTenants(
         ? 'cancel_unfinished'
         : 'moved_out',
     );
+  await db.withTenant(r.target, (tx) => refuseBesideExport(tx, clock));
   if (r.mode !== 'move') return null;
   if (!from || !to) throw new RestoreRefused('unknown_tenant');
   if (from.movedTo && from.movedTo !== r.target) throw new RestoreRefused('source_moved');
@@ -349,7 +354,7 @@ async function refuseUsedTarget(
  * identical rows written at the same moment pass it and fail on the table's next unique key (23505). Always taken first
  * and only here, so whoever waits for it holds nothing another transaction could want.
  */
-async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
+async function holdMaintenance(tx: TenantTx, tenantId: string, clock: Clock): Promise<void> {
   await loadLocks(tx, tenantId);
   const now = await tx.db
     .selectFrom('platform.tenant')
@@ -360,6 +365,15 @@ async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
   if (now.moved_to) throw new RestoreRefused('move_cancelled'); // sealed since the first check
   // M12-02c: the opening has checked what was here; the row that ends the maintenance is written a moment after it
   if (await openingBegun(tx)) throw new RestoreRefused('opening_begun');
+  await refuseBesideExport(tx, clock);
+}
+
+/**
+ * M12-02d: never beside an export of the same tenant, which reads page by page. An ordinary one is not claimed in maintenance, so
+ * only one that began before it can still be running: asked at the start for the answer, and under the locks for every batch.
+ */
+async function refuseBesideExport(tx: TenantTx, clock: Clock): Promise<void> {
+  if (await workInProgress(tx, TENANT_EXPORT_KIND, clock.now())) throw new RestoreRefused('export_running');
 }
 
 async function loadLocks(tx: TenantTx, tenantId: string): Promise<void> {
@@ -625,7 +639,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   let runMark: RestoreRunMark | null = null;
   if (r.confirm)
     runMark = await db.withTenant(r.target, async (tx) => {
-      await holdMaintenance(tx, r.target);
+      await holdMaintenance(tx, r.target, deps.clock);
       return beginRestoreRun(tx, { runId: correlationId, exportId: r.exportId, sourceTenantId: r.source });
     });
   /** the erased records met (ledger record ids); counted, never reported */
@@ -681,7 +695,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       // the clinic can be opened in between. The rows then stay (they can do nothing), and the load stops here or begins again.
       const stillAllowed = () =>
         db.withTenant(r.target, async (tx) => {
-          await holdMaintenance(tx, r.target);
+          await holdMaintenance(tx, r.target, deps.clock);
           if (runMark) runMark = await stillThisRun(tx, runMark);
         });
       await loading(sink.entity, () =>
@@ -765,7 +779,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           written += keep.length;
           return;
         }
-        await holdMaintenance(tx, r.target);
+        await holdMaintenance(tx, r.target, deps.clock);
         const ctx: LoadCtx = {
           move,
           inserted: insertedIds,
@@ -877,13 +891,15 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       }
       if (await db.withTenant(r.source, (tx) => erasedSinceLoaded(tx, loadedSenders)))
         throw new RestoreRefused('source_erased_during_move');
-      carried = await copyErasures(db, r, erasureKeys(), erasures, (tx) => holdMaintenance(tx, r.target));
+      carried = await copyErasures(db, r, erasureKeys(), erasures, (tx) =>
+        holdMaintenance(tx, r.target, deps.clock),
+      );
       await refuseErasuresLeft(db, r);
     }
     // the derived data, once, after the last batch: in one target transaction under the maintenance check
     if (rebuilds.length > 0)
       await db.withTenant(r.target, async (tx) => {
-        await holdMaintenance(tx, r.target);
+        await holdMaintenance(tx, r.target, deps.clock);
         for (const rb of rebuilds) {
           await rb.run(tx, { registry: deps.registry, clock: deps.clock, correlationId, move });
           rebuilt.push(rb.name);

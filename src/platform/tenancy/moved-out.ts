@@ -18,7 +18,7 @@ import { type AuditValue, audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
-import { lifecycleLock } from './lifecycle-lock.ts';
+import { lifecycleLock, withSecondTry } from './lifecycle-lock.ts';
 import type { TenantKind } from './outside.ts';
 
 export interface MoveMark {
@@ -108,33 +108,35 @@ async function write(
     data?: Record<string, AuditValue>;
   },
 ): Promise<boolean> {
-  return db.withProvisioner(i.tenantId, async (tx) => {
-    await lifecycleLock(tx, i.tenantId, 'exclusive');
-    const r = await sql<{ mode_changes: number }>`
+  return withSecondTry(() =>
+    db.withProvisioner(i.tenantId, async (tx) => {
+      await lifecycleLock(tx, i.tenantId, 'exclusive');
+      const r = await sql<{ mode_changes: number }>`
       update platform.tenant set ${w.set}
        where id = ${i.tenantId} and state = 'active' and mode = 'maintenance' and offboarding_step is null
          and ${w.where}
       returning mode_changes`.execute(tx.db);
-    const row = r.rows[0];
-    if (!row) return false;
-    await audit(tx, {
-      actorType: 'operator',
-      actorId: null,
-      action: w.action,
-      entityType: 'tenant',
-      entityId: i.tenantId,
-      correlationId: i.correlationId,
-      data: {
-        ...(i.operator !== undefined ? { operator: i.operator } : {}),
-        ...(i.ticket !== undefined ? { ticket: i.ticket } : {}),
-        other_tenant: i.otherTenantId,
-        // which stay in maintenance it was (M12-02c: a cancelled move asks for the reminders step in this one)
-        mode_changes: row.mode_changes,
-        ...w.data,
-      },
-    });
-    return true;
-  });
+      const row = r.rows[0];
+      if (!row) return false;
+      await audit(tx, {
+        actorType: 'operator',
+        actorId: null,
+        action: w.action,
+        entityType: 'tenant',
+        entityId: i.tenantId,
+        correlationId: i.correlationId,
+        data: {
+          ...(i.operator !== undefined ? { operator: i.operator } : {}),
+          ...(i.ticket !== undefined ? { ticket: i.ticket } : {}),
+          other_tenant: i.otherTenantId,
+          // which stay in maintenance it was (M12-02c: a cancelled move asks for the reminders step in this one)
+          mode_changes: row.mode_changes,
+          ...w.data,
+        },
+      });
+      return true;
+    }),
+  );
 }
 
 /** `mode_changes` of a tenant that was made, put in maintenance once and never opened again: the only possible target */

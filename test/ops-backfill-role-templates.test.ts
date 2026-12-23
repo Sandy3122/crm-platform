@@ -76,6 +76,25 @@ describe('tools/ops/backfill-role-templates.ts', () => {
     expect(await roleNames(A.tenantId)).toEqual([]);
   });
 
+  it('a clinic in maintenance is skipped and named, dry run too; the others are done (M12-02d)', async () => {
+    const frozen = await makeTenant(t.db, 'Backfill cli frozen');
+    const open = await makeTenant(t.db, 'Backfill cli open');
+    const root = await t.raw('postgres');
+    await root.query(
+      "update platform.tenant set mode = 'maintenance', maintenance_since = now() where id = $1",
+      [frozen.tenantId],
+    );
+    for (const yes of [[], ['--yes']]) {
+      const run = runTool(['--operator', 'ops.handle', '--ticket', 'OPS-1202', ...yes]);
+      expect(run.code, run.out).toBe(0);
+      expect(run.out).toContain(`SKIPPED: tenant ${frozen.tenantId}`);
+      expect(run.out).not.toContain(`SKIPPED: tenant ${open.tenantId}`);
+    }
+    expect(await roleNames(frozen.tenantId)).toEqual([]);
+    expect(await audits(frozen.tenantId)).toHaveLength(0);
+    expect(await roleNames(open.tenantId)).toHaveLength(7);
+  });
+
   it('is a dry run without --yes (writes nothing); with --yes it fills active and suspended tenants, not one being offboarded, audits as the operator, and a second run is a no-op', async () => {
     const active = await makeTenant(t.db, 'Backfill cli active');
     const suspended = await makeTenant(t.db, 'Backfill cli suspended', 'IN');
