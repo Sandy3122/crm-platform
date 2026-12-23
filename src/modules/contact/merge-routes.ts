@@ -7,7 +7,7 @@ import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
-import { type ContactCtx, type ContactRecord, getContact } from './commands.ts';
+import { type ContactCtx, type ContactRecord, getContact, inactiveProblem } from './commands.ts';
 import {
   cancelMerge,
   confirmMerge,
@@ -77,13 +77,6 @@ export function registerMergeRoutes(app: FastifyInstance, pipeline: Pipeline, de
     return rec;
   }
 
-  const statusProblem = (rec: Pick<ContactRecord, 'status'>): ProblemError | undefined =>
-    rec.status === 'merged'
-      ? new ProblemError('record_merged')
-      : rec.status === 'erased'
-        ? new ProblemError('record_erased')
-        : undefined;
-
   /**
    * The merge request, when the caller may see both of its Contacts; `manage` also needs `contacts.manage` on both.
    * Visibility of both is checked before any permission, so a 403 never tells that a hidden request exists.
@@ -140,7 +133,7 @@ export function registerMergeRoutes(app: FastifyInstance, pipeline: Pipeline, de
         for (const rec of [loser, survivor])
           await p.access.require('contacts.manage', rec.locationId ?? undefined);
         for (const rec of [loser, survivor]) {
-          const problem = statusProblem(rec);
+          const problem = await inactiveProblem(p.tx, clock, rec);
           if (problem) throw problem;
         }
         const m = await proposeMerge(ctxOf(req, p), { loserId: loser.id, survivorId: survivor.id });
@@ -176,7 +169,7 @@ export function registerMergeRoutes(app: FastifyInstance, pipeline: Pipeline, de
                 : await cancelMerge(c, m.id);
             return { status: 200, body: { id: done.id, version: done.version } };
           } catch (e) {
-            if (e instanceof MergeTargetInactive) throw statusProblem(e.contact) ?? e;
+            if (e instanceof MergeTargetInactive) throw (await inactiveProblem(p.tx, clock, e.contact)) ?? e;
             throw e;
           }
         });

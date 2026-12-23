@@ -16,7 +16,7 @@ import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
-import { type ContactRecord, getContact } from './commands.ts';
+import { type ContactRecord, erasedProblem, getContact, inactiveProblem } from './commands.ts';
 import { assertHeldVisible } from './retention.ts';
 import {
   addContactTag,
@@ -213,7 +213,7 @@ export function registerContactTagRoutes(app: FastifyInstance, pipeline: Pipelin
     async (req, reply) => {
       const result = await pipeline.run(req, async (p) => {
         const rec = await visible(p, req.params.id, req.id);
-        if (rec.status === 'erased') throw new ProblemError('record_erased');
+        if (rec.status === 'erased') throw await erasedProblem(p.tx, clock, rec.id);
         // a merged Contact redirects to the survivor's tags, as the Contact itself does; 404 when it is not visible
         if (rec.status === 'merged') {
           const survivor = rec.mergedInto ? await getContact(p.tx, rec.mergedInto) : undefined;
@@ -241,8 +241,8 @@ export function registerContactTagRoutes(app: FastifyInstance, pipeline: Pipelin
     (op: 'add' | 'remove') => async (req: FastifyRequest<TagParams>, reply: FastifyReply<TagParams>) => {
       const r = await pipeline.runWrite(req, async (p) => {
         const rec = await visible(p, req.params.id, req.id);
-        if (rec.status === 'erased') throw new ProblemError('record_erased');
-        if (rec.status === 'merged') throw new ProblemError('record_merged');
+        const problem = await inactiveProblem(p.tx, clock, rec);
+        if (problem) throw problem;
         await p.access.require('contacts.manage', rec.locationId ?? undefined);
         const c = ctxOf(req, p);
         if (op === 'add') await addContactTag(c, rec.id, req.params.tag_id);
