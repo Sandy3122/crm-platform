@@ -83,7 +83,7 @@ try {
       );
     for (const name of r.differs)
       console.log(
-        `tenant ${r.tenantId}: role "${name}" differs from the template: NOT changed (look at it by hand)`,
+        `tenant ${r.tenantId}: role "${name}" (held by ${r.differsHeldBy[name] ?? 0} people) differs from the template: NOT changed (look at it by hand)`,
       );
   }
   const failed = results.filter((r) => r.error);

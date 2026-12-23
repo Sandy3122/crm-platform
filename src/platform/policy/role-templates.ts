@@ -263,6 +263,8 @@ export interface BackfillResult extends RoleTemplatesResult {
    * clinic may have made a role of that name itself, and an administrator would give it to a partner by its name)
    */
   differs: string[];
+  /** for each name in `differs`: how many Memberships hold that role (any scope) */
+  differsHeldBy: Record<string, number>;
   /** present only when this tenant's transaction failed (nothing was written for it) */
   error?: string;
 }
@@ -282,9 +284,18 @@ type AuditActor =
 async function pendingTopUps(
   tx: TenantTx,
   live: Set<string> | null,
-): Promise<{ topUps: (TopUp & { roleId: string })[]; differs: string[] }> {
+): Promise<{
+  topUps: (TopUp & { roleId: string })[];
+  differs: string[];
+  differsHeldBy: Record<string, number>;
+}> {
   const out: (TopUp & { roleId: string })[] = [];
   const differs: string[] = [];
+  const differsHeldBy: Record<string, number> = {};
+  const differing = async (name: string, roleId: string) => {
+    differs.push(name);
+    differsHeldBy[name] = await peopleWith(tx, roleId);
+  };
   for (const tpl of TEMPLATE_TOP_UPS) {
     const role = await tx.db
       .selectFrom('iam.role')
@@ -305,28 +316,34 @@ async function pendingTopUps(
     const added = tpl.permissions.filter((p) => !held.has(p) && (!live || live.has(p)));
     if (added.length === 0) continue;
     if (!hasEarlierTemplateShape(tpl.name, held) || (await switchedByHand(tx, role.id, tpl.permissions))) {
-      differs.push(tpl.name);
+      await differing(tpl.name, role.id);
       continue;
     }
-    const holders = await tx.db
-      .selectFrom('iam.role_assignment')
-      .select((eb) => eb.fn.count<string>('membership_id').distinct().as('n'))
-      .where('role_id', '=', role.id)
-      .executeTakeFirstOrThrow();
-    out.push({ roleId: role.id, name: tpl.name, added, holders: Number(holders.n) });
+    out.push({ roleId: role.id, name: tpl.name, added, holders: await peopleWith(tx, role.id) });
   }
-  if (await partnerRoleDiffers(tx, live)) differs.push(PARTNER_PROGRAM_ROLE);
-  return { topUps: out, differs };
+  const own = await differingPartnerRole(tx, live);
+  if (own) await differing(PARTNER_PROGRAM_ROLE, own);
+  return { topUps: out, differs, differsHeldBy };
 }
 
-/** The tenant has a role named "Partner program" that does not hold exactly the template's permissions. Reads only. */
-async function partnerRoleDiffers(tx: TenantTx, live: Set<string> | null): Promise<boolean> {
+/** How many Memberships hold the role, in any scope. */
+async function peopleWith(tx: TenantTx, roleId: string): Promise<number> {
+  const holders = await tx.db
+    .selectFrom('iam.role_assignment')
+    .select((eb) => eb.fn.count<string>('membership_id').distinct().as('n'))
+    .where('role_id', '=', roleId)
+    .executeTakeFirstOrThrow();
+  return Number(holders.n);
+}
+
+/** The id of the tenant's role named "Partner program" when it does not hold exactly the template's permissions. Reads only. */
+async function differingPartnerRole(tx: TenantTx, live: Set<string> | null): Promise<string | null> {
   const role = await tx.db
     .selectFrom('iam.role')
     .select('id')
     .where('name', '=', PARTNER_PROGRAM_ROLE)
     .executeTakeFirst();
-  if (!role) return false;
+  if (!role) return null;
   const rows = await tx.db
     .selectFrom('iam.role_permission')
     .select('permission')
@@ -334,7 +351,7 @@ async function partnerRoleDiffers(tx: TenantTx, live: Set<string> | null): Promi
     .execute();
   const template = ROLE_TEMPLATES.find((t) => t.name === PARTNER_PROGRAM_ROLE)?.permissions ?? [];
   const wanted = new Set(live ? template.filter((p) => live.has(p)) : template);
-  return rows.length !== wanted.size || rows.some((r) => !wanted.has(r.permission));
+  return rows.length !== wanted.size || rows.some((r) => !wanted.has(r.permission)) ? role.id : null;
 }
 
 async function ensureFor(
@@ -343,13 +360,14 @@ async function ensureFor(
   catalogue: PermissionCatalogue | undefined,
   actor: AuditActor,
   topUp: boolean,
-): Promise<RoleTemplatesResult & { toppedUp: TopUp[]; differs: string[] }> {
+): Promise<Omit<BackfillResult, 'tenantId' | 'error'>> {
   const live = catalogue ? new Set(catalogue.list().map((p) => p.key)) : null;
   return db.withTenant(tenantId, async (tx) => {
     const created: string[] = [];
     const skippedNameTaken: string[] = [];
     const toppedUp: TopUp[] = [];
     let differs: string[] = [];
+    let differsHeldBy: Record<string, number> = {};
     // fixed order, so two runs at the same moment for one tenant wait on each other instead of deadlocking
     for (const tpl of ROLE_TEMPLATES) {
       const row = await tx.db
@@ -374,6 +392,7 @@ async function ensureFor(
     if (topUp) {
       const pending = await pendingTopUps(tx, live);
       differs = pending.differs;
+      differsHeldBy = pending.differsHeldBy;
       for (const p of pending.topUps) {
         const rows = await tx.db
           .insertInto('iam.role_permission')
@@ -414,7 +433,7 @@ async function ensureFor(
         },
       });
     }
-    return { created, skippedNameTaken, toppedUp, differs };
+    return { created, skippedNameTaken, toppedUp, differs, differsHeldBy };
   });
 }
 
@@ -479,6 +498,7 @@ export async function backfillRoleTemplates(
           skippedNameTaken: names.filter((n) => taken.has(n)),
           toppedUp: pending.topUps.map(({ name, added, holders }) => ({ name, added, holders })),
           differs: pending.differs,
+          differsHeldBy: pending.differsHeldBy,
         });
         continue;
       }
@@ -497,6 +517,7 @@ export async function backfillRoleTemplates(
         skippedNameTaken: [],
         toppedUp: [],
         differs: [],
+        differsHeldBy: {},
         error: e instanceof Error ? e.message : 'unknown error',
       });
     }

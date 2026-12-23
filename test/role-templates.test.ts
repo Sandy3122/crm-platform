@@ -31,6 +31,7 @@ import {
 } from '../src/platform/policy/role-templates.ts';
 import { runnableTenantIds } from '../src/platform/tenancy/index.ts';
 import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
+import { registerClient } from './support/service-client.ts';
 
 const catalogue = buildPermissionCatalogue();
 let t: TestDb;
@@ -259,7 +260,14 @@ describe('ROLE_TEMPLATES (the matrix itself)', () => {
     const tooMuch = (permissions: readonly string[]) =>
       permissions.filter((p) => never.has(p) || (/\.(manage|bulk)$/.test(p) && p !== 'webhooks.manage'));
     const role = ROLE_TEMPLATES.find((r) => r.name === PARTNER_PROGRAM_ROLE)?.permissions ?? [];
-    expect(role).toContain('changes.view');
+    expect(sorted(role)).toEqual([
+      'changes.view',
+      'companies.view',
+      'contacts.view',
+      'conversations.view',
+      'inquiries.view',
+      'webhooks.manage',
+    ]);
     expect(tooMuch(role)).toEqual([]);
     // the check itself: each of these added to the role is caught
     for (const more of [...never, 'contacts.manage', 'inquiries.bulk'])
@@ -556,6 +564,20 @@ describe('backfillRoleTemplates', () => {
           tx.db.deleteFrom('iam.role').where('name', '=', role).execute(),
         );
     }
+    // a person holds the clinic's own role (straight in the database), and a client, which is no person
+    const client = await registerClient(t.db, own);
+    await t.db.withTenant(own.tenantId, (tx) =>
+      tx.db
+        .insertInto('iam.role_assignment')
+        .values(
+          [{ membership_id: own.adminMembershipId }, { service_client_id: client.id }].map((who) => ({
+            role_id: roleIdOf(tx, role),
+            scope_type: 'tenant' as const,
+            ...who,
+          })),
+        )
+        .execute(),
+    );
     const before = await rolesOf(own.tenantId);
     const run = (dryRun: boolean) =>
       backfillRoleTemplates(t.db, {
@@ -568,7 +590,7 @@ describe('backfillRoleTemplates', () => {
     const told = [
       { created: [role], differs: [] },
       { created: [role], differs: [] },
-      { created: [], differs: [role] },
+      { created: [], differs: [role], differsHeldBy: { [role]: 1 } },
     ];
     expect(await run(true)).toMatchObject(told);
     expect((await rolesOf(older.tenantId)).has(role)).toBe(false); // the dry run wrote nothing
