@@ -85,7 +85,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-24 | Background work starts on time again after a large backlog, and a worker that cannot take work says so | B | Done 2026-12-23 |
 | M12-25 | A ready role for partner programs, so a partner can use the change feed and webhooks | B | Done 2026-12-23 |
 | M12-25b | Settings: list of a partner's programs, stop an old key, disable | B | Done 2026-12-23 in a smaller cut; the registering form came with M12-25c |
-| M12-25c | Register a partner's program on the screen, give it a new key or other roles | B | Built 2026-12-23, in review. The owner raised the JavaScript limit to 570 kB the same day (566.04 kB used) |
+| M12-25c | Register a partner's program on the screen, give it a new key or other roles | B | Built 2026-12-23, in review. The owner raised the JavaScript limit to 570 kB the same day (566.52 kB used) |
 | M12-26 | Two runs of the sandbox command at once: the second address is refused (a chance failure on main) | C | Done 2026-12-23 |
 | M12-27 | "Shared" on a phone number counts only the contacts you may see (privacy, found in a review) | B | Done 2026-12-23 (isolation audit: safe to merge) |
 | M12-20 | Exit: partner test end to end, proofs, review, release | — | In progress: the partner test is done (2026-12-23); the rest is to do |
@@ -122,7 +122,7 @@ owner's settings.
 | No move of a real clinic before M12-02f is merged | A person erased in the old clinic could come back in the new one | Build, then operator |
 | Go-live settings: SMTP mail, identity keys, operator issuers | Set at deployment; production refuses to start without some of them | Owner |
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
-| Web bundle size | 566.04 of 570 kB after M12-25c (the owner raised the limit from 560 kB on 2026-12-23); only 4 kB is left | Build |
+| Web bundle size | 566.52 of 570 kB after M12-25c (the owner raised the limit from 560 kB on 2026-12-23); only 4 kB is left | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
 unowned failure. Details: `docs/status/PROOFS.md`.
