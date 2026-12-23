@@ -120,6 +120,18 @@ test('stopping the old key and disabling each ask first, send If-Match and no se
   await expect(page.getByRole('button', { name: 'Disable', exact: true })).toHaveCount(0);
 });
 
+test('when the roles cannot be read the form says so, and the client is made without a role', async ({ browser }) => {
+  const w = world({ readRefuse: { roles: forbidden } });
+  const page = await visit(browser, w);
+  await page.getByRole('button', { name: 'Register client' }).first().click();
+  const sheet = await fill(page);
+  await expect(sheet.getByText('You cannot give a role')).toBeVisible();
+  await expect(sheet.getByRole('button', { name: /Role$/ })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Register client' }).click();
+  await expect(sheet.getByText('Client registered')).toBeVisible();
+  expect(w.sent.map((s) => s.method)).toEqual(['POST']);
+});
+
 test('without the right to manage service clients the page shows no data and no button works', async ({ browser }) => {
   const w = world({ readRefuse: { clients: forbidden } });
   const page = await visit(browser, w);
