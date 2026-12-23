@@ -40,11 +40,19 @@ import {
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import { confirmGap, connectTarget } from '../src/platform/restore/connect-target.ts';
 import { cancelMove, moveTenant } from '../src/platform/restore/index.ts';
+import { openUntil } from '../src/platform/restore/leads-left.ts';
 import { holdTarget, prepareKeys, releaseConnections } from '../src/platform/restore/release-connections.ts';
 import type { SecretRef } from '../src/platform/secrets/index.ts';
-import { GAP_STARTED, recordGap } from '../src/platform/tenancy/connection-gap.ts';
-import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import {
+  type ConnectionGap,
+  connectionGapIn,
+  GAP_STARTED,
+  recordGap,
+} from '../src/platform/tenancy/connection-gap.ts';
+import { acceptedLeftBehind, endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { claimMoveTarget, markMovedOut, moveMarkOf } from '../src/platform/tenancy/moved-out.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
+import { openBeforeLine } from '../tools/ops/lead-lines.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
 import { FAKE_ACCOUNT, FAKE_KEY, FAKE_SECRET, GallaboxFake } from './support/gallabox-fake.ts';
@@ -742,6 +750,7 @@ describe('the new tenant opens only on a recorded fact', () => {
       [c.wa, c.page].sort(),
     ]);
     expect(await codeOf(open(to, [c.wa]))).toBe('given_up_still_connected');
+    expect(await acceptedLeftBehind(t.db, to, [c.wa, uuidv7()])).toEqual([c.wa]);
     let raced: string | undefined;
     // between the look at the gap and the write of the tenant row
     const db = rightBefore('withProvisioner', 5, async () => {
@@ -1162,6 +1171,21 @@ describe('one clinic over several moves', () => {
     await arrivedOnce(to, [late]);
     const got = (await inbox(to)).map((x) => x.id);
     for (const id of [old, early, foreign]) expect(got).not.toContain(id);
+
+    // had that clinic released the Page for a move of its own, its leads would still be its own: other words, and the own connect
+    const { tenantId: takersNew } = await makeTenant(t.db, `Page taker ${++seq}`, 'AE');
+    for (const id of [taker, takersNew]) await startMaintenance(t.db, command(id));
+    const mark = { ...OPS, clock, correlationId: uuidv7() };
+    await claimMoveTarget(t.db, { ...mark, tenantId: takersNew, otherTenantId: taker });
+    const targetChanges = (await moveMarkOf(t.db, takersNew))?.modeChanges as number;
+    await markMovedOut(t.db, { ...mark, tenantId: taker, otherTenantId: takersNew, targetChanges });
+    const gap = (await t.db.withTenant(to, connectionGapIn)) as ConnectionGap;
+    const until = await openUntil(t.db, to, gap);
+    expect(until).toMatchObject({ otherInMove: true });
+    expect(until.leadsFrom?.getTime()).toBeGreaterThan(end.getTime());
+    const line = openBeforeLine(until, clock.now());
+    expect(line).toContain('is itself being moved');
+    expect(line).not.toContain('had a Page until');
   }, 90_000);
 });
 

@@ -202,6 +202,10 @@ describe('move-connections, as an operator runs it', () => {
     expect(confirmed.out).toContain(`gap: ${at(-3).toISOString()} to ${at(-2).toISOString()}`);
     expect(confirmed.out).toContain(`Open the new tenant before ${at(45).toISOString()}`);
 
+    const wrong = uuidv7();
+    const mistyped = await open('--accept-left-behind', wrong);
+    expect(mistyped.code, mistyped.out).toBe(0);
+    expect(mistyped.out).toContain(`WARNING: ${wrong} matches nothing`);
     for (const r of [await open(), await open('--confirm')]) {
       expect(r.code, r.out).toBe(0);
       expect(r.out).toContain('leads not in the new tenant yet: 1.');
