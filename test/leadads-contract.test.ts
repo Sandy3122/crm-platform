@@ -24,6 +24,7 @@ import {
   PAGE,
 } from './support/leadads-contract.ts';
 import { FAKE_APP_ID, FAKE_TOKEN, FAKE_VERSION, MetaGraphFake, PLANTED } from './support/meta-graph-fake.ts';
+import { SOME_TENANT } from './support/secrets.ts';
 
 function simHarness(wrap?: (c: LeadAdsChannel) => LeadAdsChannel): LeadAdsHarness {
   const sim = createSimulatedLeadAds({ clock: new TestClock() });
@@ -272,7 +273,7 @@ describe('Graph client rules', () => {
 
   it('the secret-store variant reads the token on each call', async () => {
     const secrets = new InMemorySecretStore();
-    const ref = await secrets.put('meta_page_token', FAKE_TOKEN);
+    const ref = await secrets.put(SOME_TENANT, 'meta_page_token', FAKE_TOKEN);
     const h = fake.harness(
       graphLeadAdsFromSecret(secrets, ref, {
         version: FAKE_VERSION,

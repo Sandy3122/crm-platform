@@ -63,6 +63,7 @@ import {
 } from '../src/platform/restore/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { endMaintenance, reactivate, startMaintenance, suspend } from '../src/platform/tenancy/lifecycle.ts';
 import {
   claimMoveTarget,
@@ -1079,6 +1080,7 @@ describe('the old clinic is given up only when the new one holds everything and 
         deleteTenant(t.db, {
           ...a,
           files,
+          secrets: new InMemorySecretStore(),
           outside: [],
           acceptNotExported: notExportedIn(EXPORT_FORMAT_VERSION).map((c) => c.code),
         }),
@@ -1129,6 +1131,7 @@ describe('the old clinic is given up only when the new one holds everything and 
           ...OPS,
           clock,
           files,
+          secrets: new InMemorySecretStore(),
           outside: [],
           acceptNotExported: notExportedIn(EXPORT_FORMAT_VERSION).map((c) => c.code),
         }),

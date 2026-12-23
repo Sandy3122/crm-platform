@@ -1501,6 +1501,7 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
     // an appointment that already exists in Unite (yesterday's visit): the first load brings it in
     uniteSim.seed('C-1', [appt('U0', 'U-0', '2026-09-13 11:00', { StatusCode: 'APH' })]);
     const ref = await secrets.put(
+      A.tenantId,
       'unite_connection',
       JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
     );

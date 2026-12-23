@@ -234,6 +234,7 @@ const cancelInUnite = (a: UniteAppointment) => sim.editAppointment(a.Appointment
 
 async function connectUnite(tenantId: string, locationIds: string[]) {
   const ref = await secrets.put(
+    tenantId,
     'unite_connection',
     JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
   );

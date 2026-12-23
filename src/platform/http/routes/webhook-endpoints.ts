@@ -265,7 +265,7 @@ export function registerWebhookEndpointRoutes(app: FastifyInstance, deps: Webhoo
         const reserved = { scheme, ref, publicKey: key.publicKey };
         return { id: await reserveKey(p.tx, deps, reserved, actor.correlationId), tenantId: p.tx.tenantId };
       });
-      const stored = await secrets.putAt(ref, key.signingKey).then(
+      const stored = await secrets.putAt(tenantId, ref, key.signingKey).then(
         () => true,
         () => false, // the error is not passed on: a store's own message could name the reference
       );

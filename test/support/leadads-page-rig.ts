@@ -15,37 +15,13 @@ import {
 import { pageRequestKind } from '../../src/platform/leadads/requests.ts';
 import { createAccess } from '../../src/platform/policy/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
-import { InMemorySecretStore, type SecretRef, type SecretStore } from '../../src/platform/secrets/index.ts';
+import { type SecretRef } from '../../src/platform/secrets/index.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
+import { SOME_TENANT, WatchedSecrets } from './secrets.ts';
 
 /** Far from the real date, so "equals the platform clock" cannot be satisfied by the database's now(). */
 export const RIG_START = '2026-01-15T08:00:00Z';
 export const TOKEN_PURPOSE = 'meta_page_token';
-
-/** A secret store that remembers which references are alive. */
-export class WatchedSecrets implements SecretStore {
-  readonly live = new Set<string>();
-  readonly #inner = new InMemorySecretStore();
-  async put(purpose: string, value: string): Promise<SecretRef> {
-    const ref = await this.#inner.put(purpose, value);
-    this.live.add(ref);
-    return ref;
-  }
-  async putAt(ref: SecretRef, value: string): Promise<void> {
-    await this.#inner.putAt(ref, value);
-    this.live.add(ref);
-  }
-  reveal(ref: SecretRef): Promise<string> {
-    return this.#inner.reveal(ref);
-  }
-  rotate(ref: SecretRef, value: string): Promise<void> {
-    return this.#inner.rotate(ref, value);
-  }
-  async remove(ref: SecretRef): Promise<void> {
-    this.live.delete(ref);
-    await this.#inner.remove(ref);
-  }
-}
 
 export type Sim = ReturnType<typeof createSimulatedLeadAds>;
 
@@ -60,7 +36,7 @@ export interface PageRig {
   /** a new simulated Meta (its own Pages, forms, failures and subscriptions) */
   sim(): Sim;
   /** puts a token into the secret store for this Meta; returns its reference and its value */
-  token(sim: Sim, value?: string): Promise<{ ref: SecretRef; value: string }>;
+  token(sim: Sim, value?: string, tenantId?: string): Promise<{ ref: SecretRef; value: string }>;
   /** the token value -> Meta, for tests that send the token through the HTTP route */
   byToken: Map<string, Sim>;
   /** runs the platform's workers (pool a: requests; pool b: sweeps) until nothing is ready */
@@ -173,9 +149,9 @@ export function makePageRig(db: Database, clock = new TestClock(RIG_START)): Pag
     alerts,
     byToken,
     sim: () => createSimulatedLeadAds({ clock }),
-    async token(sim, value = `EAAsynthetic-page-token-${++seq}-not-real`) {
+    async token(sim, value = `EAAsynthetic-page-token-${++seq}-not-real`, tenantId = SOME_TENANT) {
       byToken.set(value, sim);
-      const ref = await secrets.put(TOKEN_PURPOSE, value);
+      const ref = await secrets.put(tenantId, TOKEN_PURPOSE, value);
       return { ref, value };
     },
     async drain() {

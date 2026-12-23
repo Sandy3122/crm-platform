@@ -15,6 +15,10 @@ import {
   type SecretStore,
 } from '../src/platform/secrets/index.ts';
 
+const ONE = '01900000-0000-7000-8000-0000000000a1';
+/** differs from ONE in the last character only */
+const TWO = '01900000-0000-7000-8000-0000000000a2';
+
 const dirs: string[] = [];
 const tmp = async () => {
   const d = await mkdtemp(path.join(tmpdir(), 'crm-secrets-'));
@@ -35,7 +39,7 @@ function contract(name: string, make: () => Promise<SecretStore>) {
   describe(`${name}: the SecretStore contract`, () => {
     it('put, reveal, rotate, remove', async () => {
       const s = await make();
-      const ref = await s.put('unite_connection', 'synthetic-app-key-1');
+      const ref = await s.put(ONE, 'unite_connection', 'synthetic-app-key-1');
       expect(await s.reveal(ref)).toBe('synthetic-app-key-1');
       await s.rotate(ref, 'synthetic-app-key-2');
       expect(await s.reveal(ref)).toBe('synthetic-app-key-2');
@@ -47,7 +51,7 @@ function contract(name: string, make: () => Promise<SecretStore>) {
       const s = await make();
       const ref = newSecretRef('unite_connection');
       expect(await isStored(s, ref)).toBe(false);
-      await s.putAt(ref, 'synthetic-app-key-1');
+      await s.putAt(ONE, ref, 'synthetic-app-key-1');
       expect(await isStored(s, ref)).toBe(true);
       await s.remove(ref);
       expect(await isStored(s, ref)).toBe(false);
@@ -57,16 +61,16 @@ function contract(name: string, make: () => Promise<SecretStore>) {
       const s = await make();
       const ref = newSecretRef('webhook_key');
       expect(await code(() => s.reveal(ref))).toBe('not_found');
-      await s.putAt(ref, 'first');
-      expect(await code(() => s.putAt(ref, 'second'))).toBe('invalid');
+      await s.putAt(ONE, ref, 'first');
+      expect(await code(() => s.putAt(ONE, ref, 'second'))).toBe('invalid');
       expect(await s.reveal(ref)).toBe('first');
-      expect(await code(() => s.putAt('nope' as SecretRef, 'x'))).toBe('not_found');
+      expect(await code(() => s.putAt(ONE, 'nope' as SecretRef, 'x'))).toBe('not_found');
     });
 
     it('a reference reveals nothing about the value and two puts give two references', async () => {
       const s = await make();
-      const a = await s.put('unite_connection', 'same-value');
-      const b = await s.put('unite_connection', 'same-value');
+      const a = await s.put(ONE, 'unite_connection', 'same-value');
+      const b = await s.put(ONE, 'unite_connection', 'same-value');
       expect(a).not.toBe(b);
       expect(a).toMatch(/^sec_unite_connection_[0-9a-f]{32}$/);
       expect(a).not.toContain('same-value');
@@ -74,7 +78,7 @@ function contract(name: string, make: () => Promise<SecretStore>) {
 
     it('unknown and malformed references answer the same way; the error never carries the value', async () => {
       const s = await make();
-      await s.put('unite_connection', 'very-secret-value');
+      await s.put(ONE, 'unite_connection', 'very-secret-value');
       for (const ref of [
         'nope',
         '',
@@ -90,9 +94,42 @@ function contract(name: string, make: () => Promise<SecretStore>) {
 
     it('refuses an empty value and a bad purpose', async () => {
       const s = await make();
-      expect(await code(() => s.put('unite_connection', ''))).toBe('invalid');
-      expect(await code(() => s.put('Not A Purpose', 'v'))).toBe('invalid');
-      expect(await code(() => s.put('x/../y', 'v'))).toBe('invalid');
+      expect(await code(() => s.put(ONE, 'unite_connection', ''))).toBe('invalid');
+      expect(await code(() => s.put(ONE, 'Not A Purpose', 'v'))).toBe('invalid');
+      expect(await code(() => s.put(ONE, 'x/../y', 'v'))).toBe('invalid');
+    });
+
+    it('M12-06c: everything of one tenant goes, and nothing of another; a new value keeps the tenant; a repeat finds none', async () => {
+      const s = await make();
+      const one = [await s.put(ONE, 'unite_connection', 'a'), newSecretRef('webhook_key')] as const;
+      await s.putAt(ONE, one[1], 'b');
+      const two = await s.put(TWO, 'unite_connection', 'c');
+      await s.rotate(one[0], 'a2');
+      await s.rotate(two, 'c2');
+      expect(await s.removeAllOf(ONE)).toBe(2);
+      for (const ref of one) expect(await isStored(s, ref)).toBe(false);
+      expect(await s.reveal(two)).toBe('c2');
+      expect(await s.removeAllOf(ONE)).toBe(0);
+      expect(await s.reveal(two)).toBe('c2');
+    });
+
+    it('M12-06c: only a whole tenant id counts: the start of one, an empty one or a purpose in its place is refused', async () => {
+      const s = await make();
+      const ref = await s.put(ONE, 'unite_connection', 'kept');
+      for (const bad of [
+        '',
+        ONE.slice(0, -1),
+        ONE.slice(0, 8),
+        `${ONE}0`,
+        ONE.toUpperCase(),
+        '%',
+        'unite_connection',
+      ]) {
+        expect(await code(() => s.removeAllOf(bad)), bad).toBe('invalid');
+        expect(await code(() => s.put(bad, 'unite_connection', 'v')), bad).toBe('invalid');
+        expect(await code(() => s.putAt(bad, newSecretRef('webhook_key'), 'v')), bad).toBe('invalid');
+      }
+      expect(await s.reveal(ref)).toBe('kept');
     });
   });
 }
@@ -108,7 +145,7 @@ describe('the local file store', () => {
   it('keeps the file private (0600) and survives a new instance', async () => {
     const dir = await tmp();
     const s = new LocalFileSecretStore(dir, { NODE_ENV: 'development' });
-    const ref = await s.put('unite_connection', 'persisted-value');
+    const ref = await s.put(ONE, 'unite_connection', 'persisted-value');
     const file = path.join(dir, 'secrets.local.json');
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(await new LocalFileSecretStore(dir, { NODE_ENV: 'development' }).reveal(ref)).toBe(
@@ -117,9 +154,50 @@ describe('the local file store', () => {
     expect(await readFile(file, 'utf8')).toContain(ref);
   });
 
+  it('M12-06c: a secret stored before the store knew the tenant works as always and is never taken for a tenant’s', async () => {
+    const dir = await tmp();
+    const old = newSecretRef('unite_connection');
+    await writeFile(path.join(dir, 'secrets.local.json'), JSON.stringify({ [old]: 'old-value' }));
+    const s = new LocalFileSecretStore(dir, { NODE_ENV: 'development' });
+    await s.put(ONE, 'unite_connection', 'new-value');
+    expect(await s.reveal(old)).toBe('old-value');
+    await s.rotate(old, 'old-value-2');
+    expect(await s.removeAllOf(ONE)).toBe(1);
+    expect(await s.reveal(old)).toBe('old-value-2');
+    await s.remove(old);
+    expect(await isStored(s, old)).toBe(false);
+  });
+
+  it('M12-06c: a null or wrong entry belongs to nobody and does not stop the removal; reading it is an error', async () => {
+    const dir = await tmp();
+    const wrong = [null, 7, [], {}, { tenant: 5, value: 'v' }, { value: 'no-tenant' }];
+    const entries = wrong.map((v) => [newSecretRef('unite_connection'), v] as const);
+    await writeFile(path.join(dir, 'secrets.local.json'), JSON.stringify(Object.fromEntries(entries)));
+    const s = new LocalFileSecretStore(dir, { NODE_ENV: 'development' });
+    const mine = await s.put(ONE, 'unite_connection', 'mine');
+    const other = await s.put(TWO, 'unite_connection', 'other');
+    expect(await s.removeAllOf(ONE)).toBe(1);
+    expect(await isStored(s, mine)).toBe(false);
+    expect(await s.reveal(other)).toBe('other');
+    const left = JSON.parse(await readFile(path.join(dir, 'secrets.local.json'), 'utf8'));
+    for (const [ref, v] of entries) expect(left[ref]).toEqual(v);
+    const empty = entries[0]?.[0] as ReturnType<typeof newSecretRef>;
+    expect(await code(() => isStored(s, empty))).toBe('invalid');
+    await s.rotate(empty, 'mended');
+    expect(await s.reveal(empty)).toBe('mended');
+  });
+
+  it('M12-06c: a file that cannot be read is an error, never "nothing there"', async () => {
+    const dir = await tmp();
+    await writeFile(path.join(dir, 'secrets.local.json'), 'not json');
+    await expect(new LocalFileSecretStore(dir, {}).removeAllOf(ONE)).rejects.toThrow(SyntaxError);
+  });
+
   it('concurrent puts do not lose each other', async () => {
     const s = new LocalFileSecretStore(await tmp(), { NODE_ENV: 'development' });
-    const refs = await Promise.all(Array.from({ length: 20 }, (_, i) => s.put('unite_connection', `v${i}`)));
+    const refs = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => s.put(ONE, 'unite_connection', `v${i}`)),
+    );
     const values = await Promise.all(refs.map((r) => s.reveal(r)));
     expect(values).toEqual(Array.from({ length: 20 }, (_, i) => `v${i}`));
   });

@@ -340,7 +340,7 @@ export function registerIntegrationRoutes(
         await refuseInSandbox(p.tx);
         const secretStore = store();
         const b = req.body;
-        const ref = await secretStore.put(SECRET_PURPOSE, credentialOf(b));
+        const ref = await secretStore.put(p.tx.tenantId, SECRET_PURPOSE, credentialOf(b));
         try {
           const conn = await createConnection(ctxOf(req, p), {
             name: b.name,

@@ -225,6 +225,7 @@ beforeAll(async () => {
     { DoctorId: 'D-2', ClinicId: 'C-2', Name: 'Dr Two' },
   ]);
   const ref = await secrets.put(
+    A.tenantId,
     'unite_connection',
     JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
   );
