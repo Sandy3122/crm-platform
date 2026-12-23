@@ -105,4 +105,5 @@ If the old key was seen by somebody, add the new one and then end the old one at
 `POST /v1/webhook-endpoints/{id}/previous-key/revoke`. A second change during the 24 hours is refused with 409
 `key_overlap_active`.
 
-An endpoint belongs to one client. When that client is disabled, its endpoints can only be deleted: add new ones for the new client.
+An endpoint belongs to one client. When that client is disabled, the list `keys` of its endpoints is empty and
+the endpoints can only be deleted: add new ones for the new client.

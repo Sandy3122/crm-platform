@@ -11577,7 +11577,7 @@ components:
           type: array
           minItems: 1
           maxItems: 2
-          description: The current key first, then a replaced key that still signs.
+          description: The current key first, then a replaced key that still signs. Empty when the service client is disabled.
           items: { $ref: '#/components/schemas/WebhookKey' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time, description: 'The last change by a person or a client.' }
