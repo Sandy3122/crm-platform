@@ -78,7 +78,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-15 | Settings screen for webhooks and partner usage | B | To do |
 | M12-16 | Usage per partner, deprecation notices | D | Done 2026-12-23 |
 | M12-17 | Partner API test list: map it and fill the gaps | D | Done 2026-12-23; two points wait for M12-20 and M15 |
-| M12-18 | API docs, style guide, partner guides, changelog | D | To do |
+| M12-18 | API docs, style guide, partner guides, changelog | D | Built 2026-12-23, review open, so not counted as done |
 | M12-19 | Sandbox clinic per partner | C | Done 2026-12-23 |
 | M12-21 | Erasing a person also clears raw and queued WhatsApp messages; raw messages are cleared after 30 days (privacy, built early) | C | Done |
 | M12-22 | The background worker keeps running when the database refuses one result (found in a review) | B | Done 2026-12-23 |

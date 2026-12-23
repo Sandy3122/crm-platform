@@ -1158,16 +1158,34 @@ Tests that broke on a busy machine (what they prove is unchanged):
   alone. The other 11 gates passed.
 
 ## M12-18 API docs: reference, style guide, partner guides, changelog
-Status: todo · Depends on: M12-14, M12-17 · Migration: no · Decisions: PADR-013, 043, 050, 092
+Status: built 2026-12-23, independent review open (Claude Code; branch `m12-18-api-docs`) · Depends on: M12-14, M12-17 · Migration: no · Decisions: PADR-013, 043, 050, 092
 Steps: `docs/api/`: getting started (client, key, token), style guide (R-011 RFCs), syncing with the feed (first load, resume,
 410 and full resync, erased and merged), receiving webhooks (verify `v2a` and `v1`, 5 minutes, repeats, order by `version`,
 missed ones come from the feed), using it from an integration platform (generic, no names), limits, versions and deprecation,
 `CHANGELOG.md`; an npm script that builds a static reference from `api/openapi.yaml` with the Redocly tool already used.
-- [ ] The build works offline and the page makes no third-party request.
-- [ ] The code samples in the guides are the files the tests run, not copies.
-- [ ] A test fails when the contract changes without a changelog line.
-- [ ] Internal and operator routes are not in the published reference, or are marked as staff routes.
-- [ ] No real clinic, person, address or key in any example.
+- [x] The build works offline and the page makes no third-party request.
+  (`test/api-docs.test.ts`: "is built without a network", "makes no request")
+- [x] The code samples in the guides are the files the tests run, not copies.
+  (`test/api-docs.test.ts`: "a guide holds no code of its own"; `test/api-samples.test.ts` runs them on the real API and real webhooks)
+- [x] A test fails when the contract changes without a changelog line.
+  (`test/api-docs.test.ts`: "the changelog rule")
+- [x] Internal and operator routes are not in the published reference, or are marked as staff routes.
+  (`test/api-docs.test.ts`: "what is published"; `test/api-docs-routes.test.ts`: a client calls every published route)
+- [x] No real clinic, person, address or key in any example.
+  (`test/api-docs.test.ts`: "only reserved addresses, numbers and e-mails, and no private key")
+Commands: `npm run api:docs` writes `dist/api-docs/index.html` (one file, no script). After a change of the contract: add a point to
+`docs/api/CHANGELOG.md` that names each changed route or schema in backticks, run `npm run api:changelog`, commit both. A change
+of wording only needs neither.
+Choices: what is published is one list of tags in `tools/api-docs/surface.ts`; the nine staff routes for service clients are shown and
+marked, because a partner must know them. The samples are in `docs/api/samples/`, not under `test/support/` as owner decision 13
+says: a partner reads and copies them there, and M12-20 uses the same files (`test/support/partner-samples.ts`).
+Open for the owner: the public address of the documentation and of the API. The placeholder `https://api.example.com` is in one
+place, `docs/api/README.md`; the build reads it from there.
+Found and not changed here: there is no screen to register a service client (`docs/runbooks/partner-sandbox.md` section 3 says there is); the
+schema of `WebhookEndpoint.keys` says at least one key, but a disabled client's endpoint has none; the higher call limit in plan 2's
+values is used nowhere.
+Note for M12-20: `shared` on a phone or e-mail changes with another Contact and gives no feed entry, so "the same data as the API"
+must leave it out.
 Reviewers: independent-reviewer.
 
 ## M12-19 Sandbox tenant per partner

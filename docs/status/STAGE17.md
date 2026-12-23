@@ -1203,3 +1203,8 @@ Owner decisions recorded:
     a webhook address is doing and its deliveries of the last 30 days, send a dead one again, send a signed test message, and turn a
     paused or disabled address on again. Old deliveries and rows of deleted addresses are removed every day. An address is now paused after at most 91 hours without a success,
     whatever the receiver answers (PADR-099 points 9 to 11, proposed). Administrators are also told about an address that answers well but slowly. The screen for it is M12-15.
+112. **M12-18 built 2026-12-23, independent review open (branch `m12-18-api-docs`, no migration; all 5 criteria have a test).** Partners
+    have guides in `docs/api/` and one page made by `npm run api:docs` with the guides and the reference: no script, no outside address.
+    The code in the guides is run by the tests against the real API. A change of the published contract needs a line in the
+    changelog (`npm run api:changelog`). Open for the owner: the public address of the documentation; a placeholder stands in
+    `docs/api/README.md`. Until a screen exists, a clinic can register a service client only through the API.
