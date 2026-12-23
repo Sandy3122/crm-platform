@@ -94,6 +94,8 @@ export type OffboardingRefusal =
   | 'outside_failed'
   | 'files_unavailable'
   | 'export_incomplete'
+  /** M12-04: a code was accepted that is not on the list of what the export does not hold */
+  | 'not_exported_unknown'
   /** M12-07: "webhook removed by hand" was said of a connection it may not be said of (src/app/offboarding.ts) */
   | 'not_by_hand'
   /** M12-02a: a cancelled move is half done (both tenants marked): finish the cancel first */
@@ -507,10 +509,11 @@ export interface OutsideSystemStep {
 
 export interface DeletionDeps {
   /**
-   * M11-18: the operator accepts that everything the confirmed export does not hold (notInConfirmedExport) is deleted.
-   * Without it the deletion is refused (export_incomplete), unless an earlier run of this deletion recorded it.
+   * M11-18, M12-04: the codes of what the confirmed export does not hold (notInConfirmedExport) and the clinic agreed to
+   * lose, each by name. One left out is refused (export_incomplete), unless an earlier run of this deletion recorded it; one
+   * that is not on the list is refused too (not_exported_unknown). So a category added later is never accepted by habit.
    */
-  acceptNotExported?: boolean;
+  acceptNotExported?: readonly string[];
   /** the one files helper; absent = refused (files_unavailable): nobody could say whether files stay behind */
   files?: Files | undefined;
   outside: readonly OutsideSystemStep[];
@@ -833,7 +836,10 @@ export async function deleteTenant(
   const missing = notExportedIn(exportFormat).map((c) => c.code);
   const before = s.step === 5 ? await acceptedBefore(db, a.tenantId) : new Set<string>();
   const accepted = missing.every((c) => before.has(c));
-  if (!accepted && a.acceptNotExported !== true) throw new OffboardingRefused('export_incomplete');
+  const named = a.acceptNotExported ?? [];
+  if (named.some((c) => !missing.includes(c))) throw new OffboardingRefused('not_exported_unknown');
+  if (!missing.every((c) => before.has(c) || named.includes(c)))
+    throw new OffboardingRefused('export_incomplete');
 
   // (0) the start, once: step 5 and the identities to look at later, recorded before anything is removed
   if (s.step === 4) {

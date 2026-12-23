@@ -307,7 +307,13 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
     const tenant = await makeTenant(t.db, `Offboard order ${++seq}`, 'AE');
     const actor = { tenantId: tenant.tenantId, ...OPS, clock };
     const admin = await addMember(tenant.tenantId, 'order-admin', ADMIN);
-    const del = () => deleteTenant(t.db, { ...actor, files, outside: outside(), acceptNotExported: true });
+    const del = () =>
+      deleteTenant(t.db, {
+        ...actor,
+        files,
+        outside: outside(),
+        acceptNotExported: NOT_EXPORTED.map((c) => c.code),
+      });
 
     expect(await refusal(freezeTenant(t.db, actor))).toBe('out_of_order');
     expect(
@@ -462,7 +468,14 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
     expect(await refusal(freezeTenant(t.db, { tenantId, ...OPS, clock }))).toBe('out_of_order');
     const { waitUntil } = await toStepFour(tenantId, admin); // steps 1 to 4, the export written by the worker
     expect(await row()).toMatchObject({ state: 'offboarding', mode: 'normal', offboarding_step: 4 });
-    const del = { tenantId, ...OPS, clock, files, outside: outside(), acceptNotExported: true };
+    const del = {
+      tenantId,
+      ...OPS,
+      clock,
+      files,
+      outside: outside(),
+      acceptNotExported: NOT_EXPORTED.map((c) => c.code),
+    };
     expect(await refusal(deleteTenant(t.db, del))).toBe('waiting_period');
     clock.advance(waitUntil.getTime() - clock.now().getTime() + 1000);
     await deleteTenant(t.db, del);
@@ -687,8 +700,15 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
   it('refused without the acceptance of what the export does not carry, and nothing is deleted (M11-18)', async () => {
     const rows = await rowsByTable(A);
     const stored = await files.list(A, '');
-    expect(await refusal(deleteTenant(t.db, { tenantId: A, ...OPS, clock, files, outside: outside() }))).toBe(
+    const del = { tenantId: A, ...OPS, clock, files, outside: outside() };
+    const all = NOT_EXPORTED.map((c) => c.code);
+    // every code by name: none, all but one, and one that is not on the list are each refused
+    expect(await refusal(deleteTenant(t.db, del))).toBe('export_incomplete');
+    expect(await refusal(deleteTenant(t.db, { ...del, acceptNotExported: all.slice(1) }))).toBe(
       'export_incomplete',
+    );
+    expect(await refusal(deleteTenant(t.db, { ...del, acceptNotExported: [...all, 'everything'] }))).toBe(
+      'not_exported_unknown',
     );
     expect(await rowsByTable(A)).toEqual(rows);
     expect(await files.list(A, '')).toEqual(stored);
@@ -720,7 +740,11 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
   it('a crash after some tables, then a re-run: the tenant is a tombstone with only the kept rows', async () => {
     const actor = { tenantId: A, ...OPS, clock, files, outside: outside() };
     await expect(
-      deleteTenant(t.db, { ...actor, faultAfterTables: 40, acceptNotExported: true }),
+      deleteTenant(t.db, {
+        ...actor,
+        faultAfterTables: 40,
+        acceptNotExported: NOT_EXPORTED.map((c) => c.code),
+      }),
     ).rejects.toThrow('injected fault');
     const half = await rowsByTable(A);
     expect(keptOnly(half).length).toBeGreaterThan(0); // really half way: rows are left
@@ -894,7 +918,7 @@ describe('what the export does not carry is named (M11-18)', () => {
       await expect(
         deleteTenant(t.db, {
           ...del,
-          acceptNotExported: true,
+          acceptNotExported: joined,
           faultAfterTables: await t.db.withDeleter(
             tenantId,
             async (tx) => (await deletionOrder(tx)).length - 1,
@@ -911,7 +935,9 @@ describe('what the export does not carry is named (M11-18)', () => {
       [tenantId],
     );
     expect(started.rows[0].data).toMatchObject({ export_format: 1, accepted_not_exported: joined });
-    expect((await deleteTenant(t.db, { ...del, acceptNotExported: true })).alreadyDeleted).toBe(false);
+    expect(
+      (await deleteTenant(t.db, { ...del, acceptNotExported: await codes(tenantId) })).alreadyDeleted,
+    ).toBe(false);
   });
 
   it('whatever joins the export is recorded with its format: the tables of format 1 and EXPORTED_SINCE are all it carries', () => {
