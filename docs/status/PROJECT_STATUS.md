@@ -98,6 +98,9 @@ owner's settings.
 | Reminders after a restore or a tenant move (patient safety) | The system prints a call list, but a person must check every booking until the automatic step is built (M12-02b to 02e) | Build |
 | Complete the clinic export (booking details, settings and more; workflows, messages, forms and lead history are done) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-06a and M12-06b) | Build |
 | Erasing a person leaves their raw WhatsApp messages in the incoming store | Built (M12-21, done). After the deployment, when no old copy of the app runs, run `npm run ops:clear-erased-messages` once for people erased earlier | Operator, after the deployment |
+| A restore can put two visits at one time, without the overbooking permission (M12-06a; exception to proof A8) | It happens only when a lost visit comes back and its time was given away. Both visits are real, so it is kept, marked and listed. Recommended: accept | Owner |
+| Two acceptance criteria of M12-06a have other words than planned | The task file shows the old and the new words and why. Recommended: accept | Owner |
+| The written note of an emergency access is not in the export | It can hold health information, so it is named as left out before a clinic is deleted. Recommended: accept | Owner |
 | How long to keep raw Meta lead ads and website form entries | WhatsApp messages are cleared after 30 days (owner, 2026-12-22); these two are kept for good today. Recommended: 30 days | Owner |
 | First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store | Owner |
 | No clinic can give a partner the right to the change feed or webhooks yet, and registering a partner needs a command line | A partner can read and write records, but not sync or get webhooks, until M12-25 is built | Build |

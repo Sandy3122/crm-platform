@@ -837,8 +837,18 @@ Tests: B = `test/restore-booking-settings.test.ts` (real export, load, booking c
 - [x] What the clinic changed after the export stays: hours, a deleted view, a newer parameter. (B "hours and choices", "a parameter, a saved view")
 Reviewers: isolation-auditor.
 
+**Two criteria have other words than in the plan.** The coordinator's choice, not the owner's. Both are on the owner's list (`docs/status/PROJECT_STATUS.md`).
+- First criterion. Old: "... are equal, and no double booking appears." New: "... and there is no double booking that nobody was told of." Why: when a lost visit comes back
+  and its time was given to another patient meanwhile, both visits are real. The choice is to drop one in silence or to keep both, mark it and list it. A move into an
+  empty clinic makes none.
+- Second criterion. Old: "... gives no access after a restore or move: the grant, the operator and the location are refused." New: "the grant and the operator are refused, and
+  loading never lets an operator in from more places than the live clinic allows." Why: the list of places is a limit, not a permission. An empty list means "from
+  anywhere", so refusing to load it would open the clinic wider. A place gives nobody access: from a place on the list an operator can only ask, and is not in until the
+  clinic says yes. (B "a move: no grant, no request and no operator comes along")
+
 **Gap in older exports:** exports of format 1 to 4 hold no `resource_type`. A move from one drops every doctor or chair that has a type, and its visits
-have no doctor and no slot, so their time looks free. The runbook says what to do. (B "an export of format 4")
+have no doctor and no slot, so their time looks free. Two CHECK lines name them: `resource_type_missing` (each doctor or chair that is not here) and `visit_without_slot`
+(each coming visit). The runbook says what to do. (B "an export of format 4": a move, and a restore in place)
 
 Choices of the coordinator (not of the owner; all reversible):
 - The list of places operators may ask from is loaded like the IP list: whole, and only into a clinic that has none and never emptied one on purpose.
@@ -849,6 +859,7 @@ Choices of the coordinator (not of the owner; all reversible):
 How it works:
 - Export format 5. A link and its slot are written in the transaction of their visit. One that was lost alone comes back only when the visit has the same
   version as in the export; a coming visit without it is listed (`booking_slot_not_restored`).
+- `bookable_resources` is read before `resource_types`. No screen or command removes a type today; if one were gone by then, its doctor is listed (`resource_type_missing`).
 - The files are read one after the other, not at one moment. `visit_resources` and `visit_slots` are read after `bookings`. A visit moved in between
   then has a slot at another time; the load lists it with the same code.
 - Hours, breaks, days off, closures, rules and service choices come back only when their doctor, room, service or Location was not changed since the
@@ -864,9 +875,10 @@ How it works:
 Measured with `tools/dev/measure-restore.ts 22700` (one busy machine; 22,700 threads and visits, about 499,000 rows; Node's heap limited to 2 GB): move 97
 seconds, the same move again 25 seconds, 1.2 GB at the peak. A visit now counts two rows more towards the limit of 500,000. The limit stays.
 
-`test/restore-stopped.test.ts` still stops at every type, at its start and inside its second batch. The run after a stop now goes on from there and leaves out the types
-already found whole, because the time grew with the square of the number of types. The walk from the first type, as the real command does it, is made at the start of
-each stage and in the last two runs. The two tests: 75 seconds before, 43 after, on the same machine; a new type now adds about 0.3 to 0.5 seconds.
+`test/restore-stopped.test.ts` still stops at every type, at its start and inside its second batch. The run after a stop loads all types of the same stage again, while the later
+types of that stage are missing. It leaves out the types of the stages before, because the time grew with the square of the number of types. The first run of each stage and the
+last two take every type. Every type of this task is also stopped inside its second batch, except `field_settings` and
+`sign_in_policy` (one row for each clinic); the test names them (`ONE_BATCH`). Many older types have one or two rows in the test clinic and are stopped at only, as before. TIMES_HERE
 
 Known limits: a list or a sign-in rule the clinic made after an export that held none, and then lost, gives no CHECK line: nothing is loaded for a type without rows. The runbook says to
 look at both settings after every loss. The calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
