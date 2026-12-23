@@ -1,8 +1,9 @@
-# Runbook: restore or move a tenant (clinic) from its export (M11-12, M11-13, M11-18, M12-02a, M12-02b; PADR-021, PADR-058 D)
+# Runbook: restore or move a tenant (clinic) from its export (M11-12, M11-13, M11-18, M12-02a, M12-02b, M12-02c; PADR-021, PADR-058 D)
 
 A restore puts lost records of a clinic back from its own export. A move loads the export into a new, empty tenant.
 Both are operator commands (`npm run ops:restore-tenant`), need a ticket, and only add records: a live record is never
-changed or deleted. They send no message and start no automation (workflows are loaded, see step 2). That is also why **reminders are not set up again**.
+changed or deleted. They send no message and start no automation (workflows are loaded, see step 2). That is why reminders are set up again by a
+step of their own, `set-up-reminders` (3), and why the clinic does not open before it.
 
 ## 1. Before you start
 
@@ -26,7 +27,7 @@ npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> 
 4. `move-connections connect-unite` (2c, step 1), then `read-unite` (2b).
 5. `prepare-keys`, then outside clinic hours `release-connections` and at once `connect-target` (2c, steps 2 to 4). From the release on there are **48 hours** to open.
 6. Somebody looks for the messages of the gap; `confirm-gap` (2c, step 5).
-7. The clinic goes through the call list (3) and the `CHECK` lists (2).
+7. `set-up-reminders` (3), last of all before the opening. The clinic goes through its call list and the `CHECK` lists (2).
 8. `end-maintenance` of the new clinic: the dry run early, because it names the website entries and Meta leads that do not come by themselves (4).
 9. After the opening: wait one hour for the first lead sweep. Then check **every** Meta lead of that list, also those marked `COMES BY ITSELF`, and enter by hand what
    is still missing (2, "Entries left behind"). Run
@@ -52,7 +53,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - If the run stops after the old clinic was marked, the command says that the old clinic is closed. Two ways out: run the same
   move again until it says "Done", or cancel the move (step 5).
 - The command prints the ids of the coming visits whose reminder or message it ended. Give this list to the clinic together with
-  the call list. To see it again, run the same move or, after a cancel, the same `cancel-move` again.
+  the call list of step 3. To see it again, run the same move or, after a cancel, the same `cancel-move` again.
 - `work_in_flight`: a worker still held a message or reminder of the old clinic. Run the same command again after a few
   minutes; when a worker died, after about 20 minutes. The clock of the machine you work on must be right.
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
@@ -151,7 +152,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
 ## 2b. Read Unite once (patient safety: do not skip)
 
 The export is older than Unite. A visit that was cancelled or moved in Unite since then is back in its old state, and the normal
-sync stands still in maintenance. So after the last load, and before the call list, run:
+sync stands still in maintenance. So after the last load, and before `set-up-reminders` (3), run:
 
 ```
 npm run ops:restore-tenant -- read-unite --tenant <id> --operator <you> --ticket <OPS-1234> --confirm
@@ -161,10 +162,10 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
 `--confirm` it only says which Locations can be read. It never writes to Unite, sends no message and starts no automation.
 
 - It prints every visit it changed, by booking id: `new`, `changed`, `missing` (Unite no longer lists it) or another reason staff must
-  look at. **No message goes out about these, and a `new` visit gets no automatic reminder.** Put the list in the ticket next to the
-  call list of step 3, which was printed earlier and can still show the old times. The clinic checks each one and calls where needed.
+  look at. **No message goes out about these. A `new` visit gets its reminder only through `set-up-reminders`.** Put the list in the ticket next to the
+  call list of step 3. The clinic checks each one and calls where needed.
 - `PATIENT MAY NOT KNOW` is printed for every visit where we have no proof that a message about this very cancellation left. Call these first.
-- `Skipped`: the clinic does not use Unite. `not connected`: its visits came from Unite, but it is not connected now:
+- `Skipped`: the clinic does not use Unite. Run the command all the same: step 3 asks for it. `not connected`: its visits came from Unite, but it is not connected now:
   the clinic compares its coming visits with Unite **by hand**. After a move, first do step 1 of section 2c (connect Unite in the new tenant).
 - `NOT DONE` for a Location: nothing was changed there. Fix the reason it prints and run the command again. If it stays, reopen only
   when the clinic has compared **every** coming visit of that Location with Unite by hand. The command prints per Location what happens after
@@ -195,7 +196,7 @@ npm run ops:restore-tenant -- unite-changes --tenant <id> --operator <you> --tic
 ```
 
 and give the clinic the new lines (`after the reopening`). The clinic also sees each of them in the app under Needs attention, "New booking" or "Changed booking found
-after a restore"; a new visit has **no reminder** until M12-02c is built. If a Location is still not corrected after a day, the alert
+after a restore"; a new visit found then has **no reminder**: the second part of M12-02c changes that. If a Location is still not corrected after a day, the alert
 `unite.quiet_after_restore` comes: look at its connection. It works at any time and changes nothing. A Location that is switched off or not
 connected gets no sync at all: the clinic compares its visits by hand.
 
@@ -267,39 +268,49 @@ After more than 48 hours the leads of the gap must also be fetched from Meta by 
 - That a Page token still works after the old clinic was disconnected. If step 4 says `the token was refused`, make a new one, then `prepare-keys`.
 - How long Meta keeps leads for fetching. Do not wait: the 48 hours above are the platform's own limit.
 
-## 3. The call list (patient safety: do not skip)
+## 3. Set the reminders up again, and the call list (patient safety: do not skip)
 
-The confirmed run prints a warning and a call list: **every** booking of the clinic that is still to come, by booking id
-and start time (UTC). Setting reminders up again is not built, so:
+A load ends every waiting reminder. This step sets each one up again that is certain and still ahead, and prints a **call list** with a
+reason for the rest. The clinic does not open without it (`reminders_not_set_up`). Do it last: after `read-unite`, and after a move
+when the new clinic has its number and the gap is confirmed (2c).
 
-- a booking marked `PUT BACK` was restored by this run and gets **no automatic reminder**;
-- a booking without the mark may have a working reminder, or may have been put back by an earlier run. The tool cannot
-  tell, so it lists too many rather than leave a patient out. Check these as well.
+```
+npm run ops:restore-tenant -- set-up-reminders --tenant <id> --operator <you> --ticket <OPS-1234>
+```
 
-There is no limit on how far ahead the list goes, and its last line repeats the total, so you can see that nothing was
-cut off.
+1. Run it like this first. It writes nothing and prints the whole list.
+2. **A clinic restored from its own export:** it prints when the export was asked for. A visit the clinic itself cancelled or moved after that
+   time is back in its old state, and nothing can see it. Ask the clinic which visits those are, and name each with `--leave-out <booking id>`. Such a
+   visit gets no reminder: somebody calls. The step remembers them. There is no undo.
+3. **After a move:** WhatsApp messages can wait unread in the old clinic. One can be a STOP or "I cannot come". A message of a patient with a
+   coming visit puts that visit on the call list. The others are printed by id: look at them first, then add `--accept-unprocessed-messages <number>`
+   with exactly the number it printed. Another number is refused.
+4. Run it with `--confirm`. Copy the list into the ticket. It holds booking ids, times and reasons, no names or numbers.
+5. Give the call list to the clinic's manager before the opening, the earliest visits first. The clinic calls each patient and confirms it in the ticket.
 
-1. Copy the whole list into the ticket. It holds no names or numbers.
-2. Before maintenance ends, give it to the clinic's manager. `PUT BACK` bookings and the earliest visits first.
-3. The clinic checks each booking against its diary (or Unite), because the export can be older than a change, and calls
-   the patient where needed. A patient who gets a call and a reminder is fine; one who gets neither is not.
-4. The clinic confirms in the ticket that every booking on the list was handled.
+What the step does by itself:
+- A reminder that was sent already, here or in the old clinic, is never sent again. Also not when it may have failed (`outcome_not_known`).
+- A reminder whose time is over is not sent late (`time_passed`). A later reminder of the same visit still goes out.
+- After a move it takes over the opt-outs the old clinic recorded after the export. One whose number is not in the new clinic is printed by id: enter it by hand.
+- `changed_in_old_clinic`: the visit was cancelled, moved or changed there after the export. `only_in_old_clinic`: it was made there after the export and must be entered by hand.
+- `slot_taken`: another patient has that time by now. Call, **cancel the visit and book it again**; it cannot be moved.
+- `no_location_settings`: the Location has no time zone and language settings, so no message about a visit can go out. A load gives a Location the settings of its
+  country; this appears only for a country without a pack. Ask a developer before you open.
+- `no_reminder_workflow`: no active automation reminds this visit. Switch it on before you run the step, if the clinic wants it.
 
-If the run stopped half way, or the list was lost, run the same command with `--confirm` again while the tenant is in
-maintenance. It loads nothing twice and the list is complete again. The `PUT BACK` marks show only what the last run put
-back, so after a second run treat **every** booking on the list as one without a reminder.
-
-A reminder that fell due during maintenance can go out late or not at all: another reason to check the next day's visits
-first.
+Running it twice sets nothing up twice. If it stopped, nothing was written: run it again. After another load, another `read-unite` or a cancelled move it must
+be run again; the opening says so. The list a load prints itself is only "every booking still to come".
 
 ## 4. Reopen
 
 **After a move, first finish section 2c.** The new tenant is refused (`connections_not_released`) until `release-connections` was run, also when the old clinic had
-no number and no Page. The first opening then asks about two different things, in this order. Later maintenance of the same tenant asks neither.
+no number and no Page. The first opening then asks about these things. A clinic restored in place, or whose move was cancelled, is asked only the two in the middle. Later maintenance asks none of them.
 
 | Refusal | What it is about | What you add |
 |---|---|---|
 | `given_up_still_connected` | a **WhatsApp number or Page** you gave up and the old clinic still has. Better: release it first (2c) | `--accept-left-behind <connection id>`, one for each |
+| `location_not_on_unite` | a **Location that Unite ran** and that is not connected to it now. Staff could book over visits made in Unite. Better: connect it (2c, step 1), then `read-unite` and step 3 | `--accept-not-on-unite <location id>`, one for each, only when the Location has left Unite for good |
+| `reminders_not_set_up` | the **reminders** of the coming visits are held (3) | nothing: run `set-up-reminders` |
 | `entries_left_behind` | **website entries and Meta leads** in the old clinic that nothing brings here (2, "Entries left behind") | `--accept-entries-left-behind`, once, without an id |
 
 Reopen only after the clinic has checked its records, has gone through the call list and every `CHECK` list (step 2), and a staff member signed off in the ticket:
@@ -307,6 +318,10 @@ Reopen only after the clinic has checked its records, has gone through the call 
 ```
 npm run ops:tenant-lifecycle -- end-maintenance --tenant <id> --reason <code> --operator <you> --ticket <OPS-1234> --confirm
 ```
+
+`end-maintenance` prints `CALL NOW` with every reminder whose time passed between step 3 and the opening. Those are not sent late: the clinic calls. So open soon after step 3.
+
+If the opening stopped half way, run it again. Until then nothing can be loaded or read any more (`opening_begun`).
 
 Search, custom field filters and reports are rebuilt by the worker after maintenance ends.
 
@@ -323,9 +338,11 @@ npm run ops:restore-tenant -- cancel-move --from <old id> --to <new id> --operat
 ```
 
 - The new tenant can then only be offboarded. To move the clinic later, make another new tenant.
-- The old clinic stays in maintenance. **The reminders and unsent messages the move ended do not come back.** Until M12-02c
-  is built, the clinic must check every coming visit by hand before you reopen it (step 4).
+- The old clinic stays in maintenance. Run `set-up-reminders` on it (step 3): it does not open before.
+  Unite need not be read when nothing was loaded into it. **The unsent messages the move ended do not come back.**
 - The command prints the ids of those visits. A dry run, and running it again, print the same list.
+- If the old clinic has no number any more, every reminder is on the call list (`no_connection`). Connect the number after the
+  opening, then start maintenance once more and run `set-up-reminders` again: it sets up what is still ahead.
 - **If the number or the Page was already released (section 2c, step 3), the old clinic has none.** The same when a release was only started: a number that is
   still shown may have lost its webhook and receive nothing. `cancel-move` says so. First free what the new tenant holds:
   `npm run ops:move-connections -- release-connections --side target ...` (same `--from` and `--to`). Then open the old clinic, and its administrator
