@@ -861,20 +861,35 @@ describe('cancelling a move', () => {
     const exportId = await exported(w);
     const to = await target();
     await move(w, exportId, to);
-    expect(await cancel(w.tenantId, to, false)).toEqual({ dryRun: true, repeated: false, bookings: [b] });
+    expect(await cancel(w.tenantId, to, false)).toEqual({
+      dryRun: true,
+      repeated: false,
+      bookings: [b],
+      entriesLeft: [],
+    });
     expect((await moveMarkOf(t.db, w.tenantId))?.movedTo).toBe(to); // the dry run wrote nothing
     expect((await moveMarkOf(t.db, to))?.movedTo).toBeNull();
 
     // the two tenants given the wrong way round, on a live move: not "already cancelled", and nothing changes
     expect(await codeOf(cancel(to, w.tenantId))).toBe('wrong_way_round');
     expect((await moveMarkOf(t.db, w.tenantId))?.movedTo).toBe(to);
-    expect(await cancel(w.tenantId, to)).toEqual({ dryRun: false, repeated: false, bookings: [b] });
+    expect(await cancel(w.tenantId, to)).toEqual({
+      dryRun: false,
+      repeated: false,
+      bookings: [b],
+      entriesLeft: [],
+    });
     expect(await codeOf(cancel(to, w.tenantId))).toBe('wrong_way_round');
     expect(await moveMarkOf(t.db, w.tenantId)).toMatchObject({ movedTo: null, mode: 'maintenance' });
     expect((await moveMarkOf(t.db, to))?.movedTo).toBe(w.tenantId);
     expect(await codeOf(reopen(to))).toBe('moved_out');
     expect(await codeOf(move(w, exportId, to))).toBe('moved_out');
-    expect(await cancel(w.tenantId, to)).toEqual({ dryRun: false, repeated: true, bookings: [b] });
+    expect(await cancel(w.tenantId, to)).toEqual({
+      dryRun: false,
+      repeated: true,
+      bookings: [b],
+      entriesLeft: [],
+    });
     expect(await audits(w.tenantId, 'tenant.move_cancelled')).toBe(1);
     expect(await codeOf(reopen(w.tenantId))).toBe('ok');
     // the clinic may move again, to a new tenant

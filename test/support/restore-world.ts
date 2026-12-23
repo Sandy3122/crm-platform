@@ -498,7 +498,7 @@ export function restoreWorlds(
       );
       const inbox = uuidv7();
       await q(
-        `insert into inbound.inbox (tenant_id, id, route_id, system, vendor_event_id, event_type, source, processed, processed_at, received_at) values ($1, $2, $3, 'meta_leadgen', $4, 'leadgen', 'webhook', true, $5, $5)`,
+        `insert into inbound.inbox (tenant_id, id, route_id, system, vendor_event_id, event_type, source, processed, processed_at, received_at) values ($1, $2, $3, 'meta_leadgen', $4, 'leadgen', 'webhook', true, $5::timestamptz - interval '1 second', $5::timestamptz - interval '1 second')`,
         [inbox, page, `lead-${s.tag}-${n}`, at],
       );
       await q(

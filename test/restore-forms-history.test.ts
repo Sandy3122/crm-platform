@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { contactTimeErasureHook } from '../src/app/compose.ts';
+import { createLeadIntake } from '../src/app/lead-intake.ts';
 import { createMessageErasure } from '../src/app/message-erasure.ts';
 import {
   RESTORE_SINKS,
@@ -35,6 +36,8 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import { copyFieldMappingsFromEarlierRoute } from '../src/platform/inbound/form-map-store.ts';
 import { lookupHostedFormByKey } from '../src/platform/inbound/hosted-form-public.ts';
 import { connectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
+import { enqueueInboxProcessing } from '../src/platform/inbound/process.ts';
+import { createSimulatedLeadAds } from '../src/platform/leadads/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
@@ -46,7 +49,9 @@ import {
 } from '../src/platform/restore/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { entriesLeftAtOpening } from '../src/platform/tenancy/entries-left.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { moveMarkOf } from '../src/platform/tenancy/moved-out.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { type ApiHarness, capture, grantPermissions, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
@@ -58,7 +63,8 @@ const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
 const KEYS = fingerprintKeys(Buffer.alloc(32, 5));
 const clock = new TestClock('2026-12-23T06:00:00Z');
-const { registry } = buildRuntime(clock);
+const runtime = buildRuntime(clock);
+const { registry } = runtime;
 const catalogue = registerConversationPermissions(platformPermissions());
 
 /** the entity types of format 4, in the order of their load, with their table and what a move does not carry over */
@@ -443,8 +449,15 @@ const deps = (sinks?: readonly RestoreSink[]) => ({
   batchSize: 2,
   ...(sinks ? { sinks } : {}),
 });
-const move = (c: Clinic, exportId: string, to: string, sinks?: readonly RestoreSink[]) =>
+const move = (
+  c: Clinic,
+  exportId: string,
+  to: string,
+  sinks?: readonly RestoreSink[],
+  acceptWaiting = false,
+) =>
   moveTenant(deps(sinks), {
+    acceptWaiting,
     fromTenantId: c.tenantId,
     exportId,
     toTenantId: to,
@@ -570,8 +583,13 @@ describe('a move', () => {
     expect(await everything(other.tenantId)).toEqual(third);
   }, 120_000);
 
-  it('the Page keeps its field maps when it is connected again, its old route receives nothing, and a lead that came across can still be marked as here', async () => {
+  it('the Page keeps its field maps when it is connected again, its old route receives nothing, and a lead that came across makes no second Lead when the sweep brings it again', async () => {
     const c = await clinic('page');
+    const moved = '9410912';
+    await wipe.query('update inquiry.first_touch_identifier set meta_lead_id = $2 where inquiry_id = $1', [
+      c.a.lead,
+      moved,
+    ]);
     const exportId = await takeExport(c);
     await enter(c.tenantId);
     const to = await target();
@@ -601,23 +619,146 @@ describe('a move', () => {
     );
     expect(copied).toBe(1);
 
-    // what M12-02e reads: the pair (Meta's lead id, Inquiry) is in both, with the same Inquiry; its own entry is new here
-    const pair = `meta_lead_id = 'lead-of-${c.a.contact}' and inquiry_id = '${c.a.lead}'`;
+    // what M12-02e reads: the pair (Meta's lead id, Inquiry) is in both, with the same Inquiry. The load made no inbox entry for
+    // it, so the first sweep of the new clinic takes the lead in once more: it is processed and makes no second Lead (M12-05)
+    const pair = `meta_lead_id = '${moved}' and inquiry_id = '${c.a.lead}'`;
     expect(await count('inquiry.first_touch_identifier', c.tenantId, pair)).toBe(1);
     expect(await count('inquiry.first_touch_identifier', to, pair)).toBe(1);
-    const mark = () =>
-      t.db.withTenant(to, (tx) =>
-        storeInboxEntry(tx, {
+    expect(await count('inbound.inbox', to, `vendor_event_id = '${moved}'`)).toBe(0);
+    const sim = createSimulatedLeadAds({ clock });
+    sim.controls.addForm({ pageId: c.page, formId: 'form-1' });
+    for (const leadId of [moved, '9410913'])
+      sim.controls.addLead({
+        leadId,
+        formId: 'form-1',
+        createdAt: ago(1),
+        adId: null,
+        adsetId: null,
+        campaignId: null,
+        isOrganic: false,
+        answers: [{ key: 'phone_number', values: ['+971500000912'] }],
+        consents: [],
+      });
+    runtime.inbound.leads = {
+      resolve: async () => sim.channel,
+      intake: createLeadIntake({ clock, keys: KEYS }),
+    };
+    await endMaintenance(t.db, command(to));
+    const sweep = (leadId: string) =>
+      t.db.withTenant(to, async (tx) => {
+        const e = await storeInboxEntry(tx, {
           routeId,
           system: 'meta_leadgen',
-          vendorEventId: `lead-of-${c.a.contact}`,
+          vendorEventId: leadId,
           eventType: 'leadgen',
+          payload: { leadgen_id: leadId },
           source: 'sweep',
-        }),
-      );
-    expect((await mark()).duplicate).toBe(false);
-    expect((await mark()).duplicate).toBe(true);
+          receivedAt: clock.now(),
+        });
+        if (!e.duplicate) await enqueueInboxProcessing(tx, registry, clock, e.id, uuidv7());
+        return e.duplicate;
+      });
+    expect([await sweep(moved), await sweep(moved)]).toEqual([false, true]);
+    await drain();
+    expect(await count('inbound.inbox', to, `vendor_event_id = '${moved}' and processed`)).toBe(1);
     expect(await count('inquiry.inquiry', to)).toBe(3);
+    // the control: a lead that did not come across makes its Lead
+    await sweep('9410913');
+    await drain();
+    expect(await count('inquiry.inquiry', to)).toBe(4);
+  });
+
+  describe('entries the other clinic of the move received', () => {
+    /** as the Page or the form stores one; `processed` with its time */
+    const arrives = async (tenantId: string, system: string, receivedHoursAgo: number, processedAt?: Date) =>
+      insert('inbound.inbox', {
+        id: uuidv7(),
+        tenant_id: tenantId,
+        system,
+        [system === 'hosted_form' ? 'hosted_form_id' : 'route_id']: uuidv7(),
+        vendor_event_id: uuidv7(),
+        event_type: 'entry',
+        source: system === 'hosted_form' ? 'hosted_form' : 'webhook',
+        processed: processedAt !== undefined,
+        processed_at: processedAt ?? null,
+        received_at: ago(receivedHoursAgo),
+        payload: '{}',
+      });
+    const audited = async (tenantId: string, action: string) =>
+      (
+        await root.query('select data from platform.audit_log where tenant_id = $1 and action = $2', [
+          tenantId,
+          action,
+        ])
+      ).rows.map((r) => r.data);
+    const code = (p: Promise<unknown>) =>
+      p.then(
+        () => 'ok',
+        (e) => (e as { code?: string }).code,
+      );
+
+    it('the old clinic: what came after the export is listed by id, at the move and again at the opening, and stops both until it is accepted', async () => {
+      const c = await clinic('left');
+      const stranger = await clinic('left-stranger');
+      const exportId = await takeExport(c);
+      clock.advance(3 * HOUR);
+      const late = [
+        await arrives(c.tenantId, 'meta_leadgen', 5, ago(2)), // received before the export, a Lead only after it
+        await arrives(c.tenantId, 'hosted_form', 2, ago(1)),
+        await arrives(c.tenantId, 'meta_leadgen', 1),
+      ];
+      await arrives(c.tenantId, 'gallabox', 1); // WhatsApp is not part of this list
+      await arrives(c.tenantId, 'meta_leadgen', 9, ago(8)); // a Lead before the export: it is in it
+      await arrives(stranger.tenantId, 'meta_leadgen', 1);
+      await enter(c.tenantId);
+      const to = await target();
+      const input = { fromTenantId: c.tenantId, exportId, toTenantId: to, ...OPS };
+      const looked = await moveTenant(deps(), { ...input, confirm: false });
+      expect(looked.entriesLeft?.map((e) => [e.id, e.channel, e.processed])).toEqual([
+        [late[0], 'meta_leads', true],
+        [late[1], 'website_forms', true],
+        [late[2], 'meta_leads', false],
+      ]);
+      expect(await code(move(c, exportId, to))).toBe('entries_left_behind');
+      // refused before anything was written: the old clinic can still be opened and process them
+      expect(await moveMarkOf(t.db, c.tenantId)).toMatchObject({ movedTo: null });
+      expect(await moveMarkOf(t.db, to)).toMatchObject({ moveSource: null });
+
+      const done = await moveTenant(deps(), { ...input, confirm: true, acceptWaiting: true });
+      expect(done.entriesLeft?.map((e) => e.id)).toEqual(late);
+      expect(await audited(to, 'tenant.restored')).toMatchObject([
+        { n_waiting_accepted: 1, n_entries_left_behind: 3 },
+      ]);
+      // one more reaches the old clinic before the new one opens
+      late.push(await arrives(c.tenantId, 'meta_leadgen', 0));
+      expect((await entriesLeftAtOpening(t.db, to)).map((e) => e.id)).toEqual(late);
+      expect(await code(endMaintenance(t.db, command(to)))).toBe('entries_left_behind');
+      expect(await moveMarkOf(t.db, to)).toMatchObject({ mode: 'maintenance' });
+      await endMaintenance(t.db, { ...command(to), acceptEntriesLeft: true });
+      expect(await audited(to, 'tenant.maintenance_ended')).toMatchObject([{ entries_left_accepted: 4 }]);
+      // asked once: a later maintenance ends as in any clinic
+      await enter(to);
+      expect(await code(endMaintenance(t.db, command(to)))).toBe('ok');
+      expect(await entriesLeftAtOpening(t.db, stranger.tenantId)).toEqual([]);
+    });
+
+    it('the new clinic: what it holds unprocessed is listed by id and stops the cancel until it is accepted', async () => {
+      const c = await clinic('held');
+      const exportId = await takeExport(c);
+      await enter(c.tenantId);
+      const to = await target();
+      await move(c, exportId, to);
+      const held = [await arrives(to, 'meta_leadgen', 1), await arrives(to, 'hosted_form', 0)];
+      await arrives(to, 'gallabox', 1);
+      const input = { fromTenantId: c.tenantId, toTenantId: to, ...OPS };
+      const looked = await cancelMove(deps(), { ...input, confirm: false });
+      expect(looked.entriesLeft.map((e) => e.id)).toEqual(held);
+      expect(await code(cancelMove(deps(), { ...input, confirm: true }))).toBe('entries_left_behind');
+      expect(await moveMarkOf(t.db, to)).toMatchObject({ movedTo: null }); // not sealed
+      const done = await cancelMove(deps(), { ...input, confirm: true, acceptWaiting: true });
+      expect(done).toMatchObject({ repeated: false, dryRun: false });
+      expect(done.entriesLeft.map((e) => e.id)).toEqual(held);
+    });
   });
 
   describe('the website form around a move', () => {
@@ -685,9 +826,9 @@ describe('a move', () => {
       const dies = RESTORE_SINKS.map((s) =>
         s.entity === 'hosted_forms' ? { ...s, load: () => Promise.reject(new Error('stopped')) } : s,
       );
-      await expect(move(c, exportId, to, dies)).rejects.toThrow('stopped');
+      await expect(move(c, exportId, to, dies, true)).rejects.toThrow('stopped');
       expect(await post(c.formKey)).toMatchObject(refused);
-      await move(c, exportId, to);
+      await move(c, exportId, to, undefined, true);
       const during = await post(c.formKey);
       expect(during).toMatchObject(refused);
       const scrub = (b: string) => b.replace(/[0-9a-f-]{36}/g, '');
