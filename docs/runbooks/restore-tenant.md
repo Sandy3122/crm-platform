@@ -7,8 +7,8 @@ step of their own, `set-up-reminders` (3), and why the clinic does not open befo
 
 ## 1. Before you start
 
-- **No real clinic is moved before M12-02f is done.** Until then the new tenant does not know whom the old clinic erased, and a later Unite
-  poll, lead or import can bring such a person back.
+- **People the old clinic erased stay erased in the new one** (M12-02f). The move copies the record of them; the first opening checks it once more
+  (`erasures_not_copied`, step 2). Erase nobody in the old clinic while a move is under way, if it can wait until the new clinic is open.
 - A finished export of the clinic (its id), the tenant id, your operator handle and the ticket (`OPS-1234`). Run on an
   operations host with the API's `CRM_DB_*` and file storage settings.
 - Stop what caused the damage first. Then put the clinic in maintenance (for a move: both the old and the new tenant). A
@@ -114,7 +114,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
      - `COMES BY ITSELF`: a Meta lead that the first sweep after the opening brings. **Do not type it in before that sweep has run**: that makes a second Lead, and
        nothing can recognise it. The sweep looks back 48 hours from its own run, not from the opening. When its first good run is later than about 15 minutes after the
        opening, it can miss the oldest ones. So **check every one of these after the first sweep too**, and enter a missing one by hand;
-     - `maybe a person who was erased`: the first sweep can bring that person back until M12-02f is built. Check the new Leads after the opening and erase that person again;
+     - `maybe a person who was erased`: the first sweep leaves an erased person out and brings every other lead. The list cannot tell them apart: check the new Leads after the opening;
      - `BY HAND`: nothing brings it. The opening is refused until you add `--accept-entries-left-behind`. It is entered after the opening, because nobody can work in the
        new clinic before. A lead that comes by itself today can be `BY HAND` tomorrow: the 48 hours count from the opening.
   3. `cancel-move`: what the new tenant holds and never processed. Add `--accept-waiting-left-behind`. When the old clinic is open and its Page is connected again, the
@@ -150,6 +150,12 @@ Without `--confirm` it checks everything and prints how many records it would lo
   **Never add a check row by hand**, in any environment: it would say that a key was proven when nobody proved it, and erased people would come back.
 - People erased before fingerprints existed are known only by their contact id, not by their number: a thread without a contact can come back. Check by hand
   when the clinic had such erasures.
+- `source_erased_during_move` (a move): somebody was erased in the old clinic **after** their records were loaded here. Running the move again cannot take the
+  records out and is refused every time. The only way: `cancel-move`, make a new tenant, put it in maintenance, and move into that one with the same export. The
+  erased person stays out of it. Never open the first tenant.
+- `erasures_not_copied` (the first `end-maintenance` of a new clinic, or `read-unite`): the old clinic erased somebody after the move, and this tenant does not know
+  it. Nobody can skip this. The refusal prints the command: run the **same move again**, then `read-unite` and `set-up-reminders` again, then
+  `end-maintenance`. If that move answers `source_erased_during_move`, that person's records are here: see the point above.
 - `this export does not hold`: the export was made before the system exported these. Nothing of them was loaded.
 
 ## 2b. Read Unite once (patient safety: do not skip)
@@ -186,8 +192,7 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
   The first load of a **move** cannot be given up: run the move again, or cancel it.
 - It covers visits from 30 days ago to 365 days ahead. Visits later than that stay on the call list only.
 - `fingerprint_key_missing` and `fingerprint_key_wrong`: as for the load (step 2), for this clinic or, after a move, the old one. Unite was not asked.
-- After a move it recognises people who were erased in the old clinic only when this read sees their mobile. Until M12-02f is built, a
-  later appointment, lead sweep or import can bring an erased person back in the new clinic: **no move of a real clinic before that.**
+- After a move it recognises everybody who was erased in the old clinic with a phone number; so do the later polls and the lead sweep. `erasures_not_copied`: see step 2.
 
 **Reopened without a complete read.** The first sync of such a Location corrects its visits, but **no message goes out about anything
 it finds**, so no patient hears about a cancellation twice. That includes a real change made in Unite between the reopening and that
@@ -296,7 +301,7 @@ What the step does by itself:
 - A reminder whose time is over is not sent late (`time_passed`). A later reminder of the same visit still goes out.
 - After a move it takes over the opt-outs the old clinic recorded after the export. One whose number is not in the new clinic is printed by id: enter it by hand.
 - After a move it compares each person with the old clinic, because a number can belong to somebody else by now. **Read these three before anybody calls:**
-  - `person_erased_in_old_clinic`: do **not** contact that person, and have them erased in the new clinic too, after the opening.
+  - `person_erased_in_old_clinic`: do **not** contact that person. The new clinic cannot open like this: run the move again and do what it says (`source_erased_during_move`, step 2).
   - `number_changed_in_old_clinic`: do not use the number that is in the new clinic. Look the new one up in the old clinic (it can still be read).
   - `person_changed_in_old_clinic`: merged with another record, or put on hold or off hold. Look there first.
 - **Known limit:** a first name that was corrected in the old clinic after the export is not compared. The reminder goes to the right number and greets with the old name.
