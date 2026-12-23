@@ -714,6 +714,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         for (const [id, root] of sourceErased) if (!erased.has(id)) erased.set(id, root);
         const ofErasedSender = await rowsOfErasedSenders(tx, owned, sendersInSource);
         const keep: Record<string, unknown>[] = [];
+        const ofErased: Record<string, unknown>[] = [];
         for (const [at, row] of batch.entries()) {
           const own = owned[at];
           let hit = own !== undefined && ofErasedSender.has(own);
@@ -743,7 +744,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
               for (const root of roots) erasedRecords.add(root);
             }
           }
-          if (!hit) keep.push(row);
+          (hit ? ofErased : keep).push(row);
         }
         erasedRows += batch.length - keep.length;
         if (!r.confirm) {
@@ -758,6 +759,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           now: deps.clock.now(),
           correlationId,
           registry: deps.registry,
+          erasedRows: ofErased,
           ...(sourceChanges ? { sourceChanges } : {}),
         };
         // a refusal of the database: the SQLSTATE and the entity code only, never its message, detail or row

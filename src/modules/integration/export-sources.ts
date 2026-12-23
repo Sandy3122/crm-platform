@@ -235,8 +235,10 @@ const writeWriter = tableSink(src(WRITES), {
 const writeSink: RestoreSink = {
   ...writeWriter,
   async load(tx, rows, ctx) {
-    if (rows.length === 0) return writeWriter.load(tx, rows, ctx);
-    const open = rows.filter(isOpen).map((r) => String(r.id));
+    // also of a visit whose patient was erased since: that row is not loaded, but the live one is still here and would be sent
+    const all = [...rows, ...(ctx.erasedRows ?? [])];
+    if (all.length === 0) return writeWriter.load(tx, rows, ctx);
+    const open = all.filter(isOpen).map((r) => String(r.id));
     // still open here too: its work item waits for the reopening and would send it, over whatever the load brought back
     const live = await sql<{ id: string }>`
       update platform.external_operation

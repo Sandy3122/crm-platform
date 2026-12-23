@@ -201,6 +201,8 @@ export interface LoadCtx {
   correlationId: string;
   /** for a sink that writes through its module's own function, which records the change */
   registry: WorkRegistry;
+  /** the rows of this batch that are not loaded because of an erased person: nothing of them is ever written */
+  erasedRows?: readonly Record<string, unknown>[];
   /** a move only: what the sink's `readSource` found in the old clinic */
   sourceChanges?: readonly AuditChange[];
 }
