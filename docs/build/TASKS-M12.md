@@ -700,6 +700,9 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
 | `tenant-lifecycle` | Holds the lock alone. Every opening counts, so the export is refused |
 | `offboard-tenant` | Refused in maintenance; a request made before it refuses the move |
 | `restore-tenant` restore, move (as the target) | Not beside an export; every load counts, so the export is refused |
+| `restore-tenant` abandon-restore | Counts as a load, so the older export is refused |
+| `restore-tenant` cancel-move | Holds the lock alone and writes into the old clinic: it takes the mark off. The same export can be used again (R "a cancelled move, the reminders step in the old clinic") |
+| `restore-tenant` unite-changes, check-leads; `decision-due` | Only read |
 | `backfill-role-templates` | Skips a clinic in maintenance |
 | `register-client` | Goes through the API as an administrator: 503 in maintenance |
 | `move-connections` | Works only after the old clinic is marked as moved, and writes connections and history there |
@@ -708,7 +711,7 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
 | `clear-ip-allowlist`, `request-operator-access` | **Not refused, named.** Without the lock. The new clinic gets the old list of addresses, or misses the request |
 | `set-plan`, `record-bundle`, `tenant-lifecycle clinic-phone` | **Not refused, named.** Without the lock. No export holds what they write; the operator sets it in the new clinic |
 | `clear-erased-messages`, `reset-second-factor`, `renew-feed` | **Not refused, named.** Without the lock. They write what no export holds, or what belongs to erased people; only their line in the history is left behind |
-| `create-tenant`, `create-sandbox`, `create-operator-identity`, `decision-due` | Write nothing in a clinic that works |
+| `create-tenant`, `create-sandbox`, `create-operator-identity` | Write nothing in a clinic that works |
 
   The move does not refuse such an export. Its dry run and the move itself print a `CHECK` line: which command wrote after the export was asked for, and when; no names. Each of these commands leaves an audit row, so none is missed (`tenancy/after-export.ts`; G "an operator command that wrote"). The runbook (1a) says that none of them runs in that time, and what to do when one had to.
 - [ ] **Follow-up, open (owner list, row 18):** let the move refuse an export when `read-unite` wrote in the old clinic after it; for the other commands the warning is enough. It extends point 9 of PADR-100, so it needs the owner's yes.
