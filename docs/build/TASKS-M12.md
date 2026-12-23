@@ -122,6 +122,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
 | 7 | Jobs of one clinic start faster: a pool asks again as soon as a job finishes; the limit of 2 jobs at a time for one clinic stays, so no clinic can push out another | M12-24, **open**, blocks no task. Recommended: yes | After an empty round a pool waits 1 second, so one clinic gets about 2 job starts a second in a pool, however short the jobs are. Measured once with production settings on an idle Mac: 5 jobs had started after 2.5 s, 20 after 9.6 s. It changes how often the database is asked |
+| 8 | The 560 kB limit in `apps/web/package.json` (or room found elsewhere), so that the register form of M12-25c can come back (4.68 kB; it measured 562.39 kB) | M12-25c, **open**, blocks only M12-25c | Until then registering, a new key and a role are given with `tools/ops/register-client.mjs`, which needs somebody who can use a command line. The coordinator's choice of 2026-12-23 was the smaller cut; this is the owner's call, not decided |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -1565,21 +1566,38 @@ Proposal, not built: leave the three field-visibility permissions out of a servi
 Follow-up, not built: a share per client of the plan's number of webhook endpoints, because one client can use them all.
 Reviewers: isolation-auditor.
 
-## M12-25b Register a service client in the settings
-Status: todo · Depends on: M12-15 and its bundle result (room in the bundle first), M12-25 · Migration: no · Decisions: PADR-044, 092, 096, 070
-Split from M12-25 by the coordinator on 2026-12-23. **Needed before the first real partner.** Today only our own `tools/ops/register-client.mjs` can
-register a client, and it needs a command line.
-Steps: run `modern-web-guidance` first. Settings, then Developers: the list of clients; register one with its public key; its rights and
-Locations; change the key; end the old key; disable. The routes are there (`/v1/service-clients`). A second factor is asked for where
-the routes want one. The Team screen must not offer "Partner program" for a person, and the client screen must not offer a role that the API refuses.
-- [ ] An administrator registers a client with a public key and sees the client id; a private key is refused before it is sent.
-- [ ] The role can be given for the whole clinic or for single Locations; what it allows is shown before it is saved.
-- [ ] Changing the key, ending the old one and disabling work, each with its warning; an old second factor asks for a new code.
-- [ ] Without `service_clients.manage` the page shows no data and no button works; another clinic's client answers 404.
-- [ ] No key material in page titles, addresses, browser storage or logs. All JS stays within the bundle limit.
-- [ ] The guide (`docs/api/getting-started.md` sections 3 and 5) and `docs/runbooks/partner-sandbox.md` sections 3 to 5 name the screen instead of the
-  program.
+## M12-25b Service clients in the settings: the list, the panel and the actions that remove access
+Status: done 2026-12-23 in a smaller cut (Claude Code; branch `m12-25b-api-clients-screen`; ui-reviewer: ready; isolation-auditor: safe to merge; both at 71ee5b7e). **The registering form is NOT done** (see M12-25c) · Depends on: M12-15 and its bundle result, M12-25 · Migration: no · Decisions: PADR-044, 092, 096, 070
+Split from M12-25 by the coordinator on 2026-12-23. **Needed before the first real partner.** Registering, a new key and a role are given with
+`tools/ops/register-client.mjs` (below); the screen keeps what is urgent when a key leaks.
+**What the cut is (coordinator's decision of 2026-12-23, because only 2.29 kB of the 560 kB was left and the full form cost 4.68 kB):** the page "API clients" (the old "API usage", same address) lists the clients with their state; the client's page has a panel with its id, key thumbprint and roles, "No role yet" when it has none, **"Stop the old key now"** and **"Disable"**, each with its question. Team and invite never offer the program role. `GET /v1/roles` marks each role `for_programs` and `client_allowed`. One short sentence on the page says that we register a client, give it a new key or a role with the administrator.
+- [ ] ~~An administrator registers a client with a public key on the screen; a private key is refused before it is sent~~ **not done: its own entry, M12-25c.** What exists: the operator program registers it, refuses a private key before sending, and `test/ops-register-client.test.ts` proves it.
+- [ ] ~~The role can be given for the whole clinic or for single Locations on the screen; what it allows is shown first~~ **not done: M12-25c.** What exists: the operator program (`ACTION=change-role`) gives one role for the whole clinic, also to a client that has none; the two role marks (`test/role-marks-client-register.test.ts`) are what M12-25c needs.
+- [x] Ending the old key and disabling work on the screen, each with its question and If-Match (browser "stopping the old key and disabling…", keyboard path).
+- [ ] ~~Changing the key on the screen~~ **not done: M12-25c.** What exists: the operator program gives a new key (`ACTION=new-key`; test "a new key and a new role…").
+- [x] Without `service_clients.manage` the page shows no data and no button works; another clinic's client answers 404. (browser "without the right…"; the 404 is the existing route's, `test/service-client-grants.test.ts`; the operator program: "a signed-in person without the right…")
+- [x] No key material in page titles, addresses, browser storage or logs; all JS within the limit. (the screen never takes a key; all JS **559.51 kB** of 560 kB, measured 2026-12-23)
+- [x] The guide (`docs/api/getting-started.md` sections 3 and 5) and `docs/runbooks/partner-sandbox.md` sections 3 to 5 say who registers, changes a key and gives a role, and how.
+- [x] (added) A client left without a role (the second call failed) shows "No role yet" and has no access (backend `test/role-marks-client-register.test.ts`; browser "a client with no role…"); the operator program gives it a role (test "a new key and a new role…", the last step).
+- [x] (added) Team and the invite form never offer the role made for programs, except to a person who holds it already (so it can be taken off). (unit `personRoles`; browser "the Team invite offers…", "a person who already holds the program role…")
 Reviewers: ui-reviewer, isolation-auditor.
+
+Choices made while building:
+- Two marks on every role of `GET /v1/roles`: `for_programs` and `client_allowed`, computed by `roleMarks` in `src/platform/policy/roles.ts` from the same rules the grant routes use. Additive, no migration; the partner changelog has the line and `api/published-surface.json` is renewed.
+- `api/oasdiff-ignore.txt` has four new lines for these two answer fields (`GET /v1/roles`, `POST /v1/roles/{id}/field-visibility`): the check calls
+  every new answer field breaking. Nothing that existed changes; the owner was not asked separately.
+- **A client with only one key:** "Stop the old key now" is offered only while an old key still works. It never touches the current key, so an administrator can never lock a client out with it. With one key the page says so.
+- **The operator program** (`tools/ops/register-client.mjs`), three jobs chosen with `ACTION`: register (as before), `new-key` (`POST .../rotate-key` with If-Match; the old key works 24 hours more) and `change-role` (`PUT .../grants`, one role; a client limited to Locations keeps that: `LOCATION=` or `WIDEN=yes` is required, the grants are read again before the change). Same sign-in, second factor, audit rows and rules as the screen's calls; no new route, right or SQL; the client keeps its id and its webhooks.
+
+Follow-up **M12-25b-F1, wording and dates** (from the review of M12-25b, not built): (1) `when` in `webhooks-words.ts` (the older helper) puts a date in the language's own digits and script inside an English sentence, so a sentence such as "The old key still works until …" reads badly on a right-to-left screen; it comes right when the sentences are translated or the helper isolates the date. (2) "together with your administrator" in the panel and list texts should say more plainly who does what. (3) A role the person holds already (the program role) is offered again in that person's other role rows; harmless, the API refuses a wrong save, but untidy.
+
+## M12-25c Register a service client, give a key and a role on the screen
+Status: todo, **waits for the owner's answer on the 560 kB limit** (item 8 of "Needs the owner's yes"); follow-up of M12-25b · Depends on: M12-25b, and room in the bundle (the owner raises the limit, or room is found) · Migration: no · Decisions: PADR-044, 092, 096, 070
+The full form already exists, tested and reviewed-ready in code, on the local branch **`m12-25b-full-form`** (not pushed; head ca8b6b7b): register (name, purpose, public key pasted, role and place), "No role yet" with "Give role", the pasted-key check, 8 browser tests, 13 unit tests. **Measured: 562.39 kB of 560 kB** (+4.68 kB over the 557.71 kB baseline, 2.39 kB over the limit), so it did not fit. Bring it back when the limit is raised or room is found; then add "New key" and "Change roles" (several roles, a place each) in the same sheet. All routes exist.
+- [ ] An administrator registers a client with a public key and sees its client id; a private key is refused before it is sent.
+- [ ] The role is given for the whole clinic or single Locations, and what it allows is shown first; "New key" and "Change roles" work with their warnings.
+- [ ] All JS stays within the bundle limit (or the owner raised it, recorded as a decision).
+Reviewers: ui-reviewer.
 
 ## M12-21 Erasing a person also clears raw and queued WhatsApp messages
 Status: done 2026-12-23 (Claude Code; PR #251) · Depends on: M12-01 · Migration: yes · Decisions: PADR-012, 029, 042

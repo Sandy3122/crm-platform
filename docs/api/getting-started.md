@@ -29,7 +29,8 @@ more). The kind of the registered key decides which one your signatures must use
 ## 3. Have the client registered
 
 The clinic's administrator registers your client; in a sandbox this is your own admin. You cannot do it with your key.
-**There is no screen for it yet.** Until it exists, the administrator asks us, and we help them.
+Until the staff app has a form for it, the clinic asks us, and we register it with the administrator. The administrator sees the client in the
+staff app (Settings, Developers, API clients) and can disable it there at any time.
 
 Give the administrator:
 
@@ -100,7 +101,7 @@ Use one token until it is nearly over. Do not fetch a new one for every call: to
 ## 5. Change your key
 
 Change the key once in a while, and at once if it may have been seen. Send the new public key to the clinic; a staff member calls
-`POST /v1/service-clients/{id}/rotate-key` (there is no screen for it yet either: the clinic asks us). For 24 hours both keys work, so you can change your program without a gap. The staff
-member can end the old key earlier. During the 24 hours a second change is refused with 409 `key_overlap_active`.
+`POST /v1/service-clients/{id}/rotate-key` (the staff app does not offer it yet: the clinic asks us, and we do it with them). Your client keeps its
+id and its webhooks. Both keys work for 24 hours, so you can change your program without a gap. The staff member can end the old key earlier, on the client's page ("Stop the old key now"). During the 24 hours a second change is refused with 409 `key_overlap_active`.
 
-Disabling a client is final and works from its next request on. A new client is needed afterwards.
+Disabling a client is final and works from its next request on ("Disable" on the client's page). A new client is needed afterwards.
