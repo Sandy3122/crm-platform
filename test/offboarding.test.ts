@@ -820,6 +820,78 @@ describe('M12-05: no clinic is deleted on an export that is not whole', () => {
     expect(outsideRan).toBe(1);
   }, 120_000);
 
+  it('step 4 changes while a command works: a deletion that looked at the old state is refused, and an export that cannot be recorded ends failed', async () => {
+    const { tenantId } = await makeTenant(t.db, `Offboard race ${++seq}`, 'AE');
+    const actor = { tenantId, ...OPS, clock };
+    const admin = await addMember(tenantId, 'race-admin', ADMIN);
+    const { exportId, waitUntil, digest } = await toStepFour(tenantId, admin);
+    clock.set(waitUntil);
+    const set = (column: string, value: unknown) =>
+      root.query(`update platform.tenant set ${column} = $2 where id = $1`, [tenantId, value]);
+    /** the files, with one change of the tenant's row while they are read back */
+    const during = (change: () => Promise<unknown>): Files => {
+      let once: (() => Promise<unknown>) | undefined = change;
+      return {
+        ...files,
+        digest: async (...args) => {
+          const run = once;
+          once = undefined;
+          await run?.();
+          return files.digest(...args);
+        },
+      };
+    };
+    let outsideRan = 0;
+    const del = (from: Files) =>
+      deleteTenant(t.db, {
+        ...actor,
+        files: from,
+        outside: [{ system: 'counted', run: async () => ++outsideRan }],
+        acceptNotExported: NOT_EXPORTED.map((c) => c.code),
+      });
+    for (const [column, other, own] of [
+      ['offboarding_export_id', uuidv7(), exportId],
+      ['offboarding_receipt_sha256', 'b'.repeat(64), digest],
+      ['offboarding_wait_until', new Date(waitUntil.getTime() + 1), waitUntil],
+    ] as const) {
+      expect(await refusal(del(during(() => set(column, other)))), column).toBe('out_of_order');
+      const now = await stateOf(tenantId, exportId);
+      expect(now.tenant, column).toMatchObject({
+        state: 'offboarding',
+        offboarding_step: 4,
+        [column]: other,
+      });
+      await set(column, own);
+    }
+    expect(outsideRan).toBe(0);
+
+    // the deletion begins while a new export is being asked for in place of a damaged one
+    const key = await exportFileKey(files, tenantId, exportId, 'memberships.jsonl');
+    const own = await files.get(tenantId, key);
+    await files.delete(tenantId, key);
+    const queue = exportForOffboarding(t.db, {
+      ...actor,
+      files: during(() => set('offboarding_step', 5)),
+      adminMembershipId: admin.membershipId,
+      permissions: catalogue,
+      registry,
+    });
+    expect(await refusal(queue)).toBe('out_of_order');
+    await drain();
+    const made = await root.query(
+      'select id, state, error_code from platform.tenant_export where tenant_id = $1 and id <> $2',
+      [tenantId, exportId],
+    );
+    expect(made.rows).toEqual([{ id: expect.any(String), state: 'failed', error_code: 'not_recorded' }]);
+    expect(await files.list(tenantId, `exports/${made.rows[0].id}/`)).toEqual([]);
+    // the confirmed one is not touched, and with its file back the unchanged state is accepted
+    expect((await stateOf(tenantId, exportId)).tenant).toMatchObject({ offboarding_export_id: exportId });
+    await set('offboarding_step', 4);
+    await files.put(tenantId, key, own);
+    expect((await del(files)).alreadyDeleted).toBe(false);
+    expect(outsideRan).toBe(1);
+  }, 120_000);
+
   it('the database itself: step 4 goes back to 3 only with another export and an empty receipt and wait, and step 5 never', async () => {
     const { tenantId } = await makeTenant(t.db, `Offboard way back ${++seq}`, 'AE');
     const old = uuidv7();
