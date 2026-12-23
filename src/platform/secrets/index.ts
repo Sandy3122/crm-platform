@@ -157,6 +157,18 @@ export class InMemorySecretStore implements SecretStore {
 /** An entry of the file: with its tenant, or only the value (stored before M12-06c: whose it is, nobody can say). */
 type FileEntry = string | { tenant: string; value: string };
 
+// The file can be edited by hand, so an entry can be anything. A wrong one belongs to nobody, like an old one: it must not stop
+// the deletion of every tenant. Reading its value is an error, never "not there".
+function entryTenant(v: unknown): string | undefined {
+  const tenant = (v as { tenant?: unknown } | null)?.tenant;
+  return typeof tenant === 'string' ? tenant : undefined;
+}
+function entryValue(v: unknown): string {
+  const value = typeof v === 'string' ? v : (v as { value?: unknown } | null)?.value;
+  if (typeof value !== 'string') throw new SecretError('invalid');
+  return value;
+}
+
 /**
  * Development only: one JSON file in a git-ignored folder (mode 0600). Refused when NODE_ENV is production: a
  * production deployment must use a real secret manager. Writes are atomic (temp file, then rename); calls are
@@ -224,7 +236,7 @@ export class LocalFileSecretStore implements SecretStore {
     return this.#exclusive(async () => {
       const v = (await this.#load())[ref];
       if (v === undefined) throw new SecretError('not_found');
-      return typeof v === 'string' ? v : v.value;
+      return entryValue(v);
     });
   }
 
@@ -235,7 +247,8 @@ export class LocalFileSecretStore implements SecretStore {
       const all = await this.#load();
       const old = all[ref];
       if (old === undefined) throw new SecretError('not_found');
-      all[ref] = typeof old === 'string' ? value : { ...old, value };
+      const tenant = entryTenant(old);
+      all[ref] = tenant === undefined ? value : { tenant, value };
       await this.#save(all);
     });
   }
@@ -254,7 +267,7 @@ export class LocalFileSecretStore implements SecretStore {
     checkTenant(tenantId);
     return this.#exclusive(async () => {
       const all = await this.#load();
-      const kept = Object.entries(all).filter(([, v]) => typeof v === 'string' || v.tenant !== tenantId);
+      const kept = Object.entries(all).filter(([, v]) => entryTenant(v) !== tenantId);
       const gone = Object.keys(all).length - kept.length;
       if (gone > 0) await this.#save(Object.fromEntries(kept));
       return gone;

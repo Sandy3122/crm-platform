@@ -168,6 +168,25 @@ describe('the local file store', () => {
     expect(await isStored(s, old)).toBe(false);
   });
 
+  it('M12-06c: a null or wrong entry belongs to nobody and does not stop the removal; reading it is an error', async () => {
+    const dir = await tmp();
+    const wrong = [null, 7, [], {}, { tenant: 5, value: 'v' }, { value: 'no-tenant' }];
+    const entries = wrong.map((v) => [newSecretRef('unite_connection'), v] as const);
+    await writeFile(path.join(dir, 'secrets.local.json'), JSON.stringify(Object.fromEntries(entries)));
+    const s = new LocalFileSecretStore(dir, { NODE_ENV: 'development' });
+    const mine = await s.put(ONE, 'unite_connection', 'mine');
+    const other = await s.put(TWO, 'unite_connection', 'other');
+    expect(await s.removeAllOf(ONE)).toBe(1);
+    expect(await isStored(s, mine)).toBe(false);
+    expect(await s.reveal(other)).toBe('other');
+    const left = JSON.parse(await readFile(path.join(dir, 'secrets.local.json'), 'utf8'));
+    for (const [ref, v] of entries) expect(left[ref]).toEqual(v);
+    const empty = entries[0]?.[0] as ReturnType<typeof newSecretRef>;
+    expect(await code(() => isStored(s, empty))).toBe('invalid');
+    await s.rotate(empty, 'mended');
+    expect(await s.reveal(empty)).toBe('mended');
+  });
+
   it('M12-06c: a file that cannot be read is an error, never "nothing there"', async () => {
     const dir = await tmp();
     await writeFile(path.join(dir, 'secrets.local.json'), 'not json');
