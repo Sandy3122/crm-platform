@@ -1,5 +1,5 @@
 // M12-18: tools/ops/register-client.mjs, our own tool with which a clinic's administrator registers a partner's client until the screen
-// of M12-25 exists (docs/runbooks/partner-sandbox.md section 5). It handles sign-in codes and a session, so its refusals are tested:
+// of M12-25 exists, and, since M12-25b, gives an existing client a new key or another role (docs/runbooks/partner-sandbox.md section 5). It handles sign-in codes and a session, so its refusals are tested:
 // the host, a private key, codes on the screen, and Ctrl-C. Real API, real sign-in, synthetic data only.
 import { spawn } from 'node:child_process';
 import { createPrivateKey } from 'node:crypto';
@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSandbox } from '../src/app/sandbox.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { startWorld, type World } from './support/contract-world.ts';
-import { cookieFrom, OutboxMailer, post } from './support/identity.ts';
+import { addStaffMember, cookieFrom, OutboxMailer, post } from './support/identity.ts';
 import { makeKeyPair } from './support/partner-samples.ts';
 import { codeAt, enrol } from './support/second-factor.ts';
 import { postToken, tokenForm } from './support/service-client.ts';
@@ -48,9 +48,21 @@ afterAll(async () => {
 
 /** Runs the program and types an answer to each question, as the administrator would. `stopAt`: Ctrl-C at that question. */
 async function run(
-  o: { role?: string; key?: string; factor?: string; apiUrl?: string; stopAt?: string } = {},
+  o: {
+    role?: string;
+    key?: string;
+    factor?: string;
+    apiUrl?: string;
+    stopAt?: string;
+    /** M12-25b: `new-key` or `change-role` for the client with this id (sc1....) */
+    action?: 'new-key' | 'change-role';
+    client?: string;
+    /** who signs in: the administrator unless given */
+    as?: { email: string; secret: Buffer };
+  } = {},
 ) {
   w.clock.advance(4 * 60_000); // an authenticator code works once, and five e-mail codes are sent in 15 minutes
+  const who = o.as ?? { email, secret };
   const child = spawn(process.execPath, [TOOL], {
     env: {
       PATH: process.env.PATH,
@@ -60,14 +72,16 @@ async function run(
       CLIENT_NAME: 'Calendar bridge',
       PURPOSE: 'Reads Contacts for the calendar',
       ROLE: o.role ?? 'Front desk',
+      ...(o.action ? { ACTION: o.action, CLIENT: o.client ?? '' } : {}),
     },
   });
+  const last = { 'new-key': 'Change the key? (yes/no): ', 'change-role': 'Change the role? (yes/no): ' };
   const answers: [question: string, answer: () => string][] = [
     ['the address we gave you? (yes/no): ', () => 'yes'],
-    ['Your e-mail address: ', () => email],
-    ['The code from the e-mail (not shown): ', () => mail.codeFor(email)],
-    ['authenticator app (not shown): ', () => o.factor ?? codeAt(secret, w.clock.now())],
-    ['Register it? (yes/no): ', () => 'yes'],
+    ['Your e-mail address: ', () => who.email],
+    ['The code from the e-mail (not shown): ', () => mail.codeFor(who.email)],
+    ['authenticator app (not shown): ', () => o.factor ?? codeAt(who.secret, w.clock.now())],
+    [o.action ? last[o.action] : 'Register it? (yes/no): ', () => 'yes'],
   ];
   let out = '';
   let err = '';
@@ -135,6 +149,70 @@ describe('register-client.mjs', () => {
     expect(err).toContain(why);
     expect(out).toContain('Signed out.');
     expect(out).not.toContain('Done');
+    expect([await active(), await openSessions()]).toEqual(before);
+  });
+
+  it('a new key and a new role for a client that exists: the old key works until the end of the overlap, nothing is registered again', async () => {
+    const first = await run();
+    const clientId = /partner: (sc1\.\S+)$/m.exec(first.out)?.[1] as string;
+    const old = { alg: 'ES256' as const, privateKey: createPrivateKey(privateKeyPem) };
+    const next = makeKeyPair();
+    const nextFile = join(dir, 'next.json');
+    writeFileSync(nextFile, JSON.stringify(next.publicJwk));
+    const fresh = { alg: 'ES256' as const, privateKey: createPrivateKey(next.privateKeyPem) };
+    const tokenStatus = async (key: typeof old) =>
+      (await postToken(w, tokenForm({ clientId, key }, w.clock.now()))).status;
+    expect(await tokenStatus(fresh)).toBe(401);
+
+    const before = await active();
+    const rotated = await run({ action: 'new-key', client: clientId, key: nextFile });
+    expect({ status: rotated.status, err: rotated.err }).toEqual({ status: 0, err: '' });
+    expect(rotated.out).toContain('Signed out.');
+    expect([await tokenStatus(fresh), await tokenStatus(old), await active()]).toEqual([200, 200, before]);
+
+    // the role: replaced by the one named, and the client keeps its id and its key
+    const program = await run({ action: 'change-role', client: clientId, role: 'Partner program' });
+    expect({ status: program.status, err: program.err }).toEqual({ status: 0, err: '' });
+    const granted = await postToken(w, tokenForm({ clientId, key: fresh }, w.clock.now()));
+    const { access_token } = (await granted.json()) as { access_token: string };
+    const headers = { authorization: `Bearer ${access_token}` };
+    const feed = await fetch(`${w.base}/v1/changes`, { headers });
+    expect(feed.status).toBe(200);
+    expect(await active()).toBe(before);
+    // a client the clinic does not have is not changed, and nothing is made
+    const none = await run({ action: 'new-key', client: 'sc1.nobody', key: nextFile });
+    expect(none.status).toBe(1);
+    expect(none.err).toContain('no client sc1.nobody');
+  });
+
+  it('a signed-in person without the right to manage service clients changes nothing, and is signed out', async () => {
+    const other = 'front.desk.person@example.invalid';
+    await addStaffMember(w.t.db, w.keys, { tenantId, email: other });
+    await post(w.base, '/v1/auth/code', { email: other });
+    const session = await post(w.base, '/v1/auth/session', { email: other, code: mail.codeFor(other) });
+    expect(session.status).toBe(201);
+    const { secret: theirs } = await enrol(w, cookieFrom(session).slice('__Host-crm_session='.length));
+
+    const first = await run();
+    const clientId = /partner: (sc1\.\S+)$/m.exec(first.out)?.[1] as string;
+    const next = makeKeyPair();
+    const nextFile = join(dir, 'other.json');
+    writeFileSync(nextFile, JSON.stringify(next.publicJwk));
+    const before = [await active(), await openSessions()];
+    const as = { email: other, secret: theirs };
+    for (const o of [
+      { action: 'new-key' as const, key: nextFile },
+      { action: 'change-role' as const, role: 'Partner program' },
+    ]) {
+      const { status, out, err } = await run({ ...o, client: clientId, as });
+      expect(status).toBe(1);
+      expect(err).toContain('403');
+      expect(out).toContain('Signed out.');
+      expect(out).not.toContain('Done');
+    }
+    // the client still has its first key only, and no new key was accepted
+    const key = { alg: 'ES256' as const, privateKey: createPrivateKey(next.privateKeyPem) };
+    expect((await postToken(w, tokenForm({ clientId, key }, w.clock.now()))).status).toBe(401);
     expect([await active(), await openSessions()]).toEqual(before);
   });
 
