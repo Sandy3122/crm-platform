@@ -7,9 +7,8 @@
 //    patient's message nobody has seen: it is left as it is and said once a day (`inbound.raw_messages_unprocessed`, a
 //    warning with the tenant and a count, and a gauge), until somebody deals with it.
 //  * What became of our own message, kept in maintenance (delivery-notice.ts), is cleared like a message. A moved-out clinic never
-//    processes one, so there it is cleared after 30 days all the same: the operator saw or accepted each failed
-//    one before the new clinic opened (`set-up-reminders`, `messages_since_reminders`). Only a new clinic opened later than those 30 days
-//    could miss one, about a message that is then a month old. A patient's own unread message is never cleared like that.
+//    processes one, and the new clinic's reminders step must read a failed one first. So there it is cleared once the offboarding was
+//    asked for, which is refused until the new clinic has opened (offboarding.ts, `refuseMoveUnfinished`). It holds no number and no text.
 //  * The entry stays (its id, message id and times), so a webhook that is repeated later still stores nothing new.
 //  * One item per tenant and day. The worker arms it every hour when the tenant has an old raw message and no run in the
 //    last day (a dead one counts), so a new tenant, a restart or a dead item needs nothing else. A full
@@ -155,7 +154,9 @@ export function rawMessagePurgeKind(deps: {
         const old = await sql<{ id: string }>`
           select id from inbound.inbox
            where ${STILL_RAW} and received_at < ${cutoff}
-             and (processed or (${standing === 'moved_out'} and event_type = ${DELIVERY_NOTICE}))
+             and (processed or (event_type = ${DELIVERY_NOTICE} and exists (
+               select 1 from platform.tenant t
+                where t.id = ${ctx.item.tenantId} and t.moved_out_at is not null and t.offboarding_step is not null)))
            order by received_at
            limit ${RAW_MESSAGE_PURGE_BATCH}
              for update skip locked`.execute(tx.db);

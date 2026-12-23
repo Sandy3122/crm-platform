@@ -568,14 +568,20 @@ describe('a message of the clinic that did not arrive, said in maintenance (M12-
   }, 60_000);
 
   it('moved: its visit is on the call list, one without a coming visit is named, others are not; one that comes after the step stops the opening', async () => {
-    const c = await clinic('failed-moved');
+    const c = await clinic('failed-moved', [message('confirm'), ...reminder('send', 2)]);
     const names = ['failed', 'arrived', 'advert', 'gone', 'late'] as const;
+    const who = {} as Record<(typeof names)[number], Patient>;
     const visit = {} as Record<(typeof names)[number], string>;
     const attempt = {} as Record<(typeof names)[number], string>;
     for (const x of names) {
-      const p = await patient(c);
-      visit[x] = await book(c, 48, p);
-      attempt[x] = await attempted(c, visit[x], p, 'sent', x === 'advert' ? { category: 'deferrable' } : {});
+      who[x] = await patient(c);
+      visit[x] = await book(c, 48, who[x]);
+      // the first one is the confirmation that really went out; its reminder is still ahead
+      attempt[x] =
+        x === 'failed'
+          ? (await root.query('select id from inbound.message_attempt where booking_id = $1', [visit[x]]))
+              .rows[0].id
+          : await attempted(c, visit[x], who[x], 'sent', x === 'advert' ? { category: 'deferrable' } : {});
     }
     await t.db.withTenant(c.tenantId, (tx) =>
       cancelBooking(tx, { clock, events: events() }, { bookingId: visit.gone, reason: 'synthetic' }),
@@ -592,7 +598,7 @@ describe('a message of the clinic that did not arrive, said in maintenance (M12-
     expect(await codeOf(setUp(n.tenantId))).toBe('messages_not_accepted');
     const r = await setUp(n.tenantId, { acceptUnprocessedMessages: 1 });
     const failed = 'call message_failed_in_old_clinic';
-    expect(said(r.lines, visit.failed)).toContain(failed);
+    expect(said(r.lines, visit.failed).sort()).toEqual([failed, 'set_up set_up']);
     for (const x of ['arrived', 'advert', 'late'] as const)
       expect(said(r.lines, visit[x])).not.toContain(failed);
     expect(r.untied).toEqual([gone]);
@@ -604,8 +610,14 @@ describe('a message of the clinic that did not arrive, said in maintenance (M12-
     expect([refused.code, refused.ids]).toEqual(['messages_since_reminders', [late]]);
     const again = await setUp(n.tenantId, { acceptUnprocessedMessages: 1 });
     expect(said(again.lines, visit.late)).toContain(failed);
+    // one that cannot be read is not passed over: a person looks at it
+    await wipe.query('update inbound.inbox set payload = \'{"delivery_notice": {}}\' where id = $1', [gone]);
+    const unreadable = await setUp(n.tenantId, { confirm: false });
+    expect([unreadable.untied, unreadable.untiedFailed]).toEqual([[gone], []]);
     await open(n.tenantId);
-    await drain();
+    // the call is about the confirmation; the later reminder of the same visit goes out all the same, once
+    await live(48);
+    expect([sentTo(c, who.failed), sentTo(n, who.failed)]).toEqual([1, 1]);
     // the old clinic stays closed: nothing was made of them there
     expect(await count('task.task', c.tenantId, "execution_key like 'message_failed:%'")).toBe(0);
   }, 60_000);
