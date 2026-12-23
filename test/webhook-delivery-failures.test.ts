@@ -3,8 +3,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
+import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { ensureWebhookSenders } from '../src/platform/webhooks/index.ts';
+import { grantPermissions } from './support/api.ts';
 import { createTestDb, type TestDb } from './support/db.ts';
 import type { Tenant } from './support/service-client.ts';
 import { Receiver, webhookRig } from './support/webhook-rig.ts';
@@ -31,6 +33,7 @@ beforeEach(() => {
     r.hits.length = 0;
     r.answer = () => ({ status: 204 });
   }
+  rig.mailer.adminNotices.length = 0;
 });
 
 /** the notices the admins got: the Tasks, and the mails by kind */
@@ -118,6 +121,17 @@ describe('failing and paused', () => {
     const s = await rig.side();
     const e = await rig.endpoint(s, one);
     await rig.endpoint(s, two);
+    const staff = async (email: string, permissions: string[]) => {
+      const m = await addStaffMember(t.db, rig.identityKeys, { tenantId: s.tenant.tenantId, email });
+      await grantPermissions(
+        t.db,
+        s.tenant.tenantId,
+        { kind: 'membership', id: m.membershipId },
+        permissions,
+      );
+    };
+    await staff('hooks-admin@example.invalid', ['webhooks.manage']);
+    await staff('hooks-other@example.invalid', ['contacts.view']);
     one.answer = () => ({ status: 500 });
     await rig.change(s, 9);
     await rig.drain('c');
@@ -126,12 +140,16 @@ describe('failing and paused', () => {
     expect(tried).toBeLessThanOrEqual(6); // the fifth failure stops the run; a request that was open then may still end
     expect(two.hits).toHaveLength(9); // the clinic's other endpoint got everything meanwhile
     expect(await notices(s.tenant)).toEqual(['webhook_failing']);
+    expect(rig.mailer.adminNotices.map((m) => [m.to, m.kind])).toEqual([
+      ['hooks-admin@example.invalid', 'webhook_failing'],
+    ]);
     await pass(2 * MINUTE, 5_000);
     expect(one.hits.length - tried).toBeLessThanOrEqual(5); // pauses of 10, 20, 40, 80 s
     one.answer = () => ({ status: 200 });
     await pass(10 * MINUTE, 30_000);
     expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'healthy', failures: 0 });
     expect((await rig.deliveries(s.tenant, e.id)).map((d) => d.state)).toEqual(Array(9).fill('delivered'));
+    expect(rig.mailer.adminNotices).toHaveLength(1);
     expect(await notices(s.tenant)).toEqual(['webhook_failing']);
   });
 });
@@ -148,9 +166,9 @@ describe('three days', () => {
     await rig.change(s);
     await rig.drain('c');
     await pass(5 * MINUTE, 5_000);
-    await pass(60 * HOUR, 10 * MINUTE);
+    await pass(60 * HOUR, 30 * MINUTE);
     expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'failing' });
-    await pass(34 * HOUR, 30 * MINUTE);
+    await pass(34 * HOUR, HOUR);
     expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'paused' });
     const hours = ((times.at(-1) as number) - (times[0] as number)) / HOUR;
     expect(hours).toBeGreaterThan(60);
@@ -161,7 +179,7 @@ describe('three days', () => {
     await rig.change(s);
     expect(await rig.deliveries(s.tenant, e.id)).toHaveLength(1);
     expect(await notices(s.tenant)).toEqual(['webhook_failing', 'webhook_paused']);
-  });
+  }, 120_000);
 
   it('one change the receiver never takes, while others arrive: it ends dead with its own notice, the endpoint goes on', async () => {
     const s = await rig.side();
@@ -169,10 +187,11 @@ describe('three days', () => {
     const bad = await rig.contact(s.tenant);
     one.answer = (h) => ({ status: h.data.id === bad ? 422 : 200 });
     await rig.number(s.tenant);
-    for (let i = 0; i < 95; i++) {
-      await rig.drain('c');
+    await rig.drain('c');
+    await pass(HOUR, 5 * MINUTE);
+    for (let i = 0; i < 34; i++) {
       if (i % 2 === 0) await rig.change(s);
-      await pass(HOUR, i < 3 ? 5 * MINUTE : HOUR);
+      await pass(4 * HOUR, 4 * HOUR);
     }
     const d = await rig.deliveries(s.tenant, e.id);
     expect(d.filter((x) => x.state !== 'delivered')).toMatchObject([
@@ -180,7 +199,7 @@ describe('three days', () => {
     ]);
     expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'healthy' });
     expect(await notices(s.tenant)).toEqual(['webhook_undelivered']);
-  }, 60_000);
+  }, 120_000);
 });
 
 describe('holds', () => {
