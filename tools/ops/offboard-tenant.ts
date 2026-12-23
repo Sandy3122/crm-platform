@@ -20,6 +20,10 @@
 //       pair of that one connection is gone; it is refused in every other case (not_by_hand), and recorded; removes the outside
 //       connections, files and every tenant row, then leaves the tombstone. Safe to run again after a failure: it continues.
 //
+//   npm run ops:offboard-tenant -- identities --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]
+//       after the deletion (which already does it once): removes the sign-ins of the clinic's people that nothing else
+//       uses (M12-09). Run it again when some were still in use. A dry run counts them.
+//
 // Without --confirm it only shows where the tenant stands; nothing is written. Each step is refused until the previous
 // one is recorded. Prints codes, ids and counts only. Exit codes: 0 done (or dry run); 2 refused (code only); 1 failed.
 // Runbook: docs/runbooks/offboard-tenant.md.
@@ -43,12 +47,16 @@ import {
   offboardingStatus,
   requestOffboarding,
 } from '../../src/platform/tenancy/offboarding.ts';
+import {
+  removeUnusedIdentities,
+  type UnusedIdentities,
+} from '../../src/platform/tenancy/unused-identities.ts';
 import { WorkRegistry } from '../../src/platform/work/index.ts';
 
-const COMMANDS = ['status', 'request', 'freeze', 'export', 'confirm', 'delete'] as const;
+const COMMANDS = ['status', 'request', 'freeze', 'export', 'confirm', 'delete', 'identities'] as const;
 type Command = (typeof COMMANDS)[number];
 const USAGE =
-  'usage: node tools/ops/offboard-tenant.ts <status|request|freeze|export|confirm|delete> --tenant <uuid>\n' +
+  'usage: node tools/ops/offboard-tenant.ts <status|request|freeze|export|confirm|delete|identities> --tenant <uuid>\n' +
   '       [--operator <handle> --ticket <ref>] [--admin <membership uuid>] [--sha256 <hex>]\n' +
   '       [--accept-data-not-in-export] [--webhook-removed-by-hand <connection id>] [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -115,6 +123,11 @@ async function printNotExported(): Promise<void> {
   console.log('If the clinic agreed to lose it, add --accept-data-not-in-export to the delete command.');
 }
 
+const signIns = (r: UnusedIdentities, verb: string): string =>
+  `Sign-ins of the clinic's people: ${r.candidates}; ${verb} ${r.removed}, kept for another clinic ${r.otherClinic}, ` +
+  `still in use ${r.inUse}, not an e-mail sign-in ${r.notEmail}.` +
+  (r.inUse > 0 ? ' Run the identities command again later for those still in use.' : '');
+
 const config = loadConfig();
 const db = new Database(config.db);
 const clock = systemClock;
@@ -129,6 +142,10 @@ try {
   );
   if (command === 'status' || !args.confirm) {
     if (command === 'delete' && s.state === 'offboarding') await printNotExported();
+    if (command === 'identities')
+      console.log(
+        signIns(await removeUnusedIdentities(db, { ...actor, dryRun: true }), 'to remove, at most,'),
+      );
     if (command !== 'status') console.log('Dry run: nothing changed. Run again with --confirm.');
   } else if (command === 'request') {
     const r = await requestOffboarding(db, actor);
@@ -146,6 +163,8 @@ try {
   } else if (command === 'confirm') {
     const r = await confirmReceipt(db, { ...actor, sha256: args.sha256 as string });
     console.log(`Step 4 recorded: receipt confirmed; deletion allowed from ${r.waitUntil.toISOString()}.`);
+  } else if (command === 'identities') {
+    console.log(signIns(await removeUnusedIdentities(db, actor), 'removed'));
   } else {
     const secrets = config.devSecrets
       ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
@@ -175,9 +194,11 @@ try {
     else
       console.log(
         `Step 5 done: outside ${JSON.stringify(r.outside)}, files ${r.files}, tables ${r.tables}, rows ${r.rows}, ` +
-          `identities pending ${r.identitiesPending} (people with no other tenant: they need the M12 identity cleanup). ` +
           'The tenant is a tombstone.',
       );
+    // the clinic is gone whatever happens here: a failure below leaves only sign-ins, and the command to run is named
+    console.log('Next: the sign-ins nobody else uses. If this fails, run the identities command.');
+    console.log(signIns(await removeUnusedIdentities(db, actor), 'removed'));
   }
 } catch (e) {
   // codes only: never a database message, detail or row (they can hold a person's values)
