@@ -2,13 +2,16 @@
 
 A webhook is a request from the CRM to your server that says "something changed". It carries ids and codes, never names or values.
 **Treat it as a nudge, not as the data.** Requests can come twice, late, in another order, or not at all while your server is down. The
-[change feed](syncing.md) always has the full story. The simplest good receiver does one thing: it starts your sync.
+[change feed](syncing.md) always has the full story. The simplest good receiver does one thing: it starts your sync. If you read the
+record yourself instead, treat 404, 410 and 301, and the kinds `merged`, `erased` and `removed_from_scope`, as an order to delete your
+copy: they are answers, not failures. What to do for each is in [Syncing](syncing.md).
 
 ## Add an endpoint
 
 `POST /v1/webhook-endpoints` with a name, your address and what you want to hear about. A client with the right `webhooks.manage`
 can do this for itself; a staff member of the clinic can do it for a client. The endpoint needs `changes.view` and the view rights of
-its client: what the client may not read at the moment of sending is not sent.
+its client: what the client may not read at the moment of sending is not sent. Today no ready role of a clinic holds `webhooks.manage` or
+`changes.view`, see [Getting started](getting-started.md).
 
 - The address must be `https`, on port 443, with a host name that leads to a public address. Example:
   `https://hooks.example.com/crm`.

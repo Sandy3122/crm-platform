@@ -8,7 +8,7 @@ This program does all of it. Give it a client from [Getting started](getting-sta
 
 [samples/sync.mjs](samples/sync.mjs)
 
-Your client needs `changes.view`, and the right to view each type of record you keep: `contacts.view`, `companies.view`,
+Your client needs `changes.view` (today no ready role of a clinic holds it, see [Getting started](getting-started.md)), and the right to view each type of record you keep: `contacts.view`, `companies.view`,
 `inquiries.view`, `deals.view`, `tasks.view` and `conversations.view`. Ask for them for the whole clinic, not for single Locations
 (the reason is below).
 
@@ -31,11 +31,14 @@ changed several times. An empty page does not mean the end: entries you may not 
 
 | `change_type` | What to do |
 |---|---|
-| `created`, `updated` | read the record and save it. 404 or 410: delete your copy |
+| `created`, `updated` | read the record and save it. 404, 410 or 301: delete your copy. After a 301, read the Contact in `merged_into` too |
 | `merged` | only for Contacts. The record lives on as `merged_into`. Delete your copy of the old one, read the new one, and read again the records you hold of the old one: they have moved. `merged_into` can be null when you may not see the new one |
 | `erased` | delete your copy and everything about the person that you made from it. Read again the records you hold of this Contact |
 | `removed_from_scope` | you may no longer read it. Delete your copy. For a Contact, delete also its Inquiries, Deals, tasks and conversations. An `updated` entry follows if it comes back: then read those again too, because they get no entries of their own |
 | anything else | read the record, and act on the answer |
+
+404, 410 and 301 on such a read are answers, not failures: delete your copy, go on with the next entry and save the cursor. A program
+that stops there reads the same page for ever. If you passed the record on to another program, delete it there too.
 
 You can get `merged`, `erased` and `removed_from_scope` for a record you never had. Ignore it.
 
