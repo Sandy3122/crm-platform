@@ -67,6 +67,8 @@ changed after it would be lost without a word, for example a visit that was move
   Another person is refused (`not_export_admin`). When a right is taken away while the export is written, nothing is handed over (`permission_revoked`): run it again with another person.
 - Without `--confirm` nothing is asked for: it prints what waits unprocessed and whether a worker still holds work. With `--confirm` the worker writes the export.
 - **Run the same command again to see how far it is.** It never makes a second export while the first one is good. It asks for another one, with `--confirm`, only when the last one failed or a file of it is damaged.
+- Refused with `erasure_unfinished`? Somebody was erased shortly before the clinic was closed, and the job that deletes the rest of their data has not run. It waits in maintenance and would never run after the move. Open the old
+  clinic (`end-maintenance`), wait a few minutes, start maintenance again, and run this command again. The `move` refuses for the same reason. Refused a second time: the job failed, ask a developer.
 - `Ready` prints the id for `--export`. Do not open the old clinic before the move: an export of an earlier maintenance is refused.
 - **From `export-for-move` until the move says "Done", run no other operator command on the old clinic.** The move is not refused when `read-unite`, `set-up-reminders`, `clear-ip-allowlist`, `request-operator-access`,
   `clear-erased-messages`, `reset-second-factor`, `set-plan`, `record-bundle`, `renew-feed` or `tenant-lifecycle clinic-phone` wrote there, and leaves it behind. Its dry run and the move itself print a `CHECK` line with the command and its time. The line says when a new export is not needed. The plan, a bundle and the
