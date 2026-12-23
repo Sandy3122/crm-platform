@@ -116,7 +116,8 @@ export interface WorkKind {
    * `maintenance` says. Only `tenant.export`, and only for the export the operator's move command asks for.
    * `besideExport` (PADR-100 point 3): required for every kind that can run in maintenance. `harmless`: it writes nothing an export
    * holds, so it may run while the export of a move is written. `counts`: such an export is made again. What runs in
-   * maintenance is a closed list: a kind is added to it only with a recorded decision.
+   * maintenance is a closed list: a kind is added to it only with a recorded decision. A kind that runs only while offboarding may say
+   * `harmless` too (M12-28); left out, it counts for the export of an offboarding.
    */
   pause: {
     maintenance: PauseBehaviour;
