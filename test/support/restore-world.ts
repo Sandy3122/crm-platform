@@ -560,6 +560,96 @@ export function restoreWorlds(
       `insert into deal.subject_link (tenant_id, id, deal_id, subject_type, subject_id, role, created_at) values ($1, $2, $3, 'patient', $4, 'subject', $5)`,
       [uuidv7(), deal, uuidv7(), at],
     );
+    // M12-06a: the booking details, the settings and who was let in; three where a set-up can have them (more than one batch)
+    const [type, typed, request] = [uuidv7(), uuidv7(), uuidv7()];
+    const service = await first('platform.booking_service');
+    const chair = await first('platform.bookable_resource');
+    const loc = await first('platform.location');
+    await q("insert into platform.resource_type (tenant_id, id, name) values ($1, $2, 'Dentist')", [type]);
+    await q(
+      `insert into platform.bookable_resource (tenant_id, id, location_id, name, resource_type_id, created_at, updated_at) values ($1, $2, $3, 'Doctor two', $4, $5, $5)`,
+      [typed, loc, type, at],
+    );
+    await q(
+      `insert into platform.booking_service_eligibility (tenant_id, service_id, resource_type_id) values ($1, $2, $3)`,
+      [service, type],
+    );
+    const slot = (link: string, resource: string, from: Date, reason: string | null) =>
+      q(
+        `insert into platform.resource_occupancy (tenant_id, resource_id, kind, booking_resource_id, occupied, overbooked, overbook_reason, created_at)
+         values ($1, $2, 'booking', $3, tstzrange($4, $5, '[)'), $6::text is not null, $6, $7)`,
+        [resource, link, from, new Date(from.getTime() + 1_800_000), reason, at],
+      );
+    await slot(await first('platform.booking_resource'), chair, new Date(at.getTime() - 86_400_000), null);
+    // two more visits of the past, at the same time: the second one was overbooked by staff
+    const from = new Date(at.getTime() - 2 * 86_400_000);
+    for (const reason of [null, 'synthetic reason']) {
+      const [visit, link] = [uuidv7(), uuidv7()];
+      await q(
+        `insert into platform.booking (tenant_id, id, location_id, service_id, starts_at, ends_at, capacity, status, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, 1, 'booked', $7, $7)`,
+        [visit, loc, service, from, new Date(from.getTime() + 1_800_000), at],
+      );
+      await q(
+        `insert into platform.booking_resource (tenant_id, id, booking_id, resource_id) values ($1, $2, $3, $4)`,
+        [link, visit, typed],
+      );
+      await slot(link, typed, from, reason);
+    }
+    for (const day of [1, 2, 3]) {
+      await q(
+        `insert into platform.location_opening_hours (tenant_id, location_id, weekday, opens_at, closes_at) values ($1, $2, $3, '09:00', '18:00')`,
+        [loc, day],
+      );
+      await q(
+        `insert into platform.parameter_version (tenant_id, key, version, value, min_value, max_value, effective_from, mode, set_by_membership, set_at) values ($1, 'synthetic.days', $2, $3, 1, 90, $4, 'forward', $5, $4)`,
+        [day, 10 * day, at, s.membershipId],
+      );
+      await q(
+        `insert into platform.tenant_ip_allowlist (tenant_id, cidr, label, created_at) values ($1, $2, 'Front desk', $3)`,
+        [`192.0.2.${day}/32`, at],
+      );
+      await q(
+        `insert into platform.tenant_operator_access_location (tenant_id, label, created_at) values ($1, $2, $3)`,
+        [`office_${day}`, at],
+      );
+    }
+    await q(
+      `insert into platform.resource_working_hours (tenant_id, resource_id, location_id, weekday, starts_at, ends_at) values ($1, $2, $3, $4, '09:00', '17:00')`,
+      [typed, loc, 1],
+    );
+    await q(
+      `insert into platform.resource_break (tenant_id, resource_id, weekday, starts_at, ends_at) values ($1, $2, $3, '13:00', '14:00')`,
+      [typed, 1],
+    );
+    await q(
+      `insert into platform.resource_time_off (tenant_id, resource_id, first_day, last_day, category) values ($1, $2, '2027-02-01', '2027-02-05', 'leave')`,
+      [typed],
+    );
+    await q(
+      `insert into platform.location_closure (tenant_id, location_id, first_day, last_day, category) values ($1, $2, '2027-01-01', '2027-01-01', 'holiday')`,
+      [loc],
+    );
+    await q(
+      `insert into platform.location_booking_rule (tenant_id, location_id, slot_granularity_min, min_notice_min, max_days_ahead, updated_at) values ($1, $2, 15, 60, 90, $3)`,
+      [loc, at],
+    );
+    await q(
+      `insert into platform.saved_view (tenant_id, entity_type, owner_member_id, name, created_at, updated_at) values ($1, 'contact', $2, 'My patients', $3, $3)`,
+      [s.membershipId, at],
+    );
+    await q(
+      `insert into platform.tenant_sign_in_policy (tenant_id, required_methods, updated_at, updated_by_membership_id) values ($1, '{totp}', $2, $3)`,
+      [at, s.membershipId],
+    );
+    await q(
+      `insert into iam.break_glass_grant (tenant_id, membership_id, contact_id, reason_code, note, created_at, expires_at) values ($1, $2, $3, 'emergency', 'synthetic note', $4, $4::timestamptz + interval '1 hour')`,
+      [s.membershipId, s.contactIds[0], at],
+    );
+    await q(
+      `insert into iam.operator_access_request (tenant_id, id, requested_by, reason_code, ticket_code, status, membership_id, decided_by, decided_at, expires_at, created_at)
+       select $1, $2, identity_id, 'support', 'OPS-1', 'approved', id, id, $4, $4::timestamptz + interval '1 hour', $4 from iam.membership where tenant_id = $1 and id = $3`,
+      [request, s.membershipId, at],
+    );
     return { workflowId: flow, roleId: role, connectionId: wa };
   }
 

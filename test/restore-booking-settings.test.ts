@@ -1,0 +1,704 @@
+// M12-06a: the booking details, the settings and the access history in an export, a restore and a move. Written from the
+// task's criteria (docs/build/TASKS-M12.md). Real PostgreSQL 18, the real export, load, booking commands and HTTP; synthetic
+// data only. That a load may stop at each of these types is proven in test/restore-stopped.test.ts, which takes every type.
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  EXPORT_SOURCES,
+  RESTORE_SINKS,
+  registerRestoreRebuildKinds,
+  registerTenantExport,
+} from '../src/app/tenant-export.ts';
+import {
+  contactErasureKind,
+  eraseContact,
+  registerBreakGlassRoutes,
+  registerContactPermissions,
+  registerContactRoutes,
+} from '../src/modules/contact/index.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
+import { cancelBooking, createBooking, rescheduleBooking } from '../src/platform/booking/index.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import type { TenantTx } from '../src/platform/db/index.ts';
+import { EXPORTED_SINCE } from '../src/platform/export/index.ts';
+import { createFiles } from '../src/platform/files/index.ts';
+import { createSession } from '../src/platform/http/session.ts';
+import {
+  addStaffMember,
+  createOperatorIdentity,
+  joinOperator,
+  OperatorAccessInputError,
+  requestOperatorAccess,
+} from '../src/platform/identity/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
+import { breakGlassAlert, createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
+import {
+  checkLines,
+  moveTenant,
+  type RestoreReport,
+  type RestoreSink,
+  restoreTenant,
+} from '../src/platform/restore/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import { buildRuntime } from '../src/platform/runtime/index.ts';
+import {
+  type ApiHarness,
+  grantTreatingPermissions,
+  makeSession,
+  startApi,
+  withSession,
+} from './support/api.ts';
+import { createTestDb, type TestDb } from './support/db.ts';
+import { testEvents } from './support/events.ts';
+import { exportFileKey } from './support/export-files.ts';
+import { testKeys } from './support/identity.ts';
+import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
+import { makeCookieSecondFactorFresh } from './support/second-factor.ts';
+
+const clock = new TestClock('2026-12-23T06:00:00Z');
+const registry = buildRuntime(clock).registry;
+const catalogue = registerConversationPermissions(registerContactPermissions(platformPermissions()));
+const keys = testKeys();
+const KEYS = fingerprintKeys(Buffer.alloc(32, 6));
+const OPS = { operator: 'ops.handle', ticket: 'OPS-1206' };
+const ISSUER = 'https://ops.example.invalid/realms/support';
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const rig = {} as RestoreRig;
+const { world, everyEntity, ctxOf, emptyTarget, maintenance, normal, takeExport, resignManifest } =
+  restoreWorlds(rig, {
+    clock,
+    registry,
+    catalogue,
+    keys,
+    permissions: [
+      'export.run',
+      'health_data.view',
+      'sensitive_data.view',
+      'revenue.view',
+      'conversations.view',
+      'scheduling.overbook',
+    ],
+  });
+const NEW = EXPORT_SOURCES.filter((s) =>
+  EXPORTED_SINCE.some((c) => c.since === 5 && c.tables.includes(s.table ?? '')),
+).map((s) => s.entity);
+const tableOf = (entity: string) => EXPORT_SOURCES.find((s) => s.entity === entity)?.table as string;
+
+let t: TestDb;
+let api: ApiHarness;
+let root: Awaited<ReturnType<TestDb['raw']>>;
+/** triggers and foreign keys off: it plays the disaster that deletes rows */
+let wipe: Awaited<ReturnType<TestDb['raw']>>;
+let dir: string;
+beforeAll(async () => {
+  t = await createTestDb({ appPoolSize: 8 });
+  root = await t.raw('postgres');
+  wipe = await t.raw('postgres');
+  await wipe.query('set session_replication_role = replica');
+  dir = mkdtempSync(join(tmpdir(), 'crm-restore-settings-test-'));
+  Object.assign(rig, { t, root, files: createFiles({ dir, encryptionKey: randomBytes(32) }) });
+  registerTenantExport(registry, { db: t.db, clock, files: rig.files, fingerprintKeys: KEYS });
+  registerRestoreRebuildKinds(registry);
+  if (!registry.all().some((k) => k.name === 'contact.erasure')) registry.register(contactErasureKind(t.db));
+  const log = createLogger({ clock, destination: { write: () => true } as never });
+  const alert = breakGlassAlert(log, new MetricsRegistry());
+  api = await startApi(t.db, clock, {
+    registry,
+    permissions: catalogue,
+    configure: (server) => {
+      const deps = { clock, registry, permissions: catalogue, breakGlassAlert: alert };
+      registerContactRoutes(server.app, server.pipeline, deps);
+      registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert });
+    },
+  });
+}, 90_000);
+afterAll(async () => {
+  await api?.stop();
+  await t?.dispose();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// ---- the clinic and the load --------------------------------------------------------------------------------------------
+type Taken = Awaited<ReturnType<typeof takeExport>>;
+const deps = (sinks?: readonly RestoreSink[]) => ({
+  db: t.db,
+  clock,
+  registry,
+  files: rig.files,
+  batchSize: 2,
+  ...(sinks ? { sinks } : {}),
+});
+const restore = (s: World, e: Taken, sinks?: readonly RestoreSink[]) =>
+  restoreTenant(deps(sinks), { tenantId: s.tenantId, exportId: e.id, confirm: true, ...OPS });
+const move = (s: World, e: Taken, toTenantId: string) =>
+  moveTenant(deps(), { fromTenantId: s.tenantId, exportId: e.id, toTenantId, confirm: true, ...OPS });
+/** closes both, moves, and opens the new clinic */
+async function moved(s: World, e: Taken, label: string) {
+  await maintenance(s.tenantId);
+  const to = (await emptyTarget(label)).tenantId;
+  await maintenance(to);
+  const report = await move(s, e, to);
+  await normal(to);
+  return { to, report };
+}
+const rows = async (table: string, tenantId: string, without: string[] = []) =>
+  (
+    await root.query(
+      `select to_jsonb(x) - 'tenant_id' - $2::text[] as r from ${table} x where tenant_id = $1 order by 1`,
+      [tenantId, without],
+    )
+  ).rows.map((x) => x.r as Record<string, unknown>);
+const lose = (tenantId: string, table: string, where = 'true') =>
+  wipe.query(`delete from ${table} where tenant_id = $1 and ${where}`, [tenantId]);
+/** what the clinic's own commands leave in the audit log when staff change something */
+const audited = (s: World, action: string, entityType: string, entityId: string | null) =>
+  root.query(
+    `insert into platform.audit_log (tenant_id, at, actor_type, actor_id, action, entity_type, entity_id, correlation_id, data)
+     values ($1, $2, 'membership', $3, $4, $5, $6, $7, '{}')`,
+    [s.tenantId, clock.now(), s.membershipId, action, entityType, entityId, uuidv7()],
+  );
+const idOf = async (table: string, tenantId: string, where = 'true') =>
+  (
+    await root.query(`select id from ${table} where tenant_id = $1 and ${where} order by id limit 1`, [
+      tenantId,
+    ])
+  ).rows[0]?.id as string;
+
+const inTenant = <R>(tenantId: string, f: (tx: TenantTx) => Promise<R>) => t.db.withTenant(tenantId, f);
+/** a visit through the real command */
+async function book(
+  tenantId: string,
+  resourceId: string,
+  startsAt: Date,
+  o: { contactIds?: string[]; overbook?: string; by?: string } = {},
+): Promise<string> {
+  const serviceId = await idOf('platform.booking_service', tenantId);
+  const locationId = (
+    await root.query('select location_id from platform.bookable_resource where tenant_id = $1 and id = $2', [
+      tenantId,
+      resourceId,
+    ])
+  ).rows[0].location_id as string;
+  const made = await inTenant(tenantId, (tx) =>
+    createBooking(
+      tx,
+      {
+        clock,
+        access: createAccess({ tx, catalogue, actor: { kind: 'membership', id: o.by ?? uuidv7() }, clock }),
+        events: testEvents(),
+      },
+      {
+        locationId,
+        serviceId,
+        startsAt,
+        resourceIds: [resourceId],
+        ...(o.contactIds ? { contactIds: o.contactIds } : {}),
+        ...(o.overbook ? { overbook: { reason: o.overbook } } : {}),
+      },
+    ),
+  );
+  return made.id;
+}
+const slotOf = async (tenantId: string, bookingId: string) =>
+  (
+    await root.query(
+      `select o.active, o.overbooked, o.overbook_reason as reason from platform.booking_resource l
+         left join platform.resource_occupancy o on o.tenant_id = l.tenant_id and o.booking_resource_id = l.id
+        where l.tenant_id = $1 and l.booking_id = $2`,
+      [tenantId, bookingId],
+    )
+  ).rows;
+const loseVisit = async (tenantId: string, bookingId: string) => {
+  await lose(
+    tenantId,
+    'platform.resource_occupancy',
+    `booking_resource_id in (select id from platform.booking_resource where booking_id = '${bookingId}')`,
+  );
+  await lose(tenantId, 'platform.booking_resource', `booking_id = '${bookingId}'`);
+  await lose(tenantId, 'platform.booking_attendee', `booking_id = '${bookingId}'`);
+  await lose(tenantId, 'platform.booking', `id = '${bookingId}'`);
+};
+const loseSlot = (tenantId: string, bookingId: string) =>
+  lose(
+    tenantId,
+    'platform.resource_occupancy',
+    `booking_resource_id in (select id from platform.booking_resource where booking_id = '${bookingId}')`,
+  );
+const typedDoctor = (s: World) =>
+  idOf('platform.bookable_resource', s.tenantId, 'resource_type_id is not null');
+const inDays = (n: number, hours = 0) => new Date(clock.now().getTime() + n * DAY + hours * HOUR);
+const SLOT_CONFLICT = expect.objectContaining({ code: 'slot_conflict' });
+
+// ==========================================================================================================================
+describe('booking details', () => {
+  it('a move: the doctor, room, slot, hours and rules of every visit are equal, and a time that is taken stays taken', async () => {
+    const s = await world('equal');
+    await everyEntity(s);
+    const doctor = await typedDoctor(s);
+    await root.query(
+      'update platform.booking_service set group_capacity = 2, buffer_after_min = 10 where tenant_id = $1',
+      [s.tenantId],
+    );
+    const group = await book(s.tenantId, doctor, inDays(2), { contactIds: s.contactIds.slice(0, 2) });
+    const over = await book(s.tenantId, doctor, inDays(2), {
+      contactIds: s.contactIds.slice(2, 3),
+      overbook: 'synthetic urgent case',
+      by: s.membershipId,
+    });
+    const cancelled = await book(s.tenantId, doctor, inDays(3), { contactIds: s.contactIds.slice(0, 1) });
+    await inTenant(s.tenantId, (tx) =>
+      cancelBooking(tx, { clock, events: testEvents() }, { bookingId: cancelled, reason: 'synthetic' }),
+    );
+    // a hold of some minutes while somebody books is no visit
+    const hold = uuidv7();
+    await root.query(
+      `insert into platform.slot_reservation (tenant_id, id, resource_id, starts_at, ends_at, expires_at)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [s.tenantId, hold, doctor, inDays(5), inDays(5, 1), inDays(1)],
+    );
+    await root.query(
+      `insert into platform.resource_occupancy (tenant_id, resource_id, kind, reservation_id, occupied)
+       values ($1, $2, 'reservation', $3, tstzrange($4, $5, '[)'))`,
+      [s.tenantId, doctor, hold, inDays(5), inDays(5, 1)],
+    );
+    const e = await takeExport(s);
+    const { to, report } = await moved(s, e, 'equal');
+
+    const changed: Record<string, string[]> = { 'platform.parameter_version': ['set_by_membership'] };
+    for (const entity of NEW) {
+      if (report.notRestored[entity]) continue;
+      expect(report.missingReferences[entity], entity).toBe(0);
+      const table = tableOf(entity);
+      const then = (await rows(table, s.tenantId, changed[table])).filter((r) => r.kind !== 'reservation');
+      const now = await rows(table, to, changed[table]);
+      if (entity === 'field_settings') expect(now, entity).toHaveLength(1);
+      else if (entity === 'sign_in_policy')
+        expect(now, entity).toEqual(then.map((r) => ({ ...r, updated_by_membership_id: null })));
+      // the new clinic's own first Location has its own row
+      else expect(now, entity).toEqual(expect.arrayContaining(then));
+      expect(then.length, entity).toBeGreaterThan(0);
+    }
+    expect(await slotOf(to, over)).toEqual([
+      { active: true, overbooked: true, reason: 'synthetic urgent case' },
+    ]);
+    expect(await slotOf(to, group)).toEqual([{ active: true, overbooked: false, reason: null }]);
+    expect(await slotOf(to, cancelled)).toEqual([{ active: false, overbooked: false, reason: null }]);
+    expect(report.attention).not.toHaveProperty('booking_slot_taken');
+    expect(report.attention).not.toHaveProperty('booking_slot_not_restored');
+    expect(report.notRestored).toMatchObject({
+      saved_views: 'invite_again',
+      emergency_access_grants: 'history_only',
+      operator_access_requests: 'history_only',
+    });
+
+    await expect(book(to, doctor, inDays(2))).rejects.toEqual(SLOT_CONFLICT);
+    // the ten minutes after the visit are part of its slot
+    await expect(book(to, doctor, new Date(inDays(2).getTime() + 30 * 60_000))).rejects.toEqual(
+      SLOT_CONFLICT,
+    );
+    await expect(book(to, doctor, inDays(3))).resolves.toBeTruthy();
+  }, 60_000);
+
+  it('in place: a visit whose time was given away comes back marked and is listed on every run; a slot of a visit changed since does not come back', async () => {
+    const s = await world('taken');
+    await everyEntity(s);
+    const doctor = await typedDoctor(s);
+    const [lost, movedSince, sameSince] = [
+      await book(s.tenantId, doctor, inDays(2), { contactIds: s.contactIds.slice(0, 1) }),
+      await book(s.tenantId, doctor, inDays(3), { contactIds: s.contactIds.slice(1, 2) }),
+      await book(s.tenantId, doctor, inDays(4), { contactIds: s.contactIds.slice(2, 3) }),
+    ];
+    const e = await takeExport(s);
+    await loseVisit(s.tenantId, lost);
+    const other = await book(s.tenantId, doctor, inDays(2));
+    await inTenant(s.tenantId, (tx) =>
+      rescheduleBooking(tx, { clock, events: testEvents() }, { bookingId: movedSince, startsAt: inDays(6) }),
+    );
+    await loseSlot(s.tenantId, movedSince);
+    await loseSlot(s.tenantId, sameSince);
+    await maintenance(s.tenantId);
+    for (const run of [1, 2]) {
+      const report = await restore(s, e);
+      expect(report.attention.booking_slot_taken, `run ${run}`).toEqual({ count: 1, ids: [lost] });
+      expect(report.attention.booking_slot_not_restored, `run ${run}`).toEqual({
+        count: 1,
+        ids: [movedSince],
+      });
+      expect(checkLines(report.attention).join('\n')).toContain('cancel it and book it again at a free time');
+    }
+    expect(await slotOf(s.tenantId, lost)).toEqual([
+      { active: true, overbooked: true, reason: 'restored_slot_taken' },
+    ]);
+    expect(await slotOf(s.tenantId, other)).toEqual([{ active: true, overbooked: false, reason: null }]);
+    expect(await slotOf(s.tenantId, sameSince)).toEqual([{ active: true, overbooked: false, reason: null }]);
+    expect(await slotOf(s.tenantId, movedSince)).toEqual([{ active: null, overbooked: null, reason: null }]);
+    await normal(s.tenantId);
+    await expect(book(s.tenantId, doctor, inDays(4))).rejects.toEqual(SLOT_CONFLICT);
+    // the old time of the visit that was moved is free, as it was before the load
+    await expect(book(s.tenantId, doctor, inDays(3))).resolves.toBeTruthy();
+    // the way out the CHECK text names; a cancelled one is no longer listed
+    await expect(
+      inTenant(s.tenantId, (tx) =>
+        rescheduleBooking(tx, { clock, events: testEvents() }, { bookingId: lost, startsAt: inDays(8) }),
+      ),
+    ).rejects.toMatchObject({ code: 'bad_request' });
+    await inTenant(s.tenantId, (tx) =>
+      cancelBooking(tx, { clock, events: testEvents() }, { bookingId: lost, reason: 'synthetic' }),
+    );
+    await maintenance(s.tenantId);
+    expect((await restore(s, e)).attention).not.toHaveProperty('booking_slot_taken');
+  }, 60_000);
+
+  it('a load that stopped right after the visits left them with their slots: the time cannot be booked twice', async () => {
+    const s = await world('stopped');
+    await everyEntity(s);
+    const doctor = await typedDoctor(s);
+    const visit = await book(s.tenantId, doctor, inDays(2), { contactIds: s.contactIds.slice(0, 1) });
+    const e = await takeExport(s);
+    await loseVisit(s.tenantId, visit);
+    await maintenance(s.tenantId);
+    const dying = RESTORE_SINKS.map((x) =>
+      x.stage === 3 ? { ...x, load: () => Promise.reject(new Error('stopped')) } : x,
+    );
+    await expect(restore(s, e, dying)).rejects.toThrow('stopped');
+    await normal(s.tenantId);
+    expect(await slotOf(s.tenantId, visit)).toEqual([{ active: true, overbooked: false, reason: null }]);
+    await expect(book(s.tenantId, doctor, inDays(2))).rejects.toEqual(SLOT_CONFLICT);
+  }, 60_000);
+
+  it('the reason text of a slot does not come back when everybody of the visit was erased', async () => {
+    const s = await world('erased');
+    await everyEntity(s);
+    const doctor = await typedDoctor(s);
+    const person = s.contactIds[3] as string;
+    await book(s.tenantId, doctor, inDays(2));
+    const visit = await book(s.tenantId, doctor, inDays(2), {
+      contactIds: [person],
+      overbook: 'synthetic text about the person',
+      by: s.membershipId,
+    });
+    const e = await takeExport(s);
+    await inTenant(s.tenantId, (tx) =>
+      eraseContact(ctxOf(tx), person, {
+        keys: KEYS,
+        hooks: [],
+        grants: new Grants(
+          [
+            'contacts.erase',
+            'retention_hold.view',
+            'retention.manage',
+            'health_data.view',
+            'sensitive_data.view',
+          ].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
+        ),
+      }),
+    );
+    await loseSlot(s.tenantId, visit);
+    await maintenance(s.tenantId);
+    await restore(s, e);
+    expect(await slotOf(s.tenantId, visit)).toEqual([{ active: true, overbooked: true, reason: 'erased' }]);
+  }, 60_000);
+
+  it('hours and choices the clinic changed since the export stay as they are and are listed; those it did not change come back', async () => {
+    const s = await world('hours');
+    await everyEntity(s);
+    const doctor = await typedDoctor(s);
+    const loc = await idOf('platform.location', s.tenantId);
+    const e = await takeExport(s);
+    // staff close on day 3; the doctor's hours are lost, not changed
+    await lose(s.tenantId, 'platform.location_opening_hours', 'weekday = 3');
+    await audited(s, 'scheduling.opening_hours.updated', 'location_schedule', loc);
+    await lose(s.tenantId, 'platform.resource_working_hours');
+    await maintenance(s.tenantId);
+    for (const run of [1, 2]) {
+      const report = await restore(s, e);
+      expect(report.attention.schedule_changed_since, `run ${run}`).toEqual({ count: 1, ids: [loc] });
+      expect(report.leftOut.location_opening_hours).toBe(1);
+    }
+    const days = (table: string) => rows(table, s.tenantId).then((x) => x.map((r) => r.weekday).sort());
+    expect(await days('platform.location_opening_hours')).toEqual([1, 2]);
+    expect(await days('platform.resource_working_hours')).toEqual([1]);
+    expect((await rows('platform.resource_working_hours', s.tenantId))[0]?.resource_id).toBe(doctor);
+  }, 60_000);
+});
+
+// ==========================================================================================================================
+describe('the access history opens nothing', () => {
+  /** a doctor who sees only their own patients, and an open emergency grant for somebody else's */
+  async function openGrant(s: World, contactId: string) {
+    // its IP list would refuse this test's own requests
+    await lose(s.tenantId, 'platform.tenant_ip_allowlist');
+    const m = await addStaffMember(t.db, keys, {
+      tenantId: s.tenantId,
+      email: `doc-${s.tag}@example.invalid`,
+    });
+    await grantTreatingPermissions(t.db, s.tenantId, { kind: 'membership', id: m.membershipId }, [
+      'contacts.view',
+    ]);
+    const cookie = await makeSession(t.db, s.tenantId, m.membershipId, clock.now(), ['break_glass.use']);
+    const read = () => fetch(`${api.base}/v1/contacts/${contactId}`, withSession(cookie));
+    expect((await read()).status).toBe(404);
+    const opened = await fetch(`${api.base}/v1/break-glass`, {
+      method: 'POST',
+      ...withSession(cookie, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
+      body: JSON.stringify({ contact_id: contactId, reason_code: 'emergency', note: 'planted-note-text' }),
+    });
+    expect(opened.status).toBe(201);
+    expect((await read()).status).toBe(200);
+    return { membershipId: m.membershipId, read };
+  }
+  /** an operator with an approved request and a live Membership */
+  async function approvedOperator(s: World) {
+    const { id: identityId } = await createOperatorIdentity(t.db, {
+      issuer: ISSUER,
+      handle: `ops-${s.tag}`,
+      ticketCode: 'OPS-1',
+      reasonCode: 'support_ticket',
+      issuers: [ISSUER],
+    });
+    const until = new Date(clock.now().getTime() + 2 * HOUR);
+    const membershipId = await inTenant(s.tenantId, (tx) => joinOperator(tx, identityId, until, clock.now()));
+    await root.query(
+      `insert into iam.operator_access_request (tenant_id, requested_by, reason_code, ticket_code, status, membership_id, decided_by, decided_at, expires_at)
+       values ($1, $2, 'support_ticket', 'OPS-1', 'approved', $3, $4, $5, $6)`,
+      [s.tenantId, identityId, membershipId, s.membershipId, clock.now(), until],
+    );
+    const cookie = await makeSession(t.db, s.tenantId, membershipId, clock.now());
+    await makeCookieSecondFactorFresh(t, cookie, clock.now());
+    const call = () => fetch(`${api.base}/v1/locations`, withSession(cookie));
+    expect((await call()).status).toBe(200);
+    return { identityId, membershipId, call };
+  }
+  const signIn = (tenantId: string, identityId: string) =>
+    inTenant(tenantId, (tx) => createSession(tx, { identityId, now: clock.now(), correlationId: uuidv7() }));
+  const ask = (tenantId: string, identityId: string, requestedLocation: string) =>
+    requestOperatorAccess(t.db, {
+      tenantId,
+      identityId,
+      reasonCode: 'support_ticket',
+      ticketCode: 'OPS-2',
+      requestedLocation,
+      operatorIssuers: [ISSUER],
+    });
+  const HISTORY = ['iam.break_glass_grant', 'iam.operator_access_request'];
+
+  it('in place: a grant, a request and an operator that were ended or lost since stay so, and a place taken off the list is refused', async () => {
+    const s = await world('history');
+    await everyEntity(s);
+    const target = s.contactIds[2] as string;
+    const doc = await openGrant(s, target);
+    const op = await approvedOperator(s);
+    expect(await signIn(s.tenantId, op.identityId)).toBeTruthy();
+    const e = await takeExport(s);
+    // the clinic ends all of it
+    await root.query('update iam.break_glass_grant set revoked_at = $2 where tenant_id = $1', [
+      s.tenantId,
+      clock.now(),
+    ]);
+    await root.query(
+      "update iam.operator_access_request set status = 'revoked', revoked_at = $2 where tenant_id = $1",
+      [s.tenantId, clock.now()],
+    );
+    await root.query("update iam.membership set status = 'removed', removed_at = $2 where id = $1", [
+      op.membershipId,
+      clock.now(),
+    ]);
+    await lose(s.tenantId, 'platform.tenant_operator_access_location', "label = 'office_3'");
+    const ended = await Promise.all(HISTORY.map((x) => rows(x, s.tenantId)));
+
+    const nothingOpen = async () => {
+      expect((await doc.read()).status).toBe(404);
+      expect(await signIn(s.tenantId, op.identityId)).toBeNull();
+      expect((await op.call()).status).toBe(401);
+      await expect(ask(s.tenantId, op.identityId, 'office_3')).rejects.toThrow(OperatorAccessInputError);
+    };
+    await maintenance(s.tenantId);
+    const report = await restore(s, e);
+    expect(report.attention.operator_locations_differ?.count).toBe(1);
+    await normal(s.tenantId);
+    await nothingOpen();
+    expect(await Promise.all(HISTORY.map((x) => rows(x, s.tenantId)))).toEqual(ended);
+
+    // even when the rows are gone altogether, nothing writes the open ones back
+    for (const x of HISTORY) await lose(s.tenantId, x);
+    await maintenance(s.tenantId);
+    await restore(s, e);
+    await normal(s.tenantId);
+    await nothingOpen();
+    for (const x of HISTORY) expect(await rows(x, s.tenantId), x).toEqual([]);
+  }, 60_000);
+
+  it('a move: no grant, no request and no operator comes along; the limit on places does, and another place is refused', async () => {
+    const s = await world('history-move');
+    await everyEntity(s);
+    const target = s.contactIds[2] as string;
+    await openGrant(s, target);
+    const op = await approvedOperator(s);
+    const { to } = await moved(s, await takeExport(s), 'history');
+    for (const x of HISTORY) expect(await rows(x, to), x).toEqual([]);
+    const m = await addStaffMember(t.db, keys, { tenantId: to, email: `doc-${s.tag}@example.invalid` });
+    await grantTreatingPermissions(t.db, to, { kind: 'membership', id: m.membershipId }, ['contacts.view']);
+    const cookie = await makeSession(t.db, to, m.membershipId, clock.now(), ['break_glass.use']);
+    expect((await fetch(`${api.base}/v1/contacts/${target}`, withSession(cookie))).status).toBe(404);
+    expect(await signIn(to, op.identityId)).toBeNull();
+    expect(await rows('iam.membership', to).then((x) => x.filter((r) => r.kind === 'operator'))).toEqual([]);
+    await expect(ask(to, op.identityId, 'elsewhere')).rejects.toThrow(OperatorAccessInputError);
+    await expect(ask(to, op.identityId, 'office_1')).resolves.toBeTruthy();
+  }, 60_000);
+
+  it('the files hold no note, no sign-in identity and no hold: neither as a column nor as a value', async () => {
+    const s = await world('scan');
+    await everyEntity(s);
+    await openGrant(s, s.contactIds[2] as string);
+    const op = await approvedOperator(s);
+    const e = await takeExport(s);
+    for (const entity of NEW) {
+      const columns = EXPORT_SOURCES.find((x) => x.entity === entity)?.columns ?? [];
+      expect(
+        columns.filter((c) =>
+          /note|identity|requested_by|secret|token|hash|session|e_?mail|reservation/.test(c),
+        ),
+      ).toEqual([]);
+    }
+    for (const f of e.manifest.files) {
+      // the audit history names an operator by the id of the sign-in since format 1 (an id, never a name)
+      if (f.entity === 'audit_entries') continue;
+      const key = await exportFileKey(rig.files, s.tenantId, e.id, f.name);
+      const text = (await rig.files.get(s.tenantId, key)).toString('utf8');
+      for (const planted of ['planted-note-text', 'synthetic note', op.identityId])
+        expect(text.includes(planted), `${f.entity}: ${planted}`).toBe(false);
+    }
+  }, 60_000);
+});
+
+// ==========================================================================================================================
+describe('settings: what is live wins, and nothing gets looser', () => {
+  const IP = 'platform.tenant_ip_allowlist';
+  const POLICY = 'platform.tenant_sign_in_policy';
+  const methods = async (s: World) => (await rows(POLICY, s.tenantId)).map((r) => r.required_methods);
+
+  it('sign-in rule and IP list in place: a different one is kept, a lost one comes back whole, one emptied on purpose stays empty', async () => {
+    const s = await world('rules');
+    await everyEntity(s);
+    const e = await takeExport(s);
+    const all = await rows(IP, s.tenantId);
+    const load = async (): Promise<RestoreReport> => {
+      await maintenance(s.tenantId);
+      return restore(s, e);
+    };
+    const same = await load();
+    for (const code of [
+      'sign_in_policy_differs',
+      'ip_list_differs',
+      'operator_locations_differ',
+      'parameter_differs',
+    ])
+      expect(same.attention).not.toHaveProperty(code);
+
+    // the live rule is another one, and one address was taken off the list
+    await root.query(`update ${POLICY} set required_methods = '{passkey}' where tenant_id = $1`, [
+      s.tenantId,
+    ]);
+    const gone = all[0]?.id as string;
+    await lose(s.tenantId, IP, `id = '${gone}'`);
+    for (const _ of [1, 2]) {
+      const report = await load();
+      expect(await methods(s)).toEqual([['passkey']]);
+      expect(await rows(IP, s.tenantId)).toEqual(all.slice(1));
+      expect(report.attention.sign_in_policy_differs).toEqual({ count: 1, ids: [] });
+      expect(report.attention.ip_list_differs).toEqual({ count: 1, ids: [gone] });
+      expect(checkLines(report.attention).join('\n')).not.toMatch(/192\.0\.2|Front desk/);
+    }
+
+    // both lost: an empty list would let everybody in
+    await lose(s.tenantId, IP);
+    await lose(s.tenantId, POLICY);
+    const back = await load();
+    expect(await methods(s)).toEqual([['totp']]);
+    expect(await rows(IP, s.tenantId)).toEqual(all);
+    expect(back.perEntity).toMatchObject({ ip_allowlist: 3, sign_in_policy: 1 });
+
+    // the clinic switched the list off
+    await lose(s.tenantId, IP);
+    await audited(s, 'security.ip_allowlist.removed', 'tenant_ip_allowlist', gone);
+    const off = await load();
+    expect(await rows(IP, s.tenantId)).toEqual([]);
+    expect(off.attention.ip_list_differs?.count).toBe(3);
+  }, 60_000);
+
+  it('a parameter, a saved view and the default of new fields: a newer choice stays, what was lost comes back', async () => {
+    const s = await world('choices');
+    await everyEntity(s);
+    await root.query("update platform.field_settings set free_text_default = 'health' where tenant_id = $1", [
+      s.tenantId,
+    ]);
+    const e = await takeExport(s);
+    const PARAMETER = 'platform.parameter_version';
+    const highest = async () =>
+      (
+        await root.query(
+          `select version, value from ${PARAMETER} where tenant_id = $1 and key = 'synthetic.days' order by version desc limit 1`,
+          [s.tenantId],
+        )
+      ).rows[0];
+    const load = async () => {
+      await maintenance(s.tenantId);
+      return restore(s, e);
+    };
+    await lose(s.tenantId, PARAMETER, "key = 'synthetic.days' and version > 1");
+    await lose(s.tenantId, 'platform.saved_view');
+    await root.query("update platform.field_settings set free_text_default = 'normal' where tenant_id = $1", [
+      s.tenantId,
+    ]);
+    const first = await load();
+    expect(await highest()).toEqual({ version: 3, value: 30 });
+    expect(await rows('platform.saved_view', s.tenantId)).toHaveLength(1);
+    expect(first.attention).not.toHaveProperty('parameter_differs');
+    expect(first.attention.field_default_differs?.count).toBe(1);
+    expect((await rows('platform.field_settings', s.tenantId))[0]?.free_text_default).toBe('normal');
+
+    // after a loss somebody chose 77 days: the export's higher version must not overrule it
+    await lose(s.tenantId, PARAMETER, "key = 'synthetic.days' and version > 1");
+    await root.query(
+      `insert into ${PARAMETER} (tenant_id, key, version, value, min_value, max_value, effective_from, mode, set_by_membership, set_at)
+       values ($1, 'synthetic.days', 2, 77, 1, 90, $2, 'forward', $3, $2)`,
+      [s.tenantId, inDays(0, 1), s.membershipId],
+    );
+    const view = await idOf('platform.saved_view', s.tenantId);
+    await lose(s.tenantId, 'platform.saved_view');
+    await audited(s, 'saved_view.deleted', 'saved_view', view);
+    for (const _ of [1, 2]) {
+      const report = await load();
+      expect(await highest()).toEqual({ version: 2, value: 77 });
+      expect(report.attention.parameter_differs).toEqual({ count: 1, ids: ['synthetic.days'] });
+      expect(await rows('platform.saved_view', s.tenantId)).toEqual([]);
+    }
+  }, 60_000);
+});
+
+// ==========================================================================================================================
+describe('an export of format 4', () => {
+  it('still loads and names what it does not hold; a doctor with a type stays behind, as the runbook says', async () => {
+    const s = await world('older');
+    await everyEntity(s);
+    const doctor = await typedDoctor(s);
+    const e = await takeExport(s);
+    await resignManifest(s.tenantId, e.id, (m) => ({
+      ...m,
+      format_version: 4,
+      files: m.files.filter((f) => !NEW.includes(f.entity)),
+    }));
+    const { to, report } = await moved(s, e, 'older');
+    const loaded = NEW.filter((x) => RESTORE_SINKS.some((k) => k.entity === x));
+    expect([...report.notInExport].sort()).toEqual([...loaded].sort());
+    expect(await rows('platform.booking', to)).toHaveLength(3);
+    expect(await rows('platform.booking_resource', to)).toEqual([]);
+    expect(await idOf('platform.bookable_resource', to, `id = '${doctor}'`)).toBeUndefined();
+    expect(report.missingReferences.bookable_resources).toBe(1);
+  }, 60_000);
+});
