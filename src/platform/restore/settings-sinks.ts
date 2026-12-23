@@ -305,6 +305,7 @@ function savedViewSink(): RestoreSink {
     tableSink(source, {
       stage: 1,
       inPlaceOnly: true,
+      // same person, list and name: the view that is here is the one they use now
       skipAnyConflict: true,
       requires: [{ column: 'owner_member_id', table: MEMBERSHIP }],
     }),
