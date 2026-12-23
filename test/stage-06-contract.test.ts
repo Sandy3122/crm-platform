@@ -133,7 +133,8 @@ describe('merge patch', () => {
     expect(before.points.length).toBeGreaterThan(0);
     for (const contact_points of [null, []]) {
       const headers = { 'idempotency-key': uuidv7(), 'if-match': (await read()).etag };
-      await refusal('PATCH', path, headers, { name: 'Synthetic Patched', contact_points });
+      const r = await refusal('PATCH', path, headers, { name: 'Synthetic Patched', contact_points });
+      expect(r.status, r.text).toBe(200); // the name is taken, the unknown property is not
       expect((await read()).points).toEqual(before.points);
     }
   });
