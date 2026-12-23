@@ -1,0 +1,128 @@
+// How long an export and a move of a large clinic take, and how much memory (M12-04). Makes its own database from the test
+// template, fills one synthetic clinic, exports it, moves it twice and removes the database. Synthetic data only. The limit
+// RESTORE_MAX_ROWS (src/platform/restore/run.ts) comes from this.
+//   npm run test -- test/restore-messages.test.ts        (once: it makes the template)
+//   node --env-file=.env.local tools/dev/measure-restore.ts [threads, default 20000]
+// Per thread: 1 sender row, 5 send attempts and 10 messages of 160 characters, so 17 rows.
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { registerRestoreRebuildKinds, registerTenantExport } from '../../src/app/tenant-export.ts';
+import { TestClock } from '../../src/platform/clock/index.ts';
+import { requestExport } from '../../src/platform/export/index.ts';
+import { createFiles } from '../../src/platform/files/index.ts';
+import { addStaffMember } from '../../src/platform/identity/index.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
+import { moveTenant } from '../../src/platform/restore/index.ts';
+import { buildRuntime } from '../../src/platform/runtime/index.ts';
+import { startMaintenance } from '../../src/platform/tenancy/lifecycle.ts';
+import { WorkerPool } from '../../src/platform/work/index.ts';
+import { createTestDb, makeTenant } from '../../test/support/db.ts';
+import { testKeys } from '../../test/support/identity.ts';
+
+const threads = Number(process.argv[2] ?? 20_000);
+if (!Number.isSafeInteger(threads) || threads < 1) throw new Error('threads must be a whole number');
+const clock = new TestClock('2026-12-23T06:00:00Z');
+const { registry } = buildRuntime(clock);
+const t = await createTestDb({ appPoolSize: 5 });
+const dir = mkdtempSync(join(tmpdir(), 'crm-measure-restore-'));
+const files = createFiles({ dir, encryptionKey: randomBytes(32) });
+registerTenantExport(registry, { db: t.db, clock, files });
+registerRestoreRebuildKinds(registry);
+
+async function timed<T>(name: string, f: () => Promise<T>): Promise<T> {
+  let rss = 0;
+  let heap = 0;
+  const timer = setInterval(() => {
+    const m = process.memoryUsage();
+    rss = Math.max(rss, m.rss);
+    heap = Math.max(heap, m.heapUsed);
+  }, 50);
+  const start = Date.now();
+  try {
+    return await f();
+  } finally {
+    clearInterval(timer);
+    const mb = (n: number) => Math.round(n / 1e6);
+    console.log(
+      `${name}: ${((Date.now() - start) / 1000).toFixed(1)} s, peak ${mb(rss)} MB, heap ${mb(heap)} MB`,
+    );
+  }
+}
+
+try {
+  const from = await makeTenant(t.db, 'Measure source', 'AE');
+  const to = await makeTenant(t.db, 'Measure target', 'AE');
+  const m = await addStaffMember(t.db, testKeys(), {
+    tenantId: from.tenantId,
+    email: 'measure@example.invalid',
+  });
+  const pg = await t.raw('postgres');
+  await pg.query('set session_replication_role = replica'); // no foreign keys while it fills the tables
+  const id = (part: string, n: string) =>
+    `('00000000-0000-7000-${part}-' || lpad((${n})::text, 12, '0'))::uuid`;
+  const [tenant, loc, connection] = [from.tenantId, from.locationIds[0], uuidv7()];
+  await pg.query(
+    `insert into inbound.whatsapp_connection (tenant_id, id, route_id, provider, phone_number_id, waba_id, display_phone, status)
+     values ($1, $2, $3, 'meta_cloud', 'measure', 'measure', '+971500000000', 'removed')`,
+    [tenant, connection, uuidv7()],
+  );
+  await pg.query(
+    `insert into conversation.conversation (tenant_id, id, channel, identity_state, location_id, created_at, updated_at)
+     select $1, ${id('8000', 'i')}, 'whatsapp', 'held_for_staff', $2, now(), now() from generate_series(1, $3::int) i`,
+    [tenant, loc, threads],
+  );
+  await pg.query(
+    `insert into inbound.whatsapp_conversation (tenant_id, id, connection_id, contact_wa_id, conversation_id, last_inbound_at, window_expires_at)
+     select $1, ${id('8001', 'i')}, $2, '97150' || lpad(i::text, 7, '0'), ${id('8000', 'i')}, now(), now() from generate_series(1, $3::int) i`,
+    [tenant, connection, threads],
+  );
+  await pg.query(
+    `insert into inbound.message_attempt (tenant_id, id, connection_id, location_id, category, status, recipient_hash, created_at, updated_at, wa_conversation_id)
+     select $1, ${id('8002', '(i - 1) * 5 + j')}, $2, $3, 'reply', 'delivered', md5(i::text), now(), now(), ${id('8001', 'i')}
+       from generate_series(1, $4::int) i, generate_series(1, 5) j`,
+    [tenant, connection, loc, threads],
+  );
+  await pg.query(
+    `insert into conversation.message_stub (tenant_id, conversation_id, direction, body, sent_at, created_at)
+     select $1, ${id('8000', 'i')}, 'inbound', repeat('synthetic words ', 10), now(), now()
+       from generate_series(1, $2::int) i, generate_series(1, 10) j`,
+    [tenant, threads],
+  );
+  await pg.query('analyze');
+  console.log(`clinic: ${threads} threads, about ${threads * 17} rows`);
+
+  const { id: exportId } = await t.db.withTenant(tenant, (tx) =>
+    requestExport(tx, { registry, clock }, { membershipId: m.membershipId, correlationId: uuidv7() }),
+  );
+  await timed('export', async () => {
+    const pool = new WorkerPool(t.db, registry, clock, {
+      pool: 'd',
+      workerId: 'measure',
+      concurrency: 1,
+      holdsPermission: () => Promise.resolve(true),
+    });
+    while ((await pool.runOnce()).length > 0);
+  });
+  const ops = { operator: 'measure', ticket: 'MEASURE-1' };
+  for (const tenantId of [from.tenantId, to.tenantId])
+    await startMaintenance(t.db, { tenantId, reason: 'move', ...ops, clock, registry });
+  for (const name of ['move', 'the same move again'])
+    await timed(name, () =>
+      moveTenant(
+        { db: t.db, clock, registry, files },
+        {
+          fromTenantId: from.tenantId,
+          exportId,
+          toTenantId: to.tenantId,
+          confirm: true,
+          maxRows: threads * 20,
+          ...ops,
+        },
+      ),
+    );
+} finally {
+  await t.dispose();
+  rmSync(dir, { recursive: true, force: true });
+}
