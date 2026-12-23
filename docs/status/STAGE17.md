@@ -1167,6 +1167,12 @@ Owner decisions recorded:
     each one listed for the clinic. A deletion now asks by the export the clinic confirmed, not by what the release exports.
     WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Two
     criteria stay open: templates in a move (M12-02e) and "a moved clinic's reminder goes out once" (M12-02c).
-106. **M12-22 built 2026-12-23, in review (branch `m12-22-worker-survives-failed-save`, no migration).** A database error while the worker saves how
+106. **M12-17 done 2026-12-23 (branch `m12-17-stage-06-tests`, no migration).** Every point of the Stage 06 test list has
+    its test named in the task entry: 7 were covered, 10 are new, 3 wait for M12-13, M12-20 and M15, 1 is left out. Fixed on the way: after the
+    35 days an erased Contact could still be told from an unknown id (410 or 403 instead of 404) on its tags, holds, changes and
+    merges, and a percent-encoded path skipped the check for credentials in the query string.
+107. **M12-22 done 2026-12-23 (branch `m12-22-worker-survives-failed-save`, no migration; independent review passed).** A database error while the worker saves how
     an item ended no longer stops the whole worker: the item is tried again after its lease, and a log line and a counter say so. An item
-    that goes back to waiting while a newer one with the same key waits is merged with it, so nothing is lost or doubled.
+    that goes back to waiting while a newer one with the same key waits is merged with it, so nothing is lost or doubled. An
+    item that is never saved raises an alert (`docs/runbooks/work-queue.md`), and a dead Unite watch is started again every hour.
+    Go-live: make the AWS log alarm for `work.item_never_saved`.
