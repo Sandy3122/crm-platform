@@ -1203,3 +1203,6 @@ Owner decisions recorded:
     a webhook address is doing and its deliveries of the last 30 days, send a dead one again, send a signed test message, and turn a
     paused or disabled address on again. Old deliveries and rows of deleted addresses are removed every day. An address is now paused after at most 91 hours without a success,
     whatever the receiver answers (PADR-099 points 9 to 11, proposed). Administrators are also told about an address that answers well but slowly. The screen for it is M12-15.
+112. **M12-15 built 2026-12-23 (branch `m12-15-webhook-settings-screen`, not pushed; no migration; waits for the ui-reviewer and for owner yes 4).** Settings > Developers has two new screens: Webhooks (add and edit,
+    the key shown once, health, 30 days of deliveries, test message, replay of one dead delivery, new key, enable again, delete) and API usage (per client and day, errors in plain words, deprecation notice).
+    All JavaScript is now 577.2 kB, 17.2 kB over the 560 kB limit, and the limit was not raised: it needs owner yes 4 (or a task that makes room).

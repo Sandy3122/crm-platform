@@ -1043,14 +1043,35 @@ PADR-050's slow-endpoint **notice** is built: at the second slow success in a ro
 slow receiver that answers 200"). It looks at the 200 deliveries around the last one, so among old retries it can come one answer late.
 
 ## M12-15 Settings screen: webhooks and service-client usage
-Status: todo · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
+Status: built, ready for review 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen`, not pushed); BLOCKED on the bundle: all JavaScript is 577.2 kB, 17.2 kB over the 560 kB limit, so owner yes 4 is needed · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
 Steps: run `modern-web-guidance` first. Settings, then Developers: endpoints with their state, add and edit, the key shown once,
 recent deliveries, replay, ping, and usage per client. Reuse the existing settings list, sheet and table. Make room in the
 bundle first (owner's yes 4 only if that fails).
-- [ ] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed.
-- [ ] The secret is only in component memory and gone after closing; no address in page titles or browser storage.
-- [ ] All JS stays within 560 kB. Unit tests for the rules; at most 4 browser tests, run at the milestone close.
+- [ ] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed. (Browser tests `settings-webhooks`: empty, no permission, error, cap reached, failing, paused, client disabled; loading, sandbox and disabled were only looked at in screenshots)
+- [x] The secret is only in component memory and gone after closing; no address in page titles or browser storage. (`settings-webhooks` "a shared-secret webhook shows its secret once; after Done it is nowhere"; written and run once on its own, the milestone close runs it again)
+- [ ] All JS stays within 560 kB. Unit tests for the rules; at most 4 browser tests, run at the milestone close. (Unit tests: `webhooks-rules.test.ts`, `api-usage-rules.test.ts`. The size is NOT kept, see below.)
 Reviewers: ui-reviewer.
+
+Built: Settings > Developers > Webhooks (list with state, plan count and sandbox line; add and edit in a sheet; the secret of a `v1` webhook or the
+public key of a `v2a` one shown once and gone after Done; detail with health, connection and keys, what is sent and 30 days of deliveries with the
+last attempt only; test message, replay of one dead delivery, make a new key, stop the old key early, enable again, delete) and Developers > API usage
+(clients, usage per day for 7, 30 or 90 days, errors by code in plain words, and the deprecation notice). Nothing on the server changed.
+
+Choices made while building:
+- The 95th percentile is worded as the contract has it: "95 of 100 answers took X or less", from the last N answers of the past 7 days; with fewer than 20 answers
+  it says it is the slowest of them; with none it says nothing was answered.
+- A change of address, a new key and a new webhook need a second factor verified in the last 10 minutes. A 403 `second_factor_required` is shown in the sheet with a link
+  that opens the Second factor page in a new tab, so what was typed is kept.
+- The plan limit is read from `GET /v1/usage` (limit `webhook_endpoints`); Add is disabled at the cap, and a server 403 `plan_limit_reached` is shown in words too.
+- There is no screen to register service clients, so the add form says "register a service client first" when there is none.
+- The secret lives only in the state of the sheet. Pressing Escape on the key panel closes it and the secret is gone; the panel says to make a new key if it was lost.
+- New confirm dialogs (listed in the design system, owner decision to confirm): delete a webhook, make a new key, stop the old key early.
+
+Bundle (gzip, sum of all JS files, `npx size-limit` after `npx vite build`): 557.04 kB before, 577.21 kB after (limit 560, so 17.2 kB over); the new chunks are about 19.4 kB
+(`webhooks` 10.3, shared parts 5.4, `api-usage` 3.7). Room tried first and not enough or not acceptable: terser instead of the default minifier (579.3 kB, worse); the
+`react-router` production build (same size as the development one); merging small chunks with a rolldown `codeSplitting` group (532.3 kB in total, but the first
+load grows from 218.5 kB to 289.6 kB because one 208 kB shared chunk loads at once: not a fair way to make room). The limit was NOT raised. The change that would fit
+is yes 4 (raise the limit by about 20 kB) or a task that trims the react-aria locale strings and other shared code.
 
 ## M12-16 Usage per client, and deprecation notices
 Status: done 2026-12-23 (Claude Code; branch `m12-16-usage-deprecation`; migration 000075; migration review and isolation audit passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013
