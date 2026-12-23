@@ -906,7 +906,7 @@ Note for M12-14: enable again must set `state`, `consecutive_failures`, `failing
 replay sets `attempts` to 0 and wakes too. A ping has no entry: `prepareDelivery` needs a branch for it, today it would end `entry_gone`.
 
 ## M12-14 Webhook history, replay, test ping, enable again
-Status: in review (Claude Code; branch `m12-14-webhook-history-replay`; no migration; all 4 criteria) · Depends on: M12-13 · Migration: no · Decisions: PADR-050
+Status: in review (Claude Code; branch `m12-14-webhook-history-replay`; no migration; all 4 criteria) · Depends on: M12-13 · Migration: no · Decisions: PADR-050, 099
 Steps: routes for state with recent deliveries (time, code, duration), replay of dead deliveries within the 30 feed days, a test
 ping, and enable again after pause or 410; a slow-endpoint value (95th percentile) in the state.
 Note from M12-12b: `platform.webhook_delivery` keeps the number of attempts and the last attempt (time, code, duration), not each
@@ -926,13 +926,15 @@ Routes, all under `/v1/webhook-endpoints/{id}`: `health`, `deliveries`, `deliver
 Handed over from the review of M12-13, and what was done:
 - **A receiver that always asks to wait** was never paused at a busy clinic. **A `Retry-After` of 3 days** used up the whole time by
   itself. One rule answers both: an endpoint is paused when nothing was taken for as long as ten attempts can take at most, 91
-  hours (76 h and 20 %), for every kind of failure. Waits that were asked for count, holds of the clinic do not. So 3 days, the longest wait we follow,
-  leave 19 hours of ordinary attempts. The hand-over asked for the age of the oldest waiting delivery; the time since the first failure
+  hours (76 h and 20 %), for every kind of failure. Waits that were asked for count, holds of the clinic do not. No wait goes past that moment: a last
+  attempt is made then. The hand-over asked for the age of the oldest waiting delivery; the time since the first failure
   is used, because a delivery's age also holds maintenance, and a replayed one is old from the start. (C "a receiver that asks to wait")
 - **The start of the failing time stayed after a dropped delivery.** It now stands only while a delivery that was tried and failed is still owed; it moves
-  to the oldest one that is left, or ends. A new address clears it too. (C "the start of the failing time")
+  to the oldest one that is left, or ends. A new address clears it too, with the count, `failing`, the wait and the attempts of what waits (H "what still waits"). (C "the start of the failing time")
 - **The purge** is its own daily work kind, `platform.webhook_purge`: finished deliveries older than 30 days, then rows of endpoints deleted
-  30 days ago that have no delivery and no key. Nothing stays for ever. (C "a deleted endpoint")
+  30 days ago that have no delivery and no key. Nothing stays for ever. (C "a deleted endpoint", "a full batch queues the next run itself")
+  A deleted clinic loses its webhook rows with all others, moved out or not (`test/offboarding.test.ts` "M12-02a: a tenant that was moved
+  out goes through all five steps"; `test/offboarding-outside.test.ts` "a store that fails half way").
 - **Only the last attempt is kept**: said in the contract for the tag, the list and the schema.
 
 Choices made while building:
@@ -941,13 +943,16 @@ Choices made while building:
 - A ping is a delivery row of kind `ping` and takes the same way out. It is tried once, says nothing about the endpoint's health (also a 410), and only a
   `Retry-After` is followed. One at a time per endpoint; 6 a minute per endpoint, 20 per tenant.
 - These limits are counted in memory per copy of the API, like all others.
-- `paused` and `disabled` refuse replay and ping (400 `endpoint_paused`, `endpoint_disabled`): turn it on first. No new problem codes.
+- `paused` and `disabled` refuse replay and ping (400 `endpoint_paused`, `endpoint_disabled`): turn it on first. 400 and not 409: no existing 409 code fits,
+  and a new code was not wanted; the errors[] code says why.
 - The history shows no record id. The type (`contact.updated`) is shown only once a request went out: before that nobody has asked
   whether the client may know of the change.
 - Enable needs `If-Match` and no second factor: the address and the key stay as they were.
 
 Limits: a filter on a state that is rare reads through the endpoint's 30 days of rows (no index for it). On an endpoint with a long queue a ping
-waits its turn. PADR-050's slow-endpoint **notice** is not built: only the value is shown.
+waits its turn. The 95th percentile cannot leave out the answers of an earlier address: a delivery row does not say which address it went to.
+PADR-050's slow-endpoint **notice** is built: at the second slow success in a row, once until a fast one (`test/webhook-slow-receiver.test.ts`; C "a
+slow receiver that answers 200"). It looks at the 200 deliveries around the last one, so among old retries it can come one answer late.
 
 ## M12-15 Settings screen: webhooks and service-client usage
 Status: todo · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
