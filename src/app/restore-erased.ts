@@ -11,7 +11,8 @@ import {
   providerSenderValue,
 } from '../platform/retention/index.ts';
 
-const valueOf = (s: Sender): string => (s.kind === 'phone' ? phoneOfKey(s.key) : providerSenderValue(s.key));
+const storedValue = (s: Sender): string =>
+  s.kind === 'phone' ? phoneOfKey(s.key) : providerSenderValue(s.key);
 
 export function erasedSendersCheck(keys: FingerprintKeys | undefined): ErasedSenders {
   return {
@@ -21,10 +22,10 @@ export function erasedSendersCheck(keys: FingerprintKeys | undefined): ErasedSen
         if (await hasErasedValues(tx)) throw new RestoreRefused('fingerprint_key_missing');
         return new Map();
       }
-      const found = await erasedValuesAt(tx, keys, 'phone', senders.map(valueOf));
+      const found = await erasedValuesAt(tx, keys, 'phone', senders.map(storedValue));
       return new Map(
         senders.flatMap((s) => {
-          const at = found.get(valueOf(s));
+          const at = found.get(storedValue(s));
           return at ? [[senderId(s), at] as const] : [];
         }),
       );
@@ -32,7 +33,7 @@ export function erasedSendersCheck(keys: FingerprintKeys | undefined): ErasedSen
     async inUse(tx, senders) {
       const out = new Set<string>();
       for (const s of senders)
-        if ((await findContactsByPoint(tx, { kind: 'phone', value: valueOf(s) })).length > 0)
+        if ((await findContactsByPoint(tx, { kind: 'phone', value: storedValue(s) })).length > 0)
           out.add(senderId(s));
       return out;
     },
