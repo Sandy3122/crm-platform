@@ -46,6 +46,7 @@ import {
   unfinishedRestores,
 } from '../src/platform/restore/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { endMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import {
   confirmReceipt,
@@ -1119,6 +1120,7 @@ describe('the connections that only hold history (M12-04)', () => {
       ...actor,
       clock: new TestClock(new Date(waitUntil.getTime() + 1000).toISOString()),
       files: rig.files,
+      secrets: new InMemorySecretStore(),
       outside: [],
       acceptNotExported: asked,
     });
@@ -1162,6 +1164,7 @@ describe('the connections that only hold history (M12-04)', () => {
       ...actor,
       clock: later,
       files: rig.files,
+      secrets: new InMemorySecretStore(),
       outside: [],
       acceptNotExported: (await notInConfirmedExport(t.db, to)).map((c) => c.code),
     });
