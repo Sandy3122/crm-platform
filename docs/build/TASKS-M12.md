@@ -900,8 +900,12 @@ Note for M12-13: a sandbox sends webhooks like a clinic. Send with `createWebhoo
 does not look at the kind, and do NOT use `requireOutside` or `outsideKind` (`src/platform/tenancy/outside.ts`): they would drop the
 delivery. If the code must know the kind, use `tenantKindIn(tx)` from that file. M12-13 adds the test "a sandbox (`makeSandbox` in
 `test/support/db.ts`) gets its webhook delivered", which closes the open part above.
+From the reviews (2026-12-23): the database also refuses the two connection REQUESTS, because the worker calls the provider before it
+writes the connection; both request kinds (`messaging.connection_request`, `leadads.page_request`) are wrapped in `outsideKind`.
 Open question for the owner: may a partner put anything but made-up data into a sandbox? Recommended, NOT answered: no; the partner
-confirms "made-up data only" before the sandbox is made (`docs/runbooks/partner-sandbox.md` section 2).
+confirms "made-up data only" before the sandbox is made (`docs/runbooks/partner-sandbox.md` section 2). Part of the same question: a hosted
+form works in a sandbox, so a published one would collect real people's details. Today the partner is only told not to publish one;
+should the product refuse to publish a form in a sandbox? Recommended, NOT answered: yes, as a small later task.
 Screens touched: the shell of every signed-in page (`app-shell.tsx`), one notice `SandboxBanner` with one string, `states.sandbox.description`.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 

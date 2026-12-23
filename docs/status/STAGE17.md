@@ -1166,4 +1166,5 @@ Owner decisions recorded:
     sandbox with made-up records from one command, `npm run ops:create-sandbox` (`docs/runbooks/partner-sandbox.md`). A sandbox can never
     connect Unite, WhatsApp or Facebook: the code and the database both refuse. Make no sandbox before every older copy of the application has
     stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
+    The same question covers hosted forms: one published from a sandbox would collect real people's details (today the partner is told not to).
     Open: that a sandbox sends webhooks is proven in M12-13.

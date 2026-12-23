@@ -8,7 +8,7 @@ never be moved. A sandbox never becomes a clinic, and a clinic never becomes a s
 
 The kind of a tenant came with schema 78. During a rolling deployment, copies older than that still run on schema 78, and they
 do not know the kind. For such a copy a sandbox is a clinic: it would store a credential before the database refuses the
-connection (an error instead of a clear answer), send renewal reminders, and let an operator move a clinic into the sandbox. The
+connection or the request for one (an error instead of a clear answer), send renewal reminders, and let an operator move a clinic into the sandbox. The
 database still refuses every connection, so nothing goes out to a patient. **Make no sandbox until the deployment has finished
 and the last old copy has stopped.** After a roll back to an older build the same holds: make no new sandbox, move no clinic.
 
@@ -18,6 +18,8 @@ and the last old copy has stopped.** After a roll back to an older build the sam
   on a contact you already have.
 - **Ask the partner to confirm in writing, on the ticket: "made-up data only".** No real patient, no real phone number and no copy
   of a clinic's data goes into a sandbox. (Recommended rule; the owner has not decided yet whether it stays.)
+- **Tell the partner not to publish a hosted form of the sandbox anywhere public** (a website, an advert, a QR code). A hosted form works in
+  a sandbox, so it would collect the details of real people who take it for a clinic's form. The product does not block this.
 - Choose the partner's code: 3 to 32 characters, `a-z`, `0-9` and `-`, for example `acme-labs`. Never a person's name.
   Write the code and the number in the operations register.
 - Run on an operations host with the API's `CRM_DB_*` settings and its two identity keys (as for `create-tenant.md`).
@@ -35,8 +37,8 @@ service client in the settings.
 | Exit | Meaning | What to do |
 |---|---|---|
 | 0 | Done, or it was already there | Nothing |
-| 2 | Refused; the code says why | `sandbox_ended`: use the next `--number`. `not_a_sandbox`: stop and tell engineering. `tenant_not_empty`: somebody added records before the made-up ones were loaded; use the next number |
-| 3 | The tenant is there, a later step failed | Run the same command again. It does only what is missing |
+| 2 | Refused; the code says why | `other_ticket`, `other_address`: this partner and number were made with another ticket or address; use the same ones (the address itself is not kept, only a keyed digest). `sandbox_ended`: use the next `--number`. `not_a_sandbox`: stop and tell engineering. `tenant_not_empty`: somebody added records before the made-up ones were loaded; use the next number |
+| 3 | The tenant is there, a later step failed | Run the same command again. It does only what is missing. Use the same ticket and address |
 | 4 | Nothing was made | Check the database settings |
 
 The command can be repeated at any time, also twice at once: there is one sandbox per partner and number.
