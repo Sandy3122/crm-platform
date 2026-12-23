@@ -15,10 +15,11 @@
 //  * `feed`: the change-feed entity type of the rows, when they have one; the runner records one entry per row actually
 //    inserted, origin `restore`. No business event is ever emitted (PADR-021 Stage 06/08 notes).
 import type { Clock } from '../clock/index.ts';
-import { type RawBuilder, sql, type TenantTx } from '../db/index.ts';
+import { type Database, type RawBuilder, sql, type TenantTx } from '../db/index.ts';
 import type { ExportKey, ExportSource } from '../export/core.ts';
 import type { FeedEntityType } from '../feed/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import type { OwnersOf } from './owners.ts';
 
 export type RestoreRefusal =
   /** no such tenant (source or target) */
@@ -67,6 +68,8 @@ export type RestoreRefusal =
   | 'offboarding_started'
   /** a move loaded a row of a record the source erased while the move ran: the marker is not set (PADR-029) */
   | 'source_erased_during_move'
+  /** M12-04: people were erased here, but no fingerprint key is configured, so their numbers cannot be recognised */
+  | 'fingerprint_key_missing'
   /** the database refused a batch (another unique key, a reference, a check): the SQLSTATE and the entity code only */
   | 'load_failed';
 
@@ -188,6 +191,13 @@ export interface RestoreSink {
   hasAny?(tx: TenantTx): Promise<boolean>;
   /** the only columns a row of this entity may carry; a row with any other key refuses the whole restore */
   columns?: readonly string[];
+  /** M12-04: the people and WhatsApp senders each row belongs to, worked out from the whole export (see owners.ts) */
+  owners?(exportRows: LoadCtx['exportRows']): OwnersOf;
+  /** M12-04: run once before the first batch of a confirmed load, in transactions of its own; safe to repeat */
+  before?(
+    db: Database,
+    c: { tenantId: string; exportRows: LoadCtx['exportRows']; clock: Clock },
+  ): Promise<void>;
   /** inserts the rows (already filtered for erased ids) in the caller's tenant transaction */
   load(tx: TenantTx, rows: readonly Record<string, unknown>[], ctx: LoadCtx): Promise<LoadResult>;
 }
