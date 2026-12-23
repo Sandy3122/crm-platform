@@ -21,7 +21,7 @@ import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { carryErasure, erasureOfValue, type FingerprintKeys, type LedgerEntry } from '../retention/index.ts';
 import { openingBegun } from '../tenancy/connection-gap.ts';
-import { lifecycleLock } from '../tenancy/lifecycle.ts';
+import { lifecycleLock, withSecondTry } from '../tenancy/lifecycle-lock.ts';
 import { requireOutside } from '../tenancy/outside.ts';
 import {
   abandonRestoreRun,
@@ -58,6 +58,7 @@ import type { WorkRegistry } from '../work/index.ts';
 import { RestoreRefused } from './core.ts';
 import { refuseUnfitKeys } from './key-fit.ts';
 import { refuseWorkInFlight } from './moved-source.ts';
+import { namingWaits } from './waited.ts';
 
 const WINDOW = 'nightly';
 /** one Location's whole read; a single call has its own 30 s limit */
@@ -433,7 +434,7 @@ async function readLocation(
 
   const erased = await erasedInSource(db, keys, run.stay.moveSource, tenantId, b.phone_country, snapshot);
   try {
-    return await db.withTenant(tenantId, async (tx) => {
+    const apply = async (tx: TenantTx) => {
       const now = clock.now();
       // exclusive: no batch of a restore, no other read and no end of maintenance while this one is applied
       await holdStay(tx, 'exclusive', run.stay);
@@ -495,7 +496,8 @@ async function readLocation(
         asked_at: startedAt.toISOString(),
       });
       return { appointments: snapshot.length };
-    });
+    };
+    return await withSecondTry(() => db.withTenant(tenantId, apply));
   } catch (e) {
     if (e instanceof RestoreRefused) throw e;
     // rolled back; if the database is gone, recording this fails too and stops the run
@@ -697,14 +699,15 @@ export async function abandonRestore(
   if (!isUuid(input.tenantId)) throw new RestoreRefused('unknown_tenant');
   if (!CODE.test(input.operator) || !CODE.test(input.ticket))
     throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
-  return db.withTenant(input.tenantId, async (tx) => {
+  const giveUp = async (tx: TenantTx) => {
     await holdStay(tx, 'exclusive', undefined, true);
     const run = (await unfinishedRuns(tx)).find((r) => r.runId === input.runId);
     if (!run) throw new RestoreRefused('run_not_found');
     if (input.confirm)
       await abandonRestoreRun(tx, { ...run, operator: input.operator, ticket: input.ticket });
     return { dryRun: !input.confirm, exportId: run.exportId };
-  });
+  };
+  return namingWaits(() => withSecondTry(() => db.withTenant(input.tenantId, giveUp)));
 }
 
 /** The unfinished loads of the tenant, for the operator (ids only). */

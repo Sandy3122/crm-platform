@@ -53,6 +53,7 @@ import {
 } from '../inbound/old-clinic.ts';
 import { notificationCoverage } from '../notifications/index.ts';
 import { openingBegun } from '../tenancy/connection-gap.ts';
+import { withSecondTry } from '../tenancy/lifecycle-lock.ts';
 import { moveBeingOpened } from '../tenancy/moved-out.ts';
 import {
   recordRemindersSetUp,
@@ -484,16 +485,13 @@ export function setUpReminders(
     const source = (await moveBeingOpened(db, i.tenantId))?.source ?? null;
     const old = source ? await readOldClinic(deps, source, i.tenantId, first, first.exportId) : null;
     try {
-      return await db.withTenant(
-        i.tenantId,
-        async (tx) => {
-          await holdStay(tx, 'exclusive', first.stay, false, 'opening_too');
-          const report = await decide(tx, deps, i, old, first.exportId);
-          if (!i.confirm) throw new DryRun(report);
-          return report;
-        },
-        STEP_TIMEOUT,
-      );
+      const step = async (tx: TenantTx) => {
+        await holdStay(tx, 'exclusive', first.stay, false, 'opening_too');
+        const report = await decide(tx, deps, i, old, first.exportId);
+        if (!i.confirm) throw new DryRun(report);
+        return report;
+      };
+      return await withSecondTry(() => db.withTenant(i.tenantId, step, STEP_TIMEOUT));
     } catch (e) {
       if (e instanceof DryRun) return e.report;
       throw e;
