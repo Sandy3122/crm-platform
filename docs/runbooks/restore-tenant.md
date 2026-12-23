@@ -71,6 +71,17 @@ Without `--confirm` it checks everything and prints how many records it would lo
   Pictures and voice notes are not in an export: those messages come back without a text.
 - After a move the old WhatsApp number stays as a removed connection that only holds the history. Connect the number again as a new one. Whoever
   said STOP on the old number still gets no marketing.
+- **Forms and lead history** come back as history too: no form entry is processed, no stage changes. More `CHECK` lists:
+  - leads with an unknown first source: the export is older than format 4 and did not hold it. Reports by source count them as unknown;
+  - leads whose named source is not here: only its category is kept. Choose the source again if the report needs it;
+  - bulk stage changes and inactivity changes that were still running: they are cancelled. Start a new one if it still matters.
+- `contact_merge_requests held for an administrator`: a newer proposal about the same contact is open here and stays. Decide it, then run the same command again.
+- After a move the **website form goes on by itself** in the new clinic, with the same key, as soon as the move has loaded the forms. Entries sent after the
+  export and before that go to the old clinic, and nobody works there any more: put the form on the website out of use for that time, or look in the old clinic for entries it has not processed. After
+  `cancel-move` the old clinic answers again; entries the new tenant already took stay there.
+- After a move **connect the Facebook Page again**: the field maps of its lead forms are copied by the connect. Check them once.
+- After a restore in place that lost the store of incoming entries, the lead sweep can bring the Meta leads of the last 48 hours a second time. Compare the
+  newest Leads after the reopening and merge or close the double ones.
 - **Received but not yet processed.** Every run prints how many messages and leads the clinic had received and not processed when the export was
   made. They are not in it, and one may be a STOP. A move refuses to load (`messages_waiting`) until you add `--accept-waiting-left-behind`.
   Better: let the old clinic process them first and make a new export. "Not known" means an older export that did not count them.
