@@ -147,6 +147,7 @@ describe('signatures', () => {
     expect(rig.logs.join()).toContain('webhook.key_unusable');
 
     await rig.secrets.remove(e.ref as SecretRef);
+    clock.advance(1_000); // the second delivery is the later one
     await rig.change(s);
     await rig.drain('c');
     expect(one.hits).toHaveLength(1);
