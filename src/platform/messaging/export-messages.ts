@@ -88,7 +88,8 @@ const CONNECTION = { column: 'connection_id', table: 'inbound.whatsapp_connectio
 const NAME_A_CONNECTION = ['whatsapp_conversations', 'whatsapp_consents', 'message_attempts'];
 
 /** Before the first batch: every connection these rows name and that is not here gets its history row (connection.ts). */
-const withHistory: NonNullable<RestoreSink['before']> = async (db, { tenantId, exportRows, clock }) => {
+const withHistory: NonNullable<RestoreSink['before']> = async (db, c) => {
+  const { tenantId, exportRows, clock } = c;
   const named = new Set(
     NAME_A_CONNECTION.flatMap((e) => (exportRows.get(e) ?? []).map((r) => r.connection_id)),
   );
@@ -97,12 +98,13 @@ const withHistory: NonNullable<RestoreSink['before']> = async (db, { tenantId, e
     clock,
     tenantId,
     (exportRows.get('whatsapp_connections') ?? [])
-      .filter((c) => named.has(c.id))
-      .map((c) => ({
-        id: String(c.id),
-        displayPhone: String(c.display_phone),
-        createdAt: String(c.created_at),
+      .filter((x) => named.has(x.id))
+      .map((x) => ({
+        id: String(x.id),
+        displayPhone: String(x.display_phone),
+        createdAt: String(x.created_at),
       })),
+    c,
   );
 };
 
@@ -273,14 +275,25 @@ const attemptSink: RestoreSink = {
        where id = any(${rows.flatMap((r) => r.wa_conversation_id ?? [])}::uuid[])
       union all
       select id from inbound.whatsapp_template
-       where id = any(${rows.flatMap((r) => r.template_id ?? [])}::uuid[])`.execute(tx.db);
+       where id = any(${rows.flatMap((r) => r.template_id ?? [])}::uuid[])
+      union all
+      select id from platform.booking where id = any(${rows.flatMap((r) => r.booking_id ?? [])}::uuid[])
+      union all
+      select id from platform.workflow where id = any(${rows.flatMap((r) => r.workflow_id ?? [])}::uuid[])`.execute(
+      tx.db,
+    );
     const here = new Set(known.rows.map((k) => k.id));
     const loaded = await attempts.load(
       tx,
       rows.map((r) => ({
         ...ended(r),
-        wa_conversation_id: here.has(String(r.wa_conversation_id)) ? r.wa_conversation_id : null,
-        template_id: here.has(String(r.template_id)) ? r.template_id : null,
+        // an id of something that is not here is cleared, so nothing in this tenant points nowhere
+        ...Object.fromEntries(
+          ['wa_conversation_id', 'template_id', 'booking_id', 'workflow_id'].map((c) => [
+            c,
+            here.has(String(r[c])) ? r[c] : null,
+          ]),
+        ),
       })),
       ctx,
     );
