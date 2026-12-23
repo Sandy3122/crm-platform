@@ -287,6 +287,8 @@ describe('a command that waited too long', () => {
     const holder = await t.raw('postgres');
     const db = around('withProvisioner', {
       before: async () => {
+        // the provisioning role also reads before the first half: hold the lock only once that half is written
+        if ((await auditsOf(a.tenantId, 'tenant.reopening')) === 0) return;
         await holder.query('rollback');
         await holder.query('begin');
         await holder.query(LOCK, [lifecycleKey(a.tenantId)]);
