@@ -658,8 +658,7 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
   clinic's lifecycle lock (shared) from its first statement to its commit, so a freeze begins before it or after it. An invite link and the WhatsApp webhook do the same.
   This is the half of "a write in progress is in the export" that is about staff. The half about work items is pull request 2. (F "a write that is open when maintenance begins")
 - **What still writes without the lock, and why that is safe.** The webhook of Meta leads: it only stores the entry, which is in no export; its processing is held in maintenance, and a move names what is left
-  (`entries_left_behind`). Sign-out, a switch of the clinic and the second factor: maintenance allows them, and they write only sign-in data, which no export holds. The operator commands `clear-ip-allowlist`,
-  `reset-second-factor`, `register-client` and `set-plan`: the operator runs them, one at a time, and does not run them during a move.
+  (`entries_left_behind`). Sign-out, a switch of the clinic and the second factor: maintenance allows them, and they write only sign-in data, which no export holds. The operator commands: see the table in part 2 below.
 - **A WhatsApp notice that arrives in maintenance** ("delivered", "failed") was applied at once: a failed one made a staff Task in a clinic that, after a move, nobody opens again. Now it is kept as an inbox entry
   (ids, a status and a time; no number, no text), WhatsApp gets the same answer, and it is applied once when the maintenance ends, also after a restore in place. In a move a failed message that was promised to a
   patient puts its visit on the call list (`message_failed_in_old_clinic`); without a coming visit it is printed by id with its visit, and must be accepted like an unread message. One that comes after the reminders
@@ -684,7 +683,7 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
 - [ ] **Follow-up, open** (found by the isolation audit, 2026-12-23): WhatsApp can report a failure of the old clinic's message only after `release-connections`. The old clinic does not get it any more, and the
   new one cannot match it, because an export does not hold `provider_message_id`. So nobody is told. Choose: export that id, or match the notices of moved messages. Until then the runbook says it.
 
-G = `test/move-export.test.ts`. **Pull request 2** (PADR-100, no migration, no change of the API contract): the export for a move.
+G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull request 2** (PADR-100, no migration, no change of the API contract): the export for a move.
 - `ops:restore-tenant -- export-for-move` asks for it while the old clinic is in maintenance. Only its work item gets the right to run then; the same command says how far it is. (G "the command")
 - The proof a move asks for is the audit row of that command: the same stay in maintenance and the same number of loads, by count. The time is a second look. A stay that ends and begins again
   between the checks of a move and the closing of the old clinic is seen too. (G "what a move accepts")
@@ -693,6 +692,24 @@ G = `test/move-export.test.ts`. **Pull request 2** (PADR-100, no migration, no c
 - The clean-up of export files runs in maintenance. Every kind that can run in maintenance says whether it changes what an export holds (`besideExport`); a kind that does not say it cannot be registered.
 - **About the older tests.** Tests of what a move does with an export still take the export first. `moveEarlierExport` (`test/support/move.ts`) writes the proof for them. The real order runs in G and in the
   two command tests (`export-move-cli`, `reminders-set-up-cli`). No assertion was removed.
+- **Every operator command that writes in a clinic, and what it does beside a move** (asked by the isolation audit; the check at the end of the export sees only the work queue):
+
+| Command | Beside a frozen clinic |
+|---|---|
+| `tenant-lifecycle` | Holds the lock alone. Every opening counts, so the export is refused |
+| `offboard-tenant` | Refused in maintenance; a request made before it refuses the move |
+| `restore-tenant` restore, move (as the target) | Not beside an export; every load counts, so the export is refused |
+| `backfill-role-templates` | Skips a clinic in maintenance |
+| `register-client` | Goes through the API as an administrator: 503 in maintenance |
+| `move-connections` | Works only after the old clinic is marked as moved, and writes connections and history there |
+| `restore-tenant` read-unite | **Not seen by the move.** Holds the lock and needs maintenance, so it can run between the export and the move. It corrects visits; the new clinic would get the older ones, until its own `read-unite` |
+| `restore-tenant` set-up-reminders | **Not seen.** After a cancelled move it is the right step; the new clinic sets its own reminders up again (R "a cancelled move, the reminders step in the old clinic, then the move again") |
+| `clear-ip-allowlist`, `request-operator-access` | **Not seen.** Without the lock. The new clinic gets the old list of addresses, or misses the request |
+| `clear-erased-messages`, `reset-second-factor`, `set-plan`, `record-bundle`, `renew-feed` | **Not seen.** Without the lock. They write what no export holds, or what belongs to erased people; only their line in the history is left behind |
+| `create-tenant`, `create-sandbox`, `create-operator-identity`, `decision-due` | Write nothing in a clinic that works |
+
+  Not closed in code: the runbook (1a) says that none of them runs between the export and the end of the move, and what to do when one had to.
+- [ ] **Follow-up, open:** let the move refuse an export when one of the commands "not seen" wrote in the old clinic after it. It adds a condition to point 9 of PADR-100, so it needs the owner's yes. Recommended: at least for `read-unite`.
 - Reminders and opt-outs of the old clinic are still read live after a move (M12-02c). They should find nothing new now; they stay as the second guard.
 Reviewers: isolation-auditor, independent-reviewer.
 

@@ -51,11 +51,18 @@ A move takes only an export that was asked for with this command **after** the o
 changed after it would be lost without a word, for example a visit that was moved or a STOP.
 
 - `--admin` is a staff member of the old clinic who holds export, every field-read right and the right to see conversations, as for an offboarding. The export is made in that person's name.
+  Where to find the id: `ops:create-tenant` printed it for the first administrator (`admin membership ...`, in the ticket of that day). For anybody else, an administrator reads it from the list of staff (`GET /v1/members`, field `id`)
+  before the clinic is closed.
   Another person is refused (`not_export_admin`). When a right is taken away while the export is written, nothing is handed over (`permission_revoked`): run it again with another person.
 - Without `--confirm` nothing is asked for: it prints what waits unprocessed and whether a worker still holds work. With `--confirm` the worker writes the export.
 - **Run the same command again to see how far it is.** It never makes a second export while the first one is good. It asks for another one, with `--confirm`, only when the last one failed or a file of it is damaged.
 - `Ready` prints the id for `--export`. Do not open the old clinic before the move: an export of an earlier maintenance is refused.
+- **From `export-for-move` until the move says "Done", run no other operator command on the old clinic.** The move does not see what `read-unite`, `set-up-reminders`, `clear-ip-allowlist`, `request-operator-access`,
+  `clear-erased-messages`, `reset-second-factor`, `set-plan`, `record-bundle` or `renew-feed` wrote there, and leaves it behind without a word. Most of them leave only a line of the history behind;
+  `read-unite` changes visits. When one had to run: open the old clinic, close it again and run `export-for-move` again.
+  One exception: `set-up-reminders` after a cancelled move (5). The new clinic sets its own reminders up again; give it the same `--leave-out` ids.
 - `work_in_flight`: a worker still held a message or a reminder when the clinic was closed. The export waits for it and looks again every minute; after a worker died, for about 20 minutes.
+  When it was an ordinary export of the clinic, up to 45 minutes.
 - `changed_meanwhile`, `restored_meanwhile`: the clinic changed, or something was restored into it, while the export was waiting or being written. It is not used. Run the command again.
 - The plan's daily number of exports counts this one, but never stops it.
 - An export that has not started within 24 hours fails. Is the worker running? It must be of the same release as this command: update the worker first.
@@ -85,7 +92,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
 - `waited_too_long`: another command was working on this clinic, or the database was slow. Nothing of the step that waited was
   written; earlier steps may already be done (for a move: the old clinic may already be closed). Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.
-- `export_before_maintenance`: the export was not made with `export-for-move` in this maintenance of the old clinic (1a). Nothing was loaded. Was the old clinic already marked as moved, cancel the move first.
+- `export_before_maintenance`: the export was not made with `export-for-move` in this maintenance of the old clinic (1a), or something was loaded into it since. Nothing was loaded into the new one. If the old clinic was already marked as moved, cancel the move first.
 - `export_running`: a worker still writes an export of the clinic you load into. A load beside it would put half of the loaded records into that export. Wait until the export has ended
   and run the same command again. If its worker died, that takes up to 45 minutes.
 - `offboarding_started`, for a move: the offboarding of the old clinic was requested. It can only be offboarded now, not moved. The new tenant was not taken, unless the request
@@ -186,7 +193,8 @@ Without `--confirm` it checks everything and prints how many records it would lo
   made. They are not in it, and one may be a STOP. A move refuses to load (`messages_waiting`) until you add `--accept-waiting-left-behind`.
   Better: open the old clinic, let it process them, start the maintenance again and run `export-for-move` again. "Not known" means an older export that did not count them.
 - **Erased people:** the run prints how many records it left out because their sender was erased. Together with the loaded ones they fit the export.
-- `export_too_large`: more than 500,000 rows, or more than 400 MB of files. For a move, try it **before** you start the maintenance: the dry run of `move` with any export of that week says this first. Use a host with about 3 GB of
+- `export_too_large`: more than 500,000 rows, or more than 400 MB of files. For a move, try it **before** you start the maintenance: the dry run of `move` with any export of that week says this first. If the size is fine, that dry run
+  still ends in another refusal (`not_in_maintenance`, `source_live` or `export_before_maintenance`): that is expected. Use a host with about 3 GB of
   memory per million rows and 5 GB per 1,000 MB of files, and run
   `NODE_OPTIONS=--max-old-space-size=<MB> npm run ops:restore-tenant -- ... --max-rows <n> --max-mb <n>`. One file above about 530 MB cannot be
   loaded at all: ask a developer.
@@ -419,6 +427,7 @@ npm run ops:restore-tenant -- cancel-move --from <old id> --to <new id> --operat
 ```
 
 - The new tenant can then only be offboarded. To move the clinic later, make another new tenant.
+- **The same export can be used again while the old clinic stays closed:** `export-for-move` prints it again. Once the old clinic was open, a new one is needed.
 - The old clinic stays in maintenance. Run `set-up-reminders` on it (step 3): it does not open before.
   Unite need not be read when nothing was loaded into it. **The unsent messages the move ended do not come back.**
 - The command prints the ids of those visits. A dry run, and running it again, print the same list.
