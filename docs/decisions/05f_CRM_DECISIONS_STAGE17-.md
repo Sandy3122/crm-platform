@@ -3329,3 +3329,281 @@ PADR-043 (05c:220-250); PADR-044 (05c:252-277) with PADR-092 (§26); PADR-050 (0
 (github.com/standard-webhooks/standard-webhooks, last changed 2026-11-18); `src/platform/egress`; branch
 `m12-11-feed-visibility`, `src/platform/feed/visibility.ts`; for points 6 to 8 PADR-049 (05d:9-41), `src/platform/webhooks/turn.ts`,
 `test/webhook-slow-receiver.test.ts`; for points 9 to 11 `src/platform/webhooks/outcome.ts`, `history.ts`, `test/webhook-clock-purge.test.ts`.
+
+## 35. PADR-100 — Maintenance holds all of a clinic's work except a short named list; the export a move needs is made after the freeze and is on that list (AMENDMENT, ACCEPTED by the owner 2026-12-23)
+
+Status: AMENDMENT, ACCEPTED by the owner on 2026-12-23: "Yes, I accept PADR-100 as recommended." The question named the five jobs of point 1, and that the move's copy counts in the daily export limit but is never refused because of it (point 7).
+
+Amends:
+- PADR-021, Stage 08 note (05b:99).
+- The consolidated reading of PADR-031 (05e:111, "maintenance holds everything").
+
+Refines:
+- PADR-049, pause primitive (05d:25, 05d:485). Kinds may be answered per item, as PADR-098 point 2 did for suspension.
+- PADR-022, export limit value (Part 2:462). This record adds one narrow exception.
+
+Records:
+- A reading of PADR-043 and PADR-050 for the two feed kinds.
+- An exception for M12-07's raw-message clearing, which was built without a recorded decision.
+
+Leaves unchanged: PADR-030 (export format, file gate), PADR-074 (delivery fence), the PADR-031 Stage 06 note (API writes get 503 in maintenance), PADR-005, and the PADR-049 claim rule.
+
+Under 05f > 05e > Part 2 > 05a–05d, this record governs where they differ. Source of the work: `docs/build/TASKS-M12.md` "## M12-02d".
+
+### Exact text that changes
+These are changed at the next `/sync-knowledge`. `docs/knowledge/` is not edited by hand.
+
+1. **05b:99**, PADR-021 Stage 08 note, last sentence.
+   - Today: "Work items of the tenant (pending sends, timers, operations) are held by the pause primitive during maintenance and re-evaluated on reopening (expired ones dropped and logged, PADR-049)."
+   - Becomes: "Work items of the tenant (pending sends, timers, operations) are held by the pause primitive during maintenance and re-evaluated on reopening (expired ones dropped and logged, PADR-049), except the work on the list in PADR-100 point 1. Nothing else runs in maintenance without a recorded decision."
+2. **05e:111**, row 031.
+   - Today: "maintenance holds everything".
+   - Becomes: "maintenance holds everything except the list in PADR-100 point 1".
+3. **05d:25**, PADR-049 pause primitive.
+   - Today: "each kind declares whether it runs while its tenant is paused".
+   - Becomes: "each kind declares whether it runs while its tenant is paused; a kind may instead declare that the answer is given per item, and then only a named platform command or mark sets it (suspension: PADR-098 point 2; maintenance: PADR-100)".
+4. **05d:485**, "Pause behaviour declared per work kind".
+   - Becomes: "Pause behaviour declared per work kind, or per item where a decision allows it (PADR-098, PADR-100)".
+5. **Part 2:462**, after "exports 10 per day per tenant", add: "(the export queued by the operator's move command is counted but never refused, PADR-100)".
+6. **05b:71** (PADR-021 Decision, which names pollers, automations and sends): no change.
+7. **05c:250** and **05d:47/55**: no change. The reading is recorded in point 1 (a) and (b) below.
+8. **Code and runbook**, changed by the M12-02d build:
+   - In `src/platform/work/index.ts` near line 724, the comment saying only a moved-out clinic gives this right is corrected.
+   - `docs/runbooks/restore-tenant.md` gets the new order. Today's step "make the export as late as you can" goes.
+
+### Decision
+1. **The list.** Maintenance holds all of a clinic's work, except exactly this list:
+   - (a) **Feed numbering** (`feed/index.ts:238`). Already decided by the PADR-043 Stage 08 note (05c:250).
+   - (b) **The fan-out of a range, tried again** (`webhooks/fan-out-again.ts:23`). This reads PADR-050 (05d:47, 55): making delivery items is part of numbering. The deliveries themselves stay held, and no call leaves the platform.
+   - (c) **Clearing processed raw messages older than 30 days in a clinic that was moved out** (`inbound/raw-purge.ts:131`, `movedOutByItem`, M12-07). A moved-out clinic stays in maintenance until it is deleted; without this, its old raw messages would stay until then. This is per item, set by the moved-out mark only. Clinics in ordinary maintenance are not touched.
+   - (d) **The export queued by the operator's move command** (`ops:restore-tenant -- export-for-move`), one item, per item.
+   - (e) **The clean-up of export files** (`tenant.export` clean-up kind), for the whole kind.
+     - It deletes only the files of failed runs, never a folder a manifest names, so it cannot disturb a restore or a finished export.
+     - If it were held, the files of a failed export of a moved clinic would stay until offboarding.
+   - Adding a kind or item to this list needs a recorded decision.
+2. **Only the command sets the flag for (d).**
+   - `enqueue` refuses the per-item maintenance flag for any kind that does not declare it, and only `tenant.export` declares it.
+   - Only `requestExportForMove` sets it. It is not exported from the export module, and its one caller is the move command.
+   - Every other export, including one queued before maintenance, stays held.
+   - `POST /v1/exports` still answers 503 in maintenance, and no API route can set the flag.
+3. **Kinds that may run beside the export declare it.** Each kind that may run in maintenance declares `besideExport`, checked by `validateKind` in `work/registry.ts`; an unknown kind counts as "counts".
+   - `harmless`: (a), (b), (d) and (e). They write feed numbers, delivery items, work items or export files, which no export contains.
+   - `counts`: (c), because it changes stored messages.
+4. **Rights (PADR-074 unchanged).** The export runs in the name of a named tenant admin with an active staff Membership and every export permission. The check is one function, shared with offboarding step 3.
+   - If those rights are removed while it runs, nothing is handed over and the files are deleted.
+   - An export id, admin or audit row of another tenant is refused as unknown.
+5. **The freeze is complete.** This is how PADR-021's "read-only" is carried out, not a new rule.
+   - Every write request that maintenance refuses takes the clinic's lifecycle lock in shared mode as its first statement, before it reads the mode, and holds it to its commit. Invite redemption does the same.
+   - Starting maintenance takes that lock exclusively, so it waits for writes already in progress; every later write sees the mode and gets 503.
+   - The exclusive side waits at most 2 seconds (`lock_timeout` for that transaction only), tries once more after a second, and otherwise refuses with `waited_too_long`, changing nothing.
+   - Hosted forms, the Unite poll and the webhook endpoints already take this lock.
+6. **Work claimed before the freeze.** Judged by retry counts, not clocks.
+   - At its start, the export waits (rescheduled in one minute, not counted as a failure, code `work_in_flight`) while a worker still holds held work or work of a "counts" kind. A dead worker's item counts until 15 minutes after its lease.
+   - It remembers the id and retry count (`attempt`) of each such item.
+   - Before handing over, each remembered item must still be there with the same count, nothing may be held by a worker, and the clinic's maintenance count, load count and moved mark must be unchanged. A missing item counts as changed.
+   - Otherwise the export ends `failed` with `changed_meanwhile`, and the operator runs the command again.
+7. **Daily limit.** The move's export is counted in `exports_per_day` but never refused by it. A clinic must not stay closed because of a plan limit. The API and offboarding step 3 keep the limit as today.
+8. **Never at the same time as a restore into the same clinic.** Both use the same per-clinic load lock.
+   - The export does not start while a load is running or unfinished; it reschedules.
+   - A load is refused with `export_running` while an export item of that clinic is claimed and its lease, plus the 15-minute margin, has not run out. This is judged by the work item, not the export row, so a dead worker cannot block forever.
+   - A queued, not yet claimed export does not stop a restore; it later fails with `restored_meanwhile`.
+   - This also closes an existing gap: a restore in place could run beside an ordinary export claimed before maintenance.
+9. **The move accepts only a fresh export.** A move into a new place refuses any export without the command's audit row `tenant.move_export_requested`, carrying the old clinic's current maintenance count (`mode_changes`) and load count (`restores`).
+   - The counts are the proof. The time is only a second check: `requested_at` must be at or after `maintenance_since`, and the command writes the later of its clock and `maintenance_since`.
+   - Otherwise the move is refused with `export_before_maintenance` (dry run too), and the message names the command.
+   - A restore in place still accepts an older export.
+10. **Layers.**
+    - Core platform capability: the per-item maintenance flag (existing column `runs_in_maintenance`), the `besideExport` declaration, the lifecycle lock on write requests with its 2-second wait, and the shared load lock.
+    - Domain logic (the platform's tenant lifecycle module): the move command, the proof check in the move, and which kinds are on the list. All code, never settings.
+    - Reusable platform capability: the export format and file gate (unchanged), and the one "admin who may receive an export" check shared by offboarding and the move.
+    - Tenant configuration: none. No clinic can switch any of this. The limit value stays platform data (Part 2:462); the exception is code on the operator path.
+    - Vertical module: none.
+
+### Problem/Context
+Today an export can only run before maintenance. `tenant.export` and its clean-up declare `maintenance: 'hold'`, and `POST /v1/exports` answers 503 in maintenance. So a move uses an export made while the clinic was still open.
+
+Every change between that export and the freeze is lost in the move, and nobody is told. Examples: a booking moved, a contact changed, a patient's opt-out. A lost opt-out can mean a message to a patient who said STOP.
+
+The Stage 08 note (05b:99) and the consolidated PADR-031 reading (05e:111) hold all work in maintenance. But the code already lets three kinds run (list items a–c), and only one of them is decided by name. So the rule must become an explicit list.
+
+Real constraints:
+- An export must not read a clinic while a restore writes into it.
+- Each export page is its own transaction, so an export is one consistent picture only if nothing changes while it runs.
+- `requested_at` and `maintenance_since` can come from different machines' clocks, so times alone cannot prove the order.
+
+### Alternatives (strongest case for each)
+- **A. Keep as is and warn the operator.** Strongest case: no code, no change to an accepted decision, and the gap is usually short. Rejected: the loss is silent and can hit patient safety, and no warning can show what was lost. M12-02c's live opt-out copy guards opt-outs only.
+- **B. Export before maintenance, plus a catch-up copy of changes.** Strongest case: the clinic is closed for less time. Rejected for launch:
+  - It needs a second, proven-complete "changed since" path for every table, deletes included.
+  - The change feed is a contract for partners, not a copy source.
+  - PADR-030 wants one format for restore, move and offboarding.
+  - Possible later if measurements call for it.
+- **C. Read the live old clinic directly during the move.** Strongest case: always current, no export file. Rejected:
+  - One process reads one tenant while writing another, which breaks the tenant boundary.
+  - It skips PADR-030's checksums and counts.
+  - It does not work for a move to another database (05b:81).
+- **D. Let every export run in maintenance.** Strongest case: one kind-wide switch, simplest code. Rejected:
+  - Maintenance also covers restores.
+  - Old exports from before the freeze would run and could be taken for the move's export.
+  - It opens an API path in a read-only mode.
+- **E. Chosen.** A named list. The move's export and the export clean-up are added to it, with the freeze lock, the retry-count check, the load lock and the count proof.
+- **On the limit, a second option.** The operator raises the clinic's export limit with the existing audited override (PADR-097). Strongest case: no exception in the limit rule. Not recommended: it adds a manual step while the clinic is closed, and a plan may allow 0 a day.
+
+### Reason
+A move must carry exactly what the old clinic held when it stopped. Only an export made after the freeze, of a clinic that cannot change, proves that. Writing the exceptions as one named list keeps "maintenance holds everything else" true and checkable, and puts the work that already runs today on the record.
+
+### Trade-offs
+- The clinic is closed for the whole export, not only the load. This must be measured on a clinic of real size and written in the runbook.
+- One extra short lock statement on each write request.
+- A new declaration (`besideExport`) for each kind that may run in maintenance.
+- About ten existing tests change order: the export moves after the freeze. No assertion is removed.
+
+### Risks
+1. **Lock on the write path.**
+   - New writes of a clinic can wait behind a lifecycle command for at most 2 seconds; then the command gives up and is run again.
+   - PostgreSQL documents `lock_timeout` for locks on any "database object". The plan reports trying it on an advisory lock (error 55P03); I did not run that myself.
+   - The order in which new shared requests queue behind a waiting exclusive one is not stated on the pages I read: unverified. The 2-second limit caps the effect either way.
+   - It goes in its own commit and is measured.
+2. **The per-item retry-count check** reads all of a clinic's held items twice per export, without an index of its own. To be measured with a large queue.
+3. **A kind added later on the list without a correct `besideExport`.** Unknown counts as "counts", which is safe: the export only fails and is made again.
+4. **An old worker running the item without the new checks.** Nothing is deployed yet; the runbook says to update the worker first.
+5. **Unprocessed inbound messages at the freeze** are not in the export. The dry run counts them, and the runbook says to let the old clinic finish them first.
+6. **Item (c) changes data in maintenance.** It is limited to moved-out clinics, and it counts against the export, so it can never run under an export unseen.
+
+### Operational Impact
+- New runbook order: keys, then finish unprocessed entries, then maintenance for both clinics, then `export-for-move` and wait for done, then `move`, then the M12-02c steps.
+- Running the command again in the same maintenance stay returns the same export and its state, so it is also the "is it ready?" check.
+- New codes: `export_before_maintenance`, `export_running`, `changed_meanwhile`, `restored_meanwhile`, `work_in_flight`, and `waited_too_long` (now also for lifecycle and offboarding). `offboarding_started` now also comes before the target is claimed.
+- One audit row per command, with no personal data beyond the Membership id.
+- **Built in two pull requests.** The first:
+  - the freeze lock on writes and its 2-second wait;
+  - no load beside an export (`export_running`);
+  - the `offboarding_started` refusal before the claim.
+- The second:
+  - the per-item flag, the clean-up in maintenance, the command, the start and end checks;
+  - the move's refusal of an older export.
+- Until the second is merged, changes made before the freeze can still be lost in a move. M12-02c's checks of the old clinic are the only guard, and no real clinic should be moved.
+
+### Security/Scalability Impact
+- Tenant isolation is unchanged: `withTenant` with row-level security, files through the file gate (PADR-020, PADR-030), and another tenant's ids answer as unknown.
+- PADR-074's delivery fence still applies at hand-over.
+- No API path opens, and no tenant setting can switch anything on.
+- The claim rule's invariants are unchanged: the item carries its own flag in an existing column. Any change to the claim SQL re-runs proof A3 at least five times.
+- No migration, no new store, no new pool (the export stays in pool d). `tools/checks/` is not touched.
+- Cost: one extra short lock per write request, and two reads of held work per export.
+
+### Future Migration Path
+- If measured export times keep clinics closed too long, add a change copy on top (alternative B) without changing this rule.
+- A move to a separate database reuses the command and the proof.
+- Any new kind on the list needs its own decision and a `besideExport` declaration.
+
+### Classification
+**Build for launch.** Automated move tooling is Build for launch (05b:96), and the silent loss is a data-loss and patient-safety gap.
+
+### Sources (read 2026-12-23)
+Project records:
+- `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md:1-60`
+- `docs/knowledge/claude/05b_CRM_DECISIONS_019-034.md:49, 63-100, 336-359, 364-388`
+- `docs/knowledge/claude/05c_CRM_DECISIONS_035-048.md:250`
+- `docs/knowledge/claude/05d_CRM_DECISIONS_049-053_SCOPE.md:25-36, 43-55, 485`
+- `docs/knowledge/claude/05e_CRM_DECISIONS_STAGE15-16.md:101, 111`
+- `docs/knowledge/claude/05_CRM_ARCHITECTURE_DECISIONS_PART2.md:462`
+- `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md:47`
+- `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` §8 PADR-074 (577-636) and §32 PADR-098 (3097-3157)
+- `docs/build/TASKS-M12.md:566-590` (M12-02d) and `:865-893` (M12-07)
+
+Code (main c12a10d0):
+- Read myself: `src/platform/feed/index.ts:226-242`, `src/platform/webhooks/fan-out-again.ts:1-45`, `src/platform/inbound/raw-purge.ts:119-138`, `src/platform/work/index.ts:48-120`, `src/platform/export/core.ts:222-246`.
+- Taken from the plan, not re-read: the other line numbers.
+
+Outside sources:
+- PostgreSQL 18 manual, "System Administration Functions" (https://www.postgresql.org/docs/18/functions-admin.html). It confirms that transaction-level shared and exclusive advisory locks are held until the transaction ends, and that shared locks conflict only with exclusive ones.
+- PostgreSQL 18 manual, "Client Connection Defaults" (https://www.postgresql.org/docs/18/runtime-config-client.html). It confirms that `lock_timeout` applies to each wait for a lock on any database object.
+- Queue order behind a waiting exclusive lock: unverified.
+
+## 36. PADR-101 — Ads: UTM values and click ids are captured by tenant setup; lead results may be sent to Google and Meta, off by default (NEW; AMENDMENT of PADR-052, 05e §2.8 and PADR-051, and a refinement of PADR-037)
+
+Status: **ACCEPTED** by the owner on 2026-12-23, with the plan `docs/build/TASKS-M16.md` and its 12 decisions ("Yes, Think of it like a principle product manager don't restrict anything make this as a rule"). Nothing is built yet.
+(Section 35 and number 100 are used by the M12 branches.)
+
+### Changes to accepted texts
+- PADR-052 (`05d` 225), "Sending conversions back to Meta (Conversions API) is a seam ...", becomes: "Results of a lead may be sent to Meta and Google under PADR-101: off by default, per tenant and
+  platform." The condition in that bullet (the legal answer, Q-001 question 7, and opt-in rules) becomes advice from the owner's team, with no gate in the product; results follow the opt-out rule of point 6, and Google and Meta enter the list of sub-processors. The rest of that bullet stays: the click id is removed on erasure and is never in rollups, logs, the feed or reports.
+- PADR-052 classification (`05d` 264) and Future Migration Path (`05d` 261): the send-back is "built under PADR-101".
+- 05e §2.8 (`05e` 69): "Sending patient lists or conversions to Meta ... stays a switched-off seam" becomes "Sending patient **lists** (Custom Audiences, Customer Match) stays a switched-off seam;
+  results of single leads follow PADR-101."
+- PADR-037 (`05c`, Stage 07 note: attribution is "never a mapped field"): stays for the attribution itself. Added: "A tenant may also map a URL value to an option of its own choice field. The field is
+  a copy for automations and reports; the first touch stays the record of origin and is never changed by it."
+- First touch (PADR-018, 052): a tenant rule may set the source **category** of a website or webhook lead when it is created, never later and never for a Meta form lead. Linking a chat to a lead may fill **empty** click-id places; nothing in the first touch is changed.
+- PADR-051 (`05d` 80 and 90) and the rule in `src/platform/automation/conditions.ts` that free text never enters a definition: changed to "A definition may hold a typed value for a kept URL value or an
+  ordinary lead field. Never for a name, phone, e-mail, note, message, sensitive or health field, and never a value that looks like a phone number or e-mail address."
+- PADR-051, one active run per workflow and record: becomes one per workflow, Setup and record. One run per workflow version and event becomes one per version, Setup and event.
+- Not changed in PADR-051: no scripts, formulas or HTTP action; URL values are no approved field for messages to customers; consent, caps, guards and publish rights.
+
+### Decision
+1. **Capture by setup.** Each tenant decides which URL values are kept, what they mean and which source they stand for. Standard UTM names and click ids are starting rows, not code paths.
+   A name the tenant did not choose is listed by name, without its content. A lead without such values is handled as before.
+2. **Visitor id.** A random id in the visitor's browser, for one website. Our server learns it only with a form, or for 7 days after a tap on the WhatsApp button. Whether storage waits
+   for cookie consent is the tenant's setting; the default is to start at once (owner, 2026-12-23; the recommendation was to wait).
+3. **One generic incoming webhook** per lead source, with a secret, a test, a field map and the existing inbox and mapper.
+4. **Automations have Setups:** each with all, any or no conditions and its own actions. Every matching Setup runs, from top to bottom. Conditions read URL values, lead facts and ordinary fields. Actions
+   may set a field, stage, Location, working source or person, through the owning module's command. The first source is never changed (PADR-014, 018); a "working source" is an ordinary field of the tenant and enters no funnel, revenue or ad report.
+5. **Results out.** Six events (received, contacted, qualified, booked, visited, paying customer), each tied by the tenant to a stage or event. No lost or bad lead event. Never a note, message, page path, Location, or sensitive or health field.
+   Names are usual platform names or typed by the tenant. **One behaviour for every kind of business** (owner, 2026-12-23: "this is general crm", "Please don't restrict anything"): no health mode, no lock, no forced names. A risky choice shows a warning with a link and is never blocked ("We should show the warnings that's it").
+6. **Opt-out.** Results are sent for everyone except people who opted out of sharing or of marketing messages (owner, 2026-12-23). The opt-out is a record of its own, read again at sending; if it cannot be read, nothing is sent. Google is told "granted" only for a person who really said yes.
+7. **Meta:** leads of Meta forms by lead id; WhatsApp ad leads by click id, only "received" and "qualified"; website leads by Meta click behind a switch of its own; hashed phone and e-mail each behind a switch that is off. **Google:** click id through the Data Manager API; hashed phone and e-mail only when the tenant switched each on.
+8. **At most one event** per lead, platform and target (Meta event name or Google conversion action), enforced by the database. The event id comes from a random seed kept with the lead, so a retry, restore or move gives the same id. Only events after "go live" are sent. Restore, move, import and parameter changes send nothing.
+9. **Click ids are deleted 90 days after the click.** A business may copy one into its own field with an automation (point 10); that copy stays until the field is cleared or the person is erased.
+10. **Values by path.** An automation may set a field from a path such as `{{lead.utm_params.gclid}}` (owner, 2026-12-23): a plain lookup in a fixed list of lead facts and kept URL values, never a formula, script or another record.
+
+### Problem/Context
+The businesses pay for ads and cannot see which campaign brings customers, and the platforms do not learn which leads were good. Website leads store no UTM value or click id today, and they cannot be added later. Google's and
+Meta's rules on health limit what may be sent (sources below).
+
+### Alternatives
+- **Store the whole URL.** Simplest and complete. Not chosen: a URL can hold an e-mail address or a health detail that nobody asked for.
+- **Fixed UTM columns only.** Less to build. Not chosen: the owner wants setup, not fixed names.
+- **Only mapped campaigns in automations, no typed values.** Keeps PADR-051 as it is. Not chosen by the owner: every new campaign would need a click first. Mapping stays as an option for grouping.
+- **Only the first matching Setup runs.** Fewer surprises. Not chosen by the owner.
+- **An automation that overwrites the first source.** What Ledsak does. Not chosen: ad reports would then show what a rule said, not where the lead came from.
+- **Store every visit on our server.** Full visitor reports. Not chosen: much personal data about people who never contacted the business.
+- **Send only for people who clearly agreed.** The recommendation, because of health-related data and no undo. Not chosen by the owner: too few results for the platforms to learn from.
+- **Wait for cookie consent by default.** The recommendation. Not chosen by the owner; it stays as a setting per business.
+- **A stricter mode for health businesses** (neutral names, no hashed data to Google, a lock until Google's written answer). The recommendation, because the platforms limit health data. Not chosen by the owner: one general product without restrictions.
+- **Google lead forms.** Not needed (owner, 2026-12-23).
+- **A third-party tool for the send-back.** Less to build. Not chosen: a second place with customer data and its own consent handling.
+- **Leave the seam off.** No risk. Remains the state if the platforms say no; the capture part is useful alone.
+
+### Reason
+Capture is useful at once and cannot be made up later. Sending is useful only when it is allowed, so it is separate and off until the business switches it on.
+
+### Trade-offs
+- A renamed campaign silently stops matching a typed value; the try-out and the run history show it.
+- A business that uses "working source" sees two sources, and the screens must name them clearly.
+- A stage set by an automation counts as a result only when the tenant switches that on, so some results are sent later or not at all.
+- More results reach the platforms, for people who were never asked.
+- Visitors who block cookies or scripts have no visit.
+- A business types its Google numbers until Google gives the wider access that lists need.
+
+### Risks
+- Meta already limits the first clinic's website data sources as health sources, and one review was rejected (seen 2026-12-23). The product shows a block and never works around it.
+- A platform blocks or suspends a business's account over health rules. The owner accepts this risk; the product warns before the choice, then shows a refusal or block, and links the platform's rules.
+- A sent event cannot be taken back. Mitigation: a waiting time, opt-out read at sending, and an honest text at erasure.
+- Sending without a yes, and tracking without cookie consent, may not be allowed in every country. Mitigation: a warning, and advice from the owner's legal team; nothing in the product waits for it. Both can be made stricter by setting or by a small change.
+- URL values and forms are public and can be faked. They never give access or decide about care.
+
+### Operational Impact
+New alerts: access expired, platform blocked, nothing accepted for a day, webhook source failing. A yearly look at both platforms' rules and API versions. The owner keeps the Google sign-in verification and the Meta app.
+
+### Security/Scalability Impact
+All new tables under the standard tenant policy. Secrets only in the secret store; provider calls only to fixed hosts, from the work queue. The public script, form and webhook have limits per source. Google's quota is shared by all
+businesses (300 requests a minute), so each business has its own share.
+
+### Future Migration Path
+Facebook login after App Review; real payments as value once revenue is switched on; ad cost as its own decision; other platforms behind the same sender port.
+
+### Sources (read 2026-12-23)
+`05d` 178-269; `05e` 69; `05c` 60-85; `05d` 75-173; `src/platform/automation/conditions.ts`; `src/platform/inbound/`; `src/app/lead-intake.ts`. Google:
+https://support.google.com/adspolicy/answer/9472930 , https://support.google.com/adspolicy/answer/7475709 , https://developers.google.com/google-ads/api/docs/conversions/upload-offline ,
+https://developers.google.com/data-manager/api/devguides/events/google-ads/conversion-adjustments . Meta: https://www.facebook.com/business/help/1402913027039332 , https://www.facebook.com/business/help/361948878201809 ,
+https://developers.facebook.com/documentation/ads-commerce/conversions-api . The full table with dates is in `docs/build/TASKS-M16.md`, "Outside rules".

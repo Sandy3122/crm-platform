@@ -80,7 +80,9 @@ export async function closeMoveSource(
   if (!(await markMovedOut(db, { ...actor, tenantId: source, otherTenantId: target, targetChanges }))) {
     const now = await moveMarkOf(db, source);
     if (now?.movedTo && now.movedTo !== target) throw new RestoreRefused('source_moved');
-    if (!now?.movedTo) throw new RestoreRefused('source_live'); // reopened since the first check
+    // reopened since the first check, or (M12-02d) its offboarding was requested
+    if (!now?.movedTo)
+      throw new RestoreRefused(now && now.offboardingStep !== null ? 'offboarding_started' : 'source_live');
   }
   // a cancel may have sealed the target between the claim and S1, and found no mark to clear: take ours off again
   if ((await moveMarkOf(db, target))?.movedTo === source) {

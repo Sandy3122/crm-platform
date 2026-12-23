@@ -17,6 +17,7 @@ import {
 } from '../policy/index.ts';
 import { ipAllowedBy, listIpAllowlist } from '../security/ip-allowlist.ts';
 import { policySatisfied, readRequiredMethods } from '../security/sign-in-policy.ts';
+import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import type { ClientUsage } from './client-usage.ts';
 import {
@@ -79,6 +80,10 @@ export type Principal =
   | { kind: 'service_client'; id: string; tenantId: string };
 
 export interface PipelineContext {
+  /**
+   * The request's one transaction. A handler never opens a second one (the database helper refuses it): a write holds the
+   * tenant's lifecycle lock to its commit, and a second transaction that waited for a command would wait for this one.
+   */
   tx: TenantTx;
   principal: Principal;
   /** the one permission check (PADR-007, 040); handlers call access.require() before touching data */
@@ -272,7 +277,7 @@ export interface Pipeline {
   /**
    * M11-09 (PADR-021, 031): for a route outside the pipeline that writes for a tenant (invite redemption): throws 503
    * tenant_maintenance, with the configured Retry-After, when the transaction's tenant is in maintenance. Optional only
-   * so narrower test pipelines still fit.
+   * so narrower test pipelines still fit. The route takes the lifecycle lock (shared) first, as the pipeline does (M12-02d).
    */
   refuseInMaintenance?(tx: TenantTx): Promise<void>;
 }
@@ -429,6 +434,10 @@ export function createPipeline(deps: {
       if (header !== undefined && header !== tenantId) throw new ProblemError('tenant_mismatch');
 
       return db.withTenant(tenantId, async (tx) => {
+        // M12-02d: a write holds the lifecycle lock (shared) to its commit, so the mode it reads below is still true when it
+        // commits: maintenance or a freeze begins before it or after it, never during it. A statement of its own, and the
+        // first: the read below must see what the command it waited for has written, and no row may be locked before it.
+        if (!allowedInMaintenance(req)) await lifecycleLock(tx, tenantId, 'shared');
         const { principal, session } = await authenticate(tx, cred, identity);
         const tenant = await tx.db.selectFrom('platform.tenant').select(['state', 'mode']).executeTakeFirst();
         if (!tenant) throw new ProblemError('unauthenticated');

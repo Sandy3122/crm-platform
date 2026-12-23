@@ -1,0 +1,627 @@
+# Tasks — M16 Ads: UTM and click ids in, lead results out
+
+Status: **CREATED 2026-12-23 on the owner's word ("Yes, please create the milestone"). The plan, its 12 decisions and PADR-101 were APPROVED by the owner the same day.** Building starts when M12 is finished, with M16-01 and M16-01a. One task = one branch from the latest
+`main` = one pull request. Format follows `docs/build/TASKS-M12.md`. M16 is a new milestone; it is not in
+`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`. Decision record: **PADR-101 (accepted)**, `docs/decisions/05f_*.md` section 36.
+
+## What M16 is, in plain words
+
+- **Part A, tracking in.** When a link has UTM values, they are saved with the lead. When it has none, the lead comes in as before.
+  Each business decides in Settings which URL values are kept, what they mean, and uses them in automations and reports.
+- **Automation builder (inside Part A).** One builder for leads, contacts, bookings and tasks: several Setups, each with its own conditions and actions.
+- **Part B, the sending engine.** One safe way to tell an ad platform "this lead became good". Off by default.
+- **Part C, Meta results.** For leads from Meta lead forms, from WhatsApp ads and from website clicks on Meta ads.
+- **Part D, Google results.** By click id; hashed phone or e-mail when the business switches it on.
+
+## One product for every business (owner, 2026-12-23: "this is general crm"; "Please don't restrict anything")
+
+A shop, school, estate agent or clinic gets the same screens, events and automations, with no special mode, lock or forced event names for any kind of business. Stages are the business's own. What Google and Meta accept from a business is between
+that business and the platform; the product shows their answer. What stays is the owner's own data rules, the same for all: opt-out, erasure, one send per lead and event, and never notes, messages, or treatment, doctor and other health fields.
+
+**Warnings, never blocks (owner, 2026-12-23: "We should show the warnings that's it").** One short text with a link to the official page; the business reads it and goes on. No approval step:
+
+| Where | Warning |
+|---|---|
+| Connecting Google or Meta | "Google and Meta limit data about health and some other subjects. They may refuse events or suspend the ad account." |
+| Switching on hashed phone or e-mail | "Google does not allow this for medical services." |
+| Typing an event name | "Do not name a treatment, a condition or a person." Shown stronger when the text looks like a phone number or e-mail address |
+| Switching on website leads to Meta | "Meta may limit websites in the health category." |
+| Tracking without cookie consent | "Some countries ask for consent first." |
+
+Part A needs nothing from Google or Meta. Parts C and D can be built on simulators; live use waits for the owner's items below.
+
+## The owner's words this plan answers
+
+| Asked | Where |
+|---|---|
+| "track the UTM params if we have" (2026-12-23) | M16-02 to M16-04 |
+| "we have to get the visitorId" | M16-04, M16-06 |
+| "there should [not] be any hardcoded thing ... like an integration or setup" | M16-03a, M16-03b, M16-07, M16-12b |
+| "the webhook should be so much capable" | M16-05 |
+| "mapable from the application automations" | M16-03a, M16-08a1 to M16-08e |
+| "the automation has to work like this like universal one", with a screen recording of the Ledsak automation builder | M16-08a1 to M16-08e |
+| "closed-loop conversion tracking" for WhatsApp, Meta Ads and Google Ads: identifiers in, stage changes and values out, automatic, with consent and no duplicates; a reference recording of another CRM | Parts B, C and D |
+| "Google lead forms: not needed" | Left out for good |
+| The seven wants and the data rules of the first message | all; the ones not built now are in "Left out" |
+
+## What exists today (read in the code, 2026-12-23)
+
+| Fact | Where |
+|---|---|
+| Website leads store no UTM value, click id or page; the source is always `website` | `src/platform/inbound/hosted-processing.ts`, `src/app/lead-intake.ts` |
+| The embed code we give businesses collects none of them | `apps/web/src/screens/settings/lead-forms-rules.ts` `embedSnippet` |
+| `google_ads` is a source category, but nothing sets it automatically | `migrations/committed/000023-*`, `src/app/lead-intake.ts` |
+| The WhatsApp click id stays on the chat; linking the chat to a lead does not copy it | `src/modules/conversation/commands.ts`, `src/modules/inquiry/commands.ts` |
+| Whether Gallabox passes the WhatsApp ad data at all is unproven | `05f` PADR-081 |
+| **A defect:** a lead from Meta, a website form or the form API publishes no `inquiry.created` event, because the intake passes the event bus for the Contact only. Automations on "new lead" never start for them, and reports are not told | `src/app/lead-intake.ts` (`c` in `createLead`), `src/modules/inquiry/commands.ts` `emit` |
+| The intake takes every category other than `website` for a Meta lead (duplicate check and stored Meta lead id) | `src/app/lead-intake.ts` `createLead` |
+| A business's own stages each have the category open, won or lost; there is no core "qualified" | `migrations/committed/000023-*` |
+| An automation condition can test a **choice** field for a value, but a **text** field only for "is set" (no tenant text in a definition) | `src/platform/automation/conditions.ts`, PADR-051 |
+| A definition is one straight line of at most 20 steps; a false condition ends the run; there are no branches yet | `src/platform/automation/engine.ts` `MAX_STEPS`, `docs/build/TASKS-M6.md` M6-04 |
+| The database allows one active run per workflow and record, **and one run per workflow version and event**; a second one is dropped without an error | `migrations/committed/000008-*` line 68 and `workflow_run_one_active` |
+| Actions today: assign (by role, in turn), send a WhatsApp template, tag, create a task, notify staff. None sets a field, stage, Location or source | `src/app/workflow-*.ts`, `src/modules/task/automation.ts` |
+| Starts today: lead created, lead or contact field changed, contact created or updated, five booking and seat changes and a no-show, task created, completed or overdue. **None for a stage change** | `src/app/workflow-triggers.ts` |
+| A lead's first source can never be changed: the application role has no update right on it | `migrations/committed/000023-*` line 293 |
+| A form map can already turn an answer into an option of a choice field | `src/platform/inbound/form-mapping.ts` `inquiry_field.options` |
+| A choice field holds at most 100 options, and an option is retired, never removed | `src/platform/fields/index.ts` |
+| Consent records cover messages (WhatsApp, SMS, e-mail, voice), not sharing with ad platforms | `migrations/committed/000015-*` `contact.consent` |
+| Facebook login is not built; an admin pastes a Page token | `docs/status/M5-CLOSE.md` section 3 |
+| The guarded egress helper is for addresses customers type; provider calls go through fixed-host adapters | `src/platform/egress/send.ts`, `src/platform/leadads/graph.ts` |
+| All JavaScript is about 2 kB under its 560 kB limit | `docs/status/PROJECT_STATUS.md` |
+
+## Outside rules (official pages, read 2026-12-23)
+
+"Checked twice" means the page was read again by the planner. The others were read once, by a research agent. M16-01 reads every load-bearing page again.
+
+| Rule | Effect | Source |
+|---|---|---|
+| "Advertisements for healthcare-related content are not allowed for lead forms." | **A dental clinic may not use Google lead forms**, as written | https://support.google.com/adspolicy/answer/9472930 (checked twice) |
+| Conversions of sensitive categories, such as "purchases of medical services", can't be used in enhanced conversions | Information for health businesses; the switch is off at first and its help text links this page | https://support.google.com/adspolicy/answer/7475709 (checked twice) |
+| The same page: "You may not upload conversion information related to sensitive categories." It does not mention click-id import | Click id only is **unclear for a health business**. No lock (owner, 2026-12-23) | same (checked twice) |
+| New offline-conversion integrations must use the Data Manager API since 2026-06-15 | Part D uses it | https://developers.google.com/google-ads/api/docs/conversions/upload-offline (upd. 2026-12-21) |
+| Developer tokens ended 2026-09-09; no manager account needed | Not on the owner's list any more | https://developers.google.com/google-ads/api/docs/api-policy/developer-token (upd. 2026-12-11) |
+| The `datamanager` scope is sensitive: verification "can take several weeks" | Owner starts early | https://developers.google.com/data-manager/api/devguides/concepts/oauth-verification (upd. 2026-12-14) |
+| The `adwords` scope (account lists, cost) is called restricted; that can mean a yearly security assessment | Not used in M16 | https://developers.google.com/google-ads/api/docs/productionize/secure-credentials (upd. 2026-12-02) |
+| A click older than 90 days is not imported | "Too old" | https://support.google.com/google-ads/answer/15081888 |
+| A repeated `transactionId` becomes an adjustment, not a second conversion; no retraction, only value 0 | Safe retry; no undo | https://developers.google.com/data-manager/api/devguides/events/google-ads/conversion-adjustments (upd. 2026-12-15) |
+| One bad record fails the request; the final result comes later by `request_id` | One business per request; status is read later | https://developers.google.com/data-manager/api/devguides/concepts/understand-errors ; .../diagnostics |
+| 300 requests a minute and 100,000 a day per Cloud project | Shared by all businesses | https://developers.google.com/data-manager/api/devguides/limits (upd. 2026-12-14) |
+| Meta events at most 7 days old; one too-old event fails the whole request | One event per request; "too old" | https://developers.facebook.com/documentation/ads-commerce/conversions-api/using-the-api |
+| CRM events: `action_source=system_generated`, `lead_id`, `event_source=crm`, `lead_event_source`; names are free | Field table below | .../conversions-api/conversion-leads-integration/payload-specification |
+| Same `event_id` and `event_name`: the first copy is kept (48 hours) | Retry window | .../conversions-api/deduplicate-pixel-and-server-events |
+| Meta's health category names "provider/patient relationships"; it may limit or block a dataset, in some or all regions | Unclear for a dental clinic; "blocked by Meta" is a normal state | https://www.facebook.com/business/help/1402913027039332 ; .../511197658391698 |
+| Event names must not "reflect, imply, or be based on" health information; custom names are no way around | Help text next to the event name; no forced names (owner, 2026-12-23) | https://www.facebook.com/business/help/361948878201809 |
+| WhatsApp ad events: a fixed name list, only what happens in the chat, no deduplication by Meta | Not built now | .../conversions-api/business-messaging |
+| A test event code is not a sandbox: such events are used | Test mode never uses it on a live dataset | .../conversions-api/using-the-api |
+| A token made in Events Manager needs no App Review | First way to connect | .../conversions-api/get-started |
+
+Meta pages show no date. Legal questions belong to the owner's team; the platform rules above are product limits, not legal advice.
+
+## What the reference recording shows (2026-12-23)
+
+The other CRM has one page per platform: dataset id, pasted token, optional test code, a delivery switch that is off, "include leads from other sources", a table "CRM stage to event name" where each row
+sends once per lead, and "View logs". Imported and sample leads send nothing. M16 follows this shape. Differences on purpose: the opt-out is read again at sending; a test never goes to a live dataset.
+
+**The same recording shows Meta's own page for the first clinic.** Its website data sources are in the category "Health & wellness". One was reviewed and **rejected**; one says restrictions "may start in 8 days"; the chart of
+received events falls to almost nothing from about 1 December. So Meta's limits are real for this business today, not only a risk. What exactly is limited is behind "View details", which the recording does not open.
+
+## Owner's answers of 2026-12-23 (automation builder)
+
+| Question | Answer |
+|---|---|
+| Typed values in automations | Allowed for UTM, campaign and ordinary lead fields. Not for names, phone numbers, e-mail, notes or health fields |
+| Value by path (screenshot of Ledsak, 2026-12-23) | In "Set a lead field" the value may be a path, for example field `Gclid`, value `{{lead.utm_params.gclid}}` |
+| "API Integration" action | Left out. Signed webhooks (M12) tell other systems about changes |
+| Several Setups match | All of them run, from top to bottom |
+
+The first answer changes PADR-051; the text is in PADR-101, accepted with the plan.
+
+## Owner decisions, all answered 2026-12-23
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Google lead forms | Not needed |
+| 2 | Whose results may be sent | **Everyone who did not opt out** (the recommendation was: only people who agreed) |
+| 3 | How a business connects Meta | Paste the dataset id and an Events Manager token; Facebook login later |
+| 4 | How a business connects Google | **Both:** type the numbers first (M16-14a); lists to pick from once Google gives the wider access (M16-14c) |
+| 5 | Web app size limit of 560 kB | Raise to 600 kB |
+| 6 | Order | **All of M16 right after M12**, then M13 and M15; M14 when wanted |
+| 7 | Visitors who never contact the business | Nothing on our server |
+| 8 | When tracking starts | **Always at once**; a business can still choose to wait for cookie consent |
+| 9 | The defect repair starts "new lead" automations for Meta and website leads | For all automations, with a note to each business before the release |
+| 10 | How Part A reaches `prod` | **One release for all of M16** |
+| 11 | Value of a "paying customer" | A fixed amount, or the value staff put on the lead; real payments later (Q-018) |
+| 12 | Does a stage set by an automation count as a result | Only when the business switches it on |
+
+Answers 2 and 8 are worth a look by the owner's legal team; nothing in the product waits for it: leads of health businesses, and countries that ask for permission before anything is stored in a browser.
+
+## What the owner provides
+
+| Item | For | Takes long? |
+|---|---|---|
+| Google Cloud project, public home page, privacy policy, demo video, brand and sign-in verification | D | Yes, several weeks |
+| Wider Google access (`adwords`) for lists to pick from | D, M16-14c | Yes; ask in the same verification |
+| Advised, nothing waits for it. Legal team: sending without a yes (decision 2) and tracking without cookie consent (decision 8), per country | A, C, D live | Unknown |
+| Advised, nothing waits for it. Google's written answer: may a dental clinic (UAE, India) import offline conversions by click id? | D | Unknown |
+| Meta business verification, a Meta app, App Review | Lead forms live (M5); Facebook login later | Yes, plan several weeks |
+| **Now:** "View details" of every data source in Meta Events Manager (what is limited, from when), and a review request where it is still open | C | The recording says 8 days for one source |
+| Advised, nothing waits for it. Meta's written answer on CRM lead events of a dental clinic (UAE, India) | C | Unknown |
+| A test click on a real WhatsApp ad, and Gallabox's answer: does it pass the click id, and may we send events for a number it runs | C (WhatsApp) | Unknown |
+| A public address for the tracking script and the webhook | A, live | No; needs AWS |
+| The production secret store | Webhook secrets (A), C, D live | With M15 |
+| `npm run db:commit` for every task marked "Migration: yes" | A to D | No |
+| A yes to add click-id patterns to the privacy scan (`tools/checks/privacy-scan.ts`) | A | No |
+| Advised, nothing waits for it. Google and Meta in the list of companies that process data; the legal answer PADR-052 asks for (Q-001, question 7) | C, D | Your legal team |
+| A test website; a real WhatsApp ad click through Gallabox | Live check of A | No |
+
+## Order against M13, M14 and M15
+
+- **Order (decision 6):** M12, all of M16, M13, M15. Parts B to D are built and tested on simulators; live sending still needs AWS and the secret store (M15).
+- **One release (decision 10):** M16 is released when its last task is done. A missing outside approval does not hold the release; it only keeps that platform switched off.
+- **Before going live:** Part A must be there, because UTM values and click ids cannot be added to old leads later.
+- **M13 (import)** does not depend on M16. Imported leads never send results (origin `import`).
+- **M14 (AI)** is independent.
+- Every task with a migration waits until M12 has released `migrations/current.sql`.
+
+## Event table: what is sent, when, and the exact fields
+
+Every row is off until the business switches it on. "When" adds the business's waiting time (default 24 hours), so a quick correction is not sent.
+
+The business makes a table "stage or event, then platform event", as in the reference. Each row sends once per lead. These are the rows it can switch on:
+
+**Any stage of the business can be linked to an event.** The table shows the usual ones; booking rows appear only when the business uses bookings.
+
+| Event | When it is sent | Usual name to Meta (the business can choose or type another) | WhatsApp ads |
+|---|---|---|---|
+| Lead received | The lead is created | `Lead` | `LeadSubmitted` |
+| Contacted | The lead first enters a stage the business chose | `Contact` | not possible |
+| Qualified | The lead first enters a stage marked as qualified | `QualifiedLead` | `QualifiedLead` |
+| Appointment booked | The first visit linked to the lead | `Schedule` | not possible |
+| Visited | The linked visit is marked attended | typed by the business | not possible |
+| Paying customer | The lead first enters a won stage | `ConvertedLead`, or `Purchase` (needs a value) | not possible |
+| Lost or bad lead | **Not sent** | none | none |
+
+Google gets no name: the business picks one of its Google conversion actions for each row. "Not possible": Meta takes only what happens inside the chat. A typed name is never refused; a warning is shown.
+
+| Google field (Data Manager API) | Value |
+|---|---|
+| destination account, `productDestinationId` | The business's account and the conversion action of that event |
+| `eventTimestamp` | When it happened |
+| `eventSource` | Fixed; the allowed value is read again in M16-14a |
+| `gclid`; if absent `wbraid`; if absent `gbraid` | One click id |
+| `transactionId` | An opaque id for this event, the same at every retry; not the lead's id |
+| `conversionValue`, `currency` | Only when the business switched value on |
+| `consent` | `adUserData` is "granted" only when the person really said yes; without a yes the field is left empty, never filled in as "granted"; `adPersonalization` always denied |
+| `userData` with hashed phone or e-mail | Only when the business switched each on; off by default |
+| **Never** | Name, plain phone or e-mail, IP address, page, Location, notes, messages, sensitive or health fields |
+
+| Meta field (Conversions API) | Value |
+|---|---|
+| `event_name`, `event_time` | The name of that row; when it happened |
+| `event_id` | An opaque id for this event, the same at every retry |
+| `action_source` | `system_generated` |
+| `user_data.lead_id` | The Meta lead id (leads from Meta forms) |
+| `user_data.ph`, `user_data.em` (hashed) | Only when the business switched each on; off by default |
+| `custom_data.event_source`, `lead_event_source` | `crm`; the product's name |
+| `custom_data.value`, `currency` | Only when the business switched value on |
+| WhatsApp ads instead: `action_source` `business_messaging`, `messaging_channel` `whatsapp`, `whatsapp_business_account_id`, `ctwa_clid` | The business's account and the click id; no lead id |
+| Website clicks instead: `fbc`, `fbp`, and what Meta requires for the kind of event | Read again in M16-13c; the website address is cut to its domain |
+| **Never** | Page path, IP address, Location, notes, messages, sensitive or health fields (treatment, doctor) |
+
+**Corrections.** A stage moved back sends nothing. If a value was sent to Google and the event proves wrong, value 0 is sent for the same
+`transactionId`; it still counts as one conversion. Meta has no documented correction. **Erasure** stops every waiting event and removes the
+ids; what was already sent cannot be taken back, and the erasure screen says so.
+
+## Settings screens and their states
+
+All under Settings, Integrations. Each screen has: loading, empty, error with "Try again", no right to view (403), and saved.
+
+1. **Tracking: websites.** The list of websites, the script to copy, "start at once" (default) or "wait for cookie consent". States: never seen,
+   working (last seen), paused.
+2. **Tracking: URL values.** The standard names (`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `utm_id`, the click ids) are
+   there from the start; "Add a value" for the business's own. A new name is listed by name only, with "Start saving" or "Ignore".
+   Click ids are marked "private: never shown".
+3. **Tracking: meaning of values.** For each value: keep it only, or map it to a lead field. `implants_dubai` and `implants-uae` can both become
+   "Implants campaign". Match: exactly, or starts with. New values wait in a list with a count. "Also fill older leads" shows how many first.
+   Source rules sit here ("`gclid` present: Google Ads") and can be reordered.
+4. **Incoming webhooks.** Add a source: name, Location, address, secret shown once. Send a test, see its fields, map them, switch it on. States:
+   waiting for a test, needs mapping, active, failing, paused. Actions: new secret, pause, remove. Failed leads are listed with "Try again".
+5. **Automation builder.** Title, what starts it, then Setups as tabs (add, rename, copy, move, remove). In each: "All conditions", "Any condition" or "No conditions"; condition rows; action rows; waits.
+   States: draft, active, paused, not complete (the missing part is named), stopped because a field or person is gone, and an older automation shown as one Setup.
+   A test shows for one lead which Setups match and why, and changes nothing.
+6. **Ad results: connection** (one card per platform). States: not connected, checking, connected, access expired, refused, blocked by the platform.
+   Actions: connect, reconnect, remove.
+7. **Ad results: what is sent.** On or off per platform and Location, a table "stage or event, then platform event" (add, switch off, remove), with waiting time, value and currency, and a switch per
+   extra piece of data. Mode: off, test, live. Going live asks again and says "only new events from now on".
+8. **Ad results: log.** Time, platform, event, lead (link, only for people who may see it), state, reason, "Send again". Filters by state and
+   reason. No name, phone, click id or lead id of a platform.
+9. **Report: campaigns.** Leads, qualified, booked, visited, customers per campaign, source or medium, with "data as of".
+
+Reasons a result was not sent: `no_click_id`, `opted_out`, `switched_off`, `too_old`, `before_live`, `erased`, `restored`, `imported`, `platform_blocked`, `corrected`, `automation_stage`.
+
+## Rules for every task
+
+- New tables: ENABLE and FORCE row level security with the standard policy, `tenant_id` in every unique constraint.
+- UTM values, visitor ids, click ids and pages are treated as personal data: erased with the person; never in logs, metrics, audit, the change feed, webhooks or
+  addresses of our own API. Click ids are also never in reports or API answers.
+- Click ids are deleted 90 days after the click, when no platform takes them. The Meta lead id stays, because it prevents a second import of the same lead.
+- **Every new table** is in export, restore, move and offboarding, with the grants of the erasure and deletion roles, and one test each. This is a criterion of every task that adds a table.
+- A migration task raises `SUPPORTED_SCHEMA.min` when its code needs the change. One migration task at a time, `migration-reviewer` before the owner's commit.
+- Tests about "twice" or "at once" run at the same time on real PostgreSQL 18.
+- Restore, move, import and parameter changes never send a result (PADR-005, 034).
+- Tests use simulators and made-up data. At most 10 browser tests per screen; they run at the milestone close.
+- "Isolation cases" means at least: another tenant's id answers 404; no row of another tenant is read, sent or reported.
+
+---
+
+# Part A — tracking in
+
+## M16-01 Own-words check and facts read again
+Status: todo · Depends on: the owner's yes · Migration: no · gate: own-words "how a UTM value travels from the link to an automation"
+Steps: one multiple-choice question to the owner, scored; read again every outside rule Part A uses, with date.
+- [ ] The score and the explanation are recorded here.
+- [ ] Each fact Part A uses has a page and a date of that day.
+Reviewers: none.
+
+## M16-01a Repair: a lead from outside starts automations and counts in reports
+Status: todo · Depends on: nothing · Migration: no · Decisions: PADR-005, 051, 052
+Can be built before the rest of M16. Steps: the intake passes the event bus to the lead as well; a note for businesses that have active "new lead" automations.
+- [ ] A website lead, a form-API lead and a Meta lead each publish `inquiry.created` once, and start a "new lead" automation once.
+- [ ] A field set by the form's map is readable at the automation's first condition; without the value the run stops as "false".
+- [ ] The same lead arriving twice starts nothing twice.
+- [ ] Restore and import publish nothing.
+- [ ] The reports of that month count the lead without a rebuild.
+Isolation cases: the run belongs to the lead's tenant only.
+Reviewers: isolation-auditor, independent-reviewer (it can start messages to customers).
+
+## M16-02 Store the visit of a lead
+Status: todo · Depends on: M16-01, M12 has released the migration file · Migration: **yes** · Decisions: PADR-018, 029, 052, 101
+Steps: (1) table `inquiry.touch`: lead, `first` or `latest`, visitor id, landing page and referring site without their query, time; (2) table
+`inquiry.touch_value`: name and value of each kept URL value; (3) new columns `gclid`, `gbraid`, `wbraid`, `fbclid`, `fbc`, `fbp` and the click time in
+`inquiry.first_touch_identifier`; (4) `createInquiry` takes an optional visit; (5) erasure and merge; (6) export and restore; (7) the 90-day deletion
+of click ids as a work kind with all declarations; (8) a random "result seed" per lead, erased with it and carried by export (used in M16-11b); the application role gets the right to blank click ids, nothing more.
+- [ ] A lead with UTM values keeps them; a lead without any is created exactly as before.
+- [ ] Too long or malformed values are dropped, counted by name, and never stop the lead.
+- [ ] Erasing the person removes every touch, value and click id; a merge keeps them with the lead.
+- [ ] Export and restore carry them; the restore starts no automation and no send.
+- [ ] Click ids are gone 90 days after the click; the Meta lead id stays.
+- [ ] No click id is in any API answer, log line or feed entry (privacy scan with planted values).
+Isolation cases: the new tables in the A1 catalogue test; another tenant's lead.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M16-03a URL values, mapping and source rules: tables and intake
+Status: todo · Depends on: M16-01a, M16-02 · Migration: **yes** · Decisions: PADR-017, 018, 037, 051, 101
+Steps: (1) tenant tables for websites, kept URL values, value mappings and source rules; (2) the standard names as starting rows, editable: new tenants get them at set-up, existing tenants from a one-time job per tenant (origin `parameter_change`, safe to run twice); (3) optional: map a value to an option of a
+**choice** field, to group campaigns (many values to one option; exact or "starts with"; first match by position), through the one existing mapper; (4) the field is set in the lead's own transaction;
+(5) unknown URL names are recorded without content; (6) the intake is told the **channel** (Meta form, website, webhook) apart from the category, and a source rule changes only the category, at creation only, never for
+Meta form leads.
+- [ ] A business's own URL value is kept and mapped with no code change; a value without a mapping never blocks the lead.
+- [ ] A tenant made before M16 keeps UTM values from its first lead after the release.
+- [ ] An unknown URL name is listed, and its content is nowhere in the database.
+- [ ] A rule makes a lead with `gclid` count as Google Ads; it stores no Meta lead id and is never taken for a repeated Meta lead.
+- [ ] A mapping is refused unless its field is an active, filterable choice field without a special right, not unique and not owned by another system.
+Isolation cases: another tenant's website, value, field or option answers 404; the new tables in the A1 catalogue test.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M16-03b URL values: routes, new values and older leads
+Status: todo · Depends on: M16-03a · Migration: no · Decisions: PADR-034, 038, 052, 101
+Steps: (1) routes with permission `tracking.manage`; (2) the list of values without a mapping is read from the leads at that moment, never copied; (3) "fill older leads": preview, then only empty fields, origin `parameter_change`, then
+the affected reports are rebuilt.
+- [ ] Erasing the only lead with a value removes the value from the list.
+- [ ] Filling older leads changes only empty fields and starts no automation, and the report agrees afterwards.
+- [ ] A name reserved for a click id cannot be added as an ordinary value.
+Isolation cases: every route with another tenant's id answers 404.
+Reviewers: isolation-auditor.
+
+## M16-04 The tracking script and our forms
+Status: todo · Depends on: M16-03a · Migration: no · Decisions: PADR-045, 101
+Steps: (1) a small static script served by us, with a public website key; it asks the server only for the names to keep; (2) a random visitor id and the first and
+latest visit in the visitor's browser, on that website only; (3) it starts at once; when the business chose "wait for cookie consent", it stores nothing
+before a consent call from the page; (4) it adds the visit to our form and offers `getVisit()` for the business's own form; (5) `POST /v1/public/forms/...` and
+`POST /v1/form-submissions` take an optional `visit` (additive); (6) the copied form code includes the script.
+- [ ] UTM values from the first page arrive with a form sent from another page of the same website.
+- [ ] A link without UTM values stores no empty values and the form works.
+- [ ] A later visit with other UTM values keeps the first and replaces the latest.
+- [ ] In consent mode nothing is stored in the browser before the consent call.
+- [ ] A blocked, broken or missing script never stops the form.
+- [ ] The server drops every URL name the business does not keep, also when the browser sends it.
+- [ ] Nothing about a visitor reaches our server before a form is sent, except a tap on the WhatsApp button (M16-06); the script's own requests carry no page address.
+Isolation cases: a website key of another tenant, a wrong origin and a disabled website answer the same 404.
+Reviewers: isolation-auditor, ui-reviewer.
+
+## M16-05 Incoming webhook for any website or tool
+Status: todo · Depends on: M16-03a · Migration: **yes** · Decisions: PADR-037, 041, 045, 101
+Steps: (1) a lead source with a public id in the address and a secret in the secret store; (2) `POST /v1/public/lead-sources/{id}`: JSON or form data, at most 64 KiB, limits per source
+and address; (3) proof of the sender: an HMAC signature, or the secret in a header for simple tools; never the secret in the address; (4) the body goes to the
+existing inbox and is answered 202 at once; (5) fields are mapped by path, UTM values included, through the same mapper as the forms; (6) duplicates by a
+chosen id field, else by a hash of the body within 24 hours; (7) test mode: the last test's field names are shown, its values only until mapping is saved and at most
+24 hours; (8) raw bodies are deleted after processing, failed ones after 30 days with a warning at day 23.
+- [ ] A test from an unknown tool can be mapped and switched on without code.
+- [ ] The same delivery twice makes one lead, also when both arrive together.
+- [ ] A wrong secret, an unknown source and a paused source are refused and store nothing.
+- [ ] A lead that cannot be read or has no phone and no e-mail is listed for staff, never lost silently.
+- [ ] A new secret works at once and the old one for 24 hours more.
+- [ ] Restore and move bring the source back paused, without its secret.
+Isolation cases: a source of another tenant; a mapping to another tenant's Location or field.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M16-06 WhatsApp: join the click to the lead
+Status: todo · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
+Steps: (1) linking a chat to a lead copies the chat's ad data and click id to the lead only into empty places, and never changes the first source; (2) the script's WhatsApp button asks us for a
+short code when it is tapped and puts it in the message; only then is the visit stored, for 7 days; (3) an incoming message with a valid code
+joins that visit to the chat, once; (4) unused codes are deleted.
+- [ ] A lead linked to an ad chat has its click id; a lead with its own first touch keeps it.
+- [ ] A tapped button joins UTM values to the chat; without the code the chat works as before.
+- [ ] A used, expired, invented or other business's code joins nothing and is not told to the sender.
+- [ ] If the code cannot be made, the button still opens WhatsApp.
+Isolation cases: another tenant's code. Known limit: Gallabox's own ad data stays unproven until a real click.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M16-07 Settings screens for tracking and webhooks
+Status: todo · Depends on: M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
+Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; raise the size limit in `apps/web/package.json` to 600 kB (decision 5) unless M12-25c has done it; the lead page shows source, medium, campaign, term and content.
+- [ ] A business manager sets up a website, a value, a mapping and a webhook with no developer.
+- [ ] A secret is shown once and never again.
+- [ ] No URL value, visitor id or key is in a page title, our address bar or browser storage of the staff app.
+- [ ] The JavaScript stays in its limit.
+Reviewers: ui-reviewer, isolation-auditor.
+
+## The automation builder: rules for M16-08a1 to M16-08e
+
+- **A Setup** has a mode (all, any, or no conditions: always runs), conditions, and actions with waits. An automation made before M16 is read as one Setup without conditions, with its steps unchanged. The old format stays
+  readable for good, and stored versions are never rewritten.
+- **Order.** One pass per event walks the Setups from top to bottom. Each matching Setup gets its own run, which goes to its first wait in a transaction of its own before the next Setup is checked. The place reached is saved, so a crash
+  neither skips nor repeats a Setup. After a wait a Setup goes on by itself.
+- **What a later Setup sees:** changes to a field, stage, Location or person made above it. Messages and tasks are handed to other workers and are not seen yet.
+- A Setup's conditions are checked when it starts. A condition step after a wait stays possible. One condition that cannot be read blocks the Setup, also with "any".
+- Each start keeps its rule for late events, for every Setup.
+- **Every safety rule of PADR-051 stays:** consent, approved templates, message caps, no chain by default, publish rights, one effect per step.
+- **Source.** The first source is never changed. "Working source" is a ready-made choice field of the business, not a core column, and is not used in funnel, revenue or ad reports.
+
+## M16-08a1 Engine: the new format and its checks
+Status: todo · Depends on: M16-01 · Migration: no · Decisions: PADR-051, 101
+Steps: (1) format with at most 10 Setups, 20 steps each and 50 in all; (2) one function gives every step of every Setup, and **every** reader uses it: publish rights, consent guard, anchors, fields, tags, loop check, export, retention; (3) export and
+restore of the new format; (4) publishing more than one Setup stays refused until M16-08a2.
+- [ ] A message, field or anchor that is only in Setup 2 gets the same refusals as in a straight automation: rights, consent, anchor, loop.
+- [ ] No code reads a definition's steps past the one function (a test looks for it).
+- [ ] Every automation test that exists today passes unchanged.
+Isolation cases: a definition of another tenant answers 404.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M16-08a2 Engine: one run per Setup
+Status: todo · Depends on: M16-08a1, M12 has released the migration file · Migration: **yes** · Decisions: PADR-005, 034, 049, 051, 083, 101
+Migration: `setup_index` on the run, default 0; both uniqueness rules count per Setup; new rules are added before the old ones go, with a lock time limit; old code that still runs writes 0. The run-facts view gets the column at its end.
+Steps: (1) the order above; (2) erasure, merge and pause stop all Setups of a record; the circuit breaker counts all Setups of an automation together and pauses the whole automation; the caps per conversation stay; (3) run reports count
+runs per Setup and say so.
+- [ ] Two matching Setups both run, in order, and the second sees the first one's field change.
+- [ ] A wait in Setup 1 does not delay Setup 2.
+- [ ] "Any" runs once when several conditions are true; "all" needs every one.
+- [ ] A stop between two Setups is finished by the next try, with nothing done twice.
+- [ ] The same event twice, or two workers at once, start each Setup once.
+- [ ] A six-month recall that waits since before the migration ends after it, once.
+Isolation cases: the changed table in the A1 catalogue test.
+Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+
+## M16-08b Conditions on every ordinary field
+Status: todo · Depends on: M16-08a2, M16-02 · Migration: no · Decisions: PADR-004, 036, 051, 101
+Steps: (0) URL values and lead facts are read through a port given at start-up, as visits are; without it the Setup is blocked; (1) UTM values and other kept URL values, directly, without a mapping: the first visit, or "latest visit" when chosen; (2) lead facts: stage, lost reason, Location, assigned person, source, new or existing customer, a repeated lead (the
+person had a lead before); (3) custom fields; (4) operators by type: equals, does not equal, contains, does not contain, is one of, is none of, greater, less, is filled in, is empty; text ignores
+capital letters and outer spaces; (5) typed values: at most 200 characters, only on allowed fields; (6) a value that looks like a phone number or e-mail address is refused; (7) office hours for leads too.
+- [ ] "UTM Source equals google and UTM Campaign contains implants" matches the right leads and no other.
+- [ ] A lead without UTM values matches "is empty" and never "contains".
+- [ ] Name, phone, e-mail, note, message, sensitive and health fields are not offered, and the API refuses them.
+- [ ] Click ids can only be asked "is there one"; their value is never compared or shown.
+- [ ] No typed value and no field value is in run history, logs or audit.
+Isolation cases: a field, stage, person, source or Location of another tenant is refused at publish.
+Reviewers: isolation-auditor.
+
+## M16-08c Actions that change the lead
+Status: todo · Depends on: M16-08a2 · Migration: no · Decisions: PADR-018, 040, 051, 101
+Steps: (1) set a lead field: a chosen value, a typed value, or a **path** such as `{{lead.utm_params.gclid}}`. A path can be typed or picked from a list, and works for every kept URL value, every click id and the ordinary lead fields; it is a plain lookup, no
+formula or script; it reads the latest visit, and `lead.first_utm_params...` the first; (2) set the stage (a lost stage needs a reason); (3) set the Location; (4) "Working source" as a ready-made choice field, set like any other, given to new and existing tenants the same way as in M16-03a; a tenant that already has the most fields allowed is told so, and nothing fails; (5) assign to a named
+person, beside today's "by role"; (6) a start "lead stage changed"; (7) every change through the Inquiry module's own command, with a step key, in pool b, and each action declares the events it publishes for the loop check; (8) at publish the person must hold every right used.
+- [ ] Each action writes once when its step is repeated, and the lead's history says "automation".
+- [ ] `{{lead.utm_params.gclid}}` puts the click id of that lead in the chosen text field; a lead without one leaves the field as it was, and the run history says "no value".
+- [ ] An unknown path shows a warning at its row; publishing stays possible.
+- [ ] A copied click id is erased with the person, and is not in logs, run history, change feed, webhooks or reports.
+- [ ] The first source is the same before and after; reports by first source do not change.
+- [ ] Name, phone, e-mail, consent, sensitive and health fields cannot be set.
+- [ ] A person who left, a retired stage or a closed Location blocks the Setup and tells the owner of the automation.
+- [ ] A change by an automation starts no other automation unless that one was published with the right for chains.
+- [ ] A lead moved to another Location is no longer seen by people without access there.
+Isolation cases: a target of another tenant is refused at publish and again at run time.
+Reviewers: isolation-auditor.
+
+## M16-08d The builder screen
+Status: todo · Depends on: M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
+Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
+- [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
+- [ ] An older automation opens without loss, and a part this screen does not know is kept as it is.
+- [ ] Contacts, bookings and tasks work in the same builder with the parts that fit them.
+- [ ] A copied Setup works on its own; changing it leaves the first one alone.
+- [ ] A mistake is shown at its row.
+- [ ] The JavaScript stays in its limit.
+Reviewers: ui-reviewer.
+
+## M16-08e Try it, starting examples and run history
+Status: todo · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
+Steps: (1) "Try with a lead": which Setups match and which condition failed, only for a lead the person may see; (2) run history per Setup; (3) four examples, off: Google lead, Facebook lead, lead without
+source, repeated lead.
+- [ ] A try changes nothing, sends nothing and leaves no run.
+- [ ] The history names the Setup and the condition that failed, without values.
+Isolation cases: trying with another tenant's lead answers 404.
+Reviewers: isolation-auditor, ui-reviewer.
+
+## M16-09 Campaign report
+Status: todo · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
+Steps: (1) a stage can be marked "counts as qualified"; (2) leads, qualified, booked, visited and customers per mapped campaign, source or medium, for the leads
+created in the period; (3) people see only their Locations; (4) unmapped and absent are two separate rows; (5) read as a breakdown at the time of asking, not a new rollup kind; (6) the screen says that changing the "qualified" mark also changes past numbers.
+- [ ] The five numbers of a made-up month are right, with one lead counted once however often it changed stage.
+- [ ] The total equals the leads of the funnel report for the same filter.
+- [ ] Erasing a person keeps the count and removes the values.
+- [ ] No click id, visitor id, page or raw UTM text is in the report.
+Isolation cases: another tenant's leads; a Location the person may not see.
+Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
+
+## M16-10 Exit of Part A
+Status: todo · Depends on: M16-01a to M16-09 (with M16-08a1 to 08e) · Migration: no
+Steps: one end-to-end test: link with UTM values, second page, form, lead, mapping, automation with two Setups, report, erasure; the same through the webhook and the WhatsApp button;
+independent review. A checkpoint, not a release (decision 10); the browser gate runs once, in M16-15.
+- [ ] The three paths pass end to end, and a link without UTM values too.
+- [ ] Proofs A1, A4 and A10 are run again on the changed code.
+- [ ] No high or medium finding is open.
+Reviewers: proof-runner, independent-reviewer.
+
+---
+
+# Part B — the sending engine
+
+## M16-11a Opt-out from sharing results
+Status: todo · Depends on: M16-10 · Migration: **yes** · Decisions: PADR-014, 029, 035, 101
+Steps: (1) an append-only record in the Contact module: "no" or "yes" to sharing with ad platforms, with its source (form field, staff, webhook); (2) staff set it on the person's page; (3) a person who opted out of marketing messages on any channel counts
+as opted out here too; (4) a "yes" is kept because Google asks for it; (5) merge, erasure, history.
+- [ ] A person without any record may be sent; a person with an opt-out never is.
+- [ ] An opt-out from marketing messages stops results too; a message opt-in is never recorded as a yes to sharing.
+- [ ] An opt-out is read at once, also for a result that already waits; a merge keeps the opt-out.
+Isolation cases: the new table in the A1 catalogue test; another tenant's person.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M16-11b Rules and the send record
+Status: todo · Depends on: M16-11a · Migration: **yes** · Decisions: PADR-005, 034, 049, 101
+Steps: (1) rules per business, platform and Location: event, stage, waiting time, value, data switches, mode; (2) `ad_result`: one row per lead, platform and target (the Meta event name, or the Google conversion action), unique in the database, with a place for Google's `request_id`; (3) its event id is a hash of the lead's result seed, the platform
+and that target, so it is the same again after a restore or a move; (4) a consumer of the existing business events writes the row and its work item in one transaction; (5) at sending time everything is read again: mode, opt-out, erasure, age, correction; a stage set by an automation counts only when the business switched that on (decision 12);
+(6) going live stores the moment, nothing older is sent, and a restore or move clears it.
+- [ ] Two businesses with other stage names both work with no code change.
+- [ ] The same event twice, or two workers at once, give one row and one send.
+- [ ] Two rules with the same target, or a rule removed and added again, send once for a lead.
+- [ ] After a restore to before a send, the same event gets the same event id, and the simulator counts one.
+- [ ] After an opt-out nothing is sent; when the opt-out cannot be read nothing is sent either; every lead that is not sent has a reason.
+- [ ] Restore, move and import create no result; waiting results come back as `restored`; after a move only the new business can send.
+- [ ] An erased person's waiting results stop, and the ids are gone from the record.
+Isolation cases: the new tables in the A1 catalogue test; rules naming another tenant's stage or Location.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M16-12a Sending, retry and alerts
+Status: todo · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
+Steps: (1) one sender port with a simulator; one work kind with pool, priority, order, expiry, pause, retry, lease, timeout and dead-letter owner; (2) fixed provider hosts only, as the lead ads adapter does; (3) no database lock during a call; (4) limits per
+business, so one business cannot use up the shared quota; (5) alerts: access expired, platform blocked, nothing accepted for a day.
+- [ ] A timeout is retried with the same event id, and the simulator counts one event.
+- [ ] A refusal is final and has a reason; expired access holds results until reconnect or until they are too old.
+- [ ] Test mode never calls a live dataset or account.
+- [ ] No personal data or token is in logs, metrics or audit.
+Isolation cases: the connection of one tenant is never used for another.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M16-12b Settings and log screens
+Status: todo · Depends on: M16-12a, decision 5 · Migration: no · Decisions: PADR-070, 101
+Steps: screens 6 to 8 with their routes; permission `ad_results.manage` for connecting, rules, mode and "Send again", `ad_results.view` for the log; "Send again" only for refused results that are still young enough; remove a connection.
+- [ ] Everything is off for a new business; going live asks again.
+- [ ] The warnings of the table above are shown, and none of them stops the business from going on.
+- [ ] Remove deletes the token and stops waiting results.
+- [ ] The log shows no name, phone, click id or platform lead id.
+Isolation cases: another tenant's result, connection or "Send again" answers 404; a person without the permission gets 403.
+Reviewers: isolation-auditor, ui-reviewer.
+
+---
+
+# Part C — Meta results
+
+## M16-13a Connect Meta and send results of lead-form leads
+Status: todo · Depends on: M16-12b · Migration: **yes**, small (connection table) · Decisions: PADR-041, 045, 101
+Steps: (1) read Meta's facts again; (2) connect with a dataset id and an Events Manager token, kept in the secret store; (3) the exact fields of the table, one event per request; (4) error
+classes: expired, refused, blocked, busy; (5) the go-live check list: the business opens "Manage categories" in Events Manager and says what is limited; (6) simulator.
+- [ ] The request holds exactly the fields of the table; a test fails on any extra field.
+- [ ] An event older than 7 days is `too_old` and never sent.
+- [ ] A blocked dataset shows "Blocked by Meta" and stops sending; the product offers no other name or dataset as a way around.
+- [ ] An ordinary retry is within 48 hours with the same id; after that the result ends with a reason.
+Isolation cases: the token of one business is never used for another; another tenant's connection answers 404.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M16-13b Send results of WhatsApp ad leads
+Status: todo · Depends on: M16-13a, M16-06 · Migration: **yes**, small · Decisions: PADR-052, 081, 101
+Building uses the simulator. No lock: a chat without a click id sends nothing, with the reason `no_click_id`. The owner's test click through Gallabox is advised.
+Steps: (1) the business's WhatsApp account and its dataset; (2) only "Lead received" and "Qualified", by click id; (3) Meta removes no duplicates here, so a send without an answer is **not** repeated: it ends as "not known"; (4) a
+warning if the business also uses Gallabox's own conversion feature, because each lead would count twice.
+- [ ] A WhatsApp ad lead that becomes qualified sends one event; a chat without a click id sends none and says so.
+- [ ] A timeout never leads to a second send.
+- [ ] Booking, visit and payment are not offered for WhatsApp, and the screen says why.
+Isolation cases: another tenant's chat, account or dataset.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M16-13c Send results of website leads that came from a Meta ad
+Status: todo · Depends on: M16-13a, M16-04 · Migration: no · Decisions: PADR-101
+A switch of its own, off at first.
+Steps: (1) read Meta's rules again and fix the exact fields and the kind of event; if they need a page path or IP address, stop and ask the owner; (2) build `fbc` from the stored click; (3) simulator.
+- [ ] Only leads with a stored Meta click are sent.
+- [ ] No page path, treatment word or IP address is in the request.
+Isolation cases: as M16-13a.
+Reviewers: isolation-auditor, independent-reviewer.
+
+---
+
+# Part D — Google results
+
+## M16-14a Google sign-in
+Status: todo · Depends on: M16-12b · Migration: **yes**, small · Decisions: PADR-041, 101
+Steps: (1) read Google's facts again; (2) sign-in with the `datamanager` scope only: state, PKCE, one-time code; the refresh token in the secret store; (3) account number and a conversion action per event; (4) status, reconnect, remove.
+- [ ] A forged, reused or other business's sign-in answer connects nothing.
+- [ ] No code or token is in an address we keep, a log or an API answer.
+- [ ] Expired or removed access shows "Reconnect".
+Isolation cases: the sign-in belongs to the business that started it; another tenant's connection answers 404.
+Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
+
+## M16-14b Send results to Google by click id
+Status: todo · Depends on: M16-14a · Migration: no · Decisions: PADR-049, 101
+Steps: (1) the exact fields of the table; (2) keep `request_id`, ask for the result after 30 minutes and up to 24 hours; (3) "test" uses validate-only; (4) value 0 for a wrong event; (5) simulator.
+- [ ] The request holds exactly the fields of the table: no phone or e-mail unless the business switched it on, and then only hashed.
+- [ ] "Accepted" is shown only after Google's result, not after its first answer.
+- [ ] A click older than 90 days is `too_old`; expired access loses no result that is still young enough.
+Isolation cases: one business per request; the token of one business is never used for another.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M16-14c Google: pick the account and conversion actions from lists
+Status: todo · Depends on: M16-14b, Google's wider access · Migration: no · Decisions: PADR-041, 101
+Typing the numbers stays possible for every business. If Google has not given the access when the rest of M16 is done, this task moves to a follow-up and does not hold the release.
+Steps: (1) read Google's facts on the `adwords` access again; (2) ask for it only when the business presses "Pick from a list"; (3) read account names and conversion actions, nothing else; (4) simulator.
+- [ ] A business that says no to the wider access can still type its numbers and send.
+- [ ] No request changes anything in the business's Google Ads account.
+Isolation cases: the lists of one business are never shown to another.
+Reviewers: isolation-auditor, ui-reviewer.
+
+## M16-15 Exit of M16
+Status: todo · Depends on: M16-13a to M16-13c, M16-14b · Migration: no
+Steps: one end-to-end test per platform on the simulator: click, lead, opt-out, stage, result, log, correction, erasure, restore; privacy scan with planted ids; proofs A1, A3 and A10 again; browser
+gate; independent review; `docs/status/M16-CLOSE.md`; then the release rule of `AGENTS.md`.
+- [ ] The Meta form, WhatsApp, Meta website and Google paths pass end to end.
+- [ ] A restored and a moved business send nothing old.
+- [ ] What is unproven live is listed for the owner.
+Reviewers: proof-runner, independent-reviewer.
+
+## Optional, separate yes: M16-16 Ad cost
+Read cost per campaign and show cost per qualified lead. Needs Meta `ads_read` with App Review and Google's wider `adwords` access. Recommended: later, and first as a
+monthly amount the business types in.
+
+## Left out, and why
+
+- **Lost or bad lead as an event:** no platform takes it as a useful signal; such leads simply send no further result.
+- **Google lead forms:** not needed (owner, 2026-12-23); they can be added later.
+- **Bookings, visits and payments of WhatsApp ad leads to Meta:** Meta takes only what happens in the chat.
+- **"Log in with Facebook":** a follow-up after App Review (decision 3).
+- **Customer lists for ads:** stay switched off (05e section 2.8).
+- **UTM values in messages to customers:** not an approved field (PADR-051).
+- **"API Integration" in automations:** the owner's answer; webhooks do this with ids only.
+- **Automations for record types a business invents** (Ledsak's "entities"): this product has no such record types. The builder covers leads, contacts, bookings and tasks.
+
+## Risks
+
+- **Health businesses and platform rules.** Google and Meta limit health data, and may refuse events or suspend an ad account. The product does not prevent this (owner, 2026-12-23); it shows a refusal or block clearly.
+- **Meta already limits the first clinic's websites.** Part C may bring this business little or nothing until Meta changes that. No name, dataset or tool should be used to get around it: the account could be lost.
+- The platforms may say no. Part A keeps its full value without them.
+- Results go out for people who were never asked (decision 2). A sent event cannot be taken back, and an opt-out works only from that moment.
+- Tracking without cookie consent (decision 8) may break the rules of some countries; the business's setting is the way out.
+- Visitors who refuse cookies or block scripts have no visit. Reports show "not known", never a guess.
+- Meta advises at least 200 leads a month for this kind of learning; a small business may see little effect.
+- The automation engine also sends reminders to customers. M16-08a1 and a2 must leave every existing automation unchanged, and its tests run in full.
+- "Run all" can surprise: two Setups may set the same field, and the lower one wins. The try-out shows it.
+- More than 100 campaigns do not fit in one choice field: group them, and retire old ones.
+- A form is public: UTM values can be faked. They are a marketing hint, never a reason to give access.

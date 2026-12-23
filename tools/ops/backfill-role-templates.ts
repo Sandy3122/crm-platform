@@ -16,7 +16,7 @@
 // Tenant admin role the new roles.assign (M10-12), and until then a Tenant admin cannot give or take away a topped-up
 // Clinic admin role (the escalation rule: it must hold everything that role holds). Safe to repeat: a
 // second run changes nothing. Tenants are the active and suspended ones (runnableTenantIds); a tenant still being provisioned
-// or offboarded is left alone. Handle and ticket are short codes (letters, digits, . _ : -), never a name or an e-mail
+// or offboarded is left alone, and one in maintenance is skipped and named (M12-02d). Handle and ticket are short codes (letters, digits, . _ : -), never a name or an e-mail
 // address: they are stored in each tenant's audit log.
 // Exit codes: 0 done; 2 refused (nothing changed); 3 INCOMPLETE (some tenants failed: their ids are printed; run the
 // same command again, it is safe to repeat).
@@ -73,7 +73,7 @@ try {
   });
   const verb = args.yes ? 'created' : 'would create';
   for (const r of results) {
-    if (r.error) continue;
+    if (r.error || r.skipped) continue;
     console.log(
       `tenant ${r.tenantId}: ${verb} ${r.created.length} (${r.created.join(', ') || 'none'}); name already taken ${r.skippedNameTaken.length} (${r.skippedNameTaken.join(', ') || 'none'})`,
     );
@@ -86,6 +86,11 @@ try {
         `tenant ${r.tenantId}: role "${name}" (held by ${r.differsHeldBy[name] ?? 0} people) differs from the template: NOT changed (look at it by hand)`,
       );
   }
+  const skipped = results.filter((r) => r.skipped);
+  for (const r of skipped)
+    console.log(
+      `SKIPPED: tenant ${r.tenantId} is in maintenance, so nothing in it may change now. If it opens again, run this command again then.`,
+    );
   const failed = results.filter((r) => r.error);
   for (const r of failed) console.error(`NOT DONE: tenant ${r.tenantId} (${r.error})`);
   if (results.some((r) => r.toppedUp.length > 0))
@@ -95,7 +100,9 @@ try {
   if (!args.yes) {
     console.log(`Dry run over ${results.length} tenant(s). Nothing changed. Run again with --yes to write.`);
   } else {
-    console.log(`Done over ${results.length - failed.length} of ${results.length} tenant(s).`);
+    console.log(
+      `Done over ${results.length - failed.length - skipped.length} of ${results.length} tenant(s).`,
+    );
     console.log(`Audit rows: action access.role_templates_ensured, correlation id ${correlationId}`);
   }
   if (failed.length > 0) {

@@ -251,6 +251,10 @@ try {
       console.error(
         'A file of the export is missing or is not what was written. Nothing was changed. See "export_damaged" in docs/runbooks/offboard-tenant.md.',
       );
+    if (e.code === 'waited_too_long')
+      console.error(
+        'Other work of this clinic stayed open too long. This step was not recorded; what an earlier step did stays. Run the same command again in a minute. If it happens again and again, ask a developer.',
+      );
     if (e.code === 'move_cancelled')
       console.error(
         'A cancelled move is half done. Run cancel-move again (ops:restore-tenant), then this command.',

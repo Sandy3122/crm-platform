@@ -25,10 +25,12 @@ import { publishWorkflow, type Step } from '../src/platform/automation/engine.ts
 import { cancelBooking, createBooking, rescheduleBooking } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
+import { countWaiting } from '../src/platform/export/core.ts';
 import { requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { holdDeliveryNotice } from '../src/platform/inbound/delivery-notice.ts';
 import {
   connectRoute,
   createWhatsAppConnection,
@@ -36,6 +38,7 @@ import {
   registerTemplate,
   storeInboxEntry,
 } from '../src/platform/inbound/index.ts';
+import { enqueueInboxProcessing } from '../src/platform/inbound/process.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { createSimulatedChannel, type SimulatedChannel } from '../src/platform/messaging/index.ts';
 import { createSendPath, type SendDeps, sendKind } from '../src/platform/messaging/send.ts';
@@ -422,6 +425,29 @@ async function writes(c: Clinic, from: string): Promise<string> {
   return (await root.query('select id from inbound.inbox where vendor_event_id = $1', [vendorEventId]))
     .rows[0].id;
 }
+/** WhatsApp says in maintenance what became of a message of ours; as the webhook keeps it. The inbox id */
+async function told(c: Clinic, attemptId: string, status: 'failed' | 'delivered'): Promise<string> {
+  const a = (
+    await root.query(
+      `select a.provider_message_id, w.route_id from inbound.message_attempt a
+         join inbound.whatsapp_connection w on w.id = a.connection_id where a.id = $1 and a.tenant_id = $2`,
+      [attemptId, c.tenantId],
+    )
+  ).rows[0];
+  return t.db.withTenant(c.tenantId, async (tx) => {
+    const n = {
+      attemptId,
+      connectionId: c.connectionId,
+      providerMessageId: a.provider_message_id as string,
+      status,
+      failureCodes: [131026],
+      at: clock.now(),
+    };
+    const { id } = await holdDeliveryNotice(tx, clock, a.route_id, n);
+    await enqueueInboxProcessing(tx, registry, clock, id, uuidv7());
+    return id;
+  });
+}
 /** the database, with one of its two ways in replaced */
 const dbWith = (over: Partial<Record<'withTenant' | 'withProvisioner', unknown>>): typeof t.db =>
   new Proxy(t.db, {
@@ -491,8 +517,8 @@ async function attempted(
   bookingId: string,
   p: Patient,
   status: string,
-  o: { forTime?: Date } = {},
-) {
+  o: { forTime?: Date; category?: string } = {},
+): Promise<string> {
   const b = (
     await root.query(
       `select b.starts_at, a.id from platform.booking b join platform.booking_attendee a on a.booking_id = b.id
@@ -501,12 +527,12 @@ async function attempted(
     )
   ).rows[0];
   const start = (o.forTime ?? new Date(b.starts_at)).toISOString();
-  await insert('inbound.message_attempt', {
+  return insert('inbound.message_attempt', {
     tenant_id: c.tenantId,
     connection_id: c.connectionId,
     location_id: c.loc,
     booking_id: bookingId,
-    category: 'transactional',
+    category: o.category ?? 'transactional',
     status,
     recipient_hash: randomBytes(16).toString('hex'),
     provider_message_id: status === 'failed' ? null : `provider-${++seq}`,
@@ -516,6 +542,87 @@ async function attempted(
     updated_at: clock.now(),
   });
 }
+
+// ====================================================================================================================================
+describe('a message of the clinic that did not arrive, said in maintenance (M12-02d)', () => {
+  const tasks = (tenantId: string, attemptId: string) =>
+    count('task.task', tenantId, `execution_key = 'message_failed:${attemptId}'`);
+
+  it('restored in place: it makes its one Task when the clinic is open', async () => {
+    const c = await clinic('failed-in-place');
+    const p = await patient(c);
+    const b = await book(c, 48, p);
+    const attempt = await attempted(c, b, p, 'sent');
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    await told(c, attempt, 'failed');
+    await lose(c.tenantId);
+    await restore(c, exportId);
+    await readUnite(c.tenantId);
+    await setUp(c.tenantId);
+    await drain();
+    expect(await tasks(c.tenantId, attempt)).toBe(0);
+    await open(c.tenantId);
+    await drain();
+    await drain();
+    expect(await tasks(c.tenantId, attempt)).toBe(1);
+  }, 60_000);
+
+  it('moved: its visit is on the call list, one without a coming visit is named, others are not; one that comes after the step stops the opening', async () => {
+    const c = await clinic('failed-moved', [message('confirm'), ...reminder('send', 2)]);
+    const names = ['failed', 'arrived', 'advert', 'gone', 'late'] as const;
+    const who = {} as Record<(typeof names)[number], Patient>;
+    const visit = {} as Record<(typeof names)[number], string>;
+    const attempt = {} as Record<(typeof names)[number], string>;
+    for (const x of names) {
+      who[x] = await patient(c);
+      visit[x] = await book(c, 48, who[x]);
+      // the first one is the confirmation that really went out; its reminder is still ahead
+      attempt[x] =
+        x === 'failed'
+          ? (await root.query('select id from inbound.message_attempt where booking_id = $1', [visit[x]]))
+              .rows[0].id
+          : await attempted(c, visit[x], who[x], 'sent', x === 'advert' ? { category: 'deferrable' } : {});
+    }
+    await t.db.withTenant(c.tenantId, (tx) =>
+      cancelBooking(tx, { clock, events: events() }, { bookingId: visit.gone, reason: 'synthetic' }),
+    );
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    await told(c, attempt.failed, 'failed');
+    await told(c, attempt.arrived, 'delivered');
+    await told(c, attempt.advert, 'failed');
+    const gone = await told(c, attempt.gone, 'failed');
+    // it is no message of a patient, so it is not counted as one
+    expect((await t.db.withTenant(c.tenantId, countWaiting)).whatsapp).toBe(0);
+    const n = await arrived(c, exportId);
+    expect(await codeOf(setUp(n.tenantId))).toBe('messages_not_accepted');
+    const r = await setUp(n.tenantId, { acceptUnprocessedMessages: 1 });
+    const failed = 'call message_failed_in_old_clinic';
+    expect(said(r.lines, visit.failed).sort()).toEqual([failed, 'set_up set_up']);
+    for (const x of ['arrived', 'advert', 'late'] as const)
+      expect(said(r.lines, visit[x])).not.toContain(failed);
+    expect(r.untied).toEqual([gone]);
+    expect(r.untiedFailed).toEqual([{ id: gone, bookingId: visit.gone }]);
+    expect(reminderLines(r, clock.now()).join('\n')).toContain(`${gone}  a message of the clinic`);
+
+    const late = await told(c, attempt.late, 'failed');
+    const refused = await open(n.tenantId).catch((e) => e);
+    expect([refused.code, refused.ids]).toEqual(['messages_since_reminders', [late]]);
+    const again = await setUp(n.tenantId, { acceptUnprocessedMessages: 1 });
+    expect(said(again.lines, visit.late)).toContain(failed);
+    // one that cannot be read is not passed over: a person looks at it
+    await wipe.query('update inbound.inbox set payload = \'{"delivery_notice": {}}\' where id = $1', [gone]);
+    const unreadable = await setUp(n.tenantId, { confirm: false });
+    expect([unreadable.untied, unreadable.untiedFailed]).toEqual([[gone], []]);
+    await open(n.tenantId);
+    // the call is about the confirmation; the later reminder of the same visit goes out all the same, once
+    await live(48);
+    expect([sentTo(c, who.failed), sentTo(n, who.failed)]).toEqual([1, 1]);
+    // the old clinic stays closed: nothing was made of them there
+    expect(await count('task.task', c.tenantId, "execution_key like 'message_failed:%'")).toBe(0);
+  }, 60_000);
+});
 
 // ====================================================================================================================================
 describe('a clinic restored in place', () => {
