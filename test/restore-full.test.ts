@@ -62,6 +62,7 @@ import {
 } from '../src/platform/unite/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
 
@@ -117,6 +118,7 @@ const MOVE_SKIPS: Record<string, string> = {
   webhook_subscriptions: 'reconnect',
   whatsapp_connections: 'reconnect',
   whatsapp_templates: 'reconnect',
+  lead_form_pages: 'reconnect',
 };
 
 let t: TestDb;
@@ -512,7 +514,9 @@ describe('in place: conversations, audit, role assignments, relationships', () =
         .update(`${target.tenantId}:${x}`)
         .digest('hex')
         .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-    const exported = (await files.get(s.tenantId, `exports/${id}/audit_entries.jsonl`))
+    const exported = (
+      await files.get(s.tenantId, await exportFileKey(files, s.tenantId, id, 'audit_entries.jsonl'))
+    )
       .toString('utf8')
       .trim()
       .split('\n')
@@ -553,6 +557,7 @@ describe('in place: conversations, audit, role assignments, relationships', () =
       webhook_endpoints: 'reconnect',
       webhook_subscriptions: 'reconnect',
       whatsapp_connections: 'reconnect',
+      lead_form_pages: 'reconnect',
     });
 
     const target = await emptyTarget('people');

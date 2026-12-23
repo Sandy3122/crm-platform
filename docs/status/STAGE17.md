@@ -1234,7 +1234,7 @@ Owner decisions recorded:
     The last commits, which moved and hardened the tool named next, were not reviewed again. There is no screen to register a service client: an administrator
     runs our own `tools/ops/register-client.mjs` (never handed to a partner) until the screen of M12-25b is built (coordinator's choice of 2026-12-23, not an owner's answer).
     **Found:** no role a clinic could give to a client held `changes.view` or `webhooks.manage`, so the feed and webhooks could not be used by a
-    partner before M12-25 (item 116). **Open finding for the isolation-auditor, older than this task:** `shared` on a phone or e-mail counts held Contacts and Contacts outside
+    partner before M12-25 (item 119). **Open finding for the isolation-auditor, older than this task:** `shared` on a phone or e-mail counts held Contacts and Contacts outside
     the caller's Locations too, so a client limited to a Location learns one bit (somebody else has this number) about records it cannot see
     (`listContactPoints`, `src/modules/contact/commands.ts`). Owner: limits per plan (PADR-013, 022) are not built. Owner's yes wanted before the first
     partner: seven lines in `api/oasdiff-ignore.txt`, so that the contract may say `keys` can be empty (`docs/build/TASKS-M12.md`, item 6). Recommended: yes.
@@ -1250,7 +1250,21 @@ Owner decisions recorded:
     **An older case, also for the owner:** since 2026-11-23 the test `test/m4-composition.test.ts` very probably sent a WhatsApp send request with made-up keys
     and a made-up recipient to the live address of the provider on every full run. Nobody saw the answers. Fixed, and the guard blocks it now.
     Needs nothing from the owner: three more tests get the local fake (follow-up M12-02e-F1 in the task file); none makes a call today.
-117. **M12-25 done 2026-12-23 (branch `m12-25-partner-role-and-client-screen`, no migration; isolation audit and its re-check passed).** Split: the
+117. **M12-05 done 2026-12-23 (branch `m12-05-export-forms-history-links`; migration 000080 committed; isolation audit, independent review and migration review passed).** The export (format 4) now holds website forms,
+    lead form questions and field maps, answers without a place, where each lead came from, links to visits, referrer, bulk and inactivity
+    changes, contact merges and deal links. A load starts none of them again; an older export still loads and says what is missing. A website form
+    goes on in the new tenant after a move. Each run of an export writes in its own folder, and step 4 of the offboarding and the
+    deletion read every file back first: a damaged export is refused and nothing is deleted; `export` then makes a new one, also during the
+    30-day wait, which starts again (needs 000080). After the two reviews: a website form takes nothing while its clinic is being moved (the visitor sees
+    "not sent"), entries only the other clinic of a move has are named and must be accepted, and a Meta lead that is here makes no second Lead. Taken in with M12-02e: the first opening asks about the
+    number and the Page first and then about the entries, with one list that says which leads come by themselves.
+    Open, in M12-02c: the first lead sweep after an opening must look back from the opening, not from its own run; until then the operator checks each lead of the list.
+118. **M12-15 done 2026-12-23 (branch `m12-15-webhook-settings-screen`, no migration; ui-reviewer review passed).** Settings > Developers has two new screens: Webhooks (add and edit,
+    the key shown once, health, 30 days of deliveries, test message, replay of one dead delivery, new key, enable again, delete) and API usage (per client and day, errors in plain words, deprecation notice).
+    All JavaScript is 557.8 kB of the 560 kB limit (entry 91.4 kB); the limit and the measuring were not changed. To fit, `vite.config.ts` has one chunk group for small shared modules. **The price:** the start page's real first
+    load grows by about 7 kB (242.4 to 249.8 kB), the team page by about 10 kB, and only 2.2 kB of the 560 kB is left, so M12-25b (a new screen) needs room. **For the owner (a proposal, not built):** check the real first load
+    of the start page instead of the entry file. Recommended: yes, before M12-25b.
+119. **M12-25 done 2026-12-23 (branch `m12-25-partner-role-and-client-screen`, no migration; isolation audit and its re-check passed).** Split: the
     screen is the new task M12-25b, and M12-20 waits for both. A clinic can give a partner's program the ready role "Partner program": it reads Contacts,
     Companies, Inquiries, conversations (never a message text) and the feed, keeps its own webhook endpoints and changes nothing. The coordinator's choices, not the
     owner's: no Deals and no tasks; a program is not given a role with sensitive, health or clinical fields, and such a field is not switched on for a role it holds (one given earlier stays until it is taken away); a person never gets this

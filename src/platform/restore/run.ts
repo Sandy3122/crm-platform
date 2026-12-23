@@ -46,7 +46,8 @@ import {
   EXPORT_FORMAT,
   EXPORT_FORMAT_VERSIONS_READ,
   type ExportManifest,
-  exportPrefix,
+  type ExportSource,
+  exportFolder,
   MANIFEST_NAME,
   readExport,
   WAITING_CHANNELS,
@@ -56,6 +57,7 @@ import { FEED_SEQUENCE_KIND, recordChanges } from '../feed/index.ts';
 import { type Files, FilesError } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
+import { type EntryLeft, entriesSinceExport } from '../tenancy/entries-left.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { type MoveMark, moveMarkOf, NEW_IN_MAINTENANCE } from '../tenancy/moved-out.ts';
 import {
@@ -102,6 +104,7 @@ let registeredSinks: RestoreSink[] = [];
 let registeredRebuilds: RestoreRebuild[] = [];
 let registeredNotRestored: Record<string, NotRestoredReason> = {};
 let registeredDiscard: DiscardOutbox | undefined;
+let registeredTables: ReadonlyMap<string, string> = new Map();
 
 /**
  * The composition root hands the restore every entity type it loads (the platform's and each module's sinks), the same
@@ -119,6 +122,11 @@ export function useRestoreRebuilds(rebuilds: readonly RestoreRebuild[]): void {
 /** M11-13: the exported entity types no restore loads, with the reason the report gives (from the composition root). */
 export function useNotRestored(entities: Readonly<Record<string, NotRestoredReason>>): void {
   registeredNotRestored = { ...entities };
+}
+
+/** M12-05: the table behind each exported entity type, by which checkExport knows its uuid columns (from the composition root). */
+export function useExportTables(sources: readonly ExportSource[]): void {
+  registeredTables = new Map(sources.flatMap((s) => (s.table ? [[s.entity, s.table] as const] : [])));
 }
 
 /** M12-02a: how a move deletes the queued recipient and text of the source's unsent messages (the outbox's owner gives it). */
@@ -189,6 +197,8 @@ export interface RestoreReport {
   heldForReview: Record<string, string[]>;
   /** M12-04: what waited unprocessed at the export, counts by channel; null: this export did not count it */
   waiting: WaitingMessages | null;
+  /** M12-05, a move: what the old clinic received after the export or never processed, by id; null for a restore in place */
+  entriesLeft: EntryLeft[] | null;
   /** M12-03: loaded, but a person must look at it (codes, counts and ids only); empty on a dry run */
   attention: Record<string, RestoreAttention>;
   /** M12-03: entity types this build loads that the export has no file for (an export of an older format) */
@@ -357,7 +367,7 @@ async function checkExport(
     : undefined;
   if (record?.state !== 'done' || !record.manifest) throw new RestoreRefused('export_not_found');
   const manifest: ExportManifest = record.manifest;
-  const prefix = exportPrefix(r.exportId);
+  const prefix = exportFolder(r.exportId, manifest);
   const read = async (name: string): Promise<Buffer> => {
     try {
       return await files.get(r.source, `${prefix}${name}`);
@@ -416,7 +426,35 @@ async function checkExport(
       throw new RestoreRefused('export_mismatch');
     }
   }
+  await uuidsInLowerCase(db, r.target, rows);
   return { rows, exportSchema: manifest.schema_version, targetSchema: schema };
+}
+
+/**
+ * M12-05: one case for every uuid of the export, once, before anything compares two of them. The database writes and answers
+ * lower case and takes both; a file edited or made by another tool may hold capitals. Compared as text such an id is another
+ * one: a history connection is made twice, a reference looks missing, an erased person is not recognised. Only columns of
+ * type uuid and uuid[]: a text stays as the clinic wrote it.
+ */
+async function uuidsInLowerCase(
+  db: Database,
+  tenantId: string,
+  rows: ReadonlyMap<string, Record<string, unknown>[]>,
+): Promise<void> {
+  const tables = [...registeredTables].filter(([entity]) => rows.has(entity));
+  const found = await db.withTenant(tenantId, (tx) =>
+    sql<{ entity: string; column: string }>`
+      select t.entity, a.attname::text as column
+        from unnest(${tables.map(([e]) => e)}::text[], ${tables.map(([, x]) => x)}::text[]) as t(entity, name)
+        join pg_namespace n on n.nspname = split_part(t.name, '.', 1)
+        join pg_class c on c.relnamespace = n.oid and c.relname = split_part(t.name, '.', 2)
+        join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+       where a.atttypid in ('uuid'::regtype, 'uuid[]'::regtype)`.execute(tx.db),
+  );
+  const lower = (v: unknown): unknown =>
+    typeof v === 'string' ? v.toLowerCase() : Array.isArray(v) ? v.map(lower) : v;
+  for (const { entity, column } of found.rows)
+    for (const row of rows.get(entity) ?? []) if (row[column] !== undefined) row[column] = lower(row[column]);
 }
 
 /** JSON with object keys in order: the manifest stored as jsonb comes back with its keys reordered. */
@@ -509,6 +547,9 @@ async function refuseKnownLater(
   });
 }
 
+const entriesLeft = (db: Database, r: Run): Promise<EntryLeft[]> =>
+  db.withTenant(r.source, (tx) => entriesSinceExport(tx, r.exportId));
+
 async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const { db } = deps;
   if (!isUuid(r.source) || !isUuid(r.target)) throw new RestoreRefused('unknown_tenant');
@@ -532,6 +573,9 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   // not counted (an older export) is not zero
   if (move && r.confirm && !r.acceptWaiting && (!waiting || Object.values(waiting).some((n) => n > 0)))
     throw new RestoreRefused('messages_waiting');
+  // M12-05: the same for what came in after the export: asked while the old clinic can still be opened and process it
+  if (move && r.confirm && !r.acceptWaiting && (await entriesLeft(db, r)).length > 0)
+    throw new RestoreRefused('entries_left_behind');
   const rebuilds = deps.rebuilds ? checkRebuilds(deps.rebuilds) : registeredRebuilds;
   const steps = dataMigrationsFor(exportSchema, targetSchema, deps.dataMigrations);
   // every kind a rebuild may queue, and every data step's entity, are checked before the first write: a run never
@@ -782,6 +826,8 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const rebuilt: string[] = [];
   let callList: BookingToCall[] | null = null;
   let marked = false;
+  // counted again now: the old clinic's Page can bring a lead while the load runs
+  const leftBehind = move ? await entriesLeft(db, r) : null;
   if (runMark) {
     // a move: the source's ledger is read once more after the last batch (the source's ledger cannot be read inside the
     // target's transaction). An id erased in the source while the move ran, already loaded: refused, no marker.
@@ -824,7 +870,9 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         ...(waiting
           ? Object.fromEntries(WAITING_CHANNELS.map((c) => [`waiting_${c}`, Number(waiting[c])]))
           : { waiting_not_counted: 1 }),
-        ...(move ? { waiting_accepted: r.acceptWaiting ? 1 : 0 } : {}),
+        ...(leftBehind
+          ? { waiting_accepted: r.acceptWaiting ? 1 : 0, entries_left_behind: leftBehind.length }
+          : {}),
       },
       run: runMark,
       clock: deps.clock,
@@ -841,6 +889,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     dryRun: !r.confirm,
     perEntity,
     waiting,
+    entriesLeft: leftBehind,
     skippedErasedIds: erasedRecords.size,
     leftOutErased,
     alreadyPresent,

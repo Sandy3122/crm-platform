@@ -107,6 +107,8 @@ export async function processHostedEntry(
   // whole transaction rolls back, so the payload stays (isolation review M1) until the answers purge deletes it 30 days
   // after it was stored (hosted-purge.ts); a retry after that goes dead with `payload_unreadable`
   if (result.outcome === 'not_identified') return { status: 'dead', errorCode: 'lead_not_identified' };
+  // the port says this of a Meta lead only
+  if (result.outcome === 'already_here') throw new Error('unexpected_lead_outcome');
   // The answers now live in records an erasure reaches (the Contact, the Inquiry, the unmapped answers with their
   // Contact) or were refused for an erased person: the separate copy goes in the same transaction (review M3, H1).
   await tx.db.deleteFrom('inbound.hosted_submission').where('inbox_id', '=', entry.id).execute();

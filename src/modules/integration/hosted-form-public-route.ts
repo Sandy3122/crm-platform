@@ -18,8 +18,8 @@
 //   4 the body, under the route's own 64 KiB limit: the honeypot and the fill time come first, and a caught bot gets
 //      exactly the accepted answer (counted per form and reason, ids only); a body outside the contract is 400;
 //   5 in ONE transaction of the form's tenant, the acceptance path shared with POST /v1/form-submissions
-//      (hosted-accept.ts), after the form's status is read again by id there (a form disabled since the router read
-//      answers the unknown key's 404): not identified is 400, a resubmission or a concurrent double post stores
+//      (hosted-accept.ts), after the form's status is read again by id there (a form disabled, or a clinic whose move
+//      began, since the router read answers the unknown key's 404): not identified is 400, a resubmission or a concurrent double post stores
 //      nothing new.
 // The route owns its rate limiter (composition root): a flood of rotating sources here cannot evict the sign-in or
 // pipeline buckets of the server's limiter.
@@ -30,7 +30,11 @@ import type { Database } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { type RateLimiter, sourceKey } from '../../platform/http/rate-limit.ts';
 import { acceptHostedSubmission } from '../../platform/inbound/hosted-accept.ts';
-import { lookupHostedFormByKey, type PublicHostedForm } from '../../platform/inbound/hosted-form-public.ts';
+import {
+  openHostedFormByKey,
+  type PublicHostedForm,
+  takesFormEntries,
+} from '../../platform/inbound/hosted-form-public.ts';
 import { readHostedSubmission } from '../../platform/inbound/hosted-submission.ts';
 import { INBOUND_PROCESS_KIND } from '../../platform/inbound/process.ts';
 import type { BoundLogger, MetricsRegistry } from '../../platform/log/index.ts';
@@ -71,7 +75,7 @@ export function registerPublicFormRoutes(app: FastifyInstance, deps: PublicFormD
     const origin = req.headers.origin;
     const form =
       typeof key === 'string' && key.length <= MAX_KEY_LENGTH
-        ? await lookupHostedFormByKey(db, key)
+        ? await openHostedFormByKey(db, key)
         : undefined;
     if (form?.status !== 'active' || typeof origin !== 'string' || !form.allowedOrigins.includes(origin))
       throw new ProblemError('not_found');
@@ -123,7 +127,9 @@ export function registerPublicFormRoutes(app: FastifyInstance, deps: PublicFormD
         return reply.code(202).send(ACCEPTED);
       }
       const stored = await db.withTenant(form.tenantId, async (tx) => {
-        // the router read is outside this transaction: a form disabled since then accepts nothing
+        // the router read is outside this transaction: a clinic whose move began since then (M12-05), or a form disabled
+        // since then, accepts nothing
+        if (!(await takesFormEntries(tx))) return { kind: 'gone' } as const;
         const now = await tx.db
           .selectFrom('inbound.hosted_form')
           .select('status')

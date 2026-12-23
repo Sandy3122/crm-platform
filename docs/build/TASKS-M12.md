@@ -118,7 +118,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 1 | `tools/checks/db-catalog.ts`: `provisioner_create` on `platform.tenant`, `check` from `'true'` to `(state = 'provisioning'::text)` | M12-08 (yes, 2026-12-22) | The release gate holds the exact policy text; the tighter policy fails it |
 | 2 | `tools/checks/db-catalog.ts`: the entries for removing identities that no tenant and no operator uses (a narrow role or policy on `iam.identity`, `identity_email`, `identity_tenant`, `identity_credential`, `login_challenge`, `webauthn_challenge`). The exact lines are proposed in the task's pull request | M12-09 (yes, 2026-12-22) | These tables are shared and have no tenant_id; no role may delete from them today |
 | 3 | Send `erased`, `merged` and `removed_from_scope` (id only) also to clients limited to a Location | M12-11, last step (yes, 2026-12-22) | PADR-043 says entries a client cannot see are skipped; this is an exception to it. Without it such a partner is never told to delete its copy. Everything else in M12-11 goes on |
-| 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | 556.6 kB is used. The task first makes room |
+| 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | Not needed: M12-15 made room (557.8 of 560 kB), and the limit is unchanged. Only 2 kB is left, so M12-25 needs room; the owner may want the check to look at the real first load of the start page (a proposal, not built) |
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
 
@@ -558,6 +558,9 @@ A booking and its reminder go to exactly one of three groups:
   id, `on conflict do nothing`). A move clears `backfill_armed_at`, so the button works again, but it arms nothing for a booking whose
   ended run came from the old backfill, and gives no error. Both ids need one more part, and a test arms such a booking again.
 - [ ] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
+- [ ] After the opening, from the last review of M12-05: the first lead sweep of a moved clinic asks for the leads since 48 hours before the **opening**, not before its own run
+  (`src/platform/inbound/sweep.ts`, `since`). Today a first good run more than about 15 minutes after the opening can miss a lead that the list of the opening called
+  "comes by itself"; until this is built the runbook has the operator check each one. A test: the first good sweep runs hours late and the lead still arrives, once.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02d A move uses an export made after the source was frozen for the move
@@ -587,7 +590,7 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
-Status: todo · Depends on: M12-02d · Migration: yes · Decisions: PADR-042, 031, 021
+Status: todo · Depends on: M12-02d · Migration: 000081 (M12-05 takes 000080) · Decisions: PADR-042, 031, 021
 Why: a move leaves the erasure ledger and the fingerprints of erased numbers and addresses in the old tenant. The export skips the
 erased person, but the new tenant does not know them: a later Unite poll, a lead sweep or an import can make
 them a patient again. M12-02b carries over only the mobiles its one read of Unite sees. Found in the review of M12-02b.
@@ -747,27 +750,78 @@ For M12-05: a lead or form still waiting in `inbound.inbox` at the export is not
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-05 Export and restore 3: forms, lead history, record links
-Status: todo · Depends on: M12-04 · Migration: no · Decisions: PADR-030, 029
+Status: done 2026-12-23 (Claude Code; branch `m12-05-export-forms-history-links`; migration 000080 committed) · Depends on: M12-04 · Migration: yes (000080: step 4 -> 3 for a damaged export) · Decisions: PADR-030, 029
 Steps: sources and sinks for `forms`, `lead_history`, `record_links`. Preview and bulk-job rows are history only. For any of
 these tables that turns out to be an old copy or pure working state, move it to `NOT_CLINIC_RECORDS` with the reason.
-- [ ] Export, then move: the groups are equal in the target; no bulk job, form or stage change starts again.
-- [ ] Answers of an erased person are not exported and not loaded back. `first_touch_identifier` (advert and lead ids, no number) is
-  checked through its Inquiry.
-- `first_touch_identifier` and M12-02e: `connect-target` reads the pairs of the source live and enters those leads as processed in the target's inbox. This
-  task may load the same pairs; it must not write inbox entries of its own for them, and the sweep must still make each lead once.
-- [ ] A row whose parent is missing in the target is counted and skipped, never invented.
+Tests: F = `test/restore-forms-history.test.ts` (real export, move, erasure and queue; no provider), O = `test/offboarding.test.ts`, E = `test/export.test.ts`.
+- [x] Export, then move: the groups are equal in the target; no bulk job, form or stage change starts again. (F "every group is equal, also when the
+  load stopped before each of them")
+- [x] Answers of an erased person are not exported and not loaded back. `first_touch_identifier` (advert and lead ids, no number) is
+  checked through its Inquiry. (F "is not in the export, and is not loaded back" and "in place too")
+- [x] A row whose parent is missing in the target is counted and skipped, never invented. (F "a row whose parent is missing")
 **Required here: a finished export stays whole, and no clinic is deleted on a broken one** (medium; found in the M12-22 audit, older than
-that branch, not built). A worker that lost its claim can still finish the file it is writing and overwrite one file of an export another
-worker has completed. The download and the restore refuse that file. Offboarding does not notice: step 4 and the start of the deletion
-(`src/platform/tenancy/offboarding.ts`, `manifestDigest`) compare only the checksum of the manifest, so a clinic could be deleted while its
-only export cannot be used.
-- [ ] Offboarding step 4 and the deletion itself (before anything is removed) read every file the manifest lists back on the server and
-  compare its size and checksum. A missing or different file is refused with a clear code of its own; nothing is changed or deleted.
-- [ ] Each attempt of an export writes under its own folder (or an equal protection), so a finished export is never changed: a test lets
-  a stale run finish its file after another worker completed the export, and every file still matches the manifest.
-- [ ] (low) A file left behind by a worker that crashed between writing it and checking whether its export had ended goes with the
-  cleanup of that export.
-Reviewers: isolation-auditor.
+that branch). A worker that lost its claim could finish the file it was writing and overwrite one file of an export another
+worker had completed; step 4 and the start of the deletion compared only the checksum of the manifest.
+- [x] Offboarding step 4 and the deletion itself (before anything is removed) read every file the manifest lists back on the server and
+  compare its size and checksum. A missing or different file is refused with `export_damaged`; nothing is changed or deleted. (O "a file
+  missing, shortened, exchanged or altered on disk")
+- [x] Each attempt of an export writes under its own folder, so a finished export is never changed. (E "a stale run that finishes its file")
+- [x] (low) A file left behind by a worker that crashed between writing it and checking whether its export had ended goes with the
+  cleanup of that export. (E "a file finished by a worker that died before it could look")
+**From the re-check of M12-02h (low; built here after M12-02h is taken in, because it is the same code):**
+- [x] Ids in an export file are compared with exact case, so an id in capitals makes every second run fail (`23505`) after the old clinic is
+  closed (`src/platform/messaging/export-messages.ts`, `known` in `keepConnectionsAsHistory`). `checkExport` puts every uuid column in lower
+  case once, lists of ids (`inquiry_bulk_jobs.ids`) too; the one-off comparisons of M12-02h then go. The groups of this task follow the same rule. (`test/restore-stopped.test.ts`
+  "an export file with its ids in capitals")
+- [x] A test of `mergeRoles` (`src/platform/restore/core.ts`) for a role whose permissions fall into two batches: 3 permissions with batch size 2,
+  listed once with all 3. (`test/restore-stopped.test.ts`)
+**From the two reviews of 2026-12-23:**
+- [x] No entry is lost silently around a move. A website form is unknown from the start of the move until the new clinic was opened. Entries accepted between the
+  export and the start of the move are not in the new clinic: they are listed by id, and the operator must accept that before the move goes on. Ordinary
+  maintenance accepts and holds, as before. (F "the website form around a move")
+- [x] A Meta lead whose id is already on a Lead of the clinic makes no second Lead. (`test/lead-processing.test.ts` "the inbox was lost, the Lead was not")
+- [x] `first_touch_identifier` and M12-02e: the load writes no inbox entries of its own for moved leads; `connect-target`, which is refused until the load has
+  finished, enters them as processed; the sweep makes each moved lead once. (F "the Page keeps its field maps"; `test/move-connections.test.ts` "number, Page,
+  Locations, template purposes and leads arrive")
+- [x] Website entries and Meta leads that only the other tenant has are named by id and must be accepted: at the move, at the first opening and at a cancel.
+  (F "entries the other clinic of the move received"; the commands: `test/export-move-cli.test.ts`)
+- [x] The first opening has one list for M12-02e and this task: each entry once, with what happens to it. A Meta lead the first sweep brings is told, not asked about, and
+  nobody is told to type it in. (`test/move-connections.test.ts`, the same test; the command: `test/move-connections-cli.test.ts` "prints the gap")
+- [x] A confirmed export that was damaged during the wait is replaced by a new one: back to step 3, receipt and wait cleared, the full wait again. Never while it is
+  whole, never once the deletion began. (O "a file missing, shortened, exchanged or altered on disk", "the database itself: step 4 goes back to 3")
+- [x] Damage includes the run's own `manifest.json`; a storage error is thrown and not called damage. (O, the same test)
+Reviewers: isolation-auditor, migration-reviewer (000080: ready to commit, no high or medium finding).
+
+Where this text did not fit the code, and what was done:
+- **A Meta lead form belongs to a Page connection, and that is never restored.** A question, field map or answer whose route is not in the target gets a
+  route that only holds the history: disconnected (the database never lets that change), with the real Page id. When the clinic connects the
+  Page again, the existing connect copies the field maps from it. The Pages are in the export as `lead_form_pages`, never loaded (`reconnect`).
+- **An unmapped answer needs an inbox entry, and those are not exported.** An answer that is loaded gets an empty, processed entry named `history:<id>`.
+  It makes no lead and takes no name a real lead can have.
+- **`hosted_submission` is not a record:** the raw answers go when the entry is processed. It is now named with the messages and leads not processed yet.
+- **`platform.inquiry`, `inquiry_link` and `referrer`** are stand-ins of migration 000009 that no code writes: `NOT_CLINIC_RECORDS`.
+- **After a move the website form exists twice, with one key.** The public lookup answered "unknown" for a key in two tenants, so the clinic's website
+  form would have stopped. For copies of one form it now takes the one whose clinic is open after the move. Anything else in two tenants
+  stays unknown.
+
+Choices made while building:
+- Export format 4. An older export still loads; its Leads get a first touch "unknown" (without one a Lead is shown nowhere) and are listed.
+- A bulk or inactivity change that was running is stored as cancelled and listed. Only previews that a change used are exported.
+- In a move no id of the old clinic's staff is kept; a bulk job, which must name somebody, names nobody (the zero id).
+- A first touch whose named source is not in the target keeps its category and is listed. A stage change never waits for the inactivity change that made it.
+- Merge requests: a live open proposal wins. A row about the same Contact that cannot go in beside it is listed for review.
+- An export that turns out damaged at step 3 or 4 is replaced by running `export` again; the damaged one ends `failed` and its files are removed.
+- The list of entries left behind can name one too many (processed while the export was being written), never one too few. WhatsApp entries are not in it.
+- A cancelled bulk or inactivity change has no field for a reason: staff see "cancelled", the operator's list says why. Its counts stay as they were, so they
+  can be higher than its list of Leads.
+- Existing exports have no run folder in their manifest and are read as before.
+
+Taken in with M12-02e (both changed `lifecycle.ts`, `cancel-move.ts` and the two tools):
+- The opening asks in one order (`run` in `src/platform/tenancy/lifecycle.ts`): the matrix and the old clinic's number and Page, then its entries, then the number and the Page
+  once more under the lock. `--accept-left-behind <connection id>` is about connections, `--accept-entries-left-behind` about entries.
+- `connect-target` prints counts only; the ids are in the list of the opening. The template purposes are read from the folder of the run that finished.
+Known limit: a file that an export run is still writing when the clean-up looks for the last time (twice the longest run after the export ended) stays until the
+clinic is deleted. No list names it, and nobody can download it.
 
 ## M12-06a Export and restore 4: booking details, settings, access history
 Status: todo · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023
@@ -1217,14 +1271,58 @@ PADR-050's slow-endpoint **notice** is built: at the second slow success in a ro
 slow receiver that answers 200"). It looks at the 200 deliveries around the last one, so among old retries it can come one answer late.
 
 ## M12-15 Settings screen: webhooks and service-client usage
-Status: todo · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
+Status: done 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen`; ui-reviewer review passed); all JavaScript is 557.8 kB of 560 kB by `size-limit`, but the start page's real first load is about 7 kB bigger (see Bundle) · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
 Steps: run `modern-web-guidance` first. Settings, then Developers: endpoints with their state, add and edit, the key shown once,
 recent deliveries, replay, ping, and usage per client. Reuse the existing settings list, sheet and table. Make room in the
-bundle first (owner's yes 4 only if that fails).
-- [ ] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed.
-- [ ] The secret is only in component memory and gone after closing; no address in page titles or browser storage.
-- [ ] All JS stays within 560 kB. Unit tests for the rules; at most 4 browser tests, run at the milestone close.
+bundle first.
+- [ ] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed. (Browser tests `settings-webhooks`, four: failing, paused, second factor, secret once; empty, no permission, error, cap reached, loading, sandbox, turned off and client disabled were looked at in screenshots only)
+- [x] The secret is only in component memory and gone after closing; no address in page titles or browser storage. (`settings-webhooks` "a shared-secret webhook shows its secret once; after Done it is nowhere"; written and run once on its own, the milestone close runs it again)
+- [x] All JS stays within 560 kB. Unit tests for the rules; at most 4 browser tests, run at the milestone close. (Unit tests: `webhooks-rules.test.ts`, `api-usage-rules.test.ts`. Size: 557.8 kB by `size-limit`, entry 91.4 kB; the price is in Bundle below.)
 Reviewers: ui-reviewer.
+
+Built: Settings > Developers > Webhooks (list with state, plan count and sandbox line; add and edit in a sheet; the secret of a `v1` webhook or the
+public key of a `v2a` one shown once and gone after Done; detail with health, connection and keys, what is sent and 30 days of deliveries with the
+last attempt only; test message, replay of one dead delivery, make a new key, stop the old key early, enable again, delete) and Developers > API usage
+(clients, usage per day for 7, 30 or 90 days, errors by code in plain words, and the deprecation notice). Nothing on the server changed.
+
+Choices made while building:
+- The 95th percentile is worded as the contract has it: "95 of 100 answers took X or less", from the last N answers of the past 7 days; with fewer than 20 answers
+  it says it is the slowest of them; with none it says nothing was answered.
+- A change of address, a new key and a new webhook need a second factor verified in the last 10 minutes. A 403 `second_factor_required` is shown in the sheet with a link
+  that opens the Second factor page in a new tab, so what was typed is kept.
+- The plan limit is read from `GET /v1/usage` (limit `webhook_endpoints`); Add is disabled at the cap, and a server 403 `plan_limit_reached` is shown in words too.
+- There is no screen to register service clients, so the add form says "register a service client first" when there is none.
+- The secret lives only in the state of the sheet. Pressing Escape on the key panel closes it and the secret is gone; the panel says to make a new key if it was lost.
+- New confirm dialogs (listed in the design system, owner decision to confirm): delete a webhook, make a new key, stop the old key early.
+
+Bundle (gzip, sum of all JS files, `npx size-limit` after `npx vite build`): 557.04 kB before the feature, 577.79 kB with it (limit 560, so 17.8 kB over; the feature
+itself is 19.9 kB, so trimming it cannot close the gap). The limit and the measuring were NOT changed. What was tried and left: terser (579.3 kB, worse), the `react-router`
+production build (same size), one group for everything small (532 kB in total, but the start page loaded 71 kB more), one chunk for the icons only (the start page 5 kB more and the
+total only 2 kB less). The chunks were already split by exact load set (159 of 166 files are loaded by a different set of screens), so merging helps only when some screens load a little more.
+What is in `apps/web/vite.config.ts` now: one `codeSplitting` group, `small`, for our own modules and the icons that are under 1.55 kB before compression and are used by two or more screens.
+Tuning (my gzip numbers, which are about 0.9 kB above `size-limit`'s; all JavaScript / start page / webhook page; with icons in the group, except the lines marked "no icons"):
+
+| Under (bytes) | all JS | entry | start page | webhook page |
+|---|---|---|---|---|
+| none (before) | 578.7 | 138.2 | 242.4 | 290.4 |
+| 1000 | 571.7 | 98.2 | 247.6 | 292.3 |
+| 1000, no icons | 576.2 | 98.8 | 245.6 | 292.2 |
+| 1200 | 571.3 | 98.1 | 247.8 | 292.5 |
+| 1500 | 559.1 | 91.6 | 248.6 | 290.4 |
+| 1500, no icons | 564.3 | 92.2 | 247.3 | 290.7 |
+| **1550 (built)** | **558.3** | **91.6** | **249.8** | **291.5** |
+| 1600 | 556.8 | 91.5 | 251.3 | 290.3 |
+| 1800 | 555.3 | 91.5 | 253.5 | 289.8 |
+| 2000 | 554.7 | 90.7 | 253.5 | 289.8 |
+
+The smallest start page that keeps all JavaScript at 558 kB or less (by `size-limit`) is 1550. Result with `size-limit`: all JavaScript 557.81 kB, entry 91.36 kB, CSS 13.94 kB.
+Checked on the built files: start page, today, inbox, contacts, calendar, reports, locations, team, usage and plan, the two developer pages and sign-in open with the same page errors as before the change
+(three screens throw on the crude test answer in both builds); every JS and CSS file is in the service worker's precache list, and its only route is the navigation fallback.
+
+What it costs, openly: the start page's real first load (all JavaScript it fetches, gzip) grows by about 7.4 kB (242.4 to 249.8), the team page by about 10 kB (224.5 to 234.4), the API usage page by 3 kB and the webhook page by 1.4 kB.
+Only 2.2 kB of the 560 kB is left, so M12-25 (a new screen) needs room, and the next screen will not fit without a new way to make room.
+A proposal for the owner, not built: check the real first load of the start page (and of the biggest screens) instead of the entry file and the sum of all files. That check would show what a person waits for; the sum of all files
+mostly shows how many small files there are. It needs a change to the measuring, which this task does not make.
 
 ## M12-16 Usage per client, and deprecation notices
 Status: done 2026-12-23 (Claude Code; branch `m12-16-usage-deprecation`; migration 000075; migration review and isolation audit passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013

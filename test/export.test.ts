@@ -39,6 +39,7 @@ import {
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
+import { EXPORT_LATE_FILES_MS, type ExportManifest, exportIsWhole } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -59,6 +60,7 @@ import {
   withSession,
 } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
 import { keyOfClient } from './support/service-client-keys.ts';
 
@@ -319,7 +321,7 @@ const setState = (tenantId: string, state: 'active' | 'suspended') =>
 async function storedFiles(tenantId: string, id: string): Promise<Map<string, Buffer>> {
   const out = new Map<string, Buffer>();
   for (const key of await files.list(tenantId, `exports/${id}/`))
-    out.set(key.slice(`exports/${id}/`.length), await files.get(tenantId, key));
+    out.set(key.slice(key.lastIndexOf('/') + 1), await files.get(tenantId, key));
   return out;
 }
 
@@ -765,7 +767,7 @@ describe('a stored file that was changed is never handed out', () => {
   it('a tampered file answers 500 and writes no download audit row; an untouched file of the same export still downloads', async () => {
     const w = await world('tamper');
     const { id, cookie } = await runExport(w);
-    const key = `exports/${id}/contacts.jsonl`;
+    const key = await exportFileKey(files, w.tenantId, id, 'contacts.jsonl');
     const original = await files.get(w.tenantId, key);
     await files.delete(w.tenantId, key);
     await files.put(w.tenantId, key, Buffer.concat([original, Buffer.from('{"id":"forged"}\n')]));
@@ -800,6 +802,8 @@ describe('an export that ends without being handed over leaves no files (PADR-07
       [new Date(clock.now().getTime() - 3_600_000), w.tenantId, TENANT_EXPORT_KIND, dead],
     );
     await drain();
+    clock.advance(EXPORT_LATE_FILES_MS); // the last look
+    await drain();
     const row = (id: string) =>
       root
         .query('select state, error_code from platform.tenant_export where id = $1', [id])
@@ -830,11 +834,11 @@ describe('an export that ends without being handed over leaves no files (PADR-07
   });
   const UNTOUCHED = { state: 'running', error_code: null, files: true, cleanups: [] };
   /** runs `hook` when the named file of the export has been written */
-  const afterFile = (id: string, name: string, hook: () => Promise<void>) => {
+  const afterFile = (id: string, name: string, hook: (key: string) => Promise<void>) => {
     const put = files.put.bind(files);
     return vi.spyOn(files, 'put').mockImplementation(async (tenantId, key, body) => {
       await put(tenantId, key, body);
-      if (key === `exports/${id}/${name}`) await hook();
+      if (key.startsWith(`exports/${id}/`) && key.endsWith(`/${name}`)) await hook(key);
     });
   };
   const requested = async (w: World) =>
@@ -860,8 +864,60 @@ describe('an export that ends without being handed over leaves no files (PADR-07
       state: 'failed',
       error_code: 'not_delivered',
       files: false,
-      cleanups: ['done'],
+      cleanups: ['ready'], // it looks once more, below
     });
+  });
+
+  it('M12-05: a file finished by a worker that died before it could look, after the cleanup had been: the last look takes it', async () => {
+    const w = await world('died');
+    const other = await runExport(w);
+    const id = await requested(w);
+    await root.query(
+      "update platform.work_item set drop_after = $2 where kind = 'tenant.export' and ref_id = $1",
+      [id, new Date(clock.now().getTime() - 1)],
+    );
+    await drain();
+    expect(await seen(w, id)).toMatchObject({ state: 'failed', files: false, cleanups: ['ready'] });
+    await files.put(w.tenantId, `exports/${id}/${uuidv7()}/contacts.jsonl`, Buffer.from('late\n'));
+    clock.advance(EXPORT_LATE_FILES_MS);
+    await drain();
+    expect(await seen(w, id)).toMatchObject({ files: false, cleanups: ['done'] });
+    expect((await storedFiles(w.tenantId, other.id)).size).toBeGreaterThan(1); // another export keeps its files
+  });
+
+  it('M12-05: a stale run that finishes its file after another worker completed the export: every file still matches the manifest, and its own file goes', async () => {
+    const w = await world('overtaken');
+    const id = await requested(w);
+    let winner: Promise<void> | undefined;
+    let staleKey = '';
+    const put = files.put.bind(files);
+    const spy = vi.spyOn(files, 'put').mockImplementation(async (tenantId, key, body) => {
+      if (!winner && key.startsWith(`exports/${id}/`) && key.endsWith('/contacts.jsonl')) {
+        // this worker stands still here: its lease ends, another worker takes the item and completes the export
+        staleKey = key;
+        clock.advance(31 * 60_000);
+        winner = drain();
+        await winner;
+        expect(await seen(w, id)).toMatchObject({ state: 'done' });
+        await put(tenantId, key, Buffer.from('{"id":"written too late"}\n'));
+        return;
+      }
+      await put(tenantId, key, body);
+    });
+    await drain().finally(() => spy.mockRestore());
+    const row = (await root.query('select manifest from platform.tenant_export where id = $1', [id])).rows[0];
+    const manifest = row.manifest as ExportManifest;
+    expect(staleKey).not.toBe('');
+    expect(staleKey).not.toContain(String(manifest.run));
+    expect(await exportIsWhole(files, w.tenantId, id, manifest)).toBe(true);
+    for (const f of manifest.files) {
+      const res = await download(await w.cookieNow(), id, f.name);
+      expect(sha256(Buffer.from(await res.arrayBuffer())), f.name).toBe(f.sha256);
+    }
+    // nothing of the stale run is left: what it wrote before went with the cleanup, the last file with the run itself
+    const keys = await files.list(w.tenantId, `exports/${id}/`);
+    expect(keys.filter((k) => !k.startsWith(`exports/${id}/${manifest.run}/`))).toEqual([]);
+    expect(keys).toHaveLength(manifest.files.length + 1);
   });
 
   it('a worker that lost its claim deletes nothing, though its try would have been the last; the export still ends done', async () => {
@@ -876,7 +932,10 @@ describe('an export that ends without being handed over leaves no files (PADR-07
     expect(await seen(w, id)).toEqual(UNTOUCHED);
     clock.advance(31 * 60_000); // that one's lease ends too
     await drain();
-    expect(await seen(w, id)).toEqual({ state: 'done', error_code: null, files: true, cleanups: [] });
+    expect(await seen(w, id)).toEqual({ state: 'done', error_code: null, files: true, cleanups: ['ready'] });
+    clock.advance(EXPORT_LATE_FILES_MS);
+    await drain();
+    expect(await seen(w, id)).toEqual({ state: 'done', error_code: null, files: true, cleanups: ['done'] });
   });
 
   it('a file finished after its export failed and was cleaned up is removed by the late run itself', async () => {

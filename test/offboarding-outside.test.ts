@@ -25,7 +25,7 @@ import { registerConversationPermissions } from '../src/modules/conversation/ind
 import { TestClock } from '../src/platform/clock/index.ts';
 import { createWebhookEgress } from '../src/platform/egress/index.ts';
 import { EXPORT_FORMAT_VERSION, notExportedIn } from '../src/platform/export/index.ts';
-import { createFiles } from '../src/platform/files/index.ts';
+import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { connectRoute, createWhatsAppConnection } from '../src/platform/inbound/index.ts';
 import { connectMetaPage, createPageResolver, type PageDeps } from '../src/platform/leadads/connection.ts';
@@ -102,6 +102,7 @@ let t: TestDb;
 let root: Awaited<ReturnType<TestDb['raw']>>;
 let api: ApiHarness;
 let dir: string;
+let files: Files;
 let gallabox: GallaboxFake;
 let meta: MetaGraphFake;
 let realFetch: typeof fetch;
@@ -192,7 +193,7 @@ beforeAll(async () => {
     if (url.startsWith('http://127.0.0.1')) return realFetch(input, init);
     throw new Error(`blocked outside request: ${new URL(url).host}`);
   }) as typeof fetch;
-  const files = createFiles({ dir, encryptionKey: randomBytes(32) });
+  files = createFiles({ dir, encryptionKey: randomBytes(32) });
   registerTenantExport(registry, { db: t.db, clock, files });
   api = await startApi(t.db, clock, {
     registry,
@@ -375,7 +376,7 @@ async function toStepFive(tenantId: string): Promise<void> {
   const digest = createHash('sha256')
     .update(Buffer.from(await res.arrayBuffer()))
     .digest('hex');
-  const { waitUntil } = await confirmReceipt(t.db, { ...actor, sha256: digest });
+  const { waitUntil } = await confirmReceipt(t.db, { ...actor, files, sha256: digest });
   clock.set(new Date(waitUntil.getTime() + DAY / 24));
 }
 

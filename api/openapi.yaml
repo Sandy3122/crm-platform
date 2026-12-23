@@ -11867,6 +11867,11 @@ components:
         format_version: { type: integer, minimum: 1 }
         schema_version: { type: integer, description: 'The database schema version the export was read from.' }
         export_id: { type: string, format: uuid }
+        run:
+          type: string
+          format: uuid
+          description: >
+            The run of the export job that wrote these files. Absent in an export made before runs were told apart.
         generated_at: { type: string, format: date-time }
         files:
           type: array

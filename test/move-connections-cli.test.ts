@@ -206,13 +206,23 @@ describe('move-connections, as an operator runs it', () => {
     const mistyped = await open('--accept-left-behind', wrong);
     expect(mistyped.code, mistyped.out).toBe(0);
     expect(mistyped.out).toContain(`WARNING: ${wrong} matches nothing`);
-    for (const r of [await open(), await open('--confirm')]) {
-      expect(r.code, r.out).toBe(0);
-      expect(r.out).toContain('leads not in the new tenant yet: 1.');
-      expect(r.out).toContain('WARNING: 2 lead(s) of the old clinic are NOT in the new tenant');
-      expect(r.out).toContain(late.id);
-      expect(r.out).toContain(week.id);
-      expect(r.out).not.toContain(young.id);
+    const refused = await open('--confirm');
+    expect(refused.code, refused.out).toBe(2);
+    expect(refused.out).toContain('Refused (entries_left_behind)');
+    expect((await open()).out).toContain('is refused (entries_left_behind) until you add');
+    for (const r of [refused, await open(), await open('--accept-entries-left-behind', '--confirm')]) {
+      expect(r.out).toContain('2 by hand, 1 come by themselves, 0 to check');
+      // each lead once, with what happens to it
+      for (const [id, next] of [
+        [late.id, 'BY HAND'],
+        [week.id, 'BY HAND'],
+        [young.id, 'COMES BY ITSELF'],
+      ] as const) {
+        const lines = r.out.split('\n').filter((l) => l.includes(id));
+        expect(lines, r.out).toHaveLength(1);
+        expect(lines[0]).toContain(next);
+      }
     }
+    expect((await moveMarkOf(t.db, to))?.mode).toBe('normal');
   }, 120_000);
 });

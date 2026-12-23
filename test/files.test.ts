@@ -130,6 +130,30 @@ describe('files: encryption at rest', () => {
   });
 });
 
+describe('files: the size and checksum without the content (M12-05)', () => {
+  it('equals what was put, for an empty file and a multi-MB stream; an altered, missing or foreign file gives no answer', async () => {
+    const t = randomUUID();
+    const chunk = randomBytes(256 * 1024);
+    const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+    await files.put(t, 'digest/empty.bin', Buffer.alloc(0));
+    expect(await files.digest(t, 'digest/empty.bin')).toEqual({ bytes: 0, sha256: sha(Buffer.alloc(0)) });
+    await files.delete(t, 'digest/empty.bin');
+    const all = Array.from({ length: 24 }, () => chunk);
+    await files.put(t, 'digest/big.bin', Readable.from(all));
+    expect(await files.digest(t, 'digest/big.bin')).toEqual({
+      bytes: 24 * chunk.length,
+      sha256: sha(Buffer.concat(all)),
+    });
+    await expect(files.digest(tenantB, 'digest/big.bin')).rejects.toThrow(NOT_FOUND);
+    await expect(files.digest(t, 'digest/none.bin')).rejects.toThrow(NOT_FOUND);
+    const path = onlyStoredFile(t);
+    const raw = readFileSync(path);
+    raw[raw.length - 1] = (raw[raw.length - 1] as number) ^ 0x01; // only the very end tells
+    writeFileSync(path, raw);
+    await expect(files.digest(t, 'digest/big.bin')).rejects.toMatchObject({ code: 'integrity' });
+  });
+});
+
 describe('files: tenant isolation', () => {
   it("tenant B reading A's key name gets not-found, while B's own file of that name reads fine", async () => {
     const aBytes = Buffer.from('tenant A bytes, synthetic');

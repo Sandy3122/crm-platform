@@ -34,6 +34,7 @@ import {
   startOpening,
   stayingBehind,
 } from './connection-gap.ts';
+import { entriesLeftAtOpening, type LeadFates } from './entries-left.ts';
 import { lifecycleLock } from './lifecycle-lock.ts';
 import { moveBeingOpened } from './moved-out.ts';
 
@@ -114,6 +115,8 @@ export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
  * M12-02e, only for the target of a move: `connection_gap_open`, the old clinic's number or Page was released for this one and
  * nobody confirmed the gap yet; `connections_not_released`, nobody ran the release; `given_up_still_connected`, one that was
  * given up is still connected in the old clinic and the operator has not named it (`acceptLeftBehind`). Only the first opening.
+ * M12-05 `entries_left_behind`, also only the first opening: the old clinic received website entries or Meta leads that nothing brings
+ * here, and nobody accepted that (`acceptEntriesLeft`).
  */
 export type TransitionRefusal =
   | 'illegal_transition'
@@ -121,7 +124,8 @@ export type TransitionRefusal =
   | 'unknown_tenant'
   | 'moved_out'
   | 'move_unfinished'
-  | OpeningRefusal;
+  | OpeningRefusal
+  | 'entries_left_behind';
 
 export class TransitionRefused extends Error {
   readonly code: TransitionRefusal;
@@ -148,6 +152,10 @@ export interface LifecycleInput {
   registry: WorkRegistry;
   /** end maintenance of the target of a move: given-up connections that may stay with the old clinic until its offboarding */
   acceptLeftBehind?: readonly string[];
+  /** the same moment: the operator saw the website entries and Meta leads of the old clinic that nothing brings here (M12-05) */
+  acceptEntriesLeft?: boolean;
+  /** which of those leads the first sweep brings (src/platform/restore/leads-left.ts); absent: every one counts as not brought */
+  leadFates?: LeadFates;
 }
 
 export interface LifecycleResult {
@@ -247,17 +255,26 @@ export async function checkTransition(
   return { from: phaseOf(now.state, now.mode), to: phaseOf(row.to.state, row.to.mode) };
 }
 
+/**
+ * One command, in this order. Only `end_maintenance` has the steps marked *, and they ask something only of the target of a move
+ * that opens for the first time:
+ *   1 the matrix, the move itself (`moved_out`, `move_unfinished`) and * the old clinic's number and Page (connection-gap.ts);
+ *   2 * the entries of the old clinic that nothing brings here (`extra`): after 1, because a lead comes by itself only through a Page;
+ *   3 * the number and the Page once more, under the lock, with the row that keeps a release away;
+ *   4 the write and its audit row.
+ */
 async function run(
   db: Database,
   command: LifecycleCommand,
   input: LifecycleInput,
   write: (tx: TenantTx, now: Date) => Promise<{ updated: boolean; decisionDueOn: string | null }>,
-  extra: Record<string, AuditValue> = {},
+  extra: () => Promise<Record<string, AuditValue>> = async () => ({}),
 ): Promise<LifecycleResult> {
   checkActor(input);
   const clock = input.clock ?? systemClock;
   const row = LIFECYCLE_MATRIX[command];
   const { from, to } = await checkTransition(db, command, input.tenantId, input.acceptLeftBehind);
+  const extraData = await extra();
   const now = clock.now();
   const correlationId = uuidv7();
   let decisionDueOn: string | null = null;
@@ -296,7 +313,7 @@ async function run(
           from,
           to,
           ...(decisionDueOn !== null ? { decision_due_on: decisionDueOn } : {}),
-          ...extra,
+          ...extraData,
         },
       });
     });
@@ -384,7 +401,7 @@ export function extendSuspension(
         returning decision_due_on::text as due`.execute(tx.db);
       return { updated: r.rows.length === 1, decisionDueOn: r.rows[0]?.due ?? null };
     },
-    { days },
+    async () => ({ days }),
   );
 }
 
@@ -400,14 +417,23 @@ export function startMaintenance(db: Database, input: LifecycleInput): Promise<L
 }
 
 /** active (maintenance) -> active (normal): maintenance_since cleared. */
-export function endMaintenance(db: Database, input: LifecycleInput): Promise<LifecycleResult> {
-  return run(db, 'end_maintenance', input, async (tx) => {
+export async function endMaintenance(db: Database, input: LifecycleInput): Promise<LifecycleResult> {
+  // step 2 of `run`. What the first sweep brings is only told; what nothing brings must be accepted
+  const entries = async (): Promise<Record<string, AuditValue>> => {
+    const at = (input.clock ?? systemClock).now();
+    const left = (await entriesLeftAtOpening(db, input.tenantId, at, input.leadFates)) ?? [];
+    const byHand = left.filter((e) => e.next === 'by_hand').length;
+    if (byHand > 0 && input.acceptEntriesLeft !== true) throw new TransitionRefused('entries_left_behind');
+    return byHand > 0 ? { entries_left_accepted: byHand } : {};
+  };
+  const write: Parameters<typeof run>[3] = async (tx) => {
     const r = await sql`
       update platform.tenant set mode = 'normal', maintenance_since = null
        where id = ${input.tenantId} and state = 'active' and mode = 'maintenance'
       returning id`.execute(tx.db);
     return { updated: updated(r), decisionDueOn: null };
-  });
+  };
+  return run(db, 'end_maintenance', input, write, entries);
 }
 
 /**

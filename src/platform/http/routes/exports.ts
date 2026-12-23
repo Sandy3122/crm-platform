@@ -21,7 +21,7 @@ import type { Clock } from '../../clock/index.ts';
 import {
   EXPORT_PERMISSION,
   EXPORT_PERMISSIONS,
-  exportPrefix,
+  exportFolder,
   MANIFEST_NAME,
   readExport,
   requestExport,
@@ -98,7 +98,10 @@ export function registerExportRoutes(
       } else {
         try {
           // the tenant is the session's, never taken from the export record or the path
-          bytes = await deps.files.get(p.principal.tenantId, `${exportPrefix(record.id)}${name}`);
+          bytes = await deps.files.get(
+            p.principal.tenantId,
+            `${exportFolder(record.id, record.manifest)}${name}`,
+          );
         } catch (e) {
           if (e instanceof FilesError && e.code === 'not_found') throw new ProblemError('not_found');
           throw new ProblemError('internal_error');
