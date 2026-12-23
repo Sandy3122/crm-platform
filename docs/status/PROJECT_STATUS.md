@@ -86,7 +86,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-25 | A ready role for partner programs, so a partner can use the change feed and webhooks | B | Done 2026-12-23 |
 | M12-25b | Settings: list of a partner's programs, stop an old key, disable (the registering form waits: M12-25c) | B | Done 2026-12-23 in a smaller cut. Registering, a new key and a role are done with our program until M12-25c |
 | M12-25c | Register a partner's program on the screen (needs room in the page-size limit) | B | To do; waits for the owner's answer on the 560 kB limit |
-| M12-20 | Exit: partner test end to end, proofs, review, release | — | To do |
+| M12-20 | Exit: partner test end to end, proofs, review, release | — | In progress: the partner test is built, in review; the rest is to do |
 
 M11, the last released milestone: task file `docs/build/TASKS-M11.md`, close note `docs/status/M11-CLOSE.md`.
 
@@ -106,6 +106,7 @@ owner's settings.
 | Registering a partner's program needs a command line | A clinic without somebody who can use one has no safe way until the form is on the screen (M12-25c, which waits for the owner's answer on the 560 kB limit) | Owner, then build |
 | Give older clinics and sandboxes the role "Partner program" | Run `tools/ops/backfill-role-templates.ts` once, dry run first (`docs/runbooks/partner-sandbox.md` section 6) | Operator, after the deployment |
 | May a partner see Deals and tasks, and may a program ever see sensitive, health or clinical fields? | Both are closed today by the coordinator's choice, not the owner's. Recommended: keep the second closed for good; open the first when amounts and free text have rights of their own | Owner |
+| The patient's name in a list of conversations, for partners | A rename is not told in the change feed, so a partner that saves the name keeps the old one. The guide warns, and our sample does not save it. Recommended: leave it so until a partner needs the name there (`docs/build/TASKS-M12.md`, "Needs the owner's yes", item 9) | Owner |
 | Call limits per plan are not built; plan 2's higher number is used nowhere | Build it or take the number out of the plan | Owner |
 | Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
