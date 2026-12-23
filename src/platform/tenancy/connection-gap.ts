@@ -8,6 +8,10 @@
 //
 // "Open" compares what was released with what was confirmed, never the order of two rows: a release that goes on after a
 // confirmation names more connections than were confirmed, and the gap is open again.
+//
+// The target of a move opens only when one of three things is recorded here: everything was released and the gap was confirmed;
+// everything was given up by name; or the old clinic had nothing to release. No row at all means that nobody ran the release,
+// and an opened target could never get the number any more: it would stay with the closed old clinic until its deletion.
 import { type AuditValue, audit } from '../audit/index.ts';
 import type { TenantTx } from '../db/index.ts';
 
@@ -15,7 +19,17 @@ export const GAP_STARTED = 'tenant.connection_gap_started';
 export const GAP_LEFT = 'tenant.connection_gap_left';
 export const GAP_ENDED = 'tenant.connection_gap_ended';
 export const GAP_CONFIRMED = 'tenant.connection_gap_confirmed';
-type GapAction = typeof GAP_STARTED | typeof GAP_LEFT | typeof GAP_ENDED | typeof GAP_CONFIRMED;
+/** release-connections looked and the old clinic had no number and no Page */
+export const GAP_NONE = 'tenant.connection_gap_none';
+/** somebody began to open this tenant: no release may start any more (see `startOpening`) */
+export const OPENING = 'tenant.move_target_opening';
+type GapAction =
+  | typeof GAP_STARTED
+  | typeof GAP_LEFT
+  | typeof GAP_ENDED
+  | typeof GAP_CONFIRMED
+  | typeof GAP_NONE
+  | typeof OPENING;
 
 export interface ConnectionGap {
   startedAt: Date;
@@ -68,10 +82,66 @@ export async function connectionGapIn(tx: TenantTx): Promise<ConnectionGap | nul
   };
 }
 
-/** Whether something was released for this tenant and nobody has confirmed the gap of all of it. */
-export async function connectionGapOpen(tx: TenantTx): Promise<boolean> {
+export type OpeningRefusal =
+  /** something was released for this tenant, and nobody has confirmed the gap of all of it */
+  | 'connection_gap_open'
+  /** nobody has run release-connections: the old clinic may still hold its number and its Page */
+  | 'connections_not_released';
+
+/** Of the target of a move that was not cancelled: the old clinic's id. Null for every other tenant. */
+export async function moveSourceIn(tx: TenantTx): Promise<string | null> {
+  const t = await tx.db
+    .selectFrom('platform.tenant')
+    .select(['move_source', 'moved_out_at'])
+    .executeTakeFirst();
+  return t?.moved_out_at === null ? t.move_source : null;
+}
+
+/** Why the transaction's tenant may not be opened yet, or null. Only the target of a move is ever refused. */
+export async function openingRefusal(tx: TenantTx): Promise<OpeningRefusal | null> {
+  if ((await moveSourceIn(tx)) === null) return null;
   const gap = await connectionGapIn(tx);
-  return gap !== null && gap.confirmedAt === null;
+  if (gap === null) return (await rowsOf(tx, GAP_NONE)).length === 0 ? 'connections_not_released' : null;
+  const givenUp = [...gap.whatsapp, ...gap.pages].every((id) => gap.left.includes(id));
+  return givenUp || gap.confirmedAt !== null ? null : 'connection_gap_open';
+}
+
+async function rowsOf(tx: TenantTx, action: GapAction): Promise<Record<string, unknown>[]> {
+  const rows = await tx.db
+    .selectFrom('platform.audit_log')
+    .select('data')
+    .where('entity_type', '=', 'tenant')
+    .where('entity_id', '=', tx.tenantId)
+    .where('action', '=', action)
+    .execute();
+  return rows.map((r) => r.data as Record<string, unknown>);
+}
+/** counted by the database at every change of the mode, so "still the same maintenance" compares two counts, never two clocks */
+const modeChanges = async (tx: TenantTx): Promise<number> =>
+  (await tx.db.selectFrom('platform.tenant').select('mode_changes').executeTakeFirstOrThrow()).mode_changes;
+
+/**
+ * The first half of an opening. The role that writes the tenant row may not read the audit log, so the opening cannot look at
+ * the gap in its own transaction. Instead, under the exclusive lifecycle lock, this one looks and leaves a row; a release takes
+ * the same lock before it writes its start and stops when it finds that row (`openingBegun`). So whichever is first wins. An
+ * opening that stopped in between is simply run again: whatever let it through is still recorded.
+ */
+export async function startOpening(
+  tx: TenantTx,
+  i: { at: Date; operator: string; ticket: string; correlationId: string },
+): Promise<OpeningRefusal | null> {
+  const source = await moveSourceIn(tx);
+  if (source === null) return null;
+  const refused = await openingRefusal(tx);
+  if (refused === null)
+    await recordGap(tx, OPENING, { ...i, source }, { mode_changes: await modeChanges(tx) });
+  return refused;
+}
+
+/** Whether an opening of this tenant was begun in this very maintenance. The caller holds the lifecycle lock. */
+export async function openingBegun(tx: TenantTx): Promise<boolean> {
+  const n = await modeChanges(tx);
+  return (await rowsOf(tx, OPENING)).some((d) => d.mode_changes === n);
 }
 
 /** One fact about the gap, in the target's own transaction. */

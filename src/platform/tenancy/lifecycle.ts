@@ -26,7 +26,7 @@ import type { LifecycleNoticeKind, Mailer } from '../mail/index.ts';
 import { SEND_KIND } from '../messaging/send.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
-import { connectionGapOpen } from './connection-gap.ts';
+import { moveSourceIn, type OpeningRefusal, openingRefusal, startOpening } from './connection-gap.ts';
 import { lifecycleLock } from './lifecycle-lock.ts';
 
 export { lifecycleLock } from './lifecycle-lock.ts';
@@ -103,7 +103,8 @@ export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
 /**
  * M12-02a. `moved_out`: the clinic's records were moved to another tenant; this one can only be offboarded.
  * `move_unfinished`: the target of a move that holds only a part of the clinic yet; it cannot be opened.
- * M12-02e, `connection_gap_open`: the old clinic's number or Page was released for this one and nobody confirmed the gap yet.
+ * M12-02e, only for the target of a move: `connection_gap_open`, the old clinic's number or Page was released for this one and
+ * nobody confirmed the gap yet; `connections_not_released`, nobody ran the release.
  */
 export type TransitionRefusal =
   | 'illegal_transition'
@@ -111,7 +112,7 @@ export type TransitionRefusal =
   | 'unknown_tenant'
   | 'moved_out'
   | 'move_unfinished'
-  | 'connection_gap_open';
+  | OpeningRefusal;
 
 export class TransitionRefused extends Error {
   readonly code: TransitionRefusal;
@@ -195,10 +196,11 @@ export async function checkTransition(
   if (held) throw new TransitionRefused(held);
   if (now.state !== row.from.state || now.mode !== row.from.mode)
     throw new TransitionRefused('illegal_transition');
-  // a check of this code only, not of the database: a release that starts at this very moment is not seen (M12-02e). The
-  // release looks at this tenant again right after it wrote its start, so what is left is the time between two statements
-  if (command === 'end_maintenance' && (await db.withTenant(tenantId, connectionGapOpen)))
-    throw new TransitionRefused('connection_gap_open');
+  // the early answer, for the message; `run` asks again under the lock
+  if (command === 'end_maintenance') {
+    const refused = await db.withTenant(tenantId, openingRefusal);
+    if (refused) throw new TransitionRefused(refused);
+  }
   if (command === 'suspend') {
     const phone = await db.withTenant(tenantId, async (tx) =>
       tx.db.selectFrom('platform.tenant').select('clinic_phone').executeTakeFirst(),
@@ -222,6 +224,14 @@ async function run(
   const now = clock.now();
   const correlationId = uuidv7();
   let decisionDueOn: string | null = null;
+  if (command === 'end_maintenance' && (await db.withTenant(input.tenantId, moveSourceIn)) !== null) {
+    // the target of a move: under the exclusive lock, and it keeps a release away until the write below (connection-gap.ts)
+    const refused = await db.withTenant(input.tenantId, async (tx) => {
+      await lifecycleLock(tx, input.tenantId, 'exclusive');
+      return startOpening(tx, { ...input, at: now, correlationId });
+    });
+    if (refused) throw new TransitionRefused(refused);
+  }
   try {
     await db.withProvisioner(input.tenantId, async (tx) => {
       // first, so a restore batch running now finishes before the state or mode changes (M11-12)
