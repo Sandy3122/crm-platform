@@ -737,22 +737,36 @@ export async function effectiveConsent(
   channel: Channel,
   purpose: Purpose,
 ): Promise<ConsentState> {
-  if (!isUuid(contactPointId)) return 'none';
-  const r = await sql<{ kind: 'opt_in' | 'opt_out' }>`
-    select kind from (
-      select distinct on (coalesce(co.contact_id, '00000000-0000-0000-0000-000000000000'::uuid)) co.kind
+  return (await effectiveConsents(tx, [contactPointId], channel, purpose)).get(contactPointId) ?? 'none';
+}
+
+/** `effectiveConsent` of many points at once; a point nobody recorded anything about is missing. */
+export async function effectiveConsents(
+  tx: TenantTx,
+  contactPointIds: readonly string[],
+  channel: Channel,
+  purpose: Purpose,
+): Promise<Map<string, ConsentState>> {
+  const ids = contactPointIds.filter(isUuid);
+  const out = new Map<string, ConsentState>();
+  if (ids.length === 0) return out;
+  const r = await sql<{ id: string; kind: 'opt_in' | 'opt_out' }>`
+    select id, kind from (
+      select distinct on (co.contact_point_id, coalesce(co.contact_id, '00000000-0000-0000-0000-000000000000'::uuid))
+             co.contact_point_id as id, co.kind
         from contact.consent co
-       where co.contact_point_id = ${contactPointId} and co.channel = ${channel} and co.purpose = ${purpose}
+       where co.contact_point_id = any(${ids}::uuid[]) and co.channel = ${channel} and co.purpose = ${purpose}
          and (co.contact_id is null or exists (
                select 1 from contact.contact_point_link l
                  join contact.contact k on k.tenant_id = l.tenant_id and k.id = l.contact_id
                 where l.contact_point_id = co.contact_point_id and l.contact_id = co.contact_id
                   and k.status = 'active'))
-       order by coalesce(co.contact_id, '00000000-0000-0000-0000-000000000000'::uuid),
+       order by co.contact_point_id, coalesce(co.contact_id, '00000000-0000-0000-0000-000000000000'::uuid),
                 co.recorded_at desc, co.kind desc, co.id desc
     ) newest`.execute(tx.db);
-  const kinds = r.rows.map((x) => x.kind);
-  return kinds.includes('opt_out') ? 'opt_out' : kinds.includes('opt_in') ? 'opt_in' : 'none';
+  // one opt-out decides, whatever the other voices say
+  for (const { id, kind } of r.rows) if (kind === 'opt_out' || !out.has(id)) out.set(id, kind);
+  return out;
 }
 
 export interface MarketingDecision {

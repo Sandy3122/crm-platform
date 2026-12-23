@@ -2,7 +2,7 @@
 // be reminded, and the opt-outs the old clinic of a move recorded after its export. Set-based: a clinic has thousands of visits.
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
-import { type ContactCtx, getContacts, listContactPointsFor, logWrite } from './commands.ts';
+import { type ContactCtx, effectiveConsents, getContacts, listContactPointsFor, logWrite } from './commands.ts';
 
 /** A phone number a message can go to, as the send action reads it (src/app/workflow-messaging.ts). */
 const SENDABLE = /^\+?[1-9]\d{5,14}$/;
@@ -12,6 +12,10 @@ export interface ReminderContact {
   usable: boolean;
   /** every phone number, to recognise a message from it */
   phones: string[];
+  /** the one a message goes to; null: none */
+  number: string | null;
+  status: 'active' | 'merged' | 'erased';
+  held: boolean;
 }
 
 /** By Contact id; one that does not exist here is missing. */
@@ -34,9 +38,11 @@ export async function reminderContacts(
       .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))[0];
     if (p) first.set(id, p);
   }
-  const refused = await optedOutPoints(
+  const consent = await effectiveConsents(
     tx,
     [...first.values()].map((p) => p.id),
+    'whatsapp',
+    'transactional',
   );
   return new Map(
     contacts.map((c) => {
@@ -49,32 +55,23 @@ export async function reminderContacts(
             !held.has(c.id) &&
             p !== undefined &&
             SENDABLE.test(p.value) &&
-            !refused.has(p.id),
+            consent.get(p.id) !== 'opt_out',
           phones: (points.get(c.id) ?? []).filter((x) => x.kind === 'phone').map((x) => x.value),
+          number: p?.value ?? null,
+          status: c.status,
+          held: held.has(c.id),
         },
       ];
     }),
   );
 }
 
-// a voice on a point, its newest record: the rule of `effectiveConsent`, for many points at once
+// a voice on a point, and whether it counts: as in `effectiveConsents`, but here the row itself is wanted, of every channel and purpose
 const VOICE = sql`coalesce(co.contact_id, '00000000-0000-0000-0000-000000000000'::uuid)`;
 const COUNTS = sql`(co.contact_id is null or exists (
   select 1 from contact.contact_point_link l
     join contact.contact k on k.tenant_id = l.tenant_id and k.id = l.contact_id
    where l.contact_point_id = co.contact_point_id and l.contact_id = co.contact_id and k.status = 'active'))`;
-
-async function optedOutPoints(tx: TenantTx, pointIds: readonly string[]): Promise<Set<string>> {
-  const r = await sql<{ id: string }>`
-    select distinct id from (
-      select distinct on (co.contact_point_id, ${VOICE}) co.contact_point_id as id, co.kind
-        from contact.consent co
-       where co.contact_point_id = any(${[...pointIds]}::uuid[]) and co.channel = 'whatsapp'
-         and co.purpose = 'transactional' and ${COUNTS}
-       order by co.contact_point_id, ${VOICE}, co.recorded_at desc, co.kind desc, co.id desc) newest
-     where kind = 'opt_out'`.execute(tx.db);
-  return new Set(r.rows.map((x) => x.id));
-}
 
 export interface StoredOptOut {
   id: string;
