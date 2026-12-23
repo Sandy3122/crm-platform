@@ -2094,7 +2094,7 @@ Measured once or a few times on a shared Mac with other work running, with throw
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-28 A clinic that is closing sends nothing more
-Status: in progress 2026-12-24 (Claude Code; branch `m12-20a-close-proofs`; the code is written, its tests are not run yet) · Depends on: M12-07 · Migration: no · Decisions: PADR-031, 049, 098, 100
+Status: built 2026-12-24 (Claude Code; branch `m12-20a-close-proofs`; tests green; the last look of the isolation auditor and the independent review are to come) · Depends on: M12-07 · Migration: no · Decisions: PADR-031, 049, 098, 100
 Found by the close test of M12-20 (`test/offboarding-reminders.test.ts`): a worker that had taken a reminder just before the freeze of an offboarding sent it to the patient
 90 minutes later, after the export was finished. The export said "not sent". The queue holds back only work nobody has taken; the send path did not ask again.
 Maintenance and suspension had the same gap.
@@ -2106,11 +2106,11 @@ Maintenance and suspension had the same gap.
 2. An export of a clinic that is being offboarded waits while a worker holds its work and looks again at its end, with the functions the export of a move uses
    (`src/platform/work/beside-export.ts`). A killed worker is waited for until its lease ended and 15 minutes more. `ops:offboard-tenant status` prints why an export waits.
 
-- [ ] A reminder and a staff answer taken just before the freeze are not sent after it.
-- [ ] The same in a maintenance; when the clinic opens again each goes out once. (An offboarding cannot be cancelled after its request, so "sent later" exists only here.)
-- [ ] The export waits for a call under way and holds how it ended; a killed worker does not block it for ever.
-- [ ] Work that is taken up again, or that comes, runs and ends while the export is written, makes it end `changed_meanwhile`; the next one is whole.
-- [ ] A rotation that goes on after its clinic was closed leaves no webhook at Gallabox, or says which connection has one.
+- [x] A reminder and a staff answer taken just before the freeze are not sent after it.
+- [x] The same in a maintenance; when the clinic opens again each goes out once. (An offboarding cannot be cancelled after its request, so "sent later" exists only here.)
+- [x] The export waits for a call under way and holds how it ended; a killed worker does not block it for ever.
+- [x] Work that is taken up again, or that comes, runs and ends while the export is written, makes it end `changed_meanwhile`; the next one is whole.
+- [x] A rotation that goes on after its clinic was closed leaves no webhook at Gallabox, or says which connection has one.
 
 **Isolation audit of `18327815` (2026-12-24): safe to merge, three low findings, all closed:** the end check of a closing clinic's export asks for work that may run while offboarding, not in maintenance; the removal of old
 webhook signing keys says it is harmless beside an export (no export holds a key); an item that cannot be found counts as held (no test: the send path already stops earlier when its claim is gone). The daily clearing of raw messages of a moved clinic keeps `counts`: PADR-100 point 3 decided so.
@@ -2140,6 +2140,9 @@ Now it asks before the new webhook is made and again once its id is saved: is th
 
 **M12-28-F1 Unite changes ask for the clinic's state before the call.** Status: to do. **Due before `writesEnabled` is switched on for any clinic.** A worker that holds a change across a freeze, a maintenance or a suspension would
 still make, move or cancel an appointment in Unite. Repair: the shared lifecycle lock and `heldNow` in the transaction that saves `submitting`, before each of the calls in `src/platform/unite/write.ts`, with a test like the ones above.
+
+**Tests:** `test/offboarding-reminders.test.ts` (6) and `test/messaging-templates-fixes.test.ts` (two new cases). Each repair was taken out once: eleven deliberate breaks, each turned the test meant for it red.
+`test/offboarding-outside.test.ts` had to change: where a connect worker stands still, the export now waits for it, and the test asserts that wait.
 
 Reviewers: isolation-auditor, independent-reviewer.
 
