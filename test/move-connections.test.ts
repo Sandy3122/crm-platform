@@ -715,6 +715,9 @@ describe('refused before anything is released', () => {
     await root.query('update platform.tenant set move_loaded_at = null where id = $1', [to]);
     expect(await codeOf(release(c, to))).toBe('move_unfinished');
     expect(await codeOf(connect(c, to))).toBe('move_unfinished');
+    expect(await codeOf(connectUnite(deps, { ...step(c, to), keys: [], newKeys: false }))).toBe(
+      'move_unfinished',
+    );
     await root.query('update platform.tenant set move_loaded_at = $1 where id = $2', [clock.now(), to]);
 
     // wrong keys: refused, removed again, and the row that named them is ended

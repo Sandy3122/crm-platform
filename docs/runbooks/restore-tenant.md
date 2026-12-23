@@ -297,6 +297,9 @@ connections; the dry run prints them.
    - `bound`, with visits that `can come a second time`: one of the visit's people was erased, nobody is in it, or it got its link after the export. Give the
      list to the clinic.
 
+   It reads the export that was loaded, so it works only after a move that said "Done" (`move_unfinished` before). `move_export_unknown`: run the same move again.
+   `export_mismatch`: the files of that export are damaged; get them back, or go on without Unite as under "Still NOT bound".
+
    Then run `read-unite` (2b). If that says the credential was refused, run this step again with `--keys --new-keys`.
 2. `prepare-keys --keys --confirm`: stores and checks the WhatsApp keys and the Page token of the new tenant. The old clinic keeps everything.
    Do this well before step 3.
