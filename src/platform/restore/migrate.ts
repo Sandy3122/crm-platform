@@ -12,6 +12,7 @@ import type { Database, TenantTx } from '../db/index.ts';
 import { type FeedEntityType, recordChanges } from '../feed/index.ts';
 import { isUuid } from '../ids.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import type { RestoreSink } from './core.ts';
 
 const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
 const BATCH = 500;
@@ -24,6 +25,11 @@ export interface DataMigrationStep {
   /** the entity code of the loaded rows it upgrades (an entity type with a change-feed type) */
   entity: string;
   feed: FeedEntityType;
+  /**
+   * The OTHER entity codes whose rows `apply` reads; [] when it reads only the rows it is given. Each must load in an
+   * earlier stage: a later one is not there yet, and the step would upgrade by half the data without an error.
+   */
+  reads: readonly string[];
   /**
    * Upgrades the given rows in the caller's tenant transaction and returns the id and NEW version of every row it
    * changed (a row it leaves alone is not returned, so it gets no feed entry). It runs in the transaction that inserted
@@ -58,6 +64,21 @@ export function dataMigrationsFor(
   steps: readonly DataMigrationStep[] = registeredSteps,
 ): DataMigrationStep[] {
   return check(steps).filter((s) => exportSchema < s.since && s.since <= targetSchema);
+}
+
+/** Before the first write: each step upgrades an entity type that is loaded, and reads only what is loaded before it. */
+export function checkStepOrder(steps: readonly DataMigrationStep[], sinks: readonly RestoreSink[]): void {
+  for (const step of steps) {
+    const own = sinks.find((s) => s.entity === step.entity);
+    if (!own?.feed || own.feed !== step.feed) throw new Error(`data step ${step.name}: entity not loaded`);
+    for (const entity of step.reads) {
+      const read = sinks.find((s) => s.entity === entity);
+      if (!read || read.stage >= own.stage)
+        throw new Error(
+          `data step ${step.name}: ${entity} must load in an earlier stage than ${step.entity}`,
+        );
+    }
+  }
 }
 
 export interface DataMigrationDeps {

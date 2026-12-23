@@ -74,7 +74,7 @@ import {
   RestoreRefused,
   type RestoreSink,
 } from './core.ts';
-import { applyStep, type DataMigrationStep, dataMigrationsFor } from './migrate.ts';
+import { applyStep, checkStepOrder, type DataMigrationStep, dataMigrationsFor } from './migrate.ts';
 import { closeMoveSource, type DiscardOutbox, refuseWorkInFlight, type SourceEnded } from './moved-source.ts';
 import { loading, namingWaits } from './waited.ts';
 
@@ -451,10 +451,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   // every kind a rebuild may queue, and every data step's entity, are checked before the first write: a run never
   // stops between its last batch and its marker for something the composition root forgot
   for (const rb of rebuilds) for (const k of rb.kinds) deps.registry.get(k);
-  for (const step of steps) {
-    const sink = sinks.find((x) => x.entity === step.entity);
-    if (!sink?.feed || sink.feed !== step.feed) throw new Error(`data step ${step.name}: entity not loaded`);
-  }
+  checkStepOrder(steps, sinks);
   // a row may carry only its entity's exported columns (never tenant_id or anything else): checked before any write
   for (const sink of sinks) {
     if (!sink.columns) continue;
