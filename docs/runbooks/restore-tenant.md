@@ -187,6 +187,8 @@ connections; the dry run prints them.
   `end-maintenance` counts again and prints the list: do its dry run early.
 - `another clinic had a Page until ...`: a third clinic of this platform had the Page during the gap. The first sweep brings only leads made after that time,
   because the ones before may be the other clinic's. Get your clinic's leads of the gap from Meta by hand.
+  `a Page was last held by another clinic that is itself being moved`: the same, but the time is when this tenant connected the Page.
+- `... matches nothing` at `--accept-left-behind`: the id is mistyped, or that connection was released after all. Compare it with the ids of the refusal.
 - `maybe a person who was erased`: such a lead has no Inquiry in the old clinic any more. The first sweep can bring that person back until M12-02f
   is built. Check the new leads after the opening and erase that person again.
 - `NOT released: the provider did not confirm`: the number is still the old clinic's here, but **it may already have lost its webhook, and then nobody

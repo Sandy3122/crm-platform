@@ -364,7 +364,7 @@ Choices made while building:
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02e Release the source's WhatsApp number and Meta Page during a move
-Status: in review 2026-12-23 (Claude Code; branch `m12-02e-release-connections`; no migration; reviewed twice, 12 and then 4 findings fixed, last re-check open) · Depends on: M12-02b · Migration: no · Decisions: PADR-021, 031, 041, 045, 048, 081
+Status: done 2026-12-23 (Claude Code; branch `m12-02e-release-connections`; no migration; isolation audit and independent review passed) · Depends on: M12-02b · Migration: no · Decisions: PADR-021, 031, 041, 045, 048, 081
 Built after 02b and before 02c: 02c needs an active sending connection in the target.
 Why: one number or Page has one active route in the whole platform (`route_active_unique`, 000010 56). A marked source keeps it until
 offboarding step 5, so the target answers `channel_unavailable` or `page_unavailable` and the clinic has no WhatsApp.
@@ -422,7 +422,9 @@ Limits:
   leads of the 48 hours before from Meta by its first sweep. Fixed: when another clinic had the Page, the sweep starts at the end of that clinic's last
   connection. While that clinic is itself in a move, or released the Page for one in the last 48 hours, it starts at the own connect: its leads of the gap
   are still its own. All tenants linked by moves, cancelled ones too, are one clinic. The tool counts with this same function. The target of a move whose Page
-  a third tenant had in the gap does not get the leads made before that ended; the tool says until when. (C "one clinic over several moves", three tests, and
+- **An ordinary clinic can miss leads too:** when it connects a Page that was last held by a clinic in a move (or one that released it for a move in the last
+  48 hours), its first sweep starts at its own connect. Leads made while nobody had the Page are left out, and nobody is told: they may be the other clinic's.
+- The opening reads what the old clinic still has just before the leads made before that ended; the tool says until when. (C "one clinic over several moves", three tests, and
   "a Page another tenant claims after the release")
 - The opening reads what the old clinic still has just before the lock of the new one. It can only get less: a moved clinic cannot connect anything.
 - A send whose worker died is waited for only until its lease ends (about 20 minutes).
@@ -433,14 +435,15 @@ Limits:
   runs, which took 47 seconds before the address was blocked and 8 after. Prevented now for every test: `test/support/network-guard.ts`, loaded by
   `vitest.config.ts`, refuses each connection and name lookup that is not to this machine or the test PostgreSQL, also in the Node
   processes a test starts (`test/network-guard.test.ts`). Not covered: programs that are not Node, worker threads, the browser suite.
-  **An older case, found by the first full run with the guard:** `test/m4-composition.test.ts` ("a worker without the connection dependencies") built its
-  worker without the local fake, and that worker also took a reply that an earlier test had queued. So it asked `server.gallabox.com` to **send a
-  WhatsApp message**: `POST /devapi/messages/whatsapp`, text "Welcome.", to +971 50 000 0102, a made-up number that has the form of a real one. The
-  key pair (`comp-2-key-synthetic`, `comp-2-secret-synthetic`) and the channel (`chan-comp-2`) are made up too, so Gallabox should have refused it; we did not see its answers.
-  The file and the code it runs were like this from commit `d0804d5a` (2026-11-23), so very probably every full run with a network did it since, on
-  developer machines and in GitHub. A run could try up to four times, because a refused key is tried again. Fixed: the worker gets the fake.
+  **An older case, found by the first full run with the guard.** Since commit `d0804d5a` (2026-11-23) the test `test/m4-composition.test.ts` very
+  probably sent a WhatsApp send request to the live address of the provider on every full run with a network, on developer machines and in GitHub,
+  up to about four times in a run. The keys and the recipient in it were made up. Nobody saw the answers. The cause: one worker in the test was
+  built without the local fake and took a reply that an earlier test had queued. It uses the fake now, and the guard blocks such a call.
   **A run now fails at its end** when a test was refused by the guard and did not announce it (`expectRefused`), also when the program swallowed the error.
 - Not verified with the providers: whether Gallabox shows or sends later the messages of the gap, whether a Page token survives the disconnect.
+Follow-up **M12-02e-F1, three more tests without a local fake** (not built; needs nothing from the owner): `test/m5-composition.test.ts` 46,
+`test/m6-notice-wiring.test.ts` 42 and `test/unite-erasure-composition.test.ts` 99 build a worker with a secret store and no fake address for WhatsApp. None makes
+a call today, and the guard would block it and fail the run. Give each the fake. The composed worker also has no setting for a fake Meta address.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02h A load that stopped is finished by the next run
