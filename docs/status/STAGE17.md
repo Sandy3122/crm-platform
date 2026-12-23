@@ -1264,7 +1264,7 @@ Owner decisions recorded:
     All JavaScript is 557.8 kB of the 560 kB limit (entry 91.4 kB); the limit and the measuring were not changed. To fit, `vite.config.ts` has one chunk group for small shared modules. **The price:** the start page's real first
     load grows by about 7 kB (242.4 to 249.8 kB), the team page by about 10 kB, and only 2.2 kB of the 560 kB is left, so M12-25b (a new screen) needs room. **For the owner (a proposal, not built):** check the real first load
     of the start page instead of the entry file. Recommended: yes, before M12-25b.
-119. **M12-25 done 2026-12-23 (branch `m12-25-partner-role-and-client-screen`, no migration; isolation audit and its re-check passed).** Split: the
+119. **M12-25 done 2026-12-23 (branch `m12-25-partner-role-and-client-screen-2`, no migration; isolation audit and its re-check passed).** Split: the
     screen is the new task M12-25b, and M12-20 waits for both. A clinic can give a partner's program the ready role "Partner program": it reads Contacts,
     Companies, Inquiries, conversations (never a message text) and the feed, keeps its own webhook endpoints and changes nothing. The coordinator's choices, not the
     owner's: no Deals and no tasks; a program is not given a role with sensitive, health or clinical fields, and such a field is not switched on for a role it holds (one given earlier stays until it is taken away); a person never gets this

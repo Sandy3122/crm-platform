@@ -1523,7 +1523,7 @@ Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, wi
 Reviewers: independent-reviewer, proof-runner.
 
 ## M12-25 A ready role for partner programs
-Status: done 2026-12-23 (Claude Code; branch `m12-25-partner-role-and-client-screen`; no migration; isolation audit and its re-check passed) · Depends on: M12-11, M12-13, M12-18 · Migration: no · Decisions: PADR-040, 043, 044, 092, 096, 099
+Status: done 2026-12-23 (Claude Code; branch `m12-25-partner-role-and-client-screen-2`; no migration; isolation audit and its re-check passed) · Depends on: M12-11, M12-13, M12-18 · Migration: no · Decisions: PADR-040, 043, 044, 092, 096, 099
 Added by the coordinator on 2026-12-23, after the review of M12-18, and split the same day: this task is the backend, the screen is M12-25b.
 **Every choice below marked (C) is the coordinator's, not an owner's answer.**
 What it is: the role template "Partner program" with `changes.view`, `webhooks.manage`, `contacts.view`, `companies.view`, `inquiries.view` and
