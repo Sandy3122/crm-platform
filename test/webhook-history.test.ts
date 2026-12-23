@@ -357,6 +357,7 @@ describe('replay', () => {
     const s = await side();
     const e = await rig.endpoint(s, one);
     await rig.change(s, 1, { entityId: crypto.randomUUID() }); // a type it may view, a record it cannot read
+    clock.advance(1_000); // two fan-outs of one moment have no order between them
     await rig.change(s);
     await rig.drain('c');
     expect(one.hits).toHaveLength(1);
