@@ -715,12 +715,13 @@ export class WorkerPool {
    * (`dropWaiting`) has no copy without a key, and a chain that arms its own successor never becomes two.
    *
    * Only items that stand for the same work are merged: the same reference, person and Location, for a kind with
-   * `suspendedByItem` the same answer to suspension, and a kind without `deleteWithheldResult` (its deleter cannot tell the result of the one from that of the other). Otherwise
-   * the kind's dedupe key is wrong, a code defect: `item` ends `dead` with `key_clash`, for its dead-letter owner, and the
-   * waiting item is not touched. Never dropped in silence, and nobody is handed work another person asked for. The rights
-   * to run in maintenance and while offboarding add up: only a clinic that was moved out gives them to a single item, and
-   * without them the merged item would be held for ever. Where the kind answers for suspension, its answer of today holds: two
-   * items differ there only because a release changed that answer in between, which is no defect of the key.
+   * `suspendedByItem` the same answer to suspension, and a kind without `deleteWithheldResult` (its deleter cannot tell
+   * the result of the one from that of the other). Otherwise the kind's dedupe key is wrong, a code defect: `item` ends
+   * `dead` with `key_clash`, for its dead-letter owner, and the waiting item is not touched. Never dropped in silence,
+   * and nobody is handed work another person asked for. The rights to run in maintenance and while offboarding add up:
+   * only a clinic that was moved out gives them to a single item, and without them the merged item would be held for
+   * ever. Where the kind answers for suspension, its answer of today holds: two items differ there only because a
+   * release changed that answer in between, which is no defect of the key.
    */
   async #mergeWaiting(
     tx: TenantTx,
