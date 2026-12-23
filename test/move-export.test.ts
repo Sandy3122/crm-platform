@@ -552,21 +552,26 @@ describe('what a move accepts', () => {
       [clock.now(), VISITS],
     );
     // the database knows the old clinic; what is loaded after this it does not know, and no background analyze may tell it
-    for (const name of [
-      'platform.booking',
-      'platform.booking_attendee',
-      'platform.booking_resource',
-      'iam.service_relationship',
-    ])
-      await root.query(`alter table ${name} set (autovacuum_enabled = false)`);
-    await root.query('analyze');
-
-    await close(w.tenantId);
-    const exportId = await ready(w);
-    const to = await newTarget('second-run-to');
+    const background = async (on: boolean) => {
+      for (const name of [
+        'platform.booking',
+        'platform.booking_attendee',
+        'platform.booking_resource',
+        'iam.service_relationship',
+      ])
+        await root.query(
+          `alter table ${name} ${on ? 'reset (autovacuum_enabled)' : 'set (autovacuum_enabled = false)'}`,
+        );
+    };
     // the limit of the running product, not the longer one of the other tests
     const db = new Database({ ...t.config, statementTimeoutMs: 5000 });
     try {
+      await background(false);
+      await root.query('analyze');
+
+      await close(w.tenantId);
+      const exportId = await ready(w);
+      const to = await newTarget('second-run-to');
       const again = () =>
         moveTenant(
           { db, clock, registry, files: rig.files },
@@ -589,6 +594,7 @@ describe('what a move accepts', () => {
       expect(await treated()).toEqual(after);
     } finally {
       await db.close();
+      await background(true); // for the tests after this one
     }
   }, 120_000);
 

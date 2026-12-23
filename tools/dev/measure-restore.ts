@@ -146,7 +146,8 @@ try {
        from generate_series(1, $2::int) i`,
     [tenant, visits],
   );
-  // no background analyze of what the move loads: whether one comes in time is chance
+  // no background analyze of what the move loads: whether one comes in time is chance. Never put back: this database is made for
+  // the measurement and removed at the end
   for (const name of [
     'platform.booking',
     'platform.booking_attendee',
