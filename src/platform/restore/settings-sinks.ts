@@ -70,6 +70,9 @@ const watching = (prefix: string): Pick<RestoreSink, 'evenWithoutRows' | 'readSo
   readSource: (tx, exportRows) => changesSince(tx, { move: false, exportRows }, prefix),
 });
 
+/** what a tenant without a row asks for: the code by e-mail (platform.tenant_sign_in_policy) */
+const NO_SIGN_IN_RULE: readonly string[] = ['email_otp'];
+
 /**
  * The sign-in rule. The audit log says which rule the clinic chose last. When that one is not here (it was lost, and the export
  * holds none or an older one), it is listed: nothing writes a rule from the audit log.
@@ -96,7 +99,7 @@ function signInPolicySink(): RestoreSink {
       if (!Array.isArray(chosen)) return loaded;
       const r = await sql<{ methods: string[] }>`
         select required_methods::text[] as methods from platform.tenant_sign_in_policy`.execute(tx.db);
-      const live = r.rows[0]?.methods ?? [];
+      const live = r.rows[0]?.methods ?? NO_SIGN_IN_RULE;
       if (live.length === chosen.length && live.every((m) => chosen.includes(m))) return loaded;
       const code = r.rows.length === 0 ? 'sign_in_policy_lost' : 'sign_in_policy_older';
       return { ...loaded, attention: { ...loaded.attention, [code]: { count: 1, ids: [] } } };
