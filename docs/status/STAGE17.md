@@ -1230,4 +1230,5 @@ Owner decisions recorded:
     **Found:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, so the feed and webhooks cannot be used by a
     partner before M12-25. **Open finding for the isolation-auditor, older than this task:** `shared` on a phone or e-mail counts held Contacts and Contacts outside
     the caller's Locations too, so a client limited to a Location learns one bit (somebody else has this number) about records it cannot see
-    (`listContactPoints`, `src/modules/contact/commands.ts`). Owner: limits per plan (PADR-013, 022) are not built.
+    (`listContactPoints`, `src/modules/contact/commands.ts`). Owner: limits per plan (PADR-013, 022) are not built. Owner's yes wanted before the first
+    partner: seven lines in `api/oasdiff-ignore.txt`, so that the contract may say `keys` can be empty (`docs/build/TASKS-M12.md`, item 6). Recommended: yes.

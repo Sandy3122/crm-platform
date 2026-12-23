@@ -120,6 +120,19 @@ of a real person who wrote on WhatsApp is not complete.
 | 3 | Send `erased`, `merged` and `removed_from_scope` (id only) also to clients limited to a Location | M12-11, last step (yes, 2026-12-22) | PADR-043 says entries a client cannot see are skipped; this is an exception to it. Without it such a partner is never told to delete its copy. Everything else in M12-11 goes on |
 | 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | 556.6 kB is used. The task first makes room |
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
+| 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
+
+The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
+
+```
+GET /v1/webhook-endpoints the `data/items/keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints the `endpoint/keys` response property's minItems was unset from `1` for the response status `201`
+GET /v1/webhook-endpoints/{id} the `keys` response property's minItems was unset from `1` for the response status `200`
+PATCH /v1/webhook-endpoints/{id} the `keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints/{id}/enable the `keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints/{id}/previous-key/revoke the `keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints/{id}/rotate-key the `endpoint/keys` response property's minItems was unset from `1` for the response status `200`
+```
 
 No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change check already runs in GitHub CI.
 
@@ -1275,7 +1288,7 @@ place, `docs/api/README.md`; the build reads it from there.
 After the independent review (2026-12-23): every guide with a read loop says when to delete a copy, and that 404, 410 and 301 are answers;
 the runbook no longer names a screen that does not exist, and `register-client.mjs` registers a client as the signed-in administrator
 (tested against a real sandbox); the changelog rule refuses a missing snapshot, a reworded old point and a snapshot written by hand;
-`WebhookEndpoint.keys` may be empty; the sample client signs with all three kinds of keys; the build checks the page before it writes it.
+the texts say that `WebhookEndpoint.keys` is empty for a disabled client (its schema still says at least one key: owner item 6); the sample client signs with all three kinds of keys; the build checks the page before it writes it.
 **Found, open:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, and no route or screen makes a role. So
 a partner at a real clinic or sandbox cannot use the change feed or webhooks today: M12-25 must solve it.
 **Found, open, older than this task (for the isolation-auditor):** `shared` of a phone or e-mail also counts held Contacts and Contacts
@@ -1338,17 +1351,27 @@ another Contact, and the feed has no entry for that.
 Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
 Reviewers: independent-reviewer, proof-runner.
 
-## M12-25 Register a service client in the settings
+## M12-25 Register a service client in the settings, with a ready role for partner programs
 Status: todo · Depends on: M12-15 and its bundle result · Migration: no (expected) · Decisions: PADR-044, 092, 096, 070
 Added by the coordinator on 2026-12-23, after the review of M12-18. This is the coordinator's choice, not an owner's answer.
 **Needed before the first real partner.** Today only `docs/api/samples/register-client.mjs` can register a client, and it needs a command line.
 Steps: run `modern-web-guidance` first. Settings, then Developers: the list of clients; register one with its public key; its rights and
 Locations; change the key; end the old key; disable. The routes are there (`/v1/service-clients`). A second factor is asked for where
-the routes want one. Decide first how a client gets `changes.view` and `webhooks.manage`: no ready role holds them and no route makes a
-role (found in M12-18). Recommended: one more ready role for partner programs that only reads; it may need an operator backfill for clinics that exist.
+the routes want one.
+**Required part: a ready role for partner programs**, before M12-20. Today no role a clinic can give to a client holds `changes.view` or
+`webhooks.manage`, and no route makes a role (found in M12-18), so no partner can use the feed or webhooks.
+- One more entry in `src/platform/policy/role-templates.ts`, with least rights: `changes.view` and the view rights of the feed's record types
+  (`contacts.view`, `companies.view`, `inquiries.view`, `deals.view`, `tasks.view`, `conversations.view`). No right to change records, and
+  no `health_data.view`, `sensitive_data.view`, `clinical_record.view` or `revenue.view`.
+- `webhooks.manage` only if the owner's limits for a client allow it. The list of 2026-12-21 (`CLIENT_FORBIDDEN_PERMISSIONS`) does not forbid it
+  today; check that and PADR-092 and PADR-099 first. If it may not be in the role, a staff member adds the endpoint for the client.
+- Clinics that exist get the role through the operator backfill (dry run first, operator and ticket, audited). A role a clinic
+  made with the same name is not touched, only reported.
 - [ ] An administrator registers a client with a public key and sees the client id; a private key is refused before it is sent.
-- [ ] A client can be given `changes.view`, `webhooks.manage` and view rights without any right to change records, for the whole clinic or
-  for single Locations; what it may do is shown before it is saved.
+- [ ] A client registered the ordinary way (the screen's calls, the ready role, no direct database write) reads the feed and gets a webhook
+  endpoint: it makes one itself, or staff make it if the role may not hold `webhooks.manage`. It cannot change a record. (test)
+- [ ] A new clinic and a new sandbox have the role; the backfill gives it to existing ones once, and leaves a role of the same name alone. (test)
+- [ ] The role can be given for the whole clinic or for single Locations; what it allows is shown before it is saved.
 - [ ] Changing the key, ending the old one and disabling work, each with its warning; an old second factor asks for a new code.
 - [ ] Without `service_clients.manage` the page shows no data and no button works; another clinic's client answers 404.
 - [ ] No key material in page titles, addresses, browser storage or logs. All JS stays within the bundle limit.
