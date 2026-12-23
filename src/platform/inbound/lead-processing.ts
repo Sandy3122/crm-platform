@@ -150,15 +150,17 @@ export async function processMetaLead(
     // A lead with no usable phone or e-mail is not dropped: it goes to the clinic's dead letters (the pointer stays,
     // the lead can be read again), never `done` with nothing made (isolation review M1)
     if (result.outcome === 'not_identified') return dead('lead_not_identified');
-    // what the lead made, counted on the entry (ids and a code only, isolation review M3)
-    await tx.db
-      .updateTable('inbound.inbox')
-      .set({ lead_outcome: result.outcome })
-      .where('id', '=', pointer.entryId)
-      .execute();
+    // what the lead made, counted on the entry (ids and a code only, isolation review M3); a lead that was already here made
+    // nothing, and its unmapped answers were listed the first time
+    if (result.outcome !== 'already_here')
+      await tx.db
+        .updateTable('inbound.inbox')
+        .set({ lead_outcome: result.outcome })
+        .where('id', '=', pointer.entryId)
+        .execute();
     // Unmapped answers are listed for the admin. Raw values are kept only with a Contact (so an erasure can find and
     // remove them); without one only the field and the reason are kept (counts); an erased person's lead keeps nothing.
-    if (result.outcome !== 'erased')
+    if (result.outcome !== 'erased' && result.outcome !== 'already_here')
       await recordUnmapped(tx, {
         source,
         formId: lead.formId,
