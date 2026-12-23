@@ -212,7 +212,7 @@ async function main() {
       const limited = shown.some((g) => g.scope_type !== 'tenant');
       let place = { scope_type: 'tenant' };
       if (LOCATION) {
-        const found = places.find((l) => l.id === LOCATION || l.name === LOCATION);
+        const found = places.find((l) => l.id === LOCATION) ?? places.find((l) => l.name === LOCATION);
         if (!found)
           throw new Error(`no Location "${LOCATION}". There are: ${places.map((l) => l.name).join(', ')}`);
         place = { scope_type: 'location', location_id: found.id };
