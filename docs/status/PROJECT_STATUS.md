@@ -84,8 +84,8 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-22 | The background worker keeps running when the database refuses one result (found in a review) | B | Done 2026-12-23 |
 | M12-24 | Background work starts on time again after a large backlog, and a worker that cannot take work says so | B | Done 2026-12-23 |
 | M12-25 | A ready role for partner programs, so a partner can use the change feed and webhooks | B | Done 2026-12-23 |
-| M12-25b | Settings: list of a partner's programs, stop an old key, disable (the registering form waits: M12-25c) | B | Done 2026-12-23 in a smaller cut. Registering, a new key and a role are done with our program until M12-25c |
-| M12-25c | Register a partner's program on the screen (needs room in the page-size limit) | B | To do; waits for the owner's answer on the 560 kB limit |
+| M12-25b | Settings: list of a partner's programs, stop an old key, disable | B | Done 2026-12-23 in a smaller cut; the registering form came with M12-25c |
+| M12-25c | Register a partner's program on the screen, give it a new key or other roles | B | Built 2026-12-23, in review. The owner raised the JavaScript limit to 570 kB the same day (564.65 kB used) |
 | M12-26 | Two runs of the sandbox command at once: the second address is refused (a chance failure on main) | C | Done 2026-12-23 |
 | M12-27 | "Shared" on a phone number counts only the contacts you may see (privacy, found in a review) | B | Done 2026-12-23 (isolation audit: safe to merge) |
 | M12-20 | Exit: partner test end to end, proofs, review, release | — | In progress: the partner test is done (2026-12-23); the rest is to do |
@@ -105,7 +105,6 @@ owner's settings.
 | Erasing a person leaves their raw WhatsApp messages in the incoming store | Built (M12-21, done). After the deployment, when no old copy of the app runs, run `npm run ops:clear-erased-messages` once for people erased earlier | Operator, after the deployment |
 | How long to keep raw Meta lead ads and website form entries | WhatsApp messages are cleared after 30 days (owner, 2026-12-22); these two are kept for good today. Recommended: 30 days | Owner |
 | First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store | Owner |
-| Registering a partner's program needs a command line | A clinic without somebody who can use one has no safe way until the form is on the screen (M12-25c, which waits for the owner's answer on the 560 kB limit) | Owner, then build |
 | Give older clinics and sandboxes the role "Partner program" | Run `tools/ops/backfill-role-templates.ts` once, dry run first (`docs/runbooks/partner-sandbox.md` section 6) | Operator, after the deployment |
 | May a partner see Deals and tasks, and may a program ever see sensitive, health or clinical fields? | Both are closed today by the coordinator's choice, not the owner's. Recommended: keep the second closed for good; open the first when amounts and free text have rights of their own | Owner |
 | The patient's name in a list of conversations, for partners | A rename is not told in the change feed, so a partner that saves the name keeps the old one. The guide warns, and our sample does not save it. Recommended: leave it so until a partner needs the name there (`docs/build/TASKS-M12.md`, "Needs the owner's yes", item 9) | Owner |
@@ -121,7 +120,7 @@ owner's settings.
 | No move of a real clinic before M12-02f is merged | A person erased in the old clinic could come back in the new one | Build, then operator |
 | Go-live settings: SMTP mail, identity keys, operator issuers | Set at deployment; production refuses to start without some of them | Owner |
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
-| Web bundle size | 556.6 of 560 kB at the M11 close; new screens may cross the limit | Build |
+| Web bundle size | 564.65 of 570 kB after M12-25c (the owner raised the limit from 560 kB on 2026-12-23); only 5 kB is left | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
 unowned failure. Details: `docs/status/PROOFS.md`.
