@@ -495,6 +495,7 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
     expect(await refusal(freezeTenant(t.db, { tenantId, ...OPS, clock }))).toBe('out_of_order');
     // M12-02f: this clinic was itself moved here once, so it holds an erasure of an earlier clinic; it goes with the tenant
     const at = clock.now().toISOString();
+    const keepUntil = new Date(clock.now().getTime() + 30 * DAY).toISOString();
     await t.db.withTenant(tenantId, (tx) =>
       addErasureCopies(tx, undefined, [
         {
@@ -503,7 +504,7 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
           record_id: uuidv7(),
           related_ids: [],
           erased_at: at,
-          keep_until: at,
+          keep_until: keepUntil,
           prints: [
             { kind: 'phone', print: '5e'.repeat(32), key_version: 1, key_owner: uuidv7(), created_at: at },
           ],

@@ -9,6 +9,9 @@ step of their own, `set-up-reminders` (3), and why the clinic does not open befo
 
 - **People the old clinic erased stay erased in the new one** (M12-02f). The move copies the record of them; the first opening checks it once more
   (`erasures_not_copied`, step 2). Erase nobody in the old clinic while a move is under way, if it can wait until the new clinic is open.
+- **A move, `read-unite` after it and the first opening: only when every running copy of the API and the workers has the build that needs database schema 81.** An
+  older copy looks for erased people under the clinic's own key only, and misses the ones a move brought, without any error.
+  Clinics moved and opened before schema 81 are not filled in later. There are none but test clinics in development.
 - A finished export of the clinic (its id), the tenant id, your operator handle and the ticket (`OPS-1234`). Run on an
   operations host with the API's `CRM_DB_*` and file storage settings.
 - Stop what caused the damage first. Then put the clinic in maintenance (for a move: both the old and the new tenant). A
