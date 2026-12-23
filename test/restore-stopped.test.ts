@@ -1064,7 +1064,8 @@ describe('the connections that only hold history (M12-04)', () => {
     expect(new Set(freeText.rows.map((r) => r.free_text_default)).size).toBe(
       report.attention.field_default_differs || report.attention.field_default_stricter ? 2 : 1,
     );
-    // no group arrived in part: every row of the old clinic is looked for by its key, without an exception for what the new one had
+    // no group arrived in part: every row of the old clinic is looked for by its key, without an exception for what the new one had.
+    // An audit row cannot keep its id in a move: the id alone is the key, across all tenants. So the load derives a new one from the new
     // clinic and the old id (auditSink), and each old row is looked for by that. Only `tenant.moved_out` is left out: the move itself
     // writes it in the old clinic, after the export
     const auditRows = (

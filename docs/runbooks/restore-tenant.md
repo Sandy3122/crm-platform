@@ -285,7 +285,7 @@ connections; the dry run prints them.
    - `NOT bound`: these visits hold the Location back. **Still NOT bound** after the second move, with the same visits? Do not go round again: no move ties
      them. Go on without this Location: at the opening accept it with `--accept-not-on-unite <location id>`; its coming visits stand on the call list. When the
      last of the printed visits is over, the clinic binds the Location in its settings. Visits that staff book there meanwhile hold the settings back in the
-     same way, until they are over too: so agree with the clinic on a day from which it books nothing new there. Tell the clinic before that the printed
+     same way, until they are over too: so agree with the clinic that new visits of this Location are entered only in Unite; they come here once it is bound. Tell the clinic before that the printed
      visits come a second time then, without a message to a patient.
    - `bound`, with visits that `can come a second time`: one of the visit's people was erased, nobody is in it, or it got its link after the export. Give the
      list to the clinic.
