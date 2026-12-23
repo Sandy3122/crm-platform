@@ -64,6 +64,8 @@ export async function fanOutChanges(
       join iam.service_client sc on sc.tenant_id = e.tenant_id and sc.id = e.service_client_id
      where c.seq > ${range.after.toString()}::bigint and c.seq <= ${range.through.toString()}::bigint
        and c.origin <> all(${[...NON_EVENT_ORIGINS]}::text[])
+       -- a range that is done again later: an endpoint made after the entry was numbered gets nothing for it (a minute for clocks)
+       and e.created_at <= c.sequenced_at + interval '1 minute'
        and e.deleted_at is null and e.state in ('healthy', 'failing') and sc.status = 'active'
      order by c.seq`.execute(tx.db);
   if (wanted.rows.length === 0) return 0;
