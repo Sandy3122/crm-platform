@@ -52,6 +52,8 @@
     "api:lint": "redocly lint api/openapi.yaml",
     "api:bundle": "redocly bundle api/openapi.yaml -o dist/openapi.json",
     "api:types": "openapi-typescript api/openapi.yaml -o src/platform/http/api-types.gen.ts && openapi-typescript api/openapi.yaml -o apps/web/src/api/schema.gen.ts",
+    "api:docs": "node tools/api-docs/build.ts",
+    "api:changelog": "node tools/api-docs/renew-changelog.ts",
     "security:audit": "npm audit --audit-level=high",
     "ci": "node tools/ci-local.ts"
   },
