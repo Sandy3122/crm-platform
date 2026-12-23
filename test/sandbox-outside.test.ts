@@ -111,6 +111,18 @@ describe('the database', () => {
     await expect(c(sandbox, (tx) => whatsapp(tx, forced.waRoute))).rejects.toMatchObject(no);
     await expect(c(sandbox, (tx) => page(tx, forced.pageRoute, forced.pageId))).rejects.toMatchObject(no);
     await expect(t.db.withTenant(sandbox, unite)).rejects.toMatchObject(no);
+    // the requests, as the role that writes them: the worker calls the provider before any connection row exists
+    const request = (tx: TenantTx) =>
+      sql`insert into inbound.connection_request (kind, idempotency_key, secret_ref, provider_account_id, provider_channel_id, created_at,
+            updated_at)
+          values ('connect', ${uuidv7()}, ${secretRef()}, 'acc', 'chan', now(), now())`.execute(tx.db);
+    const pageRequest = (tx: TenantTx) =>
+      sql`insert into inbound.meta_page_request (kind, idempotency_key, secret_ref, page_id, page_name, created_at, updated_at)
+          values ('connect', ${uuidv7()}, ${secretRef()}, '18009', 'Synthetic', now(), now())`.execute(tx.db);
+    for (const write of [request, pageRequest]) {
+      await expect(t.db.withTenant(sandbox, write)).rejects.toMatchObject(no);
+      await t.db.withTenant(clinic, write);
+    }
 
     await c(clinic, async (tx) => whatsapp(tx, await connectRoute(tx, 'gallabox', 'gb-y')));
     await c(clinic, async (tx) => page(tx, await connectRoute(tx, 'meta_leadgen', '18001'), '18001'));
@@ -181,7 +193,7 @@ describe('the code, with connection rows forced in as if the database had not re
     expect(opened).toHaveLength(2);
   });
 
-  it('drops every work kind that calls Unite or connects WhatsApp or Meta, before its handler', async () => {
+  it('drops every work kind that calls Unite or a provider, both connection requests too, before its handler', async () => {
     const { registry } = composeRuntime(t.db, clock);
     registerLeadAdsPagePorts(registry, { db: t.db, clock, logger, meta: undefined, secrets: undefined });
     const names = [
@@ -189,6 +201,11 @@ describe('the code, with connection rows forced in as if the database had not re
       'unite.write',
       'unite.watch',
       'messaging.connection_request',
+      'messaging.consent_mirror',
+      'messaging.template_sync',
+      'messaging.connection_health_check',
+      'messaging.connection_reconcile',
+      'messaging.connection_rotate',
       'leadads.page_request',
     ];
     for (const name of names)
@@ -196,6 +213,46 @@ describe('the code, with connection rows forced in as if the database had not re
         status: 'dropped',
         reason: 'sandbox_tenant',
       });
+  });
+
+  it('drops a queued send, with its text gone and no staff task, and a failed read leaves it queued', async () => {
+    const { registry } = composeRuntime(t.db, clock);
+    const send = registry.get('messaging.send');
+    const { wa } = await forceRows(sandbox);
+    const attempt = uuidv7();
+    await t.db.withTenant(sandbox, async (tx) => {
+      await sql`insert into inbound.message_attempt (id, connection_id, recipient_hash, category, status, created_at, updated_at)
+                values (${attempt}, ${wa}, ${'0'.repeat(32)}, 'transactional', 'queued', now(), now())`.execute(
+        tx.db,
+      );
+      await sql`insert into inbound.message_outbox (attempt_id, payload, expires_at) values (${attempt}, '{}', now())`.execute(
+        tx.db,
+      );
+    });
+    const left = () =>
+      t.db.withTenant(
+        sandbox,
+        async (tx) =>
+          (
+            await sql`select (select status || '/' || coalesce(error_code, '') from inbound.message_attempt where id = ${attempt}) as attempt,
+                           (select count(*)::int from inbound.message_outbox) as texts,
+                           (select count(*)::int from task.task) as tasks`.execute(tx.db)
+          ).rows[0],
+      );
+    const item = (inTenant?: WorkContext['inTenant']) => ({
+      ...ctx(sandbox, inTenant),
+      stillClaimedIn: async () => true,
+      details: async () => ({
+        refType: 'message_attempt',
+        refId: attempt,
+        membershipId: null,
+        correlationId: uuidv7(),
+      }),
+    });
+    await expect(send.handler(item(failing(sandbox)))).rejects.toThrow();
+    expect(await left()).toEqual({ attempt: 'queued/', texts: 1, tasks: 0 });
+    expect(await send.handler(item())).toEqual({ status: 'dropped', reason: 'sandbox_tenant' });
+    expect(await left()).toEqual({ attempt: 'failed/sandbox_tenant', texts: 0, tasks: 0 });
   });
 
   it('a kind that cannot be read stops the item with the database’s own error, never as a drop', async () => {
