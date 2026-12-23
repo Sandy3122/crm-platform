@@ -1,5 +1,6 @@
 // What a clinic needs before it opens after a move or a restore, for tests that are about something else.
 
+import { clearErasedContact } from '../../src/modules/contact/index.ts';
 import type { Clock } from '../../src/platform/clock/index.ts';
 import { type Database, sql } from '../../src/platform/db/index.ts';
 import { readExport } from '../../src/platform/export/index.ts';
@@ -49,9 +50,31 @@ export const moveEarlierExport: typeof moveTenant = async (deps, input) => {
   return moveTenant(deps, input);
 };
 
+/**
+ * M12-02f: the deletion jobs of the clinic's erasures, run to their end as the worker would have before the clinic closed. A move is refused
+ * without that (`erasure_unfinished`, tested with the real `moveTenant` in move-erasures.test.ts).
+ */
+async function deletionsDone(db: Database, tenantId: string): Promise<void> {
+  const open = await db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('platform.work_item')
+      .select(['id', 'ref_id'])
+      .where('kind', '=', 'contact.erasure')
+      .where('state', '=', 'ready')
+      .execute(),
+  );
+  for (const { id, ref_id } of open) {
+    await clearErasedContact(db, tenantId, ref_id as string);
+    await db.withTenant(tenantId, (tx) =>
+      tx.db.updateTable('platform.work_item').set({ state: 'done' }).where('id', '=', id).execute(),
+    );
+  }
+}
+
 /** That proof alone, for a test that compares the old clinic before and after a refused move: call it before the first look. */
 export async function proofOfEarlierExport(db: Database, from: string, exportId: string): Promise<void> {
   if ((await moveMarkOf(db, from))?.mode !== 'maintenance') return;
+  await deletionsDone(db, from);
   const at = await db.withTenant(from, async (tx) => {
     const x = await readExport(tx, exportId);
     if (!x || (await madeForThisStay(tx, exportId))) return null;

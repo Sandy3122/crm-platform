@@ -32,6 +32,7 @@ import {
 } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { Database, TenantTx } from '../src/platform/db/index.ts';
+import { exportFolder } from '../src/platform/export/core.ts';
 import { requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
@@ -940,6 +941,84 @@ describe('the first opening asks the old clinic once more', () => {
   }, 180_000);
 });
 
+describe('the deletion job of an erasure has not run', () => {
+  it('no export holds the number any more; one that others use, and one that wrote again, stay', async () => {
+    const c = await clinic('held job');
+    const [gone, shared, back, stranger] = [digits(), digits(), digits(), digits()];
+    const erased = [
+      await person(c, { phone: gone }),
+      await person(c, { phone: shared }),
+      await person(c, { phone: back }),
+    ];
+    await person(c, { phone: shared });
+    const consent = (key: string) =>
+      insert('inbound.whatsapp_consent', {
+        tenant_id: c.tenantId,
+        connection_id: c.connectionId,
+        contact_wa_id: key,
+        category: 'marketing',
+        granted: true,
+        evidence: 'staff',
+        recorded_at: clock.now(),
+      });
+    for (const key of [gone, shared, stranger]) {
+      await strangerWrites(c, key);
+      await consent(key);
+    }
+    for (const id of erased) await erase(c.tenantId, id);
+    clock.advance(2 * HOUR);
+    await strangerWrites(c, back);
+    await consent(back);
+    await root.query(
+      `update platform.work_item set not_before = $2 where tenant_id = $1 and kind = 'contact.erasure'`,
+      [c.tenantId, new Date(clock.now().getTime() + 48 * HOUR)],
+    );
+    const exportId = await takeExport(c);
+    // the rows are still in the clinic: the job is what deletes them
+    expect(await n('inbound.whatsapp_conversation', c.tenantId, `contact_wa_id = '${gone}'`)).toBe(1);
+    const manifest = (
+      await root.query('select manifest from platform.tenant_export where id = $1 and state = $2', [
+        exportId,
+        'done',
+      ])
+    ).rows[0].manifest;
+    const text = async (file: string) =>
+      (await files.get(c.tenantId, `${exportFolder(exportId, manifest)}${file}`)).toString('utf8');
+    for (const entity of ['whatsapp_conversations', 'whatsapp_consents']) {
+      const rows = (await text(`${entity}.jsonl`))
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l).contact_wa_id);
+      expect(rows.sort()).toEqual([shared, back, stranger].sort());
+    }
+    for (const f of manifest.files) expect(await text(f.name)).not.toContain(gone);
+  }, 60_000);
+
+  it('a move is refused before the old clinic is closed, in the dry run too, until the job has run', async () => {
+    const c = await clinic('held job and move');
+    const gone = await person(c, { phone: digits() });
+    await enter(c.tenantId);
+    const exportId = (
+      await exportForMove(
+        { db: t.db, clock, registry, files, permissions: catalogue },
+        { tenantId: c.tenantId, membershipId: c.memberId, confirm: true, ...OPS },
+      )
+    ).exportId as string;
+    await drain();
+    // past the API, which refuses an erasure in maintenance: the job waits, and the export was made before it
+    await erase(c.tenantId, gone);
+    const to = await target();
+    for (const confirm of [false, true])
+      await expect(move(c.tenantId, exportId, to, { real: true, confirm })).rejects.toMatchObject({
+        code: 'erasure_unfinished',
+      });
+    const rows = await root.query('select moved_to, move_source from platform.tenant where id = any($1)', [
+      [c.tenantId, to],
+    ]);
+    expect(rows.rows).toEqual(Array(2).fill({ moved_to: null, move_source: null }));
+  }, 60_000);
+});
+
 describe('an erasure request that is open when the maintenance of the old clinic begins', () => {
   it.each([
     ['with an export from before the request', false],
@@ -1015,27 +1094,19 @@ describe('an erasure request that is open when the maintenance of the old clinic
         expect((await post(second)).status).toBe(503);
         expect(await n('platform.erasure_ledger', c.tenantId)).toBe(1);
         if (real) {
-          const ask = () =>
+          const ask = (confirm = true) =>
             exportForMove(
               { db: t.db, clock, registry, files, permissions: catalogue },
-              { tenantId: c.tenantId, membershipId: c.memberId, confirm: true, ...OPS },
+              { tenantId: c.tenantId, membershipId: c.memberId, confirm, ...OPS },
             );
-          // the deletion the request asked for was in a worker's hands when the clinic closed: the export waits for it
-          const deletion = (set: string) =>
-            root.query(
-              `update platform.work_item set ${set} where tenant_id = $1 and kind = 'contact.erasure' and ref_id = $2`,
-              [c.tenantId, first],
-            );
-          const leaseUntil = new Date(clock.now().getTime() + 60_000).toISOString();
-          const taken = await deletion(
-            `state = 'claimed', attempt = 1, claimed_by = 'era', claimed_at = '${clock.now().toISOString()}', lease_until = '${leaseUntil}'`,
-          );
-          expect(taken.rowCount).toBe(1);
-          await ask();
+          // the clinic closed before the deletion job of that request ran: no export and no move until it has
+          for (const confirm of [false, true])
+            await expect(ask(confirm)).rejects.toMatchObject({ code: 'erasure_unfinished' });
+          expect(await n('platform.tenant_export', c.tenantId)).toBe(0);
+          await endMaintenance(t.db, command(c.tenantId));
           await drain();
-          expect(await ask()).toMatchObject({ state: 'queued', errorCode: 'work_in_flight' });
-          await deletion(`state = 'done', finished_at = '${clock.now().toISOString()}', lease_until = null`);
-          clock.advance(HOUR);
+          await enter(c.tenantId);
+          await ask();
           await drain();
           const made = await ask();
           expect(made).toMatchObject({ state: 'done', errorCode: null, damaged: false });
