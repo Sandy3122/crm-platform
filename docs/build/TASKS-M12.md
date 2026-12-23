@@ -558,6 +558,9 @@ A booking and its reminder go to exactly one of three groups:
   id, `on conflict do nothing`). A move clears `backfill_armed_at`, so the button works again, but it arms nothing for a booking whose
   ended run came from the old backfill, and gives no error. Both ids need one more part, and a test arms such a booking again.
 - [ ] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
+- [ ] After the opening, from the last review of M12-05: the first lead sweep of a moved clinic asks for the leads since 48 hours before the **opening**, not before its own run
+  (`src/platform/inbound/sweep.ts`, `since`). Today a first good run more than about 15 minutes after the opening can miss a lead that the list of the opening called
+  "comes by itself"; until this is built the runbook has the operator check each one. A test: the first good sweep runs hours late and the lead still arrives, once.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02d A move uses an export made after the source was frozen for the move
@@ -747,7 +750,7 @@ For M12-05: a lead or form still waiting in `inbound.inbox` at the export is not
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-05 Export and restore 3: forms, lead history, record links
-Status: built 2026-12-23, waiting for review (Claude Code; branch `m12-05-export-forms-history-links`; migration 000080 written, not committed) · Depends on: M12-04 · Migration: yes (000080: step 4 -> 3 for a damaged export) · Decisions: PADR-030, 029
+Status: done 2026-12-23 (Claude Code; branch `m12-05-export-forms-history-links`; migration 000080 committed) · Depends on: M12-04 · Migration: yes (000080: step 4 -> 3 for a damaged export) · Decisions: PADR-030, 029
 Steps: sources and sinks for `forms`, `lead_history`, `record_links`. Preview and bulk-job rows are history only. For any of
 these tables that turns out to be an old copy or pure working state, move it to `NOT_CLINIC_RECORDS` with the reason.
 Tests: F = `test/restore-forms-history.test.ts` (real export, move, erasure and queue; no provider), O = `test/offboarding.test.ts`, E = `test/export.test.ts`.

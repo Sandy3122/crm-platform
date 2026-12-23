@@ -28,7 +28,8 @@ npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> 
 6. Somebody looks for the messages of the gap; `confirm-gap` (2c, step 5).
 7. The clinic goes through the call list (3) and the `CHECK` lists (2).
 8. `end-maintenance` of the new clinic: the dry run early, because it names the website entries and Meta leads that do not come by themselves (4).
-9. After the opening: wait one hour for the first lead sweep, then enter what is still missing from that list by hand (2, "Entries left behind"). Run
+9. After the opening: wait one hour for the first lead sweep. Then check **every** Meta lead of that list, also those marked `COMES BY ITSELF`, and enter by hand what
+   is still missing (2, "Entries left behind"). Run
    `unite-changes` (2b). The clinic confirms its WhatsApp settings checklist again.
 10. When the clinic has confirmed its records: the offboarding of the old clinic (4).
 
@@ -106,14 +107,16 @@ Without `--confirm` it checks everything and prints how many records it would lo
   1. `move`: what the old clinic received or processed after its export, or still holds. Best: do not accept. Reopen the old clinic, let it process them, start the
      maintenance again, make a new export and move with that. Otherwise add `--accept-waiting-left-behind`. Type nothing in yet; the list of point 2 decides.
   2. The first `end-maintenance` of the new clinic (`ops:tenant-lifecycle`; the dry run prints it too). **This is the one list**: each entry once, with what happens to it:
-     - `COMES BY ITSELF`: a Meta lead that the first sweep after the opening brings. **Do not type it in**: that makes a second Lead, and nothing can recognise it;
+     - `COMES BY ITSELF`: a Meta lead that the first sweep after the opening brings. **Do not type it in before that sweep has run**: that makes a second Lead, and
+       nothing can recognise it. The sweep looks back 48 hours from its own run, not from the opening. When its first good run is later than about 15 minutes after the
+       opening, it can miss the oldest ones. So **check every one of these after the first sweep too**, and enter a missing one by hand;
      - `maybe a person who was erased`: the first sweep can bring that person back until M12-02f is built. Check the new Leads after the opening and erase that person again;
      - `BY HAND`: nothing brings it. The opening is refused until you add `--accept-entries-left-behind`. It is entered after the opening, because nobody can work in the
        new clinic before. A lead that comes by itself today can be `BY HAND` tomorrow: the 48 hours count from the opening.
   3. `cancel-move`: what the new tenant holds and never processed. Add `--accept-waiting-left-behind`. When the old clinic is open and its Page is connected again, the
      first sweep there brings the Meta leads of the last 48 hours. Older ones: by hand.
-  **By hand, after the opening.** Website entries at once. A Meta lead only when the first sweep has run (one hour after the opening, with the Page connected), and
-  only when it is still not there: search the phone number first, always. Was the Page left out of the move (`--leave`, `--give-up`)? Then wait until the clinic's
+  **By hand, after the opening.** Website entries at once. A Meta lead, whatever the list says about it, only when the first sweep has run (one hour after the opening, with the
+  Page connected), and only when it is still not there: search the phone number first, always. Was the Page left out of the move (`--leave`, `--give-up`)? Then wait until the clinic's
   administrator has connected it, and one hour more: that first sweep looks back 48 hours too.
   "processed there" means it is a Lead in that tenant: people who may sign in there still read it during maintenance; sort the Leads by date. "NOT processed": a Meta lead
   is in the Leads Centre of the clinic's Facebook Page for 90 days. A website entry that was not processed can only be processed by its own tenant (point 1), or ask a
