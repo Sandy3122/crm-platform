@@ -67,9 +67,13 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    an unknown tenant. Later webhooks for its Pages or numbers are parked.
    - **By hand:** a WhatsApp number on Meta Cloud (no adapter yet): its stored secret is removed, but remove the
      webhook in the Meta app yourself.
-   - **Not yet:** identities of a deleted tenant stay until M12; the clinic's data is gone, the people's sign-in
-     e-mails remain (with their second factors). The output counts them (`identities pending`). They can no longer
-     sign in to this tenant.
+   - **Sign-ins of the clinic's people** (M12-09): right after the deletion the command removes every e-mail sign-in nothing else
+     uses, with its address and second factors, and prints counts. It keeps the sign-in of anyone who belongs, or belonged, to
+     another clinic, and of every operator. "Still in use" means something still names it, for example a code asked for
+     in the last minutes. Run it again later; without `--confirm` it only counts:
+     `npm run ops:offboard-tenant -- identities --tenant <id> --operator <you> --ticket <OPS-1234> --confirm`.
+     A person who is removed and invited later gets a new sign-in and sets up their second factor again.
+     For a clinic deleted before this version, run the same command once.
 
 ## 4. When something fails
 

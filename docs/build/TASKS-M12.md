@@ -644,13 +644,27 @@ have defaults and decide nothing). The fourth test compares its list with the ta
 M12-19) must be put on one side. Follow-up for the owner (limit `tenant_self` to SELECT): `docs/status/STAGE17.md` number 101.
 
 ## M12-09 Remove sign-in identities nobody uses any more
-Status: todo (owner's yes given 2026-12-22; the exact `db-catalog.ts` lines are shown in the pull request and in chat, the merge does not wait) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
+Status: in review 2026-12-23 (Claude Code; branch `m12-09-remove-unused-sign-ins`; migration 000079 not committed yet; owner's yes given 2026-12-22, the exact `db-catalog.ts` lines are shown in the pull request and in chat) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
 Steps: after a tenant is deleted, remove each identity (with its e-mail, credentials and open codes) that has no other
 tenant, is not an operator and is named by no operator access request. Idempotent; prints counts only. One narrow path in
 the database helper, no `SECURITY DEFINER`.
-- [ ] A person in two clinics keeps the sign-in when one clinic is deleted. An operator's identity is never removed.
-- [ ] An invite accepted at the same moment is not broken by the removal.
-- [ ] The role can delete nothing else (catalog test) and no e-mail address is in the output or the logs.
+Tests: U = `test/unused-identities.test.ts`, R = `test/identity-removed-race.test.ts`, O = `test/offboarding.test.ts`.
+- [x] A person in two clinics keeps the sign-in when one clinic is deleted. An operator's identity is never removed.
+  (U "a person of the deleted clinic only", "kept: a Membership elsewhere", "an operator is never removed"; O "a crash after some tables")
+- [x] An invite accepted at the same moment is not broken by the removal. (U "invited at the same moment"; R the first two tests)
+- [x] The role can delete nothing else (catalog test) and no e-mail address is in the output or the logs. (U "deletes nothing
+  else", "the release gate passes, and reports", "a dry run, then the run")
+Built: `src/platform/tenancy/unused-identities.ts`; it runs after `ops:offboard-tenant delete` and as the command `identities`.
+Decided while building:
+- A new role `crm_identity_remover` deletes from two tables only, `iam.identity` and `iam.identity_tenant`. The address, second factors and
+  passkey challenges go with the identity (cascade). No row level security was put on the sign-in tables: two triggers and the foreign
+  keys bound the two deletes. The gate does not read triggers, so U pins them.
+- Kept as well: a person removed from another clinic (it can bring them back), and one whose sign-in code still runs (at most 10
+  minutes; the next run removes them).
+- The link to the deleted clinic goes for everyone, so a person of two clinics is no longer offered the deleted one at sign-in.
+- An identity a refused sandbox run left behind (M12-19: a link, no Membership) is removed when that sandbox is deleted, so after the
+  normal 30 days. While the clinic lives it stays: it looks the same as an invite between its two steps.
+- After a move, a person not yet invited to the new clinic loses the old sign-in; the invite makes a new one.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-10 Feed: merge target, resume position, scheduled purge
