@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { contactTimeErasureHook } from '../src/app/compose.ts';
+import { feedRules } from '../src/app/feed-rules.ts';
 import { createLeadIntake } from '../src/app/lead-intake.ts';
 import { createMessageErasure, senderErasedAt } from '../src/app/message-erasure.ts';
 import {
@@ -19,6 +20,7 @@ import {
 import {
   addContactPoint,
   type ContactCtx,
+  clearErasedContact,
   contactErasureKind,
   createContact,
   eraseContact,
@@ -34,6 +36,7 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import type { Database, TenantTx } from '../src/platform/db/index.ts';
 import { exportFolder } from '../src/platform/export/core.ts';
 import { requestExport } from '../src/platform/export/index.ts';
+import { ensureFeedPurge, registerFeedPurge } from '../src/platform/feed/purge.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -56,6 +59,7 @@ import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
 import { testKeys } from './support/identity.ts';
 import { moveEarlierExport, nothingToRelease, proofOfEarlierExport, remindersDone } from './support/move.ts';
+import { bearerCall, registerClient } from './support/service-client.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1206' };
@@ -87,6 +91,7 @@ beforeAll(async () => {
   registerTenantExport(registry, { db: t.db, clock, files, fingerprintKeys: KEYS });
   registerRestoreRebuildKinds(registry);
   registry.register(contactErasureKind(t.db));
+  registerFeedPurge(registry, { clock });
   registerLeadSweep(registry, { clock, resolve: async () => pages.channel });
   runtime.inbound.leads = {
     resolve: async () => pages.channel,
@@ -941,6 +946,20 @@ describe('the first opening asks the old clinic once more', () => {
   }, 180_000);
 });
 
+const exportOfMove = (c: Clinic, confirm = true) =>
+  exportForMove(
+    { db: t.db, clock, registry, files, permissions: catalogue },
+    { tenantId: c.tenantId, membershipId: c.memberId, confirm, ...OPS },
+  );
+/** what a worker would have written on the clinic's one deletion job */
+const job = async (c: Clinic, set: string): Promise<void> => {
+  const r = await root.query(
+    `update platform.work_item set ${set} where tenant_id = $1 and kind = 'contact.erasure'`,
+    [c.tenantId],
+  );
+  expect(r.rowCount).toBe(1);
+};
+
 describe('the deletion job of an erasure has not run', () => {
   it('no export holds the number any more; one that others use, and one that wrote again, stay', async () => {
     const c = await clinic('held job');
@@ -1016,6 +1035,37 @@ describe('the deletion job of an erasure has not run', () => {
       [c.tenantId, to],
     ]);
     expect(rows.rows).toEqual(Array(2).fill({ moved_to: null, move_source: null }));
+  }, 60_000);
+
+  it("a job in a worker's hands when the clinic closes: the export waits until it has ended", async () => {
+    const c = await clinic('job in hands');
+    const gone = await person(c, { phone: digits() });
+    await erase(c.tenantId, gone);
+    const at = clock.now();
+    await job(
+      c,
+      `state = 'claimed', attempt = 1, claimed_by = 'era', claimed_at = '${at.toISOString()}',
+       lease_until = '${new Date(at.getTime() + 120_000).toISOString()}'`,
+    );
+    await enter(c.tenantId);
+    await expect(exportOfMove(c)).resolves.toMatchObject({ requested: true, workInFlight: true });
+    await drain();
+    await expect(exportOfMove(c)).resolves.toMatchObject({ state: 'queued', errorCode: 'work_in_flight' });
+    // that worker ends its job
+    expect(await clearErasedContact(t.db, c.tenantId, gone)).toBe('done');
+    await job(c, `state = 'done', finished_at = '${clock.now().toISOString()}', lease_until = null`);
+    clock.advance(HOUR);
+    await drain();
+    await expect(exportOfMove(c)).resolves.toMatchObject({ state: 'done', errorCode: null });
+  }, 60_000);
+
+  it('a job that failed for good is refused too', async () => {
+    const c = await clinic('dead job');
+    await erase(c.tenantId, await person(c, { phone: digits() }));
+    await job(c, `state = 'dead', attempt = 10, last_error_code = 'handler_failed'`);
+    await enter(c.tenantId);
+    for (const confirm of [false, true])
+      await expect(exportOfMove(c, confirm)).rejects.toMatchObject({ code: 'erasure_unfinished' });
   }, 60_000);
 });
 
@@ -1135,4 +1185,52 @@ describe('an erasure request that is open when the maintenance of the old clinic
     },
     60_000,
   );
+});
+
+describe('a partner that was not told of the last erasure', () => {
+  it('its old client still reads it in the feed of the old clinic after the move, also after more than 30 days', async () => {
+    const c = await clinic('partner');
+    const gone = await person(c, { phone: digits() });
+    const client = await registerClient(
+      t.db,
+      { tenantId: c.tenantId, adminMembershipId: c.memberId } as Parameters<typeof registerClient>[1],
+      { permissions: ['changes.view', 'contacts.view'] },
+    );
+    const api = await startApi(t.db, clock, { registry, permissions: catalogue, feedRules });
+    const read = async (cursor?: string) => {
+      const token = await api.token({ tenantId: c.tenantId, clientId: client.clientId });
+      const res = await bearerCall(
+        api,
+        token,
+        'GET',
+        `/v1/changes?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as { data: { id: string; change_type: string }[]; resume_cursor: string };
+    };
+    try {
+      await drain();
+      const before = await read();
+      expect(before.data.map((e) => e.change_type)).not.toContain('erased');
+      await erase(c.tenantId, gone);
+      await drain();
+      await enter(c.tenantId);
+      const { exportId } = await exportOfMove(c);
+      await drain();
+      const to = await target();
+      expect(await move(c.tenantId, exportId as string, to, { real: true })).toMatchObject({ marked: true });
+
+      clock.advance(31 * 24 * HOUR);
+      // the daily clean-up is due, and is held like all work of a clinic in maintenance
+      expect(await t.db.withTenant(c.tenantId, (tx) => ensureFeedPurge(tx, registry, clock, uuidv7()))).toBe(
+        true,
+      );
+      await drain();
+      expect((await read(before.resume_cursor)).data).toContainEqual(
+        expect.objectContaining({ id: gone, change_type: 'erased' }),
+      );
+    } finally {
+      await api.server.app.close();
+    }
+  }, 60_000);
 });

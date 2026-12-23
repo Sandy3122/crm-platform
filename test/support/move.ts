@@ -41,7 +41,8 @@ export async function remindersDone(db: Database, clock: Clock, tenantId: string
 /**
  * M12-02d: `moveTenant` for tests about what a move does with an export, which take the export first and close the clinic after it. The
  * move accepts only an export made in this maintenance (PADR-100), so this writes a proof that only the command `export-for-move` may write, with
- * the maintenance begun at the request of the export. Nothing else differs, and every other check of the move is the real one. The real
+ * the maintenance begun at the request of the export. It also ends the deletion jobs of the clinic's erasures (
+ * `deletionsDone`), which a move refuses otherwise (M12-02f). Nothing else differs, and every other check of the move is the real one. The real
  * order is tested in move-export.test.ts, export-move-cli.test.ts and reminders-set-up-cli.test.ts. That a move refuses an export without the
  * proof, in the dry run too, is in move-export.test.ts.
  */
