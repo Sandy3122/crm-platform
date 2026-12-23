@@ -517,9 +517,13 @@ async function fill(
     (await root.query('select state from platform.tenant_export where id = $1', [exported])).rows[0]?.state;
   for (let i = 0; i < 50 && (await exportState()) !== 'done'; i++) await worker.runOnce();
   expect(await exportState()).toBe('done');
-  // the change feed answers an entry only once it has its number
-  for (let i = 0; i < 50; i++)
-    if ((await t.db.withTenant(tenantId, (tx) => sequence(tx, clock))).waiting === 0) break;
+  // the change feed answers an entry only once it has its number, and numbering waits for every open transaction of the
+  // cluster, those of other test files too
+  const deadline = Date.now() + 60_000;
+  while ((await t.db.withTenant(tenantId, (tx) => sequence(tx, clock))).waiting > 0) {
+    if (Date.now() > deadline) throw new Error('change feed entries are still waiting for a number');
+    await new Promise((r) => setTimeout(r, 50));
+  }
 
   return {
     tenantId,
