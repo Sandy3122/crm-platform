@@ -1065,10 +1065,21 @@ describe('the connections that only hold history (M12-04)', () => {
       report.attention.field_default_differs || report.attention.field_default_stricter ? 2 : 1,
     );
     // no group arrived in part, row by row. A row may be missing only when the new clinic had one of the same name itself (a starter)
+    // An audit row cannot keep its id in a move: the id alone is the key, across all tenants. So the load derives a new one from the new
+    // clinic and the old id (auditSink), and each old row is looked for by that. Only `tenant.moved_out` is left out: the move itself
+    // writes it in the old clinic, after the export
+    const auditRows = (
+      await root.query<Row>(
+        `select jsonb_build_object('id', md5($2::uuid::text || ':' || id::text)::uuid)::text as key, action as name
+           from platform.audit_log where tenant_id = $1 and action <> 'tenant.moved_out'`,
+        [s.tenantId, to],
+      )
+    ).rows;
+    expect(auditRows.length).toBe(before['platform.audit_log']?.length ?? 0);
     const lost = filled
       .filter((table) => !HISTORY.includes(table) && !staysBehind.includes(table))
       .flatMap((table) =>
-        missing(before[table] ?? [], moved[table] ?? [])
+        missing(table === 'platform.audit_log' ? auditRows : (before[table] ?? []), moved[table] ?? [])
           .filter((r) => r.name === null || !own[table]?.some((o) => o.name === r.name))
           .map((r) => `${table} ${r.key} ${r.name}`),
       );
