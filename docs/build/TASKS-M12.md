@@ -1005,7 +1005,8 @@ Different from the plan:
    before their batch loads is not a late erasure, also when the visit is kept for its other people; before, such a clinic could not be moved with that export.
    Tests in `test/restore-connected.test.ts`: "a move: a visit of two people, one of them erased after the export …" (goes through) and "a move: a person erased in the
    old clinic while the load runs …" (refused). **M12-02f changes the same line** and adds `sink.holds` for rows an earlier run loaded: whoever merges second keeps
-   both rules, with both sets of tests green.
+   both rules, with both sets of tests green. **Open until M12-02f:** a person erased between two runs of the same move, whose rows the first run loaded, does not stop
+   the second run; only `sink.holds` closes that.
 
 Open follow-ups (found by the audit, not built here):
 - **The visit type text from Unite stays after an erasure.** `unite_visit_type_map.raw_value` is free text that Unite sends. If somebody at the clinic typed a

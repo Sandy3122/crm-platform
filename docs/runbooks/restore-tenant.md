@@ -124,7 +124,8 @@ Without `--confirm` it checks everything and prints how many records it would lo
      It makes the connection again under its old id, from the export that was restored. Then read what it says about each Location:
      - `bound`: every visit here is tied to Unite already (only the Location was lost; no keys are needed then), or it has no visit of the last 30 days and none ahead. Go on with
        step 3 all the same: it brings the older links, the maps and the open items.
-     - `NOT bound: its visits are here without their links`: right so far. Bound now, Unite would bring these visits a second time. If step 4 still names the same visits, see "Still NOT bound" in 2c, step 1.
+     - `NOT bound: its visits are here without their links`: right so far. Bound now, Unite would bring these visits a second time. If step 4, after the second restore, still names
+       the same visits, no restore ties them: go on as under "Still NOT bound" in 2c, step 1.
   3. The **same restore** again. It ties each visit to its appointment.
   4. Was it `NOT bound`? The command of step 2 again. It must say that the Location is bound.
   5. `read-unite` (2b), `set-up-reminders` (3), then the reopening.
@@ -283,8 +284,9 @@ connections; the dry run prints them.
    Under each Location it prints the ids of visits:
    - `NOT bound`: these visits hold the Location back. **Still NOT bound** after the second move, with the same visits? Do not go round again: no move ties
      them. Go on without this Location: at the opening accept it with `--accept-not-on-unite <location id>`; its coming visits stand on the call list. When the
-     last of the printed visits is over, the clinic binds the Location in its settings. Tell the clinic before that these visits come a second time then, without
-     a message to a patient.
+     last of the printed visits is over, the clinic binds the Location in its settings. Visits that staff book there meanwhile hold the settings back in the
+     same way, until they are over too: so agree with the clinic on a day from which it books nothing new there. Tell the clinic before that the printed
+     visits come a second time then, without a message to a patient.
    - `bound`, with visits that `can come a second time`: one of the visit's people was erased, nobody is in it, or it got its link after the export. Give the
      list to the clinic.
 
