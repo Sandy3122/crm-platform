@@ -2,7 +2,9 @@
 //
 // One file per entity type (`<entity>.jsonl`, one JSON object per line, stable UUIDs in key order) plus `manifest.json`
 // (format, schema version, generated_at and per file its row count, byte count and SHA-256), written through the one
-// files helper under `exports/<exportId>/`, encrypted at rest, in the caller's tenant folder. Never a public URL: the
+// files helper under `exports/<exportId>/<run>/`, encrypted at rest, in the caller's tenant folder. Every run of the work
+// item writes in a folder of its own (M12-05) and the manifest names the one that finished, so a run that lost its claim can
+// never change a finished export. An export made before that lies in `exports/<exportId>/` itself. Never a public URL: the
 // files are read back only through GET /v1/exports/{id}/files/{name}, under the tenant's own transaction.
 //
 // What goes out is an ALLOW-LIST: every source names its table and its columns, so a column added later is not exported
@@ -45,8 +47,11 @@ export const EXPORT_FORMAT_VERSION = 3;
 /** what a restore reads; it reports the entity types an older export does not hold */
 export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3];
 export const MANIFEST_NAME = 'manifest.json';
-/** the files helper prefix of one export (the tenant is the helper's own argument) */
+/** the files helper prefix of one export, all its runs (the tenant is the helper's own argument) */
 export const exportPrefix = (exportId: string): string => `exports/${exportId}/`;
+/** the folder of the run that finished; an export made before M12-05 names none and lies in the export's own folder */
+export const exportFolder = (exportId: string, m: Pick<ExportManifest, 'run'>): string =>
+  m.run === undefined ? exportPrefix(exportId) : `${exportPrefix(exportId)}${m.run}/`;
 
 /** An entity code: lower_snake, so `<entity>.jsonl` is a valid files-helper key segment and a short audit code. */
 const ENTITY = /^[a-z][a-z0-9_]{0,62}$/;
@@ -160,6 +165,8 @@ export interface ExportManifest {
   format_version: number;
   schema_version: number;
   export_id: string;
+  /** M12-05: the run that wrote these files (a random id, the name of its folder). Absent in an export made before. */
+  run?: string;
   generated_at: string;
   files: ManifestFile[];
   /**
