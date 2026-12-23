@@ -110,6 +110,7 @@ received events falls to almost nothing from about 1 December. So Meta's limits 
 | Question | Answer |
 |---|---|
 | Typed values in automations | Allowed for UTM, campaign and ordinary lead fields. Not for names, phone numbers, e-mail, notes or health fields |
+| Value by path (screenshot of Ledsak, 2026-12-23) | In "Set a lead field" the value may be a path, for example field `Gclid`, value `{{lead.utm_params.gclid}}` |
 | "API Integration" action | Left out. Signed webhooks (M12) tell other systems about changes |
 | Several Setups match | All of them run, from top to bottom |
 
@@ -416,9 +417,13 @@ Reviewers: isolation-auditor.
 
 ## M16-08c Actions that change the lead
 Status: todo · Depends on: M16-08a2 · Migration: no · Decisions: PADR-018, 040, 051, 101
-Steps: (1) set a lead field: a chosen or typed value, or a copy of a UTM value; (2) set the stage (a lost stage needs a reason); (3) set the Location; (4) "Working source" as a ready-made choice field, set like any other, given to new and existing tenants the same way as in M16-03a; a tenant that already has the most fields allowed is told so, and nothing fails; (5) assign to a named
+Steps: (1) set a lead field: a chosen value, a typed value, or a **path** such as `{{lead.utm_params.gclid}}`. A path can be typed or picked from a list, and works for every kept URL value, every click id and the ordinary lead fields; it is a plain lookup, no
+formula or script; it reads the latest visit, and `lead.first_utm_params...` the first; (2) set the stage (a lost stage needs a reason); (3) set the Location; (4) "Working source" as a ready-made choice field, set like any other, given to new and existing tenants the same way as in M16-03a; a tenant that already has the most fields allowed is told so, and nothing fails; (5) assign to a named
 person, beside today's "by role"; (6) a start "lead stage changed"; (7) every change through the Inquiry module's own command, with a step key, in pool b, and each action declares the events it publishes for the loop check; (8) at publish the person must hold every right used.
 - [ ] Each action writes once when its step is repeated, and the lead's history says "automation".
+- [ ] `{{lead.utm_params.gclid}}` puts the click id of that lead in the chosen text field; a lead without one leaves the field as it was, and the run history says "no value".
+- [ ] An unknown path shows a warning at its row; publishing stays possible.
+- [ ] A copied click id is erased with the person, and is not in logs, run history, change feed, webhooks or reports.
 - [ ] The first source is the same before and after; reports by first source do not change.
 - [ ] Name, phone, e-mail, consent, sensitive and health fields cannot be set.
 - [ ] A person who left, a retired stage or a closed Location blocks the Setup and tells the owner of the automation.
@@ -429,7 +434,7 @@ Reviewers: isolation-auditor.
 
 ## M16-08d The builder screen
 Status: todo · Depends on: M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
-Steps: screen 5 with all its states; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
+Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
 - [ ] An older automation opens without loss, and a part this screen does not know is kept as it is.
 - [ ] Contacts, bookings and tasks work in the same builder with the parts that fit them.

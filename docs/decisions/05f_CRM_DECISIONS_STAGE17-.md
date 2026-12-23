@@ -3362,7 +3362,8 @@ Status: **ACCEPTED** by the owner on 2026-12-23, with the plan `docs/build/TASKS
 6. **Opt-out.** Results are sent for everyone except people who opted out of sharing or of marketing messages (owner, 2026-12-23). The opt-out is a record of its own, read again at sending; if it cannot be read, nothing is sent. Google is told "granted" only for a person who really said yes.
 7. **Meta:** leads of Meta forms by lead id; WhatsApp ad leads by click id, only "received" and "qualified"; website leads by Meta click behind a switch of its own; hashed phone and e-mail each behind a switch that is off. **Google:** click id through the Data Manager API; hashed phone and e-mail only when the tenant switched each on.
 8. **At most one event** per lead, platform and target (Meta event name or Google conversion action), enforced by the database. The event id comes from a random seed kept with the lead, so a retry, restore or move gives the same id. Only events after "go live" are sent. Restore, move, import and parameter changes send nothing.
-9. **Click ids are deleted 90 days after the click.**
+9. **Click ids are deleted 90 days after the click.** A business may copy one into its own field with an automation (point 10); that copy stays until the field is cleared or the person is erased.
+10. **Values by path.** An automation may set a field from a path such as `{{lead.utm_params.gclid}}` (owner, 2026-12-23): a plain lookup in a fixed list of lead facts and kept URL values, never a formula, script or another record.
 
 ### Problem/Context
 The businesses pay for ads and cannot see which campaign brings customers, and the platforms do not learn which leads were good. Website leads store no UTM value or click id today, and they cannot be added later. Google's and
