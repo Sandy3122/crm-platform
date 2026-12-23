@@ -59,7 +59,14 @@ import {
   recordGap,
 } from '../tenancy/connection-gap.ts';
 import { requireOutside } from '../tenancy/outside.ts';
-import { type LeadsLeft, leadsLeft, leadsOfPage, type MovedLeadsPort } from './leads-left.ts';
+import {
+  type LeadsLeft,
+  leadsLeft,
+  leadsOfPage,
+  type MovedLeadsPort,
+  type OpenUntil,
+  openUntil,
+} from './leads-left.ts';
 import {
   type ConnectionMoveActor,
   type ConnectionMoveDeps,
@@ -117,12 +124,10 @@ export interface ConnectReport {
   complete: boolean;
   gapStartedAt: Date;
   gapEndedAt: Date | null;
-  /** leads made during the gap are found again only when the target is open before this time */
-  openBefore: Date;
+  open: OpenUntil;
 }
 
 const CONNECTED = 'connected';
-export const openBefore = (gap: ConnectionGap): Date => new Date(gap.startedAt.getTime() + SWEEP_LOOKBACK_MS);
 
 export const connectTarget = (
   d: ConnectTargetDeps,
@@ -199,11 +204,12 @@ async function connectAll(
     complete: false,
     gapStartedAt: gap.startedAt,
     gapEndedAt: gap.endedAt,
-    openBefore: openBefore(gap),
+    open: await openUntil(db, i.to, gap),
   };
   for (const c of wa) report.whatsapp.push(await oneWhatsApp(d, i, c, purposes, gap));
   for (const c of pages) report.pages.push(await onePage(d, i, c, gap));
   if (!i.confirm) return report;
+  report.open = await openUntil(db, i.to, gap); // the Pages are connected now
 
   report.complete = [...report.whatsapp, ...report.pages].every((c) => c.outcome === CONNECTED);
   if (report.complete && gap.endedAt === null) {
@@ -249,14 +255,14 @@ export interface GapConfirmed {
   dryRun: boolean;
   startedAt: Date;
   endedAt: Date;
-  openBefore: Date;
+  open: OpenUntil;
 }
 async function confirmOnce(
   d: Pick<ConnectionMoveDeps, 'db' | 'clock'>,
   i: ConnectionMoveActor,
 ): Promise<GapConfirmed> {
   await requireMove(d.db, i);
-  return d.db.withTenant(i.to, async (tx) => {
+  const { gap, endedAt } = await d.db.withTenant(i.to, async (tx) => {
     await holdTarget(tx, i.from);
     const gap = await connectionGapIn(tx);
     if (!gap) throw new ConnectionMoveRefused('nothing_released');
@@ -268,13 +274,9 @@ async function confirmOnce(
         { ...i, source: i.from, at: d.clock.now(), correlationId: uuidv7() },
         { n_released: gap.whatsapp.length + gap.pages.length },
       );
-    return {
-      dryRun: !i.confirm,
-      startedAt: gap.startedAt,
-      endedAt: gap.endedAt,
-      openBefore: openBefore(gap),
-    };
+    return { gap, endedAt: gap.endedAt };
   });
+  return { dryRun: !i.confirm, startedAt: gap.startedAt, endedAt, open: await openUntil(d.db, i.to, gap) };
 }
 
 /** Two runs of prepare-keys at once leave two pairs of keys for one connection; the one that was not used goes. */

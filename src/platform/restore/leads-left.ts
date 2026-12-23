@@ -1,11 +1,13 @@
 // What became of the old clinic's Meta leads that are not in the new tenant of a move (M12-02e; PADR-045). The first sweep after the
 // opening asks Meta for the leads MADE in the 48 hours before it. So the line between "comes by itself" and "never comes" is
 // 48 hours before the OPENING, not before the command that connected the Page: connect-target counts as if the tenant were opened
-// at once, and the opening command counts again (tools/ops/tenant-lifecycle.ts). Reads only; ids, counts and times.
+// at once, and the opening command counts again (tools/ops/tenant-lifecycle.ts). Later than that when another clinic had the Page in
+// between: the sweep's own start function says from when on it asks. Reads only; ids, counts and times.
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { SWEEP_LOOKBACK_MS } from '../inbound/sweep.ts';
-import { type ConnectionGap, connectionGapIn, moveSourceIn } from '../tenancy/connection-gap.ts';
-import { moveMarkOf } from '../tenancy/moved-out.ts';
+import { createSweepStart } from '../leadads/index.ts';
+import { type ConnectionGap, connectionGapIn } from '../tenancy/connection-gap.ts';
+import { moveBeingOpened } from '../tenancy/moved-out.ts';
 import { sourceConnections } from './release-connections.ts';
 
 /** The Inquiry module's part; each call is made in the tenant transaction it is given. */
@@ -45,7 +47,9 @@ export async function leadsLeft(
   page: { pageId: string; swept: boolean },
   opening: Date,
 ): Promise<LeadsLeft> {
-  const line = opening.getTime() - SWEEP_LOOKBACK_MS + SWEEP_START_MS;
+  const since = new Date(opening.getTime() - SWEEP_LOOKBACK_MS);
+  const start = await createSweepStart(d.db)({ tenantId: i.to, pageExternalId: page.pageId, since });
+  const line = Math.max(start.getTime(), since.getTime() + SWEEP_START_MS);
   const out: LeadsLeft = { toSweep: 0, notComing: [], maybeErased: 0 };
   for (let after: string | undefined; ; ) {
     const from = after;
@@ -101,34 +105,54 @@ export async function leadsLeft(
   }
 }
 
+const livePages = async (db: Database, tenantId: string): Promise<Set<string>> =>
+  new Set(
+    (
+      await db.withTenant(tenantId, (tx) =>
+        tx.db
+          .selectFrom('inbound.meta_page_connection')
+          .select('page_id')
+          .where('status', 'in', ['active', 'paused'])
+          .execute(),
+      )
+    ).map((r) => r.page_id),
+  );
+
+export interface OpenUntil {
+  /** opened before this, the first sweep finds every lead of the gap that it can find */
+  openBefore: Date;
+  /** another clinic had a Page during the gap: leads made before this are not found by the sweep; null: from the gap's start on */
+  leadsFrom: Date | null;
+}
+/** Until when the target must be open, by the sweep's own start function. */
+export async function openUntil(db: Database, to: string, gap: ConnectionGap): Promise<OpenUntil> {
+  const start = createSweepStart(db);
+  let from = gap.startedAt;
+  for (const pageExternalId of await livePages(db, to)) {
+    const s = await start({ tenantId: to, pageExternalId, since: gap.startedAt });
+    if (s.getTime() > from.getTime()) from = s;
+  }
+  return {
+    openBefore: new Date(gap.startedAt.getTime() + SWEEP_LOOKBACK_MS),
+    leadsFrom: from.getTime() > gap.startedAt.getTime() ? from : null,
+  };
+}
+
 /** For the opening of the target of a move, the first time only: what its first sweep will not bring. Null for any other tenant. */
 export async function leadsAtOpening(
   d: { db: Database; leads: MovedLeadsPort },
   to: string,
   opening: Date,
-): Promise<{ gap: ConnectionGap | null; pages: { id: string; leads: LeadsLeft }[] } | null> {
-  const { from, gap, live } = await d.db.withTenant(to, async (tx) => ({
-    from: await moveSourceIn(tx),
-    gap: await connectionGapIn(tx),
-    live: new Set(
-      (
-        await tx.db
-          .selectFrom('inbound.meta_page_connection')
-          .select('page_id')
-          .where('status', 'in', ['active', 'paused'])
-          .execute()
-      ).map((r) => r.page_id),
-    ),
-  }));
-  if (from === null) return null;
-  const source = await moveMarkOf(d.db, from);
-  const target = await moveMarkOf(d.db, to);
-  if (source?.movedTo !== to || source.movedTargetChanges !== target?.modeChanges) return null;
+): Promise<{ until: OpenUntil | null; pages: { id: string; leads: LeadsLeft }[] } | null> {
+  const from = (await moveBeingOpened(d.db, to))?.source;
+  if (from === undefined) return null;
+  const gap = await d.db.withTenant(to, connectionGapIn);
+  const live = await livePages(d.db, to);
   const pages = [];
   for (const p of (await sourceConnections(d.db, from, gap)).pages)
     pages.push({
       id: p.id,
       leads: await leadsLeft(d, { from, to }, { pageId: p.pageId, swept: live.has(p.pageId) }, opening),
     });
-  return { gap, pages };
+  return { until: gap && gap.pages.length > 0 ? await openUntil(d.db, to, gap) : null, pages };
 }
