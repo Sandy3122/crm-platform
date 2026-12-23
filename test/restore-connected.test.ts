@@ -797,9 +797,14 @@ describe('a Unite connection that is lost in place', () => {
     });
     expect(await reconnect(left, false)).toEqual([]);
     await endMaintenance(t.db, command(left.tenantId));
-    // it was accepted once: a later maintenance does not ask again
+    // accepted once: a later restore, of an export that knows no Unite, does not ask again
     await endMaintenance(t.db, { ...command(lost.tenantId), acceptNotOnUnite: [lost.loc] });
+    const { id: later } = await takeExport(lost);
     await enter(lost.tenantId);
+    clock.advance(60_000);
+    await restore(lost.tenantId, later);
+    await read(lost.tenantId);
+    await setUp(lost.tenantId);
     await endMaintenance(t.db, command(lost.tenantId));
   }, 120_000);
 
@@ -836,6 +841,9 @@ describe('a Unite connection that is lost in place', () => {
     await endMaintenance(t.db, command(c.tenantId));
     await poll();
     expect((await bookings(c)).map((b) => b.id)).toEqual(before);
+    // a later maintenance: that restore is history, and the clinic may have changed its connection since
+    await enter(c.tenantId);
+    expect(await reconnect(c, false).catch((e) => e.code)).toBe('not_restored');
   }, 120_000);
 
   it('only the Location is lost: connect-unite binds it at once, without keys; the settings do not bind it to another connection', async () => {
