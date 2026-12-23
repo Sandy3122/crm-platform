@@ -1001,6 +1001,11 @@ Different from the plan:
 5. `set-up-reminders` also reads the open items and changes of the old clinic.
 6. The plan called `booking_external_links.fingerprint` the only hash in the export. `message_attempts.recipient_hash` and
    `workflow_versions.content_hash` are there too, from before; the scan test names all three.
+7. A move refuses `source_erased_during_move` only for an erasure after the person's rows were loaded (`run.ts`, `loadedRefs`). A person who is known as erased
+   before their batch loads is not a late erasure, also when the visit is kept for its other people; before, such a clinic could not be moved with that export.
+   Tests in `test/restore-connected.test.ts`: "a move: a visit of two people, one of them erased after the export …" (goes through) and "a move: a person erased in the
+   old clinic while the load runs …" (refused). **M12-02f changes the same line** and adds `sink.holds` for rows an earlier run loaded: whoever merges second keeps
+   both rules, with both sets of tests green.
 
 Open follow-ups (found by the audit, not built here):
 - **The visit type text from Unite stays after an erasure.** `unite_visit_type_map.raw_value` is free text that Unite sends. If somebody at the clinic typed a
