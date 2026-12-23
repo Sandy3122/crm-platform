@@ -626,7 +626,7 @@ Found while building:
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02d A move uses an export made after the source was frozen for the move
-Status: in progress 2026-12-23 (Claude Code; branch `m12-02d-freeze-lock`; pull request 1 of 2: a complete freeze) · Depends on: M12-02c · Migration: no · Decisions: PADR-021, 030, 074, 100 (pull request 2)
+Status: in progress 2026-12-23 (Claude Code; branch `m12-02d-freeze-lock`; part 1 of 2, a complete freeze, done 2026-12-23: isolation audit and independent review passed) · Depends on: M12-02c · Migration: no · Decisions: PADR-021, 030, 074, 100 (pull request 2)
 Why: today an export can only run before maintenance starts, so every change between the export and the start of maintenance is
 lost in a move, in silence. Found while preparing M12-02a.
 Finding, checked in the code on 2026-12-22: `tenant.export` and its cleanup declare `maintenance: 'hold'` (`export/kind.ts` 105,
@@ -679,7 +679,7 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
 - Found: a clinic whose offboarding was requested cannot be put in maintenance at all (the database refuses it). So "put it in maintenance first" was no way out for it.
 - Lock order where one transaction takes several: load lock, lifecycle lock, other advisory locks, rows. The freeze of an offboarding and a request that renews its session: tested in both orders, no deadlock.
 - **It also closes the known limit of M12-02f** (an erasure request already running when maintenance begins): every write request takes the lock before it reads the mode.
-- [ ] **Follow-up, open** (found by the isolation audit, 2026-12-23): WhatsApp can report a failure of the old clinic's message only after the new clinic has opened. The old clinic keeps the notice and the
+- [ ] **Follow-up, open** (found by the isolation audit, 2026-12-23): WhatsApp can report a failure of the old clinic's message only after `release-connections`. The old clinic does not get it any more, and the
   new one cannot match it, because an export does not hold `provider_message_id`. So nobody is told. Choose: export that id, or match the notices of moved messages. Until then the runbook says it.
 Reviewers: isolation-auditor, independent-reviewer.
 
