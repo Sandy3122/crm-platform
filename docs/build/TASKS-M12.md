@@ -429,8 +429,13 @@ Limits:
   runs, which took 47 seconds before the address was blocked and 8 after. Prevented now for every test: `test/support/network-guard.ts`, loaded by
   `vitest.config.ts`, refuses each connection and name lookup that is not to this machine or the test PostgreSQL, also in the Node
   processes a test starts (`test/network-guard.test.ts`). Not covered: programs that are not Node, worker threads, the browser suite.
-  The first full run with the guard found one more file that tried to reach a provider: `test/m4-composition.test.ts` ("a worker without the
-  connection dependencies"), once, to `server.gallabox.com`, refused by the guard. It does so in every run without the guard. Not silenced; the coordinator decides.
+  **An older case, found by the first full run with the guard:** `test/m4-composition.test.ts` ("a worker without the connection dependencies") built its
+  worker without the local fake, and that worker also took a reply that an earlier test had queued. So it asked `server.gallabox.com` to **send a
+  WhatsApp message**: `POST /devapi/messages/whatsapp`, text "Welcome.", to +971 50 000 0102, a made-up number that has the form of a real one. The
+  key pair (`comp-2-key-synthetic`, `comp-2-secret-synthetic`) and the channel (`chan-comp-2`) are made up too, so Gallabox should have refused it; we did not see its answers.
+  The file and the code it runs were like this from commit `d0804d5a` (2026-11-23), so very probably every full run with a network did it since, on
+  developer machines and in GitHub. A run could try up to four times, because a refused key is tried again. Fixed: the worker gets the fake.
+  **A run now fails at its end** when a test was refused by the guard and did not announce it (`expectRefused`), also when the program swallowed the error.
 - Not verified with the providers: whether Gallabox shows or sends later the messages of the gap, whether a Page token survives the disconnect.
 Reviewers: isolation-auditor, independent-reviewer.
 

@@ -1229,3 +1229,5 @@ Owner decisions recorded:
     **Incident, for the owner to know:** the first runs of its tests very probably called the live Gallabox address, with synthetic keys and ids
     only. The traffic was not captured. Since then no Node test process can reach anything but this machine and the test database
     (`test/support/network-guard.ts`; details in the task entry).
+    **An older case, also for the owner:** since 2026-11-23 the test `test/m4-composition.test.ts` very probably asked the live Gallabox address in every
+    full run to send "Welcome." to a made-up number (+971 50 000 0102), with a made-up key pair that Gallabox should refuse. We did not see the answers. Fixed.
