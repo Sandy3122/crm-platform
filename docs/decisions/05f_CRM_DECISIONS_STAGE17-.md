@@ -3646,6 +3646,8 @@ It keeps one key per tenant (`05e` section 12: a tenant-scoped secret; PADR-042 
 An erasure in the old clinic after the copy is not known in the new one. The first opening checks it and is refused (`erasures_not_copied`). After the opening nobody
 asks the old clinic again: a person erased only there from then on is not erased in the new clinic.
 
+**If the owner says no:** no copy is made, so a person who was erased in the old clinic can come back in the new one through Unite or a lead, and nobody is told.
+
 ### Operational Impact
 The move needs the erasure key of the API whenever either clinic erased somebody. Two refusals with their way out are in `docs/runbooks/restore-tenant.md`.
 

@@ -77,8 +77,14 @@ changed after it would be lost without a word, for example a visit that was move
   ```
 
   - `dead` (or anything but `ready` and `claimed`): the job failed for good. Ask a developer; opening the clinic does not help.
-  - `ready`: open the old clinic (`end-maintenance`), wait until the query shows no row, start maintenance again, and run this command again. With `attempt` above 0 it has failed before and is tried again
+  - `claimed`: a worker is on it. Wait, look again, and run this command again when the query shows no row. Still `claimed` after 20 minutes: that worker died; do as for `ready`.
+  - `ready`: open the old clinic (the command stands below), wait until the query shows no row, start maintenance again, and run this command again. With `attempt` above 0 it has failed before and is tried again
     by itself after 30 seconds up to 1 hour, 10 times in all: wait for the next try (`not_before`).
+  - To open the old clinic (without `--confirm` it only shows what would happen):
+
+    ```
+    npm run ops:tenant-lifecycle -- end-maintenance --tenant <old id> --reason <code> --operator <you> --ticket <OPS-1234> --confirm
+    ```
   - **Opening the old clinic lets everything go that waited:** messages, reminders and partners' webhooks are sent. Agree the time with the clinic, and not at night.
 - `Ready` prints the id for `--export`. Do not open the old clinic before the move: an export of an earlier maintenance is refused.
 - **From `export-for-move` until the move says "Done", run no other operator command on the old clinic.** The move is not refused when `read-unite`, `set-up-reminders`, `clear-ip-allowlist`, `request-operator-access`,
