@@ -10,7 +10,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { connectUnite, moveConnectionDeps } from '../src/app/restore-connections.ts';
 import { setUpRemindersDeps } from '../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../src/app/restore-unite.ts';
-import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
+import {
+  RESTORE_SINKS,
+  registerRestoreRebuildKinds,
+  registerTenantExport,
+} from '../src/app/tenant-export.ts';
 import { contactErasureKind, eraseContact } from '../src/modules/contact/index.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { openAttention } from '../src/modules/integration/attention.ts';
@@ -25,6 +29,7 @@ import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import { closeReferralMonth } from '../src/platform/reporting/read.ts';
 import {
   checkLines,
+  checkSinks,
   moveTenant,
   type RestoreReport,
   readUniteBeforeReopen,
@@ -925,6 +930,37 @@ describe('a Unite connection that is lost in place', () => {
     clock.advance(1000);
     await move(c.tenantId, exportId, to);
     expect(await rowsOf('platform.booking_external_link', to)).toEqual([]);
+  }, 120_000);
+
+  it('a move: a person erased in the old clinic while the load runs, after their visit was loaded: refused', async () => {
+    const c = await clinicOnUnite('erased-meanwhile');
+    await visits(c, 1);
+    const { id: exportId } = await takeExport(c);
+    clock.advance(4 * HOUR);
+    await enter(c.tenantId);
+    const { tenantId: to } = await makeTenant(t.db, `Connected target ${++seq}`, 'AE');
+    await enter(to);
+    const [seat] = await rowsOf('platform.booking_attendee', c.tenantId);
+    // the audit log is the last group
+    const sinks = checkSinks(RESTORE_SINKS).map((s) =>
+      s.entity !== 'audit_entries'
+        ? s
+        : {
+            ...s,
+            before: async () => {
+              expect(await rowsOf('platform.booking_attendee', to)).toHaveLength(1);
+              await t.db.withTenant(c.tenantId, (tx) =>
+                eraseContact(ctxOf(tx), seat?.contact_id as string, { keys: fpKeys, grants: ALL }),
+              );
+            },
+          },
+    );
+    await expect(
+      moveTenant(
+        { db: t.db, clock, registry, files: rig.files, sinks },
+        { fromTenantId: c.tenantId, exportId, toTenantId: to, confirm: true, ...OPS },
+      ),
+    ).rejects.toMatchObject({ code: 'source_erased_during_move' });
   }, 120_000);
 
   it('a lost connection whose Location is on another one now is not made again; the new clinic of a move is told to name the old one', async () => {
