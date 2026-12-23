@@ -499,6 +499,13 @@ const reopen = async (tenantId: string) => {
   await remindersDone(t.db, clock, tenantId);
   return endMaintenance(t.db, command(tenantId));
 };
+/** the real step, for what a test says about reminders */
+const setUp = (tenantId: string) =>
+  setUpReminders(setUpRemindersDeps({ db: t.db, clock, registry: toolRuntime.registry }), {
+    tenantId,
+    confirm: true,
+    ...OPS,
+  });
 async function takeExport(w: World): Promise<string> {
   const { id } = await t.db.withTenant(w.tenantId, (tx) =>
     requestExport(tx, { registry, clock }, { membershipId: w.member.id, correlationId: uuidv7() }),
@@ -567,7 +574,7 @@ const MESSAGE_WORK = "kind in ('workflow.event', 'workflow.timer', 'messaging.se
 
 // ====================================================================================================================
 describe('a restored clinic is brought to what Unite says before it reopens', () => {
-  it('cancelled, moved, new and vanished visits are corrected and listed; no event, no run and no message comes from it, also after the reopening; a clinic reopened WITHOUT the read sends nothing either: its first polls are quiet, later changes are messaged again', async () => {
+  it('cancelled, moved, new and vanished visits are corrected and listed; no event, no run and no message comes from it, also after the reopening; a clinic whose read FAILED sends nothing either: its reminders are for a person, its first polls are quiet, later changes are messaged again', async () => {
     const w = await world('main');
     const without = await world('without');
     const place = w.locations[0] as Place;
@@ -667,8 +674,21 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
     expect(again.changes).toEqual(report.changes);
     expect((await visit(w.tenantId, a.gone)).sync_state).toBe('missing_in_external');
 
-    await reopen(w.tenantId);
-    await reopen(without.tenantId);
+    // the other clinic cannot be read, and the step gives all its Unite visits to a person
+    expect(await codeOf(setUp(without.tenantId))).toBe('unite_not_read');
+    onList = () => {
+      throw new TypeError('fetch failed');
+    };
+    expect((await read(without.tenantId)).locations.map((l) => l.outcome)).toEqual(['not_done']);
+    onList = undefined;
+    const byHand = (await setUp(without.tenantId)).lines;
+    for (const x of [b.told, b.later, b.kept, b.gone]) {
+      const { id } = await visit(without.tenantId, x);
+      const said = byHand.filter((l) => l.bookingId === id).map((l) => `${l.group} ${l.reason}`);
+      expect(said).toEqual(['call unite_not_read']);
+    }
+    await setUp(w.tenantId);
+    for (const x of [w, without]) await endMaintenance(t.db, command(x.tenantId));
     await live(2);
     // without the read: corrected by its first polls, said to nobody but staff
     expect((await visit(without.tenantId, b.told)).status).toBe('cancelled');
@@ -687,11 +707,11 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
     await live(78);
     expect(sentTo(without, b.told)).toEqual(['cancelled']); // no second message
     expect(sentTo(without, b.gone)).toEqual(['cancelled']);
-    expect(sentTo(without, b.later)).toEqual(['reminder']);
-    expect(sentTo(without, b.kept)).toEqual(['reminder']);
+    expect(sentTo(without, b.later)).toEqual([]); // on the call list: a person reminds them
+    expect(sentTo(without, b.kept)).toEqual([]);
     expect(await uniteChangesSinceRestore(t.db, without.tenantId)).toHaveLength(2);
     expect(sentTo(w, a.told)).toEqual(['cancelled']);
-    expect(sentTo(w, fresh)).toEqual([]); // no run was started for it (M12-02c sets its reminder up)
+    expect(sentTo(w, fresh)).toEqual(['reminder']); // the read started nothing for it, the step did
     expect(sentTo(w, a.kept)).toEqual(['cancelled']);
     expect(sentTo(w, a.gone)).toEqual([]); // it vanished: a person decides, no reminder goes out
     expect(sentTo(w, a.later)).toEqual(['reminder']);
@@ -736,19 +756,13 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
     await c.query('delete from platform.workflow_run where tenant_id = $1', [w.tenantId]);
     await restore(w, exportId);
     await read(w.tenantId);
-    const setUp = () =>
-      setUpReminders(setUpRemindersDeps({ db: t.db, clock, registry: toolRuntime.registry }), {
-        tenantId: w.tenantId,
-        confirm: true,
-        ...OPS,
-      });
-    expect((await setUp()).started).toBe(4);
+    expect((await setUp(w.tenantId)).started).toBe(4);
     moveInUnite(early, 26);
     moveInUnite(later, 60);
     cancelInUnite(off);
     expect((await read(w.tenantId)).changes).toHaveLength(3);
     expect(await codeOf(endMaintenance(t.db, command(w.tenantId)))).toBe('reminders_not_set_up');
-    const r = await setUp();
+    const r = await setUp(w.tenantId);
     const saidOf = async (a: UniteAppointment) => {
       const { id } = await visit(w.tenantId, a);
       return r.lines.filter((l) => l.bookingId === id).map((l) => l.group);

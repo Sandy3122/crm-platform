@@ -386,6 +386,44 @@ async function arrived(c: Clinic, exportId: string): Promise<Clinic> {
   await readUnite(to);
   return n;
 }
+/** a WhatsApp message reaches the clinic, and nothing processes it; its inbox id */
+async function writes(c: Clinic, from: string): Promise<string> {
+  const { route_id: routeId } = (
+    await root.query('select route_id from inbound.whatsapp_connection where id = $1', [c.connectionId])
+  ).rows[0];
+  const vendorEventId = `wamid.synthetic-${uuidv7()}`;
+  await t.db.withTenant(c.tenantId, (tx) =>
+    storeInboxEntry(tx, {
+      routeId,
+      system: 'gallabox',
+      vendorEventId,
+      eventType: 'message',
+      payload: {
+        id: `m-${uuidv7()}`,
+        accountId: 'acc',
+        channelId: 'chan',
+        contact: { name: 'Synthetic' },
+        whatsapp: { from, type: 'text', text: { body: 'hello' }, time: clock.now().toISOString() },
+      },
+    }),
+  );
+  return (await root.query('select id from inbound.inbox where vendor_event_id = $1', [vendorEventId])).rows[0]
+    .id;
+}
+/** the database, with one of its two ways in replaced */
+const dbWith = (over: Partial<Record<'withTenant' | 'withProvisioner', unknown>>): typeof t.db =>
+  new Proxy(t.db, {
+    get: (db, key) => {
+      if (key in over) return over[key as keyof typeof over];
+      const real = Reflect.get(db, key) as unknown;
+      return typeof real === 'function' ? real.bind(db) : real;
+    },
+  });
+/** an opening that wrote its mark and stopped before the clinic was open */
+const stopsBeforeOpen = () =>
+  dbWith({
+    withProvisioner: () => Promise.reject(new Error('the host stopped')),
+  });
 /** the disaster: the visits and their automations are lost */
 async function lose(tenantId: string): Promise<void> {
   for (const table of [
@@ -1160,30 +1198,7 @@ describe('a moved clinic', () => {
     const p = await patient(c);
     const b = await book(c, 48, p);
     const exportId = await takeExport(c);
-    const route = (
-      await root.query('select route_id from inbound.whatsapp_connection where id = $1', [c.connectionId])
-    ).rows[0].route_id as string;
-    const wrote = async (from: string): Promise<string> => {
-      const vendorEventId = `wamid.synthetic-${uuidv7()}`;
-      await t.db.withTenant(c.tenantId, (tx) =>
-        storeInboxEntry(tx, {
-          routeId: route,
-          system: 'gallabox',
-          vendorEventId,
-          eventType: 'message',
-          payload: {
-            id: `m-${uuidv7()}`,
-            accountId: 'acc',
-            channelId: 'chan',
-            contact: { name: 'Synthetic' },
-            whatsapp: { from, type: 'text', text: { body: 'hello' }, time: clock.now().toISOString() },
-          },
-        }),
-      );
-      return (await root.query('select id from inbound.inbox where vendor_event_id = $1', [vendorEventId]))
-        .rows[0].id;
-    };
-    const stranger = await wrote('971500009999');
+    const stranger = await writes(c, '971500009999');
     await enter(c.tenantId);
     const n = await arrived(c, exportId);
     expect(said((await setUp(n.tenantId, { acceptUnprocessedMessages: 1 })).lines, b)).toEqual([
@@ -1194,11 +1209,78 @@ describe('a moved clinic', () => {
       [n.tenantId],
     );
     expect(row.rows[0].data.messages_accepted).toEqual([stranger]);
-    const late = await wrote(p.digits);
+    const late = await writes(c, p.digits);
     const refused = await open(n.tenantId).catch((e) => e);
     expect([refused.code, refused.ids]).toEqual(['messages_since_reminders', [late]]);
     const r = await setUp(n.tenantId, { acceptUnprocessedMessages: 1 });
     expect(said(r.lines, b)).toEqual(['call message_waiting']);
+    await open(n.tenantId);
+    await live(48);
+    expect(sentTo(n, p)).toBe(0);
+  }, 60_000);
+
+  it('a message that reaches the old clinic when the opening has begun: it does not stop the opening, and is named', async () => {
+    const c = await clinic('check-now');
+    const p = await patient(c);
+    await book(c, 48, p);
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const n = await arrived(c, exportId);
+    await setUp(n.tenantId);
+    await expect(endMaintenance(stopsBeforeOpen(), command(n.tenantId))).rejects.toThrow('the host stopped');
+    const first = await writes(c, p.digits);
+    // a second one, after the last look at the old clinic and before the clinic is open
+    let second: string | undefined;
+    const late = dbWith({
+      withTenant: async (...a: Parameters<typeof t.db.withTenant>) => {
+        const r = await t.db.withTenant(...a);
+        const marks = "action = 'tenant.move_target_opening'";
+        if (!second && (await count('platform.audit_log', n.tenantId, marks)) > 1)
+          second = await writes(c, p.digits);
+        return r;
+      },
+    });
+    const r = await endMaintenance(late, command(n.tenantId));
+    expect(second).toBeDefined();
+    expect(r.messagesUnread).toEqual([first, second]);
+  }, 60_000);
+
+  it('somebody else opened the clinic first: refused, and only one opening is written', async () => {
+    const c = await clinic('twice');
+    await book(c, 48, await patient(c));
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const n = await arrived(c, exportId);
+    await setUp(n.tenantId);
+    const slower = endMaintenance(t.db, {
+      ...command(n.tenantId),
+      leadFates: async () => {
+        await open(n.tenantId);
+        return new Map();
+      },
+    });
+    expect(await codeOf(slower)).toBe('illegal_transition');
+    for (const action of ['tenant.move_target_opening', 'tenant.maintenance_ended'])
+      expect([action, await count('platform.audit_log', n.tenantId, `action = '${action}'`)]).toEqual([action, 1]);
+    expect(await count('platform.audit_log', n.tenantId, "action = 'tenant.reopening'")).toBe(0);
+  }, 60_000);
+
+  it.each([
+    ['time_zone', 'Asia/Kolkata'],
+    ['name', 'Another name'],
+  ])('a Location whose %s was corrected in the old clinic after the export: no automatic reminder, the clinic calls', async (column, value) => {
+    const c = await clinic(`place-${column}`);
+    const p = await patient(c);
+    const b = await book(c, 48, p);
+    const exportId = await takeExport(c);
+    await root.query(`update platform.location set ${column} = $2 where id = $1 and tenant_id = $3`, [
+      c.loc,
+      value,
+      c.tenantId,
+    ]);
+    await enter(c.tenantId);
+    const n = await arrived(c, exportId);
+    expect(said((await setUp(n.tenantId)).lines, b)).toEqual(['call location_changed_in_old_clinic']);
     await open(n.tenantId);
     await live(48);
     expect(sentTo(n, p)).toBe(0);
