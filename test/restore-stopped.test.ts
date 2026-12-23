@@ -981,6 +981,8 @@ describe('the connections that only hold history (M12-04)', () => {
     const before = await counts(s.tenantId);
     expect(Object.keys(before).filter((k) => before[k] === 0)).toEqual([]);
     const { tenantId: to } = await emptyTarget('whole-way');
+    // its first admin, the starter workflows and the like: not from the old clinic
+    const own = await counts(to);
     await maintenance(s.tenantId);
     await maintenance(to);
     const report = await moveTenant(deps(), {
@@ -1021,14 +1023,16 @@ describe('the connections that only hold history (M12-04)', () => {
 
     // every group arrived, but for what the report says stays behind and what names the Unite connection, which nobody made here
     const staysBehind = new Set([
-      ...EXPORT_SOURCES.flatMap((x) => (x.table && report.notRestored[x.entity] ? [x.table] : [])),
+      ...filled.filter((table) =>
+        EXPORT_SOURCES.every((x) => x.table !== table || report.notRestored[x.entity] !== undefined),
+      ),
       'platform.booking_external_link',
       'platform.unite_doctor_map',
       'platform.unite_visit_type_map',
-      'platform.unite_attention_item',
+      'platform.sync_attention_item',
       'platform.external_operation',
     ]);
-    expect(filled.filter((table) => moved[table] === 0).sort()).toEqual([...staysBehind].sort());
+    expect(filled.filter((table) => moved[table] === own[table]).sort()).toEqual([...staysBehind].sort());
     // and no group arrived in part
     const fewer = filled.filter(
       (table) => !staysBehind.has(table) && (moved[table] as number) < (before[table] as number),

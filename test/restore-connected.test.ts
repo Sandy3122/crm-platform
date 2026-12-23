@@ -724,7 +724,9 @@ describe('a Unite connection that is lost in place', () => {
 
   it('a new connection made after the last coming visit: the visits of the last weeks come a second time, and nobody gets a message about them', async () => {
     const c = await clinicOnUnite('late-connection');
-    const old = (await visits(c, 6, 7)) as [Visit, Visit];
+    // every status a visit can have when the new connection sees it for the first time, and one that nobody knows
+    const FIRST_SIGHT = ['APH', 'NSW', 'AAC', 'YTC', 'CNR', 'ACF', 'CVI', 'ZZZ'];
+    const old = await visits(c, ...FIRST_SIGHT.map((_, n) => 1 + n));
     const { id: exportId } = await takeExport(c);
     for (const table of [...NAMES_IT, 'platform.unite_connection']) await lose(c.tenantId, table);
     await enter(c.tenantId);
@@ -734,17 +736,15 @@ describe('a Unite connection that is lost in place', () => {
     await setUp(c.tenantId);
     await endMaintenance(t.db, { ...command(c.tenantId), acceptNotOnUnite: [c.loc] });
     clock.advance(9 * HOUR);
-    // one person came and one did not: the two moves that a review request and a no-show message start from
-    const [came, missed] = old.map((v) => v.appointment) as [UniteAppointment, UniteAppointment];
-    sim.seed(c.clinic, [
-      { ...came, StatusCode: 'APH' },
-      { ...missed, StatusCode: 'NSW' },
-    ]);
+    clock.advance(2 * HOUR);
+    const seen = old.map((v, n) => ({ ...v.appointment, StatusCode: FIRST_SIGHT[n] as string }));
+    sim.seed(c.clinic, seen);
+    const missed = seen[1] as UniteAppointment;
     const before = new Set((await bookings(c)).map((b) => b.id));
     await connectAnew(c);
     await poll();
     const twice = (await bookings(c)).filter((b) => !before.has(b.id)).map((b) => b.id);
-    expect(twice).toHaveLength(2);
+    expect(twice).toHaveLength(FIRST_SIGHT.length);
     const events = async () =>
       (
         await root.query<{ type: string; entity_id: string }>(
@@ -755,6 +755,7 @@ describe('a Unite connection that is lost in place', () => {
     expect((await events()).filter((e) => twice.includes(e.entity_id))).toEqual([]);
     expect((await events()).filter((e) => e.type.startsWith('attendance.'))).toEqual([]);
     expect(await rowsOf('platform.workflow_run', c.tenantId)).toEqual([]);
+    expect(await rowsOf('inbound.message_attempt', c.tenantId)).toEqual([]);
     // the clinic corrects one later: that is said once, about the visit that is tied to Unite, never about both
     sim.seed(c.clinic, [{ ...missed, StatusCode: 'APH' }]);
     await poll();
@@ -814,18 +815,28 @@ describe('a Unite connection that is lost in place', () => {
     expect(await reconnect(c).catch((e) => e.code)).toBe('not_in_maintenance');
     const { id: exportId } = await takeExport(c);
     const links = await rowsOf('platform.booking_external_link', c.tenantId);
+    const name = String((await rowsOf('platform.unite_connection', c.tenantId))[0]?.name);
     for (const table of [...NAMES_IT, 'platform.unite_connection']) await lose(c.tenantId, table);
     await enter(c.tenantId);
     expect(await reconnect(c).catch((e) => e.code)).toBe('not_restored');
     clock.advance(60_000);
     await restore(c.tenantId, exportId);
     expect(await reconnect(c, false)).toMatchObject([{ id: c.connectionId, connection: 'keys_needed' }]);
+    // somebody made two others since, under its name and under the next free one
+    for (const taken of [name, `${name} (2)`])
+      await root.query(
+        "insert into platform.unite_connection (tenant_id, name, environment, credential_ref) values ($1, $2, 'sandbox', $3)",
+        [c.tenantId, taken, `ref-${uuidv7()}`],
+      );
     expect(await reconnect(c)).toEqual([
       {
         id: c.connectionId,
         connection: 'connected',
         locations: [{ id: c.loc, outcome: 'live_bookings_exist' }],
       },
+    ]);
+    expect(await rowsOf('platform.unite_connection', c.tenantId, `id = '${c.connectionId}'`)).toMatchObject([
+      { name: `${name} (3)` },
     ]);
     clock.advance(1000);
     const again = await restore(c.tenantId, exportId);
@@ -844,6 +855,50 @@ describe('a Unite connection that is lost in place', () => {
     // a later maintenance: that restore is history, and the clinic may have changed its connection since
     await enter(c.tenantId);
     expect(await reconnect(c, false).catch((e) => e.code)).toBe('not_restored');
+  }, 120_000);
+
+  it('no visit is ahead: it is still not bound before the same restore has tied the visits of the last weeks, so none comes twice', async () => {
+    const c = await clinicOnUnite('past-only');
+    const past = await visits(c, 1, 2);
+    const { id: exportId } = await takeExport(c);
+    for (const table of [...NAMES_IT, 'platform.unite_connection']) await lose(c.tenantId, table);
+    clock.advance(4 * HOUR);
+    await enter(c.tenantId);
+    await restore(c.tenantId, exportId);
+    expect(await reconnect(c)).toMatchObject([
+      { connection: 'connected', locations: [{ id: c.loc, outcome: 'live_bookings_exist' }] },
+    ]);
+    clock.advance(1000);
+    await restore(c.tenantId, exportId);
+    expect(await reconnect(c)).toMatchObject([{ locations: [{ id: c.loc, outcome: 'bound' }] }]);
+    clock.advance(60_000);
+    expect((await read(c.tenantId)).locations).toMatchObject([{ locationId: c.loc, outcome: 'complete' }]);
+    await setUp(c.tenantId);
+    await endMaintenance(t.db, command(c.tenantId));
+    await poll();
+    expect((await bookings(c)).map((b) => b.id).sort()).toEqual(past.map((v) => v.id).sort());
+  }, 120_000);
+
+  it('a lost connection whose Location is on another one now is not made again; the new clinic of a move is told to name the old one', async () => {
+    const c = await clinicOnUnite('replaced');
+    const { id: exportId } = await takeExport(c);
+    for (const table of [...NAMES_IT, 'platform.unite_connection']) await lose(c.tenantId, table);
+    await enter(c.tenantId);
+    await restore(c.tenantId, exportId);
+    await connectAnew(c);
+    expect(await reconnect(c, false)).toEqual([
+      { id: c.connectionId, connection: 'replaced', locations: [] },
+    ]);
+    expect(await reconnect(c).catch((e) => e.code)).toBe('unknown_connection');
+    expect(await rowsOf('platform.unite_connection', c.tenantId, `id = '${c.connectionId}'`)).toEqual([]);
+
+    const from = await clinicOnUnite('asked-twice');
+    const { id: movedExport } = await takeExport(from);
+    await enter(from.tenantId);
+    const { tenantId: to } = await makeTenant(t.db, `Connected target ${++seq}`, 'AE');
+    await enter(to);
+    await move(from.tenantId, movedExport, to);
+    expect(await reconnect({ ...from, tenantId: to }, false).catch((e) => e.code)).toBe('not_restored');
   }, 120_000);
 
   it('only the Location is lost: connect-unite binds it at once, without keys; the settings do not bind it to another connection', async () => {
