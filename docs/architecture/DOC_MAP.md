@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (356 KB, 3523 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (367 KB, 3610 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1392,6 +1392,18 @@
     - 3495: Future Migration Path
     - 3500: Classification
     - 3503: Sources (read 2026-12-23)
+  - 3524: 36. PADR-101 — Ads: UTM values and click ids are captured by tenant setup; lead results may be sent to Google and Meta, off by default (NEW;
+    - 3529: Changes to accepted texts
+    - 3543: Decision
+    - 3559: Problem/Context
+    - 3563: Alternatives
+    - 3577: Reason
+    - 3580: Trade-offs
+    - 3588: Risks
+    - 3595: Operational Impact
+    - 3598: Security/Scalability Impact
+    - 3602: Future Migration Path
+    - 3605: Sources (read 2026-12-23)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
