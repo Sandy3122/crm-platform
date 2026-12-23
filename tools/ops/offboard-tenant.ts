@@ -22,7 +22,7 @@
 //
 //   npm run ops:offboard-tenant -- identities --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]
 //       after the deletion (which already does it once): removes the sign-ins of the clinic's people that nothing else
-//       uses (M12-09). Run it again when some were still in use. A dry run counts them.
+//       uses (M12-09). Run it again when some were busy. A dry run counts them.
 //
 // Without --confirm it only shows where the tenant stands; nothing is written. Each step is refused until the previous
 // one is recorded. Prints codes, ids and counts only. Exit codes: 0 done (or dry run); 2 refused (code only); 1 failed.
@@ -31,7 +31,7 @@ import { parseArgs } from 'node:util';
 import { offboardingOutsideSteps, webhookRemovedByHand } from '../../src/app/offboarding.ts';
 import { registerTenantExport } from '../../src/app/tenant-export.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
+import { identityRemoverRole, loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
@@ -125,11 +125,17 @@ async function printNotExported(): Promise<void> {
 
 const signIns = (r: UnusedIdentities, verb: string): string =>
   `Sign-ins of the clinic's people: ${r.candidates}; ${verb} ${r.removed}, kept for another clinic ${r.otherClinic}, ` +
-  `still in use ${r.inUse}, not an e-mail sign-in ${r.notEmail}.` +
-  (r.inUse > 0 ? ' Run the identities command again later for those still in use.' : '');
+  `kept because still known in another clinic ${r.memberElsewhere}, busy now ${r.busy}, not an e-mail sign-in ${r.notEmail}.` +
+  (r.busy > 0 ? ' Run the identities command again in 15 minutes for those busy now.' : '');
 
 const config = loadConfig();
-const db = new Database(config.db);
+// only these two commands get the role that removes sign-ins (its own password, M12-09)
+const identityRemover = command === 'delete' || command === 'identities' ? identityRemoverRole() : undefined;
+if ((command === 'delete' || command === 'identities') && !identityRemover)
+  fail(
+    'Refused (identity_remover_unavailable): set CRM_DB_IDENTITY_REMOVER_PASSWORD, different from CRM_DB_PASSWORD. Nothing was changed.',
+  );
+const db = new Database(config.db, { identityRemover });
 const clock = systemClock;
 const tenantId = args.tenant as string;
 const actor = { tenantId, operator: args.operator ?? '', ticket: args.ticket ?? '', clock };

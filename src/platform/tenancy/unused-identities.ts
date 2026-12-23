@@ -20,6 +20,8 @@ import {
 } from './offboarding.ts';
 
 const PAGE = 200;
+/** the foreign keys that stop a removal only for a while; every other one (Membership, access request) stays */
+const PASSING = new Set(['login_challenge_identity_id_fkey', 'identity_tenant_identity_id_fkey']);
 
 export interface UnusedIdentities {
   /** people with a sign-in link to the deleted clinic when the run began */
@@ -28,8 +30,10 @@ export interface UnusedIdentities {
   removed: number;
   /** also linked to another clinic: kept, only the link to the deleted clinic goes */
   otherClinic: number;
-  /** kept for now, because something still names the sign-in (a Membership, a request, a code of the last minutes) */
-  inUse: number;
+  /** kept for good: a Membership (also a removed one) or an operator access request in another clinic names them */
+  memberElsewhere: number;
+  /** kept for now: a sign-in code that still runs, or a link saved at the same moment; run again later */
+  busy: number;
   /** not an e-mail sign-in: never touched */
   notEmail: number;
 }
@@ -59,7 +63,7 @@ async function removeOne(
   db: Database,
   tenantId: string,
   id: string,
-): Promise<'removed' | 'otherClinic' | 'inUse'> {
+): Promise<'removed' | 'otherClinic' | 'memberElsewhere' | 'busy'> {
   try {
     return await db.withIdentityRemover(tenantId, async (tx) => {
       await sql`delete from iam.identity_tenant where identity_id = ${id} and sign_in_tenant = ${tenantId}`.execute(
@@ -73,7 +77,9 @@ async function removeOne(
     });
   } catch (e) {
     // a foreign key says it is in use, or another transaction won: nothing of this person was changed
-    if ((e as { code?: unknown }).code === '23503' || isRetryableConflict(e)) return 'inUse';
+    if (isRetryableConflict(e)) return 'busy';
+    const { code, constraint } = e as { code?: unknown; constraint?: unknown };
+    if (code === '23503') return PASSING.has(String(constraint)) ? 'busy' : 'memberElsewhere';
     throw e;
   }
 }
@@ -107,7 +113,8 @@ export async function removeUnusedIdentities(
     candidates: people.length,
     removed: 0,
     otherClinic: 0,
-    inUse: 0,
+    memberElsewhere: 0,
+    busy: 0,
     notEmail: 0,
   };
   const record = (action: string, data: object) =>
@@ -133,7 +140,8 @@ export async function removeUnusedIdentities(
     await record('offboarding.identities_removed', {
       removed: out.removed,
       other_clinic: out.otherClinic,
-      in_use: out.inUse,
+      member_elsewhere: out.memberElsewhere,
+      busy: out.busy,
       not_email: out.notEmail,
     });
   return out;
