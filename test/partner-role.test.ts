@@ -137,7 +137,7 @@ const made = async (call: Call, path: string, body: unknown): Promise<string> =>
   return r.body.id;
 };
 
-/** One record of each kind a partner reads, at one Location, made by the clinic. A Company has no Location. */
+/** One record of each kind at one Location, made by the clinic. A Company has no Location. */
 async function records(c: Clinic, locationId: string) {
   const contact = await made(c.admin, '/v1/contacts', {
     name: `Sample Person ${++seq}`,
@@ -162,12 +162,9 @@ async function records(c: Clinic, locationId: string) {
 const PATHS = {
   contact: '/v1/contacts',
   inquiry: '/v1/inquiries',
-  deal: '/v1/deals',
-  task: '/v1/tasks',
   conversation: '/v1/conversations',
 } as const;
-type Records = Awaited<ReturnType<typeof records>>;
-const kinds = Object.keys(PATHS) as (keyof Records)[];
+const kinds = Object.keys(PATHS) as (keyof typeof PATHS)[];
 
 /** What the settings screen does: the ready role by its name, the client with its public key, the role for the places. */
 async function connect(c: Clinic, places: ({ scope_type: 'tenant' } | { location_id: string })[]) {
@@ -200,11 +197,11 @@ const feed = async (call: Call): Promise<string[]> => {
   expect(r.body.next_cursor).toBeNull();
   return r.body.data.map((e: Json) => `${e.resource_type}/${e.id}`);
 };
-const endpoint = (clientId: string, name: string) => ({
+const endpoint = (clientId: string, name: string, types = ['contact']) => ({
   name,
   service_client_id: clientId,
   url: receiver.url,
-  subscriptions: [{ resource_type: 'contact', change_types: ['created', 'updated'] }],
+  subscriptions: types.map((resource_type) => ({ resource_type, change_types: ['created', 'updated'] })),
 });
 /** one change of a Contact by the clinic, and everything the worker then sends */
 async function rename(c: Clinic, contact: string) {
@@ -249,16 +246,15 @@ describe('the ready role "Partner program"', () => {
     expect(staff.body.data[0].body).toBe(TEXT); // so the text was there to be hidden
 
     // no write, with the right version in hand
-    for (const [k, body] of [
-      ['contact', { name: 'Changed' }],
-      ['deal', { amount_minor: 1 }],
-      ['task', { title: 'Changed' }],
-      ['conversation', { status: 'closed' }],
+    for (const [path, body] of [
+      [`/v1/contacts/${mine.contact}`, { name: 'Changed' }],
+      [`/v1/deals/${mine.deal}`, { amount_minor: 1 }],
+      [`/v1/tasks/${mine.task}`, { title: 'Changed' }],
+      [`/v1/conversations/${mine.conversation}`, { status: 'closed' }],
     ] as const) {
-      const path = `${PATHS[k]}/${mine[k]}`;
       const before = await a.admin('GET', path);
-      expect((await partner.call('PATCH', path, body, before.etag as string)).status, k).toBe(403);
-      expect((await a.admin('GET', path)).body, k).toEqual(before.body);
+      expect((await partner.call('PATCH', path, body, before.etag as string)).status, path).toBe(403);
+      expect((await a.admin('GET', path)).body, path).toEqual(before.body);
     }
     for (const [path, body] of [
       ['/v1/contacts', { name: 'New' }],
@@ -305,6 +301,47 @@ describe('the ready role "Partner program"', () => {
     } finally {
       vi.useRealTimers();
     }
+  }, 60_000);
+
+  // a Deal shows its amount and lost reason, a task its title and note, so the role opens neither
+  it('nothing of Deals and tasks: 403, no feed entry, no webhook, and not even a count of what was not sent', async () => {
+    const c = await clinic();
+    const partner = await connect(c, [{ scope_type: 'tenant' }]);
+    const saved = await partner.call(
+      'POST',
+      '/v1/webhook-endpoints',
+      endpoint(partner.id, 'Our copy', ['contact', 'deal', 'task']),
+    );
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    receiver.hits.length = 0;
+    const mine = await records(c, c.locations[0]);
+
+    for (const path of ['/v1/deals', `/v1/deals/${mine.deal}`, '/v1/tasks', `/v1/tasks/${mine.task}`])
+      expect((await partner.call('GET', path)).status, path).toBe(403);
+    const seen = await feed(partner.call);
+    expect(seen).toContain(`contact/${mine.contact}`);
+    expect(seen.filter((e) => /^(deal|task)\//.test(e))).toEqual([]);
+
+    const base = `/v1/webhook-endpoints/${saved.body.endpoint.id}`;
+    const counts = async (call: Call) => {
+      const [health, list] = [await call('GET', `${base}/health`), await call('GET', `${base}/deliveries`)];
+      expect([health.status, list.status]).toEqual([200, 200]);
+      return { waiting: health.body.waiting, rows: list.body.data as Json[] };
+    };
+    // waiting: staff see all three, the client the Contact only
+    const [staffWaits, waits] = [await counts(c.admin), await counts(partner.call)];
+    expect([staffWaits.waiting, staffWaits.rows.length]).toEqual([3, 3]);
+    expect([waits.waiting, waits.rows.length]).toEqual([1, 1]);
+    // after the worker: one request, and what was dropped is not told
+    await rig.drain('c');
+    expect(receiver.hits.map((h) => JSON.parse(h.body).type)).toEqual(['contact.created']);
+    const all = (await counts(c.admin)).rows;
+    expect(all.map((d) => d.state).sort()).toEqual(['delivered', 'dropped', 'dropped']);
+    expect((await counts(partner.call)).rows.map((d) => d.type)).toEqual(['contact.created']);
+    const dropped = all.find((d) => d.state === 'dropped') as Json;
+    expect((await c.admin('GET', `${base}/deliveries/${dropped.id}`)).status).toBe(200);
+    expect((await partner.call('GET', `${base}/deliveries/${dropped.id}`)).status).toBe(404);
+    expect((await partner.call('POST', `${base}/deliveries/${dropped.id}/replay`)).status).toBe(404);
   }, 60_000);
 
   it('for one Location: only its records, in the feed and in webhooks; staff add the endpoint', async () => {
