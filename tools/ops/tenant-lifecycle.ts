@@ -271,7 +271,7 @@ try {
     console.error(`Refused (${e.code}).${e.openingBegun ? '' : ' Nothing changed.'}`);
     if (e.openingBegun && e.code !== 'waited_too_long')
       console.error(
-        'The first half of the opening is written, so nothing can be loaded, read or set up any more. Look at the state of the clinic before you go on.',
+        'The first half of the opening is written, so nothing can be loaded, read or set up any more. Remove the cause (the code above), then run the same command again: it finishes the opening. If the clinic is open already, there is nothing left to do.',
       );
     if (e.code === 'waited_too_long')
       console.error(
