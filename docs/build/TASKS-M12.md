@@ -131,6 +131,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 14 | The shell's **Lock** button does nothing yet (`apps/web/src/components/layout/sidebar.tsx`: an empty handler, waiting for the PIN decision). A visible button that does nothing can make staff think the screen is locked. Suggested: hide it until lock-and-switch exists | M12-25c (found in the UI review; not changed in that task) | Sign-out, tenant switch and an ended session do empty what a sheet holds (the pasted key included); only Lock does not exist |
 | 15 | PADR-100 (`05f` section 35): the export a move needs is made in maintenance, and maintenance holds all other work except a short named list; the move's copy counts in the daily export limit but is never refused because of it | M12-02d (yes, 2026-12-23) | Changes between the export and the freeze were lost in a move, in silence. The accepted text of maintenance held every job |
 | 16 | May a person who was erased be entered again on purpose with `POST /v1/contacts`? Recommended: staff yes, because the person may come back as a new patient; a partner program is refused | M12-02f review, **open**, blocks no task | The route has no erasure check, in every clinic. Unite, lead ads and forms are checked. Not built: a refusal for programs changes what the API answers |
+| 19 | **Without the erasure key: hold instead of going on.** This changes owner decision 1 of `docs/build/TASKS-M9-HOTFIX.md` (without the key the Unite sync goes on without the check). (a) Hold, built so on the branch: in a business that erased somebody, a new visit from Unite whose patient the CRM does not know is left out until the key is set; known patients go on. (b) Go back to the old way. Recommended: (a) | M12-02f review, **open, not decided**; the merge waits for the answer, as for section 37 | The old reason was that the sync would stop for the whole clinic. It does not any more: only new visits of unknown patients wait, and the first load of a new connection. The cost: such a visit is missing in the CRM calendar until the key is set, so the time looks free to staff, and staff are not told (only operations are). Leads and older WhatsApp messages wait too, and Meta keeps a lead for 90 days. With (b) an erased person can come back without a word. Business that erased nobody: no difference |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -704,7 +705,7 @@ Two cases, kept apart:
 Tests: E = `test/move-erasures.test.ts` (real export, move, erasure and commands), U = `test/restore-unite-read.test.ts`, R = `test/retention.test.ts`.
 - [x] After a move, a person erased in the old clinic is not made again by a later Unite poll or a lead sweep, and starts no automation; each does what it does for a person erased in the
   same clinic. (Unite: U "a move: not done until the new tenant is connected"; leads: E "a lead, a message and an address of theirs are recognised": no Contact, no
-  Lead, no business event, no job and no workflow run.)
+  Lead, no business event, no job and no workflow run; and through a real sweep, inbox and processing: E "somebody who was not loaded was erased after the move".)
 - [ ] The same for an **import**: not proven. No import of people exists; one that is built must ask `isErasedValue`, as the lead intake does.
   **Open, in every clinic, not caused by moves:** `POST /v1/contacts` (staff and partner programs) has no erasure check, so an erased person can be entered again. Not
   built here; item 16 of "Needs the owner's yes".
@@ -744,14 +745,21 @@ How it works:
   which no ledger entry names. It is not needed: the list stands still (the point above).
 - **No erasure key configured** (found in the review): the Unite sync and the lead intake skipped the check without a word. Now a clinic that erased somebody holds: a lead, a website form
   and a WhatsApp message written before its last erasure wait and are asked again every hour (`inbound.held_without_erasure_key`); a new patient from Unite is left out and met again by
-  every poll (`unite.held_without_erasure_key`), while known visits go on, so that a cancelled visit is not reminded; a first load waits as a whole. `read-unite` already refused
-  (`erasure_key_missing`). A clinic that erased nobody works as before. (`unite-sync` "no erasure key", `lead-processing` "no erasure key", `erasure-raw-messages` 6, `unite-poll`
+  every poll (`unite.held_without_erasure_key`), while known visits go on, so that a cancelled visit is not reminded; a first load waits as a whole and is tried once an hour. `read-unite` already refused
+  (`erasure_key_missing`). A clinic that erased nobody works as before. (`unite-erasure-composition` with real polls of the worker, without the key and then with it; `unite-sync` "no erasure key", `lead-processing` "no erasure key", `erasure-raw-messages` 6, `unite-poll`
   "no erasure key for a first load".) Nothing of this ends in the dead letters: a wait is not counted as a failure, so it has no limit of tries, and it ends by itself when the key is set.
   Every line carries `reason_code` = `fingerprint_key_missing`, with ids and counts only: one alarm for all. A website gets its 202 as always, and the answers of a waiting entry are not
   deleted after 30 days; nor is an unprocessed WhatsApp message. Waiting leads stand in the list of leads that need attention. (`form-submissions-api` "no erasure key", 39 days;
   `lead-processing`, 13 tries.) Limit: Meta keeps a lead for 90 days; one that waits longer cannot be read there any more. **A wrong key** (not a missing one)
-  is noticed only by a move, not by a look-up; the check of the key is on the list for the first deployment. This reverses a tested choice of the hotfix before M9 (the sync went on without a key); its test was rewritten.
-- The old clinic is read in transactions that can only read.
+  is noticed only by a move, not by a look-up; the check of the key is on the list for the first deployment. This
+  changes owner decision 1 of the hotfix before M9 (the sync went on without a key), and its test was rewritten: **open for the owner, item 19.**
+- The steps that read the old clinic for erasures, for its Unite people and for its reminders do it in transactions that can only read (`refuseOtherSource`). Other steps of a move write there on
+  purpose: its mark, its audit, its connections.
+- **What people see while the key is missing.** Operations: at every poll one error line `unite.held_without_erasure_key` with the count of visits left out, and the counter `unite_alerts_total`
+  (`erasure_unchecked`); an error line for each waiting lead or message at every try; `unite.window_failed` once an hour for a waiting first load. Staff: a waiting lead stands in the list of leads that need
+  attention. **A visit left out of the calendar is not shown to staff anywhere**: no attention item, and the connection looks healthy. Not built; for the coordinator to decide.
+- **If the owner says no to item 19**, these commits are taken back, newest first. Only the Unite part: 90ed8d4b, c67248a4, 77f58ccc, f6f82cbe. The whole rule, leads and messages too: 90ed8d4b, c67248a4,
+  150577fb, 70ef8370, 77f58ccc, f6f82cbe, 44ce7a4a, 415f3b06, d816f9df. The words in this entry, in section 37, in the runbook and in STAGE17 are then changed by hand.
 - **A visit of several people** (found in M12-06b, the same bug here and in `main`): one of them erased after the export and before the move refused the move for good (`source_erased_during_move`),
   because the kept visit counted them as loaded. Now the visit comes with the others, and only somebody who was really loaded refuses. (E "a visit of two people".) M12-06b changes the
   same line; who merges second keeps both rules and both sets of tests.
