@@ -23,7 +23,7 @@ export interface LeadsLeft {
   toSweep: number;
   /** inbox ids of the old clinic: not in the target and too old for the sweep, processed there or not. Nothing brings these */
   notComing: string[];
-  /** processed, with no Inquiry left, and young enough: maybe a person who was erased. The sweep may bring them back (M12-02f) */
+  /** processed, with no Inquiry left, and young enough: maybe a person who was erased: the sweep then refuses them (M12-02f) */
   maybeErased: number;
 }
 
