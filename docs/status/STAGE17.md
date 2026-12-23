@@ -1163,6 +1163,6 @@ Owner decisions recorded:
     production secret store must exist first. After a restore of the whole database, rotate all webhook keys
     (`docs/runbooks/restore-tenant.md` section 6).
 105. **M12-17 ready for review 2026-12-23 (branch `m12-17-stage-06-tests`, no migration).** Every point of the Stage 06 test list has
-    its test named in the task entry: 8 were covered, 9 are new, 2 webhook points wait for M12-13 and M12-20, 1 is left out. Two
-    low defects were found and fixed: an erased Contact kept answering 410 on five routes and in a merge after the 35 days, and
-    a percent-encoded path skipped the check for credentials in the query string.
+    its test named in the task entry: 7 were covered, 10 are new, 3 wait for later tasks, 1 is left out. Fixed on the way: after the
+    35 days an erased Contact could still be told from an unknown id (410 or 403 instead of 404) on its tags, holds, changes and
+    merges, and a percent-encoded path skipped the check for credentials in the query string.
