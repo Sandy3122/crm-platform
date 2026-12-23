@@ -60,6 +60,7 @@ import { FAKE_ACCOUNT, FAKE_KEY, FAKE_SECRET, GallaboxFake } from './support/gal
 import { testKeys } from './support/identity.ts';
 import { WatchedSecrets } from './support/leadads-page-rig.ts';
 import { FAKE_APP_ID, FAKE_TOKEN, FAKE_VERSION, MetaGraphFake } from './support/meta-graph-fake.ts';
+import { remindersDone } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
@@ -327,13 +328,16 @@ async function drain(): Promise<void> {
   throw new Error('queue did not drain');
 }
 const command = (tenantId: string) => ({ tenantId, reason: 'move', ...OPS, clock, registry: deps.registry });
-const open = (tenantId: string, acceptLeftBehind: string[] = [], acceptEntriesLeft = false) =>
-  endMaintenance(t.db, {
+/** the reminders step is not what these tests are about: its record is written first */
+const open = async (tenantId: string, acceptLeftBehind: string[] = [], acceptEntriesLeft = false) => {
+  await remindersDone(t.db, clock, tenantId);
+  return endMaintenance(t.db, {
     ...command(tenantId),
     acceptLeftBehind,
     acceptEntriesLeft,
     leadFates: leadFates({ db: t.db, leads: deps.leads }),
   });
+};
 /** the one list of the opening: vendor id (or `form`) -> what happens with it */
 async function listed(from: string, to: string): Promise<[string, string][]> {
   const list = await entriesLeftAtOpening(t.db, to, clock.now(), leadFates({ db: t.db, leads: deps.leads }));
@@ -872,6 +876,7 @@ describe('the new tenant opens only on a recorded fact', () => {
         );
       }),
     );
+    await remindersDone(t.db, clock, to);
     expect(await codeOf(endMaintenance(db, command(to)))).toBe('connection_gap_open');
     expect(await codeOf(open(to))).toBe('connection_gap_open');
   }, 60_000);

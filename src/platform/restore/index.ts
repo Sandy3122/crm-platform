@@ -19,6 +19,16 @@ export {
 } from './migrate.ts';
 export { closeMoveSource, type DiscardOutbox, type SourceEnded } from './moved-source.ts';
 export { type ErasedSenders, type OwnersOf, type Sender, senderId, useErasedSenders } from './owners.ts';
+export { reminderLines } from './reminder-lines.ts';
+export {
+  type CallReason,
+  type ReminderLine,
+  type ReminderPorts,
+  type SetUpRemindersDeps,
+  type SetUpRemindersInput,
+  type SetUpRemindersReport,
+  setUpReminders,
+} from './reminders.ts';
 export {
   moveTenant,
   RESTORE_BATCH_SIZE,

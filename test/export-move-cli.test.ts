@@ -34,7 +34,7 @@ import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease } from './support/move.ts';
+import { nothingToRelease, remindersDone } from './support/move.ts';
 
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1203' };
 const ARGS = ['--operator', OPS.operator, '--ticket', OPS.ticket];
@@ -242,6 +242,9 @@ describe('the operator commands, as an operator runs them', () => {
     // the old clinic's number and Page are asked about first
     expect((await run('tenant-lifecycle', open)).out).toContain('Refused (connections_not_released)');
     await nothingToRelease(t.db, clock, to);
+    // then the reminders (M12-02c), then the entries
+    expect((await run('tenant-lifecycle', open)).out).toContain('Refused (reminders_not_set_up)');
+    await remindersDone(t.db, clock, to);
     const closed = await run('tenant-lifecycle', open);
     expect(closed.code, closed.out).toBe(2);
     expect(closed.out).toContain(`  ${late}  website form  received `);

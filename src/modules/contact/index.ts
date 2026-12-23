@@ -97,6 +97,13 @@ export {
   verifyRelationship,
 } from './relationships.ts';
 export {
+  optOutsInForce,
+  type ReminderContact,
+  reminderContacts,
+  type StoredOptOut,
+  takeOverOptOuts,
+} from './reminder-contacts.ts';
+export {
   assertHeldVisible,
   erasureFingerprintValues,
   heldVisibleTo,

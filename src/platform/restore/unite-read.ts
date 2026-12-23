@@ -20,6 +20,7 @@ import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { carryErasure, erasureOfValue, type FingerprintKeys, type LedgerEntry } from '../retention/index.ts';
+import { openingBegun } from '../tenancy/connection-gap.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { requireOutside } from '../tenancy/outside.ts';
 import {
@@ -29,8 +30,14 @@ import {
   restoreUnfinished,
   unfinishedRuns,
 } from '../tenancy/restore-marker.ts';
+import {
+  boundToUnite,
+  notOnUnite,
+  TENANT_UNITE_READ,
+  UNITE_RESTORE_READ,
+} from '../tenancy/unite-locations.ts';
 import { parseZonedTime } from '../unite/adapter.ts';
-import { UNITE_RESTORE_POLL, UNITE_RESTORE_READ } from '../unite/after-restore.ts';
+import { UNITE_RESTORE_POLL } from '../unite/after-restore.ts';
 import type { UniteReader } from '../unite/api.ts';
 import { comparableMobile } from '../unite/erased-mobile.ts';
 import {
@@ -56,7 +63,6 @@ const WINDOW = 'nightly';
 /** one Location's whole read; a single call has its own 30 s limit */
 const READ_TIMEOUT_MS = 5 * 60_000;
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
-export const TENANT_UNITE_READ = 'tenant.unite_read';
 
 /** Why a Location was not done. The first group is Unite's answer (`errorCode` of the poll). */
 export type UniteNotDone =
@@ -153,12 +159,12 @@ interface Binding {
 }
 
 /** What a result is valid for: the tenant itself (a move copies audit rows), this stay in maintenance, the loads begun so far. */
-interface Epoch {
+export interface Epoch {
   tenant: string;
   mode_changes: number;
   restores: number;
 }
-interface Stay extends Epoch {
+export interface Stay extends Epoch {
   moveSource: string | null;
 }
 const epochOf = ({ tenant, mode_changes, restores }: Stay): Epoch => ({ tenant, mode_changes, restores });
@@ -190,11 +196,12 @@ async function readStay(tx: TenantTx) {
 }
 
 /** The lifecycle lock, then the tenant as it is now: active, in maintenance, not moved out, and a move's load finished. */
-async function holdStay(
+export async function holdStay(
   tx: TenantTx,
   mode: 'exclusive' | 'shared',
   expected?: Stay,
   unfinishedToo = false,
+  openingToo?: 'opening_too',
 ): Promise<Stay> {
   await lifecycleLock(tx, tx.tenantId, mode);
   const now = await readStay(tx);
@@ -205,6 +212,7 @@ async function holdStay(
   if (t.moved_to) throw new RestoreRefused('moved_out');
   if (t.offboarding_step !== null) throw new RestoreRefused('offboarding_started');
   if (t.move_source && !t.move_loaded_at) throw new RestoreRefused('move_unfinished');
+  if (openingToo !== 'opening_too' && (await openingBegun(tx))) throw new RestoreRefused('opening_begun');
   if (!unfinishedToo && (await restoreUnfinished(tx))) throw new RestoreRefused('restore_unfinished');
   if (expected && (stay.mode_changes !== expected.mode_changes || stay.restores !== expected.restores))
     throw new RestoreRefused('changed_meanwhile');
@@ -274,7 +282,7 @@ export async function readUniteBeforeReopen(
     return { stay: s, bindings: found };
   });
   const atSource = stay.moveSource ? await boundInSource(db, stay.moveSource, tenantId) : [];
-  const loose = await db.withTenant(tenantId, (tx) => notConnected(tx, clock.now(), atSource));
+  const loose = await db.withTenant(tenantId, (tx) => notOnUnite(tx, clock.now(), atSource));
   const skipped = bindings.length + loose.length === 0;
   if (bindings.some((b) => b.state === 'active')) await fittingKeys(deps, tenantId, stay.moveSource);
 
@@ -516,7 +524,7 @@ async function fittingKeys(
 }
 
 /** The source is read only while its own mark names this tenant as the target (the target's claim alone is not enough). */
-async function refuseOtherSource(tx: TenantTx, target: string): Promise<void> {
+export async function refuseOtherSource(tx: TenantTx, target: string): Promise<void> {
   const t = await tx.db.selectFrom('platform.tenant').select('moved_to').executeTakeFirst();
   if (t?.moved_to !== target) throw new RestoreRefused('not_the_source');
 }
@@ -525,27 +533,8 @@ async function refuseOtherSource(tx: TenantTx, target: string): Promise<void> {
 const boundInSource = (db: Database, source: string, target: string): Promise<string[]> =>
   db.withTenant(source, async (tx) => {
     await refuseOtherSource(tx, target);
-    const r = await sql<{ id: string }>`
-      select location_id as id from platform.location_booking_connection
-       where state = 'active' and unite_connection_id is not null`.execute(tx.db);
-    return r.rows.map((x) => x.id);
+    return boundToUnite(tx);
   });
-
-/**
- * Locations that are not on Unite now although their visits come from there: one of `known`, or one with a visit still to come
- * that is linked to a Unite appointment. Nothing can compare them.
- */
-async function notConnected(tx: TenantTx, now: Date, known: readonly string[]): Promise<string[]> {
-  const r = await sql<{ id: string }>`
-    select l.id from platform.location l
-     where not exists (select 1 from platform.location_booking_connection b
-                        where b.location_id = l.id and b.state = 'active' and b.unite_connection_id is not null)
-       and (l.id = any(${[...known]}::uuid[])
-            or exists (select 1 from platform.booking k join platform.booking_external_link x on x.booking_id = k.id
-                        where k.location_id = l.id and k.status = 'booked' and k.ends_at > ${now}))
-     order by l.id`.execute(tx.db);
-  return r.rows.map((x) => x.id);
-}
 
 /** The erasures in the source of a move that match a mobile of the answer (the source's own transaction, read only). */
 async function erasedInSource(
@@ -681,7 +670,7 @@ export async function uniteReadState(
      where state = 'active' and unite_connection_id is not null`.execute(tx.db);
   const bindingOf = new Map(bound.rows.map((b) => [b.location_id, b.id]));
   const lastOf = new Map(last.rows.map((r) => [r.location_id, r]));
-  const all = new Set([...bindingOf.keys(), ...lastOf.keys(), ...(await notConnected(tx, now, []))]);
+  const all = new Set([...bindingOf.keys(), ...lastOf.keys(), ...(await notOnUnite(tx, now, []))]);
   return new Map(
     [...all].sort().map((id) => {
       const r = lastOf.get(id);
