@@ -5,7 +5,7 @@
 //  * Every person is invented. Phones are +1 202 555 0100 to 0199, the range kept for made-up use; the UAE and India keep no
 //    such range. E-mail addresses are under example.invalid, which can never exist (RFC 2606).
 //  * One transaction under a lock, with its own audit row: it is loaded whole or not at all, and never twice.
-//  * It refuses a tenant that already has a Contact, so it can never mix into records somebody works with.
+//  * It refuses a clinic, and a sandbox that already has a Contact, so it can never mix into records somebody works with.
 import { createCompany, linkContact } from '../modules/company/index.ts';
 import { addContactPoint, createContact } from '../modules/contact/index.ts';
 import { closeDeal, createDeal } from '../modules/deal/index.ts';
@@ -18,6 +18,7 @@ import type { Clock } from '../platform/clock/index.ts';
 import { type Database, sql } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import { createAccess } from '../platform/policy/index.ts';
+import { tenantKindIn } from '../platform/tenancy/outside.ts';
 import { buildPermissionCatalogue, composeRuntime } from './compose.ts';
 import { inactivity } from './inquiry-config.ts';
 
@@ -40,9 +41,14 @@ const PEOPLE = [
 ] as const;
 
 export class SandboxDataRefused extends Error {
-  readonly code = 'tenant_not_empty';
-  constructor() {
-    super('the tenant already has Contacts: made-up records are only loaded into an empty one');
+  readonly code: 'tenant_not_empty' | 'not_a_sandbox';
+  constructor(code: 'tenant_not_empty' | 'not_a_sandbox') {
+    super(
+      code === 'not_a_sandbox'
+        ? 'made-up records are only loaded into a sandbox'
+        : 'the tenant already has Contacts: made-up records are only loaded into an empty one',
+    );
+    this.code = code;
   }
 }
 
@@ -54,6 +60,7 @@ export async function loadSandboxData(
   const { db, clock } = deps;
   const runtime = composeRuntime(db, clock);
   return db.withTenant(input.tenantId, async (tx) => {
+    if ((await tenantKindIn(tx)) !== 'sandbox') throw new SandboxDataRefused('not_a_sandbox');
     await sql`select pg_advisory_xact_lock(hashtextextended(${`sandbox-data:${input.tenantId}`}, 0))`.execute(
       tx.db,
     );
@@ -65,7 +72,7 @@ export async function loadSandboxData(
       .executeTakeFirst();
     if (loaded) return false;
     if (await tx.db.selectFrom('contact.contact').select('id').limit(1).executeTakeFirst())
-      throw new SandboxDataRefused();
+      throw new SandboxDataRefused('tenant_not_empty');
     const { id: locationId } = await tx.db
       .selectFrom('platform.location')
       .select('id')

@@ -52,7 +52,7 @@ export class ProvisioningRefused extends Error {
   }
 }
 
-function checkBy(by: ProvisionedBy): void {
+export function checkBy(by: ProvisionedBy): void {
   if (!SHORT_CODE.test(by.operator) || !SHORT_CODE.test(by.ticket))
     throw new ProvisioningRefused(
       'not_a_code',
@@ -74,10 +74,16 @@ export async function provisionTenantForEmailAdmin(
 ): Promise<Provisioned & { adminMembershipId: string }> {
   if (input.by) checkBy(input.by);
   // no issuer/subject admin: the admin is the e-mail staff member added below
-  const { name, countryCode, locations, tenantId } = input.tenant;
+  const { name, countryCode, locations, tenantId, kind } = input.tenant;
   const made = await provisionTenant(
     db,
-    { name, countryCode, locations, ...(tenantId !== undefined ? { tenantId } : {}) },
+    {
+      name,
+      countryCode,
+      locations,
+      ...(tenantId !== undefined ? { tenantId } : {}),
+      ...(kind !== undefined ? { kind } : {}),
+    },
     clock,
   );
   try {
@@ -218,7 +224,7 @@ export async function resumeTenantForEmailAdmin(
   }
 }
 
-async function auditProvisioning(
+export async function auditProvisioning(
   db: Database,
   tenantId: string,
   action: string,
@@ -257,7 +263,7 @@ export async function ensureEmailAdmin(
 }
 
 /** The shared tail of both provisioning paths: admin role and templates (with an admin only), then the starters. */
-async function finishTenant(
+export async function finishTenant(
   db: Database,
   input: { tenantId: string; adminMembershipId: string | undefined },
   clock: Clock,
