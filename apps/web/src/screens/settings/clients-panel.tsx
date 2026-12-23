@@ -28,7 +28,7 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
   const heading = () => (headingRef && 'current' in headingRef ? headingRef.current : null);
   const active = client.status === 'active';
   // a disabled client has no key that works: nothing about keys is said or offered for it
-  const keys = active ? keyState(client, Date.now()) : 'none';
+  const keys = active ? keyState(client, Date.now()) : 'disabled';
   const noRole = active && grants.status === 'success' && grants.data.length === 0;
   const close = () => {
     setAsking(null);
@@ -38,10 +38,12 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
   return (
     <RecordSection title={t('settings.clients.section', 'Client')} stacked>
       <div className="flex flex-wrap gap-2">
-        {keys === 'one' ? (
+        {keys === 'one' || keys === 'none' ? (
           <Button variant="outline" onPress={() => setSheet('key')}>
             <Icon icon={Replace} name="Replace" className="size-4" />
-            {t('settings.clients.newKey.open', 'New key')}
+            {keys === 'none'
+              ? t('settings.clients.newKey.openFirst', 'Register a key')
+              : t('settings.clients.newKey.open', 'New key')}
           </Button>
         ) : null}
         {active && grants.status === 'success' ? (
@@ -104,18 +106,23 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
           <CopyValue value={client.client_id} label={t('settings.clients.id.label', 'client id')} />
         </Fact>
       </dl>
-      {keys === 'none' ? null : (
+      {keys === 'disabled' ? null : (
         <p className={QUIET}>
-          {keys === 'overlap'
+          {keys === 'none'
             ? t(
-                'settings.clients.key.overlap',
-                'The old key still works until {time}, then never again. Stop it now if it may have been shared. To register another new key, stop the old one first.',
-                { time: isolate(when(client.previous_key_expires_at)) },
+                'settings.clients.key.noneYet',
+                'This client has no key, so it cannot get an access token. Register its key with “Register a key”.',
               )
-            : t(
-                'settings.clients.key.one',
-                'This client has one key. It works until you disable the client, or until you register a new key and the old key’s 24 hours are over. The client keeps its id and its webhooks.',
-              )}
+            : keys === 'overlap'
+              ? t(
+                  'settings.clients.key.overlap',
+                  'The old key still works until {time}, then never again. Stop it now if it may have been shared. To register another new key, stop the old one first.',
+                  { time: isolate(when(client.previous_key_expires_at)) },
+                )
+              : t(
+                  'settings.clients.key.one',
+                  'This client has one key. It works until you disable the client, or until you register a new key and the old key’s 24 hours are over. The client keeps its id and its webhooks.',
+                )}
         </p>
       )}
       {noRole ? (
@@ -131,14 +138,18 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
       <FormSheet
         open={sheet === 'key'}
         onClose={() => setSheet(null)}
-        title={t('settings.clients.newKey.title', 'New key for {name}', { name: client.name })}
+        title={
+          keys === 'none'
+            ? t('settings.clients.newKey.titleFirst', 'Key for {name}', { name: client.name })
+            : t('settings.clients.newKey.title', 'New key for {name}', { name: client.name })
+        }
         description={t(
           'settings.clients.newKey.description',
           'Register the partner’s new public key. Nothing secret is sent or kept here.',
         )}
         fields={2}
       >
-        <NewKeyForm client={client} onClose={() => setSheet(null)} />
+        <NewKeyForm client={client} hasKey={keys !== 'none'} onClose={() => setSheet(null)} />
       </FormSheet>
       <FormSheet
         open={sheet === 'roles'}
@@ -178,7 +189,7 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
         title={t('settings.clients.disable.ask', 'Disable {name}?', { name: client.name })}
         description={t(
           'settings.clients.disable.askBody',
-          'Its access tokens stop at their next call and it gets no new one. Its webhooks stop and their signing keys are removed. This cannot be undone: a disabled client never comes back, so ask your platform operator to register a new one. Its past calls stay readable here.',
+          'Its access tokens stop at their next call and it gets no new one. Its webhooks stop and their signing keys are removed. This cannot be undone: a disabled client never comes back, so register a new one with “Register client”. Its past calls stay readable here.',
         )}
         confirmLabel={t('settings.clients.disable.confirm', 'Disable client')}
         pendingLabel={t('settings.clients.disable.pending', 'Disabling…')}
