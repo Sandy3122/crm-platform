@@ -662,7 +662,11 @@ Decided while building:
   passkey challenges go with the identity (cascade). No row level security was put on the sign-in tables: two triggers and the foreign
   keys bound the two deletes. The gate does not read triggers, so U pins them.
 - Kept as well: a person removed from another clinic (it can bring them back), and one whose sign-in code still runs (at most 10
-  minutes; the next run removes them).
+  minutes; the next run removes them). The two are counted apart: the first count never reaches zero.
+- The role has a password of its own (`CRM_DB_IDENTITY_REMOVER_PASSWORD`) and only the operator's tool opens its pool, never the API or
+  the workers (`test/identity-remover-callers.test.ts`; isolation audit). What stays after a removal is in the runbook, step 5.
+- **Proposal for the owner** (not covered by the decision of 2026-12-22, not built): the caller rule (`repo-rules.ts`) and the foreign-key
+  rule (`db-catalog.ts`: which keys to `iam.identity` cascade) as release gates in `tools/checks`. Today two normal tests hold them.
 - The link to the deleted clinic goes for everyone, so a person of two clinics is no longer offered the deleted one at sign-in.
 - An identity a refused sandbox run left behind (M12-19: a link, no Membership) is removed when that sandbox is deleted, so after the
   normal 30 days. While the clinic lives it stays: it looks the same as an invite between its two steps.

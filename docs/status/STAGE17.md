@@ -1181,4 +1181,6 @@ Owner decisions recorded:
     offboarding command removes the e-mail sign-ins of its people that nothing else uses, with address and second factors. A person who
     belongs or belonged to another clinic, and every operator, is kept: the database itself refuses. For a clinic deleted before this version, run
     `npm run ops:offboard-tenant -- identities` once (`docs/runbooks/offboard-tenant.md`, step 5). A new database role,
-    `crm_identity_remover`, must exist before the migration runs (`npm run db:bootstrap` or `setup:dev` makes it).
+    `crm_identity_remover`, must exist before the migration runs (`npm run db:bootstrap` or `setup:dev` makes it). It has a password of
+    its own, `CRM_DB_IDENTITY_REMOVER_PASSWORD`, which the API and the workers never get. **For the owner (a proposal):** hold the caller rule and
+    the foreign-key rule in `tools/checks` as release gates; today normal tests hold them. Recommended: yes.
