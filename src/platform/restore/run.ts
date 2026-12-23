@@ -774,7 +774,9 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         // a refusal of the database: the SQLSTATE and the entity code only, never its message, detail or row
         const loaded = await loading(sink.entity, () => sink.load(tx, keep, ctx));
         if (move)
-          for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)]) loadedRefs.add(id);
+          // a visit of several people is kept for the others: one who was erased before is not loaded, so is no late erasure
+          for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)])
+            if (!erased.has(id)) loadedRefs.add(id);
         written += loaded.inserted;
         if (loaded.inserted > 0 && runMark) {
           runMark = await stillThisRun(tx, runMark);

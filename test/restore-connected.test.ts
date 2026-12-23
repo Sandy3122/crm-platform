@@ -744,7 +744,8 @@ describe('a Unite connection that is lost in place', () => {
     await connectAnew(c);
     await poll();
     const twice = (await bookings(c)).filter((b) => !before.has(b.id)).map((b) => b.id);
-    expect(twice).toHaveLength(FIRST_SIGHT.length);
+    // one that Unite has cancelled is never taken in at first sight, so it does not come twice
+    expect(twice).toHaveLength(FIRST_SIGHT.filter((s) => s !== 'CVI').length);
     const events = async () =>
       (
         await root.query<{ type: string; entity_id: string }>(
