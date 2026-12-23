@@ -1,0 +1,207 @@
+// How one attempt ended, and what that says about the endpoint (M12-13; PADR-050). One transaction, under the endpoint's row
+// lock. It writes only while the delivery is still `sending` with the attempt number this sender was given.
+//
+//  * healthy -> failing after 5 failures in a row -> paused after about 3 days of them; 410 -> disabled at once. A success ends
+//    `failing`. Only an administrator ends `paused` and `disabled` (M12-14).
+//  * An answer that was asked at an address the endpoint no longer has says nothing about its health.
+import { randomInt } from 'node:crypto';
+import { type AuditInput, audit } from '../audit/index.ts';
+import type { TenantTx, Updateable } from '../db/index.ts';
+import type { WebhookDeliveryTable, WebhookEndpointTable } from '../db/schema.ts';
+import type { WebhookNoticeKind } from '../mail/index.ts';
+import type { NotSent } from './prepare.ts';
+import { type EndpointRow, lockSending, type Turn, WEBHOOK_MAX_ATTEMPTS } from './turn.ts';
+
+const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+/** The waits after attempt 1 to 9, the example of the Standard Webhooks specification: 75.6 hours in all. */
+const RETRY_AFTER_MS = [
+  5 * SECOND,
+  5 * MINUTE,
+  30 * MINUTE,
+  2 * HOUR,
+  5 * HOUR,
+  10 * HOUR,
+  14 * HOUR,
+  20 * HOUR,
+  24 * HOUR,
+];
+const FAILING_AFTER = 5;
+const PAUSED_AFTER_MS = 72 * HOUR;
+/** How long an endpoint waits after 429, 502, 503 or 504 without a `Retry-After`. */
+const SLOW_MS = MINUTE;
+const SLOW_STATUS: ReadonlySet<number> = new Set([429, 502, 503, 504]);
+/** The pause between two probes of a failing endpoint: 10 s, doubling up to 5 minutes. */
+const probePause = (failures: number) =>
+  Math.min(5 * MINUTE, 10 * SECOND * 2 ** Math.min(failures - FAILING_AFTER, 10));
+/** After this long we ask again for a key that could not be used. */
+const NO_KEY_PAUSE_MS = 5 * MINUTE;
+
+export type Attempt =
+  | { kind: 'answered'; status: number; retryAfterSeconds: number | undefined; durationMs: number }
+  /** no answer: the egress code */
+  | { kind: 'failed'; code: string; durationMs: number }
+  | { kind: 'not_sent'; reason: NotSent }
+  /** nothing went out, or we stopped it ourselves: the attempt does not count. `pause`: the endpoint waits before the next one */
+  | { kind: 'released'; pause: boolean }
+  /** our own fault, for this delivery only: it counts for the delivery, not for the endpoint */
+  | { kind: 'our_error' };
+
+export interface OutcomeDeps {
+  now: Date;
+  correlationId: string;
+  tell: (code: WebhookNoticeKind) => Promise<void>;
+}
+
+/** false: the delivery is no longer this sender's, and nothing was written. */
+export async function recordAttempt(
+  tx: TenantTx,
+  deps: OutcomeDeps,
+  turn: Turn,
+  a: Attempt,
+): Promise<boolean> {
+  const { now } = deps;
+  const e = await lockSending(tx, turn.endpoint.id);
+  if (!e) return false;
+  const write = async (set: Updateable<WebhookDeliveryTable>): Promise<boolean> => {
+    const r = await tx.db
+      .updateTable('platform.webhook_delivery')
+      .set({ lease_until: null, ...set })
+      .where('id', '=', turn.deliveryId)
+      .where('state', '=', 'sending')
+      .where('attempts', '=', turn.attempt)
+      .executeTakeFirst();
+    return r.numUpdatedRows === 1n;
+  };
+  if (a.kind === 'released') {
+    // the number is given back: only its own holder does this, and it is the last thing it does with it
+    if (!(await write({ state: 'waiting', attempts: turn.attempt - 1, next_attempt_at: now }))) return false;
+    if (a.pause) await setEndpoint(tx, e, { slow_until: later(e.slow_until, now, NO_KEY_PAUSE_MS) });
+    return true;
+  }
+  if (a.kind === 'not_sent') return write({ state: 'dropped', finished_at: now, last_error: a.reason });
+
+  const status = a.kind === 'answered' ? a.status : null;
+  const facts = {
+    last_status: status,
+    last_duration_ms: a.kind === 'our_error' ? null : Math.round(a.durationMs),
+  };
+  const sameAddress = e.url === turn.endpoint.url;
+  if (status !== null && status >= 200 && status < 300) {
+    if (!(await write({ ...facts, state: 'delivered', finished_at: now, last_error: null }))) return false;
+    if (sameAddress) await succeeded(tx, deps, e);
+    return true;
+  }
+  const gone = status === 410 && sameAddress;
+  const over = gone || turn.attempt >= WEBHOOK_MAX_ATTEMPTS;
+  const error =
+    a.kind === 'answered' ? answerCode(a.status) : a.kind === 'failed' ? a.code : 'internal_error';
+  const written = await write({
+    ...facts,
+    last_error: error,
+    ...(over
+      ? { state: 'dead', finished_at: now }
+      : { state: 'waiting', next_attempt_at: retryAt(turn, now) }),
+  });
+  if (!written) return false;
+  const stopped = a.kind === 'our_error' || !sameAddress ? false : await failed(tx, deps, e, turn, a, over);
+  if (over && !stopped) await deps.tell('webhook_undelivered');
+  return true;
+}
+
+const answerCode = (status: number): string =>
+  status === 410 ? 'gone' : status >= 300 && status < 400 ? 'redirect_refused' : 'http_error';
+
+/** The planned time after this attempt, 20 % earlier or later, so receivers are not hit by everything at one moment. */
+function retryAt(turn: Turn, now: Date): Date {
+  const wait = RETRY_AFTER_MS[turn.attempt - 1] ?? 24 * HOUR;
+  return new Date(now.getTime() + Math.round((wait * (800 + randomInt(401))) / 1000));
+}
+
+const later = (current: Date | null, now: Date, ms: number): Date =>
+  new Date(Math.max(current?.getTime() ?? 0, now.getTime() + ms));
+
+const setEndpoint = (tx: TenantTx, e: EndpointRow, set: Updateable<WebhookEndpointTable>) =>
+  tx.db.updateTable('platform.webhook_endpoint').set(set).where('id', '=', e.id).execute();
+
+const auditState = (
+  tx: TenantTx,
+  deps: OutcomeDeps,
+  e: EndpointRow,
+  state: string,
+  data: AuditInput['data'],
+) =>
+  audit(tx, {
+    actorType: 'system',
+    actorId: null,
+    action: `webhook_endpoint.${state}`,
+    entityType: 'webhook_endpoint',
+    entityId: e.id,
+    correlationId: deps.correlationId,
+    ...(data ? { data } : {}),
+  });
+
+async function succeeded(tx: TenantTx, deps: OutcomeDeps, e: EndpointRow): Promise<void> {
+  const recovers = e.state === 'failing';
+  await setEndpoint(tx, e, {
+    last_success_at: deps.now,
+    consecutive_failures: 0,
+    failing_since: null,
+    // the pause between probes ends; a `Retry-After` that a healthy endpoint gave on its other request stays
+    ...(recovers ? { state: 'healthy', state_changed_at: deps.now, slow_until: null } : {}),
+  });
+  if (recovers) await auditState(tx, deps, e, 'recovered', { failures: e.consecutive_failures });
+}
+
+/** Counts a failure of the receiver. Answers whether the endpoint is stopped now (or was already). */
+async function failed(
+  tx: TenantTx,
+  deps: OutcomeDeps,
+  e: EndpointRow,
+  turn: Turn,
+  a: Extract<Attempt, { kind: 'answered' | 'failed' }>,
+  over: boolean,
+): Promise<boolean> {
+  if (e.state === 'paused' || e.state === 'disabled') return true;
+  const { now } = deps;
+  const failures = e.consecutive_failures + 1;
+  const since = e.failing_since ?? now;
+  const failing = failures >= FAILING_AFTER;
+  // every attempt of a delivery failed, and nothing else got through in all that time
+  const wholePeriod = over && (e.last_success_at === null || e.last_success_at < turn.createdAt);
+  const state =
+    a.kind === 'answered' && a.status === 410
+      ? 'disabled'
+      : failing && (wholePeriod || now.getTime() - since.getTime() >= PAUSED_AFTER_MS)
+        ? 'paused'
+        : failing
+          ? 'failing'
+          : e.state;
+  const stopped = state === 'paused' || state === 'disabled';
+
+  let slowUntil = e.slow_until;
+  if (a.kind === 'answered' && SLOW_STATUS.has(a.status))
+    slowUntil = later(
+      slowUntil,
+      now,
+      a.retryAfterSeconds === undefined ? SLOW_MS : a.retryAfterSeconds * SECOND,
+    );
+  if (failing) slowUntil = later(slowUntil, now, probePause(failures));
+  const changed = state !== e.state;
+  await setEndpoint(tx, e, {
+    consecutive_failures: failures,
+    failing_since: since,
+    slow_until: stopped ? null : slowUntil,
+    ...(changed ? { state, state_changed_at: now } : {}),
+  });
+  if (changed) {
+    await auditState(tx, deps, e, state, {
+      failures,
+      ...(a.kind === 'answered' ? { status: a.status } : { error: a.code }),
+    });
+    // only the change of state tells, and it happens under the row lock: one notice
+    await deps.tell(`webhook_${state}` as WebhookNoticeKind);
+  }
+  return stopped;
+}
