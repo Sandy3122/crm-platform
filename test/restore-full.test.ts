@@ -71,6 +71,7 @@ import {
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
 
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
@@ -516,7 +517,7 @@ async function resignManifest(
   exportId: string,
   change: (m: ExportManifest) => ExportManifest,
 ): Promise<void> {
-  const key = `exports/${exportId}/manifest.json`;
+  const key = await exportFileKey(files, tenantId, exportId, 'manifest.json');
   const m = change(JSON.parse((await files.get(tenantId, key)).toString('utf8')) as ExportManifest);
   await files.delete(tenantId, key);
   await files.put(tenantId, key, Buffer.from(JSON.stringify(m)));
@@ -807,7 +808,9 @@ describe('in place: conversations, audit, role assignments, relationships', () =
         .update(`${target.tenantId}:${x}`)
         .digest('hex')
         .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-    const exported = (await files.get(s.tenantId, `exports/${id}/audit_entries.jsonl`))
+    const exported = (
+      await files.get(s.tenantId, await exportFileKey(files, s.tenantId, id, 'audit_entries.jsonl'))
+    )
       .toString('utf8')
       .trim()
       .split('\n')
