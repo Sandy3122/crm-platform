@@ -187,6 +187,7 @@ describe('a move by the commands alone', () => {
     const oldNumber = (
       await connectGallaboxStored(outside.whatsapp as ConnectDeps, from, {
         secretRef: await secrets.put(
+          from,
           'gallabox_keys',
           JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }),
         ),
