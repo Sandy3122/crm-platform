@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+import { textLink } from '@/records/link-style';
 import { t } from '@/records/t';
 import type { Shown } from './webhooks-rules';
 import { stateWord } from './webhooks-words';
@@ -128,12 +129,23 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
       </div>
       <span role="status" className={QUIET}>
         {state === 'copied'
-          ? t('settings.webhooks.copy.done', '{what} copied.', { what: label })
+          ? t('settings.webhooks.copy.done', '{what} copied.', {
+              what: label.charAt(0).toLocaleUpperCase() + label.slice(1),
+            })
           : state === 'failed'
             ? t('settings.webhooks.copy.failed', 'Could not copy. Select the text and copy it yourself.')
             : ''}
       </span>
     </div>
+  );
+}
+
+/** The way to verify a second factor: its page opens in a new tab, so what is on screen stays. */
+export function SecondFactorLink() {
+  return (
+    <a href="/settings/account/second-factor" target="_blank" rel="noopener noreferrer" className={textLink}>
+      {t('settings.webhooks.verify', 'Open the second factor page in a new tab')}
+    </a>
   );
 }
 
