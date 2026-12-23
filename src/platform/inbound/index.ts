@@ -545,6 +545,18 @@ export async function threadChannelsOf(
       optedOut: r.opted_out,
     });
   }
+  // a STOP said on a removed connection holds here too (as `saidStop` decides it for a send)
+  const open = [...out.values()].filter((c) => !c.optedOut);
+  if (open.length > 0) {
+    const r = await sql<{ contact_wa_id: string }>`
+      select w.contact_wa_id from inbound.whatsapp_conversation w
+        join inbound.whatsapp_connection c on c.id = w.connection_id
+       where c.status = 'removed' and w.opted_out and w.contact_wa_id = any(${open.map((c) => c.contactWaId)})`.execute(
+      tx.db,
+    );
+    const stopped = new Set(r.rows.map((x) => x.contact_wa_id));
+    for (const c of open) if (stopped.has(c.contactWaId)) c.optedOut = true;
+  }
   return out;
 }
 
