@@ -86,6 +86,33 @@ function cut(html: string, what: RegExp, by: string): string {
   return html.replace(what, () => by);
 }
 
+/** hosts that may stand in the text: reserved example names, and the name of the SVG format. They are never loaded. */
+const HARMLESS_HOST = /^(www\.w3\.org|([\w-]+\.)*example\.(com|org|net))$/;
+
+/** Stops the build when the finished page would run or load something, or leads to an outside address. */
+export function checkPage(html: string): void {
+  const refuse = (what: string, found: string | undefined) => {
+    if (found !== undefined)
+      throw new Error(`the page is not written: it holds ${what}: ${found.slice(0, 80)}`);
+  };
+  const tag = /<(script|link|iframe|frame|img|object|embed|video|audio|source|base|form)\b[^>]*/i;
+  refuse('an element that runs or loads something', html.match(tag)?.[0]);
+  const attribute = /<[a-z][^>]*\s(src|srcset|poster|action|formaction|on[a-z]+)\s*=[^>]*/i;
+  refuse('an attribute that runs or loads something', html.match(attribute)?.[0]);
+  refuse('a style that loads something', html.match(/@import[^;]*|url\(\s*(?!["']?(data:|#))[^)]*/i)?.[0]);
+  const hosts = [...html.matchAll(/https?:\/\/([^\s/"'<>)`&\\]+)/g)].map((m) => m[1] as string);
+  refuse(
+    'an outside address',
+    hosts.find((h) => !HARMLESS_HOST.test(h)),
+  );
+  const links = [...html.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map((m) => m[1] as string);
+  // the drawing tool turns the example value of an address field into a link
+  refuse(
+    'a link that leaves the page',
+    links.find((l) => !l.startsWith('#') && l !== 'http://example.com'),
+  );
+}
+
 export function buildDocs(outFile: string, env: NodeJS.ProcessEnv = process.env): void {
   const guides = readGuides();
   const doc = publishedContract(readContract());
@@ -147,6 +174,7 @@ export function buildDocs(outFile: string, env: NodeJS.ProcessEnv = process.env)
     html = cut(html, /<div class="[^"]*\bmenu-content"[\s\S]*?(?=<div class="[^"]*\bapi-content")/, '');
     html = cut(html, /<div class="[^"]*"><\/div>(?=<\/div><\/div>\s*<\/main>)/, '');
     html = cut(html, /<!--contents-->/, contents(guides, doc));
+    checkPage(html);
     mkdirSync(dirname(outFile), { recursive: true });
     writeFileSync(outFile, html);
   } finally {

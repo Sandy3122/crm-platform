@@ -1,19 +1,25 @@
 // M12-18: the partner documentation. The page is one file that works without a network, the guides show the sample files the
 // tests run, a change of the contract needs a line in the changelog, and no text names a real address, person or key.
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   apiAddress,
   buildDocs,
+  checkPage,
   GUIDES,
   GUIDES_DIR,
   readGuides,
   SAMPLE_LINE,
 } from '../tools/api-docs/build.ts';
-import { missingFromChangelog, type Snapshot, snapshotOf } from '../tools/api-docs/changelog.ts';
+import {
+  missingFromChangelog,
+  OLD_POINT_CHANGED,
+  type Snapshot,
+  snapshotOf,
+} from '../tools/api-docs/changelog.ts';
 import {
   isPublished,
   isStaffRoute,
@@ -74,6 +80,20 @@ describe('the page', () => {
     const links = [...page.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map((m) => m[1] as string);
     // the drawing tool turns the example value of an address field into a link
     expect(links.filter((l) => !l.startsWith('#') && l !== 'http://example.com')).toEqual([]);
+  });
+
+  it.each([
+    ['a script', '<script>1</script>'],
+    ['a picture from outside', '<img src="https://cdn.example.com/x.png">'],
+    ['a handler', '<p onclick="x()">x</p>'],
+    ['a style from outside', '<style>@import "x.css";</style>'],
+    ['an address in the text', '<p>https://cdn.outside.test/x</p>'],
+    ['a link that leaves', '<a class="x" href="/somewhere">x</a>'],
+  ])('the build refuses to write a page with %s', (_what, bad) => {
+    expect(() => checkPage(page)).not.toThrow();
+    expect(() => checkPage(page.replace('</body>', () => `${bad}</body>`))).toThrow(
+      /the page is not written/,
+    );
   });
 
   it('every link leads to a place on the page, and every guide and published route has one', () => {
@@ -215,6 +235,49 @@ describe('the changelog rule', () => {
     expect(missingFromChangelog(doc, point(text), used)).toEqual(missing);
   });
 
+  it('rewording or removing an old point is not a new point', () => {
+    const doc = withChange((d) => {
+      d.paths['/v1/tasks'].get.deprecated = true;
+    });
+    const old = changelog.replace(
+      '- First published version',
+      '- `GET /v1/tasks` is deprecated. First version',
+    );
+    expect(old).not.toBe(changelog);
+    expect(missingFromChangelog(doc, old, saved)).toEqual([OLD_POINT_CHANGED]);
+    expect(missingFromChangelog(contract, old, saved)).toEqual([]); // a better wording alone is fine
+  });
+
+  it('api:changelog refuses to start again from nothing', () => {
+    const renew = (cwd: string, ...args: string[]) =>
+      spawnSync(process.execPath, [resolve('tools/api-docs/renew-changelog.ts'), ...args], {
+        cwd,
+        encoding: 'utf8',
+      });
+    const empty = mkdtempSync(join(tmpdir(), 'crm-surface-'));
+    mkdirSync(join(empty, 'api'));
+    mkdirSync(join(empty, 'docs/api'), { recursive: true });
+    for (const file of ['api/openapi.yaml', 'docs/api/CHANGELOG.md']) cpSync(file, join(empty, file));
+    try {
+      const refused = renew(empty);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('is missing');
+      expect(existsSync(join(empty, 'api/published-surface.json'))).toBe(false);
+      expect(renew(empty, '--first').status).toBe(0);
+      expect(JSON.parse(readFileSync(join(empty, 'api/published-surface.json'), 'utf8'))).toEqual(saved);
+      expect(renew(empty, '--first').status).toBe(1);
+    } finally {
+      rmSync(empty, { recursive: true });
+    }
+  });
+
+  it('compared with main, every change has a new point: a snapshot written by hand does not hide one', (ctx) => {
+    const git = spawnSync('git', ['show', 'origin/main:api/published-surface.json'], { encoding: 'utf8' });
+    if (git.status !== 0)
+      return ctx.skip('git has no api/published-surface.json on origin/main to compare with');
+    expect(missingFromChangelog(contract, changelog, JSON.parse(git.stdout) as Snapshot)).toEqual([]);
+  });
+
   it('better wording and a change of a left-out route need none', () => {
     const doc = withChange((d) => {
       d.paths['/v1/changes'].get.description = 'Other words.';
@@ -263,6 +326,17 @@ describe('the texts', () => {
         /BEGIN [A-Z ]*PRIVATE KEY|"d"\s*:|whsk_|whsec_[A-Za-z0-9+/]{8}|sc1\.[0-9a-f]{8}|eyJ[\w-]{10}/,
       )?.[0],
     ).toBeUndefined();
+  });
+
+  it('a guide that shows how to read changes in a loop says when to delete a copy, and that these are answers', () => {
+    const loops = guides.filter((g) => /resume_cursor|for each entry|starts your sync/i.test(g.text));
+    expect(loops.map((g) => g.file)).toEqual(['syncing.md', 'webhooks.md', 'integration-platforms.md']);
+    for (const g of loops) {
+      for (const word of ['404', '410', '301', '`merged`', '`erased`', '`removed_from_scope`'])
+        expect(g.text.includes(word), `${g.file}: ${word}`).toBe(true);
+      expect(g.text, g.file).toMatch(/delete (your\s+copy|the record)/i);
+      expect(g.text, g.file).toMatch(/answers( here)?,\s+not\s+failures/);
+    }
   });
 
   it('every route, right and error code a guide names exists', () => {
