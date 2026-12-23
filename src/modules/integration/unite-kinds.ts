@@ -33,6 +33,8 @@ export interface UniteKindOptions {
   keys?: FingerprintKeys | undefined;
   /** the workflow engine's `followBooking`; needed by the first polls after a restore (M12-02b) */
   followBooking?: Parameters<typeof createUniteSyncApplier>[0]['followBooking'];
+  /** sets up the reminders of the visits those polls make (M12-02c); left out, each such visit is an item for staff */
+  remindNew?: Parameters<typeof createUniteSyncApplier>[0]['remindNew'];
   /** ops alerts: the worker passes the logger and counter backed implementation; the API process needs none */
   alerts?: (UniteAlerts & WatchAlerts) | undefined;
   /** the gap between two calls of one connection; default 500 ms (two a second, PADR-022); tests may set 0 */
@@ -100,6 +102,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
         ...(o.onAttention ? { onAttention: o.onAttention } : {}),
         ...(o.keys ? { keys: o.keys } : {}),
         ...(o.followBooking ? { followBooking: o.followBooking } : {}),
+        ...(o.remindNew ? { remindNew: o.remindNew } : {}),
       }),
     }),
   );

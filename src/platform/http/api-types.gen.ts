@@ -8024,7 +8024,7 @@ export interface components {
             resolved_at: string | null;
             /**
              * @description Present only when the first sync after a restore or move found a change of this booking: nobody was told of this change. `new`: a booking
-             *     first seen then, with no reminder set up. `changed`: a booking that was cancelled, moved or changed. With
+             *     first seen then, for which at least one reminder could not be set up. `changed`: a booking that was cancelled, moved or changed. With
              *     `conflict_` in front: the item is also about a change made here that clashed with one made in Unite.
              * @enum {string}
              */
