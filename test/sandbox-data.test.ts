@@ -5,7 +5,7 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { isUuid } from '../src/platform/ids.ts';
 import { isPartnerCode, sandboxTenantId } from '../src/platform/tenancy/sandbox-id.ts';
-import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
 
 const clock = new TestClock('2026-12-23T08:00:00Z');
 let t: TestDb;
@@ -27,7 +27,7 @@ const COUNTS = sql<Record<string, number>>`
 const LOADED = { contacts: 6, companies: 2, leads: 3, deals: 2, tasks: 2, bookings: 3 };
 
 async function tenant(name: string, country: 'AE' | 'IN') {
-  const made = await makeTenant(t.db, name, country);
+  const made = await makeSandbox(t.db, name);
   const input = {
     tenantId: made.tenantId,
     membershipId: made.adminMembershipId as string,
@@ -70,6 +70,20 @@ describe('the made-up records', () => {
     expect(points.length).toBeGreaterThan(5);
     for (const p of points)
       expect(p.value).toMatch(p.kind === 'phone' ? /^\+120255501\d\d$/ : /@example\.invalid$/);
+  });
+
+  it('refuses a clinic, even an empty one', async () => {
+    const made = await makeTenant(t.db, 'Sandbox data clinic');
+    const input = {
+      tenantId: made.tenantId,
+      membershipId: made.adminMembershipId as string,
+      currency: 'AED' as const,
+    };
+    await expect(loadSandboxData({ db: t.db, clock }, input)).rejects.toMatchObject({
+      code: 'not_a_sandbox',
+    });
+    const n = await t.db.withTenant(made.tenantId, async (tx) => (await COUNTS.execute(tx.db)).rows[0]);
+    expect(n).toMatchObject({ contacts: 0, bookings: 0 });
   });
 
   it('refuses a tenant that already has a Contact, and changes nothing in it', async () => {

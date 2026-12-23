@@ -1,6 +1,7 @@
 // M12-19: a partner registers the SAME public key in its sandbox and in a clinic (PADR-044: credentials never cross). Each
 // client still works in its own tenant only. Both tenants hold the same kind of made-up records, so a 404 is about the
-// tenant and not about a missing record. The mark `sandbox` itself needs the migration of M12-19. Synthetic data only.
+// tenant and not about a missing record. Made-up records load only
+// into a sandbox, so the clinic starts as one and gets its real kind with the triggers off. Synthetic data only.
 import { decodeJwt } from 'jose';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { composeApi } from '../src/app/compose.ts';
@@ -10,7 +11,7 @@ import { loadConfig } from '../src/platform/config/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { createLogger } from '../src/platform/log/index.ts';
-import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { createTestDb, makeSandbox, type TestDb } from './support/db.ts';
 import { bearerCall, type Client, postToken, registerClient, tokenForm } from './support/service-client.ts';
 import { makeKey, TOKEN_ENDPOINT_URL } from './support/service-client-keys.ts';
 
@@ -37,13 +38,18 @@ interface Side {
 let clinic: Side;
 let sandbox: Side;
 
-async function side(name: string): Promise<Side> {
-  const tenant = await makeTenant(t.db, name, 'AE');
+async function side(name: string, kind: 'standard' | 'sandbox'): Promise<Side> {
+  const tenant = await makeSandbox(t.db, name);
   const { tenantId } = tenant;
   await loadSandboxData(
     { db: t.db, clock },
     { tenantId, membershipId: tenant.adminMembershipId as string, currency: 'AED' },
   );
+  if (kind === 'standard') {
+    const root = await t.raw('postgres');
+    await root.query("set session_replication_role = 'replica'");
+    await root.query("update platform.tenant set kind = 'standard' where id = $1", [tenantId]);
+  }
   const client = await registerClient(t.db, tenant, { key, permissions: VIEW });
   const ids = await t.db.withTenant(tenantId, async ({ db }) => {
     const out: Record<string, string> = {};
@@ -80,8 +86,8 @@ beforeAll(async () => {
     }),
   });
   api.base = `http://127.0.0.1:${await app.server.listen()}`;
-  clinic = await side('Same key clinic');
-  sandbox = await side('Same key sandbox');
+  clinic = await side('Same key clinic', 'standard');
+  sandbox = await side('Same key sandbox', 'sandbox');
 }, 60_000);
 afterAll(async () => {
   await app?.server.shutdown();
