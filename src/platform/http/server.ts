@@ -45,6 +45,7 @@ import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes
 import { registerSignInPolicyRoutes } from './routes/sign-in-policy.ts';
 import { registerSignupRoutes } from './routes/signup.ts';
 import { registerUsageRoutes } from './routes/usage.ts';
+import { registerWebhookEndpointRoutes, type WebhookEndpointDeps } from './routes/webhook-endpoints.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
 export const LIVENESS_PATH = '/livez';
@@ -167,6 +168,8 @@ export function buildServer(deps: {
   files?: Files;
   /** M12-16: where the usage counts of service clients are written; absent: nothing is counted */
   clientUsage?: UsageFlushPort;
+  /** M12-12b: the webhook endpoint routes exist only when it is given; without a secret store no key can be made (503) */
+  webhookEndpoints?: Pick<WebhookEndpointDeps, 'egress' | 'secrets'>;
   /** M12-16: the deprecated routes and fields (default: the one table in deprecation.ts); tests pass their own */
   deprecations?: readonly DeprecatedPart[];
 }): ApiServer {
@@ -338,9 +341,20 @@ export function buildServer(deps: {
     db,
     limiter,
     log,
+    registry: deps.registry,
     tokens,
     catalogue: deps.permissions ?? platformPermissions(),
   });
+  // M12-12b (PADR-043): webhook endpoints; they need the work queue, for the removal of keys
+  if (deps.webhookEndpoints && deps.registry)
+    registerWebhookEndpointRoutes(app, {
+      ...deps.webhookEndpoints,
+      pipeline,
+      db: deps.db,
+      log: deps.log,
+      clock,
+      registry: deps.registry,
+    });
   // The tenant's allowed operator access locations (M10-03): self-declared labels the request step checks
   registerOperatorAccessLocationRoutes(app, { pipeline, clock });
   // The tenant's sign-in policy (M10-04b); the pipeline's sign-in second-factor gate enforces it on every request

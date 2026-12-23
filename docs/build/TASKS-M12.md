@@ -505,6 +505,10 @@ and its active route in a deleted clinic. Closing it needs two read grants for `
 `platform.tenant` and `id, state, attempt` of `platform.work_item`, so the check can be made in the transaction that saves.
 - [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
   new grants show `crm_connector` nothing of another clinic.
+Follow-up **M12-12b-F1, a webhook secret that no row names** (from M12-12b, not built): a request that dies in the moment between a
+secret store that answered after its row was gone and the request's own removal leaves one secret in the store. It signs nothing. Fix: one
+prefix per tenant in the store, so the offboarding clears everything under it.
+- [ ] After an offboarding the store holds nothing under the tenant's prefix, also when a secret had no row.
 Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
@@ -716,19 +720,45 @@ network rules of the worker must cover it (go-live item 93 in `docs/status/STAGE
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-12b Webhook endpoints: tables, permission, keys, routes
-Status: todo · Depends on: M12-12a, M12-07 · Migration: yes · Decisions: PADR-043, 050, 022, 041, 044
+Status: done 2026-12-23 (Claude Code; branch `m12-12b-webhook-endpoints`; migration 000077; migration review and isolation audit passed) · Depends on: M12-12a, M12-07 · Migration: yes · Decisions: PADR-043, 050, 022, 041, 044
 Steps: one migration with tenant tables for endpoints, their subscriptions (record type and change type) and deliveries;
 permission `webhooks.manage`; routes to create, list, read, change, rotate the key and delete; plan cap through
 `src/platform/limits`; keys in the secret store, the HMAC secret shown once, the Ed25519 public key shown with its key id;
 the address check of M12-12a at save time; export source for the settings; keys removed at offboarding; draft PADR-099.
 Note from M12-12a: a name with no DNS answer is refused at save time, on purpose.
-- [ ] An endpoint subscribes to chosen record types and change types; an unknown one is refused.
-- [ ] Any address other than HTTPS on 443 with a host name is refused, as is user info in the address and a private host.
-- [ ] The 4th endpoint on plan 1 (cap 3) is refused `plan_limit_reached`, also with two requests at once.
-- [ ] Without `webhooks.manage`: 403. Another tenant's endpoint or service client: 404 like an unknown one.
-- [ ] The private key and the HMAC secret are in no later answer, no log, no export and no database column.
-- [ ] Rotation keeps the old key for 24 hours, then removes it. Offboarding removes every key.
-- [ ] Create, change, rotate and delete are audited without the address's path or query.
+A service client manages its own endpoints only. Source, PADR-043 (`05c:220-250`): "Tenants (through the UI or a client with the
+subscription permission) register endpoints and subscribe to change types per resource type."
+Tests: W = `test/webhook-endpoints.test.ts`, R = `test/webhook-endpoint-rules.test.ts`, A1 = `test/proofs/a1-m12-webhooks.test.ts`,
+O = `test/offboarding-outside.test.ts`.
+- [x] An endpoint subscribes to chosen record types and change types; an unknown one is refused. (W "is saved and read back",
+  "refuses a private address, a bad address, unknown types"; R "subscriptions")
+- [x] Any address other than HTTPS on 443 with a host name is refused, as is user info in the address and a private host. (R "the
+  address at save time"; W "refuses a private address")
+- [x] The 4th endpoint on plan 1 (cap 3) is refused `plan_limit_reached`, also with two requests at once. (W "two creates at the same
+  moment for the last free place")
+- [x] Without `webhooks.manage`: 403. Another tenant's endpoint or service client: 404 like an unknown one. (W "who may"; A1)
+- [x] The private key and the HMAC secret are in no later answer, no log, no export and no database column. (W "a secret is in no
+  table, log, later answer, audit entry, export or error", which reads every table)
+- [x] Rotation keeps the old key for 24 hours, then removes it. Offboarding removes every key. (W "the replaced key stays valid for
+  24 hours"; O "the deletion leaves no webhook signing key behind")
+- [x] Create, change, rotate and delete are audited without the address's path or query. (W "the audit log and the export hold the
+  host name")
+How a key is made: a row that names the secret is committed first, then the secret is stored, then the endpoint is saved. A write
+that stops leaves at most that row; the sweep `platform.webhook_key_sweep` removes the secret and then the row within the hour (W "a write
+that stops half way"). No DNS question and no secret-store call happens inside a transaction.
+Offboarding: the step `webhook_keys` removes each secret, then its row, and stops the deletion under that name if the store fails. Every
+write takes the shared lifecycle lock of M12-07, so no key is reserved after the freeze; a request whose store answered after its
+row was gone removes the secret itself. Remaining gap: that request's process dying in the moment between the two (or the
+store refusing the removal, logged as `webhook.key_left_in_store`) leaves one secret that signs nothing: follow-up M12-12b-F1,
+under M12-06b.
+Choices: staff need a fresh second factor to add, rotate or change the address; a second rotation inside the 24 hours is 409
+`key_overlap_active`, and `POST .../previous-key/revoke` ends them early; changing subscriptions asks for no second factor (ids only;
+open choice in PADR-099); a deleted endpoint keeps a row without its address until its
+deliveries are purged. A disabled service client cannot come back (PADR-092), so its endpoints' keys are removed at once, and the
+endpoints are shown without a key, count against the cap and can only be deleted; nothing is sent for them (M12-13 must check the client's status). The export and the audit log hold the host name only; a
+restore or move does not load endpoints ("connect again").
+Limits: adding an endpoint or rotating uses three of the caller's rate-limit calls. A repeated request never shows the HMAC secret
+again: whoever lost the first answer rotates the key.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-13 Webhook delivery: send, retry, mark failing (closes A3)
@@ -740,7 +770,10 @@ retries with jitter over about 3 days, then `dead`; states healthy, failing (5 f
 Notes from M12-11: for each delivery load the client's grants fresh, check `changes.view` and that the client is not disabled (the
 grants do not say that), ask `visibleEntries`, and send the entry it returns (`merged_into` already nulled), never the input.
 Notes from M12-12a: `post` returns a 3xx as an answer, and it is still a failure here. `signWebhook` throws if one key is bad:
-one bad key must not stop signing with the good ones. The work kind's timeout must be longer than 15 s. Pass a signal to
+one bad key must not stop signing with the good ones. From M12-12b: a client may subscribe to types it cannot see, so each
+delivery is filtered by the client's rights at that moment; a disabled client's endpoint has no key and is skipped. The fan-out joins
+the endpoint and skips deleted, paused and disabled ones. Delivery ids come from the platform clock (`uuidv7()` of the database is only
+the default), or the history sorts by `created_at`. The work kind's timeout must be longer than 15 s. Pass a signal to
 `post` and abort it when the lease is lost or the worker stops.
 - [ ] A receiver that takes 25 s is cut at 15 s and after 5 in a row is `failing`, with one notice; another endpoint of the same
   tenant and other tenants are not slowed. (A3)
@@ -761,6 +794,10 @@ Reviewers: isolation-auditor, independent-reviewer, proof-runner.
 Status: todo · Depends on: M12-13 · Migration: no · Decisions: PADR-050
 Steps: routes for state with recent deliveries (time, code, duration), replay of dead deliveries within the 30 feed days, a test
 ping, and enable again after pause or 410; a slow-endpoint value (95th percentile) in the state.
+Note from M12-12b: `platform.webhook_delivery` keeps the number of attempts and the last attempt (time, code, duration), not each
+attempt (PADR-099).
+The purge deletes the deliveries first, then the rows of deleted endpoints; an endpoint that still has a key is skipped until the key
+sweep is done with it (foreign keys).
 - [ ] Replay sends the same `webhook-id` and works once per request; a delivery past 30 days is refused.
 - [ ] The ping is signed like a real one, is rate limited and cannot reach a private address.
 - [ ] Each route: works with `webhooks.manage`, refused without it, 404 for another tenant.

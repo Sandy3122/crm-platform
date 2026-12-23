@@ -22,6 +22,7 @@ import { offboardingOutsideSteps, webhookRemovedByHand } from '../src/app/offboa
 import { connectionDeps } from '../src/app/template-ports.ts';
 import { registerTenantExport } from '../src/app/tenant-export.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { createWebhookEgress } from '../src/platform/egress/index.ts';
 import { createFiles } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { connectRoute, createWhatsAppConnection } from '../src/platform/inbound/index.ts';
@@ -49,6 +50,7 @@ import {
   type OutsideSystemStep,
   requestOffboarding,
 } from '../src/platform/tenancy/offboarding.ts';
+import { registerWebhookKeySweep } from '../src/platform/webhooks/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { type ApiHarness, grantPermissions, makeSession, startApi, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
@@ -56,6 +58,7 @@ import { FAKE_ACCOUNT, FAKE_KEY, FAKE_SECRET, GallaboxFake } from './support/gal
 import { testKeys } from './support/identity.ts';
 import { WatchedSecrets } from './support/leadads-page-rig.ts';
 import { FAKE_APP_ID, FAKE_TOKEN, FAKE_VERSION, MetaGraphFake } from './support/meta-graph-fake.ts';
+import { registerClient } from './support/service-client.ts';
 
 const BASE = 'https://crm.example.test';
 const APP_SECRET = 'offboarding-outside-app-secret-synthetic';
@@ -1398,4 +1401,194 @@ describe('M12-07: "webhook removed by hand" for one connection whose key pair is
       expect(await recorded(x.tenantId)).toEqual({ events: [], audit: [] });
     }
   });
+});
+
+// =====================================================================================================================
+// M12-12b: the signing keys of webhook endpoints. Only their row names the secret; the step removes the secret, then the row.
+describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
+  const KEYS = { code: 'outside_failed', system: 'webhook_keys' };
+  const HOOKS = '/v1/webhook-endpoints';
+  let hooks: ApiHarness;
+  /** runs when a new key is on its way into the store: before it is there, or right after */
+  let beforeStored: (() => Promise<unknown>) | undefined;
+  let afterStored: (() => Promise<unknown>) | undefined;
+  beforeAll(async () => {
+    const put = secrets.putAt.bind(secrets);
+    secrets.putAt = async (ref, value) => {
+      await beforeStored?.();
+      await put(ref, value);
+      await afterStored?.();
+    };
+    registerWebhookKeySweep(registry, { clock, secrets });
+    hooks = await startApi(t.db, clock, {
+      registry,
+      webhookEndpoints: {
+        secrets,
+        egress: createWebhookEgress({
+          clock,
+          testSeams: {
+            resolver: () => ({
+              resolve4: async () => ['93.184.215.14'],
+              resolve6: async () => [],
+              cancel: () => {},
+            }),
+          },
+        }),
+      },
+    });
+  });
+  afterAll(async () => hooks?.stop());
+
+  async function clinic(label: string) {
+    const tenant = await makeTenant(t.db, label, 'AE');
+    const client = await registerClient(t.db, tenant, { permissions: ['webhooks.manage'] });
+    const add = async () =>
+      fetch(`${hooks.base}${HOOKS}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${await hooks.token({ tenantId: tenant.tenantId, clientId: client.clientId })}`,
+          'idempotency-key': randomBytes(8).toString('hex'),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: 'Partner',
+          url: 'https://hooks.example.com/in',
+          subscriptions: [{ resource_type: 'contact', change_types: ['created'] }],
+        }),
+      });
+    return { id: tenant.tenantId, add };
+  }
+  const refsOf = async (id: string) =>
+    (
+      await root.query('select secret_ref from platform.webhook_key where tenant_id = $1 order by id', [id])
+    ).rows.map((r) => r.secret_ref as string);
+  const rowsLeft = async (id: string) =>
+    (
+      await root.query(
+        `select (select count(*) from platform.webhook_endpoint where tenant_id = $1)
+              + (select count(*) from platform.webhook_subscription where tenant_id = $1)
+              + (select count(*) from platform.webhook_key where tenant_id = $1) as n`,
+        [id],
+      )
+    ).rows[0].n as string;
+  const stored = () => [...secrets.live].filter((r) => r.startsWith('sec_webhook_key_'));
+
+  it('a store that fails half way stops the deletion at its own step; the next run finishes; another clinic keeps its key', async () => {
+    const a = await clinic('Hooks Alpha');
+    const b = await clinic('Hooks Beta');
+    for (const c of [a, a, b]) expect((await c.add()).status).toBe(201);
+    const [one, two] = (await refsOf(a.id)) as [string, string];
+    const [other] = (await refsOf(b.id)) as [string];
+    await toStepFive(a.id);
+    secrets.failNext.set(two, 1);
+    const first = await refusedAt(del(a.id));
+    expect(first).toMatchObject(KEYS);
+    expect(first.text).not.toMatch(/sec_webhook_key/);
+    expect([alive(one), alive(two)]).toEqual([false, true]);
+    expect(await refsOf(a.id)).toEqual([two]);
+    expect(await stateOf(a.id)).toBe('offboarding');
+
+    // the secret goes, the answer is lost: the row stays and the run after it finds nothing in the store
+    secrets.removeThenFail.add(two);
+    expect(await refusedAt(del(a.id))).toMatchObject(KEYS);
+    expect(await refsOf(a.id)).toEqual([two]);
+    expect((await del(a.id)).outside).toMatchObject({ webhook_keys: 1 });
+    expect(await stateOf(a.id)).toBe('deleted');
+    expect(await rowsLeft(a.id)).toBe('0');
+    expect([alive(one), alive(two), alive(other)]).toEqual([false, false, true]);
+    expect(await refsOf(b.id)).toEqual([other]);
+  }, 60_000);
+
+  it('without a secret store it is refused, and a key row that comes in after the step is not deleted with its table', async () => {
+    const a = await clinic('Hooks Gamma');
+    expect((await a.add()).status).toBe(201);
+    await toStepFive(a.id);
+    await expect(stepByName('webhook_keys', { secrets: undefined }).run(a.id)).rejects.toThrow(
+      /cannot be reached/,
+    );
+    const ref = `sec_webhook_key_${'a'.repeat(32)}`;
+    const late: OutsideSystemStep = {
+      system: 'test_late',
+      run: async (id) => {
+        await secrets.putAt(ref as SecretRef, 'synthetic');
+        await root.query(
+          `insert into platform.webhook_key (tenant_id, id, signature_scheme, secret_ref, created_at, retire_at)
+           values ($1, gen_random_uuid(), 'v1', $2, now(), now())`,
+          [id, ref],
+        );
+        return 0;
+      },
+    };
+    expect(await refusedAt(del(a.id, [...steps(), late]))).toMatchObject(KEYS);
+    expect(alive(ref)).toBe(true);
+    await del(a.id);
+    expect(alive(ref)).toBe(false);
+    expect(await stateOf(a.id)).toBe('deleted');
+  }, 60_000);
+
+  it.each(['before', 'after'] as const)(
+    'a key being made while the clinic is frozen and deleted (%s it is in the store) is not left behind',
+    async (when) => {
+      const a = await clinic(`Hooks Race ${when}`);
+      const known = stored();
+      const deletion = async () => {
+        beforeStored = undefined;
+        afterStored = undefined;
+        await toStepFive(a.id);
+        await del(a.id);
+      };
+      if (when === 'before') beforeStored = deletion;
+      else afterStored = deletion;
+      const answer = await a.add();
+      expect(answer.status).toBeGreaterThanOrEqual(400);
+      expect(await stateOf(a.id)).toBe('deleted');
+      expect(stored()).toEqual(known);
+      expect(await rowsLeft(a.id)).toBe('0');
+    },
+    60_000,
+  );
+
+  it('the freeze and a new key wait for each other: the one that comes second sees the first', async () => {
+    const a = await clinic('Hooks Lock');
+    const holder = await t.raw('postgres');
+    await holder.query('begin');
+    await holder.query(`select pg_advisory_xact_lock(hashtextextended('tenant-lifecycle:' || $1, 0))`, [
+      a.id,
+    ]);
+    const adding = a.add(); // has read an active clinic, then waits for the lock
+    for (let i = 0; ; i++) {
+      const w = await root.query(`select 1 from pg_locks where not granted and locktype = 'advisory'
+            and database = (select oid from pg_database where datname = current_database())`);
+      if (w.rows.length > 0) break;
+      if (i > 400) throw new Error('the request never waited');
+      await new Promise((ok) => setTimeout(ok, 25));
+    }
+    await holder.query(`update platform.tenant set state = 'suspended' where id = $1`, [a.id]);
+    await holder.query('commit');
+    expect((await adding).status).toBe(403);
+    expect(await refsOf(a.id)).toEqual([]);
+  });
+
+  it('a moved-out clinic: its keys go with it, the ones of its new tenant stay', async () => {
+    const src = await clinic('Hooks Source');
+    const to = await clinic('Hooks Target');
+    for (const c of [src, to]) expect((await c.add()).status).toBe(201);
+    const [old] = (await refsOf(src.id)) as [string];
+    const [fresh] = (await refsOf(to.id)) as [string];
+    await root.query(
+      `update platform.tenant set mode = 'maintenance', maintenance_since = now(), moved_out_at = now(), moved_to = $2, moved_target_changes = 0 where id = $1`,
+      [src.id, to.id],
+    );
+    await root.query('update platform.tenant set move_source = $2, move_loaded_at = now() where id = $1', [
+      to.id,
+      src.id,
+    ]);
+    for (const mode of ['maintenance', 'normal'])
+      await root.query('update platform.tenant set mode = $2 where id = $1', [to.id, mode]);
+    await toStepFive(src.id);
+    await del(src.id);
+    expect(await stateOf(src.id)).toBe('deleted');
+    expect([alive(old), alive(fresh)]).toEqual([false, true]);
+    expect(await refsOf(to.id)).toEqual([fresh]);
+  }, 60_000);
 });

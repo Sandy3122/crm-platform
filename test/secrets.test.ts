@@ -8,6 +8,7 @@ import { redact } from '../src/platform/log/redact.ts';
 import {
   InMemorySecretStore,
   LocalFileSecretStore,
+  newSecretRef,
   SecretError,
   type SecretRef,
   type SecretStore,
@@ -39,6 +40,16 @@ function contract(name: string, make: () => Promise<SecretStore>) {
       expect(await s.reveal(ref)).toBe('synthetic-app-key-2');
       await s.remove(ref);
       expect(await code(() => s.reveal(ref))).toBe('not_found');
+    });
+
+    it('a reference made first is filled once, and a crash before that leaves nothing in the store', async () => {
+      const s = await make();
+      const ref = newSecretRef('webhook_key');
+      expect(await code(() => s.reveal(ref))).toBe('not_found');
+      await s.putAt(ref, 'first');
+      expect(await code(() => s.putAt(ref, 'second'))).toBe('invalid');
+      expect(await s.reveal(ref)).toBe('first');
+      expect(await code(() => s.putAt('nope' as SecretRef, 'x'))).toBe('not_found');
     });
 
     it('a reference reveals nothing about the value and two puts give two references', async () => {
