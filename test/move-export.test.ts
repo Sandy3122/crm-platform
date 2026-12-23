@@ -25,7 +25,11 @@ import {
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
-import { abandonRestoreRun, beginRestoreRun } from '../src/platform/tenancy/restore-marker.ts';
+import {
+  abandonRestoreRun,
+  beginRestoreRun,
+  restoreUnfinished,
+} from '../src/platform/tenancy/restore-marker.ts';
 import { enqueue, LEASE_MARGIN_MS, type WorkKind } from '../src/platform/work/index.ts';
 import { createTestDb, makeSandbox, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
@@ -248,6 +252,17 @@ describe('the command', () => {
     const second = await ask(w);
     expect(second).toMatchObject({ requested: true, damaged: false });
     expect(second.exportId).not.toBe(first.exportId);
+    await drain();
+    // the audit trail shows both, and a move takes only the newer one
+    const asked = await root.query(
+      "select data ->> 'export_id' as id from platform.audit_log where tenant_id = $1 and action = 'tenant.move_export_requested' order by at, id",
+      [w.tenantId],
+    );
+    expect(asked.rows.map((r) => r.id).sort()).toEqual([first.exportId, second.exportId].sort());
+    const to = await newTarget('command');
+    expect(await codeOf(move(w.tenantId, first.exportId as string, to))).toMatch(/^export_/);
+    expect((await tenantRow(w.tenantId)).moved_to).toBeNull();
+    expect((await move(w.tenantId, second.exportId as string, to)).marked).toBe(true);
   });
 
   it('refuses a clinic that is not closed for a move, and a person who may not have the export; nothing is written', async () => {
@@ -598,6 +613,51 @@ describe('an export and a load into the same clinic', () => {
     await drain();
     expect(load).toBe('export_running');
     expect(await ask(w)).toMatchObject({ exportId: waiting.exportId, state: 'done' });
+  });
+
+  it('no export starts between two transactions of a load that is not finished', async () => {
+    const w = await world('between');
+    const { id: older } = await ordinary(w);
+    await drain();
+    await close(w.tenantId);
+    const { exportId } = await ask(w);
+    await root.query('delete from platform.booking_attendee where tenant_id = $1 and booking_id = $2', [
+      w.tenantId,
+      w.bookingId,
+    ]);
+    const attendees = async () =>
+      (
+        await root.query('select 1 from platform.booking_attendee where tenant_id = $1 and booking_id = $2', [
+          w.tenantId,
+          w.bookingId,
+        ])
+      ).rows.length;
+    // after every transaction of the load the worker looks for work, and the export is due each time
+    const seen: unknown[] = [];
+    const db = new Proxy(t.db, {
+      get(target, p) {
+        const v = Reflect.get(target, p, target) as unknown;
+        if (typeof v !== 'function') return v;
+        if (p !== 'withTenant') return v.bind(target);
+        return async (...args: unknown[]) => {
+          const r: unknown = await v.apply(target, args);
+          if (await t.db.withTenant(w.tenantId, restoreUnfinished)) {
+            clock.advance(MINUTE + 1000);
+            await drain();
+            seen.push({ ...(await exportRow(exportId as string)), attendees: await attendees() });
+          }
+          return r;
+        };
+      },
+    });
+    await restoreTenant(
+      { db, clock, registry, files: rig.files },
+      { tenantId: w.tenantId, exportId: older, confirm: true, ...OPS },
+    );
+    const waits = { state: 'queued', error_code: 'restore_unfinished' };
+    expect(seen).toContainEqual({ ...waits, attendees: 0 });
+    expect(seen).toContainEqual({ ...waits, attendees: 1 });
+    expect(seen.filter((x) => (x as { state: string }).state !== 'queued')).toEqual([]);
   });
 
   it('a load that stopped: the export waits for its end; one asked for before a load ends failed, the ordinary one too', async () => {
