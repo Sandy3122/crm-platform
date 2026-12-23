@@ -830,7 +830,9 @@ describe('the first opening asks the old clinic once more', () => {
     ]);
     await sweep(lead(`92${page}`, newcomer));
     expect((await outcomes())[1]).toMatchObject({ processed: true, outcome: 'created' });
-    expect((await madeByLeads(to)).people).toBe(had.people + 1);
+    const after = await madeByLeads(to);
+    expect(after.people).toBe(had.people + 1);
+    expect(after.events).toBeGreaterThan(had.events); // the bus is there: a lead that counts does tell the automations
     // open once: the old clinic is not asked again, whatever happens to it
     await erase(c.tenantId, await person(c, { phone: digits() }));
     await enter(to);
