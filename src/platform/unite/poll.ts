@@ -14,6 +14,7 @@
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
+import { ErasureKeyMissing } from '../retention/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { enqueue, FencedOut, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { massAbsenceGuard, parseZonedTime } from './adapter.ts';
@@ -110,6 +111,8 @@ export interface UniteAlerts {
     code: string;
     failures: number;
   }): void;
+  /** new appointments left out: no erasure key, in a clinic that erased somebody (M12-02f) */
+  erasureUnchecked?(i: { tenantId: string; connectionId: string; count: number }): void;
 }
 
 export interface UniteDeps {
@@ -579,7 +582,7 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
       if (!fromUtc || !toUtc) return { status: 'dead', errorCode: 'bad_zone_or_window' };
       const clinicId = c.binding.clinicId;
 
-      return ctx.inTenant(async (tx): Promise<Outcome> => {
+      const applied = ctx.inTenant(async (tx): Promise<Outcome> => {
         const at = clock.now();
         // Maintenance began while Unite was being asked (M12-02b): a restore may have put old bookings back since, and
         // this apply would tell workflows about each difference. The lifecycle lock comes first, as everywhere, so
@@ -676,6 +679,19 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
                      set last_success_at = ${at}, consecutive_failures = 0, version = version + 1, updated_at = ${at}
                    where id = ${conn.id}`.execute(tx.db);
         return { status: 'reschedule', notBefore: next };
+      });
+      return applied.catch((e: unknown) => {
+        // no key for a first load or a quiet poll (M12-02f): nothing was written; it waits, never a dead letter
+        if (!(e instanceof ErasureKeyMissing)) throw e;
+        deps.alerts?.windowFailed({
+          tenantId: ctx.item.tenantId,
+          connectionId: conn.id,
+          locationId: c.window.locationId,
+          window: c.window.kind,
+          code: e.code,
+          failures: c.window.failures + 1,
+        });
+        return { status: 'reschedule', notBefore: new Date(clock.now().getTime() + HOLD_RETRY_MS) };
       });
     },
   };
