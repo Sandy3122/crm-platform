@@ -2,8 +2,9 @@
 // clinic easier to get into:
 //  - sign-in policy and default class of new fields: one row per tenant. A live row stays; only a missing one is written;
 //  - IP list and the places operators may ask from: EMPTY means "from anywhere", so one more entry in a list that is not empty
-//    opens the clinic wider. A list is loaded whole, in one transaction, into a tenant that has none, unless the audit log
-//    says that the clinic emptied it since the export; otherwise nothing is added.
+//    opens the clinic wider. A list is loaded in one transaction, into a tenant that has none, unless the audit log says that
+//    the clinic emptied it since the export; otherwise nothing is added. Entries the clinic took off since stay off;
+//  - a rule or a list that is missing here and that the export does not hold is named, from the audit log.
 // What differs is listed: codes and ids only, never an address or a label.
 import { sql, type TenantTx } from '../db/index.ts';
 import { accessSources } from '../export/access-sources.ts';
@@ -11,7 +12,13 @@ import type { ExportSource } from '../export/core.ts';
 import { settingsSources } from '../export/settings-sources.ts';
 import { ProblemError } from '../http/problems.ts';
 import { assertInBounds, type ParameterCatalogue, type ParameterTemplate } from '../parameters/index.ts';
-import { changedSince, type ListChanges, listChangesSince } from './changed-since.ts';
+import {
+  changedSince,
+  changesSince,
+  type ListChanges,
+  listChanges,
+  settingChanges,
+} from './changed-since.ts';
 import { type LoadCtx, type RestoreAttention, type RestoreSink, sourceOf, tableSink } from './core.ts';
 import { keepingOut } from './keep-out.ts';
 
@@ -57,6 +64,46 @@ async function withoutUnknownPerson(tx: TenantTx, rows: readonly Row[], column: 
   return rows.map((r) => (here.has(String(r[column])) ? r : { ...r, [column]: null }));
 }
 
+/** The sink is asked also when the export has no row, and gets the changes the old clinic of a move made after the export. */
+const watching = (prefix: string): Pick<RestoreSink, 'evenWithoutRows' | 'readSource'> => ({
+  evenWithoutRows: true,
+  readSource: (tx, exportRows) => changesSince(tx, { move: false, exportRows }, prefix),
+});
+
+/**
+ * The sign-in rule. The audit log says which rule the clinic chose last. When that one is not here (it was lost, and the export
+ * holds none or an older one), it is listed: nothing writes a rule from the audit log.
+ */
+function signInPolicySink(): RestoreSink {
+  const PREFIX = 'sign_in_policy.changed';
+  const base = oneRowSink(
+    'sign_in_policy',
+    [
+      {
+        code: 'sign_in_policy_differs',
+        when: sql<boolean>`not (h.required_methods @> r.required_methods and h.required_methods <@ r.required_methods)`,
+      },
+    ],
+    ['updated_by_membership_id'],
+    'updated_by_membership_id',
+  );
+  return {
+    ...base,
+    ...watching(PREFIX),
+    async load(tx, rows, ctx) {
+      const loaded = await base.load(tx, rows, ctx);
+      const chosen = (await settingChanges(tx, ctx, 'sign_in_policy', PREFIX)).at(-1)?.data.selected;
+      if (!Array.isArray(chosen)) return loaded;
+      const r = await sql<{ methods: string[] }>`
+        select required_methods::text[] as methods from platform.tenant_sign_in_policy`.execute(tx.db);
+      const live = r.rows[0]?.methods ?? [];
+      if (live.length === chosen.length && live.every((m) => chosen.includes(m))) return loaded;
+      const code = r.rows.length === 0 ? 'sign_in_policy_lost' : 'sign_in_policy_older';
+      return { ...loaded, attention: { ...loaded.attention, [code]: { count: 1, ids: [] } } };
+    },
+  };
+}
+
 function wholeListSink(
   source: ExportSource,
   /** `code`: the start of the attention codes */
@@ -66,16 +113,24 @@ function wholeListSink(
   const table = sql.table(source.table as string);
   return {
     ...base,
+    ...watching(o.auditPrefix),
     async load(tx, rows, ctx) {
-      if (rows.length === 0) return base.load(tx, rows, ctx);
       const all = ctx.exportRows.get(source.entity) ?? rows;
       const live = async () =>
         new Set((await sql<{ id: string }>`select id from ${table}`.execute(tx.db)).rows.map((x) => x.id));
       const before = await live();
-      const since = await listChangesSince(tx, ctx, o.auditPrefix);
-      // never half a list: that would lock out the staff behind the other half. Entries taken off since come back with it: an
-      // empty list would let everybody in. They are listed
-      const added = before.size === 0 && !since.emptied ? ((await base.load(tx, all, ctx)).ids ?? []) : [];
+      const since = listChanges(
+        await settingChanges(tx, ctx, source.entity, o.auditPrefix),
+        o.auditPrefix,
+        all.map((r) => String(r.id)),
+      );
+      // what the clinic took off since stays off: a branch that closed must not get in again. But an empty list would let
+      // everybody in, so when nothing else is left the whole list comes back, and those entries are listed
+      const rest = all.filter((r) => !since.removed.has(String(r.id)));
+      const added =
+        before.size === 0 && !since.emptied
+          ? ((await base.load(tx, rest.length > 0 ? rest : all, ctx)).ids ?? [])
+          : [];
       const ours = new Set([...(ctx.inserted.get(source.entity) ?? []), ...added]);
       const now = added.length > 0 ? await live() : before;
       const here = rows.filter((r) => now.has(String(r.id)));
@@ -86,8 +141,10 @@ function wholeListSink(
         present: here.length - inserted,
         changed: [],
         ids: added,
-        // once for the whole list, with its first row
-        ...(rows.includes(all[0] as Row) ? { attention: await toCheck(tx, all, now, since) } : {}),
+        // once for the whole list: with its first row, or when there is none
+        ...(all.length === 0 || rows.includes(all[0] as Row)
+          ? { attention: await toCheck(tx, all, now, since) }
+          : {}),
       };
     },
   };
@@ -99,20 +156,34 @@ function wholeListSink(
     now: ReadonlySet<string>,
     since: ListChanges,
   ): Promise<Record<string, RestoreAttention>> {
-    const exported = all.map((r) => String(r.id));
     const found = (what: string, ids: readonly string[]) =>
       ids.length > 0 ? { [`${o.code}_${what}`]: { count: ids.length, ids: [...ids] } } : {};
-    if (now.size === 0) return found('empty', exported);
-    const back = since.removed.all ? [...exported, ...since.removed.ids] : since.removed.ids;
+    if (now.size === 0) {
+      if (all.length > 0)
+        return found(
+          'empty',
+          all.map((r) => String(r.id)),
+        );
+      // the export holds no entry. Emptied by the clinic: as it was. Otherwise there was a list, and it is lost
+      return since.any && !since.emptied
+        ? { [`${o.code}_lost`]: { count: Math.max(since.added.length, 1), ids: since.added } }
+        : {};
+    }
+    // an export without an entry says nothing about the list here
+    const differs = all.length > 0 ? await difference(tx, all) : [];
     return {
-      ...found('differs', await difference(tx, all)),
+      // an entry the clinic took off since and that is not here is as it should be
+      ...found(
+        'differs',
+        differs.filter((id) => now.has(id) || !since.removed.has(id)),
+      ),
       ...found(
         'added_missing',
         since.added.filter((id) => !now.has(id)),
       ),
       ...found(
         'removed_back',
-        [...new Set(back)].filter((id) => now.has(id)),
+        [...since.removed].filter((id) => now.has(id)),
       ),
     };
   }
@@ -270,17 +341,7 @@ export const settingsSinks: readonly RestoreSink[] = [
       moveOnly: true,
     },
   ]),
-  oneRowSink(
-    'sign_in_policy',
-    [
-      {
-        code: 'sign_in_policy_differs',
-        when: sql<boolean>`not (h.required_methods @> r.required_methods and h.required_methods <@ r.required_methods)`,
-      },
-    ],
-    ['updated_by_membership_id'],
-    'updated_by_membership_id',
-  ),
+  signInPolicySink(),
   wholeListSink(src('ip_allowlist'), {
     value: 'cidr',
     auditPrefix: 'security.ip_allowlist.',

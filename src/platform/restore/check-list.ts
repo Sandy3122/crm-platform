@@ -51,22 +51,30 @@ const WHAT: Readonly<Record<string, string>> = {
     'new text fields are treated as health data here; the old clinic had chosen that they are not. The careful setting was kept: the clinic can choose again',
   sign_in_policy_differs:
     'the sign-in rule here is not the one of the export. The rule here was kept. Nothing compared which of the two is stricter: look at it with the clinic',
+  sign_in_policy_lost:
+    'there is NO sign-in rule here. The audit log says that the clinic had one, and the export does not hold it: the clinic must choose it again before the reopening',
+  sign_in_policy_older:
+    'the sign-in rule here is not the one the clinic chose last, says the audit log. That choice is not in the export: the clinic must look at the rule before the reopening',
   ip_list_empty:
     'the IP list is EMPTY, so staff can sign in from any address. The audit log says that it was emptied after the export, so the entries of the export were not loaded. Ask the clinic whether that is what it wants (ids of the entries in the export)',
+  ip_list_lost:
+    'the IP list is EMPTY, so staff can sign in from any address. The audit log says that the clinic had a list, and the export does not hold it. Enter it again before the reopening (ids of the entries, where known; the addresses are not known here)',
   ip_list_differs:
     'entries of the IP list that are only here or only in the export. The list here was kept: nothing was added to it and nothing taken off. Compare it with the clinic (ids of the entries)',
   ip_list_added_missing:
     'entries that the clinic added to the IP list after the export and that are NOT here. Enter them again, or the staff behind them can be locked out (ids of the entries; the addresses are not known here)',
   ip_list_removed_back:
-    'entries that were taken off the IP list after the export and are back, because the lost list was loaded whole. From there people can sign in again: take them off again (ids of the entries)',
+    'entries that were taken off the IP list after the export and are back: without them the list would be empty, and staff could sign in from any address. From there people can sign in again. Enter the entries of today first, then take these off (ids of the entries)',
   operator_locations_empty:
     'the list of places the operator may ask from is EMPTY, so the operator can ask from any place. The audit log says that it was emptied after the export, so the entries of the export were not loaded. Ask the clinic whether that is what it wants (ids of the entries in the export)',
+  operator_locations_lost:
+    'the list of places the operator may ask from is EMPTY, so the operator can ask from any place. The audit log says that the clinic had a list, and the export does not hold it. Enter it again before the reopening (ids of the entries, where known; their names are not known here)',
   operator_locations_differs:
     'places the operator may ask from that are only here or only in the export. The list here was kept: nothing was added to it and nothing taken off. Compare it with the clinic (ids of the entries)',
   operator_locations_added_missing:
     'places the operator may ask from that the clinic added after the export and that are NOT here. Enter them again if they are still wanted (ids of the entries; their names are not known here)',
   operator_locations_removed_back:
-    'places the operator may ask from that were taken off after the export and are back, because the lost list was loaded whole. Take them off again (ids of the entries)',
+    'places the operator may ask from that were taken off after the export and are back: without them the list would be empty, and the operator could ask from any place. Enter the places of today first, then take these off (ids of the entries)',
 };
 
 export function checkLines(attention: Readonly<Record<string, RestoreAttention>>): string[] {
