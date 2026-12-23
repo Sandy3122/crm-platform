@@ -125,6 +125,7 @@ const MOVE_SKIPS: Record<string, string> = {
   webhook_endpoints: 'reconnect',
   webhook_subscriptions: 'reconnect',
   whatsapp_connections: 'reconnect',
+  whatsapp_templates: 'reconnect',
 };
 
 let t: TestDb;

@@ -103,7 +103,38 @@ export interface LoadResult {
    * assignment of a removed member, of a member whose roles changed since the export, or of a service client.
    */
   held?: string[];
+  /** M12-03: loaded, but a person must look at it: code -> how many, and ids or codes that say where */
+  attention?: Record<string, RestoreAttention>;
 }
+
+/** M12-03: `count` things of one kind; `ids` are ids or codes only (they may name fewer than `count`: see each code) */
+export interface RestoreAttention {
+  count: number;
+  ids: string[];
+  /** waiting_runs_ended only: every one of those runs, the earliest due first; never cut */
+  runs?: EndedRun[];
+}
+
+/** An automation run that was waiting in the export and does not go on: stored as ended, or left out. Ids, codes and times only. */
+export interface EndedRun {
+  runId: string;
+  workflowId: string;
+  /** the record the run is about: booking, contact, inquiry, task or deal */
+  recordType: string;
+  recordId: string;
+  /** the step it stood on (its id in the workflow); null when the export does not hold that version */
+  stepId: string | null;
+  /** when that step was due, as the export knew it; null when it was not worked out yet */
+  dueAt: Date | null;
+  /** due before the load: what comes after the step may have happened late, or in the old clinic, or not at all */
+  alreadyDue: boolean;
+  /** the record is not in this tenant, so the run itself was not written either */
+  recordMissing: boolean;
+}
+
+/** The earliest due first; one without a due time before all others, because nobody can tell. */
+export const byDue = (a: EndedRun, b: EndedRun): number =>
+  (a.dueAt?.getTime() ?? 0) - (b.dueAt?.getTime() ?? 0) || (a.runId < b.runId ? -1 : 1);
 
 /** What a sink is told about the run (M11-13). */
 export interface LoadCtx {
@@ -149,6 +180,8 @@ export interface RestoreSink {
    * source's people: in the new tenant they are invited again).
    */
   inPlaceOnly?: boolean;
+  /** M12-03: why a move skips an `inPlaceOnly` entity; default `invite_again` */
+  moveReason?: NotRestoredReason;
   /** a column naming another row of the same entity (merged_into): rows are ordered so the named row loads first */
   selfRef?: string;
   /** the change-feed entity type of these rows; absent: no feed entry (configuration) */
@@ -196,6 +229,10 @@ export function tableSink(
     clearOnMove?: readonly string[];
     /** M11-13: loaded by an in-place restore only; a move skips the entity (see RestoreSink.inPlaceOnly) */
     inPlaceOnly?: boolean;
+    /** M12-03: see RestoreSink.moveReason */
+    moveReason?: NotRestoredReason;
+    /** M12-03: a further condition on the row (`r`); a row that does not meet it counts as a missing reference */
+    where?: RawBuilder<boolean>;
     /**
      * M11-13 review: rows are inserted only when `column` names a row of `entity` that THIS run inserted. A row naming
      * a row that was already live is left alone (counted as already present): a role's permissions are added only to a
@@ -249,6 +286,7 @@ export function tableSink(
       sql<boolean>`exists (select 1 from ${sql.table(rr.table)} p where ${sql.ref(`p.${rr.refColumn}`)} = ${sql.ref(`r.${rr.column}`)})`,
     );
   }
+  if (opts.where) conds.push(opts.where);
   const where = conds.length > 0 ? sql`where ${sql.join(conds, sql` and `)}` : sql``;
   const idKeyed = columns.includes('id') && key.length === 1 && key[0]?.column === 'id';
   const returning = idKeyed
@@ -269,6 +307,7 @@ export function tableSink(
         }
       : {}),
     ...(opts.inPlaceOnly ? { inPlaceOnly: true } : {}),
+    ...(opts.moveReason ? { moveReason: opts.moveReason } : {}),
     ...(opts.erasedVia ? { erasedVia: opts.erasedVia } : {}),
     columns,
     async load(tx, rows, ctx) {

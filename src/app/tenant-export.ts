@@ -27,6 +27,8 @@ import {
   inquirySearchRebuildKind,
 } from '../modules/inquiry/index.ts';
 import { taskExportSources, taskRestoreSinks } from '../modules/task/index.ts';
+import { automationExportSources, automationRestoreSinks } from '../platform/automation/export-sources.ts';
+import { armHistoryPrune, HISTORY_PRUNE_KIND } from '../platform/automation/retention.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import {
@@ -37,6 +39,11 @@ import {
 } from '../platform/export/index.ts';
 import { FIELD_INDEX_BACKFILL_KIND, requestFieldIndexRebuild } from '../platform/fields/index.ts';
 import type { Files } from '../platform/files/index.ts';
+import { messagingExportSources, messagingRestoreSinks } from '../platform/messaging/export-sources.ts';
+import {
+  notificationExportSources,
+  notificationRestoreSinks,
+} from '../platform/notifications/export-sources.ts';
 import { rebuildServiceRelationships } from '../platform/relationship/index.ts';
 import { enqueueRollupRebuild, ROLLUP_REBUILD_KIND } from '../platform/reporting/index.ts';
 import {
@@ -60,6 +67,9 @@ import { deleteOutboxRows } from './send-ports.ts';
 /** Every exportable entity type: the platform's and each module's (one file each). */
 export const EXPORT_SOURCES: readonly ExportSource[] = [
   ...platformExportSources,
+  ...automationExportSources,
+  ...notificationExportSources,
+  ...messagingExportSources,
   ...contactExportSources,
   ...companyExportSources,
   ...inquiryExportSources,
@@ -74,6 +84,9 @@ export const EXPORT_SOURCES: readonly ExportSource[] = [
  */
 export const RESTORE_SINKS: readonly RestoreSink[] = [
   ...platformRestoreSinks,
+  ...automationRestoreSinks,
+  ...notificationRestoreSinks,
+  ...messagingRestoreSinks,
   ...contactRestoreSinks,
   ...companyRestoreSinks,
   ...inquiryRestoreSinks,
@@ -116,6 +129,12 @@ export const RESTORE_REBUILDS: readonly RestoreRebuild[] = [
     name: 'reporting',
     kinds: [ROLLUP_REBUILD_KIND],
     run: (tx, c) => enqueueRollupRebuild(tx, c.registry, c.clock, 'all', c.correlationId),
+  },
+  {
+    // M12-03: not a rebuild: loaded run history can be past its keeping time, and only a new run would arm the clean-up
+    name: 'workflow_history',
+    kinds: [HISTORY_PRUNE_KIND],
+    run: (tx, c) => armHistoryPrune(tx, c.registry, c.clock, c.correlationId, c.clock.now()),
   },
 ];
 

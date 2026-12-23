@@ -1,0 +1,299 @@
+// Workflows in the tenant export and its restore (M12-03; PADR-030, 021, 058 D): the workflows, their published versions,
+// the run history, its steps and the action log. Definitions hold codes and ids only (engine.ts, validateDefinition).
+//
+// A restore puts history back as history. A run that was waiting when the export was made is stored as ended, with the
+// reason `restored`, and no timer is queued for it: the visit may have changed since, and in a move the step may already
+// have run in the old clinic. The report lists every one of these runs. A run that is still live in the tenant is never touched.
+import { sql } from '../db/index.ts';
+import { type ExportSource, tableSource } from '../export/core.ts';
+import {
+  byDue,
+  type EndedRun,
+  type LoadCtx,
+  type RestoreAttention,
+  type RestoreSink,
+  sourceOf,
+  tableSink,
+} from '../restore/core.ts';
+import { type Step, SYNC_CANCEL_GRACE_MS, type WorkflowDefinition } from './engine.ts';
+
+/** The end reason of a run that was waiting in the export. M12-02c: such a run does not count as a reminder done. */
+export const RUN_RESTORED = 'restored';
+
+export const automationExportSources: readonly ExportSource[] = [
+  tableSource({
+    entity: 'workflows',
+    table: 'platform.workflow',
+    columns: [
+      'id',
+      'name',
+      'trigger_event',
+      'definition',
+      'allow_chained',
+      'status',
+      'pause_reason',
+      'version',
+      'draft_definition',
+      'draft_trigger_event',
+      'draft_allow_chained',
+      'draft_updated_at',
+      'system_type',
+      'created_at',
+    ],
+  }),
+  tableSource({
+    entity: 'workflow_versions',
+    table: 'platform.workflow_version',
+    columns: [
+      'id',
+      'workflow_id',
+      'version',
+      'definition',
+      'trigger_event',
+      'allow_chained',
+      'content_hash',
+      'published_by',
+      'published_at',
+    ],
+  }),
+  tableSource({
+    entity: 'workflow_runs',
+    table: 'platform.workflow_run',
+    columns: [
+      'id',
+      'workflow_id',
+      'workflow_version',
+      'entity_type',
+      'entity_id',
+      'trigger_event_id',
+      'trigger_entity_version',
+      'origin',
+      'chain_depth',
+      'state',
+      'reason',
+      'step_index',
+      'grace_pending',
+      'anchor_value',
+      'deadline',
+      'correlation_id',
+      'created_at',
+      'updated_at',
+    ],
+  }),
+  tableSource({
+    entity: 'workflow_run_steps',
+    table: 'platform.workflow_run_step',
+    columns: ['id', 'run_id', 'step_id', 'outcome_code', 'created_at'],
+  }),
+  tableSource({
+    entity: 'workflow_actions',
+    table: 'platform.workflow_action_log',
+    columns: ['id', 'workflow_id', 'run_id', 'step_id', 'action', 'execution_key', 'created_at'],
+  }),
+];
+
+const src = (entity: string) => sourceOf(automationExportSources, entity);
+const idsOf = (rows: readonly Record<string, unknown>[]): string[] =>
+  rows.flatMap((r) => (typeof r.id === 'string' ? [r.id] : []));
+
+/**
+ * The workflows, with the state they had: an active one stays active, and starts runs only from events after the
+ * reopening. A live workflow is never changed, so what the clinic changed after the export stays.
+ *
+ * A move: every new tenant is made with the starter drafts, under the same names as the source's. A draft of the new
+ * tenant that was never published gives way to the moved workflow of that name (it takes its id and content); otherwise
+ * the clinic's own workflow, with its versions and history, would be left out.
+ */
+function workflowSink(): RestoreSink {
+  const base = tableSink(src('workflows'), { stage: 1, skipAnyConflict: true });
+  const columns = src('workflows').columns as readonly string[];
+  const set = sql.join(columns.map((c) => sql`${sql.ref(c)} = ${sql.ref(`r.${c}`)}`));
+  return {
+    ...base,
+    async load(tx, rows, ctx) {
+      const gaveWay = ctx.move
+        ? (
+            await sql<{ id: string }>`
+              update platform.workflow w set ${set}
+                from jsonb_populate_recordset(null::platform.workflow, ${JSON.stringify(rows)}::jsonb) r
+               where w.name = r.name and w.id <> r.id
+                 and w.status = 'draft' and w.version = 0 and w.system_type is null
+                 and not exists (select 1 from platform.workflow_version v where v.workflow_id = w.id)
+                 and not exists (select 1 from platform.workflow o where o.id = r.id)
+              returning w.id`.execute(tx.db)
+          ).rows.map((r) => r.id)
+        : [];
+      const loaded = await base.load(tx, rows, ctx);
+      // a step can name a role that is not here: on a move the source's "Tenant admin" role is the target's own role
+      const roles = await sql<{ id: string }>`
+        select w.id from platform.workflow w
+         where w.id = any(${idsOf(rows)}::uuid[]) and w.status <> 'archived'
+           and exists (
+             select 1 from (values (w.definition), (w.draft_definition)) d(def)
+             cross join lateral jsonb_path_query(d.def, '$.steps[*].params.role_id') x(role)
+             where not exists (select 1 from iam.role p where p.id::text = x.role #>> '{}'))
+         order by w.id`.execute(tx.db);
+      const ids = roles.rows.map((r) => r.id);
+      return {
+        ...loaded,
+        inserted: loaded.inserted + gaveWay.length,
+        ids: [...(loaded.ids ?? []), ...gaveWay],
+        ...(ids.length > 0 ? { attention: { workflow_role_missing: { count: ids.length, ids } } } : {}),
+      };
+    },
+  };
+}
+
+interface Pinned {
+  steps: readonly Step[];
+  syncGraceMs: number;
+  triggerEvent: string;
+}
+
+/** The definition each run was bound to, from the export: its version's, or the live one when it is that version. */
+function pinnedDefinitions(ctx: LoadCtx): (run: Record<string, unknown>) => Pinned | undefined {
+  const byVersion = new Map<string, Record<string, unknown>>();
+  for (const w of ctx.exportRows.get('workflows') ?? []) byVersion.set(`${w.id}:${w.version}`, w);
+  for (const v of ctx.exportRows.get('workflow_versions') ?? [])
+    byVersion.set(`${v.workflow_id}:${v.version}`, v);
+  return (run) => {
+    const row = byVersion.get(`${run.workflow_id}:${run.workflow_version}`);
+    const definition = row?.definition as WorkflowDefinition | undefined;
+    if (!row || !Array.isArray(definition?.steps)) return undefined;
+    return {
+      steps: definition.steps,
+      syncGraceMs: definition.syncGraceMs ?? 0,
+      triggerEvent: String(row.trigger_event),
+    };
+  };
+}
+
+/** One ended run for the clinic's list: the step it stood on and when that was due, by the engine's own rules. */
+function endedRun(
+  run: Record<string, unknown>,
+  pinned: Pinned | undefined,
+  now: Date,
+): Omit<EndedRun, 'recordMissing'> {
+  const step = pinned?.steps[Number(run.step_index)];
+  const after = (from: unknown, ms: number): Date => new Date(new Date(String(from)).getTime() + ms);
+  let dueAt: Date | null = null;
+  if (pinned && step) {
+    if (run.grace_pending === true)
+      dueAt = after(
+        run.created_at,
+        Math.max(pinned.syncGraceMs, pinned.triggerEvent === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0),
+      );
+    else if (step.type === 'wait_anchor' || step.type === 'wait' || step.type === 'wait_event') {
+      const ms =
+        step.type === 'wait_anchor' ? step.offsetMs : step.type === 'wait' ? step.durationMs : step.timeoutMs;
+      if (run.anchor_value) dueAt = after(run.anchor_value, ms); // else the run had only just reached it
+    } else dueAt = after(run.updated_at, 0); // an action or a condition that was held: due when the run got there
+  }
+  return {
+    runId: String(run.id),
+    workflowId: String(run.workflow_id),
+    recordType: String(run.entity_type),
+    recordId: String(run.entity_id),
+    stepId: step?.id ?? null,
+    dueAt,
+    alreadyDue: dueAt !== null && dueAt <= now,
+  };
+}
+
+/** Whether the record a run (`r`) is about is in this tenant. */
+const RECORD_IS_HERE = sql<boolean>`case r.entity_type
+  when 'booking' then exists (select 1 from platform.booking p where p.id = r.entity_id)
+  when 'contact' then exists (select 1 from contact.contact p where p.id = r.entity_id)
+  when 'inquiry' then exists (select 1 from inquiry.inquiry p where p.id = r.entity_id)
+  when 'task' then exists (select 1 from task.task p where p.id = r.entity_id)
+  else true end`;
+
+/** The runs, after the records they are about. See the note at the top of the file for a run that was waiting. */
+function runSink(): RestoreSink {
+  const base = tableSink(src('workflow_runs'), {
+    stage: 6,
+    skipAnyConflict: true,
+    // a run about an erased person or their visit is not written back, and its steps and actions are left out with it
+    erasedRefs: ['entity_id'],
+    erasedVia: {
+      column: 'entity_id',
+      entity: 'booking_attendees',
+      parentColumn: 'booking_id',
+      personColumn: 'contact_id',
+      when: 'all',
+    },
+    requires: [{ column: 'workflow_id', table: 'platform.workflow' }],
+    where: RECORD_IS_HERE,
+  });
+  return {
+    ...base,
+    async load(tx, rows, ctx) {
+      const waiting = rows.filter((r) => r.state === 'waiting');
+      const loaded = await base.load(
+        tx,
+        rows.map((r) =>
+          r.state === 'waiting'
+            ? { ...r, state: 'exited', reason: RUN_RESTORED, updated_at: ctx.now.toISOString() }
+            : r,
+        ),
+        ctx,
+      );
+      if (waiting.length === 0) return loaded;
+      // read back, not taken from this insert: a second run of a stopped load reports the same. A run that was left out
+      // (its record or its workflow is not here) is listed too: its next step will not happen either. Not listed: a run the
+      // live clinic has itself, by its id or for the same trigger. An erased person's run never gets here.
+      const found = await sql<{ id: string; here: boolean }>`
+        select r.id, ${RECORD_IS_HERE} as here
+          from jsonb_populate_recordset(null::platform.workflow_run, ${JSON.stringify(waiting)}::jsonb) as r
+          left join platform.workflow_run w on w.id = r.id
+         where (w.state = 'exited' and w.reason = ${RUN_RESTORED})
+            or (w.id is null and not exists (
+                  select 1 from platform.workflow_run o
+                   where o.workflow_id = r.workflow_id and o.workflow_version = r.workflow_version
+                     and o.trigger_event_id = r.trigger_event_id))`.execute(tx.db);
+      const here = new Map(found.rows.map((r) => [r.id, r.here]));
+      const definitionOf = pinnedDefinitions(ctx);
+      const runs = waiting
+        .filter((r) => here.has(String(r.id)))
+        .map((r) => ({
+          ...endedRun(r, definitionOf(r), ctx.now),
+          recordMissing: here.get(String(r.id)) === false,
+        }))
+        .sort(byDue);
+      const attention: Record<string, RestoreAttention> =
+        runs.length === 0
+          ? {}
+          : {
+              /** ids: the workflows of those runs */
+              waiting_runs_ended: {
+                count: runs.length,
+                ids: [...new Set(runs.map((r) => r.workflowId))].sort(),
+                runs,
+              },
+            };
+      return { ...loaded, attention };
+    },
+  };
+}
+
+export const automationRestoreSinks: readonly RestoreSink[] = [
+  workflowSink(),
+  tableSink(src('workflow_versions'), {
+    stage: 2,
+    skipAnyConflict: true,
+    requires: [{ column: 'workflow_id', table: 'platform.workflow' }],
+    // never a version above the live one: the next publish would take that number, and runs would read the old text
+    where: sql<boolean>`exists (select 1 from platform.workflow p where p.id = r.workflow_id and p.version >= r.version)`,
+    clearOnMove: ['published_by'],
+  }),
+  runSink(),
+  tableSink(src('workflow_run_steps'), {
+    stage: 7,
+    requires: [{ column: 'run_id', table: 'platform.workflow_run' }],
+  }),
+  tableSink(src('workflow_actions'), {
+    stage: 7,
+    skipAnyConflict: true,
+    requires: [{ column: 'run_id', table: 'platform.workflow_run' }],
+  }),
+];

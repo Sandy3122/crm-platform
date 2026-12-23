@@ -364,9 +364,16 @@ async function drain(): Promise<void> {
   throw new Error('queue did not drain');
 }
 /** moves the clock in steps past everything that could be due, with every pool running */
+// A test that ran out of time is reported while its code goes on: it must not move the clock the next test uses.
+let testsEnded = 0;
+afterEach(() => {
+  testsEnded++;
+});
 async function live(hours: number): Promise<void> {
+  const mine = testsEnded;
   // one hour at a time: a reminder is dropped once its visit has begun
   for (let h = 0; h < hours; h++) {
+    if (testsEnded !== mine) throw new Error('the test that asked for these hours has ended');
     clock.advance(HOUR);
     await drain();
   }
@@ -569,7 +576,10 @@ describe('the mark (the database rule, as the provisioning role)', () => {
   });
 });
 
-describe('a confirmed move ends the reminders of the coming visits in the source', () => {
+// 150 hours of the worker per test: seconds alone, over 30 s on a busy machine
+describe('a confirmed move ends the reminders of the coming visits in the source', {
+  timeout: 120_000,
+}, () => {
   it('the reminder run and the queued message of a coming visit are ended and never go out; a run about a past visit is left; an ordinary clinic on the same clock sends', async () => {
     const w = await world('ends');
     const third = await world('third');

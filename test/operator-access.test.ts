@@ -530,6 +530,7 @@ describe('approve, deny, revoke and expiry', () => {
     const again = await ask(A, { identityId: first.identityId });
     const res = await act(first.admin, again.id, 'approve');
     expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'operator_access_conflict' });
     const m = await membershipOf(A, first.membershipId);
     expect(new Date(m?.expires_at).getTime()).toBe(new Date(first.row?.expires_at).getTime());
   });
