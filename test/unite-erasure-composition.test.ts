@@ -7,8 +7,8 @@
 // What it proves: an unmatched appointment (no PIN match) whose phone is in the tenant's erasure ledger raises an
 // `erased_patient` attention item and creates no Contact, booking or link; in the same poll an appointment with a phone
 // nobody erased arrives normally (so the poll really ran: the test cannot pass by seeing nothing).
-// What it does not prove: the no-key behaviour of the worker (it logs a warning and skips the check), and the API
-// process composition (it does not run the poll). Only Unite is simulated: a local HTTP server in front of the
+// And (M12-02f) without the key: the worker's own poll leaves the new patient out and says so; the next poll with the key takes
+// them in. What it does not prove: the API process composition (it does not run the poll). Only Unite is simulated: a local HTTP server in front of the
 // simulator, because the worker has no fetch hook for Unite. Synthetic data only; no live endpoint.
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -37,6 +37,10 @@ const clock = new TestClock('2026-06-02T06:00:00Z'); // 10:00 on 2 June in Dubai
 let t: TestDb;
 let server: Server;
 let worker: Runtime;
+/** the same worker, started without the erasure key */
+let keyless: Runtime;
+const keylessLogs: string[] = [];
+const sim = new UniteSimulator();
 let tenantId = '';
 let locationId = '';
 
@@ -57,7 +61,6 @@ const appt = (id: string, phone: string, over: Partial<UniteAppointment> = {}): 
 beforeAll(async () => {
   t = await createTestDb({ appPoolSize: 8 });
   // Unite: the simulator behind the fake's wire format, served over a local socket for the worker's real fetch
-  const sim = new UniteSimulator();
   const fake = fakeUnite(sim);
   sim.seedClinics([{ ClinicId: 'C-1', Name: 'Clinic One' }]);
   sim.seedDoctors([{ DoctorId: 'D-1', ClinicId: 'C-1', Name: 'Dr One' }]);
@@ -97,6 +100,13 @@ beforeAll(async () => {
   const secrets = new InMemorySecretStore();
   const logger = createLogger({ clock, destination: { write: () => true } as never });
   worker = composeWorkerRuntime({ config, db: t.db, clock, logger, secrets });
+  keyless = composeWorkerRuntime({
+    config: { ...config, retention: { ...config.retention, fingerprintRootKey: undefined } },
+    db: t.db,
+    clock,
+    logger: createLogger({ clock, destination: { write: (l: string) => keylessLogs.push(l) > 0 } as never }),
+    secrets,
+  });
 
   const A = await makeTenant(t.db, 'Unite Wiring', 'AE');
   tenantId = A.tenantId;
@@ -137,6 +147,21 @@ const count = (table: string, where = sql`true`) =>
     ),
   );
 
+/** twenty minutes of the worker's own polls */
+async function polls(of: Runtime): Promise<void> {
+  const pools = (['a', 'b'] as const).map(
+    (pool) => new WorkerPool(t.db, of.registry, clock, { pool, workerId: `wired-${pool}`, concurrency: 1 }),
+  );
+  for (let step = 0; step < 4; step++) {
+    clock.advance(5 * MIN);
+    for (let i = 0; i < 400; i++) {
+      let ran = 0;
+      for (const p of pools) ran += (await p.runOnce()).length;
+      if (ran === 0) break;
+    }
+  }
+}
+
 describe('the worker composition wires the erasure key to the Unite sync', () => {
   it('a poll run by the registered kind raises erased_patient for an erased phone and creates no Contact, while another phone arrives', async () => {
     // the fixture: the ledger answers for this phone in this tenant and not for the other (a red below is the wiring's)
@@ -148,18 +173,7 @@ describe('the worker composition wires the erasure key to the Unite sync', () =>
       false,
     );
 
-    const pools = (['a', 'b'] as const).map(
-      (pool) =>
-        new WorkerPool(t.db, worker.registry, clock, { pool, workerId: `wired-${pool}`, concurrency: 1 }),
-    );
-    for (let step = 0; step < 4; step++) {
-      clock.advance(5 * MIN);
-      for (let i = 0; i < 400; i++) {
-        let ran = 0;
-        for (const p of pools) ran += (await p.runOnce()).length;
-        if (ran === 0) break;
-      }
-    }
+    await polls(worker);
 
     // the poll really ran through the worker's kind: the appointment with a phone nobody erased arrived as data
     expect(await count('platform.booking_external_link', sql`appointment_id = 'Wired-Control'`)).toBe(1);
@@ -180,5 +194,31 @@ describe('the worker composition wires the erasure key to the Unite sync', () =>
     expect(await count('contact.external_ref', sql`value = 'P-Wired-Erased'`)).toBe(0);
     expect(await count('contact.contact_point', sql`value = ${ERASED_PHONE}`)).toBe(0);
     expect(await count('platform.booking_external_link', sql`appointment_id = 'Wired-Erased'`)).toBe(0);
+  }, 120_000);
+
+  it('without the key the real poll leaves a new patient out, every time, and says so; the next poll with the key takes them in', async () => {
+    sim.seed('C-1', [
+      appt('Wired-New', '+971500009103', {
+        PatientName: 'Returning New',
+        StartTime: '2026-06-02 14:00',
+        EndTime: '2026-06-02 14:30',
+      }),
+    ]);
+    const arrived = async () => [
+      await count('contact.contact', sql`name = 'Returning New' and status = 'active'`),
+      await count('platform.booking_external_link', sql`appointment_id = 'Wired-New'`),
+    ];
+    const items = await count('platform.sync_attention_item');
+    await polls(keyless);
+    expect(await arrived()).toEqual([0, 0]);
+    expect(await count('platform.sync_attention_item')).toBe(items);
+    const said = keylessLogs.filter((l) => l.includes('unite.held_without_erasure_key'));
+    expect(said.length).toBeGreaterThan(1);
+    // two: the new patient, and the erased one of the test above, who cannot be looked up either
+    expect(JSON.parse(said[0] as string)).toMatchObject({ reason_code: 'fingerprint_key_missing', count: 2 });
+    expect(keylessLogs.join()).not.toMatch(/Returning New|971500009103/);
+
+    await polls(worker);
+    expect(await arrived()).toEqual([1, 1]);
   }, 120_000);
 });
