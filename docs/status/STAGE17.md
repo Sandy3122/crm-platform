@@ -1196,3 +1196,6 @@ Owner decisions recorded:
     number and the Meta Page from the old clinic of a move and connects them, and Unite, in the new one, in five steps. Between the release and the
     connection nobody receives what patients write; the new clinic cannot be opened before an operator confirms that somebody looked for those
     messages. The clinic's template purposes come from the export. Not verified with Gallabox: whether it shows the messages of that time.
+    **Incident, for the owner to know:** the first runs of its tests very probably called the live Gallabox address, with synthetic keys and ids
+    only. The traffic was not captured. Since then no Node test process can reach anything but this machine and the test database
+    (`test/support/network-guard.ts`; details in the task entry).

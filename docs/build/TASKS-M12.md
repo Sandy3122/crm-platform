@@ -410,6 +410,15 @@ Limits:
 - The Unite credential is stored, not checked. A number on Meta Cloud is named and not touched (no adapter).
 - The check at the reopening and a release that starts at the same moment can miss each other: the time between two statements.
 - A send whose worker died is waited for only until its lease ends (about 20 minutes).
+- **Incident, 2026-12-23, while the tests of this task were written.** The first runs of `test/move-connections.test.ts` very probably sent
+  template requests to the live Gallabox address (`server.gallabox.com`), which was not allowed. The test's worker used the address built
+  into the program instead of the local fake; the failure was handled as an ordinary provider failure. The keys and ids in them were
+  synthetic; no real key and no patient data. The traffic was not captured, so this is concluded from the code and from the
+  runs, which took 47 seconds before the address was blocked and 8 after. Prevented now for every test: `test/support/network-guard.ts`, loaded by
+  `vitest.config.ts`, refuses each connection and name lookup that is not to this machine or the test PostgreSQL, also in the Node
+  processes a test starts (`test/network-guard.test.ts`). Not covered: programs that are not Node, worker threads, the browser suite.
+  The first full run with the guard found one more file that tried to reach a provider: `test/m4-composition.test.ts` ("a worker without the
+  connection dependencies"), once, to `server.gallabox.com`, refused by the guard. It does so in every run without the guard. Not silenced; the coordinator decides.
 - Not verified with the providers: whether Gallabox shows or sends later the messages of the gap, whether a Page token survives the disconnect.
 Reviewers: isolation-auditor, independent-reviewer.
 
