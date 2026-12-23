@@ -500,11 +500,11 @@ For the tasks that follow:
 - M12-02c: a run with the reason `restored` (`RUN_RESTORED`) does **not** count as done, also when it carries the fixed trigger id of an earlier
   re-arm. The database key (workflow, version, trigger id) would then refuse the new run, so the id needs one more part, for example the restore.
 - M12-02e: the purpose the clinic gave each template (`platform_category`) is read from the export, not from the live source.
-- M12-04: load `inbound.whatsapp_conversation` before stage 8. Until then a move counts the "got this twice" flags as missing a reference.
+- M12-04: load `inbound.whatsapp_conversation` before stage 8. Until then a move counts the "got this twice" flags as missing a reference. (built in M12-04)
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-04 Export and restore 2: messages and messaging choices
-Status: todo · Depends on: M12-03, M12-21 · Migration: no · Decisions: PADR-030, 029, 048
+Status: built 2026-12-23, waiting for review (Claude Code; branch `m12-04-export-messages`; no migration) · Depends on: M12-03, M12-21 · Decisions: PADR-030, 029, 048
 Steps: sources and sinks for `messages` (with `conversation.first_touch`) and `messaging_choices`, but `inbound.message_outbox` and
 `inbound.inbox` move to `NOT_CLINIC_RECORDS`: the first is a short-lived queue copy, the second the raw delivery whose text is in
 `conversation.message_stub`. Attempts not finished at export time are loaded as not sent and listed for the operator.
@@ -514,11 +514,44 @@ checked through its conversation and the ledger.
 Fingerprints (from M12-21, PADR-042 amendment 1): one row is not one person. A value erased again has further rows, and WhatsApp user
 ids are stored under kind `phone`. Never count these rows or show them as persons; only ask whether a value is there, through
 `src/platform/retention`.
-- [ ] Message bodies, statuses and order are equal after a move; nothing is sent; the unsent list is right.
-- [ ] An opt-out made after the export was taken still holds after a restore in place: the live row wins.
-- [ ] An erased person's messages, number and consent rows are not loaded back from an older export, in a restore and a move.
-- [ ] A number that was erased and now belongs to an active contact of the clinic keeps its rows: an opt-out is never lost.
-- [ ] No message body or number in any log line. Provider tokens and secret references are not in the files.
+Tests: X = `test/restore-messages.test.ts` (real export, move, erasure, queue and send path; simulated WhatsApp).
+- [x] Message bodies, statuses and order are equal after a move; nothing is sent; the unsent list is right. (X "texts, order, statuses, advert")
+- [x] An opt-out made after the export was taken still holds after a restore in place: the live row wins. (X "a "no" said after the export stays")
+- [x] An erased person's messages, number and consent rows are not loaded back from an older export, in a restore and a move. (X "in place: no
+  text, number or consent comes back" and "a move: the same, read with the key of the source")
+- [x] A number that was erased and now belongs to an active contact of the clinic keeps its "no": the opt-out and the refused consent stay, without
+  the old thread and advert. A "yes" from before the erasure does not come back: it was the erased person's. (X "in place: no text")
+- [x] No message body or number in any log line, report, operator line or audit row; provider ids, tokens and secret references are not in the
+  files. (X "texts, order, statuses, advert")
+
+Where this text did not fit the code, and what was done:
+- **A thread, a consent and a send attempt each need a WhatsApp connection row, and a move never restores one.** So each missing connection gets a
+  history row: the same id, status `removed` (the database never lets that change), no key, no provider id, its own disconnected route. It
+  cannot send, receive or be switched on. The same after a loss in place that took the connection row.
+- **The STOP flag is kept per connection.** A clinic that connects again has a new connection, so the old STOP was not seen. This was also so without
+  a move. Now marketing is refused when the number said STOP on this connection or on a removed one of the clinic; START clears both.
+- **"Not finished" is two things.** `queued` was not sent: stored `failed` with `restored_unsent`, listed as `messages_not_sent`. `pending` may have
+  gone out: stored `outcome_unknown`, listed as `messages_outcome_unknown`. Neither is ever sent again.
+- **`inbound.whatsapp_consent` is written by no production code.** The answers that decide are in `contact.consent`, in the export since format 1:
+  dated and only added, so an older export cannot undo a later "no".
+- **`inbound.inbox` is not only a copy.** A message still waiting to be processed at the export is not in it. Pictures and voice notes were never
+  downloaded, so there is no file to export: the message comes without a text.
+
+Choices made while building:
+- A sender row made again after a loss, with a "no" in the export and none here: nobody knows which is later, so the "no" stays, and the row is
+  listed (`opt_out_kept`). A row with the same id is the live one and wins.
+- In a move the 24-hour window is closed at the load. Nothing marks a thread as unread; a thread whose last reply was not sent shows as "needs reply".
+- A row of an erased sender is found by the fingerprint of the number, in a move with the source's key too. Fingerprints but no key set on the
+  host: refused (`fingerprint_key_missing`), never guessed.
+- Export format 3. A clinic that confirmed format 1 or 2 is still told that messages and messaging choices are missing.
+
+Measured (one machine, 20,000 threads, 200,000 messages, 100,000 attempts): export 9 seconds, move 56 seconds, the same move again 45 seconds,
+0.95 GB of memory at the peak, because `run.ts` holds the whole export in memory. A clinic several times larger needs a bigger host for the command.
+
+Known limits: the clinic's default contact time is in the group `settings` (M12-06a). An attempt with no thread and no booking cannot be tied to
+an erased person; it holds a keyed hash, no number. After a move the patient's next message opens a new thread.
+For M12-02e: the history connection keeps the source's id, so the new connection needs its own.
+For M12-05: a lead or form still waiting in `inbound.inbox` at the export is not in it either.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-05 Export and restore 3: forms, lead history, record links

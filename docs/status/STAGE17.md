@@ -1167,3 +1167,7 @@ Owner decisions recorded:
     each one listed for the clinic. A deletion now asks by the export the clinic confirmed, not by what the release exports.
     WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Two
     criteria stay open: templates in a move (M12-02e) and "a moved clinic's reminder goes out once" (M12-02c).
+106. **M12-04 built 2026-12-23 (branch `m12-04-export-messages`, no migration; waiting for its two reviews).** The export (format 3) now holds
+    WhatsApp threads, message texts, send attempts, consents and contact times, and a restore or move loads them as history: nothing is
+    sent, and what was not sent is listed. A STOP now also holds when the clinic connects its number again. Rows of an erased person are
+    recognised by the fingerprint of their number and stay out. An old connection is kept only as a removed row that holds the history.
