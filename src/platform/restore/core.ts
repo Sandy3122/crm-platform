@@ -199,6 +199,8 @@ export interface LoadCtx {
   now: Date;
   /** the run's correlation id, for the audit rows a sink writes */
   correlationId: string;
+  /** for a sink that writes through its module's own function, which records the change */
+  registry: WorkRegistry;
   /** a move only: what the sink's `readSource` found in the old clinic */
   sourceChanges?: readonly AuditChange[];
 }

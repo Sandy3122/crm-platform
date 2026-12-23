@@ -757,6 +757,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           exportRows: rows,
           now: deps.clock.now(),
           correlationId,
+          registry: deps.registry,
           ...(sourceChanges ? { sourceChanges } : {}),
         };
         // a refusal of the database: the SQLSTATE and the entity code only, never its message, detail or row
