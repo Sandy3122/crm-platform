@@ -353,6 +353,24 @@ describe('replay', () => {
     ]);
   });
 
+  it('a client is not shown a delivery dropped because it may not read the record; staff see it', async () => {
+    const s = await side();
+    const e = await rig.endpoint(s, one);
+    await rig.change(s, 1, { entityId: crypto.randomUUID() }); // a type it may view, a record it cannot read
+    await rig.change(s);
+    await rig.drain('c');
+    expect(one.hits).toHaveLength(1);
+    const staffSees = (await json(staff(s.cookie, 'GET', `${e.id}/deliveries`))).data as Json[];
+    expect(staffSees.map((d) => d.last_error)).toEqual([null, 'not_visible']);
+    const path = `${e.id}/deliveries`;
+    const own = (await json(partner(s.tenant, s.client, 'GET', path))).data as Json[];
+    expect(own.map((d) => d.id)).toEqual([staffSees[0]?.id]);
+    const dropped = await json(partner(s.tenant, s.client, 'GET', `${path}?state=dropped`));
+    expect(dropped).toEqual({ data: [], next_cursor: null });
+    await json(staff(s.cookie, 'GET', `${path}/${staffSees[1]?.id}`));
+    await json(partner(s.tenant, s.client, 'GET', `${path}/${staffSees[1]?.id}`), 404);
+  });
+
   it('many replays take no more of the queue than one delivery, stay within the rate, and others go on', async () => {
     const [s, other] = [await side(), await side()];
     const e = await rig.endpoint(s, one);

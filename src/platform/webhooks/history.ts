@@ -8,7 +8,7 @@
 //  * No answer, audit row or log holds a record's id, the body, the address or what the receiver said. The type of the change is
 //    shown only when a request went out: before that nobody has asked whether the client may know of it.
 //  * A service client is not even told how many there are (M12-25): a delivery that never went out is shown to it, and counted, only
-//    when it holds the view right of the changed record's type (`viewTypes`). Staff see them all.
+//    when it holds the view right of the changed record's type (`viewTypes`), and never one dropped as `not_visible`. Staff see them all.
 import { sql, type TenantTx } from '../db/index.ts';
 import { FEED_RETENTION_DAYS } from '../feed/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
@@ -58,11 +58,18 @@ export interface WebhookEndpointHealth {
 /** The types whose unsent deliveries the caller may know of; null for staff: all. */
 export type ViewTypes = readonly string[] | null;
 
-/** Over `platform.webhook_delivery as d` and its entry `c`. An entry that is gone has no type any more, so it is not shown. */
+/** The whole view, for a delivery the caller was already shown or has just made. */
+const ASKED: ViewTypes = null;
+
+/**
+ * Over `platform.webhook_delivery as d` and its entry `c`. An entry that is gone has no type any more, so it is not shown. A client
+ * is not shown one that was dropped because it may not read the record (`not_visible`): that would tell it how many there were, and when.
+ */
 const knownTo = (viewTypes: ViewTypes) =>
   viewTypes === null
     ? sql<boolean>`true`
-    : sql<boolean>`(d.kind = 'ping' or d.last_duration_ms is not null or coalesce(c.entity_type = any(${[...viewTypes]}::text[]), false))`;
+    : sql<boolean>`not (d.state = 'dropped' and coalesce(d.last_error, '') = 'not_visible')
+        and (d.kind = 'ping' or d.last_duration_ms is not null or coalesce(c.entity_type = any(${[...viewTypes]}::text[]), false))`;
 
 const iso = (d: Date | string) => new Date(d).toISOString();
 const isoOrNull = (d: Date | string | null) => (d === null ? null : iso(d));
@@ -138,7 +145,7 @@ export async function getWebhookDelivery(
   tx: TenantTx,
   endpointId: string,
   id: string,
-  viewTypes: ViewTypes = null,
+  viewTypes: ViewTypes,
 ): Promise<WebhookDeliveryView | null> {
   if (!isUuid(id)) return null;
   const row = await deliveries(tx, endpointId)
@@ -227,7 +234,7 @@ async function wake(tx: TenantTx, deps: WebhookDeps, endpointId: string, correla
 /**
  * Sends a dead delivery once more, with ten new attempts and the same `webhook-id`. `cur` from `lockEndpoint`, whose lock the senders
  * take too. One that is already on its way is answered as it is, so asking twice sends once. It goes behind everything that is due.
- * Null: no such delivery.
+ * Null: no such delivery. The route has asked first, with the caller's own view, whether the caller may know of this one.
  */
 export async function replayWebhookDelivery(
   tx: TenantTx,
@@ -236,7 +243,7 @@ export async function replayWebhookDelivery(
   cur: WebhookEndpointView,
   id: string,
 ): Promise<SendAnswer | null> {
-  const found = await getWebhookDelivery(tx, cur.id, id);
+  const found = await getWebhookDelivery(tx, cur.id, id, ASKED);
   if (!found) return null;
   const no = stopped(cur);
   if (no) return { ok: false, code: no };
@@ -256,7 +263,10 @@ export async function replayWebhookDelivery(
   if (again.numAffectedRows !== 1n) return { ok: false, code: 'delivery_too_old' };
   await wake(tx, deps, cur.id, actor.correlationId);
   await auditAs(tx, actor, 'delivery_replayed', cur.id, { delivery_id: found.id });
-  return { ok: true, delivery: (await getWebhookDelivery(tx, cur.id, found.id)) as WebhookDeliveryView };
+  return {
+    ok: true,
+    delivery: (await getWebhookDelivery(tx, cur.id, found.id, ASKED)) as WebhookDeliveryView,
+  };
 }
 
 /** Queues a test message. While one is on its way that one is the answer, so pings never pile up. `cur` from `lockEndpoint`. */
@@ -282,5 +292,5 @@ export async function pingWebhookEndpoint(
     .execute();
   await wake(tx, deps, cur.id, actor.correlationId);
   await auditAs(tx, actor, 'pinged', cur.id, { delivery_id: id });
-  return { ok: true, delivery: (await getWebhookDelivery(tx, cur.id, id)) as WebhookDeliveryView };
+  return { ok: true, delivery: (await getWebhookDelivery(tx, cur.id, id, ASKED)) as WebhookDeliveryView };
 }
