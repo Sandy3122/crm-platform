@@ -3201,7 +3201,7 @@ export interface paths {
         };
         /**
          * Recent deliveries of an endpoint
-         * @description Needs `webhooks.manage`. Newest first, at most 30 days back. Time, status code and duration are those of the **last attempt only**; earlier attempts are counted in `attempts` and not kept. No record id, body or address. An endpoint you may not see answers 404. A service client does not see a delivery that was never sent when it has no right to view that type of record.
+         * @description Needs `webhooks.manage`. Newest first, at most 30 days back. Time, status code and duration are those of the **last attempt only**; earlier attempts are counted in `attempts` and not kept. No record id, body or address. An endpoint you may not see answers 404. A service client does not see a delivery that was never sent when it has no right to view that type of record, and none that was dropped because it may not read the record.
          */
         get: operations["listWebhookDeliveries"];
         put?: never;
