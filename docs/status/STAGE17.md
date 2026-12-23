@@ -1215,5 +1215,5 @@ Owner decisions recorded:
 113. **M12-02h built 2026-12-23, waiting for review (branch `m12-02h-finish-stopped-load`, no migration).** A restore or move that stopped is finished
     by the next run: a role comes with its permissions, and a record with its upgrade steps, or not at all. The report has a third word,
     "left out". A permission the clinic took away after the export never comes back by itself; a role that lacks one for no known reason is
-    listed by name for a person. A wait for another command is the named refusal `waited_too_long`. Open: the same test for the
-    history connections of M12-04, when that is in `main`.
+    listed by name for a person. A wait for another command is the named refusal `waited_too_long`. The history
+    connections of M12-04 that a stopped load leaves are used by the next run, never doubled.

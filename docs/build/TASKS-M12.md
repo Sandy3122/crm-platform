@@ -430,21 +430,28 @@ so the next run never has to guess what an earlier one did.
 - [x] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load. It goes through every
   registered sink, also inside a type's second batch and in a rebuild, for a move and in place; another clinic stays unchanged. It fails with the name of an entity type that has no row in `test/support/restore-world.ts`.
   It was seen to fail with the old way of writing permissions and with the old, late data steps.
-- [ ] From M12-04: a load that stopped can leave removed WhatsApp connections that only hold history, with their routes, and no thread
-  on them yet. The database never lets their status change, and they can do nothing. The next run of the same load uses them.
-  `abandon-restore` leaves them where they are and does not count them as a live connection; the target of a cancelled move can only
-  be offboarded, and its deletion removes them. A test for both.
-- [ ] From M12-04: the state of the clinic is checked in the transaction right before these rows are written, because the connector
-  role cannot read it. If maintenance ends between the two, the rows stay and the next batch is refused. Closing that needs a
-  migration (the role may read state, mode and the move mark of its own tenant); decide here whether it is worth one.
-- [ ] From M12-04: those rows are written before the first batch and without `stillThisRun` (`restore/run.ts`, `sink.before`). When the
-  clinic was opened and closed again since the run began, that write belongs to no run of this stay. Begin the run again there too.
+- [x] From M12-04: a load that stopped can leave removed WhatsApp connections that only hold history, with their routes, and no thread
+  on them yet. The next run of the same load uses them: one row per connection, no second one. After `abandon-restore` they stay where
+  they are, as no live connection. The target of a cancelled move can only be offboarded, and its deletion removes them.
+  ("a move that stopped right after they were written", "a restore in place that is given up", "a cancelled move")
+- [x] From M12-04: the clinic can be opened between the check and the write of these rows, because the connector role cannot read its
+  state. Decided: no migration. The state is asked once more right after the write, so the load stops there; the rows stay, and they
+  can do nothing. ("the clinic was opened and closed again": opened and left open, both before and after the check)
+- [x] From M12-04: those rows now belong to a run of this stay in maintenance (`stillThisRun`, before and after the write). When the clinic
+  was opened and closed again, the run begins again, so an older comparison with Unite no longer counts. (same test; seen to fail
+  without either of the two)
 
 - When nothing can tell why a role lacks a permission, nothing is added (nobody's access is widened) and the command lists the role by id
   with the permissions. The names are printed last, in a part marked as not for the ticket; they are never in the audit data or a log.
 - A permission that was taken away and given again after the export does not come back with a role that was lost: it is listed.
 - A data step now runs in the transaction of its rows: it sees them and what loaded before them, never rows of a later stage.
   It declares what else it reads (`reads`); one that reads the same or a later stage is refused before the first write.
+- Entities written with their parent (`into`) may have no `owners` and no `before`: `checkSinks` refuses it, or an erased person's row could
+  come back unseen.
+- The refusals M12-04 asks before the old clinic is closed are asked of every run. In a second run the old clinic is already closed, and
+  they still change nothing in the new one; `messages_waiting` needs `--accept-waiting-left-behind` again.
+- By reading the code, not tested: not the same as an undisturbed load, and harmless: when the WhatsApp connection itself was lost, a first restore in place leaves its
+  templates out (missing a reference), and a later run puts them back, blocked, on the removed connection.
 Reviewers: isolation-auditor (safe to merge), independent-reviewer (ready), 2026-12-23; their low findings are worked in.
 
 ## M12-02c Reminders set up again after a restore or move
