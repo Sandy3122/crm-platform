@@ -401,7 +401,8 @@ describe('fingerprints', () => {
         )
         .execute(),
     );
-    expect(rows).toEqual([{ key_version: 1 }]);
+    // the phone, and the row that proves the key (M12-04)
+    expect(rows).toEqual([{ key_version: 1 }, { key_version: 1 }]);
   });
 });
 
