@@ -1234,7 +1234,7 @@ Owner decisions recorded:
     The last commits, which moved and hardened the tool named next, were not reviewed again. There is no screen to register a service client: an administrator
     runs our own `tools/ops/register-client.mjs` (never handed to a partner) until the screen of M12-25b is built (coordinator's choice of 2026-12-23, not an owner's answer).
     **Found:** no role a clinic could give to a client held `changes.view` or `webhooks.manage`, so the feed and webhooks could not be used by a
-    partner before M12-25 (item 119). **Open finding for the isolation-auditor, older than this task:** `shared` on a phone or e-mail counts held Contacts and Contacts outside
+    partner before M12-25 (item 119). **Finding, older than this task (repaired in M12-27, item 124):** `shared` on a phone or e-mail counts held Contacts and Contacts outside
     the caller's Locations too, so a client limited to a Location learns one bit (somebody else has this number) about records it cannot see
     (`listContactPoints`, `src/modules/contact/commands.ts`). Owner: limits per plan (PADR-013, 022) are not built. Owner's yes wanted before the first
     partner: seven lines in `api/oasdiff-ignore.txt`, so that the contract may say `keys` can be empty (`docs/build/TASKS-M12.md`, item 6). Recommended: yes.
@@ -1279,3 +1279,6 @@ Owner decisions recorded:
 121. **M12-25b done 2026-12-23 in a smaller cut (branch `m12-25b-api-clients-screen`, no migration; ui-reviewer: ready; isolation-auditor: safe to merge).** Settings > Developers > API clients (the old API usage page) lists the partners' clients with their state, and a client's page
     shows its id, key and roles ("No role yet" when it has none) and has "Stop the old key now" and "Disable", each with its question. Team and the invite form never offer the program role. `GET /v1/roles` marks each role `for_programs` and `client_allowed`.
     **The registering form is not on the screen:** the full form measured 562.39 kB of the 560 kB (+4.68 kB), so it waits on the local branch `m12-25b-full-form` as the new task M12-25c. Registering, a new key and a role are given with `tools/ops/register-client.mjs` (`ACTION=new-key`, `ACTION=change-role`; also to a client that has no role); the client keeps its id and webhooks. All JavaScript is 559.51 kB of 560 kB; the limit and the measuring were not changed. M12-25c waits for the owner's answer on the 560 kB limit (the coordinator chose the smaller cut; the owner has not decided).
+124. **M12-27 built 2026-12-23, in review (branch `m12-27-shared-only-what-you-see`, no migration).** `shared` on a phone or e-mail counts only the other Contacts the caller may see, by the existing rule
+    `readableAmong`: not one on hold, not one at a Location outside the caller's. No decision asked for the old behaviour. Sending, holds of incoming messages and erasure are unchanged. Price: staff of one
+    Location lose the hint when the other Contact is elsewhere. **Open:** a new Contact with a known number gets the number's existing id, which holds its age, so a caller with `contacts.manage` can still guess (task entry).

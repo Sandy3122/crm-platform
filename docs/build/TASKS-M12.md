@@ -1464,7 +1464,7 @@ The comparison of the changelog with `origin/main` is skipped until this task is
 the next branch on. The snapshot holds the operations, the schemas, the server addresses and the ways to sign in.
 **Found, open:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, and no route or screen makes a role. So
 a partner at a real clinic or sandbox could not use the change feed or webhooks: solved by the ready role of M12-25.
-**Found, open, older than this task (for the isolation-auditor):** `shared` of a phone or e-mail also counts held Contacts and Contacts
+**Found, older than this task (repaired in M12-27):** `shared` of a phone or e-mail also counts held Contacts and Contacts
 outside the caller's Locations (`listContactPoints` in `src/modules/contact/commands.ts`, and the list version of it).
 Reviewers: independent-reviewer.
 
@@ -1788,3 +1788,31 @@ wrong result). Nothing is built.
 Measured once or a few times on a shared Mac with other work running, with throwaway scripts that are not in the repository.
 
 Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-27 `shared` on a phone or e-mail counts only the Contacts you may see
+Status: built 2026-12-23, in review (Claude Code; branch `m12-27-shared-only-what-you-see`) · Depends on: M12-18 (found there) · Migration: no · Decisions: PADR-028, 029, 040, 053
+Why: `shared: true` also counted Contacts on hold and Contacts outside the caller's Locations. So a caller learned that somebody they may not see has this
+number. It never gave a name or an id, and never counted another clinic.
+
+**Decisions checked first: none asks for the old behaviour.** PADR-028 (05b:282) says only that "shared" is worked out and that messages from
+such a number are held for staff; that check has its own code and is unchanged. PADR-053 (05d:293) says a shared number gives every linked Contact, "each subject to
+scope". PADR-029 (05b:308): a held Contact is visible only to a role with its own right. Duplicates go through the import review and the merge a person confirms.
+
+- [x] A person and a service client for one Location do not learn of a Contact at another Location, and still see `shared` for two Contacts of their own.
+- [x] A treating doctor learns only of Contacts they treat.
+- [x] A Contact on hold never shows through the number, for any caller, also one who may see held Contacts (that read is audited, this one is not).
+- [x] A Contact of another clinic never counts.
+- [x] A caller for the whole clinic sees every other shared number as before.
+
+All in `test/contact-shared-in-sight.test.ts`, through the list and the single read; the first three failed on the old code.
+
+Built: `pointsSharedInSight` (`src/modules/contact/reach.ts`) asks the one existing rule, `readableAmong`. `GET /v1/contacts` and `GET /v1/contacts/{id}` use it.
+The two searches never answered `shared`, so they no longer work it out. Sending, incoming messages, Unite and erasure count over the whole clinic as before.
+Contract: only descriptions changed. The meaning changed, so the partner changelog has a point.
+Price: staff of one Location lose the hint "Another contact uses this phone" when that Contact is at another Location or on hold.
+
+**Open, not repaired here: the id of a phone or e-mail.** A new Contact with a known number gets the id the number already has (`addContactPoint`,
+`src/modules/contact/commands.ts`), and an id holds the time it was made. So a caller with `contacts.manage` who adds a number and reads it back can still see
+from an old id that the clinic knew this number. The role "Partner program" cannot write, so it cannot do this.
+
+Reviewer: isolation-auditor.
