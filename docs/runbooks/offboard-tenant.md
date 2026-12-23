@@ -14,15 +14,15 @@ Every command is a dry run (it only shows where the tenant stands) until you add
 
 ## 2. Before the first deploy with this release
 
-The deletion role `crm_deleter` is made by the role bootstrap (`tools/db/bootstrap.ts`, `npm run setup:dev` in
-development), never by a migration. In every environment the bootstrap runs before `migrate`: the migration stops
-with "role crm_deleter is missing" otherwise, and nothing is changed. Give the role its password like the other roles.
+Two roles, `crm_deleter` (deletes the clinic's rows) and `crm_identity_remover` (M12-09, removes the sign-ins nobody uses any more),
+are made by the role bootstrap (`npm run db:bootstrap`; `npm run setup:dev` in development), never by a migration. In every
+environment the bootstrap runs before `migrate`: the migration stops with "role crm_deleter is missing" or "role
+crm_identity_remover is missing" otherwise, and nothing is changed.
 
-The role `crm_identity_remover` (M12-09) removes the sign-ins nobody uses any more. The same order holds: first
-`npm run db:bootstrap`, then `migrate`, which otherwise stops with "role crm_identity_remover is missing". It has a password of its own in
-`CRM_DB_IDENTITY_REMOVER_PASSWORD`, different from `CRM_DB_PASSWORD`. Give that variable to the bootstrap and to the
-operations host for `delete` and `identities`, and never to the API or the workers. In production the bootstrap stops without it, and
-both commands refuse (`identity_remover_unavailable`) before anything is changed.
+- `crm_deleter` gets its password like the other roles (`CRM_DB_PASSWORD`).
+- `crm_identity_remover` has a password of its own, `CRM_DB_IDENTITY_REMOVER_PASSWORD`, different from `CRM_DB_PASSWORD`. Give that
+  variable to the bootstrap and to the operations host for `delete` and `identities`, and never to the API or the workers. In production
+  the bootstrap stops without it, and both commands refuse (`identity_remover_unavailable`) before anything is changed.
 
 ## 3. The five steps
 

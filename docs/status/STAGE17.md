@@ -1182,5 +1182,6 @@ Owner decisions recorded:
     belongs or belonged to another clinic, and every operator, is kept: the database itself refuses. For a clinic deleted before this version, run
     `npm run ops:offboard-tenant -- identities` once (`docs/runbooks/offboard-tenant.md`, step 5). A new database role,
     `crm_identity_remover`, must exist before the migration runs (`npm run db:bootstrap` or `setup:dev` makes it). It has a password of
-    its own, `CRM_DB_IDENTITY_REMOVER_PASSWORD`, which the API and the workers never get. **For the owner (a proposal):** hold the caller rule and
+    its own, `CRM_DB_IDENTITY_REMOVER_PASSWORD`, which the API and the workers never get.
+    On its lines in `tools/checks/db-catalog.ts`: the owner decided on 2026-12-22 to build it; these lines were shown to the owner in the session chat on 2026-12-23, with no separate answer. **For the owner (a proposal):** hold the caller rule and
     the foreign-key rule in `tools/checks` as release gates; today normal tests hold them. Recommended: yes.

@@ -654,8 +654,7 @@ Tests: U = `test/unused-identities.test.ts`, R = `test/identity-removed-race.tes
 - [x] An invite accepted at the same moment is not broken by the removal. (U "invited at the same moment"; R the first two tests)
 - [x] The role can delete nothing else (catalog test) and no e-mail address is in the output or the logs. (U "deletes nothing
   else", "the release gate passes, and reports", "a dry run, then the run")
-Owner, two separate facts: on 2026-12-22 the owner decided to build this task and said to go on without waiting for approvals; and the
-owner is shown the exact `db-catalog.ts` lines before the merge. Being shown them is not an approval of those lines.
+Owner, on the `db-catalog.ts` lines: the owner decided on 2026-12-22 to build it; these lines were shown to the owner in the session chat on 2026-12-23, with no separate answer.
 Built: `src/platform/tenancy/unused-identities.ts`; it runs after `ops:offboard-tenant delete` and as the command `identities`.
 Decided while building:
 - A new role `crm_identity_remover` deletes from two tables only, `iam.identity` and `iam.identity_tenant`. The address, second factors and
@@ -665,6 +664,8 @@ Decided while building:
   minutes; the next run removes them). The two are counted apart: the first count never reaches zero.
 - The role has a password of its own (`CRM_DB_IDENTITY_REMOVER_PASSWORD`) and only the operator's tool opens its pool, never the API or
   the workers (`test/identity-remover-callers.test.ts`; isolation audit). What stays after a removal is in the runbook, step 5.
+- **Carry forward to M15 (infra):** `CRM_DB_IDENTITY_REMOVER_PASSWORD` must never be given to the API or worker tasks; only the operator
+  tool gets it (and the role bootstrap, which sets it).
 - **Proposal for the owner** (not covered by the decision of 2026-12-22, not built): the caller rule (`repo-rules.ts`) and the foreign-key
   rule (`db-catalog.ts`: which keys to `iam.identity` cascade) as release gates in `tools/checks`. Today two normal tests hold them.
 - The link to the deleted clinic goes for everyone, so a person of two clinics is no longer offered the deleted one at sign-in.
