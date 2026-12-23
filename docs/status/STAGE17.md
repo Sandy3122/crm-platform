@@ -1151,7 +1151,7 @@ Owner decisions recorded:
 102. **M12-02g done 2026-12-23 (branch `m12-02g-one-load-at-a-time`, no migration; code review passed).** Two restores or moves into the same clinic at
     the same moment could make one of them stop with a database error (`load_failed`, 23505); no row was doubled. They now
     take turns. Found by GitHub on PR #255, whose failed check this explains. The review found an older gap, now task M12-02h: after a
-    load that stopped, the next run can leave custom roles without permissions and say they are present. Until then: check them by hand.
+    load that stopped, the next run could leave custom roles without permissions and say they are present (closed in entry 110).
 103. **M12-11 done 2026-12-23 (branch `m12-11-feed-visibility`, no migration).** The change feed shows a client only the entries
     of records its own GET would answer now. Erased, merged and out-of-scope records go, id only, also to clients limited to a
     Location (owner's yes 3; PADR-099 will record it). One line was added to `api/oasdiff-ignore.txt`. A held record is
@@ -1192,3 +1192,8 @@ Owner decisions recorded:
     clinic; the rest is the new task M12-02f. **Go-live: no real
     move before M12-02f is merged.** What a quiet poll changed is also an attention item in the app.
     Two lines were added to `api/oasdiff-ignore.txt` for its new optional answer field `after_restore`; the owner was not asked separately.
+110. **M12-02h built 2026-12-23, waiting for review (branch `m12-02h-finish-stopped-load`, no migration).** A restore or move that stopped is finished
+    by the next run: a role comes with its permissions, and a record with its upgrade steps, or not at all. The report has a third word,
+    "left out". A permission the clinic took away after the export never comes back by itself; a role that lacks one for no known reason is
+    listed by name for a person. A wait for another command is the named refusal `waited_too_long`. Open: the same test for the
+    history connections of M12-04, when that is in `main`.
