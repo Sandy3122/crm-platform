@@ -4,7 +4,7 @@
 import type { ApiError } from '@/api/errors';
 import { formatDateTime } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
-import { num, t } from '@/records/t';
+import { lower, num, t } from '@/records/t';
 import { type Shown, splitDuration } from './webhooks-rules';
 
 /** A moment in the reader's own time zone (the zone name is added only when it is not theirs, which here it always is). */
@@ -19,33 +19,45 @@ export const plainCode = (code: string): string => {
 
 /* ---- record types and changes ---- */
 
-const RESOURCE: Record<string, () => string> = {
-  contact: () => entityLabel('contact'),
-  company: () => entityLabel('company'),
-  inquiry: () => entityLabel('inquiry'),
-  deal: () => entityLabel('deal'),
-  task: () => entityLabel('task'),
-  booking: () => entityLabel('booking'),
-  consent: () => t('settings.webhooks.resource.consent', 'Consents'),
-  relationship: () => t('settings.webhooks.resource.relationship', 'Relationships'),
-  contact_merge: () =>
-    t('settings.webhooks.resource.contactMerge', '{contact} merges', {
+/** One word for a record type, in the order people read them. `one` asks for the singular ("Consent", not "Consents"). */
+const kind = (id: string, message: string, one: boolean): string =>
+  t(`settings.webhooks.resource.${id}`, message, { n: one ? 1 : 2 });
+const RESOURCE: Record<string, (one: boolean) => string> = {
+  contact: (o) => entityLabel('contact', o ? 'one' : 'many'),
+  consent: (o) => kind('consent', '{n, plural, one {Consent} other {Consents}}', o),
+  relationship: (o) => kind('relationship', '{n, plural, one {Relationship} other {Relationships}}', o),
+  contact_merge: (o) =>
+    t('settings.webhooks.resource.contactMerge', '{contact} {n, plural, one {merge} other {merges}}', {
       contact: entityLabel('contact', 'one'),
+      n: o ? 1 : 2,
     }),
-  referrer: () => t('settings.webhooks.resource.referrer', 'Referrers'),
-  conversation: () => t('settings.webhooks.resource.conversation', 'Conversations'),
-  booking_service: () =>
-    t('settings.webhooks.resource.bookingService', '{booking} services', {
+  company: (o) => entityLabel('company', o ? 'one' : 'many'),
+  inquiry: (o) => entityLabel('inquiry', o ? 'one' : 'many'),
+  referrer: (o) => kind('referrer', '{n, plural, one {Referrer} other {Referrers}}', o),
+  task: (o) => entityLabel('task', o ? 'one' : 'many'),
+  deal: (o) => entityLabel('deal', o ? 'one' : 'many'),
+  conversation: (o) => kind('conversation', '{n, plural, one {Conversation} other {Conversations}}', o),
+  booking: (o) => entityLabel('booking', o ? 'one' : 'many'),
+  booking_service: (o) =>
+    t('settings.webhooks.resource.bookingService', '{booking} {n, plural, one {service} other {services}}', {
       booking: entityLabel('booking', 'one'),
+      n: o ? 1 : 2,
     }),
-  bookable_resource: () => t('settings.webhooks.resource.bookableResource', 'Bookable resources'),
-  resource_type: () => t('settings.webhooks.resource.resourceType', 'Resource types'),
-  location_schedule: () => t('settings.webhooks.resource.locationSchedule', 'Location schedules'),
-  unite_connection: () => t('settings.webhooks.resource.uniteConnection', 'Unite connections'),
-  sync_attention_item: () => t('settings.webhooks.resource.syncAttention', 'Items needing attention'),
+  bookable_resource: (o) =>
+    kind('bookableResource', '{n, plural, one {Bookable resource} other {Bookable resources}}', o),
+  resource_type: (o) => kind('resourceType', '{n, plural, one {Resource type} other {Resource types}}', o),
+  location_schedule: (o) =>
+    kind('locationSchedule', '{n, plural, one {Location schedule} other {Location schedules}}', o),
+  unite_connection: (o) =>
+    kind('uniteConnection', '{n, plural, one {Unite connection} other {Unite connections}}', o),
+  sync_attention_item: (o) =>
+    kind('syncAttention', '{n, plural, one {Item needing attention} other {Items needing attention}}', o),
 };
 
-export const resourceWord = (type: string): string => RESOURCE[type]?.() ?? plainCode(type);
+/** The contract's record types (`x-extensible-enum`: a type added later is still shown, in plain words). */
+export const RESOURCE_TYPES: readonly string[] = Object.keys(RESOURCE);
+
+export const resourceWord = (type: string, one = false): string => RESOURCE[type]?.(one) ?? plainCode(type);
 
 const CHANGE: Record<string, () => string> = {
   created: () => t('settings.webhooks.change.created', 'Created'),
@@ -62,6 +74,13 @@ export const subscriptionLine = (resource: string, changes: readonly string[]): 
   t('settings.webhooks.subscription.line', '{record}: {changes}', {
     record: resourceWord(resource),
     changes: changes.map(changeWord).join(', '),
+  });
+
+/** "Contact changed", "Booking created": the singular record and what happened, for a delivery's row. */
+export const changeLine = (resource: string, change: string): string =>
+  t('settings.webhooks.deliveries.line', '{record} {change}', {
+    record: resourceWord(resource, true),
+    change: lower(changeWord(change)),
   });
 
 /* ---- states ---- */
@@ -97,6 +116,10 @@ export const deliveryStateWord = (state: string): string => {
       return plainCode(state);
   }
 };
+
+/** What a delivery in the "dropped" state means: it will not be tried again. */
+export const droppedWhy = (): string =>
+  t('settings.webhooks.delivery.droppedWhy', 'It was given up and will not be tried again.');
 
 /** Why the last attempt failed, or why nothing is sent any more (the contract's codes; a new code reads as a phrase). */
 export function deliveryErrorWord(code: string | null): string | null {
@@ -181,7 +204,7 @@ export function fieldWords(_field: string, code: string): string | null {
 }
 
 /** A refusal that is about the whole request. Null for the default words (api/errors.ts). */
-export function refusalWords(error: ApiError): string | null {
+export function refusalWords(error: ApiError, typed = true): string | null {
   if (error.status === 403 && error.code === 'plan_limit_reached') {
     return t(
       'settings.webhooks.refusal.planLimit',
@@ -189,10 +212,15 @@ export function refusalWords(error: ApiError): string | null {
     );
   }
   if (error.status === 403 && error.code === 'second_factor_required') {
-    return t(
-      'settings.webhooks.refusal.secondFactor',
-      'This needs a second factor verified in the last 10 minutes. Verify it, then press the button again. What you typed is kept.',
-    );
+    return typed
+      ? t(
+          'settings.webhooks.refusal.secondFactor',
+          'This needs a second factor verified in the last 10 minutes. Verify it, then press the button again. What you typed is kept.',
+        )
+      : t(
+          'settings.webhooks.refusal.secondFactorAsk',
+          'This needs a second factor verified in the last 10 minutes. Verify it, then press the button again.',
+        );
   }
   if (error.status === 409 && error.code === 'key_overlap_active') {
     return t(
@@ -202,10 +230,6 @@ export function refusalWords(error: ApiError): string | null {
   }
   return null;
 }
-
-/** Whether a refusal is the ten-minute second-factor step-up, so the screen offers the way to verify. */
-export const isStepUp = (error: ApiError): boolean =>
-  error.status === 403 && error.code === 'second_factor_required';
 
 /* ---- usage ---- */
 
