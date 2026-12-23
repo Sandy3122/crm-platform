@@ -2,17 +2,11 @@
 // here measures time.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { systemClock, TestClock } from '../src/platform/clock/index.ts';
-import { Database, sql } from '../src/platform/db/index.ts';
+import { Database, type DispatcherTx, sql } from '../src/platform/db/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { startWorkers } from '../src/platform/runtime/index.ts';
-import {
-  CLAIM,
-  type ClaimOptions,
-  enqueue,
-  type WorkKind,
-  WorkRegistry,
-  workMetrics,
-} from '../src/platform/work/index.ts';
+import { CLAIM, type ClaimOptions } from '../src/platform/work/claim-query.ts';
+import { enqueue, type WorkKind, WorkRegistry, workMetrics } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { HEALTHY_KIND, workerProcessRuntime } from './support/worker-process.ts';
 
@@ -44,7 +38,17 @@ const kind: WorkKind = {
 };
 
 describe('the claim query after a backlog', () => {
-  it('is not compiled: jit is off for the dispatcher, and the plan of the real statement has no JIT part', async () => {
+  const jitOf = async (db: DispatcherTx['db']) =>
+    (await sql<{ jit: string }>`show jit`.execute(db)).rows[0]?.jit;
+
+  it('jit is off in every session of the dispatcher, and the other pools keep the setting of the server', async () => {
+    const admin = await t.raw('postgres');
+    const server = (await admin.query('show jit')).rows[0].jit;
+    expect(await t.db.withDispatcher(({ db }) => jitOf(db))).toBe('off');
+    expect(await t.db.withTenant(tenant, ({ db }) => jitOf(db))).toBe(server);
+  });
+
+  it('the plan of the real statement has no JIT part, and has one with the setting of the app pool', async (ctx) => {
     const admin = await t.raw('postgres');
     // the statistics stay as they are when the backlog is gone: that is the state being tested
     await admin.query(`alter table platform.work_item set (autovacuum_enabled = off);
@@ -67,20 +71,26 @@ describe('the claim query after a backlog', () => {
       defaultLeaseMs: 60_000,
       now: systemClock.now(),
     };
-    const planWith = (jit?: 'on') =>
+    const planWith = (jit?: string) =>
       t.db.withDispatcher(async ({ db }) => {
-        if (jit) await sql`set local jit = on`.execute(db);
-        const setting = await sql<{ jit: string }>`show jit`.execute(db);
+        if (jit) await sql`select set_config('jit', ${jit}, true)`.execute(db);
         const plan = await sql<{ 'QUERY PLAN': string }>`explain ${CLAIM(options)}`.execute(db);
-        return { jit: setting.rows[0]?.jit, text: plan.rows.map((r) => r['QUERY PLAN']).join('\n') };
+        return plan.rows.map((r) => r['QUERY PLAN']).join('\n');
       });
 
-    // without the setting PostgreSQL would compile it: otherwise the check below proves nothing
-    expect((await planWith('on')).text).toMatch(/^JIT:/m);
     const real = await planWith();
-    expect(real.jit).toBe('off');
-    expect(real.text).toContain('work_item');
-    expect(real.text).not.toMatch(/^JIT:/m);
+    expect(real).toContain('work_item');
+    expect(real).not.toMatch(/^JIT:/m);
+    // The control: the same statement as the same role, with the jit of an app session. Without it the check above proves nothing.
+    const app = await t.db.withTenant(tenant, async ({ db }) => ({
+      jit: await jitOf(db),
+      available: (await sql<{ ok: boolean }>`select pg_jit_available() as ok`.execute(db)).rows[0]?.ok,
+    }));
+    ctx.skip(
+      !app.available,
+      'this PostgreSQL has no JIT or has it off: only the setting of the session was checked',
+    );
+    expect(await planWith(app.jit)).toMatch(/^JIT:/m);
   });
 });
 
@@ -106,7 +116,12 @@ describe('a claim round that fails', () => {
     // every claim waits for this lock until PostgreSQL cancels it
     const blocker = await t.raw('postgres');
     await blocker.query('begin; lock table platform.work_item in access exclusive mode');
-    const db = new Database({ ...t.config, statementTimeoutMs: 200 });
+    // the short limit holds for claims made while the lock is held; the item itself runs with the normal one
+    const short = new Database({ ...t.config, statementTimeoutMs: 200 });
+    const db = new Database(t.config);
+    const normal = db.withDispatcher.bind(db);
+    let locked = true;
+    db.withDispatcher = (...a) => (locked ? short.withDispatcher(...a) : normal(...a));
     const workers = startWorkers(db, runtime, systemClock, { workerId: 'timeouts', pollMs: 20, log });
     const failuresOfA = () =>
       workers.metrics
@@ -116,11 +131,12 @@ describe('a claim round that fails', () => {
     try {
       await expect.poll(failuresOfA, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
       await blocker.query('rollback');
+      locked = false;
       await expect.poll(stateOf, { timeout: 20_000 }).toBe('done');
     } finally {
       await blocker.query('rollback');
       await workers.stop();
-      await db.close();
+      await Promise.all([db.close(), short.close()]);
     }
     // the code of a cancelled statement; one line for all of the pool's failures, with no SQL in it
     const told = lines.filter((l) => l.includes('work.poll_failed')).map((l) => JSON.parse(l));
