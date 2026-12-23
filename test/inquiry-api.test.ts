@@ -1399,8 +1399,7 @@ describe('isolation audit follow-ups', () => {
       { is_initial: true },
       { 'if-match': '"2"' },
     );
-    expect(res.status).toBe(422);
-    validate('Problem', await res.json());
+    await problem(res, 'retired_stage_not_initial');
     expect(await stages()).toMatchObject({ new: expect.any(String) });
     const initial = await t.db.withTenant(A.tenantId, (tx) =>
       sql<{ key: string }>`select key from inquiry.stage where is_initial`.execute(tx.db),

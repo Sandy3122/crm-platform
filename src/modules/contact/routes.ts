@@ -509,6 +509,8 @@ export function registerContactRoutes(
       try {
         r = await pipeline.runWrite(req, async (p) => {
           const cur = await visible(p, req.params.id, req.id);
+          // before the permission: a 403 for an erased Contact would tell that the id was once a real person
+          if (cur.status === 'erased') throw await erasedProblem(p, cur);
           await p.access.require('contacts.manage', cur.locationId ?? undefined);
           await assertActive(p, cur);
           // PADR-013: the version is a strong ETag and If-Match is required (428 when missing, 412 when stale)
@@ -620,6 +622,7 @@ export function registerContactRoutes(
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         const cur = await visible(p, req.params.id, req.id);
+        if (cur.status === 'erased') throw await erasedProblem(p, cur); // before the permission, as in PATCH
         await p.access.require('contacts.manage', cur.locationId ?? undefined);
         await assertActive(p, cur);
         // a share lock on the Contact until commit: an erasure or a merge (which lock it exclusively) waits for this

@@ -220,7 +220,8 @@ export function buildServer(deps: {
   // byte-identical to an unknown-id 404). V1 requests may not carry credentials in the URL.
   app.addHook('onRequest', async (req, reply) => {
     reply.header('x-correlation-id', req.id);
-    if (req.url.startsWith('/v1')) rejectQueryCredentials(req.url);
+    // the matched route too: a path written with percent signs (`/%761/locations`) reaches the same route
+    if (req.url.startsWith('/v1') || req.routeOptions.url?.startsWith('/v1')) rejectQueryCredentials(req.url);
   });
 
   const sendProblem = (

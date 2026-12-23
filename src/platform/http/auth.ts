@@ -41,24 +41,38 @@ const TOUCH_AFTER_MS = 60_000;
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const SECRET = /^[A-Za-z0-9_-]{32,128}$/;
+// Names of a query parameter that carries a credential, as `lettersOf` writes them: `X-API-Key`, `api_key` and `apiKey` are
+// one name. Whole names only, never a part of one: `monkey` and `token_count` stay usable. No parameter of the contract may
+// have one of these names (test/http-pipeline.test.ts).
 const CREDENTIAL_PARAMS = new Set([
-  'access_token',
+  'accesstoken',
+  'refreshtoken',
+  'idtoken',
   'token',
-  'id_token',
-  'api_key',
-  'apikey',
+  'bearer',
+  'jwt',
   'authorization',
-  'session',
-  'session_id',
-  'sid',
+  'auth',
+  'apikey',
+  'xapikey',
+  'key',
+  'privatekey',
   'secret',
-  'client_secret',
-  // M10-05 (PADR-092): the token endpoint's signed assertion is a credential too
-  'client_assertion',
+  'clientsecret',
+  'clientassertion', // the token endpoint's signed assertion (PADR-092)
+  'sig',
+  'signature',
   'password',
-  'crm_session',
-  SESSION_COOKIE.toLowerCase(), // the check lowercases the parameter name
+  'session',
+  'sessionid',
+  'sid',
+  'crmsession',
+  'hostcrmsession', // SESSION_COOKIE
 ]);
+const lettersOf = (name: string): string => name.toLowerCase().replace(/[^a-z]/g, '');
+
+/** Whether a query parameter of this name is refused as a credential. */
+export const isCredentialParam = (name: string): boolean => CREDENTIAL_PARAMS.has(lettersOf(name));
 
 export type Principal =
   | { kind: 'membership'; id: string; tenantId: string; sessionId: string; authenticatedAt: Date }
@@ -212,7 +226,7 @@ export function rejectQueryCredentials(rawUrl: string): void {
   const q = rawUrl.indexOf('?');
   if (q < 0) return;
   for (const key of new URLSearchParams(rawUrl.slice(q + 1)).keys()) {
-    if (CREDENTIAL_PARAMS.has(key.toLowerCase())) throw new ProblemError('credentials_in_query');
+    if (isCredentialParam(key)) throw new ProblemError('credentials_in_query');
   }
 }
 
