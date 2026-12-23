@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dialog';
 import { Icon } from '@/components/ui/icon';
 import { Select, SelectItem } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { EmptyPlace } from '@/records/display';
@@ -39,6 +40,7 @@ import {
   endOverlap,
   type KeyResult,
   ping,
+  ROOT,
   remove,
   replay,
   rotate,
@@ -107,6 +109,7 @@ type Asking = 'delete' | 'rotate' | 'overlap' | null;
 
 function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<HTMLHeadingElement> }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const health = useHealth(endpoint.id);
   const clients = useServiceClients();
   const clientName = clients.data?.find((c) => c.id === endpoint.service_client_id)?.name ?? null;
@@ -280,14 +283,26 @@ function Loaded({ endpoint, headingRef }: { endpoint: Endpoint; headingRef: Ref<
         pendingLabel={t('settings.webhooks.delete.pending', 'Deleting…')}
         destructive
         write={deleteWrite}
-        onConfirm={() =>
+        onConfirm={() => {
+          // The write reads this webhook's queries (it, its health, its deliveries) again, and they would answer "not
+          // found". They stop for the length of the delete; if it is refused they go on.
+          const own = [ROOT, endpoint.id];
+          queryClient.setQueryDefaults(own, { enabled: false });
           void deleteWrite.submit({}).then((done) => {
-            if (!done) return;
+            if (!done) {
+              queryClient.setQueryDefaults(own, { enabled: true });
+              return;
+            }
             setAsking(null);
             toast(t('settings.webhooks.deleted', 'Webhook deleted'));
+            // The list on screen is read again only later: take the row out of it now, so no link points at the gone
+            // webhook (focus then goes to the page heading). Its own queries stay stopped and are cleared with the page.
+            queryClient.setQueryData<Endpoint[]>([ROOT, 'list'], (rows) =>
+              rows?.filter((e) => e.id !== endpoint.id),
+            );
             void navigate(LIST_PATH);
-          })
-        }
+          });
+        }}
       />
       <ConfirmDialog
         open={asking === 'rotate'}
@@ -516,13 +531,32 @@ function HealthSection({ endpoint, health }: { endpoint: Endpoint; health: Retur
       }
     >
       {health.status === 'pending' ? (
-        <LoadingState variant="record" />
+        <HealthSkeleton />
       ) : health.status === 'error' ? (
         <RecordProblem error={health.error} onRetry={() => void health.refetch()} />
       ) : (
         <HealthFacts health={health.data} endpoint={endpoint} />
       )}
     </RecordSection>
+  );
+}
+
+/** The loading state in the shape of the facts that follow: six small labels, each over its value. */
+function HealthSkeleton() {
+  return (
+    <div role="status" aria-busy="true" data-state="loading" className="flex flex-col gap-4">
+      <span className="sr-only">{t('states.loading', 'Loading')}</span>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-6 gap-y-4">
+        {Array.from({ length: 6 }, (_, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed count of identical placeholders
+          <div key={i} className="flex flex-col gap-1.5">
+            <Skeleton className="h-3 w-24" />
+            <Skeleton className="h-5 w-32" />
+          </div>
+        ))}
+      </div>
+      <Skeleton className="h-3 w-2/3" />
+    </div>
   );
 }
 

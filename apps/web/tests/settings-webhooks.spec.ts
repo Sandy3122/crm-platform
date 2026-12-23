@@ -76,6 +76,12 @@ test('a paused webhook offers Enable again, and a new key and a delete each ask 
 
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toContainText('Delete this webhook?');
+
+  // after the delete: the list without it, focus on the page heading, and no "not found" on the way
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete webhook' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Webhooks' })).toBeFocused();
+  await expect(page.locator(`[data-manage="${endpointId(2)}"]`)).toHaveCount(0);
+  await expect(page.getByText('not found', { exact: false })).toHaveCount(0);
 });
 
 test('a failing webhook shows what waits, the 95th percentile as the contract words it, and a dead delivery can be replayed', async ({ browser }) => {
