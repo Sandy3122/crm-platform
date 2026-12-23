@@ -3241,14 +3241,21 @@ Points 6 to 8 were added on 2026-12-23 in M12-13. They are built, and they are *
 7. **Pool (c) has 8 places, and one tenant at most 3** (PADR-049's sizing note says 4 places). The
    8 places are per worker process; the 3 of a tenant are counted over all of them.
 8. **A slow success counts.** An answer after 5 seconds or more leaves that endpoint one request at a time for 10 minutes. It is no
-   failure and causes no notice (PADR-050: "a slow 200 never counts as a failure").
+   failure. Since M12-14 it causes PADR-050's slow-endpoint notice: at the second slow success in a row, then not again until a fast one came
+   between, and once a day at most.
 
-Points 9 and 10 were added on 2026-12-23 in M12-14. They are built, and they are **proposals too: the owner has not answered them**.
+Points 9 to 11 were added on 2026-12-23 in M12-14. They are built, and they are **proposals too: the owner has not answered them**.
 
-9. **An endpoint is paused after at most 91 hours without a success** (PADR-050: "the whole retry period, about 3 days"). 91 hours is the longest
-   the ten attempts can take. A wait the receiver asked for counts; maintenance and suspension do not.
+9. **An endpoint is paused at most 91 hours after the first failure since its last success** (PADR-050: "the whole retry period, about 3 days").
+   91 hours is the longest the ten attempts can take. A wait the receiver asked for counts and is cut at that moment, when a last attempt decides;
+   time in which maintenance or a suspension kept us from sending does not count. **This is a proposed amendment to PADR-050, unanswered:** PADR-050 says 429, 502, 503 and 504 only "slow
+   down that endpoint". Here they still never make it `failing`, but a receiver that answers nothing else for the whole period is `paused`.
 10. **A replay is asked for one delivery at a time, and a test ping is tried once** and changes nothing in the endpoint's health. Both have limits per
-    endpoint and per tenant.
+    endpoint and per tenant. **Accepted limit, proposed:** a ping shows the status code and the duration of one request to an address the caller chose, so
+    somebody with `webhooks.manage` can use it to see whether a public host answers on port 443. It never reaches a private address, sends a fixed
+    signed body, shows nothing of the answer, is limited to 20 a minute for a tenant and is audited.
+11. **The delivery list does not show the entry** (PADR-050's admin view: "entry, status code, latency, attempt"). It shows the type of the change, not the
+    id of the record: a person with `webhooks.manage` need not have the right to see that record, and no history answer holds record ids. The receiver has the id under the same `webhook-id`.
 
 ### Problem/Context
 PADR-043 and PADR-050 leave open whose rights decide what an endpoint is told, which signature id is used, and which ports are allowed.
@@ -3270,6 +3277,7 @@ can no longer be read, so a strict reading of PADR-043 would never tell a Locati
 - **Only failures count (point 8).** Not chosen: a receiver that always answers after 14 seconds would hold two places for ever.
 - **72 hours, and waits that were asked for left out (point 9).** Not chosen: a receiver that asks to wait every time would never be paused, and one
   that asked for 3 days once would be paused at its first failure after it.
+- **Follow every wait to its end (point 9).** Not chosen: 3 days asked for at hour 72 would end at hour 144, long after the period we promise.
 - **Replay everything that is dead (point 10).** Not chosen: the feed gives the same changes in one read, without thousands of requests.
 - **Gone records to tenant-wide clients only.** Follows PADR-043 to the letter. Not chosen: a partner limited to a Location would keep
   data of an erased person for good.
@@ -3282,6 +3290,8 @@ Rights stay in one place, a receiver never holds a key that can forge a message,
 - A partner with two clients needs two endpoints, and each counts against the plan's cap (3 or 10).
 - A sandbox shares the production database and its capacity.
 - A slow receiver gets its webhooks more slowly than it could take them with two requests at a time.
+- A receiver that is only overloaded for four days is paused like a broken one, and somebody must turn it on again (point 9).
+- After a long outage a person replays deliveries one by one, or the receiver reads the feed (point 10).
 - The delivery history keeps the number of attempts and the last attempt only (time, code, duration), not every attempt. PADR-050
   asks for state and recent deliveries; one row per attempt would multiply the largest table of this part.
 
@@ -3290,11 +3300,16 @@ Rights stay in one place, a receiver never holds a key that can forge a message,
   says nothing about a person.
 - An address in public space that only our network can reach looks public to the check (`docs/status/STAGE17.md`, entry 93).
 - Real data typed into a sandbox by hand is not detected.
+- A receiver that asks for a wait at the very end of the period gets one request earlier than it asked (point 9).
+- A paused endpoint that nobody turns on stays silent; the notices and the state in the settings tell it, and the feed keeps 30 days (point 9).
+- A ping tells whether a public host answers (point 10). The same can be learned by adding an endpoint and changing a record.
 - Three tenants with three slow receivers each can fill pool (c) of one worker process; another tenant then waits up to about 20 seconds.
 
 ### Operational Impact
 The production secret store must exist before webhooks run (one secret per key). An endpoint whose client is disabled sends nothing;
-the settings screen must say so. A sandbox is made and reset by an operator command.
+the settings screen must say so. Administrators get a notice when an endpoint is failing, paused, disabled or slow, and turn it on again
+themselves (points 8 and 9). The limits for replay and ping are counted per copy of the API (point 10). Old rows are removed by a daily work kind;
+its dead letters are in `docs/runbooks/webhooks.md`. A sandbox is made and reset by an operator command.
 
 ### Security/Scalability Impact
 No personal data in webhooks. The private key and the HMAC secret are in the secret store only; the HMAC secret is shown once.
@@ -3310,4 +3325,4 @@ PADR-043 (05c:220-250); PADR-044 (05c:252-277) with PADR-092 (§26); PADR-050 (0
 `docs/build/TASKS-M12.md` (owner decisions 2 to 5 and 14; "Needs the owner's yes"); Standard Webhooks, `spec/standard-webhooks.md`
 (github.com/standard-webhooks/standard-webhooks, last changed 2026-11-18); `src/platform/egress`; branch
 `m12-11-feed-visibility`, `src/platform/feed/visibility.ts`; for points 6 to 8 PADR-049 (05d:9-41), `src/platform/webhooks/turn.ts`,
-`test/webhook-slow-receiver.test.ts`; for points 9 and 10 `src/platform/webhooks/outcome.ts`, `history.ts`, `test/webhook-clock-purge.test.ts`.
+`test/webhook-slow-receiver.test.ts`; for points 9 to 11 `src/platform/webhooks/outcome.ts`, `history.ts`, `test/webhook-clock-purge.test.ts`.
