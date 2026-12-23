@@ -1329,3 +1329,8 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
     a second time. No patient gets a message by that. Follow-up: a warning in Settings (owner list, item 17).
     Fixed on the way: a move was refused for good with `source_erased_during_move` when one person of a shared visit had been erased after the export. Open until M12-02f: a person erased between
     two runs of the same move.
+132. **M12-06c, part 1, built 2026-12-24 (branch `m12-06c-secrets-of-a-clinic`; no migration; isolation audit: safe to merge; independent review: the code is ready, its small points are closed).**
+    The secret store now knows the clinic of every new secret, and the deletion of a clinic ends by removing everything the store still holds for it, also a key that no row names
+    (gap M12-12b-F1). If the store does not answer, the deletion stops as `secret_store` before the clinic becomes a tombstone. `delete` run again on a deleted clinic clears the store
+    once more. **Without a secret store `delete` is refused, a dry run too, so no clinic can be deleted in production before the AWS store exists** (owner list, item 22), and the command must use the same store
+    as the API and the worker. Open: part 2 (M12-07-F1, migration 000082, after M12-02f), and the small follow-up M12-06c-F1 (a WhatsApp connect that waited for a configured worker must be made again).

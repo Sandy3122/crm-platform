@@ -67,7 +67,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-05 | Export and restore: forms, lead history, record links; a damaged export stops a deletion and is made again | A | Done 2026-12-23 |
 | M12-06a | Export and restore: booking details, settings, access history | A | Done 2026-12-23 |
 | M12-06b | Export and restore: connected systems and money | A | Done 2026-12-23 |
-| M12-06c | Late secrets: two small gaps when a clinic is deleted (split off M12-06b) | C | In progress: part 1 (keys no row names) built, tests not run yet; part 2 waits for M12-02f |
+| M12-06c | Late secrets: two small gaps when a clinic is deleted (split off M12-06b) | C | In progress: part 1 (keys no row names) built, tested and reviewed 2026-12-24; part 2 (a late connection in a deleted clinic) waits for M12-02f |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups; old messages of a moved clinic are cleared | C | Done 2026-12-23 |
 | M12-08 | A new clinic can only be created in the first state | C | Done 2026-12-23 |
 | M12-09 | Remove sign-in identities nobody uses any more | C | Done 2026-12-23 |
