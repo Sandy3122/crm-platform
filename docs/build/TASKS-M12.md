@@ -911,6 +911,9 @@ Where the list does not fit the code (left as it is):
 Tests that broke on a busy machine (what they prove is unchanged):
 - Three older ones now wait with a deadline: `moved-out` (its hours went on after a timeout and moved
   the clock of the next test), `proofs/a1-m2-coverage` (feed numbers), `proofs/a3-work-queue` (the last of 20 sends).
+- Last full `npm run ci` (2026-12-23, machine load far above its cores): the test gate was red with 11 of 6,398 tests in three
+  files, all "timed out in 30000ms": `unite-sync`, `proofs/a1-tenant-isolation`, `proofs/a10-webhook-limits`. Each file passes
+  alone. The other 11 gates passed.
 
 ## M12-18 API docs: reference, style guide, partner guides, changelog
 Status: todo · Depends on: M12-14, M12-17 · Migration: no · Decisions: PADR-013, 043, 050, 092
