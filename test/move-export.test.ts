@@ -20,9 +20,11 @@ import {
   type ExportForMoveReport,
   exportForMove,
   moveTenant,
+  readUniteBeforeReopen,
   restoreTenant,
 } from '../src/platform/restore/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { commandLines } from '../src/platform/tenancy/after-export.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
 import {
@@ -375,6 +377,41 @@ describe('what a move accepts', () => {
     expect(await codeOf(move(w.tenantId, await ready(other), to))).toBe('export_not_found');
 
     expect((await move(w.tenantId, await ready(w), to)).marked).toBe(true);
+  });
+
+  it('an operator command that wrote into the old clinic after the export is named with its time, in the dry run and in the move; one before it is not', async () => {
+    const w = await world('commands');
+    const other = await world('commands-other');
+    await close(w.tenantId);
+    await close(other.tenantId);
+    // no Location of these clinics has Unite, so nobody is asked; the command leaves its row all the same
+    const readUnite = (tenantId: string) =>
+      readUniteBeforeReopen(
+        {
+          db: t.db,
+          clock,
+          registry,
+          keys: undefined,
+          readerFor: () => {
+            throw new Error('Unite must not be asked');
+          },
+          applier: undefined as never,
+        },
+        { tenantId, confirm: true, ...OPS },
+      );
+    await readUnite(w.tenantId);
+    const exportId = await ready(w);
+    await readUnite(other.tenantId);
+    const to = await newTarget('commands');
+    expect((await move(w.tenantId, exportId, to, false)).commandsAfterExport).toEqual([]);
+    await readUnite(w.tenantId);
+    const named = [{ command: 'read-unite', at: expect.any(Date), note: null }];
+    const dry = await move(w.tenantId, exportId, to, false);
+    expect(dry.commandsAfterExport).toEqual(named);
+    expect(commandLines(dry.commandsAfterExport ?? []).join('\n')).toMatch(
+      /^CHECK: 1 operator command.*\n {2}read-unite {2}\d{4}-.*Z\nMake a new export/,
+    );
+    expect((await move(w.tenantId, exportId, to)).commandsAfterExport).toEqual(named);
   });
 
   it('one asked for in an earlier stay never starts in a later one; one older than the maintenance is refused by its time too', async () => {

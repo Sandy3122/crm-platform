@@ -640,14 +640,14 @@ Steps: an operator command that queues the export for a named tenant admin (as o
 while the tenant is in maintenance. That one item may run in maintenance (decided per item, as `suspendedByItem` is for
 suspension); every other export stays held. It never runs at the same time as a restore into the same tenant.
 The move compares the export's `requested_at`, never `generated_at`, with the source's `maintenance_since`. Runbook: the new order.
-- [ ] An export can be made while the source is in maintenance; an ordinary export stays held, and the API still answers 503.
-- [ ] A move refuses an export requested before the start of the source's current maintenance, dry run included, and names the way out.
-- [ ] The export starts only when no work item claimed before maintenance is still held by a worker; a write in progress when
-  maintenance began is in the export.
-- [ ] A booking, a contact and an opt-out changed just before maintenance are in the target after the move. (WhatsApp consent is
-  exported from M12-04 on; until then the opt-out is taken from the live source, M12-02c.)
-- [ ] An export and a restore into the same tenant never run together. A restore in place still accepts an older export.
-- [ ] A person whose rights were removed while the export ran gets no result; another tenant's export id is refused.
+- [x] An export can be made while the source is in maintenance; an ordinary export stays held, and the API still answers 503. (G "in maintenance its export is written"; `export.test.ts` "in maintenance nobody can ask")
+- [x] A move refuses an export requested before the start of the source's current maintenance, dry run included, and names the way out. (G "only an export made in this maintenance", "one asked for in an earlier stay")
+- [x] The export starts only when no work item claimed before maintenance is still held by a worker; a write in progress when
+  maintenance began is in the export. (G "work a worker took before the maintenance"; for staff F "a write that is open when maintenance begins")
+- [x] A booking, a contact and an opt-out changed just before maintenance are in the target after the move. (WhatsApp consent is
+  exported from M12-04 on; until then the opt-out is taken from the live source, M12-02c.) (G "what staff changed just before the maintenance")
+- [x] An export and a restore into the same tenant never run together. A restore in place still accepts an older export. (G "an export and a load into the same clinic"; F "a load and an export of the same clinic")
+- [x] A person whose rights were removed while the export ran gets no result; another tenant's export id is refused. (G "a right taken away while it is written", "only an export made in this maintenance")
 - [x] Small follow-up from M12-04: a source whose offboarding was requested before maintenance is refused as `offboarding_started`, before the
   target is claimed. Today it is refused as `source_live`, which names the wrong cause, and the target is already claimed.
   (F "refused as offboarding_started", "requested after the first look")
@@ -679,7 +679,7 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
 - Found: a clinic whose offboarding was requested cannot be put in maintenance at all (the database refuses it). So "put it in maintenance first" was no way out for it.
 - Lock order where one transaction takes several: load lock, lifecycle lock, other advisory locks, rows. The freeze of an offboarding and a request that renews its session: tested in both orders, no deadlock.
 - **It also closes a part of the known limit of M12-02f** (an erasure already running when maintenance begins; the limit is written in the entry of M12-02f, on its branch, not in `main` yet).
-  Closed for the request itself: every write request takes the lock before it reads the mode. Not closed here: an erasure work item claimed before the freeze. That is pull request 2.
+  Closed for the request itself: every write request takes the lock before it reads the mode. An erasure work item claimed before the freeze is closed by part 2: the export waits for it, as for all held work.
 - [ ] **Follow-up, open** (found by the isolation audit, 2026-12-23): WhatsApp can report a failure of the old clinic's message only after `release-connections`. The old clinic does not get it any more, and the
   new one cannot match it, because an export does not hold `provider_message_id`. So nobody is told. Choose: export that id, or match the notices of moved messages. Until then the runbook says it.
 
@@ -688,7 +688,7 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
 - The proof a move asks for is the audit row of that command: the same stay in maintenance and the same number of loads, by count. The time is a second look. A stay that ends and begins again
   between the checks of a move and the closing of the old clinic is seen too. (G "what a move accepts")
 - The export waits for work taken before the maintenance. At its end each item must be as it was at the start, by its number of claims, one by one. (G "work a worker took before the maintenance")
-- An export and a load take the same lock, and each looks for the other when it begins. So the look before every batch of pull request 1 is now a look at each beginning of a load. (G "an export and a load")
+- An export and a load take the same lock (the load alone, exports together, so two exports of a clinic do not wait for each other), and each looks for the other when it begins. So the look before every batch of pull request 1 is now a look at each beginning of a load. (G "an export and a load")
 - The clean-up of export files runs in maintenance. Every kind that can run in maintenance says whether it changes what an export holds (`besideExport`); a kind that does not say it cannot be registered.
 - **About the older tests.** Tests of what a move does with an export still take the export first. `moveEarlierExport` (`test/support/move.ts`) writes the proof for them. The real order runs in G and in the
   two command tests (`export-move-cli`, `reminders-set-up-cli`). No assertion was removed.
@@ -702,14 +702,15 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
 | `backfill-role-templates` | Skips a clinic in maintenance |
 | `register-client` | Goes through the API as an administrator: 503 in maintenance |
 | `move-connections` | Works only after the old clinic is marked as moved, and writes connections and history there |
-| `restore-tenant` read-unite | **Not seen by the move.** Holds the lock and needs maintenance, so it can run between the export and the move. It corrects visits; the new clinic would get the older ones, until its own `read-unite` |
-| `restore-tenant` set-up-reminders | **Not seen.** After a cancelled move it is the right step; the new clinic sets its own reminders up again (R "a cancelled move, the reminders step in the old clinic, then the move again") |
-| `clear-ip-allowlist`, `request-operator-access` | **Not seen.** Without the lock. The new clinic gets the old list of addresses, or misses the request |
-| `clear-erased-messages`, `reset-second-factor`, `set-plan`, `record-bundle`, `renew-feed` | **Not seen.** Without the lock. They write what no export holds, or what belongs to erased people; only their line in the history is left behind |
+| `restore-tenant` read-unite | **Not refused, named.** Holds the lock and needs maintenance, so it can run between the export and the move. It corrects visits; the new clinic would get the older ones, until its own `read-unite` |
+| `restore-tenant` set-up-reminders | **Not refused, named.** After a cancelled move it is the right step; the new clinic sets its own reminders up again (R "a cancelled move, the reminders step in the old clinic, then the move again") |
+| `clear-ip-allowlist`, `request-operator-access` | **Not refused, named.** Without the lock. The new clinic gets the old list of addresses, or misses the request |
+| `set-plan`, `record-bundle`, `tenant-lifecycle clinic-phone` | **Not refused, named.** Without the lock. No export holds what they write; the operator sets it in the new clinic |
+| `clear-erased-messages`, `reset-second-factor`, `renew-feed` | **Not refused, named.** Without the lock. They write what no export holds, or what belongs to erased people; only their line in the history is left behind |
 | `create-tenant`, `create-sandbox`, `create-operator-identity`, `decision-due` | Write nothing in a clinic that works |
 
-  Not closed in code: the runbook (1a) says that none of them runs between the export and the end of the move, and what to do when one had to.
-- [ ] **Follow-up, open:** let the move refuse an export when one of the commands "not seen" wrote in the old clinic after it. It adds a condition to point 9 of PADR-100, so it needs the owner's yes. Recommended: at least for `read-unite`.
+  The move does not refuse such an export. Its dry run and the move itself print a `CHECK` line: which command wrote after the export was asked for, and when; no names. Each of these commands leaves an audit row, so none is missed (`tenancy/after-export.ts`; G "an operator command that wrote"). The runbook (1a) says that none of them runs in that time, and what to do when one had to.
+- [ ] **Follow-up, open:** let the move refuse an export when one of the commands "not refused, named" wrote in the old clinic after it. It adds a condition to point 9 of PADR-100, so it needs the owner's yes. Recommended: at least for `read-unite`.
 - Reminders and opt-outs of the old clinic are still read live after a move (M12-02c). They should find nothing new now; they stay as the second guard.
 Reviewers: isolation-auditor, independent-reviewer.
 
