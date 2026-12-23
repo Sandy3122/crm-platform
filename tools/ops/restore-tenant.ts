@@ -174,12 +174,14 @@ const HINTS: Readonly<Record<string, string>> = {
     'A clinic moves only into a new, empty tenant that was never opened since it was put in maintenance. Check --to: it may be another clinic. Make a new tenant and use that one.',
   wrong_way_round: '--from is the old clinic and --to the new tenant. Here they are the other way round.',
   fingerprint_key_missing:
-    'This clinic erased people, and the key that recognises their numbers is not set here. Run the command with the settings of the API.',
+    'This clinic or the old clinic erased people, and the key that recognises their numbers is not set here. Run the command with the settings of the API.',
   fingerprint_key_wrong:
-    'This clinic erased people, and the key set here is not proven to be the one that recognises their numbers. Use the key of the API. If it is the same key, somebody was erased before release M12-04: ask a developer.',
+    'This clinic or the old clinic erased people, and the key set here is not proven to be the one that recognises their numbers. Use the key of the API. If it is the same key, somebody was erased before release M12-04: ask a developer.',
   export_too_large: `This export has more than ${maxRows ?? RESTORE_MAX_ROWS} rows, or its files more than ${maxMb ?? RESTORE_MAX_BYTES / 1_000_000} MB. The command holds all of it in memory. Nothing was read or changed. Use a host with enough memory (about 3 GB per million rows, and 5 GB per 1,000 MB), give it to Node and raise the limit: NODE_OPTIONS=--max-old-space-size=<MB> ... --max-rows <n> --max-mb <n>. A single file above about 530 MB cannot be loaded at all: ask a developer.`,
   messages_waiting:
     'The clinic had messages or leads that were not processed yet when the export was made (or this export did not count them). They are not in it, and one may be a STOP. Run the command without --confirm to see how many. Better: let the old clinic process them and make a new export. Or add --accept-waiting-left-behind.',
+  load_failed:
+    'The database refused rows of the type named above. 23505 for locations, tag_definitions or custom_field_definitions: this tenant already has one with the same name or code under another id. For a move, make another new tenant whose Locations have other names, and move into that one. Anything else: ask a developer.',
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
   move_unfinished:
     'The move into this tenant has not finished, so it stays closed. It cannot be abandoned: run it again, or cancel it (cancel-move). To read Unite, finish the move first.',

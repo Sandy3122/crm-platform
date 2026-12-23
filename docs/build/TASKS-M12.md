@@ -423,6 +423,8 @@ reports them as already present (`restore/run.ts`). The clinic then opens with c
 - [ ] From M12-04: the state of the clinic is checked in the transaction right before these rows are written, because the connector
   role cannot read it. If maintenance ends between the two, the rows stay and the next batch is refused. Closing that needs a
   migration (the role may read state, mode and the move mark of its own tenant); decide here whether it is worth one.
+- [ ] From M12-04: those rows are written before the first batch and without `stillThisRun` (`restore/run.ts`, `sink.before`). When the
+  clinic was opened and closed again since the run began, that write belongs to no run of this stay. Begin the run again there too.
 - [ ] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load.
 Reviewers: isolation-auditor, independent-reviewer.
 

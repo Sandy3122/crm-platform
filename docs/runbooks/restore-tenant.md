@@ -30,6 +30,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - **A move closes the old clinic for good.** Before anything is written in the new tenant, the old one is marked as moved
   out: it can no longer be reopened or suspended, only offboarded, and its reminders and unsent messages for coming visits
   are ended. So the two tenants can never both send. If the run stops, nobody sends: run it again.
+- **Give the new tenant's Location a name that no Location of the old clinic has** (`load_failed`, step 2), for example with "new" behind it.
 - **The new tenant must be new and empty** (`target_not_new`): made for this move, put in maintenance once, never opened, no
   records, no WhatsApp or Meta connection, no published workflow and no person besides its first admin. If you see this, check `--to` first: it may be another clinic. Nothing was changed.
 - The new tenant cannot be opened before the move says "Done" (`move_unfinished`): until then it holds only a part of the clinic.
@@ -78,7 +79,11 @@ Without `--confirm` it checks everything and prints how many records it would lo
   memory per million rows and 5 GB per 1,000 MB of files, and run
   `NODE_OPTIONS=--max-old-space-size=<MB> npm run ops:restore-tenant -- ... --max-rows <n> --max-mb <n>`. One file above about 530 MB cannot be
   loaded at all: ask a developer.
-- `fingerprint_key_missing`: this clinic erased people, and the host does not have the key that recognises their numbers
+- `load_failed` with `23505` for `locations`, `tag_definitions` or `custom_field_definitions`: this tenant already has one with the same name or
+  code, under another id. In a move it is mostly the Location the new tenant was made with. Make another new tenant whose Locations have
+  names the old clinic does not use, and move into that one. The dry run says it too. Nothing was closed or loaded; the same goes for the
+  two key codes below when they come at the start. Any other `load_failed` comes from a batch: rows may be loaded.
+- `fingerprint_key_missing`: this clinic, or the old clinic of a move, erased people, and the host does not have the key that recognises their numbers
   (`CRM_ERASURE_FINGERPRINT_KEY`, the same as the API's). Set it and run the same command again. Never use another key.
 - `fingerprint_key_wrong`: the key on this host is not the one that made this clinic's fingerprints. Nothing was loaded with it. Set the right key.
   An erasure from before the check existed (M12-04) looks the same. Those exist only in development and staging. There:
