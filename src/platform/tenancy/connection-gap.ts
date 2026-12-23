@@ -24,13 +24,16 @@ export const GAP_CONFIRMED = 'tenant.connection_gap_confirmed';
 export const GAP_NONE = 'tenant.connection_gap_none';
 /** somebody began to open this tenant: no release may start any more (see `startOpening`) */
 export const OPENING = 'tenant.move_target_opening';
+/** the same for any other clinic whose reminders were set up in this maintenance (reminders-gate.ts) */
+const REOPENING = 'tenant.reopening';
 type GapAction =
   | typeof GAP_STARTED
   | typeof GAP_LEFT
   | typeof GAP_ENDED
   | typeof GAP_CONFIRMED
   | typeof GAP_NONE
-  | typeof OPENING;
+  | typeof OPENING
+  | typeof REOPENING;
 
 export interface ConnectionGap {
   startedAt: Date;
@@ -162,6 +165,7 @@ export async function startOpening(
   i: { at: Date; operator: string; ticket: string; correlationId: string },
   move: { source: string; modeChanges: number },
   old: OldClinic,
+  data: Record<string, AuditValue[]> = {},
 ): Promise<{ code: OpeningRefusal; ids: string[] } | null> {
   // opened by somebody else since the move was looked at: this is no first opening any more
   if ((await modeChanges(tx)) !== move.modeChanges) return null;
@@ -171,15 +175,43 @@ export async function startOpening(
       tx,
       OPENING,
       { ...i, source: move.source },
-      { mode_changes: move.modeChanges, left_behind: await stayingBehind(tx, old) },
+      { mode_changes: move.modeChanges, left_behind: await stayingBehind(tx, old), ...data },
     );
   return refused;
 }
 
-/** Whether an opening of this tenant was begun in this very maintenance. The caller holds the lifecycle lock. */
+/**
+ * M12-02c: the first half of every opening that is no first opening of a move, also of a clinic where nothing was loaded: without
+ * the row, a load or a read of Unite that waits for the lock would run between the look and the write.
+ */
+export const startReopening = async (
+  tx: TenantTx,
+  i: { at: Date; operator: string; ticket: string; correlationId: string },
+  data: Record<string, AuditValue[]>,
+): Promise<void> =>
+  audit(tx, {
+    actorType: 'operator',
+    actorId: null,
+    action: REOPENING,
+    entityType: 'tenant',
+    entityId: tx.tenantId,
+    correlationId: i.correlationId,
+    data: {
+      operator: i.operator,
+      ticket: i.ticket,
+      at: i.at.toISOString(),
+      mode_changes: await modeChanges(tx),
+      ...data,
+    },
+  });
+
+/**
+ * Whether an opening of this tenant was begun in this very maintenance. The caller holds the lifecycle lock. From then on no
+ * release, no load and no read of Unite may start: the opening has looked at them already.
+ */
 export async function openingBegun(tx: TenantTx): Promise<boolean> {
   const n = await modeChanges(tx);
-  return (await rowsOf(tx, OPENING)).some((d) => d.mode_changes === n);
+  return [...(await rowsOf(tx, OPENING)), ...(await rowsOf(tx, REOPENING))].some((d) => d.mode_changes === n);
 }
 
 /** One fact about the gap, in the target's own transaction. */
