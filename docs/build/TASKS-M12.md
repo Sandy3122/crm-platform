@@ -1750,6 +1750,8 @@ Known limit: A3 can still fail, above all on an overloaded Mac (table above). It
 - The database pools have no time limit for connecting (`src/platform/db/index.ts`): a host that does not answer leaves a claim round waiting, without a line.
 - RDS Proxy and the connection's `options`: AWS's list of limits for PostgreSQL (RDS User Guide, "Quotas and limitations for RDS Proxy", read 2026-12-23) does not
   mention them. Test it with `show jit` before a proxy is put in between.
+- Older than this task (found in its isolation audit): when a claim meets a duplicate key (`23505`, two dispatchers on one ordering key) five times in a row,
+  `claim` in `src/platform/work/index.ts` answers "nothing to do", without a line or a count. The next round asks again, so nothing is lost.
 
 **Proposal, needs the owner's yes (a change in `tools/checks/`): the isolation gate asks the database in fewer round trips.** Found on 2026-12-23 while
 looking for why proof A1 takes 404 s of a 410 s test run, and why some of its cases pass the 30 s limit when the Mac is busy (never with a
