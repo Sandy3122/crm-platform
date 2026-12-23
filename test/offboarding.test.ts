@@ -68,6 +68,7 @@ import {
 } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
+import { registerClient } from './support/service-client.ts';
 
 /** FROZEN: what an export of format 1 holds. Never add to it: what joins later goes into EXPORTED_SINCE. */
 const FORMAT_ONE = [
@@ -417,9 +418,28 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
   });
 
   it('M12-02a: a tenant that was moved out goes through all five steps from maintenance: the export is written and downloaded, and it ends as a tombstone', async () => {
-    const { tenantId } = await makeTenant(t.db, `Offboard moved ${++seq}`, 'AE');
+    const tenant = await makeTenant(t.db, `Offboard moved ${++seq}`, 'AE');
+    const { tenantId } = tenant;
     const other = await makeTenant(t.db, `Offboard moved to ${++seq}`, 'AE');
     const admin = await addMember(tenantId, 'moved-admin', ADMIN);
+    // its webhooks go with it (M12-14)
+    const client = await registerClient(t.db, tenant, { permissions: ['webhooks.manage'] });
+    const endpoint = uuidv7();
+    await root.query(
+      `insert into platform.webhook_endpoint
+         (tenant_id, id, service_client_id, name, url, host, signature_scheme, state_changed_at, created_at, updated_at)
+       values ($1, $2, $3, 'n', 'https://hooks.example.com/', 'hooks.example.com', 'v2a', $4, $4, $4)`,
+      [tenantId, endpoint, client.id, clock.now()],
+    );
+    await root.query(
+      `insert into platform.webhook_subscription (tenant_id, endpoint_id, resource_type, change_type) values ($1, $2, 'contact', 'updated')`,
+      [tenantId, endpoint],
+    );
+    await root.query(
+      `insert into platform.webhook_delivery (tenant_id, id, endpoint_id, kind, next_attempt_at, created_at) values ($1, $2, $3, 'ping', $4, $4)`,
+      [tenantId, uuidv7(), endpoint, clock.now()],
+    );
+    expect(await rowsByTable(tenantId)).toMatchObject({ 'platform.webhook_delivery': 1 });
     await root.query(
       "update platform.tenant set mode = 'maintenance', maintenance_since = $1 where id = $2",
       [clock.now(), tenantId],

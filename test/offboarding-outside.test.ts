@@ -1467,6 +1467,7 @@ describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
       await root.query(
         `select (select count(*) from platform.webhook_endpoint where tenant_id = $1)
               + (select count(*) from platform.webhook_subscription where tenant_id = $1)
+              + (select count(*) from platform.webhook_delivery where tenant_id = $1)
               + (select count(*) from platform.webhook_key where tenant_id = $1) as n`,
         [id],
       )
@@ -1479,6 +1480,11 @@ describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
     for (const c of [a, a, b]) expect((await c.add()).status).toBe(201);
     const [one, two] = (await refsOf(a.id)) as [string, string];
     const [other] = (await refsOf(b.id)) as [string];
+    await root.query(
+      `insert into platform.webhook_delivery (tenant_id, id, endpoint_id, kind, next_attempt_at, created_at)
+       select tenant_id, gen_random_uuid(), id, 'ping', $2, $2 from platform.webhook_endpoint where tenant_id = any($1)`,
+      [[a.id, b.id], clock.now()],
+    );
     await toStepFive(a.id);
     secrets.failNext.set(two, 1);
     const first = await refusedAt(del(a.id));
@@ -1495,6 +1501,7 @@ describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
     expect((await del(a.id)).outside).toMatchObject({ webhook_keys: 1 });
     expect(await stateOf(a.id)).toBe('deleted');
     expect(await rowsLeft(a.id)).toBe('0');
+    expect(await rowsLeft(b.id)).toBe('4'); // endpoint, subscription, key and delivery
     expect([alive(one), alive(two), alive(other)]).toEqual([false, false, true]);
     expect(await refsOf(b.id)).toEqual([other]);
   }, 60_000);
