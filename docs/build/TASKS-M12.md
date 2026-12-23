@@ -2192,6 +2192,8 @@ still make, move or cancel an appointment in Unite. Repair: the shared lifecycle
 
 L4 came later: its check is in T "makes no new webhook once the clinic is closed…".
 `test/offboarding-outside.test.ts` had to change: where a connect worker stands still, the export now waits for it, and the test asserts that wait.
+`test/sandbox-outside.test.ts` had to change too (found by the full run of `d151d365`): it called the send handler with a made-up item that had no row in the queue, and since L3 no row counts as held. It now queues and claims a real one, as a worker does, and
+the sandbox's message is dropped as before: a real item of a sandbox is not held. No other test calls the send handler with an item that is not in the database.
 
 Reviewers: isolation-auditor, independent-reviewer.
 
