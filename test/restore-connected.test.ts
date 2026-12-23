@@ -579,7 +579,7 @@ describe('the open items of a clinic on Unite', () => {
     await enter(to);
     const connect = () =>
       connectUnite(
-        { db: t.db, clock, registry, secrets },
+        { db: t.db, clock, registry, secrets, files: rig.files },
         {
           from: c.tenantId,
           to,
@@ -832,7 +832,8 @@ describe('a Unite connection that is lost in place', () => {
       {
         id: c.connectionId,
         connection: 'connected',
-        locations: [{ id: c.loc, outcome: 'live_bookings_exist' }],
+        // by name, so an operator sees what holds it back
+        locations: [{ id: c.loc, outcome: 'live_bookings_exist', visits: coming.map((v) => v.id).sort() }],
       },
     ]);
     expect(await rowsOf('platform.unite_connection', c.tenantId, `id = '${c.connectionId}'`)).toMatchObject([
@@ -866,7 +867,10 @@ describe('a Unite connection that is lost in place', () => {
     await enter(c.tenantId);
     await restore(c.tenantId, exportId);
     expect(await reconnect(c)).toMatchObject([
-      { connection: 'connected', locations: [{ id: c.loc, outcome: 'live_bookings_exist' }] },
+      {
+        connection: 'connected',
+        locations: [{ outcome: 'live_bookings_exist', visits: past.map((v) => v.id).sort() }],
+      },
     ]);
     clock.advance(1000);
     await restore(c.tenantId, exportId);
@@ -877,6 +881,49 @@ describe('a Unite connection that is lost in place', () => {
     await endMaintenance(t.db, command(c.tenantId));
     await poll();
     expect((await bookings(c)).map((b) => b.id).sort()).toEqual(past.map((v) => v.id).sort());
+  }, 120_000);
+
+  it('a move: a visit of two people, one of them erased after the export, can never be tied; it does not hold the Location back for good, and is listed', async () => {
+    const c = await clinicOnUnite('two-people');
+    const [visit] = (await visits(c, 1)) as [Visit];
+    const companion = uuidv7();
+    await root.query(
+      "insert into contact.contact (tenant_id, id, name, created_at, updated_at) values ($1, $2, 'Synthetic Companion', $3, $3)",
+      [c.tenantId, companion, clock.now()],
+    );
+    await root.query('update platform.booking set capacity = 2 where id = $1', [visit.id]);
+    await root.query(
+      "insert into platform.booking_attendee (tenant_id, booking_id, contact_id, status) values ($1, $2, $3, 'booked')",
+      [c.tenantId, visit.id, companion],
+    );
+    const { id: exportId } = await takeExport(c);
+    await t.db.withTenant(c.tenantId, (tx) =>
+      eraseContact(ctxOf(tx), companion, { keys: fpKeys, grants: ALL }),
+    );
+    await drain();
+    clock.advance(4 * HOUR);
+    await enter(c.tenantId);
+    const { tenantId: to } = await makeTenant(t.db, `Connected target ${++seq}`, 'AE');
+    await enter(to);
+    await move(c.tenantId, exportId, to);
+    // the other person is there, so the visit looks like any other
+    expect(await rowsOf('platform.booking_attendee', to)).toHaveLength(1);
+    expect(
+      await connectUnite(
+        { db: t.db, clock, registry, secrets, files: rig.files },
+        {
+          from: c.tenantId,
+          to,
+          confirm: true,
+          ...OPS,
+          keys: [{ id: c.connectionId, app_id: 'test-app', app_key: 'test-key' }],
+          newKeys: false,
+        },
+      ),
+    ).toMatchObject([{ locations: [{ id: c.loc, outcome: 'bound', visits: [visit.id] }] }]);
+    clock.advance(1000);
+    await move(c.tenantId, exportId, to);
+    expect(await rowsOf('platform.booking_external_link', to)).toEqual([]);
   }, 120_000);
 
   it('a lost connection whose Location is on another one now is not made again; the new clinic of a move is told to name the old one', async () => {

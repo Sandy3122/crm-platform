@@ -8,7 +8,12 @@ export {
   fallbackServiceName,
   getConnection,
 } from './connections.ts';
-export { integrationExportSources, integrationRestoreSinks, uniteConnectionsLost } from './export-sources.ts';
+export {
+  integrationExportSources,
+  integrationRestoreSinks,
+  uniteConnectionsLost,
+  uniteLinksOf,
+} from './export-sources.ts';
 export { integrationFeedRules } from './feed-rules.ts';
 export { type FormRouteDeps, registerFormSettingsRoutes } from './form-routes.ts';
 export { type FormSubmissionDeps, registerFormSubmissionRoute } from './form-submission-route.ts';

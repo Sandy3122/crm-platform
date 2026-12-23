@@ -104,7 +104,7 @@ owner's settings.
 | Automations on "new lead" never start for Meta and website leads (found 2026-12-23) | A business that relies on such an automation gets no first message or task for these leads. Repair planned as M16-01a, the first build task | Build, after M12 |
 | M16: Google sign-in verification, Meta business verification and app | Outside approval can take weeks; sending results stays off without it | Owner |
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
-| Complete the clinic export (booking details, settings and more; workflows, messages, forms and lead history are done) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-06b) | Build |
+| Complete the clinic export (only the connected systems, invoices and closed months are missing in `main`; the rest is done) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-06b) | Build |
 | Erasing a person leaves their raw WhatsApp messages in the incoming store | Built (M12-21, done). After the deployment, when no old copy of the app runs, run `npm run ops:clear-erased-messages` once for people erased earlier | Operator, after the deployment |
 | A restore can put two visits at one time, without the overbooking permission (M12-06a; exception to proof A8) | It happens only when a lost visit comes back and its time was given away. Both visits are real, so it is kept, marked and listed. Recommended: accept | Owner |
 | Two acceptance criteria of M12-06a have other words than planned | The task file shows the old and the new words and why. Recommended: accept | Owner |

@@ -305,7 +305,16 @@ try {
       );
     for (const c of r) {
       console.log(`unite ${c.id}: ${UNITE_SAYS[c.connection]}`);
-      for (const l of c.locations) if (l.outcome !== 'not_tried') say('  location', l.id, l.outcome);
+      for (const l of c.locations) {
+        if (l.outcome !== 'not_tried') say('  location', l.id, l.outcome);
+        if (!l.visits) continue;
+        console.log(
+          l.outcome === 'live_bookings_exist'
+            ? `    ${l.visits.length} visits hold it back. If the second run names the same ones, go on without: runbook 2c, "Still NOT bound"`
+            : `    ${l.visits.length} visits can come a second time, because no load ties them to Unite. Give the list to the clinic`,
+        );
+        for (const id of l.visits) console.log(`      booking ${id}`);
+      }
     }
     if (!actor.confirm) console.log(DRY);
     else if (
