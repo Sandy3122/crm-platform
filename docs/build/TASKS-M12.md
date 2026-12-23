@@ -441,17 +441,19 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
-Status: in review 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
+Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; two criteria stay open: templates in a move with M12-02e, reminder once with M12-02c) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
 The coordinator started it on 2026-12-23 beside the other tasks of lane A: M12-02d is lane order, nothing here needs its code.
 Steps: export sources and restore sinks for the group `workflows` in `not-exported.ts`; take the group out of that list.
 History comes back as history: a run that was waiting is stored as ended and never wakes up. Workflows of a moved clinic
 keep their state, so M12-02c can set up its reminders. The action log is loaded before the re-arm step. Export format 2.
-Tests: W = `test/restore-workflows.test.ts` (real export, move, engine, queue and send path; simulated WhatsApp).
+Tests: W = `test/restore-workflows.test.ts` (real export, move, engine, queue and send path; simulated WhatsApp); the two operator commands
+as processes: `test/export-move-cli.test.ts`.
 - [ ] Export, then move: definitions, versions, settings and templates are equal in the target; row counts and checksums match.
   Proven for definitions, versions, settings, steps and action log, row by row, without the staff ids of the old clinic (W "definitions,
-  versions, settings and history are equal"). **Not for templates, on purpose:** see the first choice below.
+  versions, settings and history are equal"). **Not for templates, on purpose:** see the first choice below. **Open, closed by M12-02e**, which
+  connects the number in the new clinic and sets each template's purpose from the export.
 - [x] After a move no old run wakes up and no message is sent by the load itself. (W the same test: an ordinary clinic sends in the same hours)
-- [ ] A moved clinic's future bookings get their reminder once; one the source already sent is not sent again. Needs M12-02c. Here:
+- [ ] A moved clinic's future bookings get their reminder once; one the source already sent is not sent again. **Open, closed by M12-02c.** Here:
   nothing already sent is sent again, and a new visit in the target starts the moved workflows (W the same test).
 - [x] An export of format 1 still loads and the report names what it does not hold. (W "still loads, and the report names")
 - [x] The load changes no row of the source tenant; another tenant's export id is refused. The move itself ends the source's waiting
@@ -466,7 +468,7 @@ Choices made while building:
 - **A waiting run is stored as `exited`, reason `restored`, without a timer.** The visit can have changed since the export, and in a move
   the old clinic can already have done the step. This also ends long waits that no call list shows, such as a recall in six months:
   the report lists every one of them (`waiting_runs_ended`): record, workflow, step and when that step was due, the earliest first, those
-  already due marked, never cut. A run still live in the tenant is not touched.
+  already due marked, never cut. A run whose record is not in the target is not written, but listed as "record not restored". A run still live in the tenant is not touched.
 - **The deletion of a clinic asks by the export the clinic confirmed** (`notInConfirmedExport`), not by what this release exports. A format 1
   export does not hold the group `workflows`, so its deletion still names it. The format is kept in the offboarding record, because the
   deletion empties the export table too. Refusing an old export was the other way; it was not taken: there is no way back from step 4 to

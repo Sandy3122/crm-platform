@@ -48,11 +48,13 @@ Without `--confirm` it checks everything and prints how many records it would lo
   Copy these lists into the ticket: they hold ids and times only, and the same command run again prints them again.
   - runs that were ended: record, workflow, step and when that step was due. What comes after that step (a reminder, a recall in some
     months, a follow-up Task) will not happen by itself. **The clinic goes through this whole list before you reopen** (step 4), `ALREADY DUE`
-    and `due time not known` first, and does by hand, or notes for later, what is still needed;
+    and `due time not known` first, and does by hand, or notes for later, what is still needed.
+    `record not restored`: the visit, contact, Lead or Task itself did not come back; find out why first;
   - workflows with a step for a role that is not there: open each one and choose the role again;
   - standard messages that were loaded switched off: check their Locations, then switch them on;
   - standard messages that are on but have no approved template: they send nothing until it is there. After a move that is every message that is on;
-  - Tasks that were already overdue at the load: they stay overdue, but no alert and no workflow starts for them. Somebody looks at each one.
+  - Tasks that were already overdue at the load: they stay overdue, but no alert and no workflow starts for them here. An alert
+    may already have gone out before (in a move: in the old clinic). Somebody looks at each one.
     A Task that falls due after the load raises its alert as usual, once the clinic is open.
 - **After a restore in place, WhatsApp templates that were put back are blocked until a template sync has run.** The export can be older than
   Meta's last decision. The sync runs by itself within about an hour after the reopening. Until the template list in the WhatsApp settings shows
