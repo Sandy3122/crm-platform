@@ -130,6 +130,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 13 | A visit first found in Unite after a restored clinic reopened: (a) when all its reminders wait, no item for staff; it stands only in the operator's list `unite-changes`; (b) an item for each such visit | M12-02c, part 2, **open**, blocks no task. Recommended: (a), built so | The patient gets the reminder but no confirmation message. (b) tells the clinic of each one, but after a restore that can be many items that need nothing |
 | 14 | The shell's **Lock** button does nothing yet (`apps/web/src/components/layout/sidebar.tsx`: an empty handler, waiting for the PIN decision). A visible button that does nothing can make staff think the screen is locked. Suggested: hide it until lock-and-switch exists | M12-25c (found in the UI review; not changed in that task) | Sign-out, tenant switch and an ended session do empty what a sheet holds (the pasted key included); only Lock does not exist |
 | 15 | PADR-100 (`05f` section 35): the export a move needs is made in maintenance, and maintenance holds all other work except a short named list; the move's copy counts in the daily export limit but is never refused because of it | M12-02d (yes, 2026-12-23) | Changes between the export and the freeze were lost in a move, in silence. The accepted text of maintenance held every job |
+| 18 | Shall a move refuse, instead of only warn, when an operator command wrote into the old clinic after the export? It extends point 9 of PADR-100 | M12-02d, **open**, blocks no task. Recommended: yes for `read-unite`, a warning is enough for the others | `read-unite` corrects visits in the old clinic; the new one gets the older ones until it reads Unite itself. Today the move only prints a `CHECK` line |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -710,7 +711,8 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
 | `create-tenant`, `create-sandbox`, `create-operator-identity`, `decision-due` | Write nothing in a clinic that works |
 
   The move does not refuse such an export. Its dry run and the move itself print a `CHECK` line: which command wrote after the export was asked for, and when; no names. Each of these commands leaves an audit row, so none is missed (`tenancy/after-export.ts`; G "an operator command that wrote"). The runbook (1a) says that none of them runs in that time, and what to do when one had to.
-- [ ] **Follow-up, open:** let the move refuse an export when one of the commands "not refused, named" wrote in the old clinic after it. It adds a condition to point 9 of PADR-100, so it needs the owner's yes. Recommended: at least for `read-unite`.
+- [ ] **Follow-up, open (owner list, row 18):** let the move refuse an export when `read-unite` wrote in the old clinic after it; for the other commands the warning is enough. It extends point 9 of PADR-100, so it needs the owner's yes.
+- [ ] **Follow-up, open, due before the first real move:** measure how long the old clinic is closed with a clinic of real size (`tools/dev/measure-restore.ts`), and write it in the runbook.
 - Reminders and opt-outs of the old clinic are still read live after a move (M12-02c). They should find nothing new now; they stay as the second guard.
 Reviewers: isolation-auditor, independent-reviewer.
 
