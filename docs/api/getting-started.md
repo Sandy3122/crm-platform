@@ -29,7 +29,8 @@ more). The kind of the registered key decides which one your signatures must use
 ## 3. Have the client registered
 
 The clinic's administrator registers your client; in a sandbox this is your own admin. You cannot do it with your key.
-**There is no screen for it yet.** Until it exists, the administrator asks us, and we help them.
+Until the staff app has a form for it, the clinic asks us, and we register it with the administrator. The administrator sees the client in the
+staff app (Settings, Developers, API clients) and can disable it there at any time.
 
 Give the administrator:
 
@@ -45,10 +46,27 @@ needs the cookie of your browser. Whoever asks for one of these can do everythin
 In the reference, the routes behind this are marked "(staff only)": `POST /v1/service-clients` and
 `PUT /v1/service-clients/{id}/grants`.
 
-**What a client can get today is limited.** It gets one of the clinic's roles, and there is no way yet to make a role of one's own.
-The ready roles are made for people: `Front desk`, for example, can read Contacts but also change them. None of them holds
-`changes.view` or `webhooks.manage`, so the change feed and webhooks answer 403 until the clinic can give those rights. A client can
-never hold the rights to manage roles, staff, sign-in, security or other clients.
+**Ask for the role "Partner program".** Every new clinic and sandbox has it. In an older one it can be missing: then the administrator
+asks us. It is made for programs that keep a copy of records:
+
+| The client can | Rights |
+|---|---|
+| read Contacts, Companies, Inquiries and conversations | `contacts.view`, `companies.view`, `inquiries.view`, `conversations.view` |
+| read the change feed for these records | `changes.view` |
+| keep its own webhook endpoints | `webhooks.manage` |
+
+- It changes no record.
+- It does not open Deals, tasks or bookings: these routes answer 403, and the feed and webhooks do not mention them. There is no ready
+  role for programs that opens them today.
+- Of a conversation you see that it exists and who it is with, and never the text of a message.
+- The clinic can give the role for the whole clinic or for single Locations. With single Locations you see the records of those
+  Locations and all Companies, and **a staff member has to add your webhook endpoint**: `webhooks.manage` counts for the whole clinic only.
+  Ask for the whole clinic if you keep a copy; [Syncing](syncing.md) says why.
+
+A client gets roles the clinic has; there is no way yet to make a role of one's own. A program that must change records needs one of the
+roles made for people, for example `Front desk`, which holds more than most programs need. A client can never hold the rights to manage
+roles, staff, sign-in, security or other clients. The clinic can also not give it a role that opens sensitive, health or clinical fields.
+A client that got such a role earlier keeps it until the clinic takes it away.
 
 ## 4. Get a token and make the first call
 
@@ -83,7 +101,7 @@ Use one token until it is nearly over. Do not fetch a new one for every call: to
 ## 5. Change your key
 
 Change the key once in a while, and at once if it may have been seen. Send the new public key to the clinic; a staff member calls
-`POST /v1/service-clients/{id}/rotate-key` (there is no screen for it yet either: the clinic asks us). For 24 hours both keys work, so you can change your program without a gap. The staff
-member can end the old key earlier. During the 24 hours a second change is refused with 409 `key_overlap_active`.
+`POST /v1/service-clients/{id}/rotate-key` (the staff app does not offer it yet: the clinic asks us, and we do it with them). Your client keeps its
+id and its webhooks. Both keys work for 24 hours, so you can change your program without a gap. The staff member can end the old key earlier, on the client's page ("Stop the old key now"). During the 24 hours a second change is refused with 409 `key_overlap_active`.
 
-Disabling a client is final and works from its next request on. A new client is needed afterwards.
+Disabling a client is final and works from its next request on ("Disable" on the client's page). A new client is needed afterwards.

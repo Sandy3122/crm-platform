@@ -2,7 +2,7 @@
 // - FormSheet: the shell. It opens from a button on a list or record header and has no route, so nothing about the
 //   form (and never a name) is in the address. Closing it unmounts the form, and its React state with it: there is
 //   no draft store, nothing in localStorage or sessionStorage. A click outside does NOT close it (a slip would lose
-//   what was typed); Escape and Cancel do. The form body is a lazy chunk: `children` is rendered only while open.
+//   what was typed); Escape and Cancel do (unless `escapeDisabled`: a key shown once leaves by Done only). The form body is a lazy chunk: `children` is rendered only while open.
 // - SheetForm: the frame inside it: one summary for what is not tied to a field (with the Reload button after a
 //   412), the fields, and the actions, whose main button names the exact action ("Create contact", "Save changes").
 //   While sending it says "Creating…" or "Saving…" and is busy, but stays focusable (a pending Button), so a double
@@ -67,6 +67,7 @@ export function FormSheet({
   title,
   description,
   fields = 1,
+  escapeDisabled = false,
   children,
 }: {
   open: boolean;
@@ -75,6 +76,8 @@ export function FormSheet({
   description?: string;
   /** how many fields the form has, for its loading skeleton */
   fields?: number;
+  /** Escape does not close it: something is on screen that cannot be shown again (a signing secret) */
+  escapeDisabled?: boolean;
   /** the lazy form: only mounted while the sheet is open */
   children: ReactNode;
 }) {
@@ -85,6 +88,7 @@ export function FormSheet({
         if (!next) onClose();
       }}
       isDismissable={false}
+      isKeyboardDismissDisabled={escapeDisabled}
       className="w-full"
     >
       <SheetHeader>

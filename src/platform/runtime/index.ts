@@ -236,6 +236,7 @@ export function startWorkers(
         onOutcome: wm.onOutcome,
         onClaim: wm.onClaim,
         onLeftToLease: wm.onLeftToLease,
+        onPollFailed: wm.onPollFailed,
         onMerged: wm.onMerged,
         ...(opts.holdsPermission ? { holdsPermission: opts.holdsPermission } : {}),
       }),

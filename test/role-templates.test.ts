@@ -1,5 +1,5 @@
 // M10-10: role templates (PADR-007/040), written from the approved plan (.orchestration/m10-10-role-templates/03-plan.md)
-// BEFORE the code exists. The six named roles are copied into a tenant at provisioning (and once, by backfill, into
+// BEFORE the code exists. The named roles (six for people; M12-25 added "Partner program") are copied into a tenant at provisioning (and once, by backfill, into
 // existing tenants). CREATE ONLY: a name already taken is skipped and the existing role is never touched.
 //
 // The matrix below is written out here on purpose, from the owner-approved table in the plan, not read from
@@ -17,17 +17,21 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import { Grants } from '../src/platform/policy/grants.ts';
 import {
   addPermissionToRole,
+  CLIENT_FORBIDDEN_PERMISSIONS,
   ensureTenantAdminRole,
+  ROLE_SWITCH_PERMISSIONS,
   removePermissionFromRole,
   TENANT_ADMIN_ROLE,
 } from '../src/platform/policy/index.ts';
 import {
   backfillRoleTemplates,
   ensureRoleTemplates,
+  PARTNER_PROGRAM_ROLE,
   ROLE_TEMPLATES,
 } from '../src/platform/policy/role-templates.ts';
 import { runnableTenantIds } from '../src/platform/tenancy/index.ts';
-import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
+import { registerClient } from './support/service-client.ts';
 
 const catalogue = buildPermissionCatalogue();
 let t: TestDb;
@@ -127,6 +131,15 @@ const MATRIX: Record<string, string[]> = {
     'workflows.manage',
     'workflows.publish',
   ],
+  // M12-25: for a partner's service client; it reads, keeps its own webhook endpoints and changes no record
+  'Partner program': [
+    'changes.view',
+    'webhooks.manage',
+    'contacts.view',
+    'companies.view',
+    'inquiries.view',
+    'conversations.view',
+  ],
 };
 const NAMES = Object.keys(MATRIX);
 // held by no template: the checklist's overbook rule and everything only the locked Tenant admin role holds
@@ -170,6 +183,10 @@ async function rolesOf(tenantId: string) {
 }
 const roleCount = async (tenantId: string) => (await rolesOf(tenantId)).size;
 
+/** the id of the tenant's role of that name, as a subquery */
+const roleIdOf = (tx: Parameters<Parameters<typeof t.db.withTenant>[1]>[0], name: string) =>
+  tx.db.selectFrom('iam.role').select('id').where('name', '=', name);
+
 const templateAudits = (tenantId: string) =>
   t.db.withTenant(tenantId, (tx) =>
     tx.db
@@ -203,7 +220,7 @@ describe('ROLE_TEMPLATES (the matrix itself)', () => {
     expect(live.has('contacts.manage_typo')).toBe(false);
   });
 
-  it('is exactly the six owner-approved roles with exactly their approved permissions', () => {
+  it('is exactly the six owner-approved roles and the partner role, with exactly their permissions', () => {
     expect(sorted(ROLE_TEMPLATES.map((r) => r.name))).toEqual(sorted(NAMES));
     for (const tpl of ROLE_TEMPLATES)
       expect(sorted(tpl.permissions), tpl.name).toEqual(sorted(MATRIX[tpl.name] ?? []));
@@ -229,6 +246,34 @@ describe('ROLE_TEMPLATES (the matrix itself)', () => {
   // Owner decision 2026-12-21 (M10-13a): `X.manage` does not include `X.view` in this system, so a role that may change
   // a record must also be able to list and open it. Found by the onboarding walkthrough (Front desk could book but not
   // list bookings).
+  // M12-25: the program of another company holds this role, so its limits are said apart from the matrix
+  it('"Partner program" holds nothing a client may never have, no protected field, money, export, Deal or task, and changes nothing but its webhooks', () => {
+    const never = new Set<string>([
+      ...CLIENT_FORBIDDEN_PERMISSIONS,
+      ...ROLE_SWITCH_PERMISSIONS,
+      'revenue.view',
+      'export.run',
+      'reports.view',
+      'deals.view',
+      'tasks.view',
+    ]);
+    const tooMuch = (permissions: readonly string[]) =>
+      permissions.filter((p) => never.has(p) || (/\.(manage|bulk)$/.test(p) && p !== 'webhooks.manage'));
+    const role = ROLE_TEMPLATES.find((r) => r.name === PARTNER_PROGRAM_ROLE)?.permissions ?? [];
+    expect(sorted(role)).toEqual([
+      'changes.view',
+      'companies.view',
+      'contacts.view',
+      'conversations.view',
+      'inquiries.view',
+      'webhooks.manage',
+    ]);
+    expect(tooMuch(role)).toEqual([]);
+    // the check itself: each of these added to the role is caught
+    for (const more of [...never, 'contacts.manage', 'inquiries.bulk'])
+      expect(tooMuch([...role, more]), more).toEqual([more]);
+  });
+
   it('every template that holds X.manage also holds X.view, wherever X.view exists in the catalogue', () => {
     const live = new Set(catalogue.list().map((p) => p.key));
     const missing = (templates: readonly { name: string; permissions: string[] }[]) =>
@@ -246,7 +291,7 @@ describe('ROLE_TEMPLATES (the matrix itself)', () => {
 });
 
 describe('ensureRoleTemplates', () => {
-  it('a fresh tenant gets each of the six roles with exactly its listed permissions (no more, no less), none of them a system role', async () => {
+  it('a fresh tenant gets each of the roles with exactly its listed permissions (no more, no less), none of them a system role', async () => {
     const A = await makeTenant(t.db, `Tpl fresh ${++seq}`);
     expect(await roleCount(A.tenantId)).toBe(0); // precondition: makeTenant creates no role
     const r = await ensureRoleTemplates(t.db, { tenantId: A.tenantId, catalogue });
@@ -274,7 +319,7 @@ describe('ensureRoleTemplates', () => {
     expect(await templateAudits(A.tenantId)).toHaveLength(auditsBefore.length);
   });
 
-  it('two calls at the same moment for the same tenant leave exactly six roles, each name created once, and an audit row per call that created something (repeated)', async () => {
+  it('two calls at the same moment for the same tenant leave exactly one role per template, each name created once, and an audit row per call that created something (repeated)', async () => {
     for (let round = 0; round < 5; round++) {
       const A = await makeTenant(t.db, `Tpl race ${++seq}`);
       const [x, y] = await Promise.all([
@@ -284,7 +329,7 @@ describe('ensureRoleTemplates', () => {
       // between them every name was created exactly once
       expect(sorted([...x.created, ...y.created]), `round ${round}`).toEqual(sorted(NAMES));
       const roles = await rolesOf(A.tenantId);
-      expect(roles.size).toBe(6);
+      expect(roles.size).toBe(NAMES.length);
       for (const name of NAMES)
         expect(roles.get(name)?.permissions, name).toEqual(sorted(MATRIX[name] ?? []));
       expect(await templateAudits(A.tenantId), `round ${round}`).toHaveLength(
@@ -341,12 +386,12 @@ describe('ensureRoleTemplates', () => {
     expect(sorted(r.created)).toEqual(sorted(NAMES.filter((n) => n !== 'Doctor' && n !== 'Manager')));
 
     const after = await rolesOf(A.tenantId);
-    expect(after.size).toBe(6); // no duplicate of either name
+    expect(after.size).toBe(NAMES.length); // no duplicate of either name
     expect(after.get('Doctor')).toEqual(before.get('Doctor')); // same id, same single permission, is_system unchanged
     expect(after.get('Manager')).toEqual(before.get('Manager'));
     expect(after.get('Manager')?.isSystem).toBe(true);
     expect(after.get('Manager')?.permissions).toEqual([]);
-    // the other four are the real templates (the run was not a no-op)
+    // the others are the real templates (the run was not a no-op)
     expect(after.get('Front desk')?.permissions).toEqual(sorted(MATRIX['Front desk'] ?? []));
   });
 
@@ -361,7 +406,7 @@ describe('ensureRoleTemplates', () => {
     await ensureRoleTemplates(t.db, { tenantId: A.tenantId, catalogue });
     const roles = await rolesOf(A.tenantId);
     expect(roles.get(TENANT_ADMIN_ROLE)).toEqual(before);
-    expect(roles.size).toBe(7);
+    expect(roles.size).toBe(NAMES.length + 1);
   });
 
   it('the escalation rule still binds the template roles: a caller without a permission cannot add it to, or take it from, a template role; one who holds it can', async () => {
@@ -432,12 +477,12 @@ describe('ensureRoleTemplates', () => {
 
       const a = await rolesOf(A.tenantId);
       const b = await rolesOf(B.tenantId);
-      // A: six roles of its own, with the template permissions (Doctor is the template, not B's)
-      expect(a.size).toBe(6);
+      // A: the roles of its own, with the template permissions (Doctor is the template, not B's)
+      expect(a.size).toBe(NAMES.length);
       expect(a.get('Doctor')?.permissions).toEqual(sorted(MATRIX.Doctor ?? []));
       for (const r of a.values()) expect(r.tenantId).toBe(A.tenantId);
-      // B: its own Doctor exactly as before, plus the five templates it did not have (so "sees its own data" is real)
-      expect(b.size).toBe(6);
+      // B: its own Doctor exactly as before, plus the templates it did not have (so "sees its own data" is real)
+      expect(b.size).toBe(NAMES.length);
       expect(b.get('Doctor')).toEqual(bBefore);
       expect(b.get('Doctor')?.permissions).toEqual(['locations.view']);
       for (const r of b.values()) expect(r.tenantId).toBe(B.tenantId);
@@ -450,7 +495,7 @@ describe('ensureRoleTemplates', () => {
 });
 
 describe('provisioning', () => {
-  it('provisionTenantWithAdmin gives a brand new tenant the six templates (exact permissions) next to its Tenant admin role', async () => {
+  it('provisionTenantWithAdmin gives a brand new tenant the templates (exact permissions) next to its Tenant admin role', async () => {
     const out = await provisionTenantWithAdmin(t.db, {
       name: `Tpl prov ${++seq}`,
       countryCode: 'AE',
@@ -482,7 +527,7 @@ describe('audit row', () => {
     const text = JSON.stringify(rows[0]?.data);
     expect(text).not.toMatch(/operator|ticket/);
     for (const p of catalogue.list()) expect(text, p.key).not.toContain(p.key);
-    expect(text).toMatch(/6/); // counts: six created (as a count or as a list of six)
+    expect(text).toContain(`"created_count":${NAMES.length}`);
   });
 
   it('a run that creates nothing writes no row; a run that creates something writes exactly one', async () => {
@@ -496,6 +541,71 @@ describe('audit row', () => {
 });
 
 describe('backfillRoleTemplates', () => {
+  // M12-25: a clinic or sandbox from before the partner role, and one that already uses the name for a role of its own
+  it('gives "Partner program" to older tenants once; a role a clinic made with that name keeps its rights and is reported as different', async () => {
+    const role = 'Partner program';
+    const older = await makeTenant(t.db, `Tpl partner older ${++seq}`);
+    const sandbox = await makeSandbox(t.db, `Tpl partner sandbox ${++seq}`);
+    const own = await makeTenant(t.db, `Tpl partner own ${++seq}`);
+    for (const tn of [older, sandbox, own]) {
+      await ensureRoleTemplates(t.db, { tenantId: tn.tenantId, catalogue });
+      await t.db.withTenant(tn.tenantId, (tx) =>
+        tx.db.deleteFrom('iam.role_permission').where('role_id', '=', roleIdOf(tx, role)).execute(),
+      );
+      if (tn === own) {
+        await t.db.withTenant(tn.tenantId, (tx) =>
+          tx.db
+            .insertInto('iam.role_permission')
+            .values({ role_id: roleIdOf(tx, role), permission: 'contacts.manage' })
+            .execute(),
+        );
+      } else
+        await t.db.withTenant(tn.tenantId, (tx) =>
+          tx.db.deleteFrom('iam.role').where('name', '=', role).execute(),
+        );
+    }
+    // a person holds the clinic's own role (straight in the database), and a client, which is no person
+    const client = await registerClient(t.db, own);
+    await t.db.withTenant(own.tenantId, (tx) =>
+      tx.db
+        .insertInto('iam.role_assignment')
+        .values(
+          [{ membership_id: own.adminMembershipId }, { service_client_id: client.id }].map((who) => ({
+            role_id: roleIdOf(tx, role),
+            scope_type: 'tenant' as const,
+            ...who,
+          })),
+        )
+        .execute(),
+    );
+    const before = await rolesOf(own.tenantId);
+    const run = (dryRun: boolean) =>
+      backfillRoleTemplates(t.db, {
+        tenantIds: [older.tenantId, sandbox.tenantId, own.tenantId],
+        operator: 'ops.handle',
+        ticket: 'OPS-1225',
+        catalogue,
+        dryRun,
+      });
+    const told = [
+      { created: [role], differs: [] },
+      { created: [role], differs: [] },
+      { created: [], differs: [role], differsHeldBy: { [role]: 1 } },
+    ];
+    expect(await run(true)).toMatchObject(told);
+    expect((await rolesOf(older.tenantId)).has(role)).toBe(false); // the dry run wrote nothing
+    expect(await run(false)).toMatchObject(told);
+    for (const tn of [older, sandbox])
+      expect((await rolesOf(tn.tenantId)).get(role)?.permissions).toEqual(sorted(MATRIX[role] ?? []));
+    expect(await rolesOf(own.tenantId)).toEqual(before);
+    const nothing = { created: [], toppedUp: [] };
+    expect(await run(false)).toMatchObject([
+      { ...nothing, differs: [] },
+      { ...nothing, differs: [] },
+      { ...nothing, differs: [role] },
+    ]);
+  });
+
   it('runs over active and suspended tenants from runnableTenantIds: tenants with a taken name keep it, one that fails is reported and does not stop the rest, and a second run is a no-op', async () => {
     const free1 = await makeTenant(t.db, `Tpl bf free1 ${++seq}`);
     const free2 = await makeTenant(t.db, `Tpl bf free2 ${++seq}`, 'IN');
@@ -550,11 +660,11 @@ describe('backfillRoleTemplates', () => {
     for (const tn of [free1, free2, suspended]) {
       expect(sorted(of(tn.tenantId)?.created as string[]), tn.tenantId).toEqual(sorted(NAMES));
       expect(of(tn.tenantId)?.skippedNameTaken).toEqual([]);
-      expect((await rolesOf(tn.tenantId)).size).toBe(6);
+      expect((await rolesOf(tn.tenantId)).size).toBe(NAMES.length);
     }
     expect(of(taken.tenantId)?.skippedNameTaken).toEqual(['Doctor']);
     expect((await rolesOf(taken.tenantId)).get('Doctor')?.permissions).toEqual(['locations.view']); // untouched
-    expect((await rolesOf(taken.tenantId)).size).toBe(6);
+    expect((await rolesOf(taken.tenantId)).size).toBe(NAMES.length);
     // the offboarding tenant was not in the list, so nothing was written there
     expect(await roleCount(offboarding.tenantId)).toBe(0);
 

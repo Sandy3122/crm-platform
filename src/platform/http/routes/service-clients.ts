@@ -444,6 +444,7 @@ function adminRoutes(app: FastifyInstance, deps: Parameters<typeof registerServi
   // the escalation rule and its mirror (roles.ts, audited denials). A client is a key, not a person: only the tenant and
   // Location scopes (it treats nobody), and never the locked Tenant admin role or a role holding a permission in
   // CLIENT_FORBIDDEN_PERMISSIONS (owner decision 2026-12-21; 400 `admin_role`). A disabled client may only lose roles.
+  // A role holding a field-visibility tier is refused in roles.ts (M12-25; 403, audited).
   app.put<{ Params: { id: string }; Body: GrantsBody }>(
     `${BASE}/:id/grants`,
     {

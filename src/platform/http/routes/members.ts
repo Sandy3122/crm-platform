@@ -33,6 +33,7 @@ import {
   ROLE_SWITCH_PERMISSIONS,
   removePermissionFromRole,
   replaceAssignments,
+  roleMarks,
   takeAwayDecision,
   wouldRemoveLastAdmin,
 } from '../../policy/index.ts';
@@ -57,13 +58,15 @@ const permissionSchema = {
 
 const roleSchema = {
   type: 'object',
-  required: ['id', 'name', 'permissions', 'member_count', 'is_system'],
+  required: ['id', 'name', 'permissions', 'member_count', 'is_system', 'for_programs', 'client_allowed'],
   properties: {
     id: { type: 'string' },
     name: { type: 'string' },
     permissions: { type: 'array', items: permissionSchema },
     member_count: { type: 'integer' },
     is_system: { type: 'boolean' },
+    for_programs: { type: 'boolean' },
+    client_allowed: { type: 'boolean' },
   },
 } as const;
 
@@ -274,6 +277,10 @@ export function registerMemberRoutes(
         .sort((a, b) => a.key.localeCompare(b.key)),
       member_count: countOf.get(r.id) ?? 0,
       is_system: r.is_system,
+      ...roleMarks(
+        r,
+        held.filter((h) => h.role_id === r.id).map((h) => h.permission),
+      ),
     }));
   }
 

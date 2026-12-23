@@ -18,11 +18,13 @@
 // erased after the export: none of its lead, referrer, deal party, task, conversation or attendee rows come back.
 // Not covered: message bodies (not exported), booking resource links and occupancy, a real bucket, more than one batch
 // of 500 rows (part 1 covers the batch loop).
+
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildPermissionCatalogue } from '../src/app/compose.ts';
 import {
   RESTORE_REBUILDS,
   registerRestoreRebuildKinds,
@@ -38,7 +40,7 @@ import type { ExportManifest } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys, removeMembership } from '../src/platform/identity/index.ts';
 import { isUuid, uuidv7 } from '../src/platform/ids.ts';
-import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
+import { ensureRoleTemplates, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
   applyDataMigration,
   callListLines,
@@ -721,6 +723,64 @@ describe('the call list: restored bookings get no reminder (M11-18, PADR-058 D 4
     const report = await restoreTenant(deps(), input);
     expect(report.perEntity.booking_attendees).toBe(0);
     expect(report.callList?.map((b) => b.bookingId)).toEqual([seatLost, whole]);
+  });
+});
+
+// ====================================================================================================================
+describe('the ready role "Partner program" on a move and a restore (M12-25)', () => {
+  it("the target keeps its own role and rights: the source's wider one of the same name is left out, and its rights reach no role", async () => {
+    const s = await world('partner');
+    const target = await emptyTarget('partner');
+    for (const x of [s, target])
+      await ensureRoleTemplates(t.db, { tenantId: x.tenantId, catalogue: buildPermissionCatalogue() });
+    const partner = async (tenantId: string) =>
+      (
+        await root.query(
+          `select r.id::text, array_agg(p.permission order by p.permission) as rights
+             from iam.role r join iam.role_permission p on p.tenant_id = r.tenant_id and p.role_id = r.id
+            where r.tenant_id = $1 and r.name = 'Partner program' group by r.id`,
+          [tenantId],
+        )
+      ).rows as { id: string; rights: string[] }[];
+    const before = await partner(target.tenantId);
+    expect(before).toHaveLength(1);
+    await root.query(
+      "insert into iam.role_permission (tenant_id, role_id, permission) values ($1, $2, 'contacts.manage')",
+      [s.tenantId, (await partner(s.tenantId))[0]?.id],
+    );
+    const { id } = await takeExport({ tenantId: s.tenantId, membershipId: s.membershipId });
+    await maintenance(s.tenantId);
+    await maintenance(target.tenantId);
+    await move(s, id, target.tenantId);
+    expect(await partner(target.tenantId)).toEqual(before);
+  });
+
+  it('in place: a person who once held it is left without it and listed for review; the rest of the load goes on', async () => {
+    const s = await world('partner-person');
+    await ensureRoleTemplates(t.db, { tenantId: s.tenantId, catalogue: buildPermissionCatalogue() });
+    // straight in the database, as no route gives it to a person
+    const give = async (roleName: string) => {
+      const { membershipId } = await addStaffMember(t.db, keys, {
+        tenantId: s.tenantId,
+        email: `restore-full-programs-${++seq}@example.invalid`,
+      });
+      await root.query(
+        `insert into iam.role_assignment (tenant_id, role_id, membership_id, scope_type)
+         select tenant_id, id, $2, 'tenant' from iam.role where tenant_id = $1 and name = $3`,
+        [s.tenantId, membershipId, roleName],
+      );
+      return { membershipId, assignment: (await assignmentsOf(s.tenantId, membershipId))[0] as string };
+    };
+    const [program, desk] = [await give('Partner program'), await give('Front desk')];
+    const { id } = await takeExport({ tenantId: s.tenantId, membershipId: s.membershipId });
+    await wipe.query('delete from iam.role_assignment where id = any($1)', [
+      [program.assignment, desk.assignment],
+    ]);
+    await maintenance(s.tenantId);
+    const report = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
+    expect(await assignmentsOf(s.tenantId, desk.membershipId)).toEqual([desk.assignment]);
+    expect(await assignmentsOf(s.tenantId, program.membershipId)).toEqual([]);
+    expect(report.heldForReview.role_assignments).toEqual([program.assignment]);
   });
 });
 

@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-23 (M11 released; M12 in progress, 23 of 31 build tasks done).
+Last updated: 2026-12-23 (M11 released; M12 in progress, 27 of 34 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 23 of 31 build tasks done (M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
+M12 is in progress: 27 of 34 build tasks done (M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -75,14 +75,17 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-12b | Webhook endpoints: tables, permission, keys, routes | B | Done 2026-12-23 |
 | M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | Done 2026-12-23 (proof A3 re-run recorded) |
 | M12-14 | Webhook history, replay, test ping | B | Done 2026-12-23 |
-| M12-15 | Settings screen for webhooks and partner usage | B | To do |
+| M12-15 | Settings screen for webhooks and partner usage | B | Done 2026-12-23; the bundle fits (557.8 of 560 kB) but only 2 kB is left, and the start page loads about 7 kB more |
 | M12-16 | Usage per partner, deprecation notices | D | Done 2026-12-23 |
 | M12-17 | Partner API test list: map it and fill the gaps | D | Done 2026-12-23; two points wait for M12-20 and M15 |
 | M12-18 | API docs, style guide, partner guides, changelog | D | Done 2026-12-23 |
 | M12-19 | Sandbox clinic per partner | C | Done 2026-12-23 |
 | M12-21 | Erasing a person also clears raw and queued WhatsApp messages; raw messages are cleared after 30 days (privacy, built early) | C | Done |
 | M12-22 | The background worker keeps running when the database refuses one result (found in a review) | B | Done 2026-12-23 |
-| M12-25 | Settings screen to register a partner's program; also the missing rights for the change feed and webhooks (needed before the first real partner) | B | To do |
+| M12-24 | Background work starts on time again after a large backlog, and a worker that cannot take work says so | B | Done 2026-12-23 |
+| M12-25 | A ready role for partner programs, so a partner can use the change feed and webhooks | B | Done 2026-12-23 |
+| M12-25b | Settings: list of a partner's programs, stop an old key, disable (the registering form waits: M12-25c) | B | Done 2026-12-23 in a smaller cut. Registering, a new key and a role are done with our program until M12-25c |
+| M12-25c | Register a partner's program on the screen (needs room in the page-size limit) | B | To do; waits for the owner's answer on the 560 kB limit |
 | M12-20 | Exit: partner test end to end, proofs, review, release | — | To do |
 
 M11, the last released milestone: task file `docs/build/TASKS-M11.md`, close note `docs/status/M11-CLOSE.md`.
@@ -103,7 +106,9 @@ owner's settings.
 | The written note of an emergency access is not in the export | It can hold health information, so it is named as left out before a clinic is deleted. Recommended: accept | Owner |
 | How long to keep raw Meta lead ads and website form entries | WhatsApp messages are cleared after 30 days (owner, 2026-12-22); these two are kept for good today. Recommended: 30 days | Owner |
 | First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store | Owner |
-| No clinic can give a partner the right to the change feed or webhooks yet, and registering a partner needs a command line | A partner can read and write records, but not sync or get webhooks, until M12-25 is built | Build |
+| Registering a partner's program needs a command line | A clinic without somebody who can use one has no safe way until the form is on the screen (M12-25c, which waits for the owner's answer on the 560 kB limit) | Owner, then build |
+| Give older clinics and sandboxes the role "Partner program" | Run `tools/ops/backfill-role-templates.ts` once, dry run first (`docs/runbooks/partner-sandbox.md` section 6) | Operator, after the deployment |
+| May a partner see Deals and tasks, and may a program ever see sensitive, health or clinical fields? | Both are closed today by the coordinator's choice, not the owner's. Recommended: keep the second closed for good; open the first when amounts and free text have rights of their own | Owner |
 | Call limits per plan are not built; plan 2's higher number is used nowhere | Build it or take the number out of the plan | Owner |
 | Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |

@@ -8,6 +8,7 @@
 // two writes queue a delivery for the worker, which checks the address, signs and keeps the endpoint's rate as always.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../../clock/index.ts';
+import { type FeedRules, typesWithViewRight } from '../../feed/index.ts';
 import { isUuid } from '../../ids.ts';
 import {
   getWebhookDelivery,
@@ -17,6 +18,7 @@ import {
   pingWebhookEndpoint,
   replayWebhookDelivery,
   type SendAnswer,
+  type ViewTypes,
   WEBHOOK_DELIVERY_STATES,
   type WebhookActor,
   type WebhookDeliveryState,
@@ -91,9 +93,16 @@ type Listing = OnEndpoint & {
 
 export function registerWebhookDeliveryRoutes(
   app: FastifyInstance,
-  deps: { pipeline: Pipeline; clock: Clock; limiter: RateLimiter; registry: WorkRegistry },
+  deps: {
+    pipeline: Pipeline;
+    clock: Clock;
+    limiter: RateLimiter;
+    registry: WorkRegistry;
+    /** who may view which record type: the rules of the feed */
+    rules: Partial<FeedRules>;
+  },
 ): void {
-  const { pipeline, clock, limiter } = deps;
+  const { pipeline, clock, limiter, rules } = deps;
 
   async function caller(p: PipelineContext, req: FastifyRequest): Promise<WebhookActor> {
     await p.access.require('webhooks.manage');
@@ -103,6 +112,10 @@ export function registerWebhookDeliveryRoutes(
     if (x === null) throw new ProblemError('not_found');
     return x;
   };
+
+  /** A client learns nothing of the types it has no view right of, not even a count; staff who manage webhooks see every delivery. */
+  const viewTypes = async (p: PipelineContext): Promise<ViewTypes> =>
+    p.principal.kind === 'service_client' ? typesWithViewRight(rules, await p.access.grants()) : null;
 
   /** Reads of an endpoint the caller may see. */
   const read = <T>(
@@ -127,7 +140,8 @@ export function registerWebhookDeliveryRoutes(
       const actor = await caller(p, req);
       const cur = found(await lockEndpoint(p.tx, actor, req.params.id.toLowerCase(), clock.now()));
       // only what exists takes from the tenant's limit; an unknown id costs the caller's own request limit, as everywhere
-      if (deliveryId !== undefined) found(await getWebhookDelivery(p.tx, cur.id, deliveryId));
+      if (deliveryId !== undefined)
+        found(await getWebhookDelivery(p.tx, cur.id, deliveryId, await viewTypes(p)));
       limiter.webhookAsked(deliveryId === undefined ? 'ping' : 'replay', p.tx.tenantId, cur.id);
       const r = found(await fn(p, actor, cur));
       if (!r.ok) throw bad(REFUSED_FIELD[r.code], r.code);
@@ -139,7 +153,7 @@ export function registerWebhookDeliveryRoutes(
     { schema: { response: { 200: all(healthFields) } } },
     async (req, reply) => {
       reply.header('cache-control', 'no-store');
-      return read(req, (p, id) => webhookEndpointHealth(p.tx, id, clock.now()));
+      return read(req, async (p, id) => webhookEndpointHealth(p.tx, id, clock.now(), await viewTypes(p)));
     },
   );
 
@@ -164,7 +178,12 @@ export function registerWebhookDeliveryRoutes(
       return read(req, async (p, id) => {
         const { state, cursor, limit = DEFAULT_LIMIT } = req.query;
         const before = cursor === undefined ? undefined : decodeCursor(cursor);
-        const { deliveries, more } = await listWebhookDeliveries(p.tx, id, { state, before, limit });
+        const { deliveries, more } = await listWebhookDeliveries(p.tx, id, {
+          state,
+          before,
+          limit,
+          viewTypes: await viewTypes(p),
+        });
         const last = deliveries.at(-1);
         return { data: deliveries, next_cursor: more && last ? encodeCursor(last.id) : null };
       });
@@ -177,7 +196,7 @@ export function registerWebhookDeliveryRoutes(
     async (req, reply) => {
       reply.header('cache-control', 'no-store');
       return read(req, async (p, id) =>
-        found(await getWebhookDelivery(p.tx, id, req.params.delivery_id.toLowerCase())),
+        found(await getWebhookDelivery(p.tx, id, req.params.delivery_id.toLowerCase(), await viewTypes(p))),
       );
     },
   );

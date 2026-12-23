@@ -54,6 +54,7 @@ export {
   type BackfillResult,
   backfillRoleTemplates,
   ensureRoleTemplates,
+  PROGRAM_ROLE_NAMES,
   ROLE_TEMPLATES,
   type RoleTemplate,
   type RoleTemplatesResult,
@@ -68,6 +69,7 @@ export {
   type RoleDecision,
   removePermissionFromRole,
   replaceAssignments,
+  roleMarks,
   takeAwayDecision,
   wouldRemoveLastAdmin,
 } from './roles.ts';

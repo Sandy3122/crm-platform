@@ -79,13 +79,14 @@ const made = async (id: string) =>
       `select (select kind || '/' || state from platform.tenant where id = $1) as tenant,
               (select count(*)::int from iam.membership where tenant_id = $1) as people,
               (select count(*)::int from iam.role_assignment where tenant_id = $1) as admins,
+              (select count(*)::int from iam.role where tenant_id = $1 and name = 'Partner program') as partner_roles,
               (select count(*)::int from contact.contact where tenant_id = $1) as contacts,
               (select count(*)::int from platform.audit_log where tenant_id = $1 and action = 'tenant.provisioned') as rows`,
       [id],
     )
   ).rows[0];
-const WHOLE = { tenant: 'sandbox/active', people: 1, admins: 1, contacts: 6, rows: 1 };
-const NOTHING = { tenant: null, people: 0, admins: 0, contacts: 0, rows: 0 };
+const WHOLE = { tenant: 'sandbox/active', people: 1, admins: 1, partner_roles: 1, contacts: 6, rows: 1 };
+const NOTHING = { tenant: null, people: 0, admins: 0, partner_roles: 0, contacts: 0, rows: 0 };
 
 describe('ops:create-sandbox', () => {
   it('a dry run writes nothing; the run makes it whole; a repeat changes nothing; the next number is another tenant', async () => {

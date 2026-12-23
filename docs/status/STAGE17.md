@@ -1232,9 +1232,9 @@ Owner decisions recorded:
     changelog (`npm run api:changelog`). Open for the owner: the public address of the documentation; a placeholder stands in
     `docs/api/README.md`. Two rounds of independent review: the findings are fixed, except the owner's item below.
     The last commits, which moved and hardened the tool named next, were not reviewed again. There is no screen to register a service client: an administrator
-    runs our own `tools/ops/register-client.mjs` (never handed to a partner) until the new task M12-25 is built (coordinator's choice of 2026-12-23, not an owner's answer).
-    **Found:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, so the feed and webhooks cannot be used by a
-    partner before M12-25. **Open finding for the isolation-auditor, older than this task:** `shared` on a phone or e-mail counts held Contacts and Contacts outside
+    runs our own `tools/ops/register-client.mjs` (never handed to a partner) until the screen of M12-25b is built (coordinator's choice of 2026-12-23, not an owner's answer).
+    **Found:** no role a clinic could give to a client held `changes.view` or `webhooks.manage`, so the feed and webhooks could not be used by a
+    partner before M12-25 (item 119). **Open finding for the isolation-auditor, older than this task:** `shared` on a phone or e-mail counts held Contacts and Contacts outside
     the caller's Locations too, so a client limited to a Location learns one bit (somebody else has this number) about records it cannot see
     (`listContactPoints`, `src/modules/contact/commands.ts`). Owner: limits per plan (PADR-013, 022) are not built. Owner's yes wanted before the first
     partner: seven lines in `api/oasdiff-ignore.txt`, so that the contract may say `keys` can be empty (`docs/build/TASKS-M12.md`, item 6). Recommended: yes.
@@ -1259,7 +1259,27 @@ Owner decisions recorded:
     "not sent"), entries only the other clinic of a move has are named and must be accepted, and a Meta lead that is here makes no second Lead. Taken in with M12-02e: the first opening asks about the
     number and the Page first and then about the entries, with one list that says which leads come by themselves.
     Open, in M12-02c: the first lead sweep after an opening must look back from the opening, not from its own run; until then the operator checks each lead of the list.
-118. **M12-06a in review (branch `m12-06a-export-booking-settings-access`; no migration).** The export (format 5) also holds the doctor, room and slot of
+118. **M12-15 done 2026-12-23 (branch `m12-15-webhook-settings-screen-2`, no migration; ui-reviewer review passed).** Settings > Developers has two new screens: Webhooks (add and edit,
+    the key shown once, health, 30 days of deliveries, test message, replay of one dead delivery, new key, enable again, delete) and API usage (per client and day, errors in plain words, deprecation notice).
+    All JavaScript is 557.8 kB of the 560 kB limit (entry 91.4 kB); the limit and the measuring were not changed. To fit, `vite.config.ts` has one chunk group for small shared modules. **The price:** the start page's real first
+    load grows by about 7 kB (242.4 to 249.8 kB), the team page by about 10 kB, and only 2.2 kB of the 560 kB is left, so M12-25b (a new screen) needs room. **For the owner (a proposal, not built):** check the real first load
+    of the start page instead of the entry file. Recommended: yes, before M12-25b.
+119. **M12-25 done 2026-12-23 (branch `m12-25-partner-role-and-client-screen-2`, no migration; isolation audit and its re-check passed).** Split: the
+    screen is the new task M12-25b, and M12-20 waits for both. A clinic can give a partner's program the ready role "Partner program": it reads Contacts,
+    Companies, Inquiries, conversations (never a message text) and the feed, keeps its own webhook endpoints and changes nothing. The coordinator's choices, not the
+    owner's: no Deals and no tasks; a program is not given a role with sensitive, health or clinical fields, and such a field is not switched on for a role it holds (one given earlier stays until it is taken away); a person never gets this
+    role. The role is known by its name: a route that renames roles needs a column first. A client is no longer told how many changes of a hidden record type there were. After the
+    release an operator gives the role to older clinics once (`docs/runbooks/partner-sandbox.md` section 6).
+120. **M12-24 done 2026-12-23 (branch `m12-24-queue-late-start-2`, no migration; isolation audit and independent review passed).** A cause of late starts found while looking into proof A3: after a
+    backlog PostgreSQL compiled the claim query on every run (500 to 761 ms instead of 5 to 23 ms, idle machine). Now off for the dispatcher. A
+    claim round that fails is logged (`work.poll_failed`) and counted. The A3 failures first reported were not traced to it, and A3 still
+    failed once in 6 runs with JIT off: its limits are unchanged. Second likely cause: 2 jobs at a time for one clinic, and the wait after
+    an empty round. That one is a proposal for the owner (`docs/build/TASKS-M12.md`, "Needs the owner's yes", item 7).
+    Also for the owner (not built, in the task entry): proof A1 takes most of a test run, because the isolation gate asks the database 9,933 small questions one by one.
+121. **M12-25b done 2026-12-23 in a smaller cut (branch `m12-25b-api-clients-screen`, no migration; ui-reviewer: ready; isolation-auditor: safe to merge).** Settings > Developers > API clients (the old API usage page) lists the partners' clients with their state, and a client's page
+    shows its id, key and roles ("No role yet" when it has none) and has "Stop the old key now" and "Disable", each with its question. Team and the invite form never offer the program role. `GET /v1/roles` marks each role `for_programs` and `client_allowed`.
+    **The registering form is not on the screen:** the full form measured 562.39 kB of the 560 kB (+4.68 kB), so it waits on the local branch `m12-25b-full-form` as the new task M12-25c. Registering, a new key and a role are given with `tools/ops/register-client.mjs` (`ACTION=new-key`, `ACTION=change-role`; also to a client that has no role); the client keeps its id and webhooks. All JavaScript is 559.51 kB of 560 kB; the limit and the measuring were not changed. M12-25c waits for the owner's answer on the 560 kB limit (the coordinator chose the smaller cut; the owner has not decided).
+122. **M12-06a in review (branch `m12-06a-export-booking-settings-access`; no migration).** The export (format 5) also holds the doctor, room and slot of
     each visit, hours and rules, the settings, and who had emergency or operator access. A load brings a visit back together with its slot, never makes
     the sign-in rule or the IP list looser, and never loads an old access. A visit whose time was given away meanwhile is kept, marked and listed.
-    Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (item 7 in the task file).
+    Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 9 to 11 in the task file).

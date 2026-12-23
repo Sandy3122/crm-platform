@@ -31,8 +31,8 @@ npm run ops:create-sandbox -- --operator <your handle> --ticket <OPS-1234> --par
 ```
 
 Type the partner's address on standard input. This is a dry run. Run it again with `--yes` to make the sandbox. It prints the
-tenant id. The partner signs in with an e-mailed code and sees the notice "This is a sandbox" on every page. **There is no screen for
-registering a service client yet** (M12-25). Section 5 says how it is done today.
+tenant id. The partner signs in with an e-mailed code and sees the notice "This is a sandbox" on every page. The partner's administrator
+registers the service client with our program (section 5); the screen lists it and can disable it.
 
 | Exit | Meaning | What to do |
 |---|---|---|
@@ -52,15 +52,21 @@ A sandbox is not emptied. The partner gets a new one, and the old one is offboar
 3. Offboard the old one with `offboard-tenant.md`. Its clients are refused from the freeze on. The normal wait before the
    deletion applies to a sandbox too.
 
-## 5. Register a service client (until the screen of M12-25 exists)
+## 5. Register a service client
 
 **Who:** the first admin of the sandbox, or a clinic's administrator with the role "Tenant admin". **Never you.** An operator's access is
 read-only and cannot register a client. Never ask an administrator for a sign-in code, an authenticator code or a session cookie, and
 never tell them to copy a cookie out of a browser. Whoever asks for that, also in our name, is an attacker.
 
-There is one safe way today: the administrator runs our small program on their own computer. It signs in as them, holds the
-session in memory only, and signs out at the end. It needs somebody who can use a command line. **For a clinic that has nobody like
-that there is no safe way today: wait for M12-25.** Do not register a client at a real clinic before M12-25 is done.
+There is one safe way today: the administrator runs our small program on their own computer. It signs in as them, holds the session in memory
+only, and signs out at the end. It does three jobs: it registers a client with one role, it gives an existing client a new key, and it
+gives it another role (also a client that has none, for example after a failed second call). It needs somebody who can use a command line.
+**For a clinic that has nobody like that there is no safe way today: wait for the form on the screen (M12-25c).** Do not register a client
+at a real clinic before that, or before such a person is there.
+
+On the screen (Settings, Developers, API clients) the administrator sees each client with its state, its roles ("No role yet" when it has none:
+it can do nothing then) and, on the client's page, **"Stop the old key now"** and **"Disable"** (final: its webhooks stop too). These two are
+there because they are urgent when a key leaks; neither needs a second factor.
 
 What you do:
 
@@ -77,8 +83,11 @@ What the administrator does, with Node.js 22 or later (the `API_URL` line is for
 
    ```
    API_URL=https://api.example.com CRM_API_HOST=api.example.com PUBLIC_KEY_FILE=client-public.json CLIENT_NAME="Calendar bridge" \
-     PURPOSE="Reads Contacts for the calendar" ROLE="Front desk" node register-client.mjs
+     PURPOSE="Reads Contacts for the calendar" ROLE="Partner program" node register-client.mjs
    ```
+
+   "Partner program" is the ready role for programs: it reads Contacts, Companies, Inquiries, conversations and the change feed, and keeps
+   the client's own webhook endpoints. It opens no Deals, tasks or bookings and changes nothing. It cannot be given to a person.
 
    It talks only to this computer and to the host in `CRM_API_HOST`. `--other-host` switches that off: only for our own tests.
 3. Compare the printed address with the one you got from us, and type `yes`. Then type the e-mail address, the code from the e-mail, and the code of the authenticator app. The codes are
@@ -101,6 +110,23 @@ its `csrf_token` in the header `X-CSRF-Token`:
 | `PUT /v1/service-clients/{id}/grants` | `role_assignments`: one entry with `role_id` and `scope_type` `tenant` |
 | `POST /v1/auth/logout` | none |
 
+**A new key, or another role, for a client that exists** (a lost or leaked key; a role that was wrong). The same program, the same steps and the same
+rules (the sign-in, the second factor, the question before it changes anything), with `ACTION` and the client's id (`sc1.…`, from the partner or the page):
+
+```
+ACTION=new-key CLIENT=sc1.… PUBLIC_KEY_FILE=client-public.json API_URL=… CRM_API_HOST=… node register-client.mjs
+ACTION=change-role CLIENT=sc1.… ROLE="Partner program" [LOCATION=… | WIDEN=yes] API_URL=… CRM_API_HOST=… node register-client.mjs
+```
+
+`new-key` calls `GET /v1/service-clients`, `GET /v1/service-clients/{id}` and `POST /v1/service-clients/{id}/rotate-key` (If-Match). The old key keeps working for
+24 hours, as on the route; a second change inside that time is refused with `key_overlap_active`. For a key that was leaked, end the old key at once on the
+client's page ("Stop the old key now"). `change-role` calls `GET /v1/roles`, `GET /v1/service-clients/{id}/grants` (twice: before the question and again just before the change; it stops if the
+roles changed in between), `GET /v1/locations` and `PUT /v1/service-clients/{id}/grants`. It names the client, shows every role it has now with its place
+(the Location by name), the one it will have, and which roles go away. **A client that is limited to Locations keeps that:** without a choice the program
+refuses and changes nothing. `LOCATION=<id or name>` gives the role at that one Location only. `WIDEN=yes` (only that word) gives the role for the whole clinic;
+the question then says that the client gets access to ALL locations. A person without the right to manage service clients gets `403 forbidden` and nothing changes.
+The client keeps its id and its webhooks.
+
 | It prints | Meaning |
 |---|---|
 | `401 unauthenticated` | a wrong or old code, or no staff member with that address |
@@ -111,7 +137,30 @@ its `csrf_token` in the header `X-CSRF-Token`:
 | `400 invalid_jwk` | the file is not a usable public key |
 | `400 bad_request` with `admin_role` | that role can never go to a client. The new client was disabled again |
 
-**What a client cannot get today:** no ready role holds `changes.view` or `webhooks.manage`, and there is no route or screen to make a
-role. So a partner can call the API, but the change feed and webhooks answer 403. Tell the partner before they start.
+**What the role gives:** the ready role "Partner program" holds the change feed and the client's own webhook endpoints. It opens no Deals or tasks, and a Location-only client cannot add a webhook endpoint itself (see below).
 
 `test/ops-register-client.test.ts` runs these steps against a sandbox made by `ops:create-sandbox`'s own code.
+
+**One Location only.** The program gives the role for the whole clinic. A client with the role for single Locations cannot add a webhook endpoint
+itself; a staff member with `webhooks.manage` for the whole clinic does it (`POST /v1/webhook-endpoints` with `service_client_id`).
+
+## 6. Once after the release: the role "Partner program" in older clinics
+
+New clinics and sandboxes get the role when they are made. Those made before M12-25 get it from an operator, once, after the release is
+deployed and its worker has started:
+
+```
+node tools/ops/backfill-role-templates.ts --operator <your handle> --ticket <OPS-1234>
+node tools/ops/backfill-role-templates.ts --operator <your handle> --ticket <OPS-1234> --yes
+```
+
+The first is a dry run: read the list for each clinic before the second. The command also adds every other ready role or later right that an
+older clinic lacks. It can be repeated. A role with the same name that a clinic made itself is not changed: it is reported as one that
+differs, with the number of people who hold it. Look at it by hand before a partner gets it, and do not rename it in the database: the
+system knows this role by its name.
+
+**A plain "403 forbidden" when an administrator changes the roles of a staff member** can mean this role. "Partner program" is for programs, so it is
+refused for a person, also when it is the clinic's own role of that name, and also when the person already holds it and the change keeps it. Take
+that role away from the person first (this works), then make the other change. If the clinic needs a role of its own with those rights for its staff,
+tell engineering: there is no screen that makes or renames one. The same 403 also means that the administrator does not hold every right of
+the role they give or take away. Every refusal is in the clinic's audit log as `access.escalation_denied`.
