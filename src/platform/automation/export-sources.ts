@@ -137,6 +137,7 @@ function workflowSink(): RestoreSink {
       return {
         ...loaded,
         inserted: loaded.inserted + gaveWay.length,
+        present: loaded.present - gaveWay.length, // they have the id of the export's row by now
         ids: [...(loaded.ids ?? []), ...gaveWay],
         ...(ids.length > 0 ? { attention: { workflow_role_missing: { count: ids.length, ids } } } : {}),
       };
