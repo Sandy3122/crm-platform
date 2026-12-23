@@ -406,12 +406,14 @@ async function arrive(w: Pick<World, 'tenantId'>, ...appointments: UniteAppointm
 }
 async function live(hours: number): Promise<void> {
   // one call at a time per connection: a window that found the turn taken tries again soon. In steps of half an hour only, all
-  // windows are due together each time and one of them can lose for hours, so each half hour ends in short steps
+  // windows are due together each time and one of them can lose for hours, so a half hour ends in short steps (in a long wait
+  // only in its first and last four hours: that is where something is expected)
   const SHORT = 60_000;
   for (let i = 0; i < hours * 2; i++) {
-    clock.advance(HOUR / 2 - 5 * SHORT);
+    const short = i < 8 || i >= hours * 2 - 8 ? 5 : 0;
+    clock.advance(HOUR / 2 - short * SHORT);
     await drain();
-    for (let k = 0; k < 5; k++) {
+    for (let k = 0; k < short; k++) {
       clock.advance(SHORT);
       await drain();
     }
