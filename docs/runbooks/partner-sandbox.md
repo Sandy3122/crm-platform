@@ -31,8 +31,8 @@ npm run ops:create-sandbox -- --operator <your handle> --ticket <OPS-1234> --par
 ```
 
 Type the partner's address on standard input. This is a dry run. Run it again with `--yes` to make the sandbox. It prints the
-tenant id. The partner signs in with an e-mailed code and sees the notice "This is a sandbox" on every page. **There is no screen for
-registering a service client yet** (M12-25b). Section 5 says how it is done today.
+tenant id. The partner signs in with an e-mailed code and sees the notice "This is a sandbox" on every page. The partner's administrator
+registers the service client on the screen Settings, Developers, API clients (section 5).
 
 | Exit | Meaning | What to do |
 |---|---|---|
@@ -52,15 +52,22 @@ A sandbox is not emptied. The partner gets a new one, and the old one is offboar
 3. Offboard the old one with `offboard-tenant.md`. Its clients are refused from the freeze on. The normal wait before the
    deletion applies to a sandbox too.
 
-## 5. Register a service client (until the screen of M12-25b exists)
+## 5. Register a service client
 
 **Who:** the first admin of the sandbox, or a clinic's administrator with the role "Tenant admin". **Never you.** An operator's access is
 read-only and cannot register a client. Never ask an administrator for a sign-in code, an authenticator code or a session cookie, and
 never tell them to copy a cookie out of a browser. Whoever asks for that, also in our name, is an attacker.
 
-There is one safe way today: the administrator runs our small program on their own computer. It signs in as them, holds the
-session in memory only, and signs out at the end. It needs somebody who can use a command line. **For a clinic that has nobody like
-that there is no safe way today: wait for M12-25b.** Do not register a client at a real clinic before M12-25b is done.
+**The normal way is the screen.** The administrator opens Settings, Developers, API clients, presses "Register client", pastes the partner's
+public key (a private key is refused before it is sent), picks the role (the ready role "Partner program" is the first) and where it applies, and
+presses the button. A second factor verified in the last 10 minutes is needed (Settings, Account, Second factor). The page then shows the client id: send
+it to the partner. If the role could not be given, the page says "No role yet" and offers "Give role": the client can do nothing until then. On the client's
+page the administrator can stop an old key at once ("Stop the old key now") and disable the client ("Disable": final, its webhooks stop too).
+A new key and a change of role are not on the screen yet: register a new client with the new key (or the other role) and disable the old one;
+add the webhooks again, because they belong to one client.
+
+**The program below is the fallback** for a case the screen cannot do (it is the only way before the screen is deployed): the administrator runs our small
+program on their own computer. It signs in as them, holds the session in memory only, and signs out at the end. It needs somebody who can use a command line.
 
 What you do:
 
@@ -114,8 +121,7 @@ its `csrf_token` in the header `X-CSRF-Token`:
 | `400 invalid_jwk` | the file is not a usable public key |
 | `400 bad_request` with `admin_role` | that role can never go to a client. The new client was disabled again |
 
-**What a client cannot get today:** no ready role holds `changes.view` or `webhooks.manage`, and there is no route or screen to make a
-role. So a partner can call the API, but the change feed and webhooks answer 403. Tell the partner before they start.
+**What the role gives:** the ready role "Partner program" holds the change feed and the client's own webhook endpoints. It opens no Deals or tasks, and a Location-only client cannot add a webhook endpoint itself (see below).
 
 `test/ops-register-client.test.ts` runs these steps against a sandbox made by `ops:create-sandbox`'s own code.
 
