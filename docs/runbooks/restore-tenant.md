@@ -68,8 +68,18 @@ Without `--confirm` it checks everything and prints how many records it would lo
   Pictures and voice notes are not in an export: those messages come back without a text.
 - After a move the old WhatsApp number stays as a removed connection that only holds the history. Connect the number again as a new one. Whoever
   said STOP on the old number still gets no marketing.
+- **Received but not yet processed.** Every run prints how many messages and leads the clinic had received and not processed when the export was
+  made. They are not in it, and one may be a STOP. A move refuses to load (`messages_waiting`) until you add `--accept-waiting-left-behind`.
+  Better: let the old clinic process them first and make a new export. "Not known" means an older export that did not count them.
+- **Erased people:** the run prints how many records it left out because their sender was erased. Together with the loaded ones they fit the export.
+- `export_too_large`: more than 500,000 rows. Do the dry run **before** you start the maintenance: it says this first. Use a host with about 3 GB of
+  memory per million rows and run `NODE_OPTIONS=--max-old-space-size=<MB> npm run ops:restore-tenant -- ... --max-rows <n>`.
 - `fingerprint_key_missing`: this clinic erased people, and the host does not have the key that recognises their numbers
-  (`CRM_ERASURE_FINGERPRINT_KEY`, the same as the API's). Set it and run the same command again. Never use another key: erased people would come back.
+  (`CRM_ERASURE_FINGERPRINT_KEY`, the same as the API's). Set it and run the same command again. Never use another key.
+- `fingerprint_key_wrong`: the key on this host is not the one that made this clinic's fingerprints. Nothing was loaded with it. Set the right key. If you
+  are sure it is the right one, ask a developer: an erasure from before the check existed looks the same.
+- People erased before fingerprints existed are known only by their contact id, not by their number: a thread without a contact can come back. Check by hand
+  when the clinic had such erasures.
 - `this export does not hold`: the export was made before the system exported these. Nothing of them was loaded.
 
 ## 3. The call list (patient safety: do not skip)

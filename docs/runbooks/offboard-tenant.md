@@ -9,7 +9,7 @@ Every command is a dry run (it only shows where the tenant stands) until you add
 - The clinic's owner, in writing, through a support ticket (`OPS-1234`). Check the request against the contact in the
   operations register, never only against the ticket.
 - The tenant id, your operator handle and the ticket. For step 3: the Membership id of the clinic admin who receives
-  the export (they must hold export and every field-read right). Run on an operations host with the API's
+  the export (they must hold export, every field-read right and the right to see conversations). Run on an operations host with the API's
   `CRM_DB_*`, file storage and secret store settings.
 
 ## 2. Before the first deploy with this release
@@ -52,7 +52,8 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured
    (`files_unavailable`): without it nobody could say whether files stay behind.
    - **The export is not complete.** It does not hold forms, booking details and some other data (and no messages when it is of format 1 or 2), and this
-     step deletes them for good. Run `delete` without `--confirm` first: it prints the list. The list is
+     step deletes them for good. Pictures and voice notes come without their content, and so does the text of a pressed reply button. Messages
+     and leads not processed yet at the export are not in it: the list says how many, and one may be a STOP. Run `delete` without `--confirm` first: it prints the list. The list is
      made for the export this clinic confirmed: an export from an older release holds less, so its list is longer. Send that list to the clinic
      in the ticket and wait for a written yes. Only then run it with `--accept-data-not-in-export --confirm`;
      without the first flag the command refuses (`export_incomplete`) and deletes nothing. What was accepted is kept in the offboarding record. To continue
