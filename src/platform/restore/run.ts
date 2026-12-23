@@ -874,6 +874,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   let marked = false;
   // counted again now: the old clinic's Page can bring a lead while the load runs
   const leftBehind = move ? await entriesLeft(db, r) : null;
+  // M12-02d: read at the end, behind the mark, so a command that ran between the first look and the mark is named too
   const commands = move ? await db.withTenant(r.source, (tx) => commandsAfterExport(tx, r.exportId)) : null;
   if (runMark) {
     // a move: the source's ledger is read once more after the last batch (the source's ledger cannot be read inside the

@@ -8,14 +8,15 @@ import { TENANT_UNITE_READ, UNITE_RESTORE_READ } from './unite-locations.ts';
 
 const HISTORY = 'a new export is not needed: only its line in the history stays behind';
 const BY_HAND = 'no export holds this: when the new clinic needs it too, run the command there';
+const UNITE = 'the new clinic reads Unite itself in step 5; a Location it cannot read is compared by hand';
 
-/** The audit action of each command. With a note, a new export would not help. */
+/** The audit action of each command. With a note, a new export is not needed. */
 const COMMANDS: Readonly<Record<string, { command: string; note?: string }>> = {
-  [TENANT_UNITE_READ]: { command: 'read-unite' },
+  [TENANT_UNITE_READ]: { command: 'read-unite', note: UNITE },
   // a Location's own row: all there is when the command stopped half-way
-  [UNITE_RESTORE_READ]: { command: 'read-unite' },
+  [UNITE_RESTORE_READ]: { command: 'read-unite', note: UNITE },
   'security.ip_allowlist.cleared_by_operator': { command: 'clear-ip-allowlist' },
-  'operator_access.requested': { command: 'request-operator-access' },
+  'operator_access.requested': { command: 'request-operator-access', note: HISTORY },
   // the new clinic sets up its own
   [REMINDERS_SET_UP]: { command: 'set-up-reminders', note: HISTORY },
   'retention.earlier_erasures_cleared': { command: 'clear-erased-messages', note: HISTORY },
@@ -31,7 +32,7 @@ export interface CommandAfterExport {
   command: string;
   /** its last row, by the clock of the database */
   at: Date;
-  /** why a new export would not help; null: it is needed */
+  /** why a new export is not needed; null: it is */
   note: string | null;
 }
 
@@ -67,7 +68,7 @@ export function commandLines(commands: readonly CommandAfterExport[]): string[] 
     ...commands.map((c) => `  ${c.command}  ${c.at.toISOString()}${c.note === null ? '' : `  (${c.note})`}`),
     ...(lost
       ? [
-          'Make a new export: if the old clinic is already marked as moved, cancel the move first; then open the old clinic, close it again and run export-for-move.',
+          'Make a new export: if the old clinic is already marked as moved, cancel the move first; then open the old clinic, close it again and run export-for-move. After a cancel: set-up-reminders before that opening, and another new tenant for the next move (runbook 1a).',
         ]
       : []),
   ];

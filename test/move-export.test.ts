@@ -24,6 +24,7 @@ import {
   restoreTenant,
 } from '../src/platform/restore/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { clearIpAllowlistAsOperator } from '../src/platform/security/recovery.ts';
 import { commandLines } from '../src/platform/tenancy/after-export.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
@@ -411,11 +412,25 @@ describe('what a move accepts', () => {
     const to = await newTarget('commands');
     expect((await move(w.tenantId, exportId, to, false)).commandsAfterExport).toEqual([]);
     await readUnite(w.tenantId);
-    const named = [{ command: 'read-unite', at: expect.any(Date), note: null }];
+    expect(commandLines((await move(w.tenantId, exportId, to, false)).commandsAfterExport ?? [])).toEqual([
+      expect.stringMatching(/^CHECK: 1 operator command/),
+      expect.stringMatching(/^ {2}read-unite {2}\d{4}-.*Z {2}\(the new clinic reads Unite itself/),
+    ]);
+    // this one the new clinic does not repair, so the way out is printed
+    await clearIpAllowlistAsOperator(t.db, {
+      tenantId: w.tenantId,
+      dryRun: false,
+      correlationId: uuidv7(),
+      ...OPS,
+    });
+    const named = [
+      { command: 'read-unite', at: expect.any(Date), note: expect.any(String) },
+      { command: 'clear-ip-allowlist', at: expect.any(Date), note: null },
+    ];
     const dry = await move(w.tenantId, exportId, to, false);
     expect(dry.commandsAfterExport).toEqual(named);
     expect(commandLines(dry.commandsAfterExport ?? []).join('\n')).toMatch(
-      /^CHECK: 1 operator command.*\n {2}read-unite {2}\d{4}-.*Z\nMake a new export/,
+      /\n {2}clear-ip-allowlist {2}\d{4}-.*Z\nMake a new export/,
     );
     expect((await move(w.tenantId, exportId, to)).commandsAfterExport).toEqual(named);
   });
