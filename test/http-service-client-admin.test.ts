@@ -394,8 +394,13 @@ describe('rotate', () => {
     expect((await mintWith(legacy, legacy.key)).status).toBe(200);
     expect((await auditRows(tenant)).map((r) => r.action)).toEqual(['service_client.key_rotated']);
     // a caller without service_clients.manage is refused on this route (the table of routes below holds every route)
+    const rowBefore = await rowOf(legacy.id);
+    const auditBefore = await auditRows(tenant, '');
     const denied = await rotate(await fresh(tenant, ['locations.view']), legacy.id, makeKey('ES256'), '"x"');
     expect(denied.status).toBe(403);
+    expect((await json(denied)).code).toBe('forbidden');
+    expect(await rowOf(legacy.id)).toEqual(rowBefore);
+    expect(await auditRows(tenant, '')).toEqual(auditBefore);
   });
 
   it('needs If-Match: without it a 428', async () => {
