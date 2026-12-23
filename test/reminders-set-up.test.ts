@@ -1275,9 +1275,10 @@ describe('a moved clinic', () => {
       other,
     ]);
     await root.query("update platform.workflow set status = 'paused' where id = $1", [c.workflowId]);
-    expect(said((await setUp(c.tenantId, { confirm: false })).lines, visit.paused)).toEqual([
-      'call no_reminder_workflow',
-    ]);
+    const none = await setUp(c.tenantId, { confirm: false });
+    expect(said(none.lines, visit.paused)).toEqual(['call no_reminder_workflow']);
+    // a paused automation is resumed one day: its waiting runs end too
+    expect(none.ended).toBe(6);
     await root.query("update platform.workflow set status = 'active' where id = $1", [c.workflowId]);
 
     const r = await setUp(c.tenantId);
