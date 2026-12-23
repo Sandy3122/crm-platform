@@ -1151,3 +1151,7 @@ Owner decisions recorded:
     of records its own GET would answer now. Erased, merged and out-of-scope records go, id only, also to clients limited to a
     Location (owner's yes 3; PADR-099 will record it). One line was added to `api/oasdiff-ignore.txt`. A held record is
     hidden from everyone in the feed; the release of the hold writes an entry. A5 (2) PASS (proof-runner, 5 of 5 runs); A5 as a whole stays PARTIAL.
+104. **M12-17 ready for review 2026-12-23 (branch `m12-17-stage-06-tests`, no migration).** Every point of the Stage 06 test list has
+    its test named in the task entry: 8 were covered, 9 are new, 2 webhook points wait for M12-13 and M12-20, 1 is left out. Two
+    low defects were found and fixed: an erased Contact kept answering 410 on five routes and in a merge after the 35 days, and
+    a percent-encoded path skipped the check for credentials in the query string.
