@@ -30,7 +30,6 @@ import {
   checkLines,
   checkSinks,
   type DataMigrationStep,
-  moveTenant,
   type RestoreReport,
   type RestoreSink,
   restoreTenant,
@@ -49,6 +48,7 @@ import {
 import { createTestDb, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
+import { moveEarlierExport as moveTenant } from './support/move.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
 
 const clock = new TestClock('2026-12-22T09:00:00Z');
