@@ -667,8 +667,8 @@ Tests: E = `test/move-erasures.test.ts` (real export, move, erasure and commands
   410 only for someone who may see every Contact. With a right for some Locations or only as treating doctor: 404, because the ledger knows no Location.
 - [ ] Erasures made in the new clinic itself are kept. (E "the same number erased in both clinics": the later date counts.)
 - [ ] An unknown or different key version is refused. (R "are proven with that key"; E "with a key that is not the one": before the old clinic closes, dry run too.)
-- [ ] Copied fingerprint rows are never counted or shown as persons (PADR-042 amendment 1): the audit row counts `erasure_entries_copied` and
-  `erasure_fingerprint_rows_copied`. (E "twice the same move adds nothing".)
+- [ ] Copied fingerprint rows are never counted or shown as persons (PADR-042 amendment 1): the audit row counts `n_erasure_entries_copied` and
+  `n_erasure_fingerprint_rows_copied`. (E "twice the same move adds nothing".)
 - [ ] Nothing of it appears in an export. (E, the export of the new clinic before the second move.)
 - [ ] No value is stored or logged in clear; the copied rows are append-only and are deleted with the tenant. (E "the whole way out": the number is in no table of the
   new clinic, and the command does not print it; R: no update, no delete; `test/offboarding.test.ts`, the deletion of a moved clinic.)
