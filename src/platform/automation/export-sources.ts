@@ -169,7 +169,11 @@ function pinnedDefinitions(ctx: LoadCtx): (run: Record<string, unknown>) => Pinn
 }
 
 /** One ended run for the clinic's list: the step it stood on and when that was due, by the engine's own rules. */
-function endedRun(run: Record<string, unknown>, pinned: Pinned | undefined, now: Date): EndedRun {
+function endedRun(
+  run: Record<string, unknown>,
+  pinned: Pinned | undefined,
+  now: Date,
+): Omit<EndedRun, 'recordMissing'> {
   const step = pinned?.steps[Number(run.step_index)];
   const after = (from: unknown, ms: number): Date => new Date(new Date(String(from)).getTime() + ms);
   let dueAt: Date | null = null;
@@ -196,6 +200,14 @@ function endedRun(run: Record<string, unknown>, pinned: Pinned | undefined, now:
   };
 }
 
+/** Whether the record a run (`r`) is about is in this tenant. */
+const RECORD_IS_HERE = sql<boolean>`case r.entity_type
+  when 'booking' then exists (select 1 from platform.booking p where p.id = r.entity_id)
+  when 'contact' then exists (select 1 from contact.contact p where p.id = r.entity_id)
+  when 'inquiry' then exists (select 1 from inquiry.inquiry p where p.id = r.entity_id)
+  when 'task' then exists (select 1 from task.task p where p.id = r.entity_id)
+  else true end`;
+
 /** The runs, after the records they are about. See the note at the top of the file for a run that was waiting. */
 function runSink(): RestoreSink {
   const base = tableSink(src('workflow_runs'), {
@@ -211,12 +223,7 @@ function runSink(): RestoreSink {
       when: 'all',
     },
     requires: [{ column: 'workflow_id', table: 'platform.workflow' }],
-    where: sql<boolean>`case r.entity_type
-      when 'booking' then exists (select 1 from platform.booking p where p.id = r.entity_id)
-      when 'contact' then exists (select 1 from contact.contact p where p.id = r.entity_id)
-      when 'inquiry' then exists (select 1 from inquiry.inquiry p where p.id = r.entity_id)
-      when 'task' then exists (select 1 from task.task p where p.id = r.entity_id)
-      else true end`,
+    where: RECORD_IS_HERE,
   });
   return {
     ...base,
@@ -232,20 +239,26 @@ function runSink(): RestoreSink {
         ctx,
       );
       if (waiting.length === 0) return loaded;
-      // read back, not taken from this insert: a second run of a stopped load reports the same
-      const ended = new Set(
-        (
-          await sql<{ id: string }>`
-            select id from platform.workflow_run
-             where id = any(${idsOf(waiting)}::uuid[]) and state = 'exited' and reason = ${RUN_RESTORED}`.execute(
-            tx.db,
-          )
-        ).rows.map((r) => r.id),
-      );
+      // read back, not taken from this insert: a second run of a stopped load reports the same. A run that was left out
+      // (its record or its workflow is not here) is listed too: its next step will not happen either. Not listed: a run the
+      // live clinic has itself, by its id or for the same trigger. An erased person's run never gets here.
+      const found = await sql<{ id: string; here: boolean }>`
+        select r.id, ${RECORD_IS_HERE} as here
+          from jsonb_populate_recordset(null::platform.workflow_run, ${JSON.stringify(waiting)}::jsonb) as r
+          left join platform.workflow_run w on w.id = r.id
+         where (w.state = 'exited' and w.reason = ${RUN_RESTORED})
+            or (w.id is null and not exists (
+                  select 1 from platform.workflow_run o
+                   where o.workflow_id = r.workflow_id and o.workflow_version = r.workflow_version
+                     and o.trigger_event_id = r.trigger_event_id))`.execute(tx.db);
+      const here = new Map(found.rows.map((r) => [r.id, r.here]));
       const definitionOf = pinnedDefinitions(ctx);
       const runs = waiting
-        .filter((r) => ended.has(String(r.id)))
-        .map((r) => endedRun(r, definitionOf(r), ctx.now))
+        .filter((r) => here.has(String(r.id)))
+        .map((r) => ({
+          ...endedRun(r, definitionOf(r), ctx.now),
+          recordMissing: here.get(String(r.id)) === false,
+        }))
         .sort(byDue);
       const attention: Record<string, RestoreAttention> =
         runs.length === 0

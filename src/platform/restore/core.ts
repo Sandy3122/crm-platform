@@ -113,7 +113,7 @@ export interface RestoreAttention {
   runs?: EndedRun[];
 }
 
-/** An automation run that was waiting in the export and is stored as ended. Ids, codes and times only. */
+/** An automation run that was waiting in the export and does not go on: stored as ended, or left out. Ids, codes and times only. */
 export interface EndedRun {
   runId: string;
   workflowId: string;
@@ -126,6 +126,8 @@ export interface EndedRun {
   dueAt: Date | null;
   /** due before the load: what comes after the step may have happened late, or in the old clinic, or not at all */
   alreadyDue: boolean;
+  /** the record is not in this tenant, so the run itself was not written either */
+  recordMissing: boolean;
 }
 
 /** The earliest due first; one without a due time before all others, because nobody can tell. */

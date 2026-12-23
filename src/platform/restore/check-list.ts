@@ -12,7 +12,7 @@ const WHAT: Readonly<Record<string, string>> = {
   notification_type_without_template:
     'standard messages that are ON but have no approved template here: they send nothing until the template is there',
   task_overdue_not_raised:
-    'Tasks already overdue at the load: no alert and no workflow starts for them. Somebody must look at each one',
+    'Tasks already overdue at the load: no alert and no workflow starts for them here. An alert may already have gone out before (in a move: in the old clinic). Somebody must look at each one',
 };
 
 export function checkLines(attention: Readonly<Record<string, RestoreAttention>>): string[] {
@@ -24,7 +24,7 @@ export function checkLines(attention: Readonly<Record<string, RestoreAttention>>
           ...a.runs.map(
             (r) =>
               `  ${r.recordType} ${r.recordId}  workflow ${r.workflowId}  step ${r.stepId ?? 'not known'}  ` +
-              `${r.dueAt ? r.dueAt.toISOString() : 'due time not known'}${r.alreadyDue ? '  ALREADY DUE' : ''}`,
+              `${r.dueAt ? r.dueAt.toISOString() : 'due time not known'}${r.alreadyDue ? '  ALREADY DUE' : ''}${r.recordMissing ? '  record not restored' : ''}`,
           ),
         ]
       : a.ids.map((id) => `  ${id}`);
