@@ -18,7 +18,6 @@ import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import {
   enqueue,
   listOutcomeUnknown,
-  NOT_SAVED_ALERT_AFTER,
   OUTCOME_UNKNOWN_ALERT_MS,
   outcomeUnknownSummary,
   WorkerPool,
@@ -176,34 +175,5 @@ describe('outcome_unknown items are visible', () => {
     expect(alert).toHaveLength(1);
     expect(alert[0]).toContain(KIND);
     expect(alert[0]).not.toContain('vendor_timeout'); // the error code is not needed in the alert
-  });
-});
-
-describe('an item whose outcome is never saved', () => {
-  it('raises an alert with its id from the third time in a row; a saved outcome ends the count', () => {
-    const clock = new TestClock('2026-07-03T09:00:00Z');
-    const metrics = new MetricsRegistry();
-    const { lines, log } = capture(clock);
-    const wm = workMetrics(metrics, new WorkRegistry(), clock, log);
-    const item = {
-      id: uuidv7(),
-      tenantId: A.tenantId,
-      kind: 'test.never_saved',
-      attempt: 1,
-      orderingKey: null,
-      dropAfter: null,
-      notBefore: clock.now(),
-    };
-    const alerts = () => lines.filter((l) => l.includes('work.item_never_saved'));
-    for (let i = 1; i < NOT_SAVED_ALERT_AFTER; i++) wm.onLeftToLease(item, 'xx001');
-    expect(alerts()).toHaveLength(0);
-    wm.onLeftToLease(item, 'xx001');
-    expect(alerts()).toHaveLength(1);
-    expect(alerts()[0]).toContain(item.id);
-    wm.onOutcome(item, { status: 'done' });
-    wm.onLeftToLease(item, 'xx001');
-    expect(alerts()).toHaveLength(1);
-    const total = metrics.snapshot().find((m) => m.name === 'work_outcome_not_saved_total');
-    expect(total?.series[0]?.value).toBe(NOT_SAVED_ALERT_AFTER + 1);
   });
 });

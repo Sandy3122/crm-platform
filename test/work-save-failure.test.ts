@@ -5,6 +5,8 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { systemClock, TestClock } from '../src/platform/clock/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import {
   dropWaiting,
   type EnqueueInput,
@@ -13,6 +15,7 @@ import {
   WorkerPool,
   type WorkKind,
   WorkRegistry,
+  workMetrics,
 } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { HEALTHY_KIND, UNSAVABLE_KIND, workerProcessRuntime } from './support/worker-process.ts';
@@ -83,7 +86,27 @@ describe('a result the database does not take', () => {
     const line = output.split('\n').find((l) => l.includes('work.outcome_not_saved')) ?? '{}';
     expect(JSON.parse(line)).toMatchObject({ work_kind: UNSAVABLE_KIND, pool: 'a', error_code: 'xx001' });
     expect(output).not.toContain('planted-message-text');
+    expect(output).not.toContain('work.item_never_saved'); // once is not an alert
   }, 60_000);
+
+  it('another worker that takes the item over and cannot save it either raises the alert with its id', async () => {
+    const clock = new TestClock(new Date(Date.now() + 11 * 60_000).toISOString()); // past the lease of the first worker
+    const { registry } = workerProcessRuntime();
+    const lines: string[] = [];
+    const destination = { write: (l: string) => lines.push(l) > 0 } as never;
+    const log = createLogger({ clock, destination }).with({ tenantId: 'platform', correlationId: 'second' });
+    const pool = new WorkerPool(t.db, registry, clock, {
+      pool: 'a',
+      workerId: 'second',
+      concurrency: 1,
+      onLeftToLease: workMetrics(new MetricsRegistry(), registry, clock, log).onLeftToLease,
+    });
+    await pool.dispatchOnce();
+    await pool.stop();
+    const alert = lines.find((l) => l.includes('work.item_never_saved')) ?? '{}';
+    const [item] = await itemsOf(UNSAVABLE_KIND);
+    expect(JSON.parse(alert)).toMatchObject({ work_item_id: item?.id, error_code: 'xx001', attempt: 2 });
+  });
 });
 
 it('a metrics hook that throws is not an outcome that was not saved', async () => {
@@ -116,6 +139,7 @@ describe('an item goes back to waiting while a newer one with its key waits', ()
     name: string,
     first: (now: Date) => Outcome,
     newer: (now: Date) => Partial<EnqueueInput>,
+    declared: Partial<WorkKind> = {},
   ) => {
     const clock = new TestClock('2026-03-01T08:00:00Z');
     const registry = new WorkRegistry();
@@ -141,6 +165,7 @@ describe('an item goes back to waiting while a newer one with its key waits', ()
       leaseMs: 30_000,
       timeoutMs: 10_000,
       deadLetterOwner: 'platform_operations',
+      ...declared,
       handler: async (ctx) => {
         ran.push(ctx.item.id);
         if (ran.length > 1) return { status: 'done' };
@@ -199,6 +224,51 @@ describe('an item goes back to waiting while a newer one with its key waits', ()
       { id: r.id, state: 'ready', failures: 0, not_before: at(now, 30), drop_after: at(now, 900) },
       { state: 'dropped', last_error_code: 'merged' },
     ]);
+  });
+
+  it.each<[string, Partial<EnqueueInput>, Partial<WorkKind>]>([
+    ['record', { refType: 'thing', refId: uuidv7() }, {}],
+    ['person', { membershipId: uuidv7() }, {}],
+    ['location', { deliverLocationId: uuidv7() }, {}],
+    ['result', {}, { deleteWithheldResult: async () => undefined }],
+  ])(
+    'not the same work (%s): the item goes to its dead-letter owner, the waiting one stays',
+    async (what, extra, declared) => {
+      const dead: string[] = [];
+      const r = await rig(
+        `test.clash_other_${what}`,
+        () => ({ status: 'retry', errorCode: 'vendor_down' }),
+        () => extra,
+        { ...declared, onDeadLetter: (_item, code) => dead.push(code) },
+      );
+      expect(r.items.filter((i) => i.dedupe_key === 'same')).toMatchObject([
+        { id: r.id, state: 'dead', failures: 1, last_error_code: 'key_clash' },
+        { state: 'ready', last_error_code: null },
+      ]);
+      expect(dead).toEqual(['key_clash']);
+    },
+  );
+
+  it("a merge never touches another tenant's waiting item with the same kind and key", async () => {
+    const other = (await makeTenant(t.db, 'Clinic Other', 'IN')).tenantId;
+    const name = 'test.clash_tenant';
+    const raw = await t.raw('postgres');
+    await raw.query(
+      `insert into platform.work_item (tenant_id, kind, pool, priority, ordering_key, dedupe_key, not_before, correlation_id)
+       values ($1, $2, 'b', 1, $2, 'same', '2027-01-01', $1)`,
+      [other, name],
+    );
+    const r = await rig(
+      name,
+      () => ({ status: 'retry', errorCode: 'vendor_down' }),
+      () => ({}),
+    );
+    expect(r.items.filter((i) => i.last_error_code === 'merged')).toHaveLength(1); // the merge did happen in its own tenant
+    const theirs = await raw.query(
+      'select state, last_error_code from platform.work_item where tenant_id = $1 and kind = $2',
+      [other, name],
+    );
+    expect(theirs.rows).toEqual([{ state: 'ready', last_error_code: null }]);
   });
 
   it('work cancelled by its key after the clash does not come back', async () => {
