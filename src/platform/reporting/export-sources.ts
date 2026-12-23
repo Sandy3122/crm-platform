@@ -83,6 +83,7 @@ const invoiceSink: RestoreSink = {
 
 // ---- closed months -----------------------------------------------------------------------------------------------------
 const closeWriter = tableSink(src(CLOSES), { stage: 3 });
+// the one collision left after `writeLines` cleared the open months: a line in a month closed here. It stays, and is listed
 const lineWriter = tableSink(src(LINES), { stage: 4, skipAnyConflict: true });
 
 const linesOf = (rows: ReadonlyMap<string, readonly Row[]>): readonly Row[] => rows.get(LINES) ?? [];
@@ -118,26 +119,40 @@ const closeSink: RestoreSink = {
   ...closeWriter,
   async load(tx, rows, ctx) {
     if (rows.length === 0) return closeWriter.load(tx, rows, ctx);
-    const before = await closedMonths(tx);
-    const loaded = await closeWriter.load(tx, rows, ctx);
-    const months = rows.map((r) => String(r.month)).filter((m) => !before.has(m));
-    if (months.length > 0) await writeLines(tx, months, linesOf(ctx.exportRows), ctx);
-    const kept = rows.filter((r) => before.has(String(r.month)));
+    // the months this statement wrote, and no other: one that somebody closes at the same moment keeps its numbers and its lines
+    const written = await sql<{ month: string }>`
+      insert into platform.referral_close (month, closed_at, frozen)
+      select r.month, r.closed_at, r.frozen
+        from jsonb_populate_recordset(null::platform.referral_close, ${JSON.stringify(rows)}::jsonb) r
+      on conflict do nothing
+      returning month::text as month`.execute(tx.db);
+    const months = written.rows.map((r) => r.month);
+    const skipped = months.length > 0 ? await writeLines(tx, months, linesOf(ctx.exportRows), ctx) : [];
+    const kept = rows.filter((r) => !months.includes(String(r.month)));
     return {
-      ...loaded,
+      eligible: rows.length,
+      inserted: months.length,
+      present: kept.length,
+      changed: [],
       ids: months,
-      attention: listed('month_close_kept', await otherNumbers(tx, kept, linesOf(ctx.exportRows))),
+      attention: {
+        ...listed('month_close_kept', await otherNumbers(tx, kept, linesOf(ctx.exportRows))),
+        ...listed('month_line_kept', skipped),
+      },
     };
   },
 };
 
-/** The lines of the months this load just closed, and what those months had corrected in a month that is open here. */
+/**
+ * The lines of the months this load just closed, and what those months had corrected in a month that is open here. Answers the ones
+ * that are not written, because a month closed here holds the same correction already, under another id.
+ */
 async function writeLines(
   tx: TenantTx,
   months: readonly string[],
   lines: readonly Row[],
   ctx: Parameters<RestoreSink['load']>[2],
-): Promise<void> {
+): Promise<string[]> {
   const back = new Set<unknown>(months);
   const closed = await closedMonths(tx);
   const wanted = lines.filter(
@@ -149,7 +164,7 @@ async function writeLines(
      where a.target_month = any(${[...months]}::date[]) and a.id <> all(${wanted.map((l) => l.id)}::uuid[])`.execute(
     tx.db,
   );
-  if (wanted.length === 0) return;
+  if (wanted.length === 0) return [];
   await sql`
     delete from platform.referral_adjustment a
      using jsonb_populate_recordset(null::platform.referral_adjustment, ${JSON.stringify(wanted)}::jsonb) r
@@ -159,6 +174,12 @@ async function writeLines(
      )} and a.id <> r.id
        and a.target_month not in (select month from platform.referral_close)`.execute(tx.db);
   await lineWriter.load(tx, wanted, ctx);
+  const here = await sql<{ id: string }>`
+    select id from platform.referral_adjustment where id = any(${wanted.map((l) => l.id)}::uuid[])`.execute(
+    tx.db,
+  );
+  const written = new Set<unknown>(here.rows.map((r) => r.id));
+  return wanted.flatMap((l) => (written.has(l.id) ? [] : [String(l.id)]));
 }
 
 /** The months closed here whose numbers are not those of the export. */
