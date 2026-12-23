@@ -110,7 +110,7 @@ or longer while the connection is paused. Later changes are messaged as usual. S
 npm run ops:restore-tenant -- unite-changes --tenant <id> --operator <you> --ticket <OPS-1234>
 ```
 
-and give the clinic the new lines (`after the reopening`). The clinic also sees each of them in the app under Needs attention, "Found
+and give the clinic the new lines (`after the reopening`). The clinic also sees each of them in the app under Needs attention, "New booking" or "Changed booking found
 after a restore"; a new visit has **no reminder** until M12-02c is built. If a Location is still not corrected after a day, the alert
 `unite.quiet_after_restore` comes: look at its connection. It works at any time and changes nothing. A Location that is switched off or not
 connected gets no sync at all: the clinic compares its visits by hand.
