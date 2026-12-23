@@ -1294,3 +1294,7 @@ Owner decisions recorded:
 125. **M12-20, first part, done 2026-12-23 (independent review: ready; branch `m12-20a-partner-end-to-end`, no migration); the rest of M12-20 is to do.** `test/m12-exit-partner.test.ts`: a partner in a sandbox as one story, from the operator's command to the day
     its access ends, with the real API, the worker's work and the sample programs a partner copies. **Found:** a copy could keep a patient's old name in a conversation, because a rename gives the conversation no entry in the feed. The sample no
     longer saves that name, and the guide and the contract warn. The coordinator chose this, not the owner; the two ways to change the product are item 9 of "Needs the owner's yes" (`docs/build/TASKS-M12.md`).
+126. **M16 planned and approved by the owner 2026-12-23 (branch `m16-ads-plan`, documents only).** Plan `docs/build/TASKS-M16.md` with its 12 answered decisions; **PADR-101 accepted**: it amends PADR-052, 05e section 2.8 and
+    PADR-051 (results of single leads to Meta and Google, off until the business switches them on). New standing rule in `AGENTS.md`: think like a principal product manager, one general product, no added restrictions. Built right after M12.
+    **Defect found while planning (read in the code, not yet repaired):** leads from Meta, website forms and the form API publish no `inquiry.created`, so "new lead" automations never start for them
+    (`src/app/lead-intake.ts`). Planned as M16-01a; it can be built before the rest.
