@@ -31,17 +31,20 @@ export function useEndpoints() {
   });
 }
 
-export function useEndpoint(id: string) {
+/** `enabled` false stops the reads while the webhook is being deleted (they would answer "not found"). */
+export function useEndpoint(id: string, enabled = true) {
   return useQuery({
     queryKey: [ROOT, id],
+    enabled,
     retry: false,
     queryFn: async () => unwrap(await api().GET('/v1/webhook-endpoints/{id}', { params: { path: { id } } })),
   });
 }
 
-export function useHealth(id: string) {
+export function useHealth(id: string, enabled = true) {
   return useQuery({
     queryKey: [ROOT, id, 'health'],
+    enabled,
     retry: false,
     refetchInterval: HEALTH_POLL_MS,
     refetchIntervalInBackground: false,
@@ -51,9 +54,10 @@ export function useHealth(id: string) {
 }
 
 /** The last 30 days of deliveries, newest first, in pages. `state` is a filter ('' for all). */
-export function useDeliveries(id: string, state: string) {
+export function useDeliveries(id: string, state: string, enabled = true) {
   return useCursorList<S['WebhookDelivery']>({
     key: [ROOT, id, 'deliveries', state || 'all'],
+    enabled,
     poll: DELIVERY_POLL_MS,
     fetcher: (cursor) =>
       api().GET('/v1/webhook-endpoints/{id}/deliveries', {
