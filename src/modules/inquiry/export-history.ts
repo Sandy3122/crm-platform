@@ -219,7 +219,8 @@ const jobSink: RestoreSink = {
   ...jobs,
   async load(tx, rows, ctx) {
     const list = (r: Record<string, unknown>): unknown[] => (Array.isArray(r.ids) ? r.ids : []);
-    // a Lead that did not come across (an erased person's among them) is not named by the list either
+    // a Lead that did not come across (an erased person's among them) is not named by the list either. `planned`, `changed` and the
+    // other counts stay: they say what the change did in its time, so they can be higher than the list is long
     const here = await idsHere(tx, 'inquiry.inquiry', rows.flatMap(list));
     const loaded = await jobs.load(
       tx,

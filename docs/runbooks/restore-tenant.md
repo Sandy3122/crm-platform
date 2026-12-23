@@ -81,12 +81,24 @@ Without `--confirm` it checks everything and prints how many records it would lo
   - leads whose named source is not here: only its category is kept. Choose the source again if the report needs it;
   - bulk stage changes and inactivity changes that were still running: they are cancelled. Start a new one if it still matters.
 - `contact_merge_requests held for an administrator`: a newer proposal about the same contact is open here and stays. Decide it, then run the same command again.
-- After a move the **website form goes on by itself** in the new clinic, with the same key, as soon as the move has loaded the forms. Entries sent after the
-  export and before that go to the old clinic, and nobody works there any more: put the form on the website out of use for that time, or look in the old clinic for entries it has not processed. After
-  `cancel-move` the old clinic answers again; entries the new tenant already took stay there.
+- The **website form during a move**: from the moment the move closes the old clinic until the new clinic is opened, the form takes nothing. The visitor
+  sees "not sent" (never "received"), so tell the clinic to show its phone number for that time. From the opening on the form goes on by itself in the new clinic,
+  with the same key. After `cancel-move` the old clinic takes entries again. Ordinary maintenance is different: entries are accepted and wait for the reopening.
 - After a move **connect the Facebook Page again**: the field maps of its lead forms are copied by the connect. Check them once.
-- After a restore in place that lost the store of incoming entries, the lead sweep can bring the Meta leads of the last 48 hours a second time. Compare the
-  newest Leads after the reopening and merge or close the double ones.
+- After a restore in place that lost the store of incoming entries, the lead sweep brings the Meta leads of the last 48 hours a second time. One whose
+  Lead came back is recognised by its Meta id and makes no second Lead. A lead that came after the export is a new Lead again: that is right, its first one is lost.
+- **Entries left behind** (`entries_left_behind`): website form entries and Meta leads that the other tenant of a move received and this one does not have.
+  They do not come over by themselves. The command prints each one with its id, its time and whether it was processed there. It asks three times:
+  1. `move`: what the old clinic received or processed after its export, or still holds. Best: do not accept. Reopen the old clinic, let it process them, start the
+     maintenance again, make a new export and move with that. Otherwise add `--accept-waiting-left-behind`; `Done` prints the list once more.
+  2. the first `end-maintenance` of the new clinic (`ops:tenant-lifecycle`; the dry run prints the list too): also what came in since. Bring them over by hand
+     first, then add `--accept-entries-left-behind`.
+  3. `cancel-move`: what the new tenant holds and never processed. It is lost with that tenant. Bring it over, then add `--accept-waiting-left-behind`.
+  By hand: "processed there" means it is a Lead in that tenant; people who may sign in there still read it during maintenance: sort the Leads by date, and make the
+  same Lead in the other clinic (search the phone number first). "NOT processed": a Meta lead is in the Leads Centre of the clinic's Facebook Page for 90 days: take
+  it from there. A website entry that was not processed can only be processed by its own tenant (point 1), or ask a developer before the tenant is deleted.
+  The list can name one too many: an entry processed while the export was being written may be in it. Search before you make it.
+  WhatsApp messages are not in this list: those not processed at the export are in "Received but not yet processed" below.
 - **Received but not yet processed.** Every run prints how many messages and leads the clinic had received and not processed when the export was
   made. They are not in it, and one may be a STOP. A move refuses to load (`messages_waiting`) until you add `--accept-waiting-left-behind`.
   Better: let the old clinic process them first and make a new export. "Not known" means an older export that did not count them.
