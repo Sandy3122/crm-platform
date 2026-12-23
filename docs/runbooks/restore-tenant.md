@@ -22,6 +22,8 @@ npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> 
 `start-maintenance` lets the requests that are open finish first, so whatever staff saved before it is really there. A request that stays open for more than a few seconds makes it
 give up: `waited_too_long`, nothing changed. Run it again. It is safe to repeat, and staff can go on working meanwhile.
 
+**Move no real clinic yet.** Two repairs must be merged first: M12-06a-F1 (the second `move` of step 5 can stop at its end with `waited_too_long`, when the old clinic is already closed) and M12-02f (erased people stay erased).
+
 **A move, in this order.** Each step names its section. Every command is first run without `--confirm`.
 
 1. Get the new keys (WhatsApp, Page token, Unite) from the clinic, so that nobody waits for them later. Let the old clinic finish what it received:
@@ -95,7 +97,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `work_in_flight`: a worker still held a message or reminder of the old clinic. Run the same command again after a few
   minutes; when a worker died, after about 20 minutes. The clock of the machine you work on must be right.
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
-- `waited_too_long`: another command was working on this clinic, or the database was slow. When a `move` that is run again says it at the end of its load, wait two minutes and run it again: the database has then counted the new rows. Nothing of the step that waited was
+- `waited_too_long`: another command was working on this clinic, or the database was slow. When a `move` that is run again says it at the end of its load, **stop and ask a developer** (M12-06a-F1): running it again can stop at the same place. The only way back is to cancel the move, under the conditions of section 5. Nothing of the step that waited was
   written; earlier steps may already be done (for a move: the old clinic may already be closed). Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.
 - `export_before_maintenance`: the export was not made with `export-for-move` in this maintenance of the old clinic (1a), or something was loaded into it since. Nothing was loaded into the new one. If the old clinic was already marked as moved, cancel the move first.
 - `export_running`: a worker still writes an export of the clinic you load into. A load beside it would put half of the loaded records into that export. Wait until the export has ended
