@@ -1032,6 +1032,30 @@ describe('a Location that was not read before the reopening is corrected quietly
     expect(sentTo(w, second)).toEqual([]); // the clinic lives on: its other visit is still ahead
   }, 120_000);
 
+  it('a new visit with one reminder that waits and one that cannot be set up keeps its item: somebody must know of the second', async () => {
+    const { w, one, stale } = await reopened('mixed');
+    onList = undefined;
+    await publish(w, 'booking.created', 'visit_cancelled', -3 * HOUR);
+    await root.query(
+      "update inbound.whatsapp_template set meta_status = 'PAUSED' where tenant_id = $1 and template_name = 'visit_cancelled'",
+      [w.tenantId],
+    );
+    const mixed = appoint(one.clinic, 14);
+    await arrive(w, mixed);
+    const { id } = await visit(w.tenantId, mixed);
+    expect(
+      await count('platform.workflow_run', w.tenantId, `entity_id = '${id}' and state = 'waiting'`),
+    ).toBe(1);
+    expect(await told(w)).toEqual(
+      [
+        [(await visit(w.tenantId, stale)).id, 'changed'],
+        [id, 'new'],
+      ].sort(),
+    );
+    await live(14);
+    expect(sentTo(w, mixed)).toEqual(['reminder']);
+  }, 120_000);
+
   it('the row that says a load wrote visits here is lost: a Location that was not read stays quiet, the one that was read is ordinary, and one that only got a visit from elsewhere too', async () => {
     const { w, one, two, first, second } = await reopened('lostrow');
     const c = await t.raw('postgres');
@@ -1049,6 +1073,11 @@ describe('a Location that was not read before the reopening is corrected quietly
       t.db.withTenant(w.tenantId, (tx) => quietAfterRestore(tx, { locationId, window: 'near', range }));
     expect(await quiet(one.id)).toBe(1);
     expect(await quiet(two.id)).toBeNull();
+    // only what a load wrote counts, not a later upgrade of the data
+    const origin = 'update platform.change_entry set origin = $1 where tenant_id = $2 and origin = $3';
+    await c.query(origin, ['migration', w.tenantId, 'restore']);
+    expect(await quiet(one.id)).toBeNull();
+    await c.query(origin, ['restore', w.tenantId, 'migration']);
     // a Location no load wrote into, with a loaded visit that was moved there since
     const other = uuidv7();
     await c.query(

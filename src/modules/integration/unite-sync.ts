@@ -100,7 +100,7 @@ export interface UniteSyncDeps {
   followBooking?: ((tx: TenantTx, bookingId: string, correlationId: string) => Promise<void>) | undefined;
   /**
    * Sets up the reminders of visits that a quiet poll after a reopening has just made (M12-02c; `remindNew` in
-   * src/app/restore-reminders.ts), and answers for which of them a reminder now waits. Left out, staff are told of every one.
+   * src/app/restore-reminders.ts), and answers for which of them every reminder now waits. Left out, staff are told of every one.
    */
   remindNew?:
     | ((tx: TenantTx, bookingIds: readonly string[], correlationId: string) => Promise<ReadonlySet<string>>)
@@ -278,7 +278,7 @@ class Applier {
   }
 
   /**
-   * A quiet poll after a reopening: nobody was told of this change, or no reminder can be set up for this new visit. The kind is the
+   * A quiet poll after a reopening: nobody was told of this change, or a reminder of this new visit cannot be set up. The kind is the
    * existing one for "here and in Unite are not the same, look at it" (it holds no reminder back and cancels nothing);
    * `after_restore` in its audit row is what the queue shows staff.
    */

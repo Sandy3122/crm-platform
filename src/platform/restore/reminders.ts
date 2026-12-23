@@ -907,7 +907,7 @@ async function decide(
 /**
  * After the opening: visits that a quiet poll (src/platform/unite/after-restore.ts) has just made. No event tells the workflows
  * of them, so their reminders are set up by the same judgement, in the poll's own transaction. They are new here: no load and no
- * old clinic knew them. Answers the visits a run now waits for, at a time still ahead; only a person can tell the other patients.
+ * old clinic knew them. Answers the visits that need nobody: each of their reminders now waits, for each of their people.
  */
 export async function remindNewVisits(
   tx: TenantTx,
@@ -934,6 +934,7 @@ export async function remindNewVisits(
       [...attendees.values()].flatMap((a) => a.map((x) => x.contactId)),
     ),
     attendees,
+    // right only for visits this poll has just made: no message of the CRM can be about an older visit in their place
     taken: new Set(),
     evidence: await sendEvidence(tx, ids),
     runs: groupBy(await runsOfBookings(tx, ids, true), (r) => r.bookingId),
@@ -943,5 +944,8 @@ export async function remindNewVisits(
     waitingOf: new Map(),
     bound: new Set(),
   });
-  return new Set(lines.filter((l) => l.group === 'set_up').map((l) => l.bookingId));
+  const forAPerson = new Set(lines.filter((l) => l.group === 'call').map((l) => l.bookingId));
+  return new Set(
+    lines.filter((l) => l.group === 'set_up' && !forAPerson.has(l.bookingId)).map((l) => l.bookingId),
+  );
 }
