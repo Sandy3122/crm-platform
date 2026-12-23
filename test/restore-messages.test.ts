@@ -564,6 +564,9 @@ describe('a move', () => {
     await expect(moveTenant(deps(), { ...input, toTenantId: to, maxRows: 3 })).rejects.toMatchObject({
       code: 'export_too_large',
     });
+    await expect(moveTenant(deps(), { ...input, toTenantId: to, maxBytes: 300 })).rejects.toMatchObject({
+      code: 'export_too_large',
+    });
     await expect(moveTenant(deps(), { ...input, toTenantId: to })).rejects.toMatchObject({
       code: 'source_live',
     });
@@ -572,6 +575,8 @@ describe('a move', () => {
     expect(dry.waiting).toEqual(waiting);
     expect(JSON.stringify(dry)).not.toContain('Quorvelle');
     await expect(move(c, exportId, to)).rejects.toMatchObject({ code: 'messages_waiting' });
+    // an export that is not there says so, not that messages wait
+    await expect(move(c, uuidv7(), to)).rejects.toMatchObject({ code: 'export_not_found' });
     // refused before anything was written: the old clinic is not closed
     expect(await count('platform.location', to)).toBe(1);
     await reopen(c.tenantId);
@@ -579,6 +584,16 @@ describe('a move', () => {
     const done = await moveTenant(deps(), { ...input, toTenantId: to, confirm: true, acceptWaiting: true });
     expect(done.waiting).toEqual(waiting);
     expect(done.marked).toBe(true);
+    const [marker] = await rows('platform.audit_log', to, 'action, data', "action = 'tenant.restored' desc");
+    expect(marker).toMatchObject({
+      action: 'tenant.restored',
+      data: {
+        n_waiting_whatsapp: 1,
+        n_waiting_meta_leads: 1,
+        n_waiting_website_forms: 0,
+        n_waiting_accepted: 1,
+      },
+    });
   });
 
   it('somebody who said STOP on the old number gets no marketing from the new one, until they say START', async () => {
@@ -853,6 +868,14 @@ describe('people erased after the export', () => {
     await message(c, th, 'Quorvelle stop', 1);
     const no = await consent(c, key, false, 1);
     const old = await consent(c, key, true, 9);
+    await attempt(c, th, 'delivered');
+    // and a thread from before the erasure: all of it stays out
+    const gone = digits();
+    await erase(c.tenantId, (await person(c.tenantId, c.loc, gone)).id);
+    await drain();
+    const before = await thread(c, gone, { hours: 9 });
+    await message(c, before, 'Quorvelle old', 9);
+    await attempt(c, before, 'delivered', { created_at: ago(9), updated_at: ago(9) });
     const exportId = await takeExport(c);
     await enter(c.tenantId);
     const to = await target();
@@ -861,11 +884,20 @@ describe('people erased after the export', () => {
     const manifest = (
       await root.query('select manifest from platform.tenant_export where id = $1', [exportId])
     ).rows[0].manifest as ExportManifest;
-    for (const e of ['whatsapp_consents', 'whatsapp_conversations', 'messages', 'conversations'])
+    for (const e of [
+      'whatsapp_consents',
+      'whatsapp_conversations',
+      'messages',
+      'conversations',
+      'message_attempts',
+      'conversation_identifiers',
+    ]) {
+      expect(report.leftOutErased[e], e).toBe(1);
       expect(
         (report.perEntity[e] ?? 0) + (report.leftOutErased[e] ?? 0) + (report.missingReferences[e] ?? 0),
         e,
       ).toBe(manifest.files.find((f) => f.entity === e)?.rows);
+    }
     expect(await rows('inbound.whatsapp_conversation', to, 'id, opted_out')).toEqual([
       { id: th.waId, opted_out: true },
     ]);
