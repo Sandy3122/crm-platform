@@ -64,9 +64,10 @@ import {
 import { lastRestoreStay } from '../tenancy/restore-marker.ts';
 import { boundToUnite, notOnUnite } from '../tenancy/unite-locations.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import { refuseOtherSource } from './carry-erasures.ts';
 import { RestoreRefused } from './core.ts';
 import { refuseWorkInFlight } from './moved-source.ts';
-import { holdStay, refuseOtherSource, uniteReadState } from './unite-read.ts';
+import { holdStay, uniteReadState } from './unite-read.ts';
 import { namingWaits } from './waited.ts';
 
 /** A person, as the send action would take them now. */

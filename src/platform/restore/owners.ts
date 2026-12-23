@@ -6,6 +6,7 @@
 // person on a number that is used again). A row from before the erasure is left out, except a "no" on a number that an
 // active Contact of the target uses now. These rows are never counted as people: one fingerprint is not one person.
 import type { TenantTx } from '../db/index.ts';
+import type { FingerprintKeys } from '../retention/index.ts';
 
 export interface Sender {
   kind: 'phone' | 'provider_user';
@@ -25,8 +26,10 @@ export interface RowOwners {
 
 export type OwnersOf = (row: Record<string, unknown>) => RowOwners;
 
-/** Given by the composition root: the platform reads no Contact and holds no fingerprint key here. Keys of both: `senderId`. */
+/** Given by the composition root: the platform reads no Contact and holds no fingerprint key of its own. Keys of both: `senderId`. */
 export interface ErasedSenders {
+  /** M12-02f: for the erasures a move copies; undefined: not configured, good only for clinics that erased nobody */
+  keys: FingerprintKeys | undefined;
   /** refuses when the fingerprint key cannot recognise the people erased in this transaction's tenant */
   refuseUnfit(tx: TenantTx): Promise<void>;
   /** when each sender was last erased in this transaction's tenant; never erased: absent */
@@ -50,6 +53,8 @@ function checker(): ErasedSenders {
 const sendersOf = (owned: readonly RowOwners[]): Sender[] => [
   ...new Map(owned.flatMap((o) => o.senders).map((s) => [senderId(s), s])).values(),
 ];
+
+export const erasureKeys = (): FingerprintKeys | undefined => checker().keys;
 
 /** Asked before a load closes or writes anything; `erasedAt` asks again in every batch. */
 export const refuseUnfitSenderKey = (tx: TenantTx): Promise<void> => checker().refuseUnfit(tx);

@@ -14,6 +14,7 @@ const storedValue = (s: Sender): string =>
 
 export function erasedSendersCheck(keys: FingerprintKeys | undefined): ErasedSenders {
   return {
+    keys,
     refuseUnfit: (tx) => refuseUnfitKeys(tx, keys),
     async erasedAt(tx, senders) {
       // with a missing or wrong key nobody could tell whose numbers these are: never guessed
