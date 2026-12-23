@@ -37,6 +37,12 @@ it('refuses fetch, http, https, http2, tls, net, UDP and name lookups to another
       o.all ? cb(null, [{ address: V4, family: 4 }]) : cb(null, V4, 4),
   };
   const udp = dgram.createSocket('udp4');
+  // as on GitHub's machines: the default name server is a forwarder on this machine, which asks the outside
+  const askAt = (...servers: string[]) => {
+    const r = new dnsPromises.Resolver({ timeout: 100, tries: 1 });
+    r.setServers(servers);
+    return rejected(r.resolveTxt(NAME));
+  };
   const attempts: [string, Promise<Failure>][] = [
     [NAME, rejected(fetch(`https://${NAME}/`))],
     [V4, rejected(fetch(`http://${V4}/`))],
@@ -51,6 +57,10 @@ it('refuses fetch, http, https, http2, tls, net, UDP and name lookups to another
     [NAME, rejected(dnsPromises.lookup(NAME))],
     [NAME, rejected(promisify(resolve4)(NAME))],
     [NAME, rejected(new dnsPromises.Resolver().resolveTxt(NAME))],
+    [NAME, askAt('127.0.0.53')],
+    [NAME, askAt('127.0.0.1:53')],
+    [NAME, askAt('[::1]:53')],
+    [NAME, askAt('127.0.0.1:9', V4)],
     [V4, rejected((async () => udp.send('x', 9, V4))())],
   ];
   for (const [i, [host, attempt]] of attempts.entries()) {
