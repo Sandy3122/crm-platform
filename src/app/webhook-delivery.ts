@@ -1,5 +1,5 @@
 // Webhook delivery (M12-13, PADR-050) joined to the modules: who may see which entry (feed-rules.ts), the permission
-// catalogue, the Task module's admin alerts and the mailer. The API registers the same two kinds so it can queue them; only the
+// catalogue, the Task module's admin alerts and the mailer. The API registers the same three kinds so it can queue them; only the
 // worker passes a sender, a mailer and an alert.
 import { adminAlertTasks } from '../modules/task/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
@@ -10,6 +10,7 @@ import {
   type WebhookDeliveryAlert,
   type WebhookSender,
   webhookDeliverKind,
+  webhookFanOutKind,
   webhookNoticeKind,
 } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
@@ -32,6 +33,7 @@ export function registerWebhookDelivery(
   registry.register(
     webhookDeliverKind({ clock, catalogue, rules: feedRules, registry: () => registry, sender, alert }),
   );
+  registry.register(webhookFanOutKind({ clock, registry: () => registry, alert }));
   registry.register(
     webhookNoticeKind({
       clock,
