@@ -544,6 +544,7 @@ export function restoreWorlds(
     );
     // the same Contact proposed three times: two decided, the last one open
     for (const status of ['cancelled', 'confirmed', 'proposed']) {
+      await new Promise((done) => setTimeout(done, 2)); // a later request has a later id
       const merge = uuidv7();
       await q(
         `insert into contact.merge_request (tenant_id, id, loser_id, survivor_id, proposed_by, proposed_at) values ($1, $2, $3, $4, $5, $6)`,

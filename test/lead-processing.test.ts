@@ -305,6 +305,65 @@ describe('what creates nothing', () => {
   });
 });
 
+describe('the inbox was lost, the Lead was not (M12-05)', () => {
+  it('the same Meta lead again makes no second Lead, Contact or feed entry; another lead of the same person does, and so does the same id in another tenant', async () => {
+    sim.controls.addForm({ pageId: '1410170', formId: '2410170' });
+    sim.controls.addForm({ pageId: '1410171', formId: '2410171' });
+    const [routeA, routeB] = [await connect(A, '1410170'), await connect(B, '1410171')];
+    const phone = '+971500000670';
+    const answers = [
+      { key: 'full_name', values: ['Synthetic Twice'] },
+      { key: 'phone_number', values: [phone] },
+      { key: 'best_time', values: ['After 5'] },
+    ];
+    for (const id of ['9410170', '9410171']) sim.controls.addLead(lead(id, '2410170', { answers }));
+    const first = await arrive(A, routeA, '9410170');
+    await drain();
+    const [contactId] = await contactsByPhone(A, phone);
+    const root = await t.raw('postgres');
+    const written = async () =>
+      (
+        await root.query(
+          `select (select count(*)::int from inquiry.inquiry where tenant_id = $1) as leads,
+                  (select count(*)::int from contact.contact where tenant_id = $1) as contacts,
+                  (select count(*)::int from inbound.unmapped_answer where tenant_id = $1) as answers,
+                  (select count(*)::int from platform.change_entry where tenant_id = $1) as feed`,
+          [A.tenantId],
+        )
+      ).rows[0];
+    // a restore in place after a disaster: the Lead and its id came back, the inbox did not
+    await root.query('delete from inbound.unmapped_answer where inbox_id = $1', [first]);
+    await root.query("delete from platform.work_item where ref_type = 'inbox_entry' and ref_id = $1", [
+      first,
+    ]);
+    await root.query('delete from inbound.inbox where id = $1', [first]);
+    const before = await written();
+
+    const again = await arrive(A, routeA, '9410170', 'sweep');
+    expect(again).not.toBe(first);
+    await drain();
+    expect((await entry(A, again))?.processed).toBe(true);
+    expect(await written()).toEqual(before);
+
+    await arrive(A, routeA, '9410171', 'sweep');
+    await drain();
+    const leadsOf = (tenant: typeof A, id: string) =>
+      t.db.withTenant(tenant.tenantId, (tx) => listInquiriesOfContact(tx, id));
+    expect(await leadsOf(A, contactId as string)).toHaveLength(2);
+
+    // clinic B's Page has a lead with an id clinic A already holds: B gets its Lead
+    sim.controls.addLead(lead('9410172', '2410171', { answers }));
+    await root.query(
+      'update inquiry.first_touch_identifier set meta_lead_id = $2 where tenant_id = $1 and meta_lead_id = $3',
+      [A.tenantId, '9410172', '9410171'],
+    );
+    await arrive(B, routeB, '9410172');
+    await drain();
+    const [ofB] = await contactsByPhone(B, phone);
+    expect(await leadsOf(B, ofB as string)).toHaveLength(1);
+  });
+});
+
 describe('waiting and failing loudly', () => {
   it('a Page not connected HOLDS the lead (rescheduled an hour later, never marked done)', async () => {
     const routeId = await t.db.withConnector(A.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', '1410020'));

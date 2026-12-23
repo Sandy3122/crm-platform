@@ -24,15 +24,18 @@ import {
   conversationErasureHook,
   registerConversationPermissions,
 } from '../src/modules/conversation/index.ts';
+import { registerPublicFormRoutes } from '../src/modules/integration/hosted-form-public-route.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
 import { type ExportManifest, requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
+import { RateLimiter } from '../src/platform/http/rate-limit.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { copyFieldMappingsFromEarlierRoute } from '../src/platform/inbound/form-map-store.ts';
 import { lookupHostedFormByKey } from '../src/platform/inbound/hosted-form-public.ts';
 import { connectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
+import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
   cancelMove,
@@ -45,9 +48,10 @@ import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
-import { grantPermissions } from './support/api.ts';
+import { type ApiHarness, capture, grantPermissions, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
+import { goodBody } from './support/hosted-form-rig.ts';
 import { testKeys } from './support/identity.ts';
 
 const HOUR = 3_600_000;
@@ -89,6 +93,7 @@ let root: Awaited<ReturnType<TestDb['raw']>>;
 let wipe: Awaited<ReturnType<TestDb['raw']>>;
 let files: Files;
 let dir: string;
+let api: ApiHarness | undefined;
 let seq = 0;
 
 beforeAll(async () => {
@@ -103,6 +108,7 @@ beforeAll(async () => {
   registry.register(contactErasureKind(t.db));
 }, 90_000);
 afterAll(async () => {
+  await api?.stop();
   await t?.dispose();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -344,8 +350,10 @@ async function clinic(label: string) {
     changed_at: at,
     inactivity_change_id: doneChange,
   });
-  const merge = (loser: string, survivor: string, status: string) =>
-    put('contact.merge_request', {
+  const merge = async (loser: string, survivor: string, status: string) => {
+    // one after the other, as in life: a later request has a later id
+    await new Promise((done) => setTimeout(done, 2));
+    return put('contact.merge_request', {
       loser_id: loser,
       survivor_id: survivor,
       status,
@@ -356,6 +364,7 @@ async function clinic(label: string) {
       moved: status === 'confirmed' ? '{"consents": 1}' : null,
       version: status === 'proposed' ? 1 : 2,
     });
+  };
   // the same Contact proposed, cancelled, proposed again, superseded, and proposed once more: only the last one is open
   const mergesOfB = [
     await merge(b.contact, a.contact, 'cancelled'),
@@ -611,28 +620,125 @@ describe('a move', () => {
     expect(await count('inquiry.inquiry', to)).toBe(3);
   });
 
-  it("the website form goes on under the same key in the new clinic, goes back when the move is cancelled, and another clinic's copy of a key stays unknown", async () => {
-    const c = await clinic('key');
-    const tenantOf = async () => (await lookupHostedFormByKey(t.db, c.formKey))?.tenantId;
-    expect(await tenantOf()).toBe(c.tenantId);
-    const exportId = await takeExport(c);
-    await enter(c.tenantId);
-    const to = await target();
-    await move(c, exportId, to);
-    expect(await tenantOf()).toBe(to);
+  describe('the website form around a move', () => {
+    const ORIGIN = 'https://site.example.com';
+    /** runs once, after the form was looked up and before its entry is stored */
+    let between: (() => Promise<unknown>) | undefined;
+    beforeAll(async () => {
+      const limiter = new RateLimiter(clock, {
+        copies: 1,
+        partnerPerMinute: 60,
+        clientShare: 0.5,
+        uiPerMinute: 600,
+        preAuthPerMinute: 6_000,
+      });
+      const log = createLogger({ clock, destination: { write: () => true } as never }).with({
+        tenantId: 'platform',
+        correlationId: 'forms-history-test',
+      });
+      api = await startApi(t.db, clock, {
+        registry,
+        permissions: catalogue,
+        configure: ({ app }) => {
+          app.addHook('preParsing', async () => {
+            const run = between;
+            between = undefined;
+            await run?.();
+          });
+          registerPublicFormRoutes(app, {
+            db: t.db,
+            log,
+            clock,
+            registry,
+            limiter,
+            metrics: new MetricsRegistry(),
+          });
+        },
+      });
+    });
 
-    // a stranger with the same key and even the same form id: nobody is picked
-    const stranger = await clinic('stranger');
-    const copy = { form_key: c.formKey, allowed_origins: ['https://other.example.com'] };
-    await stranger.bare('inbound.hosted_form', { ...copy, id: c.form });
-    expect(await tenantOf()).toBeUndefined();
-    await wipe.query('delete from inbound.hosted_form where tenant_id = $1 and id = $2', [
-      stranger.tenantId,
-      c.form,
-    ]);
+    const post = async (key: string) => {
+      const r = await capture(`${api?.base}/v1/public/forms/${key}/submissions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN },
+        body: JSON.stringify(goodBody()),
+      });
+      // what a browser can read: without the CORS header the page shows its "not sent" message
+      const readable = r.headers.some(([k]) => k === 'access-control-allow-origin');
+      return { status: r.status, readable, body: r.body };
+    };
+    const refused = { status: 404, readable: false };
+    const accepted = { status: 202, readable: true };
+    const entries = (tenantId: string) =>
+      count('inbound.inbox', tenantId, "system = 'hosted_form' and not processed");
+    const open = (tenantId: string) => endMaintenance(t.db, command(tenantId));
 
-    await cancelMove(deps(), { fromTenantId: c.tenantId, toTenantId: to, confirm: true, ...OPS });
-    expect(await tenantOf()).toBe(c.tenantId);
+    it('ordinary maintenance: accepted and held. During the move: refused like an unknown key and nothing is stored in either clinic. Cancelled: the old clinic takes entries again, the sealed one never', async () => {
+      const c = await clinic('form-cancel');
+      const exportId = await takeExport(c);
+      await enter(c.tenantId);
+      expect(await post(c.formKey)).toMatchObject(accepted);
+      expect(await entries(c.tenantId)).toBe(1);
+
+      const to = await target();
+      // stopped half way: the old clinic is marked, the new one has no form yet, so only one row has the key
+      const dies = RESTORE_SINKS.map((s) =>
+        s.entity === 'hosted_forms' ? { ...s, load: () => Promise.reject(new Error('stopped')) } : s,
+      );
+      await expect(move(c, exportId, to, dies)).rejects.toThrow('stopped');
+      expect(await post(c.formKey)).toMatchObject(refused);
+      await move(c, exportId, to);
+      const during = await post(c.formKey);
+      expect(during).toMatchObject(refused);
+      const scrub = (b: string) => b.replace(/[0-9a-f-]{36}/g, '');
+      expect(scrub(during.body)).toBe(scrub((await post('no-such-key')).body));
+      expect([await entries(c.tenantId), await entries(to)]).toEqual([1, 0]);
+
+      await cancelMove(deps(), { fromTenantId: c.tenantId, toTenantId: to, confirm: true, ...OPS });
+      expect((await lookupHostedFormByKey(t.db, c.formKey))?.tenantId).toBe(c.tenantId);
+      await open(c.tenantId);
+      expect(await post(c.formKey)).toMatchObject(accepted);
+      expect([await entries(c.tenantId), await entries(to)]).toEqual([2, 0]);
+    });
+
+    it('finished: the new clinic takes entries from its opening on, also in a later maintenance; the old one never again, also when the new one was deleted', async () => {
+      const c = await clinic('form-finish');
+      const exportId = await takeExport(c);
+      await enter(c.tenantId);
+      const to = await target();
+      await move(c, exportId, to);
+      expect(await post(c.formKey)).toMatchObject(refused);
+      await open(to);
+      expect(await post(c.formKey)).toMatchObject(accepted);
+      await enter(to);
+      expect(await post(c.formKey)).toMatchObject(accepted);
+      expect([await entries(c.tenantId), await entries(to)]).toEqual([0, 2]);
+
+      // a stranger with the same key and even the same form id: nobody is picked
+      const stranger = await clinic('stranger');
+      const copy = { form_key: c.formKey, allowed_origins: [ORIGIN] };
+      await stranger.bare('inbound.hosted_form', { ...copy, id: c.form });
+      expect(await lookupHostedFormByKey(t.db, c.formKey)).toBeUndefined();
+      const formOf = 'delete from inbound.hosted_form where tenant_id = $1 and id = $2';
+      await wipe.query(formOf, [stranger.tenantId, c.form]);
+
+      // the new clinic is deleted before the old one: the old row is the only one with the key
+      await wipe.query('delete from inbound.form_field_map where tenant_id = $1', [to]);
+      await wipe.query(formOf, [to, c.form]);
+      expect(await post(c.formKey)).toMatchObject(refused);
+      expect(await entries(c.tenantId)).toBe(0);
+    });
+
+    it('the move begins between the lookup of the form and the storing of the entry: refused, nothing is stored', async () => {
+      const c = await clinic('form-race');
+      const exportId = await takeExport(c);
+      await enter(c.tenantId);
+      const to = await target();
+      between = () => move(c, exportId, to);
+      expect(await post(c.formKey)).toMatchObject(refused);
+      expect(between).toBeUndefined();
+      expect([await entries(c.tenantId), await entries(to)]).toEqual([0, 0]);
+    });
   });
 
   it('a row whose parent is missing is counted and left out, and none is invented', async () => {
