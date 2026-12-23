@@ -2,7 +2,7 @@
 
 A restore puts lost records of a clinic back from its own export. A move loads the export into a new, empty tenant.
 Both are operator commands (`npm run ops:restore-tenant`), need a ticket, and only add records: a live record is never
-changed or deleted. They send no message and start no automation. That is also why **reminders are not set up again**.
+changed or deleted. They send no message and start no automation (workflows are loaded, see step 2). That is also why **reminders are not set up again**.
 
 ## 1. Before you start
 
@@ -44,6 +44,24 @@ Without `--confirm` it checks everything and prints how many records it would lo
   missing. If the export came from an older version of the system, ask a developer first: its data steps have the same gap. Needed until M12-02h is done.
 - The output also names what is never restored (people are invited again, connections connected again) and role
   assignments an administrator must review.
+- **Workflows** come back with the state they had. Runs that were waiting do not go on. Each list that begins with `CHECK` needs a person.
+  Copy these lists into the ticket: they hold ids and times only, and the same command run again prints them again.
+  - runs that were ended: record, workflow, step and when that step was due. What comes after that step (a reminder, a recall in some
+    months, a follow-up Task) will not happen by itself. **The clinic goes through this whole list before you reopen** (step 4), `ALREADY DUE`
+    and `due time not known` first, and does by hand, or notes for later, what is still needed.
+    `record not restored`: the visit, contact, Lead or Task itself did not come back; find out why first;
+  - workflows with a step for a role that is not there: open each one and choose the role again;
+  - standard messages that were loaded switched off: check their Locations, then switch them on;
+  - standard messages that are on but have no approved template: they send nothing until it is there. After a move that is every message that is on;
+  - Tasks that were already overdue at the load: they stay overdue, but no alert and no workflow starts for them here. An alert
+    may already have gone out before (in a move: in the old clinic). Somebody looks at each one.
+    A Task that falls due after the load raises its alert as usual, once the clinic is open.
+- **After a restore in place, WhatsApp templates that were put back are blocked until a template sync has run.** The export can be older than
+  Meta's last decision. The sync runs by itself within about an hour after the reopening. Until the template list in the WhatsApp settings shows
+  a new sync time and "approved", messages with that template do not go out: check it, and call patients whose reminder was due in that time.
+- After a move the clinic has **no WhatsApp templates** until its number is connected again. Then it sets the purpose of each template;
+  until that is done, messages with that template are not sent.
+- `this export does not hold`: the export was made before the system exported these. Nothing of them was loaded.
 
 ## 2b. Read Unite once (patient safety: do not skip)
 
@@ -124,7 +142,7 @@ first.
 
 ## 4. Reopen
 
-Reopen only after the clinic has checked its records and a staff member signed off in the ticket:
+Reopen only after the clinic has checked its records, has gone through the call list and every `CHECK` list (step 2), and a staff member signed off in the ticket:
 
 ```
 npm run ops:tenant-lifecycle -- end-maintenance --tenant <id> --reason <code> --operator <you> --ticket <OPS-1234> --confirm
@@ -170,3 +188,8 @@ From a logical backup:
 A data-only restore of `platform.tenant` (`pg_restore --data-only`) needs `--disable-triggers`, run as a superuser. The insert guard
 (migration 000073, made stricter by M12-08) refuses every tenant row that is not in state `provisioning`, so without it no
 clinic in use loads.
+
+**Webhook keys (M12-12b).** The database is older than the secret store after such a restore. A webhook key replaced or deleted since the
+backup is named by the database but gone from the store, so its endpoint cannot be signed for: rotate the key of every webhook
+endpoint and give the partners the new one. Secrets with the purpose `webhook_key` that no row of `platform.webhook_key` names were made
+after the backup: remove them from the store.

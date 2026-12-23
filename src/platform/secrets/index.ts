@@ -28,6 +28,11 @@ export class SecretError extends Error {
 export interface SecretStore {
   /** `purpose` is a short code like `unite_connection` (letters, digits, dot, underscore): it names the use, not the value. */
   put(purpose: string, value: string): Promise<SecretRef>;
+  /**
+   * Stores a value under a reference made before by `newSecretRef`. The caller commits the reference to the database first,
+   * so a crash can never leave a secret that no row names. A reference that already holds a value is refused (`invalid`).
+   */
+  putAt(ref: SecretRef, value: string): Promise<void>;
   /** Only the Unite HTTP client calls this. */
   reveal(ref: SecretRef): Promise<string>;
   rotate(ref: SecretRef, value: string): Promise<void>;
@@ -37,7 +42,8 @@ export interface SecretStore {
 const PURPOSE = /^[a-z][a-z0-9._]{0,59}$/;
 const REF = /^sec_[a-z][a-z0-9._]{0,59}_[0-9a-f]{32}$/;
 
-function newRef(purpose: string): SecretRef {
+/** A new, unused reference. Nothing is stored yet. */
+export function newSecretRef(purpose: string): SecretRef {
   if (!PURPOSE.test(purpose)) throw new SecretError('invalid');
   return `sec_${purpose}_${randomBytes(16).toString('hex')}` as SecretRef;
 }
@@ -56,9 +62,16 @@ export class InMemorySecretStore implements SecretStore {
 
   async put(purpose: string, value: string): Promise<SecretRef> {
     checkValue(value);
-    const ref = newRef(purpose);
+    const ref = newSecretRef(purpose);
     this.#values.set(ref, value);
     return ref;
+  }
+
+  async putAt(ref: SecretRef, value: string): Promise<void> {
+    checkRef(ref);
+    checkValue(value);
+    if (this.#values.has(ref)) throw new SecretError('invalid');
+    this.#values.set(ref, value);
   }
 
   async reveal(ref: SecretRef): Promise<string> {
@@ -126,12 +139,23 @@ export class LocalFileSecretStore implements SecretStore {
 
   async put(purpose: string, value: string): Promise<SecretRef> {
     checkValue(value);
-    const ref = newRef(purpose);
+    const ref = newSecretRef(purpose);
     return this.#exclusive(async () => {
       const all = await this.#load();
       all[ref] = value;
       await this.#save(all);
       return ref;
+    });
+  }
+
+  async putAt(ref: SecretRef, value: string): Promise<void> {
+    checkRef(ref);
+    checkValue(value);
+    return this.#exclusive(async () => {
+      const all = await this.#load();
+      if (all[ref] !== undefined) throw new SecretError('invalid');
+      all[ref] = value;
+      await this.#save(all);
     });
   }
 

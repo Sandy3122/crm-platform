@@ -49,6 +49,8 @@ import {
   takeAwayDecision,
 } from '../../policy/index.ts';
 import type { PlatformSigner } from '../../security/jwt.ts';
+import { endKeysOfClient } from '../../webhooks/index.ts';
+import type { WorkRegistry } from '../../work/index.ts';
 import type { Pipeline, PipelineContext } from '../auth.ts';
 import { CLIENT_USAGE_DAYS, readClientUsage } from '../client-usage-store.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
@@ -263,6 +265,8 @@ export function registerServiceClientRoutes(
     db: Database;
     limiter: RateLimiter;
     log: BoundLogger;
+    /** M12-12b: queues the removal of a disabled client's webhook keys */
+    registry?: WorkRegistry | undefined;
     /** the token endpoint is served only when the platform signing key is configured */
     tokens?: Promise<ServiceTokenEndpoint> | undefined;
     /** the permission catalogue (default: the platform's), for the escalation rule on role changes */
@@ -642,7 +646,16 @@ function adminRoutes(app: FastifyInstance, deps: Parameters<typeof registerServi
   write(`${BASE}/:id/previous-key/revoke`, undefined, (p, actor, req) =>
     endKeyOverlap(p.tx, actor, { id: req.params.id, ifMatch: ifMatch(req) }),
   );
-  write(`${BASE}/:id/disable`, undefined, (p, actor, req) =>
-    disableServiceClient(p.tx, clock, actor, { id: req.params.id, ifMatch: ifMatch(req) }),
-  );
+  write(`${BASE}/:id/disable`, undefined, async (p, actor, req) => {
+    // disabling again finds no live key and changes nothing
+    const out = await disableServiceClient(p.tx, clock, actor, { id: req.params.id, ifMatch: ifMatch(req) });
+    if (out.status === 'ok')
+      await endKeysOfClient(
+        p.tx,
+        { clock, registry: deps.registry },
+        { kind: 'membership', id: actor.membershipId, correlationId: actor.correlationId },
+        out.client.id,
+      );
+    return out;
+  });
 }

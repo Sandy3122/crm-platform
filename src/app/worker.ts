@@ -70,6 +70,11 @@ import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { offboardingTenantIds, runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
+import {
+  ensureWebhookKeySweep,
+  registerWebhookKeySweep,
+  webhookKeySweepAlert,
+} from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
@@ -202,6 +207,12 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerClientUsagePurge(runtime.registry, {
     clock,
     alert: clientUsagePurgeAlert(rootLogger, new MetricsRegistry()),
+  });
+  // M12-12b: a webhook key whose time is over leaves the secret store, then the database
+  registerWebhookKeySweep(runtime.registry, {
+    clock,
+    secrets,
+    alert: webhookKeySweepAlert(rootLogger, new MetricsRegistry()),
   });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
@@ -489,6 +500,16 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('client_usage.purge_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-12b: a webhook key that is over and that no run has taken (its item died)
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureWebhookKeySweep(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('webhook.key_sweep_arm_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

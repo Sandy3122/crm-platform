@@ -53,6 +53,7 @@ import {
   abandonRestore,
   callListLines,
   cancelMove,
+  checkLines,
   moveTenant,
   RestoreRefused,
   type RestoreReport,
@@ -323,6 +324,9 @@ function print(r: RestoreReport): void {
     console.log(
       `${entity}: not restored (${why === 'invite_again' ? 'invite the people again' : 'connect it again'})`,
     );
+  if (r.notInExport.length > 0)
+    console.log(`this export does not hold (older format, nothing loaded): ${r.notInExport.join(', ')}`);
+  for (const line of checkLines(r.attention)) console.log(line);
   if (r.notLoaded.length > 0) console.log(`not loaded: ${r.notLoaded.join(', ')}`);
   for (const [entity, ids] of Object.entries(r.heldForReview))
     console.log(`${entity} held for an administrator to review (${ids.length}): ${ids.join(', ')}`);

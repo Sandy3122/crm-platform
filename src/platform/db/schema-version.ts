@@ -57,7 +57,9 @@
 // which schema 74 does not have, so GET /v1/service-clients/{id}/usage would fail (42P01) on 74.
 // M12-08: only latest moves to 76. It tightens what may be inserted into platform.tenant; this build reads and writes nothing
 // that schema 75 lacks.
-export const SUPPORTED_SCHEMA = { min: 75, latest: 76 } as const;
+// M12-12b: both move to 77. The webhook endpoint routes, the key sweep, the export and the offboarding read and write
+// platform.webhook_endpoint, webhook_subscription and webhook_key, which schema 76 does not have (42P01 on 76).
+export const SUPPORTED_SCHEMA = { min: 77, latest: 77 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

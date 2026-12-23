@@ -3003,7 +3003,7 @@ export interface paths {
         put?: never;
         /**
          * Disable a service client
-         * @description One way: there is no route that enables a client again (create a new one). Needs `service_clients.manage`, a signed-in staff member and `If-Match`; no second factor. Its tokens stop at their next request and it gets no new one. A client that is already disabled is answered unchanged. Another tenant's client, an unknown and a malformed id all answer the same 404. Audited as `service_client.disabled`.
+         * @description One way: there is no route that enables a client again (create a new one). Needs `service_clients.manage`, a signed-in staff member and `If-Match`; no second factor. Its tokens stop at their next request and it gets no new one. Its webhook endpoints stop and their signing keys are removed at once; the endpoints stay until they are deleted. A client that is already disabled is answered unchanged. Another tenant's client, an unknown and a malformed id all answer the same 404. Audited as `service_client.disabled`.
          */
         post: operations["disableServiceClient"];
         delete?: never;
@@ -3050,6 +3050,102 @@ export interface paths {
          */
         put: operations["replaceServiceClientGrants"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List webhook endpoints
+         * @description Needs `webhooks.manage`. Newest first, every endpoint of the tenant; a service client gets its own only. Never a private key or a signing secret.
+         */
+        get: operations["listWebhookEndpoints"];
+        put?: never;
+        /**
+         * Add a webhook endpoint
+         * @description Needs `webhooks.manage`; a signed-in staff member also needs a second-factor verification on this session within the last 10 minutes (403 `second_factor_required`). The endpoint belongs to one service client for good: that client's roles decide which changes are sent, and disabling it stops them. Staff name the client; a service client can only name itself (or leave the field out). Another client, another tenant's and an unknown one answer the same 404; a disabled one 400 (errors[] code `client_disabled`).
+         *
+         *     `url` must be https on port 443 with a host name, without user info or a fragment (400, errors[] code `address_invalid`), and the name must lead to public addresses only (400 `address_unusable`, also when it is not in DNS yet). An unknown resource type or change type is 400 (`unknown_resource_type`, `unknown_change_type`). Above the plan's number of endpoints: 403 `plan_limit_reached`. Without a secret store: 503 `database_unavailable`.
+         *
+         *     For `v1`, `signing_secret` is in this answer and in no other. A repeat with the same `Idempotency-Key` answers null there: if the first answer was lost, rotate the key. Audited as `webhook_endpoint.created`, with the host name only.
+         */
+        post: operations["createWebhookEndpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One webhook endpoint
+         * @description Needs `webhooks.manage`. Another tenant's endpoint, one of another client (for a service client), a deleted, an unknown and a malformed id all answer the same 404.
+         */
+        get: operations["getWebhookEndpoint"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a webhook endpoint
+         * @description Needs `webhooks.manage` and `If-Match`. Nothing is sent from then on, its history is no longer readable and its keys are removed from the secret store shortly after. No second factor: removing access must be quick. Audited as `webhook_endpoint.deleted`.
+         */
+        delete: operations["deleteWebhookEndpoint"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a webhook endpoint
+         * @description Needs `webhooks.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as they are; `subscriptions` replaces the whole list. A staff member who changes `url` needs a second-factor verification within the last 10 minutes; the new address is checked as when adding an endpoint. The client and the signature scheme never change. An endpoint of a disabled client can only be deleted (400, errors[] code `client_disabled`). Audited as `webhook_endpoint.changed`, with the host name only.
+         */
+        patch: operations["updateWebhookEndpoint"];
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/rotate-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a new signing key
+         * @description Needs `webhooks.manage` and `If-Match`; a staff member also needs a second-factor verification within the last 10 minutes. The platform makes the new key. For 24 hours every request carries two signatures, by the new and by the replaced key; then the replaced key is removed. Give the receiver the new key within that time. While a replaced key is still valid another rotation answers 409 `key_overlap_active` (end the overlap first). A disabled client: 400 `client_disabled`. `signing_secret` as when adding an endpoint. Audited as `webhook_endpoint.key_rotated`.
+         */
+        post: operations["rotateWebhookEndpointKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/previous-key/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a key overlap now
+         * @description The path for a leaked old key. Needs `webhooks.manage` and `If-Match`; no second factor. The replaced key signs nothing from now on. Without a replaced key the endpoint is answered unchanged. Audited as `webhook_endpoint.overlap_ended`.
+         */
+        post: operations["endWebhookEndpointKeyOverlap"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5641,6 +5737,98 @@ export interface components {
         };
         ServiceClientGrantList: {
             data: components["schemas"]["ServiceClientGrant"][];
+        };
+        WebhookSubscription: {
+            /** @description `resource_type` of the change feed. */
+            resource_type: string;
+            /** @description `change_type` of the change feed. A receiver that keeps copies should take `merged`, `erased` and `removed_from_scope` too, or it is never told to delete them. */
+            change_types: string[];
+        };
+        WebhookKey: {
+            /**
+             * Format: uuid
+             * @description Names the key here and in the audit log. It is not sent with a webhook: a receiver tries every key it trusts.
+             */
+            id: string;
+            /** @description `v2a`: `whpk_` and the base64 public key. `v1`: null. */
+            public_key: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description A replaced key signs until then; null for the current key.
+             */
+            expires_at: string | null;
+        };
+        WebhookEndpoint: {
+            /**
+             * Format: uuid
+             * @description Also the endpoint id a `v2a` signature covers: give it to the receiver with the public key.
+             */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            service_client_id: string;
+            /**
+             * @description Nothing is sent for a disabled client, and `keys` is empty: its signing keys are gone. Disabling is final, so the endpoint can only be deleted; make a new one, with a new key, for another client.
+             * @enum {string}
+             */
+            service_client_status: "active" | "disabled";
+            /** Format: uri */
+            url: string;
+            /** @enum {string} */
+            signature_scheme: "v2a" | "v1";
+            subscriptions: components["schemas"]["WebhookSubscription"][];
+            /**
+             * @description `failing`: the last deliveries failed. `paused`: they failed for about 3 days, nothing new is sent. `disabled`: the receiver answered 410.
+             * @enum {string}
+             */
+            state: "healthy" | "failing" | "paused" | "disabled";
+            /** @description The current key first, then a replaced key that still signs. */
+            keys: components["schemas"]["WebhookKey"][];
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description The last change by a person or a client.
+             */
+            updated_at: string;
+            /** @description The ETag value (also in the ETag header). */
+            etag: string;
+        };
+        WebhookEndpointList: {
+            data: components["schemas"]["WebhookEndpoint"][];
+        };
+        WebhookEndpointKeyResult: {
+            endpoint: components["schemas"]["WebhookEndpoint"];
+            /** @description `v1` only: `whsec_` and the base64 secret, in the first answer and never again. Null for `v2a` and on a repeat. */
+            signing_secret: string | null;
+        };
+        WebhookEndpointDeleted: {
+            /** Format: uuid */
+            id: string;
+        };
+        WebhookEndpointCreate: {
+            /** @description For the settings screen. No personal data. */
+            name: string;
+            /**
+             * Format: uuid
+             * @description Required for staff (400 without).
+             */
+            service_client_id?: string;
+            url: string;
+            /**
+             * @description `v2a` is Ed25519; `v1` is HMAC-SHA256, for a receiver that cannot verify Ed25519.
+             * @default v2a
+             * @enum {string}
+             */
+            signature_scheme: "v2a" | "v1";
+            subscriptions: components["schemas"]["WebhookSubscription"][];
+        };
+        WebhookEndpointChange: {
+            name?: string;
+            url?: string;
+            subscriptions?: components["schemas"]["WebhookSubscription"][];
         };
         TotpCredentialSummary: {
             /** Format: uuid */
@@ -14783,6 +14971,264 @@ export interface operations {
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    listWebhookEndpoints: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpointList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookEndpointCreate"];
+            };
+        };
+        responses: {
+            /** @description The endpoint. The `ETag` header is its version; send it back as `If-Match` on a change. */
+            201: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpointKeyResult"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoint. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    deleteWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The endpoint's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoint as it was deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpointDeleted"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    updateWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The endpoint's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookEndpointChange"];
+            };
+        };
+        responses: {
+            /** @description The endpoint after the change. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    rotateWebhookEndpointKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The endpoint's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoint after the rotation. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpointKeyResult"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    endWebhookEndpointKeyOverlap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The endpoint's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoint after the change. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     endSession: {
