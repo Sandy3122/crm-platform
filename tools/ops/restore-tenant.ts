@@ -46,6 +46,7 @@ import {
   cancelMove,
   checkLines,
   moveTenant,
+  RESTORE_MAX_BYTES,
   RESTORE_MAX_ROWS,
   RestoreRefused,
   type RestoreReport,
@@ -58,7 +59,7 @@ import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
 const USAGE =
   'usage: node tools/ops/restore-tenant.ts restore --tenant <uuid> --export <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref> [--accept-waiting-left-behind] [--confirm]\n' +
-  '       (restore and move: [--max-rows <n>], with more memory for Node)\n' +
+  '       (restore and move: [--max-rows <n>] [--max-mb <n>], with more memory for Node)\n' +
   '       node tools/ops/restore-tenant.ts cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
@@ -78,6 +79,7 @@ let args: {
   ticket?: string;
   confirm?: boolean;
   'max-rows'?: string;
+  'max-mb'?: string;
   'accept-waiting-left-behind'?: boolean;
 };
 try {
@@ -91,6 +93,7 @@ try {
       ticket: { type: 'string' },
       confirm: { type: 'boolean', default: false },
       'max-rows': { type: 'string' },
+      'max-mb': { type: 'string' },
       'accept-waiting-left-behind': { type: 'boolean', default: false },
     },
     strict: true,
@@ -114,6 +117,9 @@ if (!args.operator || !args.ticket || !CODE.test(args.operator) || !CODE.test(ar
 const maxRows = args['max-rows'] === undefined ? undefined : Number(args['max-rows']);
 if (maxRows !== undefined && (!Number.isSafeInteger(maxRows) || maxRows < 1))
   fail('--max-rows is a whole number of rows');
+const maxMb = args['max-mb'] === undefined ? undefined : Number(args['max-mb']);
+if (maxMb !== undefined && (!Number.isSafeInteger(maxMb) || maxMb < 1))
+  fail('--max-mb is a whole number of MB');
 
 /** What to do about a refusal of a move, in plain words. */
 const HINTS: Readonly<Record<string, string>> = {
@@ -138,7 +144,7 @@ const HINTS: Readonly<Record<string, string>> = {
     'This clinic erased people, and the key that recognises their numbers is not set here. Run the command with the settings of the API.',
   fingerprint_key_wrong:
     'This clinic erased people, and the key set here is not proven to be the one that recognises their numbers. Use the key of the API. If it is the same key, somebody was erased before release M12-04: ask a developer.',
-  export_too_large: `This export has more than ${maxRows ?? RESTORE_MAX_ROWS} rows. The command holds all of it in memory. Nothing was read or changed. Use a host with enough memory (about 3 GB per million rows), give it to Node and raise the limit: NODE_OPTIONS=--max-old-space-size=<MB> ... --max-rows <n>.`,
+  export_too_large: `This export has more than ${maxRows ?? RESTORE_MAX_ROWS} rows, or its files more than ${maxMb ?? RESTORE_MAX_BYTES / 1_000_000} MB. The command holds all of it in memory. Nothing was read or changed. Use a host with enough memory (about 3 GB per million rows, and 5 GB per 1,000 MB), give it to Node and raise the limit: NODE_OPTIONS=--max-old-space-size=<MB> ... --max-rows <n> --max-mb <n>. A single file above about 530 MB cannot be loaded at all: ask a developer.`,
   messages_waiting:
     'The clinic had messages or leads that were not processed yet when the export was made (or this export did not count them). They are not in it, and one may be a STOP. Run the command without --confirm to see how many. Better: let the old clinic process them and make a new export. Or add --accept-waiting-left-behind.',
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
@@ -262,6 +268,7 @@ const actor = {
   operator: args.operator as string,
   ticket: args.ticket as string,
   ...(maxRows !== undefined ? { maxRows } : {}),
+  ...(maxMb !== undefined ? { maxBytes: maxMb * 1_000_000 } : {}),
 };
 try {
   if (command === 'cancel-move') await runCancel();

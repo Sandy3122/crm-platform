@@ -2,8 +2,8 @@
 // template, fills one synthetic clinic, exports it, moves it twice and removes the database. Synthetic data only. The limit
 // RESTORE_MAX_ROWS (src/platform/restore/run.ts) comes from this.
 //   npm run test -- test/restore-messages.test.ts        (once: it makes the template)
-//   node --env-file=.env.local tools/dev/measure-restore.ts [threads, default 20000]
-// Per thread: 1 sender row, 5 send attempts and 10 messages of 160 characters, so 17 rows.
+//   node --env-file=.env.local tools/dev/measure-restore.ts [threads, default 20000] [ascii | arabic | hindi] [characters per text]
+// Per thread: 1 sender row, 5 send attempts and 10 messages (160 characters of ASCII unless told otherwise), so 17 rows.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,6 +23,15 @@ import { testKeys } from '../../test/support/identity.ts';
 
 const threads = Number(process.argv[2] ?? 20_000);
 if (!Number.isSafeInteger(threads) || threads < 1) throw new Error('threads must be a whole number');
+const TEXTS: Record<string, string> = {
+  ascii: 'synthetic words ',
+  arabic: 'كلمات للتجربة ',
+  hindi: 'परीक्षण के शब्द ',
+};
+const word = TEXTS[process.argv[3] ?? 'ascii'];
+const length = Number(process.argv[4] ?? 160);
+if (!word || !Number.isSafeInteger(length) || length < 1)
+  throw new Error('text: ascii, arabic or hindi, and a length');
 const clock = new TestClock('2026-12-23T06:00:00Z');
 const { registry } = buildRuntime(clock);
 const t = await createTestDb({ appPoolSize: 5 });
@@ -86,9 +95,9 @@ try {
   );
   await pg.query(
     `insert into conversation.message_stub (tenant_id, conversation_id, direction, body, sent_at, created_at)
-     select $1, ${id('8000', 'i')}, 'inbound', repeat('synthetic words ', 10), now(), now()
+     select $1, ${id('8000', 'i')}, 'inbound', $3, now(), now()
        from generate_series(1, $2::int) i, generate_series(1, 10) j`,
-    [tenant, threads],
+    [tenant, threads, word.repeat(Math.ceil(length / word.length)).slice(0, length)],
   );
   await pg.query('analyze');
   console.log(`clinic: ${threads} threads, about ${threads * 17} rows`);
@@ -105,6 +114,12 @@ try {
     });
     while ((await pool.runOnce()).length > 0);
   });
+  const { rows } = await pg.query<{ entity: string; bytes: string }>(
+    `select f->>'entity' as entity, f->>'bytes' as bytes from platform.tenant_export, jsonb_array_elements(manifest->'files') f
+      where id = $1 order by (f->>'bytes')::bigint desc limit 3`,
+    [exportId],
+  );
+  for (const f of rows) console.log(`  ${f.entity}: ${Math.round(Number(f.bytes) / 1e6)} MB`);
   const ops = { operator: 'measure', ticket: 'MEASURE-1' };
   for (const tenantId of [from.tenantId, to.tenantId])
     await startMaintenance(t.db, { tenantId, reason: 'move', ...ops, clock, registry });
