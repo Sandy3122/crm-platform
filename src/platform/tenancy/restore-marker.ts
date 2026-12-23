@@ -6,7 +6,7 @@
 // 000069), with ONE audit row `tenant.restored` in the same transaction: ids, codes and counts only.
 import { type AuditValue, audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
-import { type Database, sql } from '../db/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { lifecycleLock } from './lifecycle.ts';
 
@@ -37,6 +37,8 @@ export interface RestoreMarkerInput {
   ticket?: string;
   /** rows written per entity code, and the other counts of the run: numbers only */
   counts: Record<string, number>;
+  /** M12-02b: the run and its last own start (`beginRestoreRun`), so the run counts as finished */
+  run: RestoreRunMark;
   clock: Clock;
 }
 
@@ -62,6 +64,10 @@ export async function markRestored(db: Database, input: RestoreMarkerInput): Pro
       mode: input.mode,
       export_id: input.exportId,
       source_tenant: input.sourceTenantId,
+      run: input.run.runId,
+      restores: input.run.restores,
+      // the same time as `last_restore_at`: `loadsBegun` tells by it whether audit rows were lost
+      finished_at: now.toISOString(),
     };
     for (const [k, v] of Object.entries(input.counts)) data[`n_${k}`.slice(0, 64)] = v;
     await audit(tx, {
@@ -75,4 +81,157 @@ export async function markRestored(db: Database, input: RestoreMarkerInput): Pro
     });
     return true;
   });
+}
+
+// ---- M12-02b: a load that has begun -------------------------------------------------------------------------------------
+// The marker above says that a load FINISHED. A comparison with Unite must also know that one BEGAN: from its first batch on,
+// old visits can be in the tenant. Each run writes an audit row `tenant.restore_started` before its first batch, and once more
+// when a batch of it writes after another run began. "How many began" is a count that only grows: compared for equality it
+// answers "was anything loaded since", with no clock.
+
+const STARTED = 'tenant.restore_started';
+/** An operator gave a stopped run up. It counts as a load: what was compared before it is no longer valid. */
+const ABANDONED = 'tenant.restore_abandoned';
+
+export interface RestoreRunMark {
+  runId: string;
+  exportId: string;
+  sourceTenantId: string;
+  /** how many loads had begun in the tenant right after this run's own last start */
+  restores: number;
+  modeChanges: number;
+}
+
+/** How many loads began in this tenant, ever (a move copies audit rows: they name the old tenant and do not count). */
+export async function restoresBegun(tx: TenantTx): Promise<number> {
+  const r = await sql<{ n: number }>`
+    select count(*)::int as n from platform.audit_log
+     where entity_type = 'tenant' and entity_id = ${tx.tenantId}
+       and action in (${STARTED}, ${ABANDONED})`.execute(tx.db);
+  return r.rows[0]?.n ?? 0;
+}
+
+export interface LoadsBegun {
+  loads: number;
+  modeChanges: number;
+  lastRestoreAt: Date | null;
+  /** false: audit rows of loads are missing (the count, their numbers and the tenant's last restore do not fit) */
+  agree: boolean;
+}
+
+export async function loadsBegun(tx: TenantTx): Promise<LoadsBegun> {
+  const t = await tx.db
+    .selectFrom('platform.tenant')
+    .select(['mode_changes', 'last_restore_at'])
+    .executeTakeFirstOrThrow();
+  const lastRestoreAt = t.last_restore_at ? new Date(t.last_restore_at) : null;
+  const r = await sql<{ n: number; top: number; finished: boolean }>`
+    select count(*) filter (where action in (${STARTED}, ${ABANDONED}))::int as n,
+           coalesce(max((data ->> 'restores')::int) filter (where action in (${STARTED}, ${ABANDONED})), 0) as top,
+           coalesce(bool_or(action = 'tenant.restored'
+                            and data ->> 'finished_at' = ${lastRestoreAt?.toISOString() ?? ''}), false) as finished
+      from platform.audit_log
+     where entity_type = 'tenant' and entity_id = ${tx.tenantId}
+       and action in (${STARTED}, ${ABANDONED}, 'tenant.restored')`.execute(tx.db);
+  const { n = 0, top = 0, finished = false } = r.rows[0] ?? {};
+  return {
+    loads: n,
+    modeChanges: t.mode_changes,
+    lastRestoreAt,
+    agree: n === top && (lastRestoreAt === null || finished),
+  };
+}
+
+const modeChangesOf = async (tx: TenantTx): Promise<number> =>
+  (await tx.db.selectFrom('platform.tenant').select('mode_changes').executeTakeFirstOrThrow()).mode_changes;
+
+/** Call it under the lifecycle lock and the maintenance check of a batch, before the run's first write. */
+export async function beginRestoreRun(
+  tx: TenantTx,
+  run: Pick<RestoreRunMark, 'runId' | 'exportId' | 'sourceTenantId'>,
+): Promise<RestoreRunMark> {
+  const mark = { ...run, restores: (await restoresBegun(tx)) + 1, modeChanges: await modeChangesOf(tx) };
+  await audit(tx, {
+    actorType: 'operator',
+    actorId: null,
+    action: STARTED,
+    entityType: 'tenant',
+    entityId: tx.tenantId,
+    correlationId: run.runId,
+    data: {
+      run: run.runId,
+      export_id: run.exportId,
+      source_tenant: run.sourceTenantId,
+      restores: mark.restores,
+      mode_changes: mark.modeChanges,
+    },
+  });
+  return mark;
+}
+
+/**
+ * After a batch that wrote rows, in its transaction: another run began meanwhile, or the clinic was opened and closed again,
+ * so somebody may have compared the tenant with Unite without these rows. The run begins once more.
+ */
+export async function stillThisRun(tx: TenantTx, mark: RestoreRunMark): Promise<RestoreRunMark> {
+  const same = (await restoresBegun(tx)) === mark.restores && (await modeChangesOf(tx)) === mark.modeChanges;
+  return same ? mark : beginRestoreRun(tx, mark);
+}
+
+export interface UnfinishedRun {
+  runId: string;
+  exportId: string;
+}
+
+/**
+ * The loads that began in this stay in maintenance and have not finished. A stopped run is finished by running the same export
+ * again, or given up (`abandonRestoreRun`). Runs of an earlier stay do not count: they can write no more without beginning again.
+ */
+export async function unfinishedRuns(tx: TenantTx): Promise<UnfinishedRun[]> {
+  const r = await sql<UnfinishedRun>`
+    select s.data ->> 'run' as "runId", s.data ->> 'export_id' as "exportId" from platform.audit_log s
+     where s.entity_type = 'tenant' and s.entity_id = ${tx.tenantId} and s.action = ${STARTED}
+       and s.data ->> 'mode_changes' = ${String(await modeChangesOf(tx))}
+       and not exists (
+         select 1 from platform.audit_log f
+          where f.entity_type = 'tenant' and f.entity_id = s.entity_id
+            and (f.data ->> 'restores')::int >= (s.data ->> 'restores')::int
+            and ((f.action = 'tenant.restored' and f.data ->> 'export_id' = s.data ->> 'export_id'
+                  and f.data ->> 'source_tenant' = s.data ->> 'source_tenant')
+                 or (f.action = ${ABANDONED} and f.data ->> 'run' = s.data ->> 'run')))
+     group by 1, 2 order by 1`.execute(tx.db);
+  return r.rows;
+}
+export const restoreUnfinished = async (tx: TenantTx): Promise<boolean> =>
+  (await unfinishedRuns(tx)).length > 0;
+
+/** Give a stopped run up. If it is still alive after all, its next batch begins it again and it is unfinished once more. */
+export async function abandonRestoreRun(
+  tx: TenantTx,
+  run: UnfinishedRun & { operator: string; ticket: string },
+): Promise<void> {
+  await audit(tx, {
+    actorType: 'operator',
+    actorId: null,
+    action: ABANDONED,
+    entityType: 'tenant',
+    entityId: tx.tenantId,
+    correlationId: run.runId,
+    data: {
+      operator: run.operator,
+      ticket: run.ticket,
+      run: run.runId,
+      export_id: run.exportId,
+      restores: (await restoresBegun(tx)) + 1,
+      mode_changes: await modeChangesOf(tx),
+    },
+  });
+}
+
+/** The stay in maintenance (`mode_changes`) in which something was last loaded; null: never. */
+export async function lastRestoreStay(tx: TenantTx): Promise<number | null> {
+  const r = await sql<{ stay: number | null }>`
+    select max((data ->> 'mode_changes')::int) as stay from platform.audit_log
+     where entity_type = 'tenant' and entity_id = ${tx.tenantId} and action = ${STARTED}`.execute(tx.db);
+  return r.rows[0]?.stay ?? null;
 }

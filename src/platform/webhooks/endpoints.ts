@@ -364,7 +364,12 @@ export async function lockEndpoint(
   return row ? getWebhookEndpoint(tx, actor, id, now) : null;
 }
 
-const touch = (tx: TenantTx, id: string, now: Date, set: { name?: string; url?: string; host?: string }) =>
+const touch = (
+  tx: TenantTx,
+  id: string,
+  now: Date,
+  set: { name?: string; url?: string; host?: string; slow_until?: null },
+) =>
   tx.db
     .updateTable('platform.webhook_endpoint')
     .set((eb) => ({ ...set, updated_at: now, row_version: eb('row_version', '+', 1) }))
@@ -397,7 +402,11 @@ export async function changeEndpoint(
     await tx.db.deleteFrom('platform.webhook_subscription').where('endpoint_id', '=', cur.id).execute();
     await insertSubscriptions(tx, cur.id, subscriptions);
   }
-  await touch(tx, cur.id, now, { ...(name === undefined ? {} : { name }), ...(address ?? {}) });
+  await touch(tx, cur.id, now, {
+    ...(name === undefined ? {} : { name }),
+    // a wait that the old address asked for does not bind the new one (M12-13)
+    ...(address ? { ...address, slow_until: null } : {}),
+  });
   await auditAs(tx, actor, 'changed', cur.id, {
     changed: [
       ...(name === undefined ? [] : ['name']),

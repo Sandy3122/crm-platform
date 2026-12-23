@@ -136,6 +136,7 @@ import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
 import { registerTenantExport } from './tenant-export.ts';
 import { registerUsageNotices } from './usage-notices.ts';
+import { registerWebhookDelivery } from './webhook-delivery.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
@@ -284,7 +285,12 @@ export function composeRuntime(
   registerContactKinds(registry, db);
   registerCompanyKinds(registry);
   // the Unite poll: the API enqueues it when a Location is bound, the worker runs it
-  registerUniteKinds(registry, { clock, bus, ...unite });
+  registerUniteKinds(registry, {
+    clock,
+    bus,
+    followBooking: runtime.workflow.followBooking,
+    ...unite,
+  });
   // the hourly lead sweep (M5-03): the API enqueues it when a Page is connected (M5-04), the worker runs it
   // one resolver for the sweep and for processing: whatever the lead wiring holds (M5-04 sets the real one there)
   registerLeadSweep(registry, {
@@ -310,6 +316,8 @@ export function composeRuntime(
   registerClientUsagePurge(registry, { clock });
   // M12-12b: webhook keys whose time is over; the API queues their removal, the worker does it
   registerWebhookKeySweep(registry, { clock });
+  // M12-13: webhook deliveries and their notices; the API only queues them, the worker sends
+  registerWebhookDelivery(registry, { clock, catalogue: buildPermissionCatalogue() });
   // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
   registerFieldIndexBackfill(registry);
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding

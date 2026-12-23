@@ -19,8 +19,8 @@
 import { audit } from '../../platform/audit/index.ts';
 import { exitRunsOfRecord } from '../../platform/automation/records.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
-import type { Origin, SourceCategory } from '../../platform/db/schema.ts';
-import type { EventBus, EventInput } from '../../platform/events/index.ts';
+import type { SourceCategory } from '../../platform/db/schema.ts';
+import { type EventBus, type EventInput, isEventOrigin } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import {
   applyFieldValues,
@@ -79,14 +79,6 @@ export const SOURCE_CATEGORIES: readonly SourceCategory[] = [
 const LINK_METHODS: readonly AttendeeLinkMethod[] = ['exact', 'auto_matched', 'staff_confirmed'];
 const PROVENANCE = /^(captured|imported:[a-z][a-z0-9_]{0,31})$/;
 const AD_CODE = /^[A-Za-z0-9_.:-]{1,100}$/;
-const EVENT_ORIGINS: ReadonlySet<Origin> = new Set<Origin>([
-  'user',
-  'integration',
-  'automation',
-  'assistant',
-  'sync',
-  'system',
-]);
 
 export interface FirstTouch {
   provenance: string;
@@ -307,7 +299,7 @@ async function emit(
   version: number,
   data?: EventInput['data'],
 ): Promise<void> {
-  if (!c.bus || !EVENT_ORIGINS.has(c.origin)) return;
+  if (!c.bus || !isEventOrigin(c.origin)) return;
   await c.bus.emit(c.tx, {
     type,
     origin: c.origin,

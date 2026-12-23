@@ -2,6 +2,7 @@
 // every five minutes.
 //   * absence of success: a bound Location whose NEAR window has had no complete snapshot for 30 minutes raises ONE
 //     alert (not one per poll); when snapshots return, the alert clears;
+//   * after a restore (M12-02b): a Location whose first, quiet polls have not all completed a day after the reopening;
 //   * the daily contract check: the sandbox-style shape check of the endpoints the adapter relies on (clinics,
 //     doctors, a tiny appointment window); a changed shape is an alert, an auth failure makes the connection unhealthy.
 // Alerts carry ids and codes only (a log line with an allow-listed field set, and a counter): never a name, a PIN or a URL.
@@ -10,6 +11,7 @@ import { sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger, Logger, MetricsRegistry } from '../log/index.ts';
 import { enqueue, type Outcome, type Pool, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { quietTooLong } from './after-restore.ts';
 import { readBothLists, type UniteApi } from './api.ts';
 import { UniteRequestError } from './http.ts';
 import { PacerBusy, paced, type UniteConnectionRef, UniteNotConfigured } from './poll.ts';
@@ -32,6 +34,8 @@ export interface WatchAlerts {
   absenceOfSuccess(i: { tenantId: string; connectionId: string; locationId: string; minutes: number }): void;
   absenceCleared(i: { tenantId: string; connectionId: string; locationId: string }): void;
   contractCheck(i: { tenantId: string; connectionId: string; ok: boolean; code: string | null }): void;
+  /** M12-02b: a Location is still corrected quietly a day after its restored clinic was reopened */
+  quietTooLong(i: { tenantId: string; locationId: string; hours: number }): void;
 }
 
 export interface WatchDeps {
@@ -57,6 +61,27 @@ export function enqueueWatch(
     notBefore,
     correlationId: uuidv7(),
   });
+}
+
+/**
+ * The worker's hourly call for each runnable tenant: an active connection with a bound Location and no watch waiting or running
+ * gets it back. Its item adds up failures over months and can die, and a silent Unite would then go unnoticed. Answers how many.
+ */
+export async function ensureUniteWatches(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+): Promise<number> {
+  const r = await sql<{ id: string }>`
+    select c.id from platform.unite_connection c
+     where c.state = 'active'
+       and exists (select 1 from platform.location_booking_connection b
+                    where b.unite_connection_id = c.id and b.state = 'active')
+       and not exists (select 1 from platform.work_item w
+                        where w.kind = ${UNITE_WATCH_KIND} and w.ref_id = c.id and w.state in ('ready', 'claimed'))
+     order by c.id`.execute(tx.db);
+  for (const { id } of r.rows) await enqueueWatch(tx, registry, clock, id);
+  return r.rows.length;
 }
 
 /** The alerts as the platform logs and counts them: event codes, ids and short codes only (PADR-059). */
@@ -109,6 +134,14 @@ export function createUniteAlerts(o: { logger: Logger; metrics: MetricsRegistry 
     absenceCleared: (i) => {
       counter.inc({ kind: 'absence_cleared' });
       log(i.tenantId).info('unite.absence_cleared', { ref_type: 'location', ref_id: i.locationId });
+    },
+    quietTooLong: (i) => {
+      counter.inc({ kind: 'quiet_after_restore' });
+      log(i.tenantId).error('unite.quiet_after_restore', {
+        ref_type: 'location',
+        ref_id: i.locationId,
+        count: i.hours,
+      });
     },
     contractCheck: (i) => {
       counter.inc({ kind: i.ok ? 'contract_ok' : 'contract_failed' });
@@ -221,6 +254,17 @@ export function uniteWatchKind(deps: WatchDeps): WorkKind {
           }
         }
       }
+
+      // a restored clinic: Locations whose first polls after the reopening have still not all completed (also while the
+      // connection is paused or refused: nobody is told of a change until then)
+      const quiet = await ctx.inTenant((tx) =>
+        quietTooLong(
+          tx,
+          rows.map((w) => w.location_id),
+          now,
+        ),
+      );
+      for (const q of quiet) deps.alerts?.quietTooLong({ tenantId, ...q });
 
       // 2. the daily contract check (not while the connection is held: nothing is asked of Unite then)
       const due =

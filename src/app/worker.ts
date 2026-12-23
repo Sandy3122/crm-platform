@@ -27,6 +27,7 @@ import { systemClock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
+import { createWebhookEgress } from '../platform/egress/index.ts';
 import { ensureFeedPurge, feedPurgeAlert, registerFeedPurge } from '../platform/feed/index.ts';
 import { fieldIndexBackfillAlert } from '../platform/fields/backfill.ts';
 import { filesFromConfig } from '../platform/files/index.ts';
@@ -69,10 +70,12 @@ import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { offboardingTenantIds, runnableTenantIds } from '../platform/tenancy/index.ts';
-import { createUniteAlerts } from '../platform/unite/index.ts';
+import { createUniteAlerts, ensureUniteWatches } from '../platform/unite/index.ts';
 import {
   ensureWebhookKeySweep,
+  ensureWebhookSenders,
   registerWebhookKeySweep,
+  webhookDeliveryAlert,
   webhookKeySweepAlert,
 } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
@@ -91,6 +94,7 @@ import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
 import { registerTenantExport } from './tenant-export.ts';
 import { registerUsageNotices } from './usage-notices.ts';
+import { registerWebhookDelivery } from './webhook-delivery.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
@@ -214,6 +218,19 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     secrets,
     alert: webhookKeySweepAlert(rootLogger, new MetricsRegistry()),
   });
+  // M12-13: webhooks leave here, through the one way out (src/platform/egress), and their notices are mailed from here
+  registerWebhookDelivery(runtime.registry, {
+    clock,
+    catalogue: buildPermissionCatalogue(),
+    sender: {
+      egress: createWebhookEgress({ clock, localReceivers: config.webhookLocalReceivers ?? [] }),
+      secrets,
+    },
+    alert: webhookDeliveryAlert(rootLogger, new MetricsRegistry()),
+    mailer: d.mailer,
+    keys: config.identity,
+    appOrigin: passkeySite(config.webauthn, config.production).origin,
+  });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
     // a dead backfill leaves its field's readers blocked: said on the tenant's line (ids and codes only)
@@ -297,6 +314,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     bus: runtime.bus,
     secrets,
     hosts: config.unite,
+    followBooking: runtime.workflow.followBooking,
     // an erased person is not brought back by an unmatched appointment (PADR-042); no root key: the check is skipped
     ...(config.retention.fingerprintRootKey
       ? { keys: fingerprintKeys(config.retention.fingerprintRootKey) }
@@ -509,6 +527,28 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('webhook.key_sweep_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-22: a Unite connection whose watch died gets it back (the watch is what notices a silent Unite)
+      try {
+        const armed = await db.withTenant(t.id, (tx) =>
+          ensureUniteWatches(tx, runtime.registry, systemClock),
+        );
+        if (armed > 0)
+          baseLog.with({ tenantId: t.id, correlationId }).warn('unite.watch_rearmed', { count: armed });
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('unite.watch_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-13: an endpoint with webhook deliveries and no sender (its item died) gets one
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureWebhookSenders(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('webhook.senders_arm_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

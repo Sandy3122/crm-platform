@@ -11,6 +11,7 @@ import {
   CONTRACT_CHECK_EVERY_MS,
   createUniteAlerts,
   enqueueWatch,
+  ensureUniteWatches,
   simulatedUniteApi,
   UNITE_WATCH_KIND,
   type UniteApi,
@@ -50,6 +51,7 @@ const recording: WatchAlerts = {
   absenceOfSuccess: (i) => events.push({ kind: 'absence', info: i }),
   absenceCleared: (i) => events.push({ kind: 'cleared', info: i }),
   contractCheck: (i) => events.push({ kind: 'contract', info: i }),
+  quietTooLong: (i) => events.push({ kind: 'quiet', info: i }),
 };
 const countingApi = (): UniteApi =>
   new Proxy(simulatedUniteApi(sim), {
@@ -143,6 +145,23 @@ beforeEach(async () => {
       }>`insert into platform.unite_window_state (unite_connection_id, location_id, window_kind, next_due_at)
         values (${s.connection}, ${s.loc}, 'near', ${clock.now()}) returning id`.execute(db)
     ).rows[0]?.id as string;
+  });
+});
+
+describe('a watch that died', () => {
+  it('comes back with the hourly arming, once, and watches again', async () => {
+    const arm = () => t.db.withTenant(A.tenantId, (tx) => ensureUniteWatches(tx, registry, clock));
+    await watch();
+    expect(await arm()).toBe(0); // alive: nothing to do
+    await (await t.raw('postgres')).query(
+      `update platform.work_item set state = 'dead', failures = 10 where kind = $1`,
+      [UNITE_WATCH_KIND],
+    );
+    await setNear(45); // Unite went silent while nobody watched
+    expect(await arm()).toBe(1);
+    expect(await arm()).toBe(0);
+    await runDue();
+    expect(ops()).toEqual(['absence']);
   });
 });
 

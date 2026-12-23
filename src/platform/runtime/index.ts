@@ -32,6 +32,7 @@ import {
   reportingImpls,
 } from '../reporting/index.ts';
 import { runnableTenantIds } from '../tenancy/index.ts';
+import { fanOutOrQueue } from '../webhooks/index.ts';
 import { type PermissionAtFence, type Pool, WorkerPool, WorkRegistry, workMetrics } from '../work/index.ts';
 
 /**
@@ -134,7 +135,13 @@ export function buildRuntime(clock: Clock): Runtime {
   const registry = new WorkRegistry();
   const bus = new EventBus(registry, clock);
   registry.register(idempotencyExpireKind(clock, () => registry));
-  registry.register(feedSequencerKind(clock, () => registry));
+  registry.register(
+    feedSequencerKind(
+      clock,
+      () => registry,
+      (tx, range, correlationId) => fanOutOrQueue(tx, registry, clock, range, correlationId),
+    ),
+  );
   registry.register(reservationExpireKind(clock));
   const inbound: Runtime['inbound'] = { port: undefined };
   // the one send path, set by the composition root; the inbox processor reads it at run time (the holding reply)
@@ -186,7 +193,12 @@ export function buildRuntime(clock: Clock): Runtime {
   return { registry, bus, reporting, automation, inbound, messaging, workflow, notices };
 }
 
-const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 2, d: 2, e: 1 };
+// c (webhooks): an endpoint gets at most 2 places (PADR-050), one when it is slow, and a tenant 3, so a receiver that hangs leaves
+// room for the tenant's other endpoints, and two tenants leave room for the others (M12-13, proposed in PADR-099; the sizing
+// note of PADR-049 says 4 in all). A place only waits for an answer: it holds no database connection meanwhile.
+export const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 8, d: 2, e: 1 };
+/** Places one tenant may take in a pool; half of it where nothing is said. */
+export const TENANT_CAP: Partial<Record<Pool, number>> = { c: 3 };
 
 export interface RunningWorkers {
   metrics: MetricsRegistry;
@@ -219,9 +231,12 @@ export function startWorkers(
         pool,
         workerId: `${opts.workerId}-${pool}`,
         concurrency: POOL_CONCURRENCY[pool],
+        ...(TENANT_CAP[pool] ? { inflightCapPerTenant: TENANT_CAP[pool] } : {}),
         ...(opts.pollMs ? { pollMs: opts.pollMs } : {}),
         onOutcome: wm.onOutcome,
         onClaim: wm.onClaim,
+        onLeftToLease: wm.onLeftToLease,
+        onMerged: wm.onMerged,
         ...(opts.holdsPermission ? { holdsPermission: opts.holdsPermission } : {}),
       }),
   );

@@ -21,7 +21,7 @@ const EVENT_ORIGINS: ReadonlySet<string> = new Set<Origin>([
  * `parameter_change` never do (PADR-016 Stage 08), so a module that writes for several origins asks here instead of
  * repeating the list or letting `emit` throw.
  */
-export function isEventOrigin(origin: string): boolean {
+export function isEventOrigin(origin: string): origin is Origin {
   return EVENT_ORIGINS.has(origin);
 }
 
