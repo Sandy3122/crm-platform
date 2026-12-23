@@ -10,29 +10,60 @@ export type Client = S['ServiceClient'];
 export type Grant = S['ServiceClientGrant'];
 export type PublicJwk = S['PublicJwk'];
 
-/** The members of a key that only its owner holds. A key with any of them is never sent. */
+/** The members of a key that only its owner holds. Text with any of them, at any depth, is never sent. */
 const PRIVATE_MEMBERS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k'];
-const KEY_TYPES = ['EC', 'OKP', 'RSA'];
+/** The public members of each key type that are sent, and only these (RFC 7517 and 8037), with the descriptive ones. */
+const PUBLIC_MEMBERS: Record<string, readonly string[]> = {
+  EC: ['kty', 'crv', 'x', 'y'],
+  OKP: ['kty', 'crv', 'x'],
+  RSA: ['kty', 'n', 'e'],
+};
+const DESCRIPTIVE_MEMBERS = ['kid', 'alg', 'use'];
+/** Any private-key block of any label (RSA, EC, OpenSSH, encrypted, PGP, plain) and the PuTTY file header. */
+const PRIVATE_TEXT = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY|PuTTY-User-Key-File/i;
+/** A member name of a private key written as JSON text, wherever it stands (also in text that is not valid JSON). */
+const PRIVATE_NAME = new RegExp(`"(?:${PRIVATE_MEMBERS.join('|')})"\\s*:`);
 
 export type KeyCheck =
   | { ok: true; jwk: PublicJwk }
-  | { ok: false; why: 'empty' | 'json' | 'list' | 'private' | 'type' };
+  | { ok: false; why: 'empty' | 'json' | 'list' | 'pem' | 'private' | 'type' };
 
-/** The text of the key field: one public key in JSON form (RFC 7517). */
+/** Is there a member of a private key anywhere inside this value, in objects and in lists, at any depth? */
+function holdsPrivate(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsPrivate);
+  if (value === null || typeof value !== 'object') return false;
+  return Object.entries(value).some(([name, inner]) => PRIVATE_MEMBERS.includes(name) || holdsPrivate(inner));
+}
+
+/**
+ * The text of the key field: one public key in JSON form (RFC 7517). Anything that is or holds a private key, in any form
+ * and wherever it stands in the text, is `private` (the field is cleared and nothing is sent). What is sent is only the
+ * public members of the key's own type.
+ */
 export function checkKey(text: string): KeyCheck {
   if (!text.trim()) return { ok: false, why: 'empty' };
-  let jwk: unknown;
+  if (PRIVATE_TEXT.test(text) || PRIVATE_NAME.test(text)) return { ok: false, why: 'private' };
+  if (text.includes('-----BEGIN')) return { ok: false, why: 'pem' };
+  let parsed: unknown;
   try {
-    jwk = JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     return { ok: false, why: 'json' };
   }
-  if (jwk === null || typeof jwk !== 'object' || Array.isArray(jwk)) return { ok: false, why: 'json' };
-  const key = jwk as Record<string, unknown>;
+  if (holdsPrivate(parsed)) return { ok: false, why: 'private' };
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+    return { ok: false, why: 'json' };
+  const key = parsed as Record<string, unknown>;
   if (Array.isArray(key.keys)) return { ok: false, why: 'list' };
-  if (PRIVATE_MEMBERS.some((m) => m in key)) return { ok: false, why: 'private' };
-  if (typeof key.kty !== 'string' || !KEY_TYPES.includes(key.kty)) return { ok: false, why: 'type' };
-  return { ok: true, jwk: key as PublicJwk };
+  const members = typeof key.kty === 'string' ? PUBLIC_MEMBERS[key.kty] : undefined;
+  if (!members) return { ok: false, why: 'type' };
+  const jwk: Record<string, unknown> = {};
+  for (const m of members) {
+    if (typeof key[m] !== 'string') return { ok: false, why: 'json' };
+    jwk[m] = key[m];
+  }
+  for (const m of DESCRIPTIVE_MEMBERS) if (typeof key[m] === 'string') jwk[m] = key[m];
+  return { ok: true, jwk: jwk as PublicJwk };
 }
 
 /** The roles a client can be given, the one made for programs first. The API still decides what the caller may give. */
@@ -69,15 +100,24 @@ export function grantsBody(
   return 'body' in made ? { body: made.body as ClientAssignment[] } : made;
 }
 
+/** The same roles in the same places, whatever the order (the rows' own ids do not count). */
+export function sameRows(a: readonly AssignmentRow[], b: readonly AssignmentRow[]): boolean {
+  const key = (r: AssignmentRow) => `${r.role}|${r.where}`;
+  const left = new Set(a.map(key));
+  const right = new Set(b.map(key));
+  return left.size === right.size && [...left].every((k) => right.has(k));
+}
+
 /**
- * Does the new set give the client more than it has? True when it keeps only Locations now and the new set holds a role for
- * the whole workspace, or a Location it did not hold the role at: the screen says so in plain words before saving.
+ * Does the new set give the client more than it has? True when it holds a role in a place the client does not hold it in now
+ * (a new role, or a role in a new place), and that is not the first role of a client that has none, unless that first role is
+ * for the whole workspace. The screen says so in plain words before saving.
  */
 export function widens(before: readonly AssignmentRow[], after: readonly AssignmentRow[]): boolean {
   const had = new Set(before.map((r) => `${r.role}|${r.where}`));
-  const limited = before.length > 0 && before.every((r) => r.where !== TENANT);
   return after.some(
-    (r) => r.where !== NO_PLACE && !had.has(`${r.role}|${r.where}`) && (limited || r.where === TENANT),
+    (r) =>
+      r.where !== NO_PLACE && !had.has(`${r.role}|${r.where}`) && (before.length > 0 || r.where === TENANT),
   );
 }
 

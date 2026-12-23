@@ -8,6 +8,7 @@ import {
   personRoles,
   type Role,
   rowsOfGrants,
+  sameRows,
   widens,
 } from './clients-rules';
 
@@ -23,19 +24,68 @@ const role = (name: string, over: Partial<Role> = {}): Role => ({
   ...over,
 });
 
+// the markers are built from parts, so no file of the repository holds a private-key block
+const begin = (label: string) => ['-----', 'BEGIN ', label, ' PRIVATE', ' KEY', '-----'].join('');
+const body = 'c3ludGhldGljLW1hcmtlcg==';
+const pemPrivate = (label: string) => `${begin(label)}\n${body}\n`;
+
 describe('the pasted key', () => {
-  it('accepts one public key', () => {
+  it('accepts one public key and sends only its public members', () => {
     expect(checkKey(JSON.stringify(ec))).toEqual({ ok: true, jwk: ec });
+    expect(
+      checkKey(JSON.stringify({ ...ec, kid: 'k1', alg: 'ES256', use: 'sig', note: 'dropped', ext: true })),
+    ).toEqual({
+      ok: true,
+      jwk: { ...ec, kid: 'k1', alg: 'ES256', use: 'sig' },
+    });
+    expect(checkKey(JSON.stringify({ kty: 'OKP', crv: 'Ed25519', x: 'aaaa' }))).toEqual({
+      ok: true,
+      jwk: { kty: 'OKP', crv: 'Ed25519', x: 'aaaa' },
+    });
+    expect(checkKey(JSON.stringify({ kty: 'RSA', n: 'aaaa', e: 'AQAB' })).ok).toBe(true);
   });
   it.each(['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k'])('refuses a key with the private member %s', (m) => {
     expect(checkKey(JSON.stringify({ ...ec, [m]: 'x' }))).toEqual({ ok: false, why: 'private' });
   });
-  it('refuses empty text, text that is not one key, a list of keys and a key type it does not know', () => {
+  it.each(['RSA', 'EC', 'OPENSSH', 'ENCRYPTED', '', 'DSA', 'PGP'])(
+    'refuses a private key block labelled "%s" and one hidden next to a public key',
+    (label) => {
+      expect(checkKey(pemPrivate(label))).toEqual({ ok: false, why: 'private' });
+      expect(checkKey(`${JSON.stringify(ec)}\n${pemPrivate(label)}`)).toEqual({ ok: false, why: 'private' });
+    },
+  );
+  it('refuses a PuTTY private key file', () => {
+    expect(checkKey(`PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\n`)).toEqual({
+      ok: false,
+      why: 'private',
+    });
+  });
+  it('refuses every way of putting a private key beside or inside a public one', () => {
+    const priv = { ...ec, d: 'x' };
+    const forms = [
+      `${JSON.stringify(ec)}\n${JSON.stringify(priv)}`, // two keys, one private
+      JSON.stringify([ec, priv]),
+      JSON.stringify({ keys: [ec, priv] }),
+      JSON.stringify({ ...ec, extra: { nested: { d: 'x' } } }), // nested in another member
+      JSON.stringify({ ...ec, extra: [{ q: 'x' }] }),
+      `${JSON.stringify(ec)} ${JSON.stringify(ec)} "d": "x"`, // not valid JSON, still names a private member
+    ];
+    for (const text of forms) expect(checkKey(text), text).toEqual({ ok: false, why: 'private' });
+  });
+  it('gives a public key in PEM form its own answer, and refuses the rest of what is not one key', () => {
+    expect(checkKey(`${['-----', 'BEGIN PUBLIC', ' KEY', '-----'].join('')}\n${body}\n`)).toEqual({
+      ok: false,
+      why: 'pem',
+    });
     expect(checkKey('  ')).toEqual({ ok: false, why: 'empty' });
     expect(checkKey('not json')).toEqual({ ok: false, why: 'json' });
     expect(checkKey('[1]')).toEqual({ ok: false, why: 'json' });
     expect(checkKey(JSON.stringify({ keys: [ec] }))).toEqual({ ok: false, why: 'list' });
     expect(checkKey(JSON.stringify({ kty: 'oct' }))).toEqual({ ok: false, why: 'type' });
+    expect(checkKey(JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'aaaa' }))).toEqual({
+      ok: false,
+      why: 'json',
+    });
   });
 });
 
@@ -98,7 +148,7 @@ describe('the rows of Change roles', () => {
     expect(widens(limited, limited)).toBe(false);
     expect(widens(limited, [row('a', 'L1'), row('a', 'tenant')])).toBe(true);
     expect(widens(limited, [row('a', 'L1'), row('b', 'L2')])).toBe(true);
-    expect(widens([row('a', 'tenant')], [row('a', 'tenant'), row('b', 'L2')])).toBe(false);
+    expect(widens([row('a', 'tenant')], [row('a', 'tenant'), row('b', 'L2')])).toBe(true);
     expect(widens([], [row('a', 'L1')])).toBe(false);
     expect(widens([], [row('a', 'tenant')])).toBe(true);
     expect(widens(limited, [])).toBe(false);
@@ -108,5 +158,17 @@ describe('the rows of Change roles', () => {
 describe('a date in a sentence', () => {
   it('is isolated, so a right-to-left sentence keeps it in one piece', () => {
     expect(isolate('12 Mar')).toBe('\u206812 Mar\u2069');
+  });
+});
+
+describe('the same roles in the same places', () => {
+  const row = (role: string, where: string, uid = role + where) => ({ uid, role, where });
+  it('ignores the order and the ids of the rows, and sees a role, a place or a count that differs', () => {
+    expect(
+      sameRows([row('a', 'L1', 'x'), row('b', 'tenant')], [row('b', 'tenant', 'y'), row('a', 'L1', 'z')]),
+    ).toBe(true);
+    expect(sameRows([row('a', 'L1')], [row('a', 'L2')])).toBe(false);
+    expect(sameRows([row('a', 'L1')], [row('a', 'L1'), row('b', 'L1')])).toBe(false);
+    expect(sameRows([], [])).toBe(true);
   });
 });
