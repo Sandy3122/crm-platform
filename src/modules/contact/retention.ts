@@ -32,7 +32,14 @@ import {
 } from '../../platform/retention/index.ts';
 import { setHeld } from '../../platform/search/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
-import { type Actor, type ContactCtx, type ContactRecord, erasedProblem, getContact } from './commands.ts';
+import {
+  type Actor,
+  type ContactCtx,
+  type ContactRecord,
+  erasedProblem,
+  getContact,
+  inactiveProblem,
+} from './commands.ts';
 
 const ENTITY = 'contact';
 /** what the hold routes need, all in the Contact's Location (deciding on holds means seeing the held Contact) */
@@ -59,13 +66,6 @@ async function lockContact(
   return rec;
 }
 
-const statusProblem = (rec: ContactRecord): ProblemError | undefined =>
-  rec.status === 'merged'
-    ? new ProblemError('record_merged')
-    : rec.status === 'erased'
-      ? new ProblemError('record_erased')
-      : undefined;
-
 /** Place a retention hold on an active Contact (the caller has checked retention.manage). */
 export async function placeContactHold(
   c: ContactCtx,
@@ -75,7 +75,7 @@ export async function placeContactHold(
   checkedLocationId?: string | null,
 ): Promise<Hold> {
   const rec = await lockContact(c.tx, contactId, checkedLocationId);
-  const problem = statusProblem(rec);
+  const problem = await inactiveProblem(c.tx, c.clock, rec);
   if (problem) throw problem;
   const hold = await placeHold(
     { tx: c.tx, clock: c.clock, actor: c.actor },
@@ -102,7 +102,7 @@ export async function releaseContactHold(
   checkedLocationId?: string | null,
 ): Promise<Hold> {
   const rec = await lockContact(c.tx, contactId, checkedLocationId);
-  const problem = statusProblem(rec);
+  const problem = await inactiveProblem(c.tx, c.clock, rec);
   if (problem) throw problem;
   const hold = await releaseHold(
     { tx: c.tx, clock: c.clock, actor: c.actor },

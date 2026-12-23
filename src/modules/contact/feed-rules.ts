@@ -6,6 +6,7 @@
 // no audit rows. `removed_from_scope` told the clients; the release of the hold writes `updated`.
 import type { TenantTx } from '../../platform/db/index.ts';
 import type { FeedCaller, FeedRule } from '../../platform/feed/index.ts';
+import { ledgerEntry } from '../../platform/retention/index.ts';
 import { readableAmong } from './reach.ts';
 
 const VIEW = ['contacts.view'] as const;
@@ -74,7 +75,10 @@ const relationship: FeedRule = {
   },
 };
 
-/** `GET /v1/contact-merges/{id}`: both Contacts in the caller's Locations, whatever their status; treating does not count. */
+/**
+ * `GET /v1/contact-merges/{id}`: both Contacts in the caller's Locations, treating does not count; merged and erased ones
+ * too, until the erasure ledger has let go of an erased side.
+ */
 const contactMerge: FeedRule = {
   permissions: VIEW,
   readable: async (tx, { clock, grants, principal }, ids) => {
@@ -86,6 +90,8 @@ const contactMerge: FeedRule = {
     if (rows.length === 0) return new Set();
     const pairs = await contactRows(tx, [...new Set(rows.flatMap((r) => [r.loser_id, r.survivor_id]))]);
     const seen = await readableAmong(tx, clock, grants, principal, pairs, { treating: false });
+    for (const c of pairs)
+      if (c.status === 'erased' && !(await ledgerEntry(tx, clock, 'contact', c.id))) seen.delete(c.id);
     return new Set(rows.filter((r) => seen.has(r.loser_id) && seen.has(r.survivor_id)).map((r) => r.id));
   },
 };

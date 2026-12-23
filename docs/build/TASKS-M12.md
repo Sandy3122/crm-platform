@@ -963,15 +963,72 @@ Choices made while building:
   `ranWithinADay`, now holds this for the usage counts, the feed (M12-10) and the raw messages (M12-21). (S "a run that died")
 
 ## M12-17 Stage 06 test list: map it and fill the gaps
-Status: todo · Depends on: M12-11, M12-16 · Migration: no · Decisions: PADR-013, 036, 043, 044, 019
+Status: done 2026-12-23 with criterion 1 open (Claude Code; branch `m12-17-stage-06-tests`) · Depends on: M12-11, M12-16 · Migration: no · Decisions: PADR-013, 036, 043, 044, 019
 Steps: a table in this task's entry with every item of `05d:683-685` and the test that proves it; write only the missing ones.
 Expected to need work: credentials in a query string refused, 410 then 404 after erasure, every error code in the contract
 raised by some test, unreadable fields left out and a filter on them refused.
-- [ ] Every item has a named green test, or is "Left out" with its reason.
-- [ ] A token or key in the query string answers 400 and the value is in no log.
-- [ ] A token of tenant A reads nothing of tenant B on every list and detail route of the contract.
-- [ ] A disabled client is refused at its next request, with a token that has not expired yet.
+- [ ] Every item has a named green test, or is "Left out" with its reason. (open: row 15 closes with
+  M12-13, row 16 with M12-20, row 21 with M15; every other row is done)
+- [x] A token or key in the query string answers 400 and the value is in no log. (P "a token or key in the query string")
+- [x] A token of tenant A reads nothing of tenant B on every list and detail route of the contract. (A1, 133 cases. A detail route: the same
+  404 as an unknown id, or the 403 that A1's table of statuses names. An answer with ids: none of the other clinic, at any depth.
+  An answer without ids: its values are compared in the file and case that A1's table `VALUES` names, not here)
+- [x] A disabled client is refused at its next request, with a token that has not expired yet. (row 18)
 Reviewers: isolation-auditor, independent-reviewer.
+
+Tests: S = `test/stage-06-contract.test.ts`, A1 = `test/proofs/a1-m12-contract.test.ts` (both read their routes from
+`api/openapi.yaml`, so a new route is covered or fails), P = `test/http-pipeline.test.ts`, I = `test/http-idempotency.test.ts`,
+A5 = `test/proofs/a5-change-feed.test.ts`. "New" = written or tightened by this task.
+
+| # | Point of the list | Test | State |
+|---|---|---|---|
+| 1 | Breaking-change check against the published version | CI job "OpenAPI lint and breaking-change check" (`.github/workflows/ci.yml`) | covered |
+| 2 | Contract tests per endpoint | A1: every 200 of a GET fits its schema (a field the schema does not name passes unless it forbids others); P "the registry and the Problem.code x-extensible-enum list the same codes"; answers of writes: their own route files | new |
+| 3 | Every stable error code is raised | P "every problem code is expected by some test" (sees the expectation, not the HTTP call). The last four: P "an unhandled error logs a code", `http-health` "readiness asked while the process stops", `inquiry-api` "(g) a retired stage", `operator-access` "a second approval while the first access is still live" | new |
+| 4 | Cross-tenant 404 like an unknown id, with timing | `proofs/a1-api` "byte-identical 404s", "the timing of a cross-tenant 404"; `contact-api` "the median timing"; A1 on every detail route | covered |
+| 5 | Merged: 301 on GET, 409 on writes, survivor untouched | S "merged: a read is a 301" (all Contact routes); `inquiry-api`, `task-api`, `deal-api`, `conversation-api`, `company-api`: the "merged Contact" cases for lists and new records | new |
+| 6 | Erased: 410 in the ledger, then 404 | S "erased: a read and a write are a 410", for an administrator and for a caller who may only read; the "35-day" cases of `inquiry-api`, `task-api`, `deal-api`, `company-api` and "410 then 404" of `conversation-api` | new |
+| 7 | Idempotency: replay, other body 422, at the same moment 409, a crash leaves no key, no automation | I "replays the stored response", "answers 422", "answers a concurrent duplicate 409", "leaves no key behind"; `proofs/a4-workflow` "a replayed API request" | covered |
+| 8 | No `If-Match` 428, old version 412 | S "every write that declares If-Match"; three routes in their own files | new |
+| 9 | Merge Patch cannot remove members of a collection | S "cannot remove the phones and e-mails" (answers 200, takes the name, ignores the unknown property) | new |
+| 10 | Actions are idempotent | S "every write that declares the key is refused without it" and "every write that is not a search" (the replay itself is one helper: row 7) | new |
+| 11 | Unreadable fields left out, not null | S "every route that answers custom fields" (Contact, Company, Inquiry, Deal: detail and lists); `contact-api` "a hidden custom field", `company-api` "custom fields: written and read by key", `reports-drilldown-api` "omits a custom field" | new |
+| 12 | A filter on an unreadable field is 403 | `inquiry-api` "filters by one dropdown field", `contact-search-api`, `saved-views-api` | covered |
+| 13 | Feed: slow transaction, restore and migration entries, no personal data, old cursor 410 | A5 "a slow transaction", "restore- and migration-origin entries", "entries carry no personal data", "M1-17: an expired cursor" | covered |
+| 14 | Webhook signature against the published examples | `webhook-signature` "reproduces the published v2a example", "v1 example", "is verified by standardwebhooks, both schemes, both keys" | covered |
+| 15 | Webhook key rotation overlap on a real endpoint | M12-13 (its criterion "During a key rotation") | open |
+| 16 | A repeated `webhook-id` is ignored by the reference receiver | M12-20 (the receiver does not exist yet) | open |
+| 17 | A token of tenant A never reads tenant B | A1 | new |
+| 18 | A disabled client is refused at its next request | `http-service-client-lifecycle` "a token minted before is refused at its next request" | covered |
+| 19 | A third-party grant never exceeds the approving admin | Left out: no third-party grants at launch (see "Left out") | left out |
+| 20 | Credentials in the query string are refused | P "a token or key in the query string is a 400 under each known name" (a fixed list of names, compared by their letters) and "no parameter of the contract has the name of a credential" | new |
+| 21 | The observability line of the list (05d:684) | Counts per client, codes and deprecated use: M12-16, done. Feed lag, webhook health and alarms: M12-13 to M12-15 and the dashboards of M15 | open |
+
+Found and fixed here:
+- Low: after the 35 days an erased Contact still answered 410 on its tags (read and write), its retention hold (place and release)
+  and as a side of a new merge, so those routes kept saying "this was a real person". All use the one rule now (`inactiveProblem`).
+- Low: `/%761/...` reaches a v1 route but skipped the query check, and `key`, `x-api-key`, `refresh_token`, `auth`, `sig` and others
+  were not refused. Such a value never signed anyone in.
+- Medium (review): a caller who may see but not change Contacts got 403 for a Contact erased long ago and 404 for an unknown one
+  (`PATCH` of the Contact, contact time, new merge). The erased state is now checked before the permission. Every other write that
+  names a Contact already did so.
+- Low (review): a merge request still named an erased side after the 35 days. It is 404 now, and the change feed leaves it out.
+- `PUT /v1/contacts/{id}/contact-time` answers 410 but the contract did not say so. Added.
+
+Where the list does not fit the code (left as it is):
+- `PATCH /v1/bookings/{id}/attendees/{attendeeId}` has no `If-Match`, so no 428 or 412: linking the new
+  seat replaces a reason `patient` or `clinic` that somebody else has just recorded, without a warning.
+- `GET /v1/reports/breakdown/inquiries` on an unreadable field answers 200 with `omitted: true`, not 403.
+
+Tests that broke on a busy machine (what they prove is unchanged):
+- Two older ones now wait with a deadline: `moved-out` (its hours went on after a timeout and moved
+  the clock of the next test), `proofs/a1-m2-coverage` (feed numbers).
+- `proofs/a3-work-queue`, slow pool against fast pool: the slow pool now stays full until the test opens a gate, and all 20 sends
+  must be done while it is full. With both kinds in one pool the test fails (0 of 20 sends). The timeout and retry of a slow
+  receiver is its own small case. Five runs in a row pass.
+- Last full `npm run ci` (2026-12-23, machine load far above its cores): the test gate was red with 11 of 6,398 tests in three
+  files, all "timed out in 30000ms": `unite-sync`, `proofs/a1-tenant-isolation`, `proofs/a10-webhook-limits`. Each file passes
+  alone. The other 11 gates passed.
 
 ## M12-18 API docs: reference, style guide, partner guides, changelog
 Status: todo · Depends on: M12-14, M12-17 · Migration: no · Decisions: PADR-013, 043, 050, 092
@@ -1018,6 +1075,7 @@ still missing: they move to M13 by name.
   the move uses an export made after the source was frozen (M12-02d).
 - [ ] `npm run ci` green; independent review with no open high or medium finding; the browser run green or its failures named as
   not touched by M12.
+Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
 Reviewers: independent-reviewer, proof-runner.
 
 ## M12-21 Erasing a person also clears raw and queued WhatsApp messages

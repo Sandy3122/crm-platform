@@ -64,6 +64,15 @@ describe('liveness and readiness', () => {
     await server.shutdown();
   });
 
+  it('readiness asked while the process stops is 503 shutting_down', async () => {
+    const server = buildServer({ db: new Database(t.config), config: httpConfig, log: logs().log });
+    // the stop begins while this request is already in: later ones find no listener
+    server.app.addHook('onRequest', async () => void server.shutdown());
+    const ready = await get(await server.listen(), READINESS_PATH);
+    expect(ready).toMatchObject({ status: 503, body: { code: 'shutting_down' } });
+    await server.shutdown();
+  });
+
   it('a schema outside the supported range makes readiness 503 and not liveness', async () => {
     const owner = await t.raw('crm_owner');
     await owner.query(
