@@ -6,6 +6,8 @@
 //  * Only PROCESSED messages. One that is still not processed after 30 days (a paused connection, a dead letter) is a
 //    patient's message nobody has seen: it is left as it is and said once a day (`inbound.raw_messages_unprocessed`, a
 //    warning with the tenant and a count, and a gauge), until somebody deals with it.
+//  * What became of our own message, kept in maintenance (delivery-notice.ts), is cleared like a message. A moved-out clinic never
+//    processes one, so there it is cleared after 30 days all the same, and it is not counted as unseen.
 //  * The entry stays (its id, message id and times), so a webhook that is repeated later still stores nothing new.
 //  * One item per tenant and day. The worker arms it every hour when the tenant has an old raw message and no run in the
 //    last day (a dead one counts), so a new tenant, a restart or a dead item needs nothing else. A full
@@ -28,6 +30,7 @@ import {
   type WorkKind,
   type WorkRegistry,
 } from '../work/index.ts';
+import { DELIVERY_NOTICE } from './event-types.ts';
 import { blankRawMessages, STILL_RAW } from './raw-messages.ts';
 
 export const RAW_MESSAGE_PURGE_KIND = 'inbound.purge_raw_messages';
@@ -148,7 +151,8 @@ export function rawMessagePurgeKind(deps: {
         // a row an erasure holds right now is skipped: the erasure blanks it
         const old = await sql<{ id: string }>`
           select id from inbound.inbox
-           where ${STILL_RAW} and processed and received_at < ${cutoff}
+           where ${STILL_RAW} and received_at < ${cutoff}
+             and (processed or (${standing === 'moved_out'} and event_type = ${DELIVERY_NOTICE}))
            order by received_at
            limit ${RAW_MESSAGE_PURGE_BATCH}
              for update skip locked`.execute(tx.db);
@@ -173,7 +177,8 @@ export function rawMessagePurgeKind(deps: {
               (
                 await sql<{ n: string }>`
                   select count(*)::text as n from inbound.inbox
-                   where ${STILL_RAW} and not processed and received_at < ${cutoff}`.execute(tx.db)
+                   where ${STILL_RAW} and not processed and event_type <> ${DELIVERY_NOTICE}
+                     and received_at < ${cutoff}`.execute(tx.db)
               ).rows[0]?.n ?? 0,
             );
         await ctx.completeIn(tx);
