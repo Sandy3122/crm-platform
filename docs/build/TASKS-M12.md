@@ -174,6 +174,12 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
 - Tests follow `AGENTS.md` "What we test": what can hurt gets tested; a plain route gets two tests; no wording tests.
 - Each task updates its entry here, `docs/status/STAGE17.md` and `docs/status/PROJECT_STATUS.md` in the same change.
 
+**Open proposal (M12-24, 2026-12-23), blocks no task: jobs of one clinic start slowly when several come at once.** Today a pool runs at most 2
+jobs of one clinic at a time (its share of 4 places), and it sleeps 1 second whenever a round finds nothing to take. So one clinic gets
+about 2 job starts a second in a pool, however short the jobs are. Measured with production settings on an idle machine: 5 jobs have all started
+after 2.5 s, 20 jobs after 9.6 s. Recommended: ask again as soon as a job finishes, and keep the limit of 2, so no clinic can push out
+another. Not built: it changes how often the database is asked, so it is the owner's choice.
+
 ## Task order and what can run in parallel
 
 Four lanes. Inside a lane: strictly in order. Different lanes may run at the same time.
@@ -1447,4 +1453,46 @@ Other loops and timers without a wait, read one by one: the hourly arming in `sr
 `runtime/index.ts`, the usage counts, the mails after a commit and the dead-letter hooks of `leadads/requests.ts` and
 `inbound/hosted-purge.ts` all catch their errors; none can end the process. Two are silent: a claim round that fails and the sampling timer log nothing (follow-up).
 Later: M12-13 clears its own key when it starts (`webhooks/deliver.ts`, `#take`); that line is no longer needed for the clash.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-24 Work starts on time after a backlog, and a failed claim is told
+Status: built 2026-12-23, in review (Claude Code; branch `m12-24-queue-late-start`) · Depends on: M12-22 · Migration: no · Decisions: PADR-005, 049, 053
+Why: proof A3 sometimes failed: an item started seconds late although the queue was free. The cause is not the test. When PostgreSQL
+takes its statistics during a backlog, it estimates the claim query as very expensive, also after the backlog is gone, and compiles it (JIT)
+on every run: about 500 ms instead of 5 to 20 ms on an idle machine, up to 8.5 s on a loaded one. In production the limit is 5 s: past it
+the pool takes nothing, and nothing said so.
+
+- [x] The dispatcher's connections have `jit` off, and the plan of the real claim statement has no JIT part after 10,000 waiting items
+  were analyzed and deleted; with `jit` on the same plan has one (P "is not compiled"). No time is measured in the test
+- [x] A claim that passes the statement time limit is told with its pool and code, through the production `startWorkers`; the loop goes on and
+  takes the next item (P "a claim that passes the statement timeout")
+- [x] Every failure is counted (`work_poll_failed_total`); the log gets one line a minute for each pool and code, with no SQL and no data
+  (P "every failure is counted")
+- [x] What the operator sees and does: `docs/runbooks/work-queue.md`
+
+P = `test/work-claim-plan.test.ts`.
+
+Other queries that run in a loop, measured with the same bad statistics (20,000 rows of one clinic analyzed, then deleted; JIT starts at a cost of 100,000).
+The claim: up to 35,800,000. All others stay below, so only the dispatcher's setting changes:
+- dispatcher: gauge of the oldest due item 7,600; reporting health 3,000. They have the setting too, as every query of that role.
+- feed: count of entries without a number 21,500; purge 17,300; numbering 11,700; merging of waiting numbering items 8,800.
+- webhooks: "is there something to purge" 18,400; sweep for endpoints with work 8,800; purge of deliveries 6,900; the pick and the closing of
+  a delivery round 1,900 or less; fan-out 110.
+- reporting rebuilds: 60 or less, but their own tables had no backlog in this measurement.
+These read one clinic, so their cost grows with that clinic's rows only: the largest would reach 100,000 at about 90,000 stale rows of one
+clinic. Not measured with a backlog of their own: the hourly clean-ups of idempotency keys and reservations, and the sweeps of the modules.
+
+Is JIT on by default? Looked up on 2026-12-23. PostgreSQL 18: yes (`jit` on, from a cost of 100,000; postgresql.org, "Query Planning"). AWS RDS:
+its documentation does not say so for version 18; the parameter page does not list `jit` and tells to look in `pg_settings`. So run `show jit` on the
+RDS database before the first deployment; for the dispatcher the answer no longer matters.
+
+Choices made while building:
+- Off for the dispatcher only, not for the whole database: long reports may gain from JIT, and a database setting is easily lost in a new environment.
+- The setting travels in the connection's `options`. **Check it when PgBouncer comes:** it refuses unknown `options`, or drops them silently
+  when told to ignore them; then `jit=off` must be set on the role instead.
+- The claim statement is exported for the test, so the test never checks a copy.
+Known limits:
+- A3 can still fail on an overloaded Mac: with JIT off it still failed once in six runs, under heavy load. Its limits and tests are unchanged.
+- The sampling timer in `runtime/index.ts` still logs nothing when it fails.
+- About 2 job starts a second for one clinic in one pool: a proposal for the owner, above under "Needs the owner's yes".
 Reviewers: isolation-auditor, independent-reviewer.
