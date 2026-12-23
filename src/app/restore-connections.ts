@@ -17,6 +17,7 @@ import { isUuid, uuidv7 } from '../platform/ids.ts';
 import { graphLeadAdsFromSecret, type PageDeps, pageAlert } from '../platform/leadads/index.ts';
 import { type Logger, MetricsRegistry } from '../platform/log/index.ts';
 import type { ConnectTargetDeps } from '../platform/restore/connect-target.ts';
+import { RestoreRefused } from '../platform/restore/core.ts';
 import {
   type ConnectionMoveActor,
   ConnectionMoveRefused,
@@ -116,8 +117,9 @@ export interface UniteMoved {
   /**
    * `ready`: a dry run with keys; `keys_needed`: give its keys on standard input; `connected`: it is in the target. The keys
    * are stored, NOT checked: Unite has no call that only checks them. The read of M12-02b is the first to use them.
+   * `replaced`, in place only: not made again, because its Locations are on another connection now or were taken off Unite.
    */
-  connection: 'ready' | 'keys_needed' | 'connected';
+  connection: 'ready' | 'keys_needed' | 'connected' | 'replaced';
   locations: { id: string; outcome: MovedBinding | 'not_tried' }[];
 }
 
@@ -138,8 +140,9 @@ export const connectUnite = (d: UniteDeps, i: UniteInput): Promise<UniteMoved[]>
     (r) => ({
       complete: r.every(
         (c) =>
-          c.connection === 'connected' &&
-          c.locations.every((l) => l.outcome === 'bound' || l.outcome === 'already_bound'),
+          c.connection === 'replaced' ||
+          (c.connection === 'connected' &&
+            c.locations.every((l) => l.outcome === 'bound' || l.outcome === 'already_bound')),
       ),
       connections: r.flatMap((c) => [{ id: c.id, outcome: c.connection }, ...c.locations]),
     }),
@@ -151,7 +154,7 @@ type UniteDeps = Pick<ConnectTargetDeps, 'db' | 'clock' | 'registry' | 'secrets'
 };
 type UniteInput = ConnectionMoveActor & { keys: readonly UniteKeys[]; newKeys: boolean };
 /** After a restore in place the old clinic is this one: what it had is in the export that was loaded. */
-async function lostHere({ db, files }: UniteDeps, tenantId: string) {
+async function lostHere({ db, files, clock }: UniteDeps, tenantId: string) {
   if (!isUuid(tenantId)) throw new ConnectionMoveRefused('unknown_tenant');
   const exportId = await db.withTenant(tenantId, async (tx) => {
     await holdTarget(tx, tenantId);
@@ -160,8 +163,13 @@ async function lostHere({ db, files }: UniteDeps, tenantId: string) {
   });
   if (!exportId) throw new ConnectionMoveRefused('not_restored');
   if (!files) throw new ConnectionMoveRefused('not_configured');
-  const rows = await exportRowsOf(db, files, tenantId, exportId);
-  return db.withTenant(tenantId, (tx) => uniteConnectionsLost(tx, rows));
+  const rows = await exportRowsOf(db, files, tenantId, exportId).catch((e: unknown) => {
+    // the new clinic of a move: what was loaded here is the export of the old one
+    if (e instanceof RestoreRefused && e.code === 'export_not_found')
+      throw new ConnectionMoveRefused('not_restored');
+    throw e;
+  });
+  return db.withTenant(tenantId, (tx) => uniteConnectionsLost(tx, rows, clock.now()));
 }
 
 async function connectAll(d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> {
@@ -174,7 +182,9 @@ async function connectAll(d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> {
     if (!secrets) throw new ConnectionMoveRefused('not_configured');
     return isStored(secrets, ref as SecretRef);
   };
-  const wanted = inPlace ? await lostHere(d, i.to) : await db.withTenant(i.from, uniteConnectionsToMove);
+  const { lost: wanted, replaced } = inPlace
+    ? await lostHere(d, i.to)
+    : { lost: await db.withTenant(i.from, (tx) => uniteConnectionsToMove(tx, clock.now())), replaced: [] };
   const unknown = i.keys.filter((k) => !wanted.some((w) => w.id === k.id)).map((k) => k.id);
   if (unknown.length > 0) throw new ConnectionMoveRefused('unknown_connection', unknown);
   const correlationId = uuidv7();
@@ -199,7 +209,7 @@ async function connectAll(d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> {
         )?.credential_ref,
     );
 
-  const out: UniteMoved[] = [];
+  const out: UniteMoved[] = replaced.map((id) => ({ id, connection: 'replaced', locations: [] }));
   for (const w of wanted) {
     const key = i.keys.find((k) => k.id === w.id);
     const stored = await refOf(w.id);
@@ -234,7 +244,7 @@ async function connectAll(d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> {
     for (const b of w.bindings) {
       const outcome = await db.withTenant(i.to, async (tx) => {
         await holdTarget(tx, i.from);
-        return bindMovedLocation(ctx(tx), w.id, b);
+        return bindMovedLocation(ctx(tx), w.id, b, w.links);
       });
       one.locations.push({ id: b.locationId, outcome });
     }
