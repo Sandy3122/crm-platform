@@ -605,6 +605,10 @@ describe('a message of the clinic that did not arrive, said in maintenance (M12-
     expect([refused.code, refused.ids]).toEqual(['messages_since_reminders', [late]]);
     const again = await setUp(n.tenantId, { acceptUnprocessedMessages: 1 });
     expect(said(again.lines, visit.late)).toContain(failed);
+    // one that cannot be read is not passed over: a person looks at it
+    await wipe.query('update inbound.inbox set payload = \'{"delivery_notice": {}}\' where id = $1', [gone]);
+    const unreadable = await setUp(n.tenantId, { confirm: false });
+    expect([unreadable.untied, unreadable.untiedFailed]).toEqual([[gone], []]);
     await open(n.tenantId);
     await drain();
     // the old clinic stays closed: nothing was made of them there
