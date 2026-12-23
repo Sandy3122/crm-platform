@@ -532,7 +532,7 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
-Status: todo · Depends on: M12-02d · Migration: yes · Decisions: PADR-042, 031, 021
+Status: todo · Depends on: M12-02d · Migration: 000081 (M12-05 takes 000080) · Decisions: PADR-042, 031, 021
 Why: a move leaves the erasure ledger and the fingerprints of erased numbers and addresses in the old tenant. The export skips the
 erased person, but the new tenant does not know them: a later Unite poll, a lead sweep or an import can make
 them a patient again. M12-02b carries over only the mobiles its one read of Unite sees. Found in the review of M12-02b.
@@ -716,7 +716,8 @@ worker had completed; step 4 and the start of the deletion compared only the che
 - [x] A test of `mergeRoles` (`src/platform/restore/core.ts`) for a role whose permissions fall into two batches: 3 permissions with batch size 2,
   listed once with all 3. (`test/restore-stopped.test.ts`)
 **From the two reviews of 2026-12-23:**
-- [x] No visitor is told "received" for an entry that can be lost: a website form is unknown from the start of a move until the new clinic was opened. Ordinary
+- [x] No entry is lost silently around a move. A website form is unknown from the start of the move until the new clinic was opened. Entries accepted between the
+  export and the start of the move are not in the new clinic: they are listed by id, and the operator must accept that before the move goes on. Ordinary
   maintenance accepts and holds, as before. (F "the website form around a move")
 - [x] A Meta lead whose id is already on a Lead of the clinic makes no second Lead. (`test/lead-processing.test.ts` "the inbox was lost, the Lead was not")
 - [x] `first_touch_identifier` and M12-02e: the load writes no inbox entries of its own for moved leads, and the sweep of the new clinic makes no second Lead of one.
