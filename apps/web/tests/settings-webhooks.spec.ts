@@ -77,11 +77,19 @@ test('a paused webhook offers Enable again, and a new key and a delete each ask 
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toContainText('Delete this webhook?');
 
-  // after the delete: the list without it, focus on the page heading, and no "not found" on the way
+  // between the confirmation and the list, no "not found" ever shows (not even for a moment behind the dialog); then
+  // the list without the webhook, and focus on the page heading
+  await page.evaluate(() => {
+    const seen = window as unknown as { notFoundSeen: boolean };
+    seen.notFoundSeen = false;
+    new MutationObserver(() => {
+      if (document.querySelector('[data-state="not-found"]')) seen.notFoundSeen = true;
+    }).observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete webhook' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Webhooks' })).toBeFocused();
   await expect(page.locator(`[data-manage="${endpointId(2)}"]`)).toHaveCount(0);
-  await expect(page.getByText('not found', { exact: false })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { notFoundSeen: boolean }).notFoundSeen)).toBe(false);
 });
 
 test('a failing webhook shows what waits, the 95th percentile as the contract words it, and a dead delivery can be replayed', async ({ browser }) => {
