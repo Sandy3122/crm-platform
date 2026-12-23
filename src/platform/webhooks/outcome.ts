@@ -3,8 +3,8 @@
 //
 //  * healthy -> failing after 5 failures in a row -> paused after about 3 days of them; 410 -> disabled at once. A success ends
 //    `failing`. Only an administrator ends `paused` and `disabled` (M12-14).
-//  * 429, 502, 503 and 504 only slow the endpoint down (PADR-050): they are no step towards `failing` or `paused`. The delivery
-//    itself still ends after its last attempt.
+//  * 429, 502, 503 and 504 only slow the endpoint down (PADR-050) and are no step towards `failing`. But an endpoint that gives nothing
+//    else for the whole retry period is `paused` like any other: nobody is asked for ever.
 //  * An attempt of 5 s or more leaves the endpoint one request at a time for a while, also when it was a success (turn.ts).
 //  * An answer that was asked at an address the endpoint no longer has says nothing about its health.
 import { randomInt } from 'node:crypto';
@@ -190,27 +190,33 @@ async function failed(
   if (e.state === 'paused' || e.state === 'disabled') return true;
   const { now } = deps;
   const wasSlow = a.durationMs >= WEBHOOK_SLOW_MS ? later(e.slow_until, now, 0) : e.slow_until;
-  if (a.kind === 'answered' && SLOW_STATUS.has(a.status)) {
-    const wait = a.retryAfterSeconds === undefined ? SLOW_MS : a.retryAfterSeconds * SECOND;
-    await setEndpoint(tx, e, { slow_until: later(wasSlow, now, wait) });
-    return false;
-  }
-  const failures = e.consecutive_failures + 1;
+  const slowDown = a.kind === 'answered' && SLOW_STATUS.has(a.status);
+  const failures = e.consecutive_failures + (slowDown ? 0 : 1);
   const since = e.failing_since ?? now;
   const failing = failures >= FAILING_AFTER;
-  // every attempt of a delivery failed, and nothing else got through in all that time
+  // Every attempt of a delivery failed, and nothing else got through in all that time. Or 3 days without a success, which a long
+  // queue reaches first; `since` moves with a hold (turn.ts). A receiver that asks for long waits gets all its attempts.
   const wholePeriod = over && (e.last_success_at === null || e.last_success_at < turn.createdAt);
+  const longWait = slowDown && (a.retryAfterSeconds ?? 0) * SECOND >= HOUR;
   const state =
     a.kind === 'answered' && a.status === 410
       ? 'disabled'
-      : failing && (wholePeriod || now.getTime() - since.getTime() >= PAUSED_AFTER_MS)
+      : (failing || slowDown) &&
+          (wholePeriod || (!longWait && now.getTime() - since.getTime() >= PAUSED_AFTER_MS))
         ? 'paused'
         : failing
           ? 'failing'
           : e.state;
   const stopped = state === 'paused' || state === 'disabled';
 
-  const slowUntil = failing ? later(wasSlow, now, probePause(failures)) : wasSlow;
+  let slowUntil = wasSlow;
+  if (slowDown) {
+    // `Retry-After: 1` must not mean a request every second: at least this attempt's own wait, up to a minute
+    const least = Math.min(SLOW_MS, RETRY_AFTER_MS[turn.attempt - 1] ?? SLOW_MS);
+    const asked = a.retryAfterSeconds === undefined ? SLOW_MS : a.retryAfterSeconds * SECOND;
+    slowUntil = later(slowUntil, now, Math.max(least, asked));
+  }
+  if (failing) slowUntil = later(slowUntil, now, probePause(failures));
   const changed = state !== e.state;
   await setEndpoint(tx, e, {
     consecutive_failures: failures,

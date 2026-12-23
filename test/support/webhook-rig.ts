@@ -106,8 +106,8 @@ export function webhookRig(t: TestDb, clock: TestClock, receivers: Receiver[]) {
     logs,
     registry,
     pool,
-    async side(permissions = ['changes.view', 'contacts.view']) {
-      const tenant = await makeTenant(t.db, `Hooks ${++seq} ${uuidv7().slice(-6)}`, 'AE');
+    async side(permissions = ['changes.view', 'contacts.view'], made?: Tenant) {
+      const tenant = made ?? (await makeTenant(t.db, `Hooks ${++seq} ${uuidv7().slice(-6)}`, 'AE'));
       const client = await registerClient(t.db, tenant, { permissions });
       const contactId = await rig.contact(tenant);
       await rig.number(tenant); // before any endpoint exists: no delivery for it
