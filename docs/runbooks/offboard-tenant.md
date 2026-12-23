@@ -11,6 +11,8 @@ Every command is a dry run (it only shows where the tenant stands) until you add
 - The tenant id, your operator handle and the ticket. For step 3: the Membership id of the clinic admin who receives
   the export (they must hold export, every field-read right and the right to see conversations). Run on an operations host with the API's
   `CRM_DB_*`, file storage and secret store settings.
+- **No clinic can be deleted in production before the production secret store (AWS) exists.** Without a store `delete` refuses with
+  `secrets_unavailable`, the dry run too, before anything is removed (M12-06c). Steps 1 to 4 work without it.
 
 ## 2. Before the first deploy with this release
 
@@ -74,6 +76,8 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    secret), unsubscribes the Meta Pages and removes their tokens, removes the Unite credentials, removes the
    stored keys and tokens of WhatsApp and Meta setups that never finished, removes the signing keys of webhook endpoints, deletes the tenant's
    whole files folder and every row of the tenant except invoices, bundles, payments, holds and the offboarding record (PADR-097).
+   Last, it asks the secret store to remove everything it still holds for the clinic, also a key that no row names any more. The command prints how
+   many there were (`secrets that no row named`). More than zero is not an error: a request once died half way, and its key is gone now.
    The tenant row stays as a tombstone (`deleted`): its id is never used again and every request for it answers like
    an unknown tenant. Later webhooks for its Pages or numbers are parked.
    - **By hand:** a WhatsApp number on Meta Cloud (no adapter yet): its stored secret is removed, but remove the
@@ -108,6 +112,13 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
   (`Stopped at: ...`): check that provider's status and run again; the tenant stays frozen meanwhile. `setup_requests` is
   not a provider: the secret store did not answer, or a setup finished or came in during the deletion. No row is
   deleted before its secret, so run it again. The same holds for `webhook_keys` (the signing keys of webhook endpoints).
+- `secrets_unavailable`: this host has no secret store, so nobody could say whether a key of the clinic stays behind. Nothing was changed. Run the
+  command on a host with the API's secret store settings.
+- `Stopped at: secret_store`: the store did not answer when it was asked, at the very end, to remove everything of the clinic. The rows and files are
+  gone, the clinic is not yet a tombstone. Check the store and run `delete` again.
+- **A key that reaches the store after that last call** is not seen by the run. It needs a request that hung since before the freeze, or a store whose list is
+  a few minutes behind (AWS says up to five). **Run `delete` again** on the deleted clinic, ten minutes later or whenever in doubt (the log line
+  `webhook.key_left_in_store` is a reason): it clears the store once more and prints how many there were. It changes nothing else but the sign-ins that were busy.
 - `work_in_flight` at step 5: a worker still holds a piece of this clinic's work, for example the daily clearing of old raw messages of
   a moved clinic. Nothing is wrong: wait a few minutes and run the same command again.
 - **`Stopped at: whatsapp` on every run, because the keys of the connection are gone.** The command cannot ask Gallabox to remove the

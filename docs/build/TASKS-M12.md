@@ -131,6 +131,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 14 | The shell's **Lock** button does nothing yet (`apps/web/src/components/layout/sidebar.tsx`: an empty handler, waiting for the PIN decision). A visible button that does nothing can make staff think the screen is locked. Suggested: hide it until lock-and-switch exists | M12-25c (found in the UI review; not changed in that task) | Sign-out, tenant switch and an ended session do empty what a sheet holds (the pasted key included); only Lock does not exist |
 | 15 | PADR-100 (`05f` section 35): the export a move needs is made in maintenance, and maintenance holds all other work except a short named list; the move's copy counts in the daily export limit but is never refused because of it | M12-02d (yes, 2026-12-23) | Changes between the export and the freeze were lost in a move, in silence. The accepted text of maintenance held every job |
 | 17 | Settings shows a warning before a new Unite connection is bound to a Location whose visits of the last 30 days would come a second time, and lets the business go on | M12-06b, **open**, blocks no task. Recommended: yes | Settings refuses today only while such a visit is still ahead (`live_bookings_exist`; new: also when it is linked to another connection). Later it says nothing: the past visits are then twice in the calendar and the reports. No patient gets a message by it, and the operator's own way (`connect-unite`) avoids it: only a visit that no load can tie to Unite (one of its people was erased, nobody is in it, or in a move it got its link after the export) can still come twice, and the operator gets these by id |
+| 21 | `tools/checks/db-catalog.ts`: a list of what `crm_connector` may READ, as there is one of what it may write | M12-06c, **open**, blocks no task, not built. Recommended: yes | The gate looks only at this role's write rights, so a wider read right would pass unseen; until then a test pins the columns (part 2) |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -1097,7 +1098,7 @@ after the last coming visit"). The visits are then twice in the calendar and in 
 Reviewers: isolation-auditor (`feaeeb47`: safe to merge, no finding; `684e4ae3`: safe to merge), independent-reviewer (`feaeeb47` and `684e4ae3`: ready). This closes the export gap.
 
 ## M12-06c Late secrets: two small gaps when a clinic is deleted
-Status: todo (split off M12-06b) · Depends on: M12-06b · Migration: yes, 000082 · Decisions: PADR-031, 041
+Status: in progress 2026-12-23 (Claude Code; part 1, M12-12b-F1, on branch `m12-06c-secrets-of-a-clinic`: built, tests written and not run yet; part 2, M12-07-F1, to do) · Depends on: M12-06b · Migration: part 1 no; part 2 yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
 **M12-07-F1, a late connection row in a deleted clinic** (from M12-07): a worker process that dies right after it saved a WhatsApp or Meta
 connection, with the whole deletion finished between its two questions, leaves a connection row and its active route in a deleted clinic.
 Steps: two read grants for `crm_connector`: `state, moved_out_at` of `platform.tenant` (`id, kind` are there since 000078) and `id, state, attempt` of
@@ -1107,10 +1108,22 @@ this role must not have; use a plain read. The lifecycle lock still makes "the c
 - [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
   new grants show `crm_connector` nothing of another clinic.
 **M12-12b-F1, a secret that no row names** (from M12-12b): a request that dies in the moment between a secret store that answered after its row
-was gone and the request's own removal leaves one secret in the store. It signs nothing. The references name no clinic today, and the store cannot
-list or clear by clinic. Steps: the clinic in every new reference, one call per store that removes all of a clinic, used by the offboarding; old references keep working. The AWS store that comes later must do the same.
-- [ ] After an offboarding the store holds nothing under the tenant's prefix, also when a secret had no row.
-Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+was gone and the request's own removal leaves one secret in the store. It signs nothing. Until now the store did not know whose a secret is.
+Steps: the store is told the clinic with every new secret and keeps it **beside** the reference; one call per store, `removeAllOf`, removes everything of a clinic; the
+deletion makes it last, when no row names a secret any more and just before the tombstone. The AWS store that comes later must do the same (contract in `src/platform/secrets/index.ts`).
+The same call covers a crash between the store and the commit in the WhatsApp, Meta and Unite routes. Tests: X = `test/offboarding-outside.test.ts`, S = `test/secrets.test.ts`.
+- [ ] After an offboarding the store holds nothing of the clinic, also when a secret had no row; another clinic keeps everything. (X "a secret no row names goes too"; S "everything of one tenant goes")
+- [ ] A store that fails at this last call stops the deletion as `secret_store`: no tombstone, nothing after it runs, the next run finishes. (X "a store that fails at this last call")
+- [ ] Without a secret store the deletion is refused (`secrets_unavailable`), a dry run too, and nothing is touched. (X "without a secret store the deletion is refused")
+- [ ] `delete` run again on a deleted clinic clears the store again. (X "a secret that reached the store after the last call")
+- [ ] The report and the offboarding record hold counts only, never a secret or a reference. (X "a secret no row names goes too")
+Choices of the coordinator (not of the owner; reversible):
+- **The clinic is beside the reference, not in it.** The plan said "the clinic in every new reference" and "nothing under the tenant's prefix". The check on `platform.webhook_key.secret_ref`
+  (migration 000077) allows only `sec_webhook_key_` and 32 hex characters, so a new form needs a migration, and the webhook key is the very secret of this gap. The words of the first criterion changed with it.
+- No secret store means no deletion, so **no clinic can be deleted in production before the AWS store exists** (runbook `offboard-tenant.md`; first-deployment list in `PROJECT_STATUS.md`).
+Known limits: a write that reaches the store after the last call is not seen by that run; the operator step is "run `delete` again" (runbook). A secret stored before this task has no clinic: it goes through the row that
+names it, as before, and one without a row stays. That can only be in a developer's file: the only store of today refuses production.
+Reviewers: isolation-auditor, independent-reviewer; part 2 also migration-reviewer.
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
 Status: done 2026-12-23 (branch `m12-07-offboarding-secrets`) · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
