@@ -13,6 +13,10 @@ Every command is a dry run (it only shows where the tenant stands) until you add
   `CRM_DB_*`, file storage and secret store settings.
 - **No clinic can be deleted in production before the production secret store (AWS) exists.** Without a store `delete` refuses with
   `secrets_unavailable`, the dry run too, before anything is removed (M12-06c). Steps 1 to 4 work without it.
+- **`delete` must use the same secret store as the API and the worker.** With another one it finds nothing, prints 0 and ends as done, while
+  the clinic's keys stay in the real store. Nothing warns about it: compare the settings before step 5.
+- On a development machine (the store is a file): stop the API and the worker before `delete`, or run `delete` again afterwards. Two processes
+  that write the file at the same moment can bring a removed key back or lose a new one.
 
 ## 2. Before the first deploy with this release
 
