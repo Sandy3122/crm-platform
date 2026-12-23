@@ -66,7 +66,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-04 | Export and restore: messages and messaging choices | A | Done 2026-12-23 |
 | M12-05 | Export and restore: forms, lead history, record links; a damaged export stops a deletion and is made again | A | Done 2026-12-23 |
 | M12-06a | Export and restore: booking details, settings, access history | A | Done 2026-12-23 |
-| M12-06a-F1 | The second run of a move ends within the time limit | A | Done 2026-12-23 |
+| M12-06a-F1 | The second run of a move ends within the time limit (made-up data on a developer's Mac, up to 500,000 rows; production not measured) | A | Done 2026-12-23 |
 | M12-06b | Export and restore: connected systems and money | A | Done 2026-12-23 |
 | M12-06c | Late secrets: two small gaps when a clinic is deleted (split off M12-06b) | C | To do |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups; old messages of a moved clinic are cleared | C | Done 2026-12-23 |

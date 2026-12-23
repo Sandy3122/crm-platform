@@ -176,7 +176,7 @@ export async function refreshServiceRelationships(
  * How many people one batch of the full rebuild takes. Batches keep each STATEMENT short, not the whole: every batch reads all
  * visits once per statement. Measured with 250,000 visits (50 batches): 6.4 seconds in all, slowest statement 0.11 seconds; one
  * pass would write its first load in one statement of 5.6 seconds, over the limit of 5. A restore stops at 500,000 rows, far
- * below that. Before a business with more than a million visits is moved this has to be measured again (TASKS-M12, M12-06a-F1).
+ * below a million visits. Before a business with more than that is moved this has to be measured again (TASKS-M12, M12-06a-F1).
  */
 export const RELATIONSHIP_REBUILD_BATCH = 5000;
 

@@ -1029,7 +1029,7 @@ visit is cancelled, the time is offered again. Such a visit cannot be moved, onl
 (`test/reminders-set-up.test.ts`, "every case of the table": the real load writes the mark, the step reads it).
 
 ## M12-06a-F1 The second run of a move ends within the time limit
-Status: built 2026-12-23 (Claude Code; branch `m12-06a-f1-relationship-rebuild`; isolation audit of `23cd5321`: safe to merge; independent review of `23cd5321`: ready after fixes; the fixes are read by both) · Depends on: M12-06a, M12-02d · Migration: no · Decisions: PADR-033, 021, 100
+Status: done 2026-12-23 (Claude Code; branch `m12-06a-f1-relationship-rebuild`; isolation audit of `6495db48`: safe to merge, no finding; independent review of `6495db48`: code ready, three wordings corrected after it; the full run follows, and if it is red this goes back to in progress) · Depends on: M12-06a, M12-02d · Migration: no · Decisions: PADR-033, 021, 100
 Due: before the first real move and before the milestone closes.
 Found by the measurement of M12-02d: the same move run a second time stopped with `waited_too_long`, when the old clinic is already closed. For a clinic on Unite that second run is step 5 of every move.
 
@@ -1039,14 +1039,14 @@ Found by the measurement of M12-02d: the same move run a second time stopped wit
 Not chosen: `ANALYZE` after the load (the app role may not, it needs a migration, and one sample covers all clinics) and a longer limit (the work grew with the square).
 
 - [x] The second `move` of step 5, in the real order, with an export from `export-for-move`, on rows the database has no statistics of, ends within the product's 5 seconds per statement (`test/move-export.test.ts` "the same move a second time ends").
-- [x] The rows read grow with the visits and the batches, not with the square of the visits; a second rebuild changes no row (`test/service-relationship.test.ts` "a second full rebuild of a clinic just loaded").
+- [x] Each statement reads each visit a fixed number of times; the total grows with batches times visits. A second rebuild changes no row (`test/service-relationship.test.ts` "a second full rebuild of a clinic just loaded").
 - [x] The same answer as the statement before it, with batches of 1, 2, 3 and 5,000: people erased as the entry and in its list, merged, several on one visit, another tenant's erased person, lost, wrong and stray rows, `staff_assigned` untouched ("the batches give the same answer"). The refresh after one visit is compared in the same test.
 - [x] The setting is put back after success, after an error in a savepoint and after an error that is not the database's; a caller's own value is kept ("nested loops are off for the rebuild only"). A batch below one person is refused.
 
 On the code before the repair (`20c8b7c1`) these fail: "the same move a second time ends", "a second full rebuild of a clinic just loaded" (39,021,000 rows read, 140,000 allowed; 3,000 rows changed, 0 allowed), "nested loops are off" and "a batch of no people" (both only because the old function had no batch). "The batches give the same answer" passes there, as it must: it compares with the old statement.
 Broken on purpose: 24 changes of the code in two rounds. 23 were caught at once; for the one that was not, a batch that reads the people before it again, a bound was added.
 
-**Measured** (made-up data, Apple M4 Pro, 2026-12-23). One second rebuild, the two statements, no statistics:
+**Measured** (made-up data on a developer's Mac, up to 500,000 rows; production not measured (the rebuild alone: up to 250,000 visits); Apple M4 Pro, 2026-12-23). One second rebuild, the two statements, no statistics:
 
 | Visits | Before | Now |
 |---|---|---|
