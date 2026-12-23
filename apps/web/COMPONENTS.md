@@ -554,6 +554,7 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - New files in `src/screens/settings/`: `clients-rules.ts` (the pasted key check, the roles a client or a person may be offered, the key state), `clients-data.ts` (the reads and writes), `clients-form.tsx` (one sheet: register, or give a role to a client that has none), `clients-panel.tsx` (the client's id, key and roles at the top of its page, with "Stop the old key now" and "Disable"). `api-usage.tsx` gets the Register button and the panel; `team-role-rows.tsx` leaves out the role made for programs.
 - Source: project code on existing pieces (`SettingsPage`, `RecordSection`, `FormSheet`, `SheetForm`, `FormField`, `SelectField`, `ConfirmDialog`, `CopyValue`, `Note`, `Textarea`). No new package and no 21st.dev component.
 - Rules kept: the pasted key lives only in the sheet's state (no storage, address, title or log) and a private key is refused before it is sent and cleared; the client id and the thumbprint are not secret.
+- Not on the screen: a new key and a change of role (the operator program `tools/ops/register-client.mjs` does them: `ACTION=new-key`, `ACTION=change-role`).
 - Bundle cost: not measured yet (see the task entry).
 - Tests: `clients-rules.test.ts` (unit); `tests/settings-clients.spec.ts` (8 browser tests, run at the milestone close) with `tests/support/clients.ts`; `test/role-marks-client-register.test.ts` (backend, 2).
 
