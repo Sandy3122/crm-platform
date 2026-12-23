@@ -125,6 +125,8 @@ const HINTS: Readonly<Record<string, string>> = {
   wrong_way_round: '--from is the old clinic and --to the new tenant. Here they are the other way round.',
   fingerprint_key_missing:
     'This clinic erased people, and the key that recognises their numbers is not set here. Run the command with the settings of the API.',
+  fingerprint_key_wrong:
+    'This clinic erased people, and the key set here is not proven to be the one that recognises their numbers. Use the key of the API. If it is the same key, somebody was erased before release M12-04: ask a developer.',
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
 };
 

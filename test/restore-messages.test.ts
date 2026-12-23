@@ -1,7 +1,7 @@
 // M12-04 (PADR-030, 029, 048): messages, consents and opt-outs in the export, the restore and the move. Written from the
 // task's criteria (docs/build/TASKS-M12.md, M12-04). Real PostgreSQL 18, the real export, move, erasure, worker pools and
 // send path; only the WhatsApp provider is the simulator. Threads are written straight into the tables, so each case is
-// exact. Synthetic data only (phone range 9715000440xx); time from the TestClock.
+// exact. Synthetic data only (phone range 971500044xxx); time from the TestClock.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -124,7 +124,7 @@ const ctxOf = (tx: TenantTx): ContactCtx => ({
   actor: { actorType: 'system', actorId: null, correlationId: uuidv7() },
   origin: 'user',
 });
-const digits = () => `9715000440${String(++seq).padStart(2, '0')}`;
+const digits = () => `971500044${String(++seq).padStart(3, '0')}`;
 
 /** a WhatsApp number of the clinic, with one approved marketing template */
 async function connect(tenantId: string, loc: string): Promise<string> {
@@ -345,11 +345,11 @@ const count = async (table: string, tenantId: string, where = 'true') =>
 const lose = async (tenantId: string, ...tables: string[]) => {
   for (const x of tables) await wipe.query(`delete from ${x} where tenant_id = $1`, [tenantId]);
 };
-const erase = (tenantId: string, contactId: string) =>
+const erase = (tenantId: string, contactId: string, keys = KEYS) =>
   t.db.withTenant(tenantId, (tx) =>
     eraseContact(ctxOf(tx), contactId, {
-      keys: KEYS,
-      messages: createMessageErasure(KEYS),
+      keys,
+      messages: createMessageErasure(keys),
       hooks: [conversationErasureHook, contactTimeErasureHook],
       grants: new Grants(
         [
@@ -745,13 +745,24 @@ describe('people erased after the export', () => {
     expect(await count('inbound.whatsapp_consent', to, `id = '${old}'`)).toBe(0);
   });
 
-  it('without the key that recognises erased numbers the load is refused, never guessed', async () => {
+  it('without the key that recognises erased numbers, or with another one, the load is refused, never guessed', async () => {
     const w = await erased('no key');
     await enter(w.c.tenantId);
     const to = await target();
-    registerTenantRestore();
     try {
-      await expect(move(w.c, w.exportId, to)).rejects.toMatchObject({ code: 'fingerprint_key_missing' });
+      for (const [keys, code] of [
+        [undefined, 'fingerprint_key_missing'],
+        [fingerprintKeys(Buffer.alloc(32, 4), 2), 'fingerprint_key_missing'], // only under another version
+        [fingerprintKeys(Buffer.alloc(32, 5)), 'fingerprint_key_wrong'], // the same version, other bytes
+      ] as const) {
+        registerTenantRestore(keys);
+        await expect(move(w.c, w.exportId, to)).rejects.toMatchObject({ code });
+      }
+      // one erasure among good ones that was written with another key is found too
+      const last = await person(w.c.tenantId, w.c.loc, digits());
+      await erase(w.c.tenantId, last.id, fingerprintKeys(Buffer.alloc(32, 5)));
+      registerTenantRestore(KEYS);
+      await expect(move(w.c, w.exportId, to)).rejects.toMatchObject({ code: 'fingerprint_key_wrong' });
     } finally {
       registerTenantRestore(KEYS);
     }

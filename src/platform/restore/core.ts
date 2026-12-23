@@ -68,8 +68,10 @@ export type RestoreRefusal =
   | 'offboarding_started'
   /** a move loaded a row of a record the source erased while the move ran: the marker is not set (PADR-029) */
   | 'source_erased_during_move'
-  /** M12-04: people were erased here, but no fingerprint key is configured, so their numbers cannot be recognised */
+  /** M12-04: people were erased here, but the fingerprint key (or the version of it they were written with) is not configured, so their numbers cannot be recognised */
   | 'fingerprint_key_missing'
+  /** M12-04: the configured key is not the one that wrote these fingerprints (or nothing can prove that it is) */
+  | 'fingerprint_key_wrong'
   /** the database refused a batch (another unique key, a reference, a check): the SQLSTATE and the entity code only */
   | 'load_failed';
 

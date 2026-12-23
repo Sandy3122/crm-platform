@@ -1,13 +1,16 @@
 // Which WhatsApp senders of an export were erased, for the restore (M12-04; PADR-029, 042). Here, because the platform reads no
-// Contact. The key comes from the tool's own settings; every tenant's is derived from it, so the source of a move is asked
-// with the source's key. Nothing is logged: a sender is a phone number.
+// Contact. Nothing is logged: a sender is a phone number.
+//
+// The key comes from the tool's own settings, and every tenant's is derived from it. In a move the check rows of the source
+// prove the key for the source's erasures, and those of the target for the target's; a new target has none, so there is
+// nothing to prove there. Both are asked, each in its own transaction, in every batch: an erasure can happen meanwhile.
 import { findContactsByPoint } from '../modules/contact/index.ts';
 import { phoneOfKey } from '../platform/inbound/raw-messages.ts';
 import { type ErasedSenders, RestoreRefused, type Sender, senderId } from '../platform/restore/index.ts';
 import {
   erasedValuesAt,
   type FingerprintKeys,
-  hasErasedValues,
+  fingerprintKeysFit,
   providerSenderValue,
 } from '../platform/retention/index.ts';
 
@@ -17,11 +20,11 @@ const storedValue = (s: Sender): string =>
 export function erasedSendersCheck(keys: FingerprintKeys | undefined): ErasedSenders {
   return {
     async erasedAt(tx, senders) {
-      if (!keys) {
-        // nobody could tell whose numbers these are: never guessed
-        if (await hasErasedValues(tx)) throw new RestoreRefused('fingerprint_key_missing');
-        return new Map();
-      }
+      // with a missing or wrong key nobody could tell whose numbers these are: never guessed
+      const fit = await fingerprintKeysFit(tx, keys);
+      if (fit === 'missing') throw new RestoreRefused('fingerprint_key_missing');
+      if (fit === 'wrong') throw new RestoreRefused('fingerprint_key_wrong');
+      if (fit === 'none' || !keys) return new Map();
       const found = await erasedValuesAt(tx, keys, 'phone', senders.map(storedValue));
       return new Map(
         senders.flatMap((s) => {
