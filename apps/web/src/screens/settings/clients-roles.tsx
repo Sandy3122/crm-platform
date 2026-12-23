@@ -208,13 +208,14 @@ function RolesEditor({
       {changedBy ? (
         <Note
           tone="warning"
+          alert
           state="roles-changed"
           title={t('settings.clients.roles.changedTitle', 'The roles were changed meanwhile')}
         >
           <p>
             {t(
               'settings.clients.roles.changed',
-              'Someone changed this program’s roles. These are the current ones. Nothing was saved: make your change again, then save.',
+              'Someone changed this client’s roles. These are the current ones. Nothing was saved: make your change again, then save.',
             )}
           </p>
         </Note>

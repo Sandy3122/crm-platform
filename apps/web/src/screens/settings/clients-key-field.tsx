@@ -10,6 +10,10 @@ import { t } from '@/records/t';
 import type { KeyCheck } from './clients-rules';
 import { QUIET } from './webhooks-parts';
 
+/** How a locked field looks: not the look of a field to type in. */
+export const LOCKED =
+  'read-only:border-dashed read-only:bg-[var(--color-canvas)] read-only:text-[color:var(--color-muted)]';
+
 export const keyProblem = (why: Exclude<KeyCheck, { ok: true }>['why']): string =>
   why === 'empty'
     ? t('settings.clients.key.empty', 'Paste the partner’s public key.')
@@ -39,10 +43,13 @@ export function KeyField({
   value,
   onChange,
   error,
+  locked,
 }: {
   value: string;
   onChange: (text: string) => void;
   error?: string | undefined;
+  /** read-only, visibly and to assistive technology, with the reason in the field's description */
+  locked?: string | undefined;
 }) {
   useEffect(() => registerClearable(() => onChange('')), [onChange]);
   return (
@@ -50,13 +57,17 @@ export function KeyField({
       <FormField
         name="public_jwk"
         label={t('settings.clients.key', 'Public key')}
-        description={t(
-          'settings.clients.key.help',
-          'Paste the partner’s public key in JSON form. A private key is refused.',
-        )}
+        description={
+          locked ??
+          t(
+            'settings.clients.key.help',
+            'Paste the partner’s public key in JSON form. A private key is refused.',
+          )
+        }
         value={value}
         onChange={onChange}
         isRequired
+        isReadOnly={Boolean(locked)}
         {...(error ? { error } : {})}
       >
         <Textarea
@@ -65,7 +76,7 @@ export function KeyField({
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
-          className="text-start font-mono text-[length:var(--text-sm)]"
+          className={`text-start font-mono text-[length:var(--text-sm)] ${locked ? LOCKED : ''}`}
         />
       </FormField>
       <p className={QUIET}>

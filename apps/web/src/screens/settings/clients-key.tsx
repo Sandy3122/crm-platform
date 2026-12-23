@@ -52,7 +52,11 @@ export function NewKeyForm({
     <SheetForm
       write={write}
       {...(stepUp ? { action: <SecondFactorLink /> } : {})}
-      submitLabel={t('settings.clients.newKey.submit', 'Register new key')}
+      submitLabel={
+        hasKey
+          ? t('settings.clients.newKey.submit', 'Register new key')
+          : t('settings.clients.newKey.submitFirst', 'Register key')
+      }
       pendingLabel={t('form.saving', 'Saving…')}
       onSubmit={() => void submit()}
       onCancel={onClose}

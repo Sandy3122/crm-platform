@@ -22,7 +22,7 @@ import { useLocationsQuery } from '@/records/lookups';
 import { useRoles } from '@/records/roles';
 import { t } from '@/records/t';
 import { register, replaceRoles, useClientWrite, useOwner } from './clients-data';
-import { KeyField, keyProblem } from './clients-key-field';
+import { KeyField, keyProblem, LOCKED } from './clients-key-field';
 import { type Client, checkKey, clientRoles, type KeyCheck } from './clients-rules';
 import { placeRequiredText } from './team-role-rows';
 import { rolesProblem, TENANT } from './team-rules';
@@ -173,6 +173,7 @@ export function ClientForm({ onClose, onDone }: { onClose: () => void; onDone: (
     roles: true,
   });
   const write = made ? roleWrite : registerWrite;
+  const lockedHint = t('settings.clients.locked', 'Locked: we got no clear answer yet, so this cannot change.');
   // only "you may not read roles" means the client is made without one; any other failure waits for a retry
   const noRolesRight = roles.status === 'error' && rolesProblem(roles.error) === 'forbidden';
   const rolesBroken = roles.status === 'error' && !noRolesRight;
@@ -287,49 +288,61 @@ export function ClientForm({ onClose, onDone }: { onClose: () => void; onDone: (
         <Note
           tone="warning"
           state="register-unsure"
-          title={t('settings.clients.unsure.title', 'We do not know whether the client was made')}
+          title={t('settings.clients.unsure.title', 'We got no clear answer')}
         >
           <p>
             {t(
               'settings.clients.unsure.body',
-              'The answer did not arrive. The fields are locked so that pressing the button again sends exactly the same request, which cannot make a second client. If it keeps failing, close this and look at the list before you try again.',
+              'We do not know whether the client was made. The fields are locked so that pressing the button again sends exactly the same request, which cannot make a second client. If it keeps failing, close this and look at the list before you try again.',
             )}
           </p>
         </Note>
       ) : null}
       {made ? null : (
-        <fieldset disabled={unsure} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
+        <div className="flex min-w-0 flex-col gap-4">
           <FormField
             name="name"
             label={t('settings.clients.name', 'Name')}
-            description={t(
-              'settings.clients.name.help',
-              'The partner’s software, as you will know it. Do not put personal details in it.',
-            )}
+            description={
+              unsure
+                ? lockedHint
+                : t(
+                    'settings.clients.name.help',
+                    'The partner’s software, as you will know it. Do not put personal details in it.',
+                  )
+            }
             value={name}
             onChange={setName}
             isRequired
+            isReadOnly={unsure}
             {...(local.name ? { error: local.name } : {})}
           >
-            <Input autoComplete="off" />
+            <Input autoComplete="off" className={unsure ? LOCKED : ''} />
           </FormField>
           <FormField
             name="purpose"
             label={t('settings.clients.purpose', 'Purpose')}
+            {...(unsure ? { description: lockedHint } : {})}
             value={purpose}
             onChange={setPurpose}
             isRequired
+            isReadOnly={unsure}
             {...(local.purpose ? { error: local.purpose } : {})}
           >
-            <Textarea autoComplete="off" rows={2} />
+            <Textarea autoComplete="off" rows={2} className={unsure ? LOCKED : ''} />
           </FormField>
-          <KeyField value={keyText} onChange={setKeyText} error={local.public_jwk} />
+          <KeyField
+            value={keyText}
+            onChange={setKeyText}
+            error={local.public_jwk}
+            locked={unsure ? lockedHint : undefined}
+          />
           {local.owner ? (
             <p role="alert" className="text-[length:var(--text-sm)] text-[color:var(--color-danger)]">
               {local.owner}
             </p>
           ) : null}
-        </fieldset>
+        </div>
       )}
       <RolePlace
         role={role}

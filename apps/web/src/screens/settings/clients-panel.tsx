@@ -143,10 +143,17 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
             ? t('settings.clients.newKey.titleFirst', 'Key for {name}', { name: client.name })
             : t('settings.clients.newKey.title', 'New key for {name}', { name: client.name })
         }
-        description={t(
-          'settings.clients.newKey.description',
-          'Register the partner’s new public key. Nothing secret is sent or kept here.',
-        )}
+        description={
+          keys === 'none'
+            ? t(
+                'settings.clients.newKey.descriptionFirst',
+                'Register the partner’s public key. Nothing secret is sent or kept here.',
+              )
+            : t(
+                'settings.clients.newKey.description',
+                'Register the partner’s new public key. Nothing secret is sent or kept here.',
+              )
+        }
         fields={2}
       >
         <NewKeyForm client={client} hasKey={keys !== 'none'} onClose={() => setSheet(null)} />
