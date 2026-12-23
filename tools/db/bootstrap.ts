@@ -33,7 +33,21 @@ const ROLES = [
   { name: 'crm_identity_remover', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
 ] as const;
 
+/**
+ * M12-09: crm_identity_remover has a password of its own (CRM_DB_IDENTITY_REMOVER_PASSWORD), so a process that knows the
+ * password of the other roles cannot become it. Refused in production when it is missing or the same; elsewhere the usual one.
+ */
+function identityRemoverPassword(password: string, env: NodeJS.ProcessEnv = process.env): string {
+  const own = env.CRM_DB_IDENTITY_REMOVER_PASSWORD || undefined;
+  if (env.NODE_ENV === 'production' && (own === undefined || own === password))
+    throw new Error(
+      'CRM_DB_IDENTITY_REMOVER_PASSWORD must be set, and differ from CRM_DB_PASSWORD, in production',
+    );
+  return own ?? password;
+}
+
 export async function bootstrapRoles(rootUrl: string, password: string): Promise<void> {
+  const removerPassword = identityRemoverPassword(password);
   const c = new pg.Client({ connectionString: rootUrl });
   await c.connect();
   try {
@@ -41,7 +55,8 @@ export async function bootstrapRoles(rootUrl: string, password: string): Promise
       const exists = await c.query('select 1 from pg_roles where rolname = $1', [r.name]);
       const verb = exists.rowCount ? 'alter' : 'create';
       // password only for local/CI TCP connections; RDS uses Secrets Manager or IAM authentication
-      await c.query(`${verb} role ${r.name} with ${r.attrs} password ${pg.escapeLiteral(password)}`);
+      const own = r.name === 'crm_identity_remover' ? removerPassword : password;
+      await c.query(`${verb} role ${r.name} with ${r.attrs} password ${pg.escapeLiteral(own)}`);
     }
   } finally {
     await c.end();

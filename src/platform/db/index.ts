@@ -61,6 +61,14 @@ export class NestedTransactionError extends Error {
   }
 }
 
+/** M12-09: this process was not given the role that removes sign-ins (every process but the operator's tool). */
+export class IdentityRemoverUnavailable extends Error {
+  readonly code = 'identity_remover_unavailable';
+  constructor() {
+    super('identity_remover_unavailable: this process has no access to the role crm_identity_remover');
+  }
+}
+
 /**
  * A deadlock (40P01) or serialization failure (40001): PostgreSQL rolled the whole transaction back, so the same
  * request may simply run again. The HTTP error handler answers these 503 with Retry-After instead of 500.
@@ -121,9 +129,10 @@ export class Database {
   readonly #eraser: Kysely<DB>;
   readonly #connector: Kysely<DB>;
   readonly #deleter: Kysely<DB>;
-  readonly #identityRemover: Kysely<DB>;
+  readonly #identityRemover: Kysely<DB> | undefined;
 
-  constructor(cfg: Config['db']) {
+  /** `identityRemover`: only the operator's tool gives it (config `identityRemoverRole`); without it that pool does not exist. */
+  constructor(cfg: Config['db'], opts: { identityRemover?: DbRoleConfig | undefined } = {}) {
     this.#app = makePool(cfg, cfg.app, 'app');
     this.#dispatcher = makePool(cfg, cfg.dispatcher, 'dispatcher');
     this.#provisioner = makePool(cfg, cfg.provisioner, 'provisioner');
@@ -131,7 +140,9 @@ export class Database {
     this.#eraser = makePool(cfg, cfg.eraser, 'eraser');
     this.#connector = makePool(cfg, cfg.connector, 'connector');
     this.#deleter = makePool(cfg, cfg.deleter, 'deleter');
-    this.#identityRemover = makePool(cfg, cfg.identityRemover, 'identity-remover');
+    this.#identityRemover = opts.identityRemover
+      ? makePool(cfg, opts.identityRemover, 'identity-remover')
+      : undefined;
   }
 
   /** BEGIN → tenant context (local to this transaction) → fn → COMMIT; ROLLBACK on error. */
@@ -207,11 +218,14 @@ export class Database {
 
   /**
    * The role that removes unused sign-ins (crm_identity_remover), in one deleted tenant's context (M12-09). Only
-   * src/platform/tenancy/unused-identities.ts calls it; its grants are the short list in tools/checks/db-catalog.ts.
+   * src/platform/tenancy/unused-identities.ts calls it (test/identity-remover-callers.test.ts); its grants are the short list
+   * in tools/checks/db-catalog.ts. The API and the workers have no pool for it: there it fails (IdentityRemoverUnavailable).
    */
   withIdentityRemover<T>(tenantId: string, fn: (tx: DeleterTx) => Promise<T>): Promise<T> {
     if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
-    return run(this.#identityRemover, undefined, async (trx) => {
+    const pool = this.#identityRemover;
+    if (!pool) return Promise.reject(new IdentityRemoverUnavailable());
+    return run(pool, undefined, async (trx) => {
       await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
       return fn({ tenantId, db: trx });
     });
@@ -219,7 +233,7 @@ export class Database {
 
   async close(): Promise<void> {
     await Promise.all([
-      this.#identityRemover.destroy(),
+      this.#identityRemover?.destroy(),
       this.#deleter.destroy(),
       this.#eraser.destroy(),
       this.#connector.destroy(),
