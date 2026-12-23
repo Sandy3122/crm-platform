@@ -1381,7 +1381,7 @@ Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, wi
 Reviewers: independent-reviewer, proof-runner.
 
 ## M12-25 A ready role for partner programs
-Status: built, waiting for the re-check of the isolation audit (Claude Code; branch `m12-25-partner-role-and-client-screen`; no migration) · Depends on: M12-11, M12-13, M12-18 · Migration: no · Decisions: PADR-040, 043, 044, 092, 096, 099
+Status: done 2026-12-23 (Claude Code; branch `m12-25-partner-role-and-client-screen`; no migration; isolation audit and its re-check passed) · Depends on: M12-11, M12-13, M12-18 · Migration: no · Decisions: PADR-040, 043, 044, 092, 096, 099
 Added by the coordinator on 2026-12-23, after the review of M12-18, and split the same day: this task is the backend, the screen is M12-25b.
 **Every choice below marked (C) is the coordinator's, not an owner's answer.**
 What it is: the role template "Partner program" with `changes.view`, `webhooks.manage`, `contacts.view`, `companies.view`, `inquiries.view` and
@@ -1396,7 +1396,7 @@ T = `test/role-templates.test.ts`, A = `test/clinic-admin-roles.test.ts`, R = `t
   right: 403, no feed entry, no webhook, not even a count. (P "nothing of Deals and tasks")
 - [x] It holds no right a client may never have, no protected field, money, export or report, and no right to change anything but its own
   webhooks. (T '"Partner program" holds nothing a client may never have')
-- [x] (C) A service client and a field-visibility permission (sensitive, health, clinical) never meet: such a role is refused for a client, and the
+- [x] (C) A service client is not given a field-visibility permission (sensitive, health, clinical): such a role is refused for a client, and the
   switch is refused for a role a client holds, also at the same moment. 403, audited; taking the role away always works. (G, three tests)
 - [x] (C) The role is not given to a person: 403, audited. Taking it away works. (A "a Tenant admin cannot give a person")
 - [x] A new clinic and a new sandbox have it; the operator backfill gives it to older ones once and leaves a role of the same name alone, reported as
@@ -1404,17 +1404,21 @@ T = `test/role-templates.test.ts`, A = `test/clinic-admin-roles.test.ts`, R = `t
   `test/ops-create-sandbox.test.ts`, `test/ops-backfill-role-templates.test.ts`)
 - [x] The partner guides and the runbook name the role and its limits. (`test/ops-register-client.test.ts` registers a client with it)
 **Found and closed on the way:** a client could see in its webhook history, and in the number that waits, how many changes there were of record types it may
-not view. It now sees a delivery that was never sent only when it may view that type. Staff see all.
+not view. It now sees a delivery that was never sent only when it may view that type, and none that was dropped because it may not read the
+record. Staff see all. (P "nothing of Deals and tasks"; `test/webhook-history.test.ts` "a client is not shown a delivery dropped")
 **Known limits:**
 - The role is known by its NAME (`forPrograms` on the template in code). Renamed in the database by hand, it is not known any more; a clinic's own
   role of that name counts as one. No route creates or renames a role today. **Whoever builds such a route needs a sure mark first: a column on
   `iam.role`, so a migration.**
 - A role that is refused for a person is refused also when the person already holds it and is given another role in the same change: take it away first.
+- A client that got a role with a field-visibility permission before this task keeps it until somebody takes the role away.
 - The numbers and empty pages of the feed let a client estimate how many changes the clinic has in all, without type or record.
 After the release: one operator run for older clinics (`docs/runbooks/partner-sandbox.md` section 6).
 For the owner (recommended, NOT answered): (1) Deals and tasks for partners later: first give the amount, currency, product and lost reason of a Deal, and
 the title and note of a task, rights of their own, then add the two view rights to the role. (2) Put the three field-visibility permissions on the list of what a
 client may never hold (`CLIENT_FORBIDDEN_PERMISSIONS`); today roles.ts refuses them without that list. Recommended: yes.
+Proposal, not built: leave the three field-visibility permissions out of a service client's rights when they are read (`loadGrants` in
+`src/platform/policy/grants.ts`), so that a client with an older role loses them too, whatever way it got them.
 Follow-up, not built: a share per client of the plan's number of webhook endpoints, because one client can use them all.
 Reviewers: isolation-auditor.
 
