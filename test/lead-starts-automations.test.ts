@@ -6,6 +6,7 @@ import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildPermissionCatalogue, composeRuntime } from '../src/app/compose.ts';
 import { composeWorkerRuntime } from '../src/app/worker.ts';
+import { createInquiry } from '../src/modules/inquiry/index.ts';
 import { createDraft, publishDraft } from '../src/platform/automation/lifecycle.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
@@ -39,6 +40,7 @@ let B: Tenant;
 let adminA: Actor;
 let adminB: Actor;
 let formA: string;
+let formB: string;
 let pageA: string;
 let interest: string;
 let implants: string;
@@ -134,6 +136,12 @@ beforeAll(async () => {
       clock.now(),
     );
   });
+  formB = await t.db.withTenant(B.tenantId, (tx) =>
+    createHostedForm(tx, {
+      formKey: `site-${uuidv7()}`,
+      allowedOrigins: ['https://business-b.example.com'],
+    }),
+  );
   sim.controls.addForm({ pageId: '1410900', formId: '2410900' });
   pageA = await t.db.withConnector(A.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', '1410900'));
   anyLeadA = await publish(A, adminA, 'any new lead');
@@ -154,13 +162,14 @@ const website = async (
   submissionId: string,
   phone: string,
   more: { key: string; values: string[] }[] = [],
+  to: { tenant: Tenant; form: string } = { tenant: A, form: formA },
 ) => {
-  const r = await t.db.withTenant(A.tenantId, (tx) =>
+  const r = await t.db.withTenant(to.tenant.tenantId, (tx) =>
     acceptHostedSubmission(
       tx,
       { clock, registry: api.registry, correlationId: uuidv7() },
       {
-        hostedFormId: formA,
+        hostedFormId: to.form,
         submissionId,
         answers: [
           { key: 'full_name', values: ['Synthetic Person'] },
@@ -278,7 +287,7 @@ describe('a lead from outside starts "new lead" automations and counts in the re
     expect((await reported()).meta_ads).toBe(1);
   });
 
-  it('after a restore or a move: a Meta lead whose Lead is here but whose inbox entry is lost publishes nothing again', async () => {
+  it('after a restore in place: a Meta lead whose Lead is here but whose inbox entry is lost publishes nothing again', async () => {
     const root = await t.raw('postgres');
     const { rows } = await root.query("select id from inbound.inbox where vendor_event_id = '9410901'");
     expect(rows).toHaveLength(1);
@@ -303,10 +312,48 @@ describe('a lead from outside starts "new lead" automations and counts in the re
     expect(rows).toEqual([]);
   });
 
-  it('isolation: the same automation of another tenant never ran', async () => {
-    const runs = await t.db.withTenant(B.tenantId, ({ db }) =>
-      db.selectFrom('platform.workflow_run').select('id').where('workflow_id', '=', anyLeadB).execute(),
-    );
-    expect(runs).toEqual([]);
+  it('a Lead written by a restore, a move, an import or a changed setting publishes nothing and starts nothing', async () => {
+    const [known] = await leadsOf('+971500000901');
+    const made = await t.db.withTenant(A.tenantId, async (tx) => {
+      const from = await tx.db
+        .selectFrom('inquiry.inquiry')
+        .select(['contact_id', 'location_id'])
+        .where('id', '=', known?.id as string)
+        .executeTakeFirstOrThrow();
+      const ids: string[] = [];
+      for (const origin of ['restore', 'migration', 'import', 'parameter_change'] as const) {
+        const inquiry = await createInquiry(
+          {
+            tx,
+            clock,
+            registry: worker.registry,
+            actor: { actorType: 'system', actorId: null, correlationId: uuidv7() },
+            origin,
+            bus: worker.bus,
+          },
+          { contactId: from.contact_id, locationId: from.location_id, sourceCategory: 'website' },
+        );
+        ids.push(inquiry.id);
+      }
+      return ids;
+    });
+    await drain();
+    const mine = (await leadsOf('+971500000901')).filter((l) => made.includes(l.id));
+    expect(mine).toHaveLength(4);
+    for (const l of mine) expect(l).toMatchObject({ events: [], any_runs: '0', implants_run: null });
+  });
+
+  it('isolation: a lead starts the automation of its own business only', async () => {
+    const runs = (tenant: Tenant) =>
+      t.db.withTenant(tenant.tenantId, ({ db }) =>
+        db.selectFrom('platform.workflow_run').select(['id', 'workflow_id']).orderBy('id').execute(),
+      );
+    const before = await runs(A);
+    expect(before.length).toBeGreaterThan(0);
+    expect(await runs(B)).toEqual([]); // none of the leads of A reached B
+    await website('sub-1000001', '+971500000901', [], { tenant: B, form: formB });
+    await drain();
+    expect((await runs(B)).map((x) => x.workflow_id)).toEqual([anyLeadB]);
+    expect(await runs(A)).toEqual(before);
   });
 });
