@@ -3107,7 +3107,7 @@ export interface paths {
         head?: never;
         /**
          * Change a webhook endpoint
-         * @description Needs `webhooks.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as they are; `subscriptions` replaces the whole list. A staff member who changes `url` needs a second-factor verification within the last 10 minutes; the new address is checked as when adding an endpoint. The client and the signature scheme never change. An endpoint of a disabled client can only be deleted (400, errors[] code `client_disabled`). Audited as `webhook_endpoint.changed`, with the host name only.
+         * @description Needs `webhooks.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as they are; `subscriptions` replaces the whole list. A staff member who changes `url` needs a second-factor verification within the last 10 minutes; the new address is checked as when adding an endpoint. The new address starts afresh: a `failing` endpoint is `healthy`, and what waits is sent now with all its attempts; `paused` and `disabled` stay until enabled. The client and the signature scheme never change. An endpoint of a disabled client can only be deleted (400, errors[] code `client_disabled`). Audited as `webhook_endpoint.changed`, with the host name only.
          */
         patch: operations["updateWebhookEndpoint"];
         trace?: never;
@@ -3163,7 +3163,7 @@ export interface paths {
         put?: never;
         /**
          * Turn a paused or disabled endpoint on again
-         * @description Needs `webhooks.manage` and `If-Match`. The endpoint is `healthy` again and its failures count from zero. Nothing is sent for the time it was off: read the change feed, or replay single deliveries. An endpoint that is not `paused` or `disabled` is answered unchanged. A disabled client: 400 `client_disabled`. No second factor. Audited as `webhook_endpoint.enabled`.
+         * @description Needs `webhooks.manage` and `If-Match`. The endpoint is `healthy` again and its failures count from zero; a delivery that still waits is sent now with all its attempts. Nothing else is sent for the time it was off: read the change feed, or replay single deliveries. An endpoint that is not `paused` or `disabled` is answered unchanged. A disabled client: 400 `client_disabled`. No second factor. Audited as `webhook_endpoint.enabled`.
          */
         post: operations["enableWebhookEndpoint"];
         delete?: never;
@@ -3265,7 +3265,7 @@ export interface paths {
         put?: never;
         /**
          * Send a test message
-         * @description Needs `webhooks.manage`. Queues one message with `type` `webhook.ping` and an empty `data`, sent and signed like every other: the address is checked again, and a private one is never reached. It is tried once and does not count for or against the endpoint's health; a `Retry-After` is followed. While a ping is on its way, that one is the answer.
+         * @description Needs `webhooks.manage`. Queues one message with `type` `webhook.ping` and an empty `data`, sent and signed like every other: the address is checked again, and a private one is never reached. It is tried once, also when our worker stops while sending, and does not count for or against the endpoint's health; a `Retry-After` is followed. While a ping is on its way, that one is the answer.
          *
          *     Refused with 400 and an errors[] code: `endpoint_paused` or `endpoint_disabled` (turn it on first), `client_disabled`. At most 6 a minute for an endpoint and 20 for the tenant (429). Audited as `webhook_endpoint.pinged`.
          */
@@ -5940,7 +5940,7 @@ export interface components {
             consecutive_failures: number;
             /**
              * Format: date-time
-             * @description Start of the time without a success that leads to `paused` after at most 91 hours. Moved on by the length of a suspension or maintenance. Null when no failed delivery is owed.
+             * @description Start of the time without a success that leads to `paused` after at most 91 hours. Moved on when a suspension or maintenance kept us from sending. Null when no failed delivery is owed.
              */
             failing_since: string | null;
             /**
@@ -5960,7 +5960,7 @@ export interface components {
              * @description When the oldest of them was made.
              */
             oldest_waiting_at: string | null;
-            /** @description The 95th percentile of the response times, from the last attempt of each of the newest deliveries (at most 200). From 5000 on the receiver is slow and gets one request at a time. Null: nothing was sent yet. */
+            /** @description How slowly the receiver answers: 95 of 100 answers were this fast or faster. Taken from the last attempt of the newest deliveries (at most 200) that was made in the last 7 days and got an answer, of any status code. Left out: pings, and attempts without an answer (timeouts, connection failures). Answers of an earlier address are included. With fewer than 20 deliveries it is the slowest of them. After an answer of 5000 or more the endpoint gets one request at a time for 10 minutes. Null: no such answer. */
             response_time_p95_ms: number | null;
             /** @description How many deliveries that value comes from. */
             response_time_sample: number;
@@ -5976,11 +5976,11 @@ export interface components {
             /** @description `type` of the body, such as `contact.updated` or `webhook.ping`. Null for a change until a request went out. */
             type: string | null;
             /**
-             * @description `dead`: the attempts are used up, or the endpoint was paused or disabled; it can be replayed. `dropped`: not to be sent any more, for example because the client may not see the record.
+             * @description `dead`: the attempts are used up, or the endpoint was paused or disabled; it can be replayed, except a ping. `dropped`: not to be sent any more, for example because the client may not see the record.
              * @enum {string}
              */
             state: "waiting" | "sending" | "delivered" | "dead" | "dropped";
-            /** @description Attempts since it was made, or since the last replay. */
+            /** @description Attempts since it was made, or since the last replay, the last new address or the last time the endpoint was enabled. A ping has one. */
             attempts: number;
             replays: number;
             /** Format: date-time */
@@ -5994,7 +5994,7 @@ export interface components {
             last_attempt_at: string | null;
             /** @description The status code of the last attempt. Null when there was no answer. */
             last_status: number | null;
-            /** @description A code for why the last attempt failed or why nothing is sent any more, such as `http_error`, `redirect_refused`, `gone`, `timeout`, `endpoint_paused`, `not_visible`. New codes can be added. */
+            /** @description A code for why the last attempt failed or why nothing is sent any more, such as `http_error`, `redirect_refused`, `gone`, `timeout`, `interrupted` (our worker stopped while sending), `endpoint_paused`, `not_visible`. New codes can be added. */
             last_error: string | null;
             /** @description How long the last attempt took. */
             last_duration_ms: number | null;
