@@ -173,6 +173,7 @@ const answers = tableSink(src('unmapped_answers'), {
   erasedRefs: ['contact_id'],
   requires: [ROUTE, HOSTED, { column: 'inbox_id', table: 'inbound.inbox' }],
   where: LIVE_CONTACT,
+  // same field of the same entry: it is the same answer
   skipAnyConflict: true,
 });
 
@@ -195,6 +196,7 @@ async function historyEntries(tx: TenantTx, rows: readonly Record<string, unknow
 
 export const formRestoreSinks: readonly RestoreSink[] = [
   tableSink(src('hosted_forms'), { stage: 0, uniqueBy: ['form_key'] }),
+  // same field of the same form: the question or map that is here is the newer one
   onHistoryRoutes(tableSink(src('form_questions'), { stage: 1, requires: [ROUTE], skipAnyConflict: true })),
   onHistoryRoutes(
     tableSink(src('form_field_maps'), { stage: 1, requires: [ROUTE, HOSTED], skipAnyConflict: true }),
