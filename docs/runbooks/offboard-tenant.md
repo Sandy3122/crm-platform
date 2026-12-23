@@ -97,9 +97,10 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
 ## 4. When something fails
 
 - Exit 2 prints `Refused (<code>)`: nothing changed; fix the cause and run the same step again.
-- `export_damaged` at step 5: a file of the export the clinic confirmed is missing or changed on our side. Nothing was deleted. No new export can be
-  made any more at this point: get the files of this export back from the backup of the file storage, unchanged, and run the command again. Without
-  such a backup stop and ask engineering. Do not go around it: the clinic may have no other complete copy.
+- `export_damaged` at step 5: a file of the export the clinic confirmed is missing or changed on our side. Nothing was deleted. Run step 3 (`export`) again: it makes a
+  new export, goes back to step 3 and clears the receipt and the wait. The clinic downloads the new export and confirms its checksum, and the full 30 days start
+  again. The damaged export can no longer be downloaded and its files are removed. The step is refused (`out_of_order`) while the confirmed export is whole and once
+  the deletion has begun, and (`files_unavailable`) on a host without the file storage. Find out why the file was damaged.
 - Exit 1 prints `Failed (<kind>)` and step 5 may have stopped half way. Run `delete` again: it continues where it
   stopped and finishes with the same result. If an outside system fails (`outside_failed`), the command names it
   (`Stopped at: ...`): check that provider's status and run again; the tenant stays frozen meanwhile. `setup_requests` is
