@@ -7798,11 +7798,11 @@ export interface components {
             /** Format: date-time */
             resolved_at: string | null;
             /**
-             * @description Set when the first sync after a restore or move opened the item: nobody was told of this change. `new`: a booking
-             *     first seen then, with no reminder set up. `changed`: a booking that was cancelled, moved or changed. Null otherwise.
-             * @enum {string|null}
+             * @description Present only when the first sync after a restore or move opened the item: nobody was told of this change. `new`: a booking
+             *     first seen then, with no reminder set up. `changed`: a booking that was cancelled, moved or changed.
+             * @enum {string}
              */
-            after_restore: "new" | "changed" | null;
+            after_restore?: "new" | "changed";
             version: number;
         };
         UniteAttentionPage: {
