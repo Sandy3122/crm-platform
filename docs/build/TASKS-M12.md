@@ -682,6 +682,12 @@ worker had completed; step 4 and the start of the deletion compared only the che
 - [x] Each attempt of an export writes under its own folder, so a finished export is never changed. (E "a stale run that finishes its file")
 - [x] (low) A file left behind by a worker that crashed between writing it and checking whether its export had ended goes with the
   cleanup of that export. (E "a file finished by a worker that died before it could look")
+**From the re-check of M12-02h (low; built here after M12-02h is taken in, because it is the same code):**
+- [ ] Ids in an export file are compared with exact case, so an id in capitals makes every second run fail (`23505`) after the old clinic is
+  closed (`src/platform/messaging/export-messages.ts`, `known` in `keepConnectionsAsHistory`). `checkExport` puts every uuid column in lower
+  case once, lists of ids (`inquiry_bulk_jobs.ids`) too; the one-off comparisons of M12-02h then go. The groups of this task follow the same rule.
+- [ ] A test of `mergeRoles` (`src/platform/restore/core.ts`) for a role whose permissions fall into two batches: 3 permissions with batch size 2,
+  listed once with all 3.
 Reviewers: isolation-auditor.
 
 Where this text did not fit the code, and what was done:
