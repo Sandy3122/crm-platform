@@ -127,3 +127,13 @@ Nothing was called live; the fake speaks the collection's literal wire names. Ea
 7. **No pagination is documented** for the template list or the webhook list (only contacts have `page` and `limit`). The client reads each as one list and treats an answer that is not a list as unavailable, never as empty. If a real account answers a partial page, the reconcile and the health check would miss entries: confirm on the first live call.
 8. **Accounts and channels.** Keys used on another account's path are assumed to be refused (401, 403 or 404). Each template is assumed to carry the channel it was made on (`channelId`); if templates are shared across a business account, a second number would read as not ok, which fails safe.
 9. **A send with no display name** uses the neutral name `WhatsApp contact`. Whether a send updates the name of an existing Gallabox contact is not stated; if it does, a real name could be overwritten, and the send path (M4-07) must always pass the Contact's real name.
+
+## 14. Read again 2026-12-24 (for M12-28)
+
+Sources: the same collection (https://api-docs.gallabox.com/, version tag `latest`) and the help page https://docs.gallabox.com/settings/webhooks. Nothing was called live.
+1. **How many webhooks.** The example answer of `List Webhooks` holds four webhooks of one `accountId`, each with other events. A webhook record names the account and no channel, and `Create Webhook` takes only `requestUrl` and `events`. So a
+   webhook belongs to the account, not to a channel, and an account can have several. **Not stated:** a highest number, and what happens when two webhooks ask for the same events (both are called, the second is refused, or it replaces the first).
+2. **An update or a deletion names one webhook by its id** (`/devapi/webhooks/{webhookId}`); nothing says that it touches another.
+3. **New: a signature.** The help page says that a webhook with a `Secret` gets the header `x-gallabox-signature`, the base64 HMAC-SHA256 of the payload. Section 5 says no signature is documented; the collection still shows none, and not
+   whether `Create Webhook` accepts a secret. PADR-081 item 5 was decided without this. Not used today.
+4. **New: retries.** The same page says up to 5 attempts with increasing delays, and that events may be lost when the address stays away.
