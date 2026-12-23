@@ -1579,4 +1579,21 @@ Known limit: A3 can still fail, above all on an overloaded Mac (table above). It
 - The database pools have no time limit for connecting (`src/platform/db/index.ts`): a host that does not answer leaves a claim round waiting, without a line.
 - RDS Proxy and the connection's `options`: AWS's list of limits for PostgreSQL (RDS User Guide, "Quotas and limitations for RDS Proxy", read 2026-12-23) does not
   mention them. Test it with `show jit` before a proxy is put in between.
+
+**Proposal, needs the owner's yes (a change in `tools/checks/`): the isolation gate asks the database in fewer round trips.** Found on 2026-12-23 while
+looking for why proof A1 takes 404 s of a 410 s test run, and why some of its cases pass the 30 s limit when the Mac is busy (never with a
+wrong result). Nothing is built.
+- Cause: `checkCatalog` (`tools/checks/db-catalog.ts`) sends 9,933 small queries one after another for 149 tables. One check takes 8 to 13.5 s; the same
+  queries sent in one message take 0.32 s. About 97% is waiting for answers, 1.35 ms each through Docker's port. The copy of the database that each case
+  makes takes 0.14 to 0.57 s and its removal 0.04 to 0.55 s, so a faster copy saves almost nothing. A1 runs the check for 44 broken copies.
+- **Option 1, recommended:** the same checks with the same messages, asked in a few queries for all tables at once. Every case is still found in the full schema.
+  It also saves about 10 s in the setup of every test run, which makes the same check. How fast the changed check is has not been measured; 0.32 s is
+  the time of the queries alone. To prove before the merge: all A1 cases pass unchanged, and the old and the new check give the same complete list of
+  problems for each case and for the unbroken database.
+- Option 2, only the test file changes: the cases run on a copy with only the 17 tables they name, 4 at a time. Measured: 22 s for the 44 cases, at most
+  3.4 s each, and the same complete lists of problems as in the full schema, 44 of 44. **Not taken** (coordinator, 2026-12-23): this is the gate for
+  tenant isolation, so each break must go on being found in the full schema, among all real tables, not in a small one made for the test.
+- Also measured: full copies, 8 cases at a time: 56 s, but one case took 22 s, too near the limit of 30 s.
+Measured once or a few times on a shared Mac with other work running, with throwaway scripts that are not in the repository.
+
 Reviewers: isolation-auditor, independent-reviewer.
