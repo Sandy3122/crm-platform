@@ -5,10 +5,12 @@ import {
   grantsBody,
   isolate,
   keyState,
+  lockedAfter,
   personRoles,
   type Role,
   rowsOfGrants,
   sameRows,
+  unclearAnswer,
   widens,
 } from './clients-rules';
 
@@ -41,7 +43,7 @@ describe('the pasted key', () => {
     });
     const okp = { kty: 'OKP', crv: 'Ed25519', x: b64('a', 43) };
     expect(checkKey(JSON.stringify(okp))).toEqual({ ok: true, jwk: okp });
-    const rsa = { kty: 'RSA', n: b64('a', 342), e: 'AQAB' };
+    const rsa = { kty: 'RSA', n: `_${b64('a', 341)}`, e: 'AQAB' }; // 2048 bits
     expect(checkKey(JSON.stringify({ ...rsa, kid: 'x' }))).toEqual({ ok: true, jwk: rsa });
   });
   it('refuses a member of the wrong size or alphabet, so that nothing else can leave the page in it', () => {
@@ -51,10 +53,11 @@ describe('the pasted key', () => {
     expect(bad({ x: `${b64('a', 42)}=` })).toEqual({ ok: false, why: 'json' });
     expect(bad({ x: 'a secret sentence of the right length, 43 chars' })).toEqual({ ok: false, why: 'json' });
     expect(bad({ crv: 'P-384' })).toEqual({ ok: false, why: 'type' });
-    expect(checkKey(JSON.stringify({ kty: 'RSA', n: b64('a', 100), e: 'AQAB' }))).toEqual({
-      ok: false,
-      why: 'json',
-    });
+    const rsaWith = (n: string) => checkKey(JSON.stringify({ kty: 'RSA', n, e: 'AQAB' }));
+    expect(rsaWith(b64('a', 341))).toEqual({ ok: false, why: 'size' }); // 2047 bits
+    expect(rsaWith(b64('a', 100))).toEqual({ ok: false, why: 'size' });
+    expect(rsaWith(b64('_', 1368))).toEqual({ ok: false, why: 'size' }); // over 8192 bits
+    expect(rsaWith(`${b64('a', 10)}!`)).toEqual({ ok: false, why: 'json' });
     expect(checkKey(JSON.stringify({ kty: 'OKP', crv: 'Ed448', x: b64('a', 76) }))).toEqual({
       ok: false,
       why: 'type',
@@ -73,6 +76,27 @@ describe('the pasted key', () => {
       expect(checkKey(`${JSON.stringify(ec)}\n${pemPrivate(label)}`)).toEqual({ ok: false, why: 'private' });
     },
   );
+  it('accepts an RSA modulus of 8192 bits written with a leading zero byte (1367 characters), and the smallest one of 2048', () => {
+    const n = `AA${b64('_', 1365)}`;
+    expect(n).toHaveLength(1367);
+    expect(checkKey(JSON.stringify({ kty: 'RSA', n, e: 'AQAB' }))).toEqual({
+      ok: true,
+      jwk: { kty: 'RSA', n, e: 'AQAB' },
+    });
+    expect(checkKey(JSON.stringify({ kty: 'RSA', n: `_${b64('a', 341)}`, e: 'AQAB' })).ok).toBe(true);
+  });
+  it('refuses a private member written with single quotes or none, in text that is not JSON', () => {
+    const forms = [
+      `{kty:'EC', crv:'P-256', x:'${b64('a', 43)}', y:'${b64('a', 43)}', d:'${b64('a', 43)}'}`,
+      `{'kty':'EC', 'd': 'x'}`,
+      `{kty: EC, d: x}`,
+      `{"kty":"EC",\n  d : "x"}`,
+      `x\td:1`,
+    ];
+    for (const text of forms) expect(checkKey(text), text).toEqual({ ok: false, why: 'private' });
+    // names that merely end in a private letter are not private members
+    expect(checkKey(JSON.stringify({ ...ec, kid: 'x', id: 'y' })).ok).toBe(true);
+  });
   it('refuses odd spacing, SSH2, a lone END line and a partial paste', () => {
     const dashes = (n: number) => '-'.repeat(n);
     const forms = [
@@ -207,5 +231,23 @@ describe('the same roles in the same places', () => {
     expect(sameRows([row('a', 'L1')], [row('a', 'L2')])).toBe(false);
     expect(sameRows([row('a', 'L1')], [row('a', 'L1'), row('b', 'L1')])).toBe(false);
     expect(sameRows([], [])).toBe(true);
+  });
+});
+
+describe('the lock after an unclear answer', () => {
+  it('is lifted only by a clear answer: the start of a retry and a second unclear answer keep it', () => {
+    expect(lockedAfter(false, 'start')).toBe(false);
+    expect(lockedAfter(false, 'unclear')).toBe(true);
+    expect(lockedAfter(true, 'start')).toBe(true); // a retry is under way: still locked
+    expect(lockedAfter(true, 'unclear')).toBe(true); // and it ended unclear again
+    expect(lockedAfter(true, 'clear')).toBe(false);
+  });
+  it('calls a server failure and "still being handled" unclear, and nothing else', () => {
+    expect(unclearAnswer(500)).toBe(true);
+    expect(unclearAnswer(503)).toBe(true);
+    expect(unclearAnswer(409, 'request_in_progress')).toBe(true);
+    expect(unclearAnswer(409, 'precondition_failed')).toBe(false);
+    expect(unclearAnswer(400, 'validation_failed')).toBe(false);
+    expect(unclearAnswer(201)).toBe(false);
   });
 });

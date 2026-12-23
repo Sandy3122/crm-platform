@@ -20,7 +20,7 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const PUBLIC_KINDS = {
   EC: { fixed: { crv: 'P-256' }, sized: { x: [43, 43], y: [43, 43] } }, // a P-256 coordinate: 32 bytes
   OKP: { fixed: { crv: 'Ed25519' }, sized: { x: [43, 43] } }, // an Ed25519 key: 32 bytes
-  RSA: { fixed: {}, sized: { n: [342, 1366], e: [2, 8] } }, // 2048 to 8192 bits; the exponent is short
+  RSA: { fixed: {}, sized: { n: [1, 1368], e: [2, 8] } }, // the modulus is measured in bits below; the exponent is short
 } as const satisfies Record<
   string,
   { fixed: Record<string, string>; sized: Record<string, readonly [number, number]> }
@@ -28,12 +28,14 @@ const PUBLIC_KINDS = {
 /** Any private-key block of any label, spacing or dash count (RSA, EC, OpenSSH, SSH2, encrypted, PGP, plain), also an END line alone, and the PuTTY file header. */
 const PRIVATE_TEXT = /BEGIN[^\n]*PRIVATE\s+KEY|PRIVATE\s+KEY[^\n]*-{3,}|PuTTY-User-Key-File/i;
 /** A member name of a private key written as JSON text, wherever it stands (also in text that is not valid JSON). */
-const PRIVATE_NAME = new RegExp(`"(?:${PRIVATE_MEMBERS.join('|')})"\\s*:`);
+const PRIVATE_NAME = new RegExp(`(?<![A-Za-z0-9_$])["']?(?:${PRIVATE_MEMBERS.join('|')})["']?\\s*:`);
+/** The RSA sizes accepted: 2048 to 8192 bits. */
+export const RSA_BITS = { least: 2048, most: 8192 } as const;
 const ANY_BLOCK = /-{3,}\s*BEGIN/i;
 
 export type KeyCheck =
   | { ok: true; jwk: PublicJwk }
-  | { ok: false; why: 'empty' | 'json' | 'list' | 'pem' | 'private' | 'type' };
+  | { ok: false; why: 'empty' | 'json' | 'list' | 'pem' | 'private' | 'size' | 'type' };
 
 /** Is there a member of a private key anywhere inside this value, in objects and in lists, at any depth? (No recursion: depth cannot overflow the stack.) */
 function holdsPrivate(root: unknown): boolean {
@@ -52,6 +54,25 @@ function holdsPrivate(root: unknown): boolean {
   }
   return false;
 }
+
+/** The size in bits of a base64url number, a leading zero byte not counted (a modulus may carry one). */
+function bitsOf(b64url: string): number {
+  const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
+  if (b64.length % 4 === 1) return 0;
+  const bytes = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+  let i = 0;
+  while (i < bytes.length && bytes.charCodeAt(i) === 0) i++;
+  if (i === bytes.length) return 0;
+  return (bytes.length - i - 1) * 8 + Math.floor(Math.log2(bytes.charCodeAt(i))) + 1;
+}
+
+/** Does a 'start', an unclear answer or a clear one keep the fields locked? A clear answer is the only thing that unlocks them. */
+export type Attempt = 'start' | 'unclear' | 'clear';
+export const lockedAfter = (was: boolean, attempt: Attempt): boolean =>
+  attempt === 'unclear' ? true : attempt === 'clear' ? false : was;
+/** An answer that tells nothing about whether the thing was made: a server failure, or "still being handled". */
+export const unclearAnswer = (status: number, code?: string): boolean =>
+  status >= 500 || code === 'request_in_progress';
 
 /**
  * The text of the key field: one public key in JSON form (RFC 7517). Anything that is or holds a private key, in any form
@@ -98,6 +119,10 @@ function check(text: string): KeyCheck {
     if (typeof v !== 'string' || !BASE64URL.test(v) || v.length < least || v.length > most)
       return { ok: false, why: 'json' };
     jwk[m] = v;
+  }
+  if (kind === 'RSA') {
+    const bits = bitsOf(jwk.n as string);
+    if (bits < RSA_BITS.least || bits > RSA_BITS.most) return { ok: false, why: 'size' };
   }
   return { ok: true, jwk: jwk as unknown as PublicJwk };
 }

@@ -23,7 +23,14 @@ import { useRoles } from '@/records/roles';
 import { t } from '@/records/t';
 import { register, replaceRoles, useClientWrite, useOwner } from './clients-data';
 import { KeyField, keyProblem, LOCKED } from './clients-key-field';
-import { type Client, checkKey, clientRoles, type KeyCheck } from './clients-rules';
+import {
+  type Client,
+  checkKey,
+  clientRoles,
+  type KeyCheck,
+  lockedAfter,
+  unclearAnswer,
+} from './clients-rules';
 import { placeRequiredText } from './team-role-rows';
 import { rolesProblem, TENANT } from './team-rules';
 import { CopyValue, Note, QUIET, SecondFactorLink } from './webhooks-parts';
@@ -143,16 +150,17 @@ export function ClientForm({ onClose, onDone }: { onClose: () => void; onDone: (
   const [done, setDone] = useState(false);
 
   const registerWrite = useClientWrite<Parameters<typeof register>[0], Client>({
+    // the lock is lifted only by a clear answer, never at the start of an attempt: a retry that ends unclear again must
+    // still be the same request, so nothing can be edited while it is under way either
     send: async (body, h) => {
-      setUnsure(false);
       try {
         const result = await register(body, h);
-        // an answer that tells nothing about whether the client was made: a server failure, or "still being handled"
         const code = (result.error as { code?: string } | undefined)?.code;
-        if (result.response.status >= 500 || code === 'request_in_progress') setUnsure(true);
+        const attempt = unclearAnswer(result.response.status, code) ? 'unclear' : 'clear';
+        setUnsure((was) => lockedAfter(was, attempt));
         return result;
       } catch (error) {
-        setUnsure(true);
+        setUnsure((was) => lockedAfter(was, 'unclear'));
         throw error;
       }
     },
@@ -173,6 +181,8 @@ export function ClientForm({ onClose, onDone }: { onClose: () => void; onDone: (
     roles: true,
   });
   const write = made ? roleWrite : registerWrite;
+  // read-only while a request is out as well as after an unclear answer: what was sent is what a retry sends
+  const frozen = unsure || registerWrite.pending;
   const lockedHint = t(
     'settings.clients.locked',
     'Locked: we got no clear answer yet, so this cannot change.',
@@ -317,7 +327,7 @@ export function ClientForm({ onClose, onDone }: { onClose: () => void; onDone: (
             value={name}
             onChange={setName}
             isRequired
-            isReadOnly={unsure}
+            isReadOnly={frozen}
             {...(local.name ? { error: local.name } : {})}
           >
             <Input autoComplete="off" className={unsure ? LOCKED : ''} />
@@ -329,7 +339,7 @@ export function ClientForm({ onClose, onDone }: { onClose: () => void; onDone: (
             value={purpose}
             onChange={setPurpose}
             isRequired
-            isReadOnly={unsure}
+            isReadOnly={frozen}
             {...(local.purpose ? { error: local.purpose } : {})}
           >
             <Textarea autoComplete="off" rows={2} className={unsure ? LOCKED : ''} />
@@ -339,6 +349,7 @@ export function ClientForm({ onClose, onDone }: { onClose: () => void; onDone: (
             onChange={setKeyText}
             error={local.public_jwk}
             locked={unsure ? lockedHint : undefined}
+            readOnly={frozen}
           />
           {local.owner ? (
             <p role="alert" className="text-[length:var(--text-sm)] text-[color:var(--color-danger)]">

@@ -29,27 +29,35 @@ export const keyProblem = (why: Exclude<KeyCheck, { ok: true }>['why']): string 
           )
         : why === 'list'
           ? t('settings.clients.key.list', 'This holds a list of keys. Paste one key.')
-          : why === 'type'
+          : why === 'size'
             ? t(
-                'settings.clients.key.type',
-                'This key type is not accepted. Use an EC (P-256), Ed25519 or RSA key.',
+                'settings.clients.key.size',
+                'An RSA key must be between 2048 and 8192 bits. Ask the partner for a key of that size.',
               )
-            : t(
-                'settings.clients.key.json',
-                'This is not one complete public key in JSON form. Paste the public key as the partner gave it.',
-              );
+            : why === 'type'
+              ? t(
+                  'settings.clients.key.type',
+                  'This key type is not accepted. Use an EC (P-256), Ed25519 or RSA key.',
+                )
+              : t(
+                  'settings.clients.key.json',
+                  'This is not one complete public key in JSON form. Paste the public key as the partner gave it.',
+                );
 
 export function KeyField({
   value,
   onChange,
   error,
   locked,
+  readOnly,
 }: {
   value: string;
   onChange: (text: string) => void;
   error?: string | undefined;
   /** read-only, visibly and to assistive technology, with the reason in the field's description */
   locked?: string | undefined;
+  /** read-only without the reason (a request is out) */
+  readOnly?: boolean | undefined;
 }) {
   useEffect(() => registerClearable(() => onChange('')), [onChange]);
   return (
@@ -67,7 +75,7 @@ export function KeyField({
         value={value}
         onChange={onChange}
         isRequired
-        isReadOnly={Boolean(locked)}
+        isReadOnly={Boolean(locked) || Boolean(readOnly)}
         {...(error ? { error } : {})}
       >
         <Textarea
@@ -82,7 +90,7 @@ export function KeyField({
       <p className={QUIET}>
         {t(
           'settings.clients.key.kinds',
-          'Accepted key kinds: EC P-256, Ed25519, or RSA of 2048 bits or more.',
+          'Accepted key kinds: EC P-256, Ed25519, or RSA of 2048 to 8192 bits.',
         )}
       </p>
     </>
