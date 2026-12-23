@@ -5,6 +5,8 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import addFormatsModule from 'ajv-formats';
 import yaml from 'js-yaml';
 import type pg from 'pg';
 import { expect } from 'vitest';
@@ -74,6 +76,19 @@ export const operations: Operation[] = Object.entries(spec.paths as Record<strin
         };
       }),
 );
+
+/** Checks a value against a schema of the document: the list of what does not fit, empty when it does. */
+export function createContractValidator(): (schema: Json, value: unknown) => string[] {
+  const ajv = (addFormatsModule as unknown as typeof addFormatsModule.default)(
+    new Ajv2020({ strict: false, allErrors: true }),
+  );
+  const compiled = new Map<Json, ReturnType<typeof ajv.compile>>();
+  return (schema, value) => {
+    const check = compiled.get(schema) ?? ajv.compile({ ...schema, components: spec.components });
+    compiled.set(schema, check);
+    return check(value) ? [] : (check.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`);
+  };
+}
 
 /** The smallest value a schema of a request body accepts; enough for this contract, and it throws on what it does not know. */
 export function sample(raw: Json, known: Record<string, Json> = {}, name = ''): Json {
@@ -494,6 +509,74 @@ async function fill(
     allowed_origins: ['https://clinic.example.com'],
   });
 
+  await insert('inbound.inbox', {
+    route_id: pageRoute,
+    system: 'meta_leadgen',
+    vendor_event_id: `94200${n}`,
+    event_type: 'leadgen',
+    received_at: new Date(now.getTime() - 3_600_000),
+  });
+  const types = { type_code: 'reminder', created_at: now, updated_at: now };
+  await root.query('delete from platform.notification_type where tenant_id = $1 and type_code = $2', [
+    tenantId,
+    types.type_code,
+  ]);
+  await insert('platform.notification_type', { ...types, workflow_id: workflow });
+  await insert('platform.notification_type_location', { type_code: 'reminder', location_id: location });
+  await insert('platform.tenant_ip_allowlist', { cidr: `127.0.0.${n}/32`, label: `Office ${country}` });
+  await insert('platform.tenant_ip_allowlist', { cidr: '127.0.0.0/8', label: `Desk ${country}` });
+  await insert('platform.tenant_bundle', {
+    term_months: 12,
+    starts_on: '2026-12-01',
+    ends_on: '2027-12-01',
+    payment_state: 'recorded_paid',
+    recorded_at: now,
+    recorded_by: 'operator',
+  });
+  await root.query(
+    `update platform.booking_attendee set overbooked = true, overbook_reason = 'synthetic'
+      where tenant_id = $1 and booking_id = $2`,
+    [tenantId, booking],
+  );
+  const person = await one(
+    `select identity_id from iam.membership where tenant_id = $1 and id = '${adminMembershipId}'`,
+  );
+  await root.query(
+    `insert into iam.identity_credential (identity_id, kind, status, secret_ciphertext, confirmed_at)
+     values ($1, 'totp', 'active', $2, $3)`,
+    [person, randomBytes(48), now],
+  );
+  await root.query(
+    `insert into iam.identity_credential (identity_id, kind, status, credential_id, public_key, sign_count, confirmed_at)
+     values ($1, 'passkey', 'active', $2, $2, 0, $3)`,
+    [person, randomBytes(32), now],
+  );
+  const endpoint = await insert('platform.webhook_endpoint', {
+    id: uuidv7(),
+    service_client_id: client.id,
+    name: `Synthetic endpoint ${country}`,
+    url: 'https://hooks.example.com/',
+    host: 'hooks.example.com',
+    signature_scheme: 'v2a',
+    state_changed_at: now,
+    created_at: now,
+    updated_at: now,
+  });
+  await insert('platform.webhook_subscription', {
+    endpoint_id: endpoint,
+    resource_type: 'contact',
+    change_type: 'updated',
+  });
+  const keyId = uuidv7();
+  await insert('platform.webhook_key', {
+    id: keyId,
+    endpoint_id: endpoint,
+    signature_scheme: 'v2a',
+    public_key: `whpk_${randomBytes(32).toString('base64')}`,
+    secret_ref: `sec_webhook_key_${keyId.replaceAll('-', '')}`,
+    created_at: now,
+  });
+
   const requested = await fetch(`${w.base}/v1/exports`, {
     method: 'POST',
     ...withSession(admin, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
@@ -554,6 +637,7 @@ async function fill(
       ['/v1/workflows/', { id: workflow, version: '1', run_id: run }],
       ['/v1/exports/', { id: exported, name: 'manifest.json' }],
       ['/v1/service-clients/', { id: client.id }],
+      ['/v1/webhook-endpoints/', { id: endpoint }],
       ['/v1/saved-views/', { id: view }],
       ['/v1/scheduling/services/', { id: service }],
       ['/v1/scheduling/resources/', { id: resource }],

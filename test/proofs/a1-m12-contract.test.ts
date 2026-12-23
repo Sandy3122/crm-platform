@@ -4,6 +4,7 @@
 // an unknown one; a list holds no id of the other clinic. Each case also shows the other clinic reading its own record, so
 // none passes by seeing nothing. The routes come from the contract, so a new GET without a record here fails. Synthetic
 // data only. Search is a POST: a1-m8-coverage. Numbers in reports: a1-m7-routes.
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { type Captured, capture, stable } from '../support/api.ts';
@@ -11,6 +12,7 @@ import {
   asAdmin,
   asClient,
   type Clinic,
+  createContractValidator,
   fillPath,
   type Operation,
   operations,
@@ -46,6 +48,13 @@ async function idsIn(tenantId: string): Promise<Set<string>> {
     ]);
     for (const { id } of r.rows) if (id) out.add(id);
   }
+  // a person's second factors have no tenant: those of the clinic's members
+  const own = await w.root.query(
+    `select c.id::text from iam.identity_credential c join iam.membership m on m.identity_id = c.identity_id
+      where m.tenant_id = $1`,
+    [tenantId],
+  );
+  for (const { id } of own.rows) out.add(id);
   return out;
 }
 
@@ -97,93 +106,136 @@ function query(op: Operation, of: Clinic): string {
   return q.size ? `?${q}` : '';
 }
 
+// ---- what each caller gets on its own clinic, written down: a refusal is never read as "the same as unknown" -----------
+/** What a service client gets instead of 200, although it holds every permission; an administrator gets 200 everywhere. */
+const CLIENT_GETS: Record<string, 403 | 404> = {
+  // about the person who is signed in, or for people only
+  '/v1/auth/session': 403,
+  '/v1/auth/session/standing': 403,
+  '/v1/me/second-factor/totp': 403,
+  '/v1/me/second-factor/passkey': 403,
+  '/v1/saved-views': 403,
+  '/v1/saved-views/{id}': 403,
+  '/v1/break-glass': 403,
+  '/v1/reports/portfolio': 403,
+  '/v1/exports/{id}': 403,
+  '/v1/exports/{id}/files/{name}': 403,
+  '/v1/service-clients': 403,
+  '/v1/service-clients/{id}': 403,
+  '/v1/service-clients/{id}/usage': 403,
+  '/v1/service-clients/{id}/grants': 403,
+  // a bulk job is shown to the one who started it, here the administrator
+  '/v1/inquiries/bulk-jobs/{id}': 404,
+  '/v1/inquiries/bulk-jobs/{id}/items': 404,
+};
+/** 403 for everyone: the two revenue reports, while the platform switch for revenue is off (Q-018) */
+const SWITCHED_OFF = new Set(['/v1/reports/revenue-by-source', '/v1/reports/lifetime-value']);
+type Who = keyof typeof callers;
+const onOwnClinic = (who: Who, path: string) =>
+  SWITCHED_OFF.has(path) ? 403 : who === 'client' ? (CLIENT_GETS[path] ?? 200) : 200;
+
+const validator = createContractValidator();
+/** The caller's own clinic answers: the status in the table, a body the contract allows, and no id of the other clinic. */
+async function ownAnswer(op: Operation, who: Who, of: Clinic, other: Clinic): Promise<string> {
+  const path = fillPath(op.path, op.path.includes('{') ? paramsOf(of, op.path) : {});
+  const res = await get(`${path}${query(op, of)}`, callers[who](of));
+  expect(res.status, `${who} ${path}: ${res.body.slice(0, 300)}`).toBe(onOwnClinic(who, op.path));
+  if (res.status === 200 && op.ok)
+    expect(validator(op.ok, JSON.parse(res.body)), `${who} ${path}`).toEqual([]);
+  expect(foreignIds(res.body, other), `${who} ${path}`).toEqual([]);
+  return res.body;
+}
+
 describe('A1 M12: a detail route answers the other clinic’s id like an unknown one', () => {
-  it.each(detail.map((o) => [o.path, o] as const))('%s', async (path) => {
+  it.each(detail.map((o) => [o.path, o] as const))('%s', async (path, op) => {
     const named = (c: Clinic) =>
       Object.fromEntries(Object.entries(paramsOf(c, path)).filter(([k]) => path.includes(`{${k}}`)));
     const [mine, theirs] = [named(w.A), named(w.B)];
-    const own = await Promise.all(Object.values(callers).map((as) => get(fillPath(path, theirs), as(w.B))));
-    expect(
-      own.map((r) => r.status),
-      own.map((r) => r.body).join('\n'),
-    ).toContain(200);
-
     const unknownOf = (p: Record<string, string>) =>
       Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v.match(UUID) ? uuidv7() : v]));
     // the other clinic's record; and, where a path has two ids, its child under a parent of our own
     const child = Object.fromEntries(
       Object.entries(theirs).map(([k, v]) => [k, k === 'id' ? (mine.id as string) : v]),
     );
-    const twoIds = Object.values(child).filter((v) => v.match(UUID)).length > 1;
-    for (const [who, as] of Object.entries(callers)) {
-      const cases: [Record<string, string>, Record<string, string>][] = [[theirs, unknownOf(theirs)]];
-      if (twoIds) cases.push([child, { ...unknownOf(child), id: mine.id as string }]);
+    const cases: [Record<string, string>, Record<string, string>][] = [[theirs, unknownOf(theirs)]];
+    if (Object.values(child).filter((v) => v.match(UUID)).length > 1)
+      cases.push([child, { ...unknownOf(child), id: mine.id as string }]);
+    for (const who of Object.keys(callers) as Who[]) {
+      await ownAnswer(op, who, w.B, w.A);
+      await ownAnswer(op, who, w.A, w.B);
       for (const [foreign, unknown] of cases) {
-        const f: Captured = await get(fillPath(path, foreign), as(w.A));
-        const u: Captured = await get(fillPath(path, unknown), as(w.A));
-        expect([403, 404], `${who}: ${f.body}`).toContain(f.status);
+        const f: Captured = await get(fillPath(path, foreign), callers[who](w.A));
+        const u: Captured = await get(fillPath(path, unknown), callers[who](w.A));
+        expect(f.status, `${who}: ${f.body}`).toBe(onOwnClinic(who, path) === 403 ? 403 : 404);
         expect(stable(f), who).toEqual(stable(u));
-        expect(foreignIds(f.body, w.B), who).toEqual([]);
       }
     }
   });
 });
 
 describe('A1 M12: a list holds nothing of the other clinic', () => {
-  // answers of counts, settings and codes, with no id to find; the test named here compares their values per clinic
+  // Answers with no id to find. The case named here, in the file named here, compares the VALUES of two clinics; this file
+  // proves for them only the status, the shape and that no id of the other clinic slipped in.
   const M7 = 'test/proofs/a1-m7-routes.test.ts';
-  const TYPES = 'test/notification-types-api.test.ts';
-  const WITHOUT_IDS: Record<string, string> = {
-    '/v1/notification-types': TYPES,
-    '/v1/notification-types/{code}': TYPES,
+  const TYPES = ['test/notification-types-api.test.ts', 'B sees five types off and empty'] as const;
+  const VALUES: Record<string, readonly [file: string, title: string]> = {
     '/v1/notification-types/{code}/impact': TYPES,
-    '/v1/notification-types/{code}/backfill': TYPES,
     '/v1/notification-types/{code}/send-report': TYPES,
     '/v1/notification-types/{code}/rollback-list': TYPES,
-    '/v1/workflow-catalogue': 'none: the same for every clinic, from the code',
-    '/v1/inquiry-settings/inactivity': 'test/inquiry-inactivity.test.ts',
-    '/v1/auth/session/standing': "test/suspension.test.ts (the caller's own session)",
-    '/v1/custom-field-settings': 'test/field-settings-api.test.ts',
-    '/v1/security/ip-allowlist': 'test/http-ip-allowlist-admin.test.ts',
-    '/v1/me/second-factor/totp': 'test/http-second-factor-list.test.ts',
-    '/v1/me/second-factor/passkey': 'test/http-second-factor-passkey-list.test.ts',
-    '/v1/sign-in-policy': 'test/http-sign-in-second-factor.test.ts',
-    '/v1/usage': 'test/usage.test.ts',
-    '/v1/billing': 'test/billing.test.ts',
-    '/v1/integrations/lead-attention': 'test/lead-attention.test.ts',
-    '/v1/reports/overbooking': 'test/overbooking-report-api.test.ts',
-    '/v1/reports/funnel': M7,
-    '/v1/reports/outcomes': M7,
-    '/v1/reports/funnel-by-source': M7,
-    '/v1/reports/queues': M7,
-    '/v1/reports/attribution': M7,
-    '/v1/reports/lost-reasons': M7,
-    '/v1/reports/revenue-by-source': M7,
-    '/v1/reports/lifetime-value': M7,
-    '/v1/reports/breakdown/inquiries': M7,
+    '/v1/auth/session/standing': ['test/http-csrf.test.ts', 'the other tenant stays active'],
+    '/v1/custom-field-settings': ['test/field-settings-api.test.ts', "nor shows in B's GET"],
+    '/v1/sign-in-policy': ['test/http-sign-in-second-factor.test.ts', "isolation: tenant A's policy"],
+    '/v1/usage': ['test/usage.test.ts', "isolation: another tenant's counter"],
+    ...Object.fromEntries(
+      [
+        'funnel',
+        'outcomes',
+        'funnel-by-source',
+        'queues',
+        'attribution',
+        'lost-reasons',
+        'revenue-by-source',
+        'lifetime-value',
+        'breakdown/inquiries',
+      ].map((r) => [`/v1/reports/${r}`, [M7, `path: '/v1/reports/${r}'`]]),
+    ),
+    // no case elsewhere: compared below, in this file
+    '/v1/notification-types/{code}/backfill': [import.meta.filename, 'has no id and no other test'],
+    '/v1/inquiry-settings/inactivity': [import.meta.filename, 'has no id and no other test'],
   };
+  const SAME_FOR_ALL = new Set(['/v1/workflow-catalogue', '/v1/signup/options']); // from the code, not from a clinic
 
   it.each(lists.map((o) => [o.path, o] as const))('%s', async (path, op) => {
     let ids = 0;
-    let answered = 0;
-    for (const [who, as] of Object.entries(callers))
-      for (const [clinic, other] of [
-        [w.A, w.B],
-        [w.B, w.A],
-      ] as const) {
-        const res = await get(
-          `${fillPath(path, path.includes('{') ? paramsOf(clinic, path) : {})}${query(op, clinic)}`,
-          as(clinic),
-        );
-        expect([200, 403], `${who}: ${res.body}`).toContain(res.status);
-        expect(foreignIds(res.body, other), who).toEqual([]);
-        if (res.status === 200) answered++;
-        ids += foreignIds(res.body, clinic).length;
-      }
-    // the two revenue reports answer nobody while the platform switch for revenue is off (Q-018)
-    const switchedOff = /revenue-by-source|lifetime-value/.test(path);
-    expect(answered > 0).toBe(!switchedOff);
-    // the check can fail: the answer does name records, and they are the caller's own
-    expect(ids > 0, `${path} names ${ids} records of its own clinic`).toBe(!(path in WITHOUT_IDS));
+    for (const who of Object.keys(callers) as Who[]) {
+      ids += foreignIds(await ownAnswer(op, who, w.A, w.B), w.A).length;
+      ids += foreignIds(await ownAnswer(op, who, w.B, w.A), w.B).length;
+    }
+    // the check can fail: the answers name records of the caller's own clinic, or the table says where they are compared
+    if (ids === 0 && !SAME_FOR_ALL.has(path)) {
+      const [file, title] = VALUES[path] ?? [];
+      expect(
+        file,
+        `${path} names no record: add a row in contract-world.ts, or the test that compares it`,
+      ).toBeDefined();
+      expect(readFileSync(file as string, 'utf8')).toContain(title);
+    } else expect(VALUES[path], `${path} names records now: take it out of the table`).toBeUndefined();
+  });
+
+  it('what has no id and no other test: the backfill of a type and the inactivity days of B do not show in A', async () => {
+    const read = async (path: string, c: Clinic) => JSON.parse((await get(path, asAdmin(c))).body);
+    const [backfill, days] = ['/v1/notification-types/reminder/backfill', '/v1/inquiry-settings/inactivity'];
+    const before = [await read(backfill, w.A), await read(days, w.A)];
+    await w.root.query(
+      `update platform.notification_type set backfill_armed_at = $2, backfill_armed_runs = 7
+        where tenant_id = $1 and type_code = 'reminder'`,
+      [w.B.tenantId, w.clock.now()],
+    );
+    await w.root.query('update platform.parameter_version set value = 77 where tenant_id = $1', [
+      w.B.tenantId,
+    ]);
+    expect(await read(backfill, w.B)).toMatchObject({ armed_at: w.clock.now().toISOString() });
+    expect(JSON.stringify(await read(days, w.B))).toContain('77');
+    expect([await read(backfill, w.A), await read(days, w.A)]).toEqual(before);
   });
 });

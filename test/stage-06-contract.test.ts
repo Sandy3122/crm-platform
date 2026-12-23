@@ -32,6 +32,17 @@ const expand = (n: Json, seen: string[] = []): Json => {
   if (Array.isArray(n)) return n.map((x) => expand(x, seen));
   return Object.fromEntries(Object.entries(n).map(([k, v]) => [k, expand(v, seen)]));
 };
+/** a Membership of clinic A with no role yet, for a person of the other clinic */
+const newMember = async (world: World): Promise<string> => {
+  const r = await world.root.query(
+    `insert into iam.membership (tenant_id, identity_id, kind, status)
+     select $1, i.id, 'staff', 'active' from iam.identity i
+      where not exists (select 1 from iam.membership m where m.tenant_id = $1 and m.identity_id = i.id)
+      limit 1 returning id`,
+    [world.A.tenantId],
+  );
+  return r.rows[0].id;
+};
 const takes = (o: Operation, header: string) =>
   o.params.some((p) => p.in === 'header' && p.name.toLowerCase() === header);
 const writes = operations.filter((o) => o.method !== 'GET');
@@ -163,15 +174,10 @@ describe('unreadable fields', () => {
       expect(set.rowCount, type).toBe(1);
     }
     const every = w.permissions.list().map((p) => p.key);
-    const member = await w.root.query(
-      `insert into iam.membership (tenant_id, identity_id, kind, status)
-       select $1, id, 'staff', 'active' from iam.identity order by created_at desc limit 1 returning id`,
-      [w.A.tenantId],
-    );
     const without = await makeSession(
       w.t.db,
       w.A.tenantId,
-      member.rows[0].id,
+      await newMember(w),
       at,
       every.filter((p) => p !== 'sensitive_data.view'),
     );
@@ -195,6 +201,7 @@ describe('a merged and an erased Contact, on every route below /v1/contacts/{id}
   let survivor = '';
   let merged = '';
   let erased = '';
+  let request = ''; // a merge request that names the erased Contact
 
   const call = async (o: Operation, id: string, headers = asAdmin(w.A)) => {
     const path = fillPath(o.path, { ...paramsOf(w.A, '/v1/contacts/'), id });
@@ -237,6 +244,7 @@ describe('a merged and an erased Contact, on every route below /v1/contacts/{id}
     erased = await make('Synthetic Erased');
     const m = await post('/v1/contact-merges', 201, { loser_id: merged, survivor_id: survivor });
     await post(`/v1/contact-merges/${m.id}/confirm`, 200);
+    request = (await post('/v1/contact-merges', 201, { loser_id: erased, survivor_id: survivor })).id;
     await post(`/v1/contacts/${erased}/erasure`, 202);
   });
 
@@ -257,33 +265,39 @@ describe('a merged and an erased Contact, on every route below /v1/contacts/{id}
     for (const o of routes) during.push(await call(o, erased));
     expect(others(during, 410, 'record_erased')).toEqual([]);
 
+    const readRequest = (id: string, headers: Record<string, string>) =>
+      fetch(`${w.base}/v1/contact-merges/${id}`, { headers });
+    expect((await readRequest(request, asAdmin(w.A))).status).toBe(200);
+
     w.clock.advance(36 * 86_400_000);
-    const later = await makeSession(
-      w.t.db,
-      w.A.tenantId,
-      w.A.adminMembershipId,
-      w.clock.now(),
-      w.permissions.list().map((p) => p.key),
-    );
+    const at = w.clock.now();
+    const every = w.permissions.list().map((p) => p.key);
+    const admin = await makeSession(w.t.db, w.A.tenantId, w.A.adminMembershipId, at, every);
+    // may see Contacts and change none: a 403 for the erased id next to a 404 for an unknown one would tell them apart
+    const viewer = await makeSession(w.t.db, w.A.tenantId, await newMember(w), at, ['contacts.view']);
     await w.root.query('update iam.session set second_factor_verified_at = $1, second_factor_kind = $2', [
-      w.clock.now(),
+      at,
       'totp',
     ]);
-    const asLater = withSession(later).headers;
-    const answers = async (id: string) => {
-      const out = [];
-      for (const o of routes) out.push(await call(o, id, asLater));
-      return out;
-    };
-    const after = await answers(erased);
-    expect(others(after, 404, 'not_found')).toEqual([]);
-    // a merge names the id in its body
-    const merge = await fetch(`${w.base}/v1/contact-merges`, {
-      method: 'POST',
-      headers: { ...asLater, 'content-type': 'application/json', 'idempotency-key': uuidv7() },
-      body: JSON.stringify({ loser_id: erased, survivor_id: survivor }),
-    });
-    expect(merge.status).toBe(404);
-    expect(after.map((r) => r.text)).toEqual((await answers(uuidv7())).map((r) => r.text));
+    for (const [who, session] of Object.entries({ admin, viewer })) {
+      const headers = withSession(session).headers;
+      const answers = async (id: string) => {
+        const out = [];
+        for (const o of routes) out.push(await call(o, id, headers));
+        const merge = await fetch(`${w.base}/v1/contact-merges`, {
+          method: 'POST',
+          headers: { ...headers, 'content-type': 'application/json', 'idempotency-key': uuidv7() },
+          body: JSON.stringify({ loser_id: id, survivor_id: survivor }),
+        });
+        out.push({ name: 'POST /v1/contact-merges', status: merge.status, text: await merge.text() });
+        return out.map(({ name, status, text }) => ({ name, status, text }));
+      };
+      const after = await answers(erased);
+      expect(after, who).toEqual(await answers(uuidv7()));
+      if (who === 'admin') expect(after.filter((r) => r.status !== 404)).toEqual([]);
+      const gone = await readRequest(request, headers);
+      const unknown = await readRequest(uuidv7(), headers);
+      expect([gone.status, await gone.text()], who).toEqual([404, await unknown.text()]);
+    }
   });
 });
