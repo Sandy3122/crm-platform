@@ -44,7 +44,7 @@ import {
   EXPORT_FORMAT,
   EXPORT_FORMAT_VERSIONS_READ,
   type ExportManifest,
-  exportPrefix,
+  exportFolder,
   MANIFEST_NAME,
   readExport,
   WAITING_CHANNELS,
@@ -350,7 +350,7 @@ async function checkExport(
     : undefined;
   if (record?.state !== 'done' || !record.manifest) throw new RestoreRefused('export_not_found');
   const manifest: ExportManifest = record.manifest;
-  const prefix = exportPrefix(r.exportId);
+  const prefix = exportFolder(r.exportId, manifest);
   const read = async (name: string): Promise<Buffer> => {
     try {
       return await files.get(r.source, `${prefix}${name}`);
