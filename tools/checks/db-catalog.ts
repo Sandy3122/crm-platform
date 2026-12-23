@@ -243,8 +243,8 @@ const DELETER_KEPT = [
   'platform.tenant_offboarding_event',
 ];
 
-// Removal of unused sign-ins (M12-09; the owner decided on 2026-12-22 to build it, and was shown these lines before the
-// merge): the only role that deletes an identity or a sign-in link.
+// Removal of unused sign-ins (M12-09; the owner decided on 2026-12-22 to build it; these lines were shown to the owner in the
+// session chat on 2026-12-23, with no separate answer): the only role that deletes an identity or a sign-in link.
 // It reads ids, the issuer and the tenant's state, never an address; what it may delete is bounded by two triggers and the
 // foreign keys (test/unused-identities.test.ts).
 const IDENTITY_REMOVER: Record<string, { select: string[]; delete: boolean }> = {

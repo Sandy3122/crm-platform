@@ -39,7 +39,9 @@ describe('who can reach crm_identity_remover', () => {
       'tools/ops/offboard-tenant.ts',
     ]);
     // nothing in src (the API and the workers) imports the removal: only the tool does
-    expect(filesWith(/from '[^']*unused-identities\.ts'/)).toEqual(['tools/ops/offboard-tenant.ts']);
+    expect(filesWith(/(from |import\()'[^']*unused-identities\.ts'/)).toEqual([
+      'tools/ops/offboard-tenant.ts',
+    ]);
   });
 
   it('a process that did not ask for the pool cannot open the transaction', async () => {
