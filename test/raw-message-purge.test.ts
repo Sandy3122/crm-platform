@@ -197,6 +197,13 @@ describe('the 30-day clearing of raw WhatsApp messages', () => {
     await set(leaving, `${FROZEN}, ${MOVED}`);
     await set(closed, MAINTENANCE);
     await set(offboarded, FROZEN);
+    // an ordinary clinic that asked for its offboarding and still works: it is cleared daily, but what nobody processed stays
+    const asked = await tenant('ordinary, offboarding asked for');
+    await set(asked, 'offboarding_step = 1');
+    const [askedOld, askedNotice] = [
+      await add(asked, { days: 31 }),
+      await add(asked, { days: 40, processed: false, type: 'delivery_notice' }),
+    ];
     const old: Record<string, string> = {};
     for (const id of [moved, leaving, closed, offboarded]) old[id] = await add(id, { days: 31 });
     const young = [await add(moved, { days: 29 }), await add(leaving, { days: 29 })];
@@ -212,7 +219,9 @@ describe('the 30-day clearing of raw WhatsApp messages', () => {
     expect(await arm(leaving)).toBe(true);
     expect(await arm(offboarded)).toBe(false);
     await arm(closed);
+    expect(await arm(asked)).toBe(true);
     await drain();
+    expect([await isRaw(askedOld), await isRaw(askedNotice)]).toEqual([false, true]);
     expect(await isRaw(old[moved] as string)).toBe(false);
     for (const [id, stays] of [
       [unread, true],
