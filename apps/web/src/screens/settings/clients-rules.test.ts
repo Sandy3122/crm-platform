@@ -97,6 +97,14 @@ describe('the pasted key', () => {
     // names that merely end in a private letter are not private members
     expect(checkKey(JSON.stringify({ ...ec, kid: 'x', id: 'y' })).ok).toBe(true);
   });
+  it('does not call a public key private because of what its kid says; the parsed key decides for valid JSON', () => {
+    for (const kid of ['client-k:1', '2026-q:4', 'a d: b', 'p:q:r', '"d":1'])
+      expect(checkKey(JSON.stringify({ ...ec, kid })), kid).toEqual({ ok: true, jwk: ec });
+    expect(checkKey(`{"kty":"EC", d: 'x'}`)).toEqual({ ok: false, why: 'private' }); // not JSON: loose check
+    expect(checkKey(`{"d":"x","d":null,"kty":"EC"}`)).toEqual({ ok: false, why: 'private' }); // repeated name
+    expect(checkKey(`{"kty":"EC","d":"secret","d":null}`)).toEqual({ ok: false, why: 'private' });
+    expect(checkKey(`{"kty":"EC","\\u0064":"x"}`)).toEqual({ ok: false, why: 'private' }); // escaped name
+  });
   it('refuses odd spacing, SSH2, a lone END line and a partial paste', () => {
     const dashes = (n: number) => '-'.repeat(n);
     const forms = [

@@ -27,7 +27,7 @@ const PUBLIC_KINDS = {
 >;
 /** Any private-key block of any label, spacing or dash count (RSA, EC, OpenSSH, SSH2, encrypted, PGP, plain), also an END line alone, and the PuTTY file header. */
 const PRIVATE_TEXT = /BEGIN[^\n]*PRIVATE\s+KEY|PRIVATE\s+KEY[^\n]*-{3,}|PuTTY-User-Key-File/i;
-/** A member name of a private key written as JSON text, wherever it stands (also in text that is not valid JSON). */
+/** A member name of a private key written as text that is NOT valid JSON (single quotes, none): the parsed walk cannot see it. */
 const PRIVATE_NAME = new RegExp(`(?<![A-Za-z0-9_$])["']?(?:${PRIVATE_MEMBERS.join('|')})["']?\\s*:`);
 /** The RSA sizes accepted: 2048 to 8192 bits. */
 export const RSA_BITS = { least: 2048, most: 8192 } as const;
@@ -90,14 +90,17 @@ export function checkKey(text: string): KeyCheck {
 }
 
 function check(text: string): KeyCheck {
-  if (PRIVATE_TEXT.test(text) || PRIVATE_NAME.test(text)) return { ok: false, why: 'private' };
+  if (PRIVATE_TEXT.test(text)) return { ok: false, why: 'private' };
   if (ANY_BLOCK.test(text)) return { ok: false, why: 'pem' };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { ok: false, why: 'json' };
+    // not valid JSON, so there is no parsed key to walk: the loose look at the text decides
+    return { ok: false, why: PRIVATE_NAME.test(text) ? 'private' : 'json' };
   }
+  // valid JSON: the walk through the parsed key decides, not the text (a `kid` such as "client-k:1" is no private member).
+  // JSON.parse keeps one value for a repeated name, but the name stays, so {"d":"x","d":null} is still found.
   if (holdsPrivate(parsed)) return { ok: false, why: 'private' };
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
     return { ok: false, why: 'json' };
