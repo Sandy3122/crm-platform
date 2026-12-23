@@ -14,7 +14,7 @@ import {
   type VendorLead,
   type VendorLeadLister,
 } from '../inbound/sweep.ts';
-import { sameClinic } from '../tenancy/moved-out.ts';
+import { firstTenantOf, moveBeingOpened, moveMarkOf } from '../tenancy/moved-out.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { recordPageRead, recordPageReadFailure } from './connection.ts';
 import { LeadAdsError } from './errors.ts';
@@ -28,35 +28,69 @@ export const notConnectedResolver: LeadAdsResolver = async () => {
   throw new LeadAdsError('auth_failed');
 };
 
-/** The earliest moment a Page's sweep may ask for: `since`, or later (see `createSweepStart`). */
-export type SweepStart = (route: {
-  tenantId: string;
-  routeId: string;
-  pageExternalId: string;
-  since: Date;
-}) => Promise<Date>;
+/** The earliest moment a tenant's sweep of a Page may ask for: `since`, or later (see `createSweepStart`). */
+export type SweepStart = (page: { tenantId: string; pageExternalId: string; since: Date }) => Promise<Date>;
 
 /**
- * M12-02e. A Page can go from one tenant to another. Meta gives its leads of the last 48 hours to whoever has a token for it, so a
- * sweep would hand the new tenant leads made while the Page was another clinic's, or nobody's after that. Such a tenant's sweep
- * begins at its own connect. Not when no other tenant ever had the Page, and not between the two tenants of one move.
+ * M12-02e. A Page can go from one clinic to another. Meta gives its leads of the last 48 hours to whoever has a token for it, so a
+ * sweep would hand the new clinic leads made while the Page was the other one's. Such a sweep begins when the other clinic's
+ * last connection of that Page ended. Tenants linked by moves, cancelled ones too, are one clinic and leave nothing out.
+ *
+ * The operator commands of a move ask this same function which leads will come (src/platform/restore/leads-left.ts).
  */
 export function createSweepStart(db: Database): SweepStart {
-  return async ({ tenantId, routeId, pageExternalId, since }) => {
+  return async ({ tenantId, pageExternalId, since }) => {
     const own = await db.withTenant(tenantId, (tx) =>
       tx.db
         .selectFrom('inbound.meta_page_connection')
         .select('connected_at')
-        .where('route_id', '=', routeId)
+        .where('page_id', '=', pageExternalId)
+        .where('status', 'in', ['active', 'paused'])
         .executeTakeFirst(),
     );
     const connectedAt = own ? new Date(own.connected_at as string | Date) : null;
+    // nobody else can have had it after the own connect
     if (connectedAt === null || connectedAt.getTime() <= since.getTime()) return since;
     const holders = await db.withRouter((tx) => otherHolders(tx, 'meta_leadgen', pageExternalId, tenantId));
-    for (const other of holders) if (!(await sameClinic(db, tenantId, other))) return connectedAt;
-    return since;
+    if (holders.length === 0) return since;
+    const clinic = await firstTenantOf(db, tenantId);
+    let start = since;
+    let last: { end: number; keepsLeads: boolean } | undefined;
+    for (const other of holders) {
+      const end = await heldUntil(db, other, pageExternalId);
+      if (end === null) return connectedAt; // connected there at this very moment
+      const own = clinic !== null && (await firstTenantOf(db, other)) === clinic;
+      if (!own && end.getTime() > start.getTime()) start = end;
+      if (last === undefined || end.getTime() >= last.end)
+        last = { end: end.getTime(), keepsLeads: !own && (await inMove(db, other, end, since)) };
+    }
+    return last?.keepsLeads || start.getTime() > connectedAt.getTime() ? connectedAt : start;
   };
 }
+
+/**
+ * A clinic did not give its Page away when its move released it: while nobody had it since, the leads are still that clinic's. So
+ * for as long as the move goes on, and for the time of the look-back after the release.
+ */
+async function inMove(db: Database, tenantId: string, released: Date, since: Date): Promise<boolean> {
+  const mark = await moveMarkOf(db, tenantId);
+  if (mark?.movedOutAt == null) return false;
+  if (released.getTime() > since.getTime()) return true;
+  return mark.movedTo !== null && (await moveBeingOpened(db, mark.movedTo)) !== null;
+}
+
+/** When a tenant's last connection of this Page ended; null while it has one. */
+const heldUntil = (db: Database, tenantId: string, pageExternalId: string): Promise<Date | null> =>
+  db.withTenant(tenantId, async (tx) => {
+    const rows = await tx.db
+      .selectFrom('inbound.route')
+      .select('disconnected_at')
+      .where('system', '=', 'meta_leadgen')
+      .where('external_id', '=', pageExternalId)
+      .execute();
+    if (rows.some((r) => r.disconnected_at === null)) return null;
+    return new Date(Math.max(0, ...rows.map((r) => new Date(r.disconnected_at as string | Date).getTime())));
+  });
 
 export function createLeadLister(
   resolve: LeadAdsResolver,
@@ -71,7 +105,7 @@ export function createLeadLister(
       };
       inTime();
       const channel = await resolve({ tenantId, routeId, pageExternalId });
-      const since = start ? await start({ tenantId, routeId, pageExternalId, since: lookback }) : lookback;
+      const since = start ? await start({ tenantId, pageExternalId, since: lookback }) : lookback;
       inTime();
       const forms = await channel.listForms(pageExternalId, { deadline });
       const out: VendorLead[] = [];
