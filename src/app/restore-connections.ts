@@ -164,12 +164,14 @@ async function loadedExport({ db, files }: UniteDeps, i: { from: string; to: str
     return (await tx.db.selectFrom('platform.tenant').select('last_restore_export').executeTakeFirst())
       ?.last_restore_export;
   });
-  if (!exportId) throw new ConnectionMoveRefused('not_restored');
+  // in a move the load writes the export together with its end (markRestored), so requireMove has refused before when none is named
+  const unknown = i.from === i.to ? 'not_restored' : 'move_export_unknown';
+  if (!exportId) throw new ConnectionMoveRefused(unknown);
   if (!files) throw new ConnectionMoveRefused('not_configured');
   return exportRowsOf(db, files, i.from, exportId).catch((e: unknown) => {
-    // the new clinic of a move, asked as if it was restored in place: what was loaded here is the export of the old one
-    if (i.from === i.to && e instanceof RestoreRefused && e.code === 'export_not_found')
-      throw new ConnectionMoveRefused('not_restored');
+    // in place also the new clinic of a move, asked as if it was restored: what was loaded here is the export of the old one
+    if (e instanceof RestoreRefused && e.code === 'export_not_found')
+      throw new ConnectionMoveRefused(unknown);
     throw e;
   });
 }

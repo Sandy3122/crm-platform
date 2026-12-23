@@ -100,7 +100,9 @@ export type ConnectionMoveRefusal =
   /** connect-unite: a visit type or service of the connection is not in the target yet */
   | 'service_missing'
   /** connect-unite in place: nothing was restored in this maintenance */
-  | 'not_restored';
+  | 'not_restored'
+  /** connect-unite in a move: the old clinic has no record of the export that was loaded */
+  | 'move_export_unknown';
 
 export class ConnectionMoveRefused extends Error {
   readonly code: ConnectionMoveRefusal;
