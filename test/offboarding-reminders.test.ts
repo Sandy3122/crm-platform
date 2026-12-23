@@ -358,15 +358,18 @@ async function close(c: Clinic): Promise<void> {
   await requestOffboarding(t.db, actorOf(c));
   await freezeTenant(t.db, actorOf(c));
 }
+/** one store for the outside steps and for the last call of the deletion (M12-06c), as in the operator's command */
+const secrets = new InMemorySecretStore();
 const remove = async (c: Clinic) =>
   deleteTenant(t.db, {
     ...actorOf(c),
     files,
+    secrets,
     outside: offboardingOutsideSteps({
       db: t.db,
       clock,
       registry: new WorkRegistry(),
-      secrets: new InMemorySecretStore(),
+      secrets,
     }),
     acceptNotExported: (await notInConfirmedExport(t.db, c.tenantId)).map((x) => x.code),
   });
