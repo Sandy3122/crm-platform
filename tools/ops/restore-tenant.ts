@@ -147,6 +147,8 @@ const HINTS: Readonly<Record<string, string>> = {
     'This tenant was moved out, or its own move was cancelled: it can only be offboarded. Use another tenant.',
   move_cancelled: 'The move was cancelled while it ran.',
   cancel_unfinished: 'A cancel of this move stopped half way.',
+  waited_too_long:
+    'Another command was working on this clinic, or the database was slow. Nothing of this step was written. Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.',
   work_in_flight:
     'A worker still holds work of the old clinic (a message may be on its way). Run the same command again in a few minutes (after a worker died: about 20). Until then the old clinic sends nothing new.',
   not_moved: 'The old clinic is not marked as moved to this tenant: there is nothing to cancel.',
@@ -318,7 +320,7 @@ function print(r: RestoreReport): void {
   for (const [entity, n] of Object.entries(r.perEntity)) {
     const extra = r.dryRun
       ? ''
-      : `, ${r.alreadyPresent[entity] ?? 0} already there, ${r.missingReferences[entity] ?? 0} missing a reference`;
+      : `, ${r.alreadyPresent[entity] ?? 0} already there, ${r.leftOut[entity] ?? 0} left out, ${r.missingReferences[entity] ?? 0} missing a reference`;
     console.log(`${entity}: ${n} ${r.dryRun ? 'to load' : 'loaded'}${extra}`);
   }
   console.log(`erased people skipped: ${r.skippedErasedIds}`);

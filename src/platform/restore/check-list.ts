@@ -11,6 +11,8 @@ const WHAT: Readonly<Record<string, string>> = {
     'standard messages loaded switched OFF, because a Location or the workflow behind it is missing or not active',
   notification_type_without_template:
     'standard messages that are ON but have no approved template here: they send nothing until the template is there',
+  role_permissions_left_out:
+    'permissions the export gives a role and the role does not have here. Nothing was added, so nobody got more access. Compare each role with the clinic and add what is really missing',
   task_overdue_not_raised:
     'Tasks already overdue at the load: no alert and no workflow starts for them here. An alert may already have gone out before (in a move: in the old clinic). Somebody must look at each one',
 };
@@ -27,7 +29,9 @@ export function checkLines(attention: Readonly<Record<string, RestoreAttention>>
               `${r.dueAt ? r.dueAt.toISOString() : 'due time not known'}${r.alreadyDue ? '  ALREADY DUE' : ''}${r.recordMissing ? '  record not restored' : ''}`,
           ),
         ]
-      : a.ids.map((id) => `  ${id}`);
+      : a.roles
+        ? a.roles.map((r) => `  role "${r.name}" ${r.roleId}: ${r.permissions.join(', ')}`)
+        : a.ids.map((id) => `  ${id}`);
     return [head, ...list, `  end of this list: ${a.count}`];
   });
 }
