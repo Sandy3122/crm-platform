@@ -173,6 +173,7 @@ async function clinic(label: string): Promise<Clinic> {
     'health_data.view',
     'sensitive_data.view',
     'revenue.view',
+    'conversations.view',
   ]);
   const loc = locationIds[0] as string;
   return { tenantId, loc, member, connectionId: await connect(tenantId, loc) };
@@ -533,6 +534,51 @@ describe('a move', () => {
     await drain();
     expect(sims.get(c.connectionId)?.controls.messages).toEqual([]);
     expect(await count('inbound.message_attempt', to)).toBe(3);
+  });
+
+  it('what waits unprocessed at the export is counted, and a move leaves it behind only when the operator says so; an export too large is refused before the maintenance', async () => {
+    const c = await clinic('waiting');
+    const other = await clinic('waiting elsewhere');
+    for (const [tenantId, system, processed] of [
+      [c.tenantId, 'gallabox', false],
+      [c.tenantId, 'gallabox', true],
+      [c.tenantId, 'meta_leadgen', false],
+      [other.tenantId, 'gallabox', false],
+    ] as const)
+      await insert('inbound.inbox', {
+        tenant_id: tenantId,
+        route_id: uuidv7(),
+        system,
+        vendor_event_id: `event-${++seq}`,
+        event_type: 'message',
+        payload: '{"text":"STOP Quorvelle"}',
+        received_at: clock.now(),
+        processed,
+        processed_at: processed ? clock.now() : null,
+      });
+    const exportId = await takeExport(c);
+    const waiting = { whatsapp: 1, meta_leads: 1, website_forms: 0 };
+    const input = { fromTenantId: c.tenantId, exportId, confirm: false, ...OPS };
+    const to = await target();
+    // the clinic still works: the size is said first, then that the maintenance is missing
+    await expect(moveTenant(deps(), { ...input, toTenantId: to, maxRows: 3 })).rejects.toMatchObject({
+      code: 'export_too_large',
+    });
+    await expect(moveTenant(deps(), { ...input, toTenantId: to })).rejects.toMatchObject({
+      code: 'source_live',
+    });
+    await enter(c.tenantId);
+    const dry = await moveTenant(deps(), { ...input, toTenantId: to });
+    expect(dry.waiting).toEqual(waiting);
+    expect(JSON.stringify(dry)).not.toContain('Quorvelle');
+    await expect(move(c, exportId, to)).rejects.toMatchObject({ code: 'messages_waiting' });
+    // refused before anything was written: the old clinic is not closed
+    expect(await count('platform.location', to)).toBe(1);
+    await reopen(c.tenantId);
+    await enter(c.tenantId);
+    const done = await moveTenant(deps(), { ...input, toTenantId: to, confirm: true, acceptWaiting: true });
+    expect(done.waiting).toEqual(waiting);
+    expect(done.marked).toBe(true);
   });
 
   it('somebody who said STOP on the old number gets no marketing from the new one, until they say START', async () => {
