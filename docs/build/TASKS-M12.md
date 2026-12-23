@@ -294,11 +294,10 @@ row of it is half written or doubled; but the refused command is then a stopped 
 - No deadlock: the load lock is always the first lock of its transaction and is taken nowhere else. Lifecycle commands, the
   claim, the seal and the marker take the lifecycle lock only; the source is closed before the first batch, in its own transactions.
 - A load that waits longer than the statement limit (5 seconds by default) for the other one's transaction stops with a raw
-  database error. The same already holds for the lifecycle lock. A named refusal: M12-02h.
+  database error. The same already holds for the lifecycle lock. Since M12-02h it is a named refusal (`waited_too_long`).
 - **Running a stopped load again does not repair everything** (found in the review; older than this task). The permissions of a
   custom role go only into roles the same run inserted. If the first run stopped after the roles, the next run leaves their
-  permissions out and still counts them as already present. The data steps for an older export have the same gap. Until M12-02h
-  is done: after any stopped load, check the custom roles by hand (`docs/runbooks/restore-tenant.md` section 2).
+  permissions out and still counts them as already present. The data steps for an older export have the same gap. Closed by M12-02h.
 - The marker and the call list are outside the load lock. When two loads interleave, each one's audit row counts only the rows it
   inserted itself, so the counts of one run alone are partial.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -403,15 +402,35 @@ Gallabox for messages of that time and handles each STOP and cancellation by han
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02h A load that stopped is finished by the next run
-Status: todo · Depends on: M12-02b, M12-02g · Migration: no · Decisions: PADR-021
-Why: found in the review of M12-02g. Role permissions (`onlyInto`, `restore/core.ts`) and the data steps for an older export work only on
-the ids the same run inserted. After a stopped load the next run finds the roles present, never inserts their permissions, and
-reports them as already present (`restore/run.ts`). The clinic then opens with custom roles that allow nothing, and nobody is told.
-- [ ] `onlyInto` entities and data steps also finish what a stopped earlier run of the same export left.
-- [ ] Rows that `onlyInto` left out are reported as left out, never as already present.
-- [ ] Role permissions that the clinic changed on purpose after the export are not overwritten and not added back.
-- [ ] A lock wait that times out (57014) is a named refusal that says to run the command again, not a raw error.
-- [ ] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load.
+Status: built 2026-12-23, waiting for review (Claude Code; branch `m12-02h-finish-stopped-load`) · Depends on: M12-02b, M12-02g · Migration: no · Decisions: PADR-021
+Why: found in the review of M12-02g. Role permissions (`onlyInto`, `restore/core.ts`) and the data steps for an older export worked only on
+the ids the same run inserted. After a stopped load the next run found the roles present, never inserted their permissions, and
+reported them as already present. The clinic then opened with custom roles that allow nothing, and nobody was told.
+
+How: a role and its permissions are written in one transaction, and so are a row and its data steps. A stop leaves both or neither,
+so the next run never has to guess what an earlier one did.
+
+- [x] A stopped load leaves no role without its permissions and no row without its data steps. (New wording, confirmed by the
+  coordinator 2026-12-23; before: "`onlyInto` entities and data steps also finish what a stopped earlier run left".)
+  (`restore-stopped.test.ts` "a move, with an export of an older version whose data step must run exactly once per row", "stopped
+  between a role and its permissions")
+- [x] Rows that `onlyInto` left out are reported as left out, never as already present. "Already there" is now looked up by the row's own
+  key; the command prints a third word, "left out". (both acceptance tests: every exported row is in exactly one count)
+- [x] Role permissions that the clinic changed on purpose after the export are not overwritten and not added back. The audit rows that the
+  export does not hold tell this, no clock is compared. ("a load stops, the clinic opens, an administrator takes a permission away",
+  "a permission taken away after the export stays away when the role itself is lost later")
+- [x] A wait that times out (57014, or the lock limit 55P03) is the named refusal `waited_too_long`, for a restore, a move and a cancelled move.
+  It says to run the command again. ("another command holds the clinic"; only 57014 is made to happen in the test)
+- [x] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load. It goes through every
+  registered sink, for a move and in place, and fails with the name of an entity type that has no row in `test/support/restore-world.ts`.
+  It was seen to fail with the old way of writing permissions and with the old, late data steps.
+- [ ] A move that stopped after it wrote the history connections of M12-04 is finished by the next run: one row per connection, no second one.
+  Waits for M12-04 in `main`; read in its branch only, not tested.
+
+- When nothing can tell why a role lacks a permission, nothing is added (nobody's access is widened) and the command lists the role by name
+  with the permissions. The names are printed only, never written to the audit data or a log.
+- A permission that was taken away and given again after the export does not come back with a role that was lost: it is listed.
+- A data step now runs in the transaction of its rows: it sees them and what loaded before them, never rows of a later stage.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02c Reminders set up again after a restore or move
