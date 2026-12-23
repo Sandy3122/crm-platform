@@ -61,6 +61,15 @@ Without `--confirm` it checks everything and prints how many records it would lo
   a new sync time and "approved", messages with that template do not go out: check it, and call patients whose reminder was due in that time.
 - After a move the clinic has **no WhatsApp templates** until its number is connected again. Then it sets the purpose of each template;
   until that is done, messages with that template are not sent.
+- **Messages and threads** come back as history: nothing is sent and the 24-hour WhatsApp window is closed after a move. More `CHECK` lists:
+  - messages that were still waiting: they were NOT sent and will not be. The clinic tells the patient another way if it still matters;
+  - messages with an unknown outcome: they may have arrived. Never sent again from here; ask the patient if it matters;
+  - senders with a STOP in the export and none here: the STOP was kept. Nothing to do, unless the patient says they want messages again.
+  Pictures and voice notes are not in an export: those messages come back without a text.
+- After a move the old WhatsApp number stays as a removed connection that only holds the history. Connect the number again as a new one. Whoever
+  said STOP on the old number still gets no marketing.
+- `fingerprint_key_missing`: this clinic erased people, and the host does not have the key that recognises their numbers
+  (`CRM_ERASURE_FINGERPRINT_KEY`, the same as the API's). Set it and run the same command again. Never use another key: erased people would come back.
 - `this export does not hold`: the export was made before the system exported these. Nothing of them was loaded.
 
 ## 3. The call list (patient safety: do not skip)
