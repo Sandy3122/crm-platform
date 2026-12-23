@@ -1,17 +1,15 @@
 // What one service client is and what can be done with it, at the top of its page (M12-25b): its id, its key, its roles,
 // and the two actions that remove access: end the old key now, and disable the client. Neither asks for a second factor
-// (removing access must be quick). Giving a client that has no role its role again opens the same sheet as registering.
-import { Ban, KeyRound, ShieldPlus } from 'lucide-react';
+// (removing access must be quick).
+import { Ban, KeyRound } from 'lucide-react';
 import { type Ref, useState } from 'react';
 import { RecordSection } from '@/components/patterns/record-page';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { ConfirmDialog } from '@/records/confirm-dialog';
-import { FormSheet } from '@/records/form-sheet';
 import { useLocationsQuery } from '@/records/lookups';
 import { t } from '@/records/t';
 import { disable, endOverlap, useClientWrite, useGrants } from './clients-data';
-import { ClientForm } from './clients-form';
 import { type Client, keyState } from './clients-rules';
 import { CopyValue, Fact, Note, QUIET } from './webhooks-parts';
 import { when } from './webhooks-words';
@@ -20,7 +18,6 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
   const grants = useGrants(client.id);
   const locations = useLocationsQuery();
   const [asking, setAsking] = useState<'overlap' | 'disable' | null>(null);
-  const [giving, setGiving] = useState(false);
   const overlapWrite = useClientWrite<object, Client>({ client, send: (_b, h) => endOverlap(client, h) });
   const disableWrite = useClientWrite<object, Client>({ client, send: (_b, h) => disable(client, h) });
   const heading = () => (headingRef && 'current' in headingRef ? headingRef.current : null);
@@ -89,34 +86,15 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
             )}
       </p>
       {noRole ? (
-        <Note
-          tone="warning"
-          state="no-role"
-          title={t('settings.clients.noRole.title', 'No role yet')}
-          action={
-            <Button variant="outline" onPress={() => setGiving(true)}>
-              <Icon icon={ShieldPlus} name="ShieldPlus" className="size-4" />
-              {t('settings.clients.role.give', 'Give role')}
-            </Button>
-          }
-        >
+        <Note tone="warning" state="no-role" title={t('settings.clients.noRole.title', 'No role yet')}>
           <p>
             {t(
               'settings.clients.noRole.body',
-              'This client has no access until it has a role: whatever it asks, the answer is no.',
+              'This client has no access until it has a role: whatever it asks, the answer is no. Ask us to give it one: we do it with you.',
             )}
           </p>
         </Note>
       ) : null}
-      <FormSheet
-        open={giving}
-        onClose={() => setGiving(false)}
-        title={t('settings.clients.role.give', 'Give role')}
-        description={t('settings.clients.role.giveBody', 'Choose what this client may do and where.')}
-        fields={2}
-      >
-        <ClientForm existing={client} onClose={() => setGiving(false)} onDone={() => setGiving(false)} />
-      </FormSheet>
       <ConfirmDialog
         open={asking === 'overlap'}
         onClose={close}

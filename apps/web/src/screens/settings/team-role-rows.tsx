@@ -24,7 +24,10 @@ export function useRoleChoices() {
   const roles = useRoles();
   const locations = useLocationsQuery();
   // the role made for programs is for a service client, never for a person (the API refuses it too)
-  const roleOptions: SelectOption[] = personRoles(roles.data?.data ?? []).map((r) => ({ id: r.id, label: r.name }));
+  const roleOptions: SelectOption[] = personRoles(roles.data?.data ?? []).map((r) => ({
+    id: r.id,
+    label: r.name,
+  }));
   const whereOptions: SelectOption[] = [
     { id: TENANT, label: t('settings.team.where.all', 'Whole workspace') },
     { id: TREATING, label: treatingLabel() },
