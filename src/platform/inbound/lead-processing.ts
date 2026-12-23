@@ -9,11 +9,12 @@
 // A Page not connected (no token, no permission) HOLDS the entry: it is asked again in an hour, never marked done, so
 // a lead stored before its connection works is processed once it does. Meta's `not_found` is ambiguous (also "no
 // permission"), so it is retried and then goes to the dead letters (`clinic_needs_attention`), never dropped.
-// Nothing here logs; the answers live only in this run.
+// Nothing here logs a value; the answers live only in this run.
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import { isLeadAdsError } from '../leadads/errors.ts';
 import type { Lead, LeadAdsResolver } from '../leadads/types.ts';
+import type { Logger, MetricsRegistry } from '../log/index.ts';
 import type { Outcome, WorkContext, WorkRegistry } from '../work/index.ts';
 import { loadFormMap, recordUnmapped, withoutRestrictedValues } from './form-map-store.ts';
 import { applyFormMap } from './form-mapping.ts';
@@ -31,6 +32,21 @@ export interface LeadWiring {
   readonly intake: LeadIntakePort;
   /** the default Location of the route's connection (M5-04); null when there is none */
   readonly defaultLocation?: (tx: TenantTx, routeId: string) => Promise<string | null>;
+  /** said when a lead made nothing because this clinic has it already (M12-05); the worker sets it */
+  readonly alreadyHere?: LeadAlreadyHere;
+}
+
+export type LeadAlreadyHere = (info: { tenantId: string; workItemId: string; entryId: string }) => void;
+
+/** One line and one counter, ids only: such an entry is processed without a `lead_outcome`, so nothing else would tell it. */
+export function leadAlreadyHereNote(logger: Logger, metrics: MetricsRegistry): LeadAlreadyHere {
+  const already = metrics.counter('inbound_leads_already_here_total');
+  return ({ tenantId, workItemId, entryId }) => {
+    already.inc();
+    logger
+      .with({ tenantId, correlationId: workItemId })
+      .info('inbound.lead_already_here', { ref_id: entryId });
+  };
 }
 
 const dead = (errorCode: string): Outcome => ({ status: 'dead', errorCode });
@@ -113,7 +129,8 @@ export async function processMetaLead(
   }
 
   // 3. the records, in one transaction with the completion
-  return ctx.inTenant(async (tx) => {
+  let alreadyHere = false;
+  const outcome = await ctx.inTenant(async (tx) => {
     const locked = await tx.db
       .selectFrom('inbound.inbox')
       .select(['processed'])
@@ -150,6 +167,7 @@ export async function processMetaLead(
     // A lead with no usable phone or e-mail is not dropped: it goes to the clinic's dead letters (the pointer stays,
     // the lead can be read again), never `done` with nothing made (isolation review M1)
     if (result.outcome === 'not_identified') return dead('lead_not_identified');
+    alreadyHere = result.outcome === 'already_here';
     // what the lead made, counted on the entry (ids and a code only, isolation review M3); a lead that was already here made
     // nothing, and its unmapped answers were listed the first time
     if (result.outcome !== 'already_here')
@@ -185,4 +203,12 @@ export async function processMetaLead(
     await ctx.completeIn(tx);
     return { status: 'done' as const };
   });
+  // after the commit: a try that was rolled back is not counted
+  if (alreadyHere)
+    wiring.alreadyHere?.({
+      tenantId: ctx.item.tenantId,
+      workItemId: ctx.item.id,
+      entryId: pointer.entryId,
+    });
+  return outcome;
 }

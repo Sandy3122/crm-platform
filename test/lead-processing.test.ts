@@ -12,7 +12,7 @@ import { createFieldDefinition } from '../src/platform/fields/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { setFieldMapping } from '../src/platform/inbound/form-map-store.ts';
 import { connectRoute, disconnectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
-import { NOT_CONNECTED_WAIT_MS } from '../src/platform/inbound/lead-processing.ts';
+import { type LeadWiring, NOT_CONNECTED_WAIT_MS } from '../src/platform/inbound/lead-processing.ts';
 import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from '../src/platform/inbound/process.ts';
 import { scheduleSweep } from '../src/platform/inbound/sweep.ts';
 import {
@@ -338,15 +338,22 @@ describe('the inbox was lost, the Lead was not (M12-05)', () => {
     ]);
     await root.query('delete from inbound.inbox where id = $1', [first]);
     const before = await written();
+    const said: unknown[] = [];
+    const wiring = runtime.inbound.leads as LeadWiring;
+    runtime.inbound.leads = { ...wiring, alreadyHere: (i) => said.push(i) };
 
     const again = await arrive(A, routeA, '9410170', 'sweep');
     expect(again).not.toBe(first);
     await drain();
     expect((await entry(A, again))?.processed).toBe(true);
     expect(await written()).toEqual(before);
+    // such an entry carries no lead_outcome: it is said, by its id only
+    expect(said).toEqual([{ tenantId: A.tenantId, workItemId: expect.any(String), entryId: again }]);
 
     await arrive(A, routeA, '9410171', 'sweep');
     await drain();
+    expect(said).toHaveLength(1);
+    runtime.inbound.leads = wiring;
     const leadsOf = (tenant: typeof A, id: string) =>
       t.db.withTenant(tenant.tenantId, (tx) => listInquiriesOfContact(tx, id));
     expect(await leadsOf(A, contactId as string)).toHaveLength(2);

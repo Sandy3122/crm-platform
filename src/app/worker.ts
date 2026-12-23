@@ -41,6 +41,7 @@ import { passkeySite } from '../platform/http/server.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import { purgeAlert, registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import { inboxDeadLetterAlert } from '../platform/inbound/lead-attention.ts';
+import { leadAlreadyHereNote } from '../platform/inbound/lead-processing.ts';
 import {
   ensureRawMessagePurge,
   rawPurgeAlert,
@@ -259,6 +260,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     // the Page's default Location for its leads (M5-04; M5 exit demo D1)
     defaultLocation: pageDefaultLocation,
     resolve: pages.resolve,
+    alreadyHere: leadAlreadyHereNote(rootLogger, new MetricsRegistry()),
     intake: createLeadIntake({
       clock,
       bus: runtime.bus,
