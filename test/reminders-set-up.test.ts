@@ -420,10 +420,20 @@ const dbWith = (over: Partial<Record<'withTenant' | 'withProvisioner', unknown>>
     },
   });
 /** an opening that wrote its mark and stopped before the clinic was open */
-const stopsBeforeOpen = () =>
-  dbWith({
-    withProvisioner: () => Promise.reject(new Error('the host stopped')),
+const stopsBeforeOpen = () => {
+  const modeOf = async (tx: TenantTx, id: string) =>
+    (await sql<{ mode: string }>`select mode from platform.tenant where id = ${id}`.execute(tx.db)).rows[0]
+      ?.mode;
+  return dbWith({
+    withProvisioner: (id: string, fn: (tx: TenantTx) => Promise<unknown>) =>
+      t.db.withProvisioner(id, async (tx) => {
+        const before = await modeOf(tx, id);
+        const r = await fn(tx);
+        if ((await modeOf(tx, id)) !== before) throw new Error('the host stopped');
+        return r;
+      }),
   });
+};
 /** the disaster: the visits and their automations are lost */
 async function lose(tenantId: string): Promise<void> {
   for (const table of [
@@ -1443,26 +1453,7 @@ describe('a moved clinic', () => {
     await enter(c.tenantId);
     const n = await arrived(c, exportId);
     await setUp(n.tenantId);
-    const stops = new Proxy(t.db, {
-      get: (db, key) => {
-        if (key === 'withProvisioner')
-          return (id: string, fn: never) =>
-            db.withProvisioner(id, async (tx) => {
-              const before = await sql<{
-                mode: string;
-              }>`select mode from platform.tenant where id = ${id}`.execute(tx.db);
-              const r = await (fn as (x: typeof tx) => Promise<unknown>)(tx);
-              const after = await sql<{
-                mode: string;
-              }>`select mode from platform.tenant where id = ${id}`.execute(tx.db);
-              if (before.rows[0]?.mode !== after.rows[0]?.mode) throw new Error('the host stopped');
-              return r;
-            });
-        const real = Reflect.get(db, key) as unknown;
-        return typeof real === 'function' ? real.bind(db) : real;
-      },
-    });
-    await expect(endMaintenance(stops, command(n.tenantId))).rejects.toThrow('the host stopped');
+    await expect(endMaintenance(stopsBeforeOpen(), command(n.tenantId))).rejects.toThrow('the host stopped');
     expect(await codeOf(readUnite(n.tenantId))).toBe('opening_begun');
     expect(await codeOf(move(c, exportId, n.tenantId))).toBe('opening_begun');
     expect(await codeOf(setUp(n.tenantId))).toBe('opening_begun');
