@@ -1580,11 +1580,9 @@ describe('a moved clinic', () => {
     const waiting = "state = 'waiting'";
     expect(await count('platform.workflow_run', c.tenantId, waiting)).toBe(0);
     const r = await setUp(second.tenantId);
-    expect([r.started, ...visits.map((v) => said(r.lines, v))]).toEqual([
-      2,
-      ['set_up set_up'],
-      ['set_up set_up'],
-    ]);
+    // one run for each visit, and a line for each of its two reminders
+    const both = ['set_up set_up', 'set_up set_up'];
+    expect([r.started, ...visits.map((v) => said(r.lines, v))]).toEqual([2, both, both]);
     await open(second.tenantId);
     await live(72);
     // one confirmation from the old clinic, then the two reminders from the new one
