@@ -78,7 +78,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-16 | Usage per partner, deprecation notices | D | Done 2026-12-23 |
 | M12-17 | Partner API test list: map it and fill the gaps | D | To do |
 | M12-18 | API docs, style guide, partner guides, changelog | D | To do |
-| M12-19 | Sandbox clinic per partner | C | To do |
+| M12-19 | Sandbox clinic per partner | C | Built, in review |
 | M12-21 | Erasing a person also clears raw and queued WhatsApp messages; raw messages are cleared after 30 days (privacy, built early) | C | Done |
 | M12-20 | Exit: partner test end to end, proofs, review, release | — | To do |
 

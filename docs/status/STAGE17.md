@@ -1162,3 +1162,8 @@ Owner decisions recorded:
     offboarding leaves one behind without a row that names it, apart from one very small gap named in the task entry. Go-live: the
     production secret store must exist first. After a restore of the whole database, rotate all webhook keys
     (`docs/runbooks/restore-tenant.md` section 6).
+105. **M12-19 built 2026-12-23, in review (branch `m12-19-sandbox-tenants`, schema 78, migration not committed).** A partner gets its own
+    sandbox with made-up records from one command, `npm run ops:create-sandbox` (`docs/runbooks/partner-sandbox.md`). A sandbox can never
+    connect Unite, WhatsApp or Facebook: the code and the database both refuse. Make no sandbox before every older copy of the application has
+    stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
+    Open: that a sandbox sends webhooks is proven in M12-13.

@@ -876,21 +876,34 @@ missed ones come from the feed), using it from an integration platform (generic,
 Reviewers: independent-reviewer.
 
 ## M12-19 Sandbox tenant per partner
-Status: todo · Depends on: M12-07 · Migration: yes · Decisions: PADR-044, 060, 021, 022
+Status: in progress 2026-12-23 (Claude Code; branch `m12-19-sandbox-tenants`; schema 78 in `migrations/current.sql`, not committed; reviews pending) · Depends on: M12-07 · Migration: yes · Decisions: PADR-044, 060, 021, 022
 Steps: `kind` (`standard` or `sandbox`, default `standard`) on `platform.tenant`, set only when the tenant is made and by nobody
 later; `npm run ops:create-sandbox` through the same provisioning command; a made-up data set built with the modules' own
 commands (not `tools/dev/seed.ts`, which is for local databases); reset as in owner decision 14, in a runbook; one check, which
 reads `kind` in the tenant's own transaction and never as the dispatcher, that refuses Unite, WhatsApp and Meta connections and real sends; no billing notices; the mark is shown to its admins (an added
 field, checked against the breaking-change gate).
-- [ ] The sandbox command works with the rule of M12-08: it inserts the tenant in state `provisioning` (moved here from M12-08).
-- [ ] Running the command twice makes one sandbox. A `standard` tenant can never become a sandbox or the other way round.
-- [ ] An assertion for a client of tenant A never yields a token for tenant B, even with the same public key in both. A
+- [x] The sandbox command works with the rule of M12-08: it inserts the tenant in state `provisioning` (moved here from M12-08).
+  (`test/ops-create-sandbox.test.ts`: "a dry run writes nothing; the run makes it whole"; the insert guard is unchanged)
+- [x] Running the command twice makes one sandbox. A `standard` tenant can never become a sandbox or the other way round.
+  (same file: "a dry run ... a repeat changes nothing", "two runs at once make one sandbox"; `test/sandbox-outside.test.ts`: "never lets the
+  kind change, in either direction, for any role")
+- [x] An assertion for a client of tenant A never yields a token for tenant B, even with the same public key in both. A
   sandbox client's token gives 404 for every production record, and the other way round.
+  (`test/sandbox-credentials.test.ts`: the first two tests)
 - [ ] Every connect route and every send path refuses in a sandbox, with no outside call. Webhooks do work.
-- [ ] Reset: a new sandbox works at once, the old one's clients are refused from the freeze on, and its normal wait applies.
-- [ ] All names, numbers and addresses are from reserved or made-up ranges.
-- [ ] A sandbox cannot be the source or target of a move with a `standard` tenant.
-Reviewers: migration-reviewer, isolation-auditor.
+  Refusals proven: `test/sandbox-connect-api.test.ts`, `test/sandbox-outside.test.ts`. **Open: "webhooks do work" is proven in M12-13.**
+- [x] Reset: a new sandbox works at once, the old one's clients are refused from the freeze on, and its normal wait applies.
+  (`test/sandbox-credentials.test.ts`: "a reset"; the wait: offboarding is unchanged and does not know the kind)
+- [x] All names, numbers and addresses are from reserved or made-up ranges. (`test/sandbox-data.test.ts`)
+- [x] A sandbox cannot be the source or target of a move with a `standard` tenant. (`test/ops-create-sandbox.test.ts`: "a move, on either side")
+Note for M12-13: a sandbox sends webhooks like a clinic. Send with `createWebhookEgress(...).post` (`src/platform/egress`), which
+does not look at the kind, and do NOT use `requireOutside` or `outsideKind` (`src/platform/tenancy/outside.ts`): they would drop the
+delivery. If the code must know the kind, use `tenantKindIn(tx)` from that file. M12-13 adds the test "a sandbox (`makeSandbox` in
+`test/support/db.ts`) gets its webhook delivered", which closes the open part above.
+Open question for the owner: may a partner put anything but made-up data into a sandbox? Recommended, NOT answered: no; the partner
+confirms "made-up data only" before the sandbox is made (`docs/runbooks/partner-sandbox.md` section 2).
+Screens touched: the shell of every signed-in page (`app-shell.tsx`), one notice `SandboxBanner` with one string, `states.sandbox.description`.
+Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
 Status: todo · Depends on: M12-02d, M12-02e, M12-06b, M12-15, M12-18, M12-19, M12-21 · Migration: no
