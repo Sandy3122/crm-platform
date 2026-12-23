@@ -1226,7 +1226,7 @@ Owner decisions recorded:
     "left out". A permission the clinic took away after the export never comes back by itself; a role that lacks one for no known reason is
     listed by name for a person. A wait for another command is the named refusal `waited_too_long`. The history
     connections of M12-04 that a stopped load leaves are used by the next run, never doubled.
-115. **M12-02e built 2026-12-23, in review (branch `m12-02e-release-connections`, no migration).** `npm run ops:move-connections` takes the WhatsApp
+115. **M12-02e done 2026-12-23 (branch `m12-02e-release-connections`, no migration; isolation audit and independent review passed).** `npm run ops:move-connections` takes the WhatsApp
     number and the Meta Page from the old clinic of a move and connects them, and Unite, in the new one, in five steps. Between the release and the
     connection nobody receives what patients write; the new clinic opens only when an operator confirmed that somebody looked for
     those messages, gave the number and the Page up by name, or the tool recorded that there was nothing to release. What the old clinic
@@ -1235,5 +1235,6 @@ Owner decisions recorded:
     **Incident, for the owner to know:** the first runs of its tests very probably called the live Gallabox address, with synthetic keys and ids
     only. The traffic was not captured. Since then no Node test process can reach anything but this machine and the test database
     (`test/support/network-guard.ts`; details in the task entry).
-    **An older case, also for the owner:** since 2026-11-23 the test `test/m4-composition.test.ts` very probably asked the live Gallabox address in every
-    full run to send "Welcome." to a made-up number (+971 50 000 0102), with a made-up key pair that Gallabox should refuse. We did not see the answers. Fixed.
+    **An older case, also for the owner:** since 2026-11-23 the test `test/m4-composition.test.ts` very probably sent a WhatsApp send request with made-up keys
+    and a made-up recipient to the live address of the provider on every full run. Nobody saw the answers. Fixed, and the guard blocks it now.
+    Needs nothing from the owner: three more tests get the local fake (follow-up M12-02e-F1 in the task file); none makes a call today.
