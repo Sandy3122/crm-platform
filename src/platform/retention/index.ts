@@ -11,6 +11,8 @@
 //  * The fingerprint is HMAC-SHA-256 of "<kind>:<normalized value>" under a key derived per tenant from one root
 //    key (HKDF, the tenant id as context). It is used only to block re-import. It does not expire with the lag:
 //    blocking re-import is for as long as the tenant keeps the setting on (owner-confirm item, TASKS-M1 M1-08).
+//  * A clinic that was moved holds the old tenant's rows too, each with whose key made it (M12-02f, copied.ts). They are
+//    looked up like its own, and are never a count of people.
 //  * The caller normalizes: phones in E.164 (locale component), e-mails trimmed and lower case. The caller also
 //    decides which values belong to the person alone (a shared family phone is never fingerprinted).
 // Every write records an audit row (ids and codes only). Feed entries and search flags belong to the module that
@@ -312,46 +314,46 @@ export function fingerprint(key: Buffer, kind: FingerprintKind, normalized: stri
   return createHmac('sha256', key).update(`${kind}:${normalized}`).digest();
 }
 
-/** Was this normalized phone or e-mail fingerprinted by an erasure in the caller's tenant? (Imports ask this.) */
+/**
+ * Whose keys the fingerprints of the caller's tenant were made with (M12-02f): its own first, then those of the tenants its clinic was
+ * moved from. Every look-up of a value goes through this: with the own key alone, a person erased before a move comes back in
+ * silence. One index step per owner, however many rows were copied; asked for every new patient, lead and message.
+ */
+async function keyOwners(tx: TenantTx): Promise<string[]> {
+  const r = await sql<{ id: string }>`
+    with recursive o(id) as (
+      (select key_owner from platform.erasure_fingerprint where key_owner is not null order by key_owner limit 1)
+      union all
+      select (select f.key_owner from platform.erasure_fingerprint f where f.key_owner > o.id order by f.key_owner limit 1)
+        from o where o.id is not null
+    )
+    select id from o where id is not null`.execute(tx.db);
+  return [tx.tenantId, ...r.rows.map((x) => x.id)];
+}
+/** A row counts only together with the key that made it. */
+const madeBy = (tx: TenantTx, owner: string) =>
+  sql<boolean>`f.key_owner is not distinct from ${owner === tx.tenantId ? null : owner}::uuid`;
+
+/** Was this normalized phone or e-mail erased in the caller's tenant, or in one its clinic was moved from? (Imports ask this.) */
 export async function isErasedValue(
   tx: TenantTx,
   keys: FingerprintKeys,
   kind: FingerprintKind,
   normalized: string,
 ): Promise<boolean> {
-  for (const v of keys.versions) {
-    const fp = fingerprint(keys.forTenant(tx.tenantId, v), kind, normalized);
-    const r = await tx.db
-      .selectFrom('platform.erasure_fingerprint')
-      .select('ledger_id')
-      .where('kind', '=', kind)
-      .where('key_version', '=', v)
-      .where('fingerprint', '=', fp)
-      .executeTakeFirst();
-    if (r) return true;
-  }
+  for (const owner of await keyOwners(tx))
+    for (const v of keys.versions) {
+      const r = await tx.db
+        .selectFrom('platform.erasure_fingerprint as f')
+        .select('f.ledger_id')
+        .where('f.kind', '=', kind)
+        .where('f.key_version', '=', v)
+        .where('f.fingerprint', '=', fingerprint(keys.forTenant(owner, v), kind, normalized))
+        .where(madeBy(tx, owner))
+        .executeTakeFirst();
+      if (r) return true;
+    }
   return false;
-}
-
-/** The ledger entry whose erasure fingerprinted this normalized value in the caller's tenant (M12-02b), or undefined. */
-export async function erasureOfValue(
-  tx: TenantTx,
-  keys: FingerprintKeys,
-  kind: FingerprintKind,
-  normalized: string,
-): Promise<LedgerEntry | undefined> {
-  for (const v of keys.versions) {
-    const r = await tx.db
-      .selectFrom('platform.erasure_fingerprint as f')
-      .innerJoin('platform.erasure_ledger as l', 'l.id', 'f.ledger_id')
-      .select(['l.entity_type', 'l.record_id'])
-      .where('f.kind', '=', kind)
-      .where('f.key_version', '=', v)
-      .where('f.fingerprint', '=', fingerprint(keys.forTenant(tx.tenantId, v), kind, normalized))
-      .executeTakeFirst();
-    if (r) return erasedEntry(tx, r.entity_type, r.record_id);
-  }
-  return undefined;
 }
 
 /** A value erased again gets a further row, so its latest date is known (the first row alone blocks re-import). */
@@ -367,23 +369,7 @@ export async function erasedValueAt(
   kind: FingerprintKind,
   normalized: string,
 ): Promise<Date | undefined> {
-  let latest: Date | undefined;
-  for (const v of keys.versions) {
-    const key = keys.forTenant(tx.tenantId, v);
-    for (let n = 1; ; n++) {
-      const r = await tx.db
-        .selectFrom('platform.erasure_fingerprint as f')
-        .innerJoin('platform.erasure_ledger as l', 'l.id', 'f.ledger_id')
-        .select('l.erased_at')
-        .where('f.kind', '=', kind)
-        .where('f.key_version', '=', v)
-        .where('f.fingerprint', '=', fingerprint(key, kind, nth(normalized, n)))
-        .executeTakeFirst();
-      if (!r) break;
-      if (latest === undefined || r.erased_at > latest) latest = r.erased_at;
-    }
-  }
-  return latest;
+  return (await erasedValuesAt(tx, keys, kind, [normalized])).get(normalized);
 }
 
 /**
@@ -397,28 +383,30 @@ export async function erasedValuesAt(
   normalized: readonly string[],
 ): Promise<Map<string, Date>> {
   const latest = new Map<string, Date>();
-  for (const v of keys.versions) {
-    const key = keys.forTenant(tx.tenantId, v);
-    let open = [...new Set(normalized)];
-    for (let n = 1; open.length > 0; n++) {
-      const byPrint = new Map(open.map((x) => [fingerprint(key, kind, nth(x, n)).toString('hex'), x]));
-      const r = await sql<{ print: string; erased_at: Date }>`
-        select encode(f.fingerprint, 'hex') as print, l.erased_at
-          from platform.erasure_fingerprint f
-          join platform.erasure_ledger l on l.id = f.ledger_id
-         where f.kind = ${kind} and f.key_version = ${v}
-           and f.fingerprint in (select decode(x, 'hex') from unnest(${[...byPrint.keys()]}::text[]) x)`.execute(
-        tx.db,
-      );
-      open = [];
-      for (const row of r.rows) {
-        const value = byPrint.get(row.print) as string;
-        const so = latest.get(value);
-        if (so === undefined || row.erased_at > so) latest.set(value, row.erased_at);
-        open.push(value);
+  for (const owner of await keyOwners(tx))
+    for (const v of keys.versions) {
+      const key = keys.forTenant(owner, v);
+      // the further rows of a value are numbered per key
+      let open = [...new Set(normalized)];
+      for (let n = 1; open.length > 0; n++) {
+        const byPrint = new Map(open.map((x) => [fingerprint(key, kind, nth(x, n)).toString('hex'), x]));
+        const r = await sql<{ print: string; erased_at: Date }>`
+          select encode(f.fingerprint, 'hex') as print, l.erased_at
+            from platform.erasure_fingerprint f
+            join platform.erasure_ledger l on l.id = f.ledger_id
+           where f.kind = ${kind} and f.key_version = ${v} and ${madeBy(tx, owner)}
+             and f.fingerprint in (select decode(x, 'hex') from unnest(${[...byPrint.keys()]}::text[]) x)`.execute(
+          tx.db,
+        );
+        open = [];
+        for (const row of r.rows) {
+          const value = byPrint.get(row.print) as string;
+          const so = latest.get(value);
+          if (so === undefined || row.erased_at > so) latest.set(value, row.erased_at);
+          open.push(value);
+        }
       }
     }
-  }
   return latest;
 }
 
@@ -426,7 +414,7 @@ export async function erasedValuesAt(
  * The check row of one erasure (M12-04): its own ledger id, fingerprinted with the key that wrote the erasure's other rows.
  * Kept as a `phone` value with a prefix no phone number and no provider sender has, so no lookup of an address meets it.
  */
-const keyCheckValue = (ledgerId: string): string => `key-check:${ledgerId}`;
+export const keyCheckValue = (ledgerId: string): string => `key-check:${ledgerId}`;
 
 /**
  * Can these keys recognise every value erased in the caller's tenant? Asked before a restore trusts "never erased".
@@ -434,30 +422,32 @@ const keyCheckValue = (ledgerId: string): string => `key-check:${ledgerId}`;
  *  - `missing`: no key, or rows of a key version these keys do not have;
  *  - `wrong`: an erasure whose check row these keys do not reproduce (another key under the same version, or an erasure
  *    from before M12-04, which has no check row: nobody can prove that one).
- * Per erasure and not once per tenant, so a single erasure written with a wrong key is found as well.
+ * Per erasure and key owner (M12-02f: a copied row is proven with the key of the tenant that made it), not once per tenant, so a single erasure written with a wrong key is found as well.
  */
 export async function fingerprintKeysFit(
   tx: TenantTx,
   keys: FingerprintKeys | undefined,
 ): Promise<'none' | 'fit' | 'missing' | 'wrong'> {
-  const r = await sql<{ ledger_id: string; key_version: number }>`
-    select distinct ledger_id, key_version from platform.erasure_fingerprint`.execute(tx.db);
+  const r = await sql<{ ledger_id: string; key_version: number; key_owner: string | null }>`
+    select distinct ledger_id, key_version, key_owner from platform.erasure_fingerprint`.execute(tx.db);
   if (r.rows.length === 0) return 'none';
   if (!keys || r.rows.some((x) => !keys.versions.includes(x.key_version))) return 'missing';
   const checks = r.rows.map((x) => ({
     ledger: x.ledger_id,
     version: x.key_version,
+    owner: x.key_owner,
     print: fingerprint(
-      keys.forTenant(tx.tenantId, x.key_version),
+      keys.forTenant(x.key_owner ?? tx.tenantId, x.key_version),
       'phone',
       keyCheckValue(x.ledger_id),
     ).toString('hex'),
   }));
   const unproven = await sql<{ n: number }>`
     select count(*)::int as n from jsonb_to_recordset(${JSON.stringify(checks)}::jsonb)
-             as c(ledger uuid, version smallint, print text)
+             as c(ledger uuid, version smallint, owner uuid, print text)
      where not exists (select 1 from platform.erasure_fingerprint f
                         where f.kind = 'phone' and f.key_version = c.version and f.ledger_id = c.ledger
+                          and f.key_owner is not distinct from c.owner
                           and f.fingerprint = decode(c.print, 'hex'))`.execute(tx.db);
   return unproven.rows[0]?.n === 0 ? 'fit' : 'wrong';
 }
@@ -498,44 +488,6 @@ async function addFingerprints(
         .executeTakeFirst();
       if (r.numInsertedOrUpdatedRows === 1n) break;
     }
-}
-
-/**
- * A moved clinic (M12-02b): an erasure recorded in the old tenant, met again by one of the person's values, is recorded in the
- * caller's tenant too, with its original dates. The fingerprints cannot be copied (each tenant has its own key), so this
- * can only be done when the value itself is seen. A value already known here: nothing.
- */
-export async function carryErasure(
-  c: RetentionCtx,
-  keys: FingerprintKeys,
-  from: LedgerEntry,
-  value: { kind: FingerprintKind; value: string },
-): Promise<void> {
-  if (await isErasedValue(c.tx, keys, value.kind, value.value)) return;
-  await lockSubject(c.tx, from.entityType, from.recordId);
-  let id = (await erasedEntry(c.tx, from.entityType, from.recordId))?.id;
-  id ??= (
-    await c.tx.db
-      .insertInto('platform.erasure_ledger')
-      .values({
-        entity_type: from.entityType,
-        record_id: from.recordId,
-        related_ids: from.relatedIds,
-        erased_by: null,
-        erased_at: from.erasedAt,
-        keep_until: from.keepUntil,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow()
-  ).id;
-  await addFingerprints(c.tx, keys, id, from.erasedAt, [value]);
-  await audit(c.tx, {
-    ...c.actor,
-    action: 'retention.erasure_carried',
-    entityType: from.entityType,
-    entityId: from.recordId,
-    data: { ledger_id: id, fingerprints: 1 },
-  });
 }
 
 /**
