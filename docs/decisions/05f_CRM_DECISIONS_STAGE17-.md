@@ -3334,6 +3334,10 @@ PADR-043 (05c:220-250); PADR-044 (05c:252-277) with PADR-092 (§26); PADR-050 (0
 
 Status: **PROPOSED**, drafted 2026-12-23 in M12-02f. The owner has not answered. On the owner-decision list (`docs/status/STAGE17.md`, entry 127).
 The rest of PADR-042 and amendment 1 stand.
+**The accepted text it changes:** `05e` section 12 (`docs/knowledge/claude/05e_CRM_DECISIONS_STAGE15-16.md:318`, PADR-067 with PADR-042 and 029), which says of the
+fingerprints: made with a tenant-scoped secret, never used for export, erased with the tenant at offboarding, and existing only in the live ledger. After this
+amendment: the secret stays scoped to the tenant that made the row, but a second tenant, the new one of a move, looks values up with it; they are still in no export file, but a
+move copies them from one live ledger to another; and they end with each tenant that holds them, so the rows of the old clinic live on in the new one.
 
 ### Decision
 1. A move copies the old tenant's `platform.erasure_ledger` entries and `platform.erasure_fingerprint` rows into the new tenant: same ids and dates, without who
@@ -3352,10 +3356,13 @@ clinic had erased, and a Unite poll or a lead made that person a patient again.
 - Keep the old tenant's id for the new one: a move is into a new tenant (PADR-021).
 
 ### Reason
-It keeps the key separation of PADR-042 and needs one empty column. The old tenant can be deleted, because its key comes from its id.
+It keeps one key per tenant (`05e` section 12: a tenant-scoped secret; PADR-042 itself does not speak of keys) and needs one empty column. The old tenant can be deleted, because its key comes from its id.
 
 ### Trade-offs
-A look-up costs one more index step and one more hash for each owner and key version: one or two in practice.
+- A look-up costs one more index step and one more hash for each owner and key version: one or two in practice.
+- The same erasure records stand in two clinics until the old one is deleted, and along a chain of moves in each clinic of the chain. The last one keeps them all.
+- A late erasure refuses the opening (choice 1 in `docs/build/TASKS-M12.md`, M12-02f). For somebody whose records were already loaded the way out is long: cancel the move,
+  make a new tenant, connect everything again, move again. The clinic stays closed for that time.
 
 ### Risks
 An erasure in the old clinic after the copy is not known in the new one. The first opening checks it and is refused (`erasures_not_copied`). After the opening nobody

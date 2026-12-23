@@ -649,7 +649,7 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
-Status: in review 2026-12-23 (Claude Code; branch `m12-02f-late-erasures`) · Depends on: M12-02c part 1 · Migration: 000081 (in `current.sql`, not committed) · Decisions: PADR-042, 031, 021
+Status: in review 2026-12-23 (Claude Code; branch `m12-02f-late-erasures`) · Depends on: M12-02c part 1, M12-02d · Migration: 000081 (in `current.sql`, not committed) · Decisions: PADR-042, 031, 021
 Why: a move leaves the erasure ledger and the fingerprints of erased numbers and addresses in the old tenant. The export skips the
 erased person, but the new tenant does not know them: a later Unite poll, a lead sweep or an import can make
 them a patient again. M12-02b carries over only the mobiles its one read of Unite sees. Found in the review of M12-02b.
@@ -668,6 +668,8 @@ Tests: E = `test/move-erasures.test.ts` (real export, move, erasure and commands
 - [x] After a move, a person erased in the old clinic is not made again by a later Unite poll or a lead sweep; each does what it does for a person erased in the
   same clinic. (Unite: U "a move: not done until the new tenant is connected"; leads: E "a lead, a message and an address of theirs are recognised".)
 - [ ] The same for an **import**: not proven. No import of people exists; one that is built must ask `isErasedValue`, as the lead intake does.
+  **Open, in every clinic, not caused by moves:** `POST /v1/contacts` (staff and partner programs) has no erasure check, so an erased person can be entered again. Not
+  built here; item 15 of "Needs the owner's yes".
 - [x] A person who writes on **WhatsApp** after their erasure is a new person, in the old and in the new clinic alike: the inbox is told the same date of erasure in
   both. (E, the same test, asks the function the inbox uses; what the inbox does with it is `test/erasure-raw-messages.test.ts`.) **Narrowed:** the sentence said
   "or fills in a form". Forms and Meta leads of an erased person are refused in every clinic since M5; see the open points.
@@ -676,14 +678,16 @@ Tests: E = `test/move-erasures.test.ts` (real export, move, erasure and commands
 - [x] An erasure in the source between the export and the end of the move is copied too; running the move again adds nothing twice. (E "erased before their records
   were loaded", "a lead, a message and an address", "stopped in the middle of the copy"; erased after they were loaded: refused, E "the move is refused, and refused again".)
 - [x] Only the source of this move is read, only while its own mark names the new tenant; a number erased in an unrelated clinic is not blocked here. (U the same
-  test, `not_the_source`; E "a third clinic is not concerned"; R "match only under the key of the clinic that made them".) The first opening reads the old clinic once more.
-- [x] An erased record id still answers in the new clinic the way it did in the old one: 410 for 35 days, then 404. (E "their id answers 410".) **Different on purpose:**
+  test, `not_the_source`; E "a third clinic is not concerned", in both directions; R "match only under the key of the clinic that made them".) The first opening reads the old clinic once more.
+- [x] Reading an erased Contact by its id, and asking for its erasure, answer in the new clinic as in the old one: 410 for 35 days, then 404. (E "their id answers 410".) **Different on purpose:**
   410 only for someone who may see every Contact. With a right for some Locations or only as treating doctor: 404, because the ledger knows no Location.
+  **Narrowed:** the sentence said "an erased record id". Every other route that names the id (change, tags, holds, merge, Deals, Inquiries) answers 404 in the new clinic, where
+  the old one says 410: there is no row, and these routes do not share one path. Both answers say that there is nothing to work with.
 - [x] Erasures made in the new clinic itself are kept. (E "the same number erased in both clinics": the later date counts.)
 - [x] An unknown or different key version is refused. (R "are proven with that key"; E "with a key that is not the one": before the old clinic closes, dry run too.)
 - [x] Copied fingerprint rows are never counted or shown as persons (PADR-042 amendment 1): the audit row counts `n_erasure_entries_copied` and
   `n_erasure_fingerprint_rows_copied`. (E "twice the same move adds nothing".)
-- [x] Nothing of it appears in an export. (E, the export of the new clinic before the second move.)
+- [x] Nothing of it appears in an export. (E: every file of the new clinic's export is read; no fingerprint, number or address is in it. The ids of the erasure are in the audit rows, as before.)
 - [x] No value is stored or logged in clear; the copied rows are append-only and are deleted with the tenant. (E "the whole way out": the number is in no table of the
   new clinic, and the command does not print it; R: no update, no delete; `test/offboarding.test.ts`, the deletion of a moved clinic.)
 How it works:
@@ -692,10 +696,20 @@ How it works:
 - The order at the end of a move: read the old clinic's erasures, look for loaded records of those people (then: refused), copy, ask the old clinic once more, marker.
   So an erasure is known here only when nothing of its person was loaded. The first version copied before it looked: a refused second run left a clinic whose opening no longer
   saw the missing erasure (found while testing; E "erased while the move runs a second time").
-- **Known limit, closed in practice:** the opening reads the old clinic right before its own lock, never under it, so an erasure there between that look and the write would not be
-  seen. No erasure can begin there by then: the API route is the only way to erase, it answers 503 from the start of maintenance on, and a moved-out clinic cannot leave maintenance or
-  be offboarded before the new one was opened. What is left is a request that was already running when the maintenance began and is still open at the opening. The tests of a
-  late erasure call the erasing function itself. A request that comes in during the move: the runbook, section 1 (erase in the new clinic after its opening).
+- **An erasure that was running when the maintenance began:** M12-02d closes it, and goes to `main` before this task (read on its
+  branch, 1a84041b). With it every request that writes takes the lifecycle lock before it reads the
+  mode, so the start of maintenance waits for it, and an erasure is committed before that or refused with 503. The API route is the only way to erase, and a moved-out clinic
+  cannot leave maintenance or be offboarded before the new one was opened. So the list of erasures of the old clinic stands still from the start of its maintenance until the
+  opening. The checks at the end of the move, in `read-unite` and at the opening are a second net; their tests call the erasing function itself, past the API.
+  **The test of this for the erasure route is written when M12-02d is in `main`.**
+- **`read-unite` looks at the old clinic before its write, not after it.** A look after the write would find an erasure but not undo it: the person made from Unite has a new id,
+  which no ledger entry names. It is not needed: the list stands still (the point above).
+- **No erasure key configured** (found in the review): the Unite sync and the lead intake skipped the check without a word. Now a clinic that erased somebody holds: a lead, a website form
+  and a WhatsApp message written before its last erasure wait and are asked again every hour (`inbound.held_without_erasure_key`); a new patient from Unite is left out and met again by
+  every poll (`unite.held_without_erasure_key`), while known visits go on, so that a cancelled visit is not reminded; a first load waits as a whole. `read-unite` already refused
+  (`erasure_key_missing`). A clinic that erased nobody works as before. (`unite-sync` "no erasure key", `lead-processing` "no erasure key", `erasure-raw-messages` 6, `unite-poll`
+  "no erasure key for a first load".) This reverses a tested choice of the hotfix before M9 (the sync went on without a key); its test was rewritten.
+- The old clinic is read in transactions that can only read.
 - The first opening and `read-unite` ask the old clinic too. Something is missing: `erasures_not_copied`, and the refusal prints the move to run again.
 - Somebody erased after they were loaded: every later run is refused, `source_erased_during_move`. Until now a second run went through, with the person inside
   (found while preparing this task; failing test first).
@@ -707,6 +721,13 @@ Choices of the coordinator, **open for the owner, not approved**:
 2. Forms and Meta leads of an erased person **stay refused**, for ever, as in the old clinic. So a person who came back by WhatsApp and is a patient again is still
    refused when they fill in a form. Whether a form counts as "comes by themselves" is a question about every clinic, not about moves.
 3. Amendment 2 to PADR-042 (`05f` section 37): proposed. It changes an accepted decision, so the merge waits for the owner's answer.
+**Deployment:** when 000081 is not committed before the first deployment, its locks matter (migration review, L1): the check and the index are made under
+a lock that stops the reads of `platform.erasure_fingerprint` too, so the Unite sync, leads and messages wait. It gives up after 5 seconds without its lock. Then split it as its own
+comment says (check `not valid` first, index `concurrently`) before it is committed.
+Dependency: the plan said M12-02d. The build began on M12-02c part 1 instead, because it changes that part's commands and 02d was still being built; it is merged after M12-02d, whose
+lock is what makes the old clinic's list of erasures stand still.
+Reviews of 8b738ad2 (2026-12-23): migration COMMIT; isolation SAFE TO MERGE; independent READY AFTER FIXES (no defect in the code; the points are worked in above).
+@@RUNS@@
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
@@ -1548,6 +1569,7 @@ A5 = `test/proofs/a5-change-feed.test.ts`. "New" = written or tightened by this 
 | 12 | A filter on an unreadable field is 403 | `inquiry-api` "filters by one dropdown field", `contact-search-api`, `saved-views-api` | covered |
 | 13 | Feed: slow transaction, restore and migration entries, no personal data, old cursor 410 | A5 "a slow transaction", "restore- and migration-origin entries", "entries carry no personal data", "M1-17: an expired cursor" | covered |
 | 14 | Webhook signature against the published examples | `webhook-signature` "reproduces the published v2a example", "v1 example", "is verified by standardwebhooks, both schemes, both keys" | covered |
+| 15 | May a person who was erased be entered again on purpose with `POST /v1/contacts`? Recommended: staff yes, because the person may come back as a new patient; a partner program is refused | M12-02f review, **open**, blocks no task | The route has no erasure check, in every clinic. Unite, lead ads and forms are checked. Not built: a refusal for programs changes what the API answers |
 | 15 | Webhook key rotation overlap on a real endpoint | `test/webhook-delivery.test.ts` "during a rotation with the old and the new key" (M12-13) | covered |
 | 16 | A repeated `webhook-id` is ignored by the reference receiver | M12-20 (the receiver does not exist yet) | open |
 | 17 | A token of tenant A never reads tenant B | A1 | new |
