@@ -9,18 +9,21 @@ export interface TenantStanding {
   maintenance: boolean;
   /** the clinic's own phone (E.164) the holding reply names; null when none is set */
   clinicPhone: string | null;
+  /** M12-19: a partner's sandbox, for the client's notice only; what may be reached outside is decided in outside.ts */
+  sandbox: boolean;
 }
 
 /** The standing of the transaction's own tenant. A missing row (cannot happen under a valid context) reads as active and normal. */
 export async function tenantStandingIn(tx: TenantTx): Promise<TenantStanding> {
   const row = await tx.db
     .selectFrom('platform.tenant')
-    .select(['state', 'mode', 'clinic_phone'])
+    .select(['state', 'mode', 'clinic_phone', 'kind'])
     .executeTakeFirst();
   return {
     suspended: row?.state === 'suspended',
     maintenance: row?.mode === 'maintenance',
     clinicPhone: row?.clinic_phone ?? null,
+    sandbox: row?.kind === 'sandbox',
   };
 }
 

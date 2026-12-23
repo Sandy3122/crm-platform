@@ -1137,10 +1137,10 @@ Owner decisions recorded:
     and reported daily. Tests show that deleting the old clinic does not touch the number or Page of the new one.
     Open: a very small gap that needs one database grant to close fully (follow-up "M12-07-F1" under M12-06b in the task file).
 100. **Owner-decision list, for the owner to look at: PADR-099 (`05f` §34), PROPOSED, drafted 2026-12-23 in M12-12b under the owner's M12
-    instruction.** Five choices for the partner API: a sandbox is a marked tenant in the one deployment; webhooks are signed `v2a`, or
+    instruction.** Five choices for the partner API, and three for webhook delivery: a sandbox is a marked tenant in the one deployment; webhooks are signed `v2a`, or
     `v1` on request; an endpoint belongs to one service client and sends only what that client may see; https on port 443 only;
     and entries of erased, merged and out-of-scope records also go, id only, to clients limited to a Location, an exception to
-    PADR-043. Recommended: accept as written. The build goes on; each choice can still be changed.
+    PADR-043. Added in M12-13, also open: points 6 to 8 (one work item per endpoint, 8 places in pool c, slow receivers get one). Recommended: accept as written. The build goes on; each choice can still be changed.
 101. **M12-08 done 2026-12-23 (branch `m12-08-provisioner-first-state`, migration 000076, schema 76; both reviews passed).** The database refuses
     a new tenant row in any state but `provisioning`. The policy the owner allowed is tightened, but it does not hold this alone
     (`tenant_self` also accepts the insert), so the insert trigger of M12-02a refuses it too. The trigger also refuses
@@ -1171,11 +1171,32 @@ Owner decisions recorded:
     its test named in the task entry: 7 were covered, 10 are new, 3 wait for M12-13, M12-20 and M15, 1 is left out. Fixed on the way: after the
     35 days an erased Contact could still be told from an unknown id (410 or 403 instead of 404) on its tags, holds, changes and
     merges, and a percent-encoded path skipped the check for credentials in the query string.
-107. **M12-04 built 2026-12-23 (branch `m12-04-export-messages`, no migration; waiting for its two reviews).** The export (format 3) now holds
+107. **M12-19 done 2026-12-23 (branch `m12-19-sandbox-tenants`, migration 000078, schema 78; migration, isolation and UI reviews passed).** A partner gets its own
+    sandbox with made-up records from one command, `npm run ops:create-sandbox` (`docs/runbooks/partner-sandbox.md`). A sandbox can never
+    connect Unite, WhatsApp or Facebook: the code and the database both refuse. Make no sandbox before every older copy of the application has
+    stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
+    The same question covers hosted forms: one published from a sandbox would collect real people's details (today the partner is told not to).
+    That a sandbox sends webhooks is tested in M12-13 (entry 108).
+108. **M12-13 built 2026-12-23, in review (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
+    only, checked against the client's rights at the moment of sending, signed, tried 10 times over about 3 days. A receiver that
+    keeps failing is marked `failing`, then `paused`, and the administrators get a Task and an e-mail. A3's open part "outbound
+    webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner records
+    the result. Three choices are proposed in PADR-099, points 6 to 8; the owner has not answered them. Not proven here: a real receiver on
+    the internet, and the load of many clinics (no task plans that yet).
+109. **M12-02b done 2026-12-23 (branch `m12-02b-unite-read-before-reopen`, no migration; last look of the reviewers before the merge).** `ops:restore-tenant --
+    read-unite` reads Unite once per connected Location while the clinic is in maintenance, corrects what changed since the export
+    with origin `restore` (no event, no automation, no message) and prints the visits it changed for staff. A read that cannot be
+    trusted changes nothing. A visit Unite moved takes its waiting reminder along. After the reviews: a clinic reopened without
+    the read, or a Location it could not read, is corrected quietly by its first polls, so no patient hears a cancellation twice;
+    `unite-changes` prints the staff list at any time. In a move only the erased people this read sees are recognised in the new
+    clinic; the rest is the new task M12-02f. **Go-live: no real
+    move before M12-02f is merged.** What a quiet poll changed is also an attention item in the app.
+    Two lines were added to `api/oasdiff-ignore.txt` for its new optional answer field `after_restore`; the owner was not asked separately.
+110. **M12-04 built 2026-12-23 (branch `m12-04-export-messages`, no migration; waiting for its two reviews).** The export (format 3) now holds
     WhatsApp threads, message texts, send attempts, consents and contact times, and a restore or move loads them as history: nothing is
     sent, and what was not sent is listed. A STOP now also holds when the clinic connects its number again. Rows of an erased person are
     recognised by the fingerprint of their number and stay out. An old connection is kept only as a removed row that holds the history.
     After the first reviews: what was written after an erasure is kept, a wrong fingerprint key is refused, messages not processed at the
     export are counted and must be accepted in a move and a deletion, an export needs `conversations.view`, and one with more than 500,000
-    rows or 400 MB is refused before anything is read (loading in a stream is a later task). New task M12-23: a moved clinic does not yet know
-    whom the old one erased, so no real move before it. M12 now has 31 build tasks.
+    rows or 400 MB is refused before anything is read (loading in a stream is a later task). A later poll or lead can still bring
+    back a person the old clinic erased: M12-02f, before any real move.

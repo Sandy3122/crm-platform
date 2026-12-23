@@ -18,6 +18,8 @@ export type {
   SecondFactorChangedMail,
   UsageNoticeFacts,
   UsageNoticeKind,
+  WebhookNoticeFacts,
+  WebhookNoticeKind,
 } from './types.ts';
 
 /**

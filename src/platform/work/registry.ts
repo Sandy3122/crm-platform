@@ -31,6 +31,11 @@ export interface WorkContext {
   readonly item: ClaimedItem;
   readonly clock: Clock;
   readonly signal: AbortSignal; // aborted when the kind's timeout passes
+  /**
+   * Aborted when the worker is asked to stop. The pool still waits for the handler and records its outcome: a handler that
+   * waits for somebody else (a webhook receiver) uses this to end early (M12-13).
+   */
+  readonly stopping: AbortSignal;
   /** Item details read under the item's tenant (RLS). */
   details(): Promise<WorkItemDetails>;
   /** A transaction in the item's tenant. */

@@ -235,6 +235,7 @@ const recordingAlerts: UniteAlerts & WatchAlerts = {
   absenceOfSuccess: () => uniteAlerts.push({ kind: 'absence_of_success' }),
   absenceCleared: () => uniteAlerts.push({ kind: 'absence_cleared' }),
   contractCheck: (i) => uniteAlerts.push({ kind: i.ok ? 'contract_ok' : 'contract_failed' }),
+  quietTooLong: (i) => uniteAlerts.push({ kind: 'quiet' }),
 };
 
 let t: TestDb;

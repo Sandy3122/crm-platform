@@ -81,6 +81,7 @@ function ctx(tenant: Tenant, requestId: string, attempt: number, itemId: string 
     },
     clock,
     signal: new AbortController().signal,
+    stopping: new AbortController().signal,
     details: async () => ({
       refType: 'connection_request',
       refId: requestId,

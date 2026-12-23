@@ -12,6 +12,7 @@ import {
   tabFromParam,
   tabOf,
 } from './attention-rules';
+import { itemSays, itemTitle, kindSays, kindTitle } from './attention-words';
 
 describe('tabs', () => {
   it('puts every kind in exactly one named tab', () => {
@@ -115,6 +116,21 @@ describe('the tab in the address', () => {
     }
     for (const bad of [null, '', 'Missing', 'missing ', '<b>x</b>', 'needs_attention', '../x']) {
       expect(tabFromParam(bad)).toBe('all');
+    }
+  });
+});
+
+describe('an item found after a restore', () => {
+  it("says so for the values it knows; a missing or unknown value reads as the item's kind", () => {
+    const kind = 'operation_conflict' as const;
+    expect(itemTitle({ kind, after_restore: 'new' })).not.toBe(kindTitle(kind));
+    expect(itemSays({ kind, after_restore: 'changed' })).not.toBe(itemSays({ kind, after_restore: 'new' }));
+    const both = itemSays({ kind, after_restore: 'conflict_new' });
+    expect(both).toContain(kindSays(kind));
+    expect(both).toContain(itemSays({ kind, after_restore: 'new' }));
+    for (const item of [{ kind }, { kind, after_restore: 'from_a_newer_server' }]) {
+      expect(itemTitle(item)).toBe(kindTitle(kind));
+      expect(itemSays(item)).toBe(kindSays(kind));
     }
   });
 });

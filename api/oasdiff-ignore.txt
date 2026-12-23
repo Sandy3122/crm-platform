@@ -52,3 +52,6 @@ GET /v1/roles added the required property `data/items/is_system` to the response
 GET /v1/changes added the optional property `data/items/merged_into` to the response with the `200` status
 GET /v1/changes added the required property `resume_cursor` to the response with the `200` status
 GET /v1/changes added the new `removed_from_scope` enum value to the `data/items/change_type` response property for the response status `200`
+GET /v1/auth/session/standing added the optional property `tenant_kind` to the response with the `200` status
+GET /v1/integrations/unite/attention added the optional property `data/items/after_restore` to the response with the `200` status
+POST /v1/integrations/unite/attention/{id}/resolve added the optional property `after_restore` to the response with the `200` status

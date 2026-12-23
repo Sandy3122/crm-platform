@@ -577,7 +577,8 @@ describe('a move', () => {
     await expect(move(c, exportId, to)).rejects.toMatchObject({ code: 'messages_waiting' });
     // an export that is not there says so, not that messages wait
     await expect(move(c, uuidv7(), to)).rejects.toMatchObject({ code: 'export_not_found' });
-    // refused before anything was written: the old clinic is not closed
+    // refused before anything was written: no load has begun, and the old clinic is not closed
+    expect(await count('platform.audit_log', to, "action = 'tenant.restore_started'")).toBe(0);
     expect(await count('platform.location', to)).toBe(1);
     await reopen(c.tenantId);
     await enter(c.tenantId);

@@ -67,6 +67,7 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import { canSendTemplate, getConversation, getTemplate, isWindowOpen, saidStop } from '../inbound/index.ts';
 import { tryLockSender } from '../inbound/raw-messages.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
+import { SANDBOX_TENANT, tenantKindIn } from '../tenancy/outside.ts';
 import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
@@ -1126,6 +1127,24 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
       default: // accepted or a delivery status: the call already succeeded
         await ctx.completeIn(tx);
         return { go: false, outcome: { status: 'done' } };
+    }
+    // M12-19: a partner's sandbox reaches no provider, and trying again cannot change that: DROPPED like the two below, with no
+    // staff Task and no alert. A kind that cannot be read throws, so a clinic's message is tried again and never lost here.
+    if ((await tenantKindIn(tx)) !== 'standard') {
+      await tx.db
+        .updateTable('inbound.message_attempt')
+        .set({ status: 'failed', error_code: SANDBOX_TENANT, updated_at: deps.clock.now() })
+        .where('id', '=', attemptId)
+        .where('status', '=', 'queued')
+        .execute();
+      await deps.outbox.discard?.(tx, attemptId);
+      counter.inc({ category: a.category, outcome: SANDBOX_TENANT });
+      log.info('messaging.send_dropped', {
+        ref_type: 'message_attempt',
+        ref_id: attemptId,
+        reason_code: SANDBOX_TENANT,
+      });
+      return { go: false, outcome: { status: 'dropped', reason: SANDBOX_TENANT } };
     }
     // A workflow step's send may run long after the step checked its guards: ask whether the step still holds (a visit
     // cancelled, rebooked or moved meanwhile). If not, the send is DROPPED: nothing failed, so no staff Task and no alert.

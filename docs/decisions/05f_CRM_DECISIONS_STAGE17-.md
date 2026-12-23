@@ -3234,6 +3234,15 @@ Refines PADR-043, 044, 050 and 060; everything else in them stands.
    They carry the id only, and the survivor's id of a merge only when the client may read the survivor. The same rule holds for the feed
    (M12-11) and for webhooks (M12-13).
 
+Points 6 to 8 were added on 2026-12-23 in M12-13. They are built, and they are **proposals: the owner has not answered them**.
+
+6. **A work item stands for an endpoint, not for a delivery** (refines PADR-050, "one delivery item per subscription and change
+   entry"). Each delivery is a row of `platform.webhook_delivery`; two work items per endpoint send them one after the other.
+7. **Pool (c) has 8 places, and one tenant at most 3** (PADR-049's sizing note says 4 places). The
+   8 places are per worker process; the 3 of a tenant are counted over all of them.
+8. **A slow success counts.** An answer after 5 seconds or more leaves that endpoint one request at a time for 10 minutes. It is no
+   failure and causes no notice (PADR-050: "a slow 200 never counts as a failure").
+
 ### Problem/Context
 PADR-043 and PADR-050 leave open whose rights decide what an endpoint is told, which signature id is used, and which ports are allowed.
 PADR-044 asks for a sandbox, and PADR-060 allows one production deployment. Once a record is erased or merged, its Location
@@ -3248,6 +3257,10 @@ can no longer be read, so a strict reading of PADR-043 would never tell a Locati
 - **Only staff may manage endpoints.** Smaller surface. Not chosen: PADR-043 allows a client with the permission. Its own endpoints
   only, because otherwise it could read along with a client that has more rights.
 - **Any port.** Helps receivers on unusual ports. Not chosen: it makes our server a tool to try ports of others.
+- **One work item per delivery (point 6).** Follows PADR-050 to the letter. Not chosen: a receiver that is down for three days would leave
+  thousands of items in the queue that every pool reads, and the limit of two per endpoint would need its own lock.
+- **4 places (point 7).** Not chosen: two endpoints that hang would take all of them for 15 seconds. More than 8 waits for a measurement.
+- **Only failures count (point 8).** Not chosen: a receiver that always answers after 14 seconds would hold two places for ever.
 - **Gone records to tenant-wide clients only.** Follows PADR-043 to the letter. Not chosen: a partner limited to a Location would keep
   data of an erased person for good.
 
@@ -3258,6 +3271,7 @@ Rights stay in one place, a receiver never holds a key that can forge a message,
 - Some receivers cannot verify `v2a` yet and must ask for `v1`.
 - A partner with two clients needs two endpoints, and each counts against the plan's cap (3 or 10).
 - A sandbox shares the production database and its capacity.
+- A slow receiver gets its webhooks more slowly than it could take them with two requests at a time.
 - The delivery history keeps the number of attempts and the last attempt only (time, code, duration), not every attempt. PADR-050
   asks for state and recent deliveries; one row per attempt would multiply the largest table of this part.
 
@@ -3266,6 +3280,7 @@ Rights stay in one place, a receiver never holds a key that can forge a message,
   says nothing about a person.
 - An address in public space that only our network can reach looks public to the check (`docs/status/STAGE17.md`, entry 93).
 - Real data typed into a sandbox by hand is not detected.
+- Three tenants with three slow receivers each can fill pool (c) of one worker process; another tenant then waits up to about 20 seconds.
 
 ### Operational Impact
 The production secret store must exist before webhooks run (one secret per key). An endpoint whose client is disabled sends nothing;
@@ -3284,4 +3299,5 @@ refuses point 5, one line in `src/platform/feed/visibility.ts` limits these entr
 PADR-043 (05c:220-250); PADR-044 (05c:252-277) with PADR-092 (§26); PADR-050 (05d:43-75); PADR-060 (05e:126-163);
 `docs/build/TASKS-M12.md` (owner decisions 2 to 5 and 14; "Needs the owner's yes"); Standard Webhooks, `spec/standard-webhooks.md`
 (github.com/standard-webhooks/standard-webhooks, last changed 2026-11-18); `src/platform/egress`; branch
-`m12-11-feed-visibility`, `src/platform/feed/visibility.ts`.
+`m12-11-feed-visibility`, `src/platform/feed/visibility.ts`; for points 6 to 8 PADR-049 (05d:9-41), `src/platform/webhooks/turn.ts`,
+`test/webhook-slow-receiver.test.ts`.

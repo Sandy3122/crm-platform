@@ -32,3 +32,15 @@ export {
   useRestoreSinks,
 } from './run.ts';
 export { platformNotRestored, platformRestoreSinks } from './sinks.ts';
+export {
+  abandonRestore,
+  readUniteBeforeReopen,
+  type UniteLocationResult,
+  type UniteNotDone,
+  type UniteReadChange,
+  type UniteReadDeps,
+  type UniteReadReport,
+  unfinishedRestores,
+  uniteChangesSinceRestore,
+  uniteReadState,
+} from './unite-read.ts';

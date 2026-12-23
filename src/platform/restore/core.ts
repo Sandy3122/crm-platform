@@ -28,6 +28,8 @@ export type RestoreRefusal =
   | 'tenant_deleted'
   /** the target is not active in maintenance mode */
   | 'not_in_maintenance'
+  /** M12-19: a move from or into a partner's sandbox (made-up records) */
+  | 'sandbox_tenant'
   /** a move onto the source itself */
   | 'same_tenant'
   /** the export id is not a done export of the source tenant (another tenant's id and an unknown one alike) */
@@ -66,6 +68,18 @@ export type RestoreRefusal =
   | 'target_opened'
   /** M12-02a, cancel: the offboarding of the source has begun */
   | 'offboarding_started'
+  /** M12-02b, the Unite read: the target of a move whose load has not finished */
+  | 'move_unfinished'
+  /** M12-02b: the tenant this one names as its source is not marked as moved to it */
+  | 'not_the_source'
+  /** M12-02b: no such unfinished run in this stay in maintenance: nothing to give up */
+  | 'run_not_found'
+  /** M12-02b: a load into this tenant is running, or stopped before its end */
+  | 'restore_unfinished'
+  /** M12-02b: no erasure fingerprint key here, so an erased person could not be told from a new patient */
+  | 'erasure_key_missing'
+  /** M12-02b: the tenant was reopened, or something was restored, while Unite was being read */
+  | 'changed_meanwhile'
   /** a move loaded a row of a record the source erased while the move ran: the marker is not set (PADR-029) */
   | 'source_erased_during_move'
   /** M12-04: people were erased here, but the fingerprint key (or the version of it they were written with) is not configured, so their numbers cannot be recognised */

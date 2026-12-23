@@ -19,8 +19,11 @@ import type { Clock } from '../clock/index.ts';
 import { type Database, sql } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
 import { lifecycleLock } from './lifecycle.ts';
+import type { TenantKind } from './outside.ts';
 
 export interface MoveMark {
+  /** M12-19: a sandbox is never moved and never moved into */
+  kind: TenantKind;
   state: 'provisioning' | 'active' | 'suspended' | 'offboarding' | 'deleted';
   mode: 'normal' | 'maintenance';
   offboardingStep: number | null;
@@ -54,6 +57,7 @@ export async function moveMarkOf(db: Database, tenantId: string): Promise<MoveMa
     tx.db
       .selectFrom('platform.tenant')
       .select([
+        'kind',
         'state',
         'mode',
         'offboarding_step',
@@ -69,6 +73,7 @@ export async function moveMarkOf(db: Database, tenantId: string): Promise<MoveMa
   );
   if (!r) return null;
   return {
+    kind: r.kind,
     state: r.state,
     mode: r.mode,
     offboardingStep: r.offboarding_step,

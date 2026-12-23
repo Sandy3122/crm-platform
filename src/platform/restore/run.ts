@@ -56,7 +56,14 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { type MoveMark, moveMarkOf, NEW_IN_MAINTENANCE } from '../tenancy/moved-out.ts';
-import { markRestored, tenantStateAndMode } from '../tenancy/restore-marker.ts';
+import {
+  beginRestoreRun,
+  markRestored,
+  type RestoreRunMark,
+  stillThisRun,
+  tenantStateAndMode,
+} from '../tenancy/restore-marker.ts';
+import { recordVisitsLoaded } from '../unite/after-restore.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import {
   byDue,
@@ -238,6 +245,11 @@ async function checkTenants(
   const target = r.mode === 'move' ? await tenantStateAndMode(db, r.target) : source;
   if (!source || !target) throw new RestoreRefused('unknown_tenant');
   if (source.state === 'deleted' || target.state === 'deleted') throw new RestoreRefused('tenant_deleted');
+  const to = await moveMarkOf(db, r.target);
+  const from = r.mode === 'move' ? await moveMarkOf(db, r.source) : to;
+  // M12-19: made-up records never go into a clinic, and a clinic's records never into a partner's sandbox
+  if (r.mode === 'move' && (from?.kind !== 'standard' || to?.kind !== 'standard'))
+    throw new RestoreRefused('sandbox_tenant');
   // maintenance exists only while active (M11-08), and the provisioning role marks only an active tenant
   if (target.state !== 'active' || target.mode !== 'maintenance')
     throw new RestoreRefused('not_in_maintenance');
@@ -245,8 +257,6 @@ async function checkTenants(
   // still go out (PADR-098), so it is refused with its own code (M12-02a)
   if (r.mode === 'move' && source.state === 'suspended') throw new RestoreRefused('source_suspended');
   if (r.mode === 'move' && source.mode !== 'maintenance') throw new RestoreRefused('source_live');
-  const to = await moveMarkOf(db, r.target);
-  const from = r.mode === 'move' ? await moveMarkOf(db, r.source) : to;
   if (to?.movedTo)
     throw new RestoreRefused(
       r.mode === 'move' && to.movedTo === r.source && from?.movedTo === r.target
@@ -432,6 +442,9 @@ function parentFirst(rows: Record<string, unknown>[], column: string): Record<st
   return out;
 }
 
+/** the entity types that bring visits Unite may contradict, and the column with the booking's id (M12-02b) */
+const VISITS_OF: Readonly<Record<string, string>> = { bookings: 'id', booking_external_links: 'booking_id' };
+
 const idsIn = (rows: readonly Record<string, unknown>[], columns: readonly string[]): string[] => {
   const ids = new Set<string>();
   for (const r of rows)
@@ -520,6 +533,13 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       discardOutbox,
     });
   }
+  // M12-02b: from here on old records can be in the target. A comparison with Unite made before this is no longer valid
+  let runMark: RestoreRunMark | null = null;
+  if (r.confirm)
+    runMark = await db.withTenant(r.target, async (tx) => {
+      await holdMaintenance(tx, r.target);
+      return beginRestoreRun(tx, { runId: correlationId, exportId: r.exportId, sourceTenantId: r.source });
+    });
   /** the erased records met (ledger record ids); counted, never reported */
   const erasedRecords = new Set<string>();
   /** every id a loaded row names in an erasure-checked column (a move re-checks them against the source at the end) */
@@ -647,6 +667,12 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         if (move)
           for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)]) loadedRefs.add(id);
         written += loaded.inserted;
+        if (loaded.inserted > 0 && runMark) {
+          runMark = await stillThisRun(tx, runMark);
+          const column = VISITS_OF[sink.entity];
+          if (column)
+            await recordVisitsLoaded(tx, runMark, idsIn(keep, [column]), deps.clock.now(), correlationId);
+        }
         const newIds = loaded.ids ?? loaded.changed.map((c) => c.id);
         if (newIds.length > 0) {
           const list = insertedIds.get(sink.entity) ?? [];
@@ -699,7 +725,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const rebuilt: string[] = [];
   let callList: BookingToCall[] | null = null;
   let marked = false;
-  if (r.confirm) {
+  if (runMark) {
     // a move: the source's ledger is read once more after the last batch (the source's ledger cannot be read inside the
     // target's transaction). An id erased in the source while the move ran, already loaded: refused, no marker.
     if (move) {
@@ -752,6 +778,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           : { waiting_not_counted: 1 }),
         ...(move ? { waiting_accepted: r.acceptWaiting ? 1 : 0 } : {}),
       },
+      run: runMark,
       clock: deps.clock,
     });
     // the marker is written only while the target is still active in maintenance

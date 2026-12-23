@@ -341,6 +341,7 @@ describe('isolation', () => {
       },
       clock: rig.clock,
       signal: new AbortController().signal,
+      stopping: new AbortController().signal,
       details: async () => ({
         refType: 'meta_page_request',
         refId: id,
@@ -391,6 +392,7 @@ describe('no request stays pending', () => {
       },
       clock: rig.clock,
       signal: new AbortController().signal,
+      stopping: new AbortController().signal,
       details: async () => ({
         refType: 'meta_page_request',
         refId: id,

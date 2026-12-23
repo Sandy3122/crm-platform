@@ -5,6 +5,7 @@ import { type Clock, systemClock } from '../clock/index.ts';
 import type { Database } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { findPack, insertSeededLocale } from '../locale/index.ts';
+import type { TenantKind } from './outside.ts';
 import { insertStartingPlan } from './plan.ts';
 
 export { type TenantStanding, tenantStandingIn } from './suspension.ts';
@@ -20,6 +21,11 @@ export interface ProvisionInput {
    * provisions, so a repeat hits this table's primary key instead of making a second tenant). Absent: a new uuidv7.
    */
   tenantId?: string;
+  /**
+   * M12-19: 'sandbox' only from tools/ops/create-sandbox.ts; absent everywhere else (signup, create-tenant): a clinic. It can
+   * never be changed afterwards.
+   */
+  kind?: TenantKind;
 }
 
 export interface Provisioned {
@@ -50,7 +56,12 @@ export async function provisionTenant(
   await db.withProvisioner(tenantId, async ({ db: tx }) => {
     await tx
       .insertInto('platform.tenant')
-      .values({ id: tenantId, name: input.name, country_code: input.countryCode })
+      .values({
+        id: tenantId,
+        name: input.name,
+        country_code: input.countryCode,
+        kind: input.kind ?? 'standard',
+      })
       .execute();
     await tx
       .insertInto('platform.location')

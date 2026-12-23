@@ -130,6 +130,21 @@ tags:
       Addresses that are told about changes (PADR-043, 050): ids, codes and versions only, signed by the Standard Webhooks
       specification. A webhook is a nudge; the change feed is the source of truth, so a receiver that missed one reads
       `GET /v1/changes`.
+
+
+      What is sent: a POST with a JSON body `{ type, timestamp, data }`. `data` is the entry as `GET /v1/changes` shows it to the
+      endpoint's service client at the moment of sending; what that client may not see then is not sent. `type` is
+      `<resource_type>.<change_type>`. Changes with the origin `restore`, `migration`, `import` or
+      `parameter_change` are only in the feed.
+
+
+      What the receiver does: verify `webhook-signature` against every key it trusts, answer 2xx within 15 seconds, and ignore a
+      `webhook-id` it has seen, because a delivery can arrive twice. Deliveries can also arrive in another order: keep the newest `version` of a record. A redirect is not followed and counts as a
+      failure. A failed delivery is tried 10 times over about 3 days with the same `webhook-id`. 429, 502, 503 and 504 only slow the
+      endpoint down (`Retry-After` is respected); they do not make it `failing`, but an endpoint that answers nothing else for about 3 days is `paused`. A receiver that needs 5 seconds or more gets one
+      request at a time. 410 turns it off. At most 2 requests at a time and about 5 a second go to one
+      endpoint. While the clinic is suspended or in maintenance nothing is sent; it follows afterwards, and what is older than 30
+      days is left out. After a gap, a pause or a long hold, read the feed from your last cursor.
   - name: Saved views
     description: >
       A name and a filter spec for one entity type, never materialized rows. Running a saved view means calling
@@ -11340,7 +11355,7 @@ components:
         state:
           type: string
           enum: [healthy, failing, paused, disabled]
-          description: '`failing`: the last deliveries failed. `paused`: they failed for about 3 days, nothing new is sent. `disabled`: the receiver answered 410.'
+          description: '`failing`: the last 5 attempts failed; one request at a time is tried until one succeeds. `paused`: they failed for about 3 days, nothing new is sent. `disabled`: the receiver answered 410. The administrators of the tenant are told about each.'
         keys:
           type: array
           minItems: 1
@@ -11773,6 +11788,10 @@ components:
           type: string
           enum: [normal, maintenance]
           description: The session's own tenant is in maintenance (reads work, changes answer 503 tenant_maintenance).
+        tenant_kind:
+          type: string
+          enum: [standard, sandbox]
+          description: The session's own tenant is a clinic (standard) or a partner's sandbox, which holds made-up records and reaches no outside system.
     Problem:
       type: object
       required: [type, title, status, code]
@@ -13962,6 +13981,13 @@ components:
         due_at: { type: [string, 'null'], format: date-time }
         created_at: { type: string, format: date-time }
         resolved_at: { type: [string, 'null'], format: date-time }
+        after_restore:
+          type: string
+          enum: [new, changed, conflict_new, conflict_changed]
+          description: |
+            Present only when the first sync after a restore or move found a change of this booking: nobody was told of this change. `new`: a booking
+            first seen then, with no reminder set up. `changed`: a booking that was cancelled, moved or changed. With
+            `conflict_` in front: the item is also about a change made here that clashed with one made in Unite.
         version: { type: integer }
     UniteAttentionPage:
       type: object

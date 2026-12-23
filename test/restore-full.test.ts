@@ -162,7 +162,13 @@ beforeAll(async () => {
     unitePollKind({
       clock,
       apiFor: () => simulatedUniteApi(sim),
-      applier: createUniteSyncApplier({ clock, registry, bus: runtime.bus, keys: ERASURE_KEYS }),
+      applier: createUniteSyncApplier({
+        clock,
+        registry,
+        bus: runtime.bus,
+        keys: ERASURE_KEYS,
+        followBooking: runtime.workflow.followBooking,
+      }),
       hasPendingWrite: async () => false,
       pacerGapMs: 0,
     }),
@@ -777,7 +783,8 @@ describe('in place: conversations, audit, role assignments, relationships', () =
       (
         await root.query(
           `select id::text, at, actor_type, actor_id::text, action, entity_type, entity_id::text, correlation_id::text, data::text
-             from platform.audit_log where tenant_id = $1 and action <> 'tenant.restored' order by id`,
+             from platform.audit_log where tenant_id = $1
+              and action not in ('tenant.restored', 'tenant.restore_started') order by id`,
           [tenantId],
         )
       ).rows as Record<string, unknown>[];
