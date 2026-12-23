@@ -311,7 +311,7 @@ export async function checkConsent(
     .executeTakeFirst();
   if (!(row?.granted ?? false)) return false;
   // An opt-out stops marketing at once, even if no revocation row was written (criterion k).
-  if (category === 'marketing' && (await isOptedOut(tx, connectionId, contactWaId))) return false;
+  if (category === 'marketing' && (await saidStop(tx, connectionId, contactWaId))) return false;
   return true;
 }
 
@@ -425,7 +425,31 @@ export async function optOut(
     .execute();
 }
 
-/** An opt-in keyword after an opt-out: the flag follows the newest keyword (the consent records themselves are kept). */
+/** The threads of a sender on this connection, and on the tenant's removed ones: a clinic's old numbers (M12-04). */
+const hereOrRemoved = (connectionId: string) =>
+  sql<boolean>`connection_id in (
+    select c.id from inbound.whatsapp_connection c where c.id = ${connectionId} or c.status = 'removed')`;
+
+/**
+ * Did this sender say STOP to the clinic: on this connection, or on one that was removed? A clinic that connects again (the
+ * same number or another one, also after a move) gets a new connection, and a STOP must outlive the old one (M12-04).
+ */
+export async function saidStop(tx: TenantTx, connectionId: string, contactWaId: string): Promise<boolean> {
+  const row = await tx.db
+    .selectFrom('inbound.whatsapp_conversation')
+    .select('id')
+    .where(hereOrRemoved(connectionId))
+    .where('contact_wa_id', '=', contactWaId)
+    .where('opted_out', '=', true)
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * An opt-in keyword after an opt-out: the flag follows the newest keyword (the consent records themselves are kept). On the
+ * removed connections too, or the old STOP would hold for ever.
+ */
 export async function clearOptOut(
   tx: TenantTx,
   connectionId: string,
@@ -435,7 +459,7 @@ export async function clearOptOut(
   await tx.db
     .updateTable('inbound.whatsapp_conversation')
     .set({ opted_out: false, opted_out_at: null, updated_at: clock.now() })
-    .where('connection_id', '=', connectionId)
+    .where(hereOrRemoved(connectionId))
     .where('contact_wa_id', '=', contactWaId)
     .where('opted_out', '=', true)
     .execute();
@@ -520,6 +544,18 @@ export async function threadChannelsOf(
       windowExpiresAt: r.window_expires_at,
       optedOut: r.opted_out,
     });
+  }
+  // a STOP said on a removed connection holds here too (as `saidStop` decides it for a send)
+  const open = [...out.values()].filter((c) => !c.optedOut);
+  if (open.length > 0) {
+    const r = await sql<{ contact_wa_id: string }>`
+      select w.contact_wa_id from inbound.whatsapp_conversation w
+        join inbound.whatsapp_connection c on c.id = w.connection_id
+       where c.status = 'removed' and w.opted_out and w.contact_wa_id = any(${open.map((c) => c.contactWaId)})`.execute(
+      tx.db,
+    );
+    const stopped = new Set(r.rows.map((x) => x.contact_wa_id));
+    for (const c of open) if (stopped.has(c.contactWaId)) c.optedOut = true;
   }
   return out;
 }

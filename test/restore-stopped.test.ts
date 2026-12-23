@@ -16,6 +16,7 @@ import {
   registerRestoreRebuildKinds,
   registerTenantExport,
 } from '../src/app/tenant-export.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { Database, sql } from '../src/platform/db/index.ts';
 import type { ExportManifest } from '../src/platform/export/index.ts';
@@ -42,7 +43,7 @@ import { type RestoreRig, restoreWorlds, type World } from './support/restore-wo
 const clock = new TestClock('2026-12-22T09:00:00Z');
 const runtime = buildRuntime(clock);
 const registry = runtime.registry;
-const catalogue = platformPermissions();
+const catalogue = registerConversationPermissions(platformPermissions());
 const rig = {} as RestoreRig;
 const { world, everyEntity, emptyTarget, maintenance, normal, takeExport, resignManifest } = restoreWorlds(
   rig,
@@ -51,7 +52,13 @@ const { world, everyEntity, emptyTarget, maintenance, normal, takeExport, resign
     registry,
     catalogue,
     keys: testKeys(),
-    permissions: ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view'],
+    permissions: [
+      'export.run',
+      'health_data.view',
+      'sensitive_data.view',
+      'revenue.view',
+      'conversations.view',
+    ],
   },
 );
 const SINKS = checkSinks(RESTORE_SINKS);

@@ -36,6 +36,7 @@ import {
   eraseContact,
   recordConsent,
 } from '../src/modules/contact/index.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
@@ -66,7 +67,7 @@ const DAY = 86_400_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-5011' };
 const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
 // a whole-tenant export carries every field, so it needs export.run AND every field-read right, tenant-wide (isolation review)
-const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view'];
+const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view', 'conversations.view'];
 const ADMIN = [...FULL, 'roles.manage']; // roles.manage is an admin-tier permission (what a suspended tenant admits)
 const EXPECTED_ENTITIES = [
   'contacts',
@@ -100,7 +101,7 @@ const clock = new TestClock('2026-12-22T09:00:00Z'); // 13:00 in Dubai
 const keys: IdentityKeys = testKeys();
 const runtime = buildRuntime(clock);
 const registry = runtime.registry;
-const catalogue = platformPermissions();
+const catalogue = registerConversationPermissions(platformPermissions());
 let seq = 0;
 
 beforeAll(async () => {
@@ -595,7 +596,7 @@ describe('permission export.run, at the route and again when the job runs (PADR-
 
 // ====================================================================================================================
 describe('permissions: a whole-tenant export needs export.run and every field-read right, tenant-wide, by a staff session', () => {
-  it('each of the four missing alone is 403 forbidden and nothing is queued; a Location-scoped grant and a service client are refused too', async () => {
+  it('each of the five missing alone is 403 forbidden and nothing is queued; a Location-scoped grant and a service client are refused too', async () => {
     const w = await world('matrix');
     for (const missing of FULL) {
       const m = await addMember(
@@ -605,7 +606,7 @@ describe('permissions: a whole-tenant export needs export.run and every field-re
       );
       await expectRefusal(await postExport(await m.cookie()), 'forbidden');
     }
-    // all four, but only at one Location: not tenant-wide, so refused
+    // all five, but only at one Location: not tenant-wide, so refused
     const scoped = await addMember(w.tenantId, 'scoped', []);
     await grantPermissions(
       t.db,
@@ -615,7 +616,7 @@ describe('permissions: a whole-tenant export needs export.run and every field-re
       w.tenant.locationIds[0] as string,
     );
     await expectRefusal(await postExport(await scoped.cookie()), 'forbidden');
-    // a service client with all four tenant-wide: refused (the result is handed to a person)
+    // a service client with all five tenant-wide: refused (the result is handed to a person)
     const clientId = `svc-export-matrix-${++seq}`;
     await makeServiceClient(t.db, w.tenantId, clientId, FULL);
     const bearer = { authorization: `Bearer ${await api.token({ tenantId: w.tenantId, clientId })}` };
@@ -628,7 +629,7 @@ describe('permissions: a whole-tenant export needs export.run and every field-re
     expect(await rowsOf(w.tenantId)).toBe(0);
     expect(await queuedOf(w.tenantId)).toBe(0);
 
-    // control: a person with exactly the four is accepted; the same service client is refused on read and on download of it
+    // control: a person with exactly the five is accepted; the same service client is refused on read and on download of it
     const holder = await addMember(w.tenantId, 'matrix-holder', FULL);
     const { id } = await runExport(w, await holder.cookie());
     expect(await rowsOf(w.tenantId)).toBe(1);
@@ -636,8 +637,8 @@ describe('permissions: a whole-tenant export needs export.run and every field-re
     expect(
       (await fetch(`${api.base}/v1/exports/${id}/files/contacts.jsonl`, { headers: bearer })).status,
     ).toBe(403);
-    // a person without one field right cannot download what another person exported; one with all four can
-    const partial = await addMember(w.tenantId, 'matrix-partial', FULL.slice(0, 3));
+    // a person without one field right cannot download what another person exported; one with all five can
+    const partial = await addMember(w.tenantId, 'matrix-partial', FULL.slice(0, 4));
     expect((await download(await partial.cookie(), id, 'contacts.jsonl')).status).toBe(403);
     const full = await addMember(w.tenantId, 'matrix-full', FULL);
     expect((await download(await full.cookie(), id, 'contacts.jsonl')).status).toBe(200);

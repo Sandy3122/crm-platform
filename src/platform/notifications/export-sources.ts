@@ -199,7 +199,7 @@ function typeLocationSink(): RestoreSink {
 export const notificationRestoreSinks: readonly RestoreSink[] = [
   typeSink(),
   typeLocationSink(),
-  // a flag names a WhatsApp conversation. Until M12-04 loads those, a move counts the flags as missing a reference
+  // a flag names a WhatsApp conversation: loaded before it (stage 6, M12-04)
   tableSink(src('notification_duplicate_flags'), {
     stage: 8,
     skipAnyConflict: true,

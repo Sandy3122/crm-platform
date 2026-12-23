@@ -22,6 +22,7 @@ import { offboardingOutsideSteps } from '../src/app/offboarding.ts';
 import { assertResumable } from '../src/app/provision.ts';
 import { EXPORT_SOURCES, registerTenantExport } from '../src/app/tenant-export.ts';
 import { createContact } from '../src/modules/contact/index.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import {
   EXPORT_FORMAT_VERSION,
@@ -68,6 +69,7 @@ import {
 } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
+import { registerClient } from './support/service-client.ts';
 
 /** FROZEN: what an export of format 1 holds. Never add to it: what joins later goes into EXPORTED_SINCE. */
 const FORMAT_ONE = [
@@ -110,7 +112,7 @@ const FORMAT_ONE = [
 const FORMAT_ONE_COLUMNS = 327;
 const DAY = 86_400_000;
 const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
-const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view'];
+const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view', 'conversations.view'];
 const ADMIN = [...FULL, 'roles.manage'];
 const SECRET = 'test-app-secret-offboarding-not-real';
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1414' };
@@ -124,7 +126,7 @@ const clock = new TestClock('2026-12-22T09:00:00Z');
 const keys: IdentityKeys = testKeys();
 const runtime = buildRuntime(clock);
 const registry = runtime.registry;
-const catalogue = platformPermissions();
+const catalogue = registerConversationPermissions(platformPermissions());
 const secrets = new InMemorySecretStore();
 let seq = 0;
 
@@ -224,6 +226,7 @@ async function toStepFour(
   const { exportId } = await exportForOffboarding(t.db, {
     ...actor,
     adminMembershipId: admin.membershipId,
+    permissions: catalogue,
     registry,
   });
   await drain();
@@ -305,12 +308,23 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
     const tenant = await makeTenant(t.db, `Offboard order ${++seq}`, 'AE');
     const actor = { tenantId: tenant.tenantId, ...OPS, clock };
     const admin = await addMember(tenant.tenantId, 'order-admin', ADMIN);
-    const del = () => deleteTenant(t.db, { ...actor, files, outside: outside(), acceptNotExported: true });
+    const del = () =>
+      deleteTenant(t.db, {
+        ...actor,
+        files,
+        outside: outside(),
+        acceptNotExported: NOT_EXPORTED.map((c) => c.code),
+      });
 
     expect(await refusal(freezeTenant(t.db, actor))).toBe('out_of_order');
     expect(
       await refusal(
-        exportForOffboarding(t.db, { ...actor, adminMembershipId: admin.membershipId, registry }),
+        exportForOffboarding(t.db, {
+          ...actor,
+          adminMembershipId: admin.membershipId,
+          permissions: catalogue,
+          registry,
+        }),
       ),
     ).toBe('out_of_order');
     expect(await refusal(confirmReceipt(t.db, { ...actor, sha256: '0'.repeat(64) }))).toBe('out_of_order');
@@ -324,6 +338,7 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
     const { exportId } = await exportForOffboarding(t.db, {
       ...actor,
       adminMembershipId: admin.membershipId,
+      permissions: catalogue,
       registry,
     });
     // the export is not written yet: the confirmation waits for it
@@ -417,9 +432,28 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
   });
 
   it('M12-02a: a tenant that was moved out goes through all five steps from maintenance: the export is written and downloaded, and it ends as a tombstone', async () => {
-    const { tenantId } = await makeTenant(t.db, `Offboard moved ${++seq}`, 'AE');
+    const tenant = await makeTenant(t.db, `Offboard moved ${++seq}`, 'AE');
+    const { tenantId } = tenant;
     const other = await makeTenant(t.db, `Offboard moved to ${++seq}`, 'AE');
     const admin = await addMember(tenantId, 'moved-admin', ADMIN);
+    // its webhooks go with it (M12-14)
+    const client = await registerClient(t.db, tenant, { permissions: ['webhooks.manage'] });
+    const endpoint = uuidv7();
+    await root.query(
+      `insert into platform.webhook_endpoint
+         (tenant_id, id, service_client_id, name, url, host, signature_scheme, state_changed_at, created_at, updated_at)
+       values ($1, $2, $3, 'n', 'https://hooks.example.com/', 'hooks.example.com', 'v2a', $4, $4, $4)`,
+      [tenantId, endpoint, client.id, clock.now()],
+    );
+    await root.query(
+      `insert into platform.webhook_subscription (tenant_id, endpoint_id, resource_type, change_type) values ($1, $2, 'contact', 'updated')`,
+      [tenantId, endpoint],
+    );
+    await root.query(
+      `insert into platform.webhook_delivery (tenant_id, id, endpoint_id, kind, next_attempt_at, created_at) values ($1, $2, $3, 'ping', $4, $4)`,
+      [tenantId, uuidv7(), endpoint, clock.now()],
+    );
+    expect(await rowsByTable(tenantId)).toMatchObject({ 'platform.webhook_delivery': 1 });
     await root.query(
       "update platform.tenant set mode = 'maintenance', maintenance_since = $1 where id = $2",
       [clock.now(), tenantId],
@@ -454,7 +488,14 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
     expect(await refusal(freezeTenant(t.db, { tenantId, ...OPS, clock }))).toBe('out_of_order');
     const { waitUntil } = await toStepFour(tenantId, admin); // steps 1 to 4, the export written by the worker
     expect(await row()).toMatchObject({ state: 'offboarding', mode: 'normal', offboarding_step: 4 });
-    const del = { tenantId, ...OPS, clock, files, outside: outside(), acceptNotExported: true };
+    const del = {
+      tenantId,
+      ...OPS,
+      clock,
+      files,
+      outside: outside(),
+      acceptNotExported: NOT_EXPORTED.map((c) => c.code),
+    };
     expect(await refusal(deleteTenant(t.db, del))).toBe('waiting_period');
     clock.advance(waitUntil.getTime() - clock.now().getTime() + 1000);
     await deleteTenant(t.db, del);
@@ -512,6 +553,7 @@ describe('while offboarding: an admin reads and downloads the export, and nothin
     const { exportId } = await exportForOffboarding(t.db, {
       ...actor,
       adminMembershipId: admin.membershipId,
+      permissions: catalogue,
       registry,
     });
     await drain();
@@ -678,8 +720,15 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
   it('refused without the acceptance of what the export does not carry, and nothing is deleted (M11-18)', async () => {
     const rows = await rowsByTable(A);
     const stored = await files.list(A, '');
-    expect(await refusal(deleteTenant(t.db, { tenantId: A, ...OPS, clock, files, outside: outside() }))).toBe(
+    const del = { tenantId: A, ...OPS, clock, files, outside: outside() };
+    const all = NOT_EXPORTED.map((c) => c.code);
+    // every code by name: none, all but one, and one that is not on the list are each refused
+    expect(await refusal(deleteTenant(t.db, del))).toBe('export_incomplete');
+    expect(await refusal(deleteTenant(t.db, { ...del, acceptNotExported: all.slice(1) }))).toBe(
       'export_incomplete',
+    );
+    expect(await refusal(deleteTenant(t.db, { ...del, acceptNotExported: [...all, 'everything'] }))).toBe(
+      'not_exported_unknown',
     );
     expect(await rowsByTable(A)).toEqual(rows);
     expect(await files.list(A, '')).toEqual(stored);
@@ -711,7 +760,11 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
   it('a crash after some tables, then a re-run: the tenant is a tombstone with only the kept rows', async () => {
     const actor = { tenantId: A, ...OPS, clock, files, outside: outside() };
     await expect(
-      deleteTenant(t.db, { ...actor, faultAfterTables: 40, acceptNotExported: true }),
+      deleteTenant(t.db, {
+        ...actor,
+        faultAfterTables: 40,
+        acceptNotExported: NOT_EXPORTED.map((c) => c.code),
+      }),
     ).rejects.toThrow('injected fault');
     const half = await rowsByTable(A);
     expect(keptOnly(half).length).toBeGreaterThan(0); // really half way: rows are left
@@ -862,7 +915,7 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
 describe('what the export does not carry is named (M11-18)', () => {
   it('an export of format 1 the clinic confirmed: the deletion names what joined later, asks for it, and still knows it after the export row is gone (M12-03)', async () => {
     const joined = EXPORTED_SINCE.map((c) => c.code);
-    expect(joined).toEqual(['workflows', 'webhook_endpoints']);
+    expect(joined).toEqual(['workflows', 'webhook_endpoints', 'messages', 'messaging_choices']);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
     await toStepFour(today.tenantId, await addMember(today.tenantId, 'format-two', ADMIN));
@@ -885,7 +938,7 @@ describe('what the export does not carry is named (M11-18)', () => {
       await expect(
         deleteTenant(t.db, {
           ...del,
-          acceptNotExported: true,
+          acceptNotExported: joined,
           faultAfterTables: await t.db.withDeleter(
             tenantId,
             async (tx) => (await deletionOrder(tx)).length - 1,
@@ -902,7 +955,9 @@ describe('what the export does not carry is named (M11-18)', () => {
       [tenantId],
     );
     expect(started.rows[0].data).toMatchObject({ export_format: 1, accepted_not_exported: joined });
-    expect((await deleteTenant(t.db, { ...del, acceptNotExported: true })).alreadyDeleted).toBe(false);
+    expect(
+      (await deleteTenant(t.db, { ...del, acceptNotExported: await codes(tenantId) })).alreadyDeleted,
+    ).toBe(false);
   });
 
   it('whatever joins the export is recorded with its format: the tables of format 1 and EXPORTED_SINCE are all it carries', () => {
@@ -919,7 +974,7 @@ describe('what the export does not carry is named (M11-18)', () => {
         ),
       ]),
     );
-    expect(perFormat).toEqual({ 2: 12 });
+    expect(perFormat).toEqual({ 2: 12, 3: 8 });
     expect(Math.max(...EXPORTED_SINCE.map((c) => c.since))).toBe(EXPORT_FORMAT_VERSION);
     const carried = EXPORT_SOURCES.flatMap((s) => (s.columns ?? []).map((c) => `${s.table}.${c}`));
     for (const c of EXPORTED_SINCE.flatMap((x) => [...(x.columns ?? [])])) expect(carried).toContain(c);

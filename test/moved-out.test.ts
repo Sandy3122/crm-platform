@@ -32,7 +32,7 @@ import { publishWorkflow } from '../src/platform/automation/engine.ts';
 import { createBooking } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
-import { requestExport } from '../src/platform/export/index.ts';
+import { EXPORT_FORMAT_VERSION, notExportedIn, requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -200,6 +200,7 @@ async function world(label: string): Promise<World> {
     'health_data.view',
     'sensitive_data.view',
     'revenue.view',
+    'conversations.view',
   ]);
   const channel = createSimulatedChannel({ clock });
   const { connection, routeId } = await t.db.withConnector(tenantId, async (tx) => {
@@ -1046,7 +1047,16 @@ describe('the old clinic is given up only when the new one holds everything and 
     await set(
       "state = 'offboarding', mode = 'normal', offboarding_step = 4, offboarding_wait_until = '2026-01-01'",
     );
-    out.push(await codeOf(deleteTenant(t.db, { ...a, files, outside: [], acceptNotExported: true })));
+    out.push(
+      await codeOf(
+        deleteTenant(t.db, {
+          ...a,
+          files,
+          outside: [],
+          acceptNotExported: notExportedIn(EXPORT_FORMAT_VERSION).map((c) => c.code),
+        }),
+      ),
+    );
     await set(
       "state = 'active', mode = 'maintenance', offboarding_step = null, offboarding_wait_until = null",
     );
@@ -1092,7 +1102,7 @@ describe('the old clinic is given up only when the new one holds everything and 
           clock,
           files,
           outside: [],
-          acceptNotExported: true,
+          acceptNotExported: notExportedIn(EXPORT_FORMAT_VERSION).map((c) => c.code),
         }),
       ),
     ).toBe('out_of_order');

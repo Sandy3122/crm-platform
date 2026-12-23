@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (334 KB, 3304 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (338 KB, 3332 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1370,15 +1370,15 @@
     - 3207: Sources (read 2026-12-23)
   - 3211: 34. PADR-099 — Partner API choices of M12: the sandbox mark, webhook signature `v2a`, an endpoint belongs to one service client, HTTPS on po
     - 3218: Decision
-    - 3246: Problem/Context
-    - 3251: Alternatives
-    - 3267: Reason
-    - 3270: Trade-offs
-    - 3278: Risks
-    - 3285: Operational Impact
-    - 3289: Security/Scalability Impact
-    - 3293: Future Migration Path
-    - 3298: Sources (read 2026-12-23)
+    - 3260: Problem/Context
+    - 3265: Alternatives
+    - 3285: Reason
+    - 3288: Trade-offs
+    - 3298: Risks
+    - 3311: Operational Impact
+    - 3317: Security/Scalability Impact
+    - 3321: Future Migration Path
+    - 3326: Sources (read 2026-12-23)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

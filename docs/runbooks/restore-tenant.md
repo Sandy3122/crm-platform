@@ -6,6 +6,8 @@ changed or deleted. They send no message and start no automation (workflows are 
 
 ## 1. Before you start
 
+- **No real clinic is moved before M12-02f is done.** Until then the new tenant does not know whom the old clinic erased, and a later Unite
+  poll, lead or import can bring such a person back.
 - A finished export of the clinic (its id), the tenant id, your operator handle and the ticket (`OPS-1234`). Run on an
   operations host with the API's `CRM_DB_*` and file storage settings.
 - Stop what caused the damage first. Then put the clinic in maintenance (for a move: both the old and the new tenant). A
@@ -28,6 +30,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - **A move closes the old clinic for good.** Before anything is written in the new tenant, the old one is marked as moved
   out: it can no longer be reopened or suspended, only offboarded, and its reminders and unsent messages for coming visits
   are ended. So the two tenants can never both send. If the run stops, nobody sends: run it again.
+- **Give the new tenant's Location a name that no Location of the old clinic has** (`load_failed`, step 2), for example with "new" behind it.
 - **The new tenant must be new and empty** (`target_not_new`): made for this move, put in maintenance once, never opened, no
   records, no WhatsApp or Meta connection, no published workflow and no person besides its first admin. If you see this, check `--to` first: it may be another clinic. Nothing was changed.
 - The new tenant cannot be opened before the move says "Done" (`move_unfinished`): until then it holds only a part of the clinic.
@@ -66,6 +69,36 @@ Without `--confirm` it checks everything and prints how many records it would lo
   a new sync time and "approved", messages with that template do not go out: check it, and call patients whose reminder was due in that time.
 - After a move the clinic has **no WhatsApp templates** until its number is connected again. Then it sets the purpose of each template;
   until that is done, messages with that template are not sent.
+- **Messages and threads** come back as history: nothing is sent and the 24-hour WhatsApp window is closed after a move. More `CHECK` lists:
+  - messages that were still waiting: they were NOT sent and will not be. The clinic tells the patient another way if it still matters;
+  - messages with an unknown outcome: they may have arrived. Never sent again from here; ask the patient if it matters;
+  - senders with a STOP in the export and none here: the STOP was kept. Nothing to do, unless the patient says they want messages again.
+  Pictures and voice notes are not in an export: those messages come back without a text.
+- After a move the old WhatsApp number stays as a removed connection that only holds the history. Connect the number again as a new one. Whoever
+  said STOP on the old number still gets no marketing.
+- **Received but not yet processed.** Every run prints how many messages and leads the clinic had received and not processed when the export was
+  made. They are not in it, and one may be a STOP. A move refuses to load (`messages_waiting`) until you add `--accept-waiting-left-behind`.
+  Better: let the old clinic process them first and make a new export. "Not known" means an older export that did not count them.
+- **Erased people:** the run prints how many records it left out because their sender was erased. Together with the loaded ones they fit the export.
+- `export_too_large`: more than 500,000 rows, or more than 400 MB of files. Do the dry run **before** you start the maintenance: it says this first. Use a host with about 3 GB of
+  memory per million rows and 5 GB per 1,000 MB of files, and run
+  `NODE_OPTIONS=--max-old-space-size=<MB> npm run ops:restore-tenant -- ... --max-rows <n> --max-mb <n>`. One file above about 530 MB cannot be
+  loaded at all: ask a developer.
+- `load_failed` with `23505` for `locations`, `tag_definitions` or `custom_field_definitions`: this tenant already has one with the same name or
+  code, under another id. In a move it is mostly the Location the new tenant was made with. Make another new tenant whose Locations have
+  names the old clinic does not use, and move into that one. The dry run says it too. Nothing was closed or loaded; the same goes for the
+  two key codes below when they come at the start. Any other `load_failed` comes from a batch: rows may be loaded.
+- `fingerprint_key_missing`: this clinic, or the old clinic of a move, erased people, and the host does not have the key that recognises their numbers
+  (`CRM_ERASURE_FINGERPRINT_KEY`, the same as the API's). Set it and run the same command again. Never use another key.
+- `fingerprint_key_wrong`: the key on this host is not the one that made this clinic's fingerprints. Nothing was loaded with it. Set the right key.
+  An erasure from before the check existed (M12-04) looks the same. Those exist only in development and staging. There:
+  1. Compare the key with the API's of the same environment. If it differs, set the API's key and run again.
+  2. If it is the same, the clinic has an erasure without a check. It cannot be repaired: use another test clinic, or build the test
+     database again (`npm run setup:dev` on an empty database).
+  3. In production, stop and ask a developer. Load nothing.
+  **Never add a check row by hand**, in any environment: it would say that a key was proven when nobody proved it, and erased people would come back.
+- People erased before fingerprints existed are known only by their contact id, not by their number: a thread without a contact can come back. Check by hand
+  when the clinic had such erasures.
 - `this export does not hold`: the export was made before the system exported these. Nothing of them was loaded.
 
 ## 2b. Read Unite once (patient safety: do not skip)
@@ -102,6 +135,7 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
   What it loaded stays, so load a good export after it if you have one. Then run `read-unite`: every earlier read no longer counts.
   The first load of a **move** cannot be given up: run the move again, or cancel it.
 - It covers visits from 30 days ago to 365 days ahead. Visits later than that stay on the call list only.
+- `fingerprint_key_missing` and `fingerprint_key_wrong`: as for the load (step 2), for this clinic or, after a move, the old one. Unite was not asked.
 - After a move it recognises people who were erased in the old clinic only when this read sees their mobile. Until M12-02f is built, a
   later appointment, lead sweep or import can bring an erased person back in the new clinic: **no move of a real clinic before that.**
 

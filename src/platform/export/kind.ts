@@ -24,6 +24,7 @@ import {
 } from '../work/index.ts';
 import {
   checkSources,
+  countWaiting,
   EXPORT_FORMAT,
   EXPORT_FORMAT_VERSION,
   EXPORT_PERMISSIONS,
@@ -258,6 +259,7 @@ export function tenantExportKind(opts: {
         async (tx) =>
           (await sql<{ v: number }>`select platform.schema_version() as v`.execute(tx.db)).rows[0]?.v ?? 0,
       );
+      const waiting = await ctx.inTenant(countWaiting);
       const manifest: ExportManifest = {
         format: EXPORT_FORMAT,
         format_version: EXPORT_FORMAT_VERSION,
@@ -265,6 +267,7 @@ export function tenantExportKind(opts: {
         export_id: exportId,
         generated_at: ctx.clock.now().toISOString(),
         files: written,
+        waiting,
       };
       const manifestText = JSON.stringify(manifest);
       await files.put(tenantId, `${prefix}${MANIFEST_NAME}`, Buffer.from(manifestText, 'utf8'));

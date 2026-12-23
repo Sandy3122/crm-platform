@@ -17,6 +17,12 @@ const WHAT: Readonly<Record<string, string>> = {
     'permissions the export gives a role and the role does not have here. Nothing was added, so nobody got more access. Compare each role with the clinic and add what is really missing',
   task_overdue_not_raised:
     'Tasks already overdue at the load: no alert and no workflow starts for them here. An alert may already have gone out before (in a move: in the old clinic). Somebody must look at each one',
+  messages_not_sent:
+    'WhatsApp messages that were still waiting in the export. They were NOT sent and will not be: tell the patient another way if it still matters',
+  messages_outcome_unknown:
+    'WhatsApp messages that were being sent at the export: nobody knows whether they arrived. Never sent again from here',
+  opt_out_kept:
+    'WhatsApp senders with two different answers: a STOP in the export and none here. The STOP is kept (ids of the sender rows)',
 };
 
 export function checkLines(attention: Readonly<Record<string, RestoreAttention>>): string[] {

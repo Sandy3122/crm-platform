@@ -47,6 +47,7 @@ import { registerRestoreRebuildKinds, registerTenantRestore } from '../../src/ap
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
+import { waitingLine } from '../../src/platform/export/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import {
@@ -55,6 +56,8 @@ import {
   cancelMove,
   checkLines,
   moveTenant,
+  RESTORE_MAX_BYTES,
+  RESTORE_MAX_ROWS,
   RestoreRefused,
   type RestoreReport,
   readUniteBeforeReopen,
@@ -64,13 +67,15 @@ import {
   unfinishedRestores,
   uniteChangesSinceRestore,
 } from '../../src/platform/restore/index.ts';
+import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
 import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
 
 const USAGE =
   'usage: node tools/ops/restore-tenant.ts restore --tenant <uuid> --export <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
-  '       node tools/ops/restore-tenant.ts move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
+  '       node tools/ops/restore-tenant.ts move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref> [--accept-waiting-left-behind] [--confirm]\n' +
+  '       (restore and move: [--max-rows <n>] [--max-mb <n>], with more memory for Node)\n' +
   '       node tools/ops/restore-tenant.ts cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts read-unite --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts unite-changes --tenant <uuid> --operator <handle> --ticket <ref>\n' +
@@ -93,6 +98,9 @@ let args: {
   operator?: string;
   ticket?: string;
   confirm?: boolean;
+  'max-rows'?: string;
+  'max-mb'?: string;
+  'accept-waiting-left-behind'?: boolean;
 };
 try {
   ({ values: args, positionals } = parseArgs({
@@ -105,6 +113,9 @@ try {
       operator: { type: 'string' },
       ticket: { type: 'string' },
       confirm: { type: 'boolean', default: false },
+      'max-rows': { type: 'string' },
+      'max-mb': { type: 'string' },
+      'accept-waiting-left-behind': { type: 'boolean', default: false },
     },
     strict: true,
     allowPositionals: true,
@@ -135,6 +146,13 @@ if (
 if (!args.operator || !args.ticket || !CODE.test(args.operator) || !CODE.test(args.ticket))
   fail('--operator and --ticket are required: short codes (letters, digits, . _ : -)');
 
+const maxRows = args['max-rows'] === undefined ? undefined : Number(args['max-rows']);
+if (maxRows !== undefined && (!Number.isSafeInteger(maxRows) || maxRows < 1))
+  fail('--max-rows is a whole number of rows');
+const maxMb = args['max-mb'] === undefined ? undefined : Number(args['max-mb']);
+if (maxMb !== undefined && (!Number.isSafeInteger(maxMb) || maxMb < 1))
+  fail('--max-mb is a whole number of MB');
+
 /** What to do about a refusal, in plain words. */
 const HINTS: Readonly<Record<string, string>> = {
   source_suspended:
@@ -158,6 +176,15 @@ const HINTS: Readonly<Record<string, string>> = {
   target_not_new:
     'A clinic moves only into a new, empty tenant that was never opened since it was put in maintenance. Check --to: it may be another clinic. Make a new tenant and use that one.',
   wrong_way_round: '--from is the old clinic and --to the new tenant. Here they are the other way round.',
+  fingerprint_key_missing:
+    'This clinic or the old clinic erased people, and the key that recognises their numbers is not set here. Run the command with the settings of the API.',
+  fingerprint_key_wrong:
+    'This clinic or the old clinic erased people, and the key set here is not proven to be the one that recognises their numbers. Use the key of the API. If it is the same key, somebody was erased before release M12-04: ask a developer.',
+  export_too_large: `This export has more than ${maxRows ?? RESTORE_MAX_ROWS} rows, or its files more than ${maxMb ?? RESTORE_MAX_BYTES / 1_000_000} MB. The command holds all of it in memory. Nothing was read or changed. Use a host with enough memory (about 3 GB per million rows, and 5 GB per 1,000 MB), give it to Node and raise the limit: NODE_OPTIONS=--max-old-space-size=<MB> ... --max-rows <n> --max-mb <n>. A single file above about 530 MB cannot be loaded at all: ask a developer.`,
+  messages_waiting:
+    'The clinic had messages or leads that were not processed yet when the export was made (or this export did not count them). They are not in it, and one may be a STOP. Run the command without --confirm to see how many. Better: let the old clinic process them and make a new export. Or add --accept-waiting-left-behind.',
+  load_failed:
+    'The database refused rows of the type named above. 23505 for locations, tag_definitions or custom_field_definitions: this tenant already has one with the same name or code under another id. For a move, make another new tenant whose Locations have other names, and move into that one. Anything else: ask a developer.',
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
   move_unfinished:
     'The move into this tenant has not finished, so it stays closed. It cannot be abandoned: run it again, or cancel it (cancel-move). To read Unite, finish the move first.',
@@ -322,8 +349,12 @@ function print(r: RestoreReport): void {
     const extra = r.dryRun
       ? ''
       : `, ${r.alreadyPresent[entity] ?? 0} already there, ${r.leftOut[entity] ?? 0} left out, ${r.missingReferences[entity] ?? 0} missing a reference`;
-    console.log(`${entity}: ${n} ${r.dryRun ? 'to load' : 'loaded'}${extra}`);
+    const erased = r.leftOutErased[entity] ?? 0;
+    console.log(
+      `${entity}: ${n} ${r.dryRun ? 'to load' : 'loaded'}${extra}${erased > 0 ? `, ${erased} left out (erased people)` : ''}`,
+    );
   }
+  console.log(waitingLine(r.waiting));
   console.log(`erased people skipped: ${r.skippedErasedIds}`);
   for (const [entity, why] of Object.entries(r.notRestored))
     console.log(
@@ -349,7 +380,9 @@ const clock = systemClock;
 const runtime = buildRuntime(clock);
 const registry = runtime.registry;
 registerRestoreRebuildKinds(registry);
-registerTenantRestore();
+registerTenantRestore(
+  config.retention.fingerprintRootKey ? fingerprintKeys(config.retention.fingerprintRootKey) : undefined,
+);
 const deps = { db, clock, registry, files: filesFromConfig(config) };
 const unite = uniteReadDeps({
   db,
@@ -365,6 +398,8 @@ const actor = {
   confirm: args.confirm === true,
   operator: args.operator as string,
   ticket: args.ticket as string,
+  ...(maxRows !== undefined ? { maxRows } : {}),
+  ...(maxMb !== undefined ? { maxBytes: maxMb * 1_000_000 } : {}),
 };
 try {
   if (command === 'cancel-move') await runCancel();
@@ -395,6 +430,7 @@ try {
             fromTenantId: args.from as string,
             exportId: args.export as string,
             toTenantId: args.to as string,
+            acceptWaiting: args['accept-waiting-left-behind'] === true,
           });
     print(report);
     if (report.dryRun) console.log('Dry run: nothing changed. Run again with --confirm to load.');

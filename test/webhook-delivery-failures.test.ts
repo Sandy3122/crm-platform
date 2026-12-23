@@ -173,7 +173,7 @@ describe('three days', () => {
     const hours = ((times.at(-1) as number) - (times[0] as number)) / HOUR;
     expect(hours).toBeGreaterThan(60);
     expect(hours).toBeLessThan(93);
-    expect(times.length).toBeGreaterThanOrEqual(9); // paused at 72 h or at the tenth, whichever is first
+    expect(times.length).toBeGreaterThanOrEqual(9); // at the tenth, or before it after the longest time ten can take
     expect(new Set(one.hits.map((h) => h.headers['webhook-id'])).size).toBe(1);
     expect((await rig.deliveries(s.tenant, e.id)).map((d) => d.state)).toEqual(['dead']);
     await rig.change(s);

@@ -64,7 +64,7 @@ import { sql, type TenantTx, type Updateable } from '../db/index.ts';
 import type { MessageAttemptStatus, MessageAttemptTable } from '../db/schema.ts';
 import { ProblemError } from '../http/problems.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { canSendTemplate, getConversation, getTemplate, isWindowOpen } from '../inbound/index.ts';
+import { canSendTemplate, getConversation, getTemplate, isWindowOpen, saidStop } from '../inbound/index.ts';
 import { tryLockSender } from '../inbound/raw-messages.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
 import { SANDBOX_TENANT, tenantKindIn } from '../tenancy/outside.ts';
@@ -428,7 +428,8 @@ async function check(
           ? 'none'
           : null;
   // a STOP (the Conversation's opt-out flag) stops marketing at once; it does not stop reminders or replies
-  if (consentCategory === 'marketing' && conversation?.optedOut) return { ok: false, code: 'opted_out' };
+  if (consentCategory === 'marketing' && (await saidStop(tx, a.connectionId, a.senderKey)))
+    return { ok: false, code: 'opted_out' };
   if (consentCategory !== null) {
     const allowed = await deps.consent.canSend(tx, {
       ...(a.contactPointId !== undefined ? { contactPointId: a.contactPointId } : {}),

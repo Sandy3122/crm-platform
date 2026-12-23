@@ -24,6 +24,9 @@ export interface WebhookDeliveryAlert {
   fanOutFailed(info: { tenantId: string; workItemId: string; errorCode: string; dead: boolean }): void;
   /** a sender ended in the dead letters; the hourly pass brings it back */
   senderDied(info: { tenantId: string; workItemId: string; errorCode: string }): void;
+  /** deliveries older than 30 days, and rows of deleted endpoints, were removed */
+  purged(info: { tenantId: string; workItemId: string; count: number }): void;
+  purgeDied(info: { tenantId: string; workItemId: string; errorCode: string }): void;
 }
 
 const outcomeOf = (a: Attempt): string =>
@@ -34,6 +37,8 @@ export function webhookDeliveryAlert(logger: Logger, metrics: MetricsRegistry): 
   const notices = metrics.counter('webhook_notices_total', ['kind']);
   const faults = metrics.counter('webhook_delivery_faults_total', ['kind']);
   const died = metrics.counter('webhook_sender_dead_letter_total');
+  const purged = metrics.counter('webhook_rows_purged_total');
+  const purgeDead = metrics.counter('webhook_purge_dead_letter_total');
   const line = ({ tenantId, endpointId }: At) => logger.with({ tenantId, correlationId: endpointId });
   const endpoint = ({ endpointId }: At) => ({ ref_type: 'webhook_endpoint', ref_id: endpointId });
   return {
@@ -67,6 +72,23 @@ export function webhookDeliveryAlert(logger: Logger, metrics: MetricsRegistry): 
     senderDied({ tenantId, workItemId, errorCode }) {
       died.inc();
       logger.with({ tenantId, correlationId: workItemId }).error('webhook.sender_dead_lettered', {
+        ref_type: 'work_item',
+        ref_id: workItemId,
+        error_code: errorCode,
+      });
+    },
+    purged({ tenantId, workItemId, count }) {
+      purged.inc({}, count);
+      logger.with({ tenantId, correlationId: workItemId }).info('webhook.purged', {
+        count,
+        ref_type: 'tenant',
+        ref_id: tenantId,
+        reason_code: 'feed_retention',
+      });
+    },
+    purgeDied({ tenantId, workItemId, errorCode }) {
+      purgeDead.inc();
+      logger.with({ tenantId, correlationId: workItemId }).error('webhook.purge_dead_lettered', {
         ref_type: 'work_item',
         ref_id: workItemId,
         error_code: errorCode,

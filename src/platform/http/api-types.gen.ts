@@ -2839,7 +2839,7 @@ export interface paths {
         put?: never;
         /**
          * Start a tenant export
-         * @description Needs a staff session holding, tenant-wide, `export.run`, `health_data.view`, `sensitive_data.view` and `revenue.view` (the files carry every field); otherwise 403 `forbidden`, as for a service client. The caller's own tenant only. The plan's `exports_per_day` (a cap per UTC day) is checked first: past it the answer is 403 `plan_limit_reached` with errors[] field `exports_per_day`, and nothing is queued. The export runs in the background; follow it with `GET /v1/exports/{id}`. When it is handed over, the requester must still hold all four; otherwise it ends `failed` with `permission_revoked`. The files of an export that ends `failed` are removed. Allowed for a tenant admin while the tenant is suspended. 503 `database_unavailable` when this deployment has no file store. A repeat with the same `Idempotency-Key` returns the first answer. Audited (`export.requested`).
+         * @description Needs a staff session holding, tenant-wide, `export.run`, `health_data.view`, `sensitive_data.view`, `revenue.view` and `conversations.view` (the files carry every field and the message texts); otherwise 403 `forbidden`, as for a service client. The caller's own tenant only. The plan's `exports_per_day` (a cap per UTC day) is checked first: past it the answer is 403 `plan_limit_reached` with errors[] field `exports_per_day`, and nothing is queued. The export runs in the background; follow it with `GET /v1/exports/{id}`. When it is handed over, the requester must still hold all five; otherwise it ends `failed` with `permission_revoked`. The files of an export that ends `failed` are removed. Allowed for a tenant admin while the tenant is suspended. 503 `database_unavailable` when this deployment has no file store. A repeat with the same `Idempotency-Key` returns the first answer. Audited (`export.requested`).
          */
         post: operations["requestTenantExport"];
         delete?: never;
@@ -2877,7 +2877,7 @@ export interface paths {
         };
         /**
          * Download one file of a finished tenant export
-         * @description Needs the same four permissions as starting an export, tenant-wide, and a staff session. `name` is `manifest.json` (served from the stored manifest, as `GET /v1/exports/{id}` shows it) or a file the manifest lists (`<entity>.jsonl`); any other name, an export that is not `done`, an unknown id and another tenant's id all answer the same 404. The file's SHA-256 is checked against the manifest before it is sent. Served as an attachment, never cached. 503 `database_unavailable` when this deployment has no file store. Audited (`export.downloaded`).
+         * @description Needs the same five permissions as starting an export, tenant-wide, and a staff session. `name` is `manifest.json` (served from the stored manifest, as `GET /v1/exports/{id}` shows it) or a file the manifest lists (`<entity>.jsonl`); any other name, an export that is not `done`, an unknown id and another tenant's id all answer the same 404. The file's SHA-256 is checked against the manifest before it is sent. Served as an attachment, never cached. 503 `database_unavailable` when this deployment has no file store. Audited (`export.downloaded`).
          */
         get: operations["downloadTenantExportFile"];
         put?: never;
@@ -3107,7 +3107,7 @@ export interface paths {
         head?: never;
         /**
          * Change a webhook endpoint
-         * @description Needs `webhooks.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as they are; `subscriptions` replaces the whole list. A staff member who changes `url` needs a second-factor verification within the last 10 minutes; the new address is checked as when adding an endpoint. The client and the signature scheme never change. An endpoint of a disabled client can only be deleted (400, errors[] code `client_disabled`). Audited as `webhook_endpoint.changed`, with the host name only.
+         * @description Needs `webhooks.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as they are; `subscriptions` replaces the whole list. A staff member who changes `url` needs a second-factor verification within the last 10 minutes; the new address is checked as when adding an endpoint. The new address starts afresh: a `failing` endpoint is `healthy`, and what waits is sent now with all its attempts; `paused` and `disabled` stay until enabled. The client and the signature scheme never change. An endpoint of a disabled client can only be deleted (400, errors[] code `client_disabled`). Audited as `webhook_endpoint.changed`, with the host name only.
          */
         patch: operations["updateWebhookEndpoint"];
         trace?: never;
@@ -3146,6 +3146,130 @@ export interface paths {
          * @description The path for a leaked old key. Needs `webhooks.manage` and `If-Match`; no second factor. The replaced key signs nothing from now on. Without a replaced key the endpoint is answered unchanged. Audited as `webhook_endpoint.overlap_ended`.
          */
         post: operations["endWebhookEndpointKeyOverlap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn a paused or disabled endpoint on again
+         * @description Needs `webhooks.manage` and `If-Match`. The endpoint is `healthy` again and its failures count from zero; a delivery that still waits is sent now with all its attempts. Nothing else is sent for the time it was off: read the change feed, or replay single deliveries. An endpoint that is not `paused` or `disabled` is answered unchanged. A disabled client: 400 `client_disabled`. No second factor. Audited as `webhook_endpoint.enabled`.
+         */
+        post: operations["enableWebhookEndpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How an endpoint is doing
+         * @description Needs `webhooks.manage`. The state, since when, what waits, and how fast the receiver answers. An endpoint you may not see answers 404, as `GET /v1/webhook-endpoints/{id}` does.
+         */
+        get: operations["getWebhookEndpointHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recent deliveries of an endpoint
+         * @description Needs `webhooks.manage`. Newest first, at most 30 days back. Time, status code and duration are those of the **last attempt only**; earlier attempts are counted in `attempts` and not kept. No record id, body or address. An endpoint you may not see answers 404.
+         */
+        get: operations["listWebhookDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/deliveries/{delivery_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One delivery
+         * @description Needs `webhooks.manage`. Read it again to see how a replay or a ping ended. A delivery of another endpoint, an unknown and a malformed id all answer the same 404.
+         */
+        get: operations["getWebhookDelivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/deliveries/{delivery_id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a dead delivery once more
+         * @description Needs `webhooks.manage`. A `dead` delivery gets 10 new attempts with the **same `webhook-id`**, so a receiver that did get it can ignore it. It goes behind what is already due, at the endpoint's own rate, and the client's rights are asked again. One that is already waiting or being sent is answered as it is: asking twice sends once.
+         *
+         *     Refused with 400 and an errors[] code: `delivery_too_old` (its change is older than 30 days and has left the feed), `not_replayable` (a ping, or a delivery that arrived or was `dropped`), `endpoint_paused` or `endpoint_disabled` (turn it on first), `client_disabled`. At most 60 a minute for an endpoint and 120 for the tenant (429): for more, read the change feed. Audited as `webhook_endpoint.delivery_replayed`.
+         */
+        post: operations["replayWebhookDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test message
+         * @description Needs `webhooks.manage`. Queues one message with `type` `webhook.ping` and an empty `data`, sent and signed like every other: the address is checked again, and a private one is never reached. It is tried once, also when our worker stops while sending, and does not count for or against the endpoint's health; a `Retry-After` is followed. While a ping is on its way, that one is the answer.
+         *
+         *     Refused with 400 and an errors[] code: `endpoint_paused` or `endpoint_disabled` (turn it on first), `client_disabled`. At most 6 a minute for an endpoint and 20 for the tenant (429). Audited as `webhook_endpoint.pinged`.
+         */
+        post: operations["pingWebhookEndpoint"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5780,7 +5904,7 @@ export interface components {
             signature_scheme: "v2a" | "v1";
             subscriptions: components["schemas"]["WebhookSubscription"][];
             /**
-             * @description `failing`: the last 5 attempts failed; one request at a time is tried until one succeeds. `paused`: they failed for about 3 days, nothing new is sent. `disabled`: the receiver answered 410. The administrators of the tenant are told about each.
+             * @description `failing`: the last 5 attempts failed; one request at a time is tried until one succeeds. `paused`: nothing was taken for the whole retry period (at most 91 hours), nothing new is sent. `disabled`: the receiver answered 410. `POST /v1/webhook-endpoints/{id}/enable` turns both on again. The administrators of the tenant are told about each.
              * @enum {string}
              */
             state: "healthy" | "failing" | "paused" | "disabled";
@@ -5803,6 +5927,84 @@ export interface components {
             endpoint: components["schemas"]["WebhookEndpoint"];
             /** @description `v1` only: `whsec_` and the base64 secret, in the first answer and never again. Null for `v2a` and on a repeat. */
             signing_secret: string | null;
+        };
+        WebhookEndpointHealth: {
+            /**
+             * @description As in the endpoint.
+             * @enum {string}
+             */
+            state: "healthy" | "failing" | "paused" | "disabled";
+            /** Format: date-time */
+            state_changed_at: string;
+            /** @description Failed attempts in a row. 429, 502, 503 and 504 are not counted. */
+            consecutive_failures: number;
+            /**
+             * Format: date-time
+             * @description Start of the time without a success that leads to `paused` after at most 91 hours. Moved on when a suspension or maintenance kept us from sending. Null when no failed delivery is owed.
+             */
+            failing_since: string | null;
+            /**
+             * Format: date-time
+             * @description The last change that was taken. A ping does not count.
+             */
+            last_success_at: string | null;
+            /**
+             * Format: date-time
+             * @description Nothing is sent before this time: the receiver asked for it, or the endpoint is failing.
+             */
+            waits_until: string | null;
+            /** @description Deliveries that wait for their first or next attempt. */
+            waiting: number;
+            /**
+             * Format: date-time
+             * @description When the oldest of them was made.
+             */
+            oldest_waiting_at: string | null;
+            /** @description How slowly the receiver answers: 95 of 100 answers were this fast or faster. Taken from the last attempt of the newest deliveries (at most 200) that was made in the last 7 days and got an answer, of any status code. Left out: pings, and attempts without an answer (timeouts, connection failures). Answers of an earlier address are included. With fewer than 20 deliveries it is the slowest of them. After an answer of 5000 or more the endpoint gets one request at a time for 10 minutes. Null: no such answer. */
+            response_time_p95_ms: number | null;
+            /** @description How many deliveries that value comes from. */
+            response_time_sample: number;
+        };
+        /** @description One message to one endpoint. Only the last attempt is kept, not every attempt. */
+        WebhookDelivery: {
+            /** Format: uuid */
+            id: string;
+            /** @description The `webhook-id` header: the same on every attempt and every replay. */
+            webhook_id: string;
+            /** @enum {string} */
+            kind: "change" | "ping";
+            /** @description `type` of the body, such as `contact.updated` or `webhook.ping`. Null for a change until a request went out. */
+            type: string | null;
+            /**
+             * @description `dead`: the attempts are used up, or the endpoint was paused or disabled; it can be replayed, except a ping. `dropped`: not to be sent any more, for example because the client may not see the record.
+             * @enum {string}
+             */
+            state: "waiting" | "sending" | "delivered" | "dead" | "dropped";
+            /** @description Attempts since it was made, or since the last replay, the last new address or the last time the endpoint was enabled. A ping has one. */
+            attempts: number;
+            replays: number;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Not before this time. Null unless `waiting`.
+             */
+            next_attempt_at: string | null;
+            /** Format: date-time */
+            last_attempt_at: string | null;
+            /** @description The status code of the last attempt. Null when there was no answer. */
+            last_status: number | null;
+            /** @description A code for why the last attempt failed or why nothing is sent any more, such as `http_error`, `redirect_refused`, `gone`, `timeout`, `interrupted` (our worker stopped while sending), `endpoint_paused`, `not_visible`. New codes can be added. */
+            last_error: string | null;
+            /** @description How long the last attempt took. */
+            last_duration_ms: number | null;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        WebhookDeliveryPage: {
+            data: components["schemas"]["WebhookDelivery"][];
+            /** @description Null on the last page. */
+            next_cursor: string | null;
         };
         WebhookEndpointDeleted: {
             /** Format: uuid */
@@ -6011,6 +6213,12 @@ export interface components {
                 bytes: number;
                 sha256: string;
             }[];
+            /** @description What was received but not processed yet when the export was made, so it is in no file: counts by channel. Absent in an export made before this was counted. */
+            waiting?: {
+                whatsapp: number;
+                meta_leads: number;
+                website_forms: number;
+            };
         };
         Billing: {
             bundle: components["schemas"]["BillingBundle"] | null;
@@ -15232,6 +15440,209 @@ export interface operations {
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    enableWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The endpoint's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoint after the change. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getWebhookEndpointHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The health now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpointHealth"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listWebhookDeliveries: {
+        parameters: {
+            query?: {
+                /** @description Only deliveries in this state. */
+                state?: "waiting" | "sending" | "delivered" | "dead" | "dropped";
+                limit?: number;
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of deliveries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getWebhookDelivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                delivery_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The delivery. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDelivery"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    replayWebhookDelivery: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                delivery_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. Read the delivery again for the result. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDelivery"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    pingWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. Read the delivery again for the result. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDelivery"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
             503: components["responses"]["Problem"];

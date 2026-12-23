@@ -29,6 +29,7 @@ import {
   registerTenantExport,
 } from '../src/app/tenant-export.ts';
 import { contactErasureKind, createContact, eraseContact } from '../src/modules/contact/index.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { bindLocation, createConnection } from '../src/modules/integration/connections.ts';
 import { createUniteSyncApplier } from '../src/modules/integration/index.ts';
 import { audit } from '../src/platform/audit/index.ts';
@@ -62,7 +63,7 @@ import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
 
-const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view'];
+const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view', 'conversations.view'];
 /** the work kinds a restore may queue: the feed sequencer and the derived-data rebuilds, nothing else */
 const ALLOWED_KINDS = ['platform.feed_sequence', ...new Set(RESTORE_REBUILDS.flatMap((r) => [...r.kinds]))];
 
@@ -126,7 +127,7 @@ const clock = new TestClock('2026-12-22T09:00:00Z');
 const keys: IdentityKeys = testKeys();
 const runtime = buildRuntime(clock);
 const registry = runtime.registry;
-const catalogue = platformPermissions();
+const catalogue = registerConversationPermissions(platformPermissions());
 let seq = 0;
 const deps = () => ({ db: t.db, clock, registry, files });
 /** the stub Unite of the poll-after-restore test (the simulator; no network, no live endpoint) */

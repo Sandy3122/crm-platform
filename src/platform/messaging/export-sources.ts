@@ -9,8 +9,10 @@
 // send there: the template sync reads the provider's own list, and the clinic sets each template's purpose again.
 import { type ExportSource, tableSource } from '../export/core.ts';
 import { type RestoreSink, sourceOf, tableSink } from '../restore/core.ts';
+import { messageExportSources, messageRestoreSinks } from './export-messages.ts';
 
 export const messagingExportSources: readonly ExportSource[] = [
+  ...messageExportSources,
   tableSource({
     entity: 'whatsapp_templates',
     table: 'inbound.whatsapp_template',
@@ -47,6 +49,7 @@ const base: RestoreSink = tableSink(sourceOf(messagingExportSources, 'whatsapp_t
 });
 
 export const messagingRestoreSinks: readonly RestoreSink[] = [
+  ...messageRestoreSinks,
   {
     ...base,
     load: (tx, rows, ctx) =>
