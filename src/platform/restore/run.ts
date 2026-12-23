@@ -59,7 +59,8 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
 import { openingBegun } from '../tenancy/connection-gap.ts';
 import { type EntryLeft, entriesSinceExport } from '../tenancy/entries-left.ts';
-import { lifecycleLock } from '../tenancy/lifecycle.ts';
+import { lifecycleLock, loadLock } from '../tenancy/lifecycle-lock.ts';
+import { madeForThisStay } from '../tenancy/move-export-mark.ts';
 import { type MoveMark, moveMarkOf, NEW_IN_MAINTENANCE } from '../tenancy/moved-out.ts';
 import {
   beginRestoreRun,
@@ -258,13 +259,16 @@ interface Run extends Actor {
   acceptWaiting?: boolean;
 }
 
-/** A move's checks give the target's count of maintenance changes, which the source remembers (M12-02a); a restore: null. */
+/**
+ * A move's checks give the target's count of maintenance changes, which the source remembers (M12-02a), and the source's own, which
+ * must not change before it is marked (M12-02d); a restore: null.
+ */
 async function checkTenants(
   db: Database,
   clock: Clock,
   r: Run,
   sinks: readonly RestoreSink[],
-): Promise<number | null> {
+): Promise<{ target: number; source: number } | null> {
   if (r.mode === 'move' && r.source === r.target) throw new RestoreRefused('same_tenant');
   const source = await tenantStateAndMode(db, r.source);
   const target = r.mode === 'move' ? await tenantStateAndMode(db, r.target) : source;
@@ -299,8 +303,14 @@ async function checkTenants(
     // the same move again: what the target holds is this move's own, unless it was opened meanwhile
     if (to.modeChanges !== from.movedTargetChanges) throw new RestoreRefused('target_opened');
   } else await refuseUsedTarget(db, r, to, sinks);
-  await db.withTenant(r.source, (tx) => refuseWorkInFlight(tx, clock));
-  return to.modeChanges;
+  await db.withTenant(r.source, async (tx) => {
+    await refuseWorkInFlight(tx, clock);
+    // M12-02d (PADR-100 point 9): only what was exported after the freeze holds every change of the clinic. An id that is no export of
+    // the source is refused as unknown (checkExport)
+    if (isUuid(r.exportId) && (await readExport(tx, r.exportId)) && !(await madeForThisStay(tx, r.exportId)))
+      throw new RestoreRefused('export_before_maintenance');
+  });
+  return { target: to.modeChanges, source: from.modeChanges };
 }
 
 /**
@@ -345,7 +355,7 @@ async function refuseUsedTarget(
  * identical rows written at the same moment pass it and fail on the table's next unique key (23505). Always taken first
  * and only here, so whoever waits for it holds nothing another transaction could want.
  */
-async function holdMaintenance(tx: TenantTx, tenantId: string, clock: Clock): Promise<void> {
+async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
   await loadLocks(tx, tenantId);
   const now = await tx.db
     .selectFrom('platform.tenant')
@@ -356,19 +366,26 @@ async function holdMaintenance(tx: TenantTx, tenantId: string, clock: Clock): Pr
   if (now.moved_to) throw new RestoreRefused('move_cancelled'); // sealed since the first check
   // M12-02c: the opening has checked what was here; the row that ends the maintenance is written a moment after it
   if (await openingBegun(tx)) throw new RestoreRefused('opening_begun');
-  await refuseBesideExport(tx, clock);
 }
 
 /**
- * M12-02d: never beside an export of the same tenant, which reads page by page. An ordinary one is not claimed in maintenance, so
- * only one that began before it can still be running: asked at the start for the answer, and under the locks for every batch.
+ * M12-02d (PADR-100 point 8): never beside an export of the same tenant, which reads page by page. Asked before the first answer,
+ * and under the load lock whenever a run begins (or begins once more). From then on no export starts: it takes the same lock and
+ * sees an unfinished load.
  */
 async function refuseBesideExport(tx: TenantTx, clock: Clock): Promise<void> {
   if (await workInProgress(tx, TENANT_EXPORT_KIND, clock.now())) throw new RestoreRefused('export_running');
 }
 
+/** After a batch that wrote rows: the run goes on, or begins once more, and then again not beside an export. */
+async function stillRunning(tx: TenantTx, mark: RestoreRunMark, clock: Clock): Promise<RestoreRunMark> {
+  const now = await stillThisRun(tx, mark);
+  if (now !== mark) await refuseBesideExport(tx, clock);
+  return now;
+}
+
 async function loadLocks(tx: TenantTx, tenantId: string): Promise<void> {
-  await sql`select pg_advisory_xact_lock(hashtextextended(${`tenant-load:${tenantId}`}, 0))`.execute(tx.db);
+  await loadLock(tx, tenantId);
   await lifecycleLock(tx, tenantId, 'shared');
 }
 
@@ -582,7 +599,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
 
   // before anything else, so a dry run says it while the clinic still works
   const waiting = await checkSize(db, r);
-  const targetChanges = await checkTenants(db, deps.clock, r, sinks);
+  const changes = await checkTenants(db, deps.clock, r, sinks);
   if (!deps.files) throw new RestoreRefused('files_unavailable');
   const { rows, exportSchema, targetSchema } = await checkExport(db, deps.files, r);
   const move = r.mode === 'move';
@@ -611,13 +628,15 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const correlationId = uuidv7();
   // M12-02a: the source is closed for good, and its coming reminders ended, before anything is written in the target
   let sourceEnded: SourceEnded | null = null;
-  if (targetChanges !== null && r.confirm) {
+  if (changes !== null && r.confirm) {
     const discardOutbox = registeredDiscard;
     if (!discardOutbox) throw new Error('no outbox discard: the composition root calls useOutboxDiscard');
     sourceEnded = await closeMoveSource(db, {
       source: r.source,
       target: r.target,
-      targetChanges,
+      targetChanges: changes.target,
+      sourceChanges: changes.source,
+      exportId: r.exportId,
       operator: r.operator,
       ticket: r.ticket,
       correlationId,
@@ -629,7 +648,8 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   let runMark: RestoreRunMark | null = null;
   if (r.confirm)
     runMark = await db.withTenant(r.target, async (tx) => {
-      await holdMaintenance(tx, r.target, deps.clock);
+      await holdMaintenance(tx, r.target);
+      await refuseBesideExport(tx, deps.clock);
       return beginRestoreRun(tx, { runId: correlationId, exportId: r.exportId, sourceTenantId: r.source });
     });
   /** the erased records met (ledger record ids); counted, never reported */
@@ -684,8 +704,8 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       // the clinic can be opened in between. The rows then stay (they can do nothing), and the load stops here or begins again.
       const stillAllowed = () =>
         db.withTenant(r.target, async (tx) => {
-          await holdMaintenance(tx, r.target, deps.clock);
-          if (runMark) runMark = await stillThisRun(tx, runMark);
+          await holdMaintenance(tx, r.target);
+          if (runMark) runMark = await stillRunning(tx, runMark, deps.clock);
         });
       await loading(sink.entity, () =>
         before(db, {
@@ -758,7 +778,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           written += keep.length;
           return;
         }
-        await holdMaintenance(tx, r.target, deps.clock);
+        await holdMaintenance(tx, r.target);
         const ctx: LoadCtx = {
           move,
           inserted: insertedIds,
@@ -772,7 +792,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)]) loadedRefs.add(id);
         written += loaded.inserted;
         if (loaded.inserted > 0 && runMark) {
-          runMark = await stillThisRun(tx, runMark);
+          runMark = await stillRunning(tx, runMark, deps.clock);
           const column = VISITS_OF[sink.entity];
           if (column)
             await recordVisitsLoaded(tx, runMark, idsIn(keep, [column]), deps.clock.now(), correlationId);
@@ -858,7 +878,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     // the derived data, once, after the last batch: in one target transaction under the maintenance check
     if (rebuilds.length > 0)
       await db.withTenant(r.target, async (tx) => {
-        await holdMaintenance(tx, r.target, deps.clock);
+        await holdMaintenance(tx, r.target);
         for (const rb of rebuilds) {
           await rb.run(tx, { registry: deps.registry, clock: deps.clock, correlationId, move });
           rebuilt.push(rb.name);
