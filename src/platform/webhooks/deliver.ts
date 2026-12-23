@@ -17,12 +17,13 @@ import { EgressError, type WebhookEgress } from '../egress/index.ts';
 import type { SecretStore } from '../secrets/index.ts';
 import type { WorkContext, WorkKind, WorkRegistry } from '../work/index.ts';
 import type { WebhookDeliveryAlert } from './alert.ts';
-import { WEBHOOK_DELIVER_KIND, WEBHOOK_ENDPOINT_REF, wakeSenders } from './fan-out.ts';
+import { errorCodeOf, WEBHOOK_DELIVER_KIND, WEBHOOK_ENDPOINT_REF, wakeSenders } from './fan-out.ts';
+import { requeueFanOuts } from './fan-out-again.ts';
 import { queueWebhookNotice, type TellAdmins } from './notice.ts';
 import { type Attempt, recordAttempt } from './outcome.ts';
 import { type PrepareDeps, prepareDelivery } from './prepare.ts';
 import { signDelivery } from './signing.ts';
-import { nextTurnAt, type Turn, takeTurn } from './turn.ts';
+import { nextTurnAt, stillGoes, type Turn, takeTurn } from './turn.ts';
 
 /** No new request after this long, so an item ends within 5 s + the keys + one request, and a stopping worker soon. */
 const RUN_MS = 5_000;
@@ -133,9 +134,7 @@ class Run {
         .set({ dedupe_key: null })
         .where('id', '=', ctx.item.id)
         .execute();
-    // one of the two places is enough to notice that the endpoint was held
-    const plannedFor = first && ctx.item.orderingKey?.endsWith(':0') ? ctx.item.notBefore : null;
-    return takeTurn(tx, endpointId, deps.clock.now(), plannedFor, () => tell('webhook_undelivered'));
+    return takeTurn(tx, endpointId, deps.clock.now(), () => tell('webhook_undelivered'));
   }
 
   async #attempt(turn: Turn): Promise<void> {
@@ -151,7 +150,7 @@ class Run {
     if (mine) deps.alert?.attempted(ctx.item.tenantId, result);
   }
 
-  /** No transaction is open in here, except the short read of `prepareDelivery`. */
+  /** No transaction is open in here, except two short reads: `prepareDelivery` and, last, `stillGoes`. */
   async #send(turn: Turn): Promise<{ result: Attempt; lostKeys?: ReadonlySet<string> }> {
     const { ctx, deps, sender } = this;
     const who = { tenantId: ctx.item.tenantId, endpointId: turn.endpoint.id };
@@ -173,9 +172,11 @@ class Run {
         const lostKeys = new Set(signed.unusable.filter((k) => k.lost).map((k) => k.keyId));
         return { result: { kind: 'released', pause: true }, lostKeys };
       }
+      if (!(await ctx.inTenant((tx) => stillGoes(tx, turn))))
+        return { result: { kind: 'released', pause: false } };
       return { result: await this.#post(turn.endpoint.url, signed.headers, p.body) };
     } catch (e) {
-      deps.alert?.broke({ ...who, code: codeOf(e) });
+      deps.alert?.broke({ ...who, code: errorCodeOf(e) });
       return { result: { kind: 'our_error' } };
     }
   }
@@ -207,11 +208,6 @@ class Run {
   }
 }
 
-const codeOf = (e: unknown): string => {
-  const c = (e as { code?: unknown } | null)?.code;
-  return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
-};
-
 /** Rotating the key helps only when the CURRENT key is the lost one, or there is none, and the endpoint is still in use. */
 async function currentKeyIsAmong(
   tx: TenantTx,
@@ -230,7 +226,7 @@ async function currentKeyIsAmong(
 
 /**
  * The worker's hourly call for each runnable tenant: an endpoint with deliveries and no sender (its item died, or was lost)
- * gets its senders back. Answers how many endpoints that were.
+ * gets its senders back, and a fan-out that died is queued again. Answers how many endpoints that were.
  */
 export async function ensureWebhookSenders(
   tx: TenantTx,
@@ -238,6 +234,7 @@ export async function ensureWebhookSenders(
   clock: Clock,
   correlationId: string,
 ): Promise<number> {
+  await requeueFanOuts(tx, registry, clock, correlationId);
   const r = await sql<{ id: string }>`
     select e.id from platform.webhook_endpoint e
      where (exists (select 1 from platform.webhook_delivery d where d.endpoint_id = e.id and d.state = 'waiting')

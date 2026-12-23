@@ -16,7 +16,7 @@ export const WEBHOOK_MAX_ATTEMPTS = 10;
 /** Per endpoint: 5 requests a second over time, at most 10 in one go (PADR-050 asks for a rate and gives no number). */
 export const WEBHOOK_INTERVAL_MS = 200;
 export const WEBHOOK_BURST = 10;
-/** A sender that starts this much later than planned was held (maintenance, suspension, a worker that was down). */
+/** A request that goes this much later than it could have gone was held (maintenance, suspension, a worker that was down). */
 const HELD_MS = 10 * 60_000;
 const CLOSE_BATCH = 1_000;
 
@@ -82,13 +82,13 @@ const tenantRuns = async (tx: TenantTx): Promise<boolean> => {
   return t?.state === 'active' && t.mode === 'normal';
 };
 
-/** A sender that died left its delivery behind: due again now, or dead when that was its last attempt. */
+/** A sender that died left its delivery behind: due again since its lease ended, or dead when that was its last attempt. */
 const takeBack = async (tx: TenantTx, endpointId: string, now: Date): Promise<{ died: boolean }> => {
   const r = await sql<{ state: string }>`
     update platform.webhook_delivery
        set state = case when attempts >= ${WEBHOOK_MAX_ATTEMPTS} then 'dead' else 'waiting' end,
            finished_at = case when attempts >= ${WEBHOOK_MAX_ATTEMPTS} then ${now}::timestamptz end,
-           lease_until = null, next_attempt_at = ${now}, last_error = 'interrupted',
+           lease_until = null, next_attempt_at = lease_until, last_error = 'interrupted',
            last_status = null, last_duration_ms = null
      where endpoint_id = ${endpointId} and state = 'sending' and lease_until < ${now}
     returning state`.execute(tx.db);
@@ -110,16 +110,23 @@ function waitsUntil(e: EndpointRow, now: Date): Date | null {
   return until > now.getTime() ? new Date(until) : null;
 }
 
-/** A failing endpoint gets one request at a time: a probe, not the whole queue. */
-const atOnce = (e: EndpointRow): number => (e.state === 'failing' ? 1 : WEBHOOK_AT_ONCE);
+/** An attempt this long marks its endpoint as slow, also when it ended well. */
+export const WEBHOOK_SLOW_MS = 5_000;
+const SLOW_MEMORY_MS = 10 * 60_000;
+/**
+ * One request at a time for an endpoint that is failing (a probe, not the whole queue), and for one that was slow in the last
+ * 10 minutes: its `slow_until` then lies in the past. So a slow receiver takes one place of the pool, not two.
+ */
+const atOnce = (e: EndpointRow, now: Date): number =>
+  e.state === 'failing' || (e.slow_until !== null && e.slow_until.getTime() > now.getTime() - SLOW_MEMORY_MS)
+    ? 1
+    : WEBHOOK_AT_ONCE;
 
 /** The caller has checked, in this transaction, that its work item is still its own. */
 export async function takeTurn(
   tx: TenantTx,
   endpointId: string,
   now: Date,
-  /** the first turn of the endpoint's first sender: when it was planned; null for every other turn */
-  plannedFor: Date | null,
   /** a delivery died here, without an answer of the receiver */
   onDeath: () => Promise<void>,
 ): Promise<Turn | null> {
@@ -137,18 +144,10 @@ export async function takeTurn(
     );
     return null;
   }
-  // time in which nothing could be tried is not time in which the receiver failed
-  const held = plannedFor === null ? 0 : now.getTime() - plannedFor.getTime();
-  if (held > HELD_MS && e.failing_since !== null)
-    await tx.db
-      .updateTable('platform.webhook_endpoint')
-      .set({ failing_since: new Date(Math.min(now.getTime(), e.failing_since.getTime() + held)) })
-      .where('id', '=', endpointId)
-      .execute();
-  if (waitsUntil(e, now) !== null || (await sendingNow(tx, endpointId)).n >= atOnce(e)) return null;
+  if (waitsUntil(e, now) !== null || (await sendingNow(tx, endpointId)).n >= atOnce(e, now)) return null;
   const next = await tx.db
     .selectFrom('platform.webhook_delivery')
-    .select('id')
+    .select(['id', 'next_attempt_at'])
     .where('endpoint_id', '=', endpointId)
     .where('state', '=', 'waiting')
     .where('next_attempt_at', '<=', now)
@@ -168,10 +167,22 @@ export async function takeTurn(
     .where('id', '=', next.id)
     .returning(['id', 'attempts', 'change_entry_id', 'created_at'])
     .executeTakeFirstOrThrow();
+  // Time in which nothing could be tried is not time in which the receiver failed. Measured from the moment this request could
+  // have gone, under the row lock and together with `next_send_at`: whichever sender comes first after a hold finds it, once.
+  const could = Math.max(
+    new Date(next.next_attempt_at).getTime(),
+    e.slow_until?.getTime() ?? 0,
+    e.next_send_at?.getTime() ?? 0,
+  );
+  const held = now.getTime() - could;
+  const notHeld =
+    held > HELD_MS && e.failing_since !== null
+      ? { failing_since: new Date(Math.min(now.getTime(), e.failing_since.getTime() + held)) }
+      : {};
   const from = Math.max(now.getTime(), e.next_send_at?.getTime() ?? 0);
   await tx.db
     .updateTable('platform.webhook_endpoint')
-    .set({ next_send_at: new Date(from + WEBHOOK_INTERVAL_MS) })
+    .set({ next_send_at: new Date(from + WEBHOOK_INTERVAL_MS), ...notHeld })
     .where('id', '=', endpointId)
     .execute();
   return {
@@ -210,8 +221,30 @@ export async function nextTurnAt(
   if (waiting?.at) {
     const at = Math.max(now.getTime(), new Date(waiting.at).getTime(), waitsUntil(e, now)?.getTime() ?? 0);
     // no free place: the sender that ends first asks again itself; its lease is the latest time for that
-    times.push(sending.n >= atOnce(e) && sending.until !== null ? Math.max(at, sending.until.getTime()) : at);
+    times.push(
+      sending.n >= atOnce(e, now) && sending.until !== null ? Math.max(at, sending.until.getTime()) : at,
+    );
   }
   if (afterCrash && sending.until !== null) times.push(sending.until.getTime());
   return times.length === 0 ? null : new Date(Math.max(now.getTime(), Math.min(...times)));
+}
+
+/**
+ * Asked just before the request, after the entry was checked and the keys were read: is everything still as it was when the turn
+ * was given? If not, nothing goes out and the next turn decides again (a new address, a hold, or the end of the delivery).
+ */
+export async function stillGoes(tx: TenantTx, turn: Turn): Promise<boolean> {
+  const e = await tx.db
+    .selectFrom('platform.webhook_endpoint as e')
+    .innerJoin('iam.service_client as c', (j) =>
+      j.onRef('c.tenant_id', '=', 'e.tenant_id').onRef('c.id', '=', 'e.service_client_id'),
+    )
+    .select('e.id')
+    .where('e.id', '=', turn.endpoint.id)
+    .where('e.url', '=', turn.endpoint.url)
+    .where('e.deleted_at', 'is', null)
+    .where('e.state', 'in', ['healthy', 'failing'])
+    .where('c.status', '=', 'active')
+    .executeTakeFirst();
+  return e !== undefined && (await tenantRuns(tx));
 }

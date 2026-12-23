@@ -3,14 +3,17 @@
 //
 //  * healthy -> failing after 5 failures in a row -> paused after about 3 days of them; 410 -> disabled at once. A success ends
 //    `failing`. Only an administrator ends `paused` and `disabled` (M12-14).
+//  * 429, 502, 503 and 504 only slow the endpoint down (PADR-050): they are no step towards `failing` or `paused`. The delivery
+//    itself still ends after its last attempt.
+//  * An attempt of 5 s or more leaves the endpoint one request at a time for a while, also when it was a success (turn.ts).
 //  * An answer that was asked at an address the endpoint no longer has says nothing about its health.
 import { randomInt } from 'node:crypto';
 import { type AuditInput, audit } from '../audit/index.ts';
-import type { TenantTx, Updateable } from '../db/index.ts';
+import { sql, type TenantTx, type Updateable } from '../db/index.ts';
 import type { WebhookDeliveryTable, WebhookEndpointTable } from '../db/schema.ts';
 import type { WebhookNoticeKind } from '../mail/index.ts';
 import type { NotSent } from './prepare.ts';
-import { type EndpointRow, lockSending, type Turn, WEBHOOK_MAX_ATTEMPTS } from './turn.ts';
+import { type EndpointRow, lockSending, type Turn, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_SLOW_MS } from './turn.ts';
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -77,10 +80,29 @@ export async function recordAttempt(
   if (a.kind === 'released') {
     // the number is given back: only its own holder does this, and it is the last thing it does with it
     if (!(await write({ state: 'waiting', attempts: turn.attempt - 1, next_attempt_at: now }))) return false;
-    if (a.pause) await setEndpoint(tx, e, { slow_until: later(e.slow_until, now, NO_KEY_PAUSE_MS) });
+    if (a.pause)
+      await setEndpoint(tx, e, {
+        slow_until: later(e.slow_until, now, NO_KEY_PAUSE_MS),
+        // our fault: this pause is not time in which the receiver failed
+        ...(e.failing_since
+          ? { failing_since: new Date(Math.min(now.getTime(), e.failing_since.getTime() + NO_KEY_PAUSE_MS)) }
+          : {}),
+      });
     return true;
   }
-  if (a.kind === 'not_sent') return write({ state: 'dropped', finished_at: now, last_error: a.reason });
+  if (a.kind === 'not_sent') {
+    if (!(await write({ state: 'dropped', finished_at: now, last_error: a.reason }))) return false;
+    if (a.reason === 'entry_gone') {
+      // it waited longer than the feed keeps entries (a long hold): the others like it end here too, and somebody is told once
+      await sql`
+        update platform.webhook_delivery d set state = 'dropped', finished_at = ${now}, last_error = 'entry_gone'
+         where d.endpoint_id = ${e.id} and d.state = 'waiting' and d.kind = 'change'
+           and not exists (select 1 from platform.change_entry c
+                            where c.tenant_id = d.tenant_id and c.id = d.change_entry_id)`.execute(tx.db);
+      await deps.tell('webhook_undelivered');
+    }
+    return true;
+  }
 
   const status = a.kind === 'answered' ? a.status : null;
   const facts = {
@@ -90,7 +112,7 @@ export async function recordAttempt(
   const sameAddress = e.url === turn.endpoint.url;
   if (status !== null && status >= 200 && status < 300) {
     if (!(await write({ ...facts, state: 'delivered', finished_at: now, last_error: null }))) return false;
-    if (sameAddress) await succeeded(tx, deps, e);
+    if (sameAddress) await succeeded(tx, deps, e, facts.last_duration_ms ?? 0);
     return true;
   }
   const gone = status === 410 && sameAddress;
@@ -142,14 +164,16 @@ const auditState = (
     ...(data ? { data } : {}),
   });
 
-async function succeeded(tx: TenantTx, deps: OutcomeDeps, e: EndpointRow): Promise<void> {
+async function succeeded(tx: TenantTx, deps: OutcomeDeps, e: EndpointRow, ms: number): Promise<void> {
   const recovers = e.state === 'failing';
+  const before = recovers ? null : e.slow_until;
   await setEndpoint(tx, e, {
     last_success_at: deps.now,
     consecutive_failures: 0,
     failing_since: null,
+    slow_until: ms >= WEBHOOK_SLOW_MS ? later(before, deps.now, 0) : before,
     // the pause between probes ends; a `Retry-After` that a healthy endpoint gave on its other request stays
-    ...(recovers ? { state: 'healthy', state_changed_at: deps.now, slow_until: null } : {}),
+    ...(recovers ? { state: 'healthy', state_changed_at: deps.now } : {}),
   });
   if (recovers) await auditState(tx, deps, e, 'recovered', { failures: e.consecutive_failures });
 }
@@ -165,6 +189,12 @@ async function failed(
 ): Promise<boolean> {
   if (e.state === 'paused' || e.state === 'disabled') return true;
   const { now } = deps;
+  const wasSlow = a.durationMs >= WEBHOOK_SLOW_MS ? later(e.slow_until, now, 0) : e.slow_until;
+  if (a.kind === 'answered' && SLOW_STATUS.has(a.status)) {
+    const wait = a.retryAfterSeconds === undefined ? SLOW_MS : a.retryAfterSeconds * SECOND;
+    await setEndpoint(tx, e, { slow_until: later(wasSlow, now, wait) });
+    return false;
+  }
   const failures = e.consecutive_failures + 1;
   const since = e.failing_since ?? now;
   const failing = failures >= FAILING_AFTER;
@@ -180,14 +210,7 @@ async function failed(
           : e.state;
   const stopped = state === 'paused' || state === 'disabled';
 
-  let slowUntil = e.slow_until;
-  if (a.kind === 'answered' && SLOW_STATUS.has(a.status))
-    slowUntil = later(
-      slowUntil,
-      now,
-      a.retryAfterSeconds === undefined ? SLOW_MS : a.retryAfterSeconds * SECOND,
-    );
-  if (failing) slowUntil = later(slowUntil, now, probePause(failures));
+  const slowUntil = failing ? later(wasSlow, now, probePause(failures)) : wasSlow;
   const changed = state !== e.state;
   await setEndpoint(tx, e, {
     consecutive_failures: failures,
