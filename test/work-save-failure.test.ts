@@ -95,7 +95,8 @@ it('a metrics hook that throws is not an outcome that was not saved', async () =
   const pool = new WorkerPool(t.db, registry, systemClock, {
     pool: 'a',
     workerId: 'hooks',
-    concurrency: 1,
+    concurrency: 2, // the item of the test above still holds one place of this tenant
+    inflightCapPerTenant: 2,
     onClaim: boom,
     onOutcome: boom,
     onLeftToLease: (_item, code) => notSaved.push(code),
