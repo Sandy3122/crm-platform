@@ -1371,4 +1371,66 @@ describe('the Unite connection', () => {
     ).toMatchObject([{ id }, { id }]);
     expect(await rows('select type from platform.business_event where tenant_id = $1', [to])).toEqual([]);
   }, 60_000);
+
+  it('its visits of the last 30 days hold a Location back until the same move has tied them to Unite; one that no move can tie does not', async () => {
+    const c = await clinic();
+    const credentialRef = await secrets.put('unite_connection', '{}');
+    const conn = await t.db.withTenant(c.tenantId, async (tx) => {
+      const made = await createConnection(ctxOf(tx), {
+        name: 'Unite',
+        environment: 'sandbox',
+        credentialRef,
+      });
+      await bindLocation(ctxOf(tx), made.id, { locationId: c.locationId, externalClinicId: '101' });
+      return made;
+    });
+    const { id: contactId } = await t.db.withTenant(c.tenantId, (tx) =>
+      createContact(ctxOf(tx), { name: 'Synthetic visitor', locationId: c.locationId }),
+    );
+    /** three days ago; without an attendee (as after an erasure) no load brings its link */
+    const visit = async (appointment: string, attendee: boolean) => {
+      const id = uuidv7();
+      const at = new Date(clock.now().getTime() - 3 * 86_400_000);
+      await root.query(
+        `insert into platform.booking (tenant_id, id, location_id, service_id, starts_at, ends_at, capacity, status)
+         values ($1, $2, $3, $4, $5, $6, 1, 'booked')`,
+        [c.tenantId, id, c.locationId, conn.fallback_service_id, at, new Date(at.getTime() + 1_800_000)],
+      );
+      if (attendee)
+        await root.query(
+          `insert into platform.booking_attendee (tenant_id, booking_id, contact_id, status) values ($1, $2, $3, 'booked')`,
+          [c.tenantId, id, contactId],
+        );
+      await root.query(
+        `insert into platform.booking_external_link (tenant_id, booking_id, unite_connection_id, clinic_id, appointment_id, raw_start, raw_end, raw_status, fingerprint)
+         values ($1, $2, $3, '101', $4, '2026-12-01 13:00', '2026-12-01 13:30', 'AAC', $4)`,
+        [c.tenantId, id, conn.id, appointment],
+      );
+      return id;
+    };
+    const tied = await visit('7001', true);
+    await visit('7002', false);
+    const exportId = await takeExport(c);
+    await startMaintenance(t.db, command(c.tenantId));
+    const to = await target();
+    await move(c.tenantId, exportId, to);
+    const run = (withKeys = false) =>
+      connectUnite(deps, {
+        ...step(c, to),
+        keys: withKeys ? [{ id: conn.id, app_id: 'a', app_key: 'new' }] : [],
+        newKeys: false,
+      });
+    const answer = (outcome: string) => [
+      { id: conn.id, connection: 'connected', locations: [{ id: c.locationId, outcome }] },
+    ];
+    expect(await run(true)).toEqual(answer('live_bookings_exist'));
+    expect(await run()).toEqual(answer('live_bookings_exist'));
+    clock.advance(1000);
+    await move(c.tenantId, exportId, to);
+    const links = await rows('select booking_id from platform.booking_external_link where tenant_id = $1', [
+      to,
+    ]);
+    expect(links).toEqual([{ booking_id: tied }]);
+    expect(await run()).toEqual(answer('bound'));
+  }, 60_000);
 });
