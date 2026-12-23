@@ -1340,5 +1340,5 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
     decision, and its coming visits stand on the call list. **New refusal in Settings:** a Location is not bound to a Unite connection while a coming visit there is linked to another connection
     (`live_bookings_exist`; it was refused before only for visits without any link). **Remaining limit:** a new connection made by hand when no visit is ahead brings the visits of the last 30 days
     a second time. No patient gets a message by that. Follow-up: a warning in Settings (owner list, item 17).
-    Fixed on the way: a move was refused for good with `source_erased_during_move` when one person of a shared visit had been erased after the export. Open until M12-02f: a person erased between
-    two runs of the same move.
+    Fixed on the way: a move was refused for good with `source_erased_during_move` when one person of a shared visit had been erased after the export. A person erased between
+    two runs of the same move is refused since M12-02f (entry 127).
