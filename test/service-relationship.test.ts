@@ -424,9 +424,10 @@ describe('rebuild equals incremental', () => {
     expect(read).toBeLessThan(VISITS * 20);
   });
 
-  it('a second full rebuild of a clinic just loaded reads each visit a fixed number of times and writes nothing (M12-06a-F1)', async () => {
+  it('a second full rebuild of a clinic just loaded reads each visit a fixed number of times per batch and changes no row (M12-06a-F1)', async () => {
     const VISITS = 3000;
     const ERASED = 500;
+    const BATCHES = 10;
     const fill = (tx: TenantTx, resourceId: string, locationId: string, serviceId: string) =>
       sql`
         with n as (select uuidv7() as id, i from generate_series(1, ${VISITS}::int) i),
@@ -455,7 +456,7 @@ describe('rebuild equals incremental', () => {
       return r.id;
     });
     const undo = new Error('undo');
-    let [read, written, made, own] = [-1, -1, -1, -1];
+    let [read, written, made, own, visits] = [-1, -1, -1, -1, -1];
     await expect(
       t.db.withTenant(
         C.tenantId,
@@ -467,9 +468,10 @@ describe('rebuild equals incremental', () => {
               from generate_series(1, ${ERASED}::int)`.execute(tx.db);
           const counts = async () =>
             (
-              await sql<{ read: string; own: string; written: string }>`
+              await sql<{ read: string; own: string; visits: string; written: string }>`
                 select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)) as read,
                        sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)) filter (where relname = 'service_relationship') as own,
+                       sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)) filter (where relname like 'booking%') as visits,
                        sum(n_tup_ins + n_tup_upd + n_tup_del) filter (where relname = 'service_relationship') as written
                   from pg_stat_xact_user_tables
                  where (schemaname, relname) in (('platform', 'booking'), ('platform', 'booking_attendee'),
@@ -483,9 +485,11 @@ describe('rebuild equals incremental', () => {
           const after = await counts();
           read = Number(after?.read) - Number(before?.read);
           written = Number(after?.written) - Number(before?.written);
-          // in ten batches: each reads the relationships of its own people, not those of the batches before it again
-          await rebuildServiceRelationships(tx, clock, VISITS / 10);
-          own = Number((await counts())?.own) - Number(after?.own);
+          // in batches: each reads the relationships of its own people only, but all visits, once per statement
+          await rebuildServiceRelationships(tx, clock, VISITS / BATCHES);
+          const inBatches = await counts();
+          own = Number(inBatches?.own) - Number(after?.own);
+          visits = Number(inBatches?.visits) - Number(after?.visits);
           made = (
             await tx.db
               .selectFrom('iam.service_relationship')
@@ -504,6 +508,9 @@ describe('rebuild equals incremental', () => {
     expect(written).toBe(0);
     expect(own).toBeGreaterThan(0);
     expect(own).toBeLessThan(VISITS * 5);
+    // two statements per batch over the three booking tables, and one batch more for finding where each batch ends
+    expect(visits).toBeGreaterThan(0);
+    expect(visits).toBeLessThanOrEqual((BATCHES + 1) * 2 * 3 * VISITS);
   }, 60_000);
 
   // The derivation as it was before M12-06a-F1: the measure of "the same answer" after its check for erased people was rewritten
@@ -607,29 +614,75 @@ describe('rebuild equals incremental', () => {
       expect(await inTenant(A, derivedNow), `batches of ${batch}`).toEqual(seen);
       expect(plain(await staffRows())).toEqual(staffBefore);
     }
-    // the refresh after one visit gives the same answer for the same people
+    // The refresh asks who is erased in a text of its own (faster for a few visits), so it is compared too: from wrong rows,
+    // the erased people among them, it reaches the same answer, for these people and for the four people of the shared visit
+    const wrongRows = (contactIds: string[]) =>
+      inTenant(A, async (tx) => {
+        await tx.db
+          .deleteFrom('iam.service_relationship')
+          .where('source', '=', 'booking_derived')
+          .where('contact_id', 'in', contactIds)
+          .execute();
+        for (const contact_id of contactIds)
+          await tx.db
+            .insertInto('iam.service_relationship')
+            .values({
+              resource_id: d1,
+              contact_id,
+              source: 'booking_derived',
+              valid_from: clock.now(),
+              valid_until: null,
+            })
+            .execute();
+      });
+    await wrongRows(p);
     await inTenant(A, (tx) => refreshServiceRelationships(tx, clock, { contactIds: p }));
+    expect(await inTenant(A, derivedNow)).toEqual(seen);
+    await wrongRows([erasedRoot, erasedRelated]);
     await inTenant(A, (tx) => refreshServiceRelationships(tx, clock, { bookingId: shared }));
     expect(await inTenant(A, derivedNow)).toEqual(seen);
     expect(plain(await rowsOf(B))).toEqual(otherBefore);
   });
 
-  it('nested loops are off for the rebuild only: put back after success and after a failure in a savepoint (M12-06a-F1)', async () => {
+  it('a batch of no people is refused, not a rebuild that does nothing (M12-06a-F1)', async () => {
+    for (const batch of [0, -1, 1.5, Number.NaN])
+      await expect(inTenant(A, (tx) => rebuildServiceRelationships(tx, clock, batch))).rejects.toThrow(
+        'at least one person',
+      );
+  });
+
+  it('nested loops are off for the rebuild only: put back after success and after a failure (M12-06a-F1)', async () => {
     await inTenant(A, async (tx) => {
       expect(await nestedLoops(tx)).toBe('on');
       await rebuildServiceRelationships(tx, clock);
       expect(await nestedLoops(tx)).toBe('on');
       await sql`savepoint before_rebuild`.execute(tx.db);
-      // a batch of -1 people is refused by the database, after the setting was changed
-      await expect(rebuildServiceRelationships(tx, clock, -1)).rejects.toMatchObject({ code: '2201W' });
+      // more people than the database's number type holds: an error of the database, after the setting was changed
+      await expect(rebuildServiceRelationships(tx, clock, 3_000_000_000)).rejects.toMatchObject({
+        code: '22003',
+      });
       await sql`rollback to savepoint before_rebuild`.execute(tx.db);
+      expect(await nestedLoops(tx)).toBe('on');
+      // an error that is not the database's, in the middle: the transaction goes on, and without the setting
+      let statements = 0;
+      const failing = tx.db.withPlugin({
+        transformQuery: (a) => {
+          if (++statements === 4) throw new Error('not the database');
+          return a.node;
+        },
+        transformResult: (a) => Promise.resolve(a.result),
+      });
+      await expect(rebuildServiceRelationships({ ...tx, db: failing } as TenantTx, clock)).rejects.toThrow(
+        'not the database',
+      );
+      expect(statements).toBeGreaterThan(4);
       expect(await nestedLoops(tx)).toBe('on');
       // a caller's own value is kept, not replaced by the usual one
       await sql`set local enable_nestloop = off`.execute(tx.db);
       await rebuildServiceRelationships(tx, clock);
       expect(await nestedLoops(tx)).toBe('off');
     });
-    // the connection goes back to the pool without it
+    // a later transaction, on whichever connection it gets
     expect(await inTenant(A, nestedLoops)).toBe('on');
   });
 

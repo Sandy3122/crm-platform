@@ -12,8 +12,8 @@
 //  - Contacts in the erasure ledger get no row; a merged-away Contact's attendee rows moved to the survivor.
 // `staff_assigned` rows share the shape and the read; no route writes them yet, and the projector never touches them.
 //
-// ONE derivation SQL serves the incremental refresh (one booking, or some Contacts) and the full rebuild, so "rebuild
-// equals incremental" holds by construction. A refresh takes a transaction lock per Contact (in id order) before it
+// ONE derivation SQL serves the incremental refresh (one booking, or some Contacts) and the full rebuild; they differ only
+// in which visits they read and in how they ask who is erased (scopeOf; a test compares the two answers). A refresh takes a transaction lock per Contact (in id order) before it
 // reads, so two bookings of one Contact written at once cannot overwrite each other's result with a stale one.
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
@@ -56,20 +56,32 @@ function pairsFor(t: Refresh) {
   }
 }
 
-/** Which visits a target reads, and which rows of the projection can lose their history. */
+/**
+ * Which visits a target reads, which rows of the projection can lose their history, and how it asks who is erased. The question
+ * is the same ("is this person an entry, or in the list of an entry"), its cost is not (M12-06a-F1): asked per visit it is the
+ * faster way for the few visits of a refresh (7 against 19 ms with 5,000 erased people), but for a whole business the database
+ * can then only compare every visit with every entry, so the rebuild reads the erased people as one list.
+ */
 function scopeOf(t: Target) {
   if (t.kind === 'people') {
     const inBatch = (id: ReturnType<typeof sql>) =>
       t.after === null
         ? sql`${id} <= ${t.upTo}::uuid`
         : sql`${id} > ${t.after}::uuid and ${id} <= ${t.upTo}::uuid`;
-    // The rebuild takes every pair of its people, so it reads each visit once. Through the pairs it would read all visits of a
-    // doctor for every patient of that doctor, and a restore of 60,000 visits ran into the statement limit (M12-06a)
+    // Straight from the visits, never through the pairs: that would read all visits of a doctor for every patient of that doctor,
+    // and a restore of 60,000 visits ran into the statement limit (M12-06a). A visit has no person column, so with nested loops off
+    // each batch reads all visits of the business and keeps those of its people: the total grows with batches times visits
     return {
       visits: sql`platform.booking_resource br
       join platform.booking_attendee a on a.tenant_id = br.tenant_id and a.booking_id = br.booking_id
                                       and ${inBatch(sql`a.contact_id`)}`,
       rows: inBatch(sql`r.contact_id`),
+      erased: sql`exists (
+        select 1 from (
+          select record_id as contact_id from platform.erasure_ledger where entity_type = 'contact'
+          union
+          select unnest(related_ids) from platform.erasure_ledger where entity_type = 'contact'
+        ) e where e.contact_id = a.contact_id)`,
     };
   }
   const pairs = pairsFor(t);
@@ -79,19 +91,16 @@ function scopeOf(t: Target) {
       join platform.booking_attendee a on a.tenant_id = br.tenant_id and a.booking_id = br.booking_id
                                       and a.contact_id = p.contact_id`,
     rows: sql`(r.resource_id, r.contact_id) in (select resource_id, contact_id from (${pairs}) pairs)`,
+    erased: sql`exists (select 1 from platform.erasure_ledger l
+                        where l.entity_type = 'contact' and (l.record_id = a.contact_id or a.contact_id = any(l.related_ids)))`,
   };
 }
 
 async function project(tx: TenantTx, target: Target, months: number): Promise<void> {
-  const { visits, rows } = scopeOf(target);
-  // the derivation: one row per pair that has history that counts. The erased people are one list, read once: asked per visit
-  // ("is it this entry, or in the entry's list") the database can only compare every visit with every entry (M12-06a-F1)
+  const { visits, rows, erased } = scopeOf(target);
+  // the derivation: one row per pair that has history that counts
   const derivation = sql`
-    erased as (
-      select record_id as contact_id from platform.erasure_ledger where entity_type = 'contact'
-      union
-      select unnest(related_ids) from platform.erasure_ledger where entity_type = 'contact'
-    ), derived as (
+    derived as (
     select br.resource_id, a.contact_id,
            min(b.created_at) as valid_from,
            greatest(
@@ -102,7 +111,7 @@ async function project(tx: TenantTx, target: Target, months: number): Promise<vo
       from ${visits}
       join platform.booking b on b.tenant_id = br.tenant_id and b.id = br.booking_id
      where (a.status = 'attended' or (b.status <> 'cancelled' and a.status in ('booked', 'confirmed')))
-       and not exists (select 1 from erased e where e.contact_id = a.contact_id)
+       and not ${erased}
      group by br.resource_id, a.contact_id)`;
   // pairs that no longer have history lose their row
   await sql`
@@ -113,7 +122,7 @@ async function project(tx: TenantTx, target: Target, months: number): Promise<vo
        and not exists (select 1 from derived d where d.resource_id = r.resource_id and d.contact_id = r.contact_id)`.execute(
     tx.db,
   );
-  // only what is new or different is written: a second rebuild of the same bookings writes nothing
+  // only what is new or different is written: a second rebuild of the same bookings changes no row
   await sql`
     with ${derivation}
     insert into iam.service_relationship as r (resource_id, contact_id, source, valid_from, valid_until)
@@ -163,7 +172,12 @@ export async function refreshServiceRelationships(
   await project(tx, { kind: 'contacts', contactIds: target.contactIds }, months);
 }
 
-/** How many people one batch of the full rebuild takes, so that each statement stays short however large the business is. */
+/**
+ * How many people one batch of the full rebuild takes. Batches keep each STATEMENT short, not the whole: every batch reads all
+ * visits once per statement. Measured with 250,000 visits (50 batches): 6.4 seconds in all, slowest statement 0.11 seconds; one
+ * pass would write its first load in one statement of 5.6 seconds, over the limit of 5. A restore stops at 500,000 rows, far
+ * below that. Before a business with more than a million visits is moved this has to be measured again (TASKS-M12, M12-06a-F1).
+ */
 export const RELATIONSHIP_REBUILD_BATCH = 5000;
 
 /**
@@ -173,28 +187,36 @@ export const RELATIONSHIP_REBUILD_BATCH = 5000;
  *
  * Nested loops are off for these statements, and that is the repair, not a precaution (M12-06a-F1): the rows were loaded a
  * moment ago, so the database has no statistics of them, expects one row and compares every relationship with every visit
- * (5,000 visits: 16 seconds instead of 0.02). The setting ends with the transaction or with a savepoint that is rolled back;
- * after success it is put back here, so nothing later in the transaction runs with it.
+ * (5,000 visits: 16 seconds instead of 0.02). It is put back here, also after an error, so nothing later in
+ * the transaction runs with it; after an error of the database only a rollback is possible, and that puts it back too.
  */
 export async function rebuildServiceRelationships(
   tx: TenantTx,
   _clock: Clock,
   batch: number = RELATIONSHIP_REBUILD_BATCH,
 ): Promise<void> {
+  if (!Number.isSafeInteger(batch) || batch < 1) throw new Error('a batch takes at least one person');
   const nestedLoops = (value: string) =>
     sql`select pg_catalog.set_config('enable_nestloop', ${value}, true)`.execute(tx.db);
   const { rows } = await sql<{ value: string }>`
     select pg_catalog.current_setting('enable_nestloop') as value`.execute(tx.db);
+  const before = rows[0]?.value ?? 'on';
   await nestedLoops('off');
-  const months = relationshipMonths(tx);
-  let after: string | null = null;
-  for (;;) {
-    const upTo = await lastOfNextBatch(tx, after, batch);
-    if (upTo === null) break;
-    await project(tx, { kind: 'people', after, upTo }, months);
-    after = upTo;
+  try {
+    const months = relationshipMonths(tx);
+    let after: string | null = null;
+    for (;;) {
+      const upTo = await lastOfNextBatch(tx, after, batch);
+      if (upTo === null) break;
+      await project(tx, { kind: 'people', after, upTo }, months);
+      after = upTo;
+    }
+  } catch (e) {
+    // refused when the database has already given up the transaction: the first error is the one to report
+    await nestedLoops(before).catch(() => undefined);
+    throw e;
   }
-  await nestedLoops(rows[0]?.value ?? 'on');
+  await nestedLoops(before);
 }
 
 /** The last id of the next `batch` people, in id order, with a visit or a derived relationship; null when none is left. */
