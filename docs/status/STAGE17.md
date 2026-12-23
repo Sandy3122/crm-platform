@@ -1309,3 +1309,7 @@ PADR-051 (results of single leads to Meta and Google, off until the business swi
 130. **M12-06b in progress (branch `m12-06b-export-connected-systems`; no migration): built, in review.** The export (format 6) also holds the Unite connection
     without its key, its maps, open items and unsent changes, the Meta Pages without their token, invoices, and the closed months. A load never sends a change that was on its way to
     Unite, and gives it to a person; it never changes a month that is closed. Two small gaps about late secrets are now a task of their own, M12-06c (migration 000082).
+    A Unite connection that is lost in a restore in place is made again by the operator under its old id (`connect-unite` with the same clinic twice); until then the clinic does not open without a
+    decision, and its coming visits stand on the call list. **New refusal in Settings:** a Location is not bound to a Unite connection while a coming visit there is linked to another connection
+    (`live_bookings_exist`; it was refused before only for visits without any link). **Remaining limit:** a new connection made by hand when no visit is ahead brings the visits of the last 30 days
+    a second time. No patient gets a message by that. Follow-up: a warning in Settings (owner list, item 17).
