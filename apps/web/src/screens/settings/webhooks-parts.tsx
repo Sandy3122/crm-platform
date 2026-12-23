@@ -56,17 +56,20 @@ export function Note({
   title,
   children,
   action,
+  alert,
 }: {
   tone: Tone;
   state: string;
   title?: string;
   children: ReactNode;
   action?: ReactNode;
+  /** a note that appears because of what the person just did: read out at once (role="alert") instead of politely */
+  alert?: boolean;
 }) {
   const icon = tone === 'info' ? Info : TriangleAlert;
   return (
     <div
-      role="status"
+      role={alert ? 'alert' : 'status'}
       data-state={state}
       className={`flex items-start gap-3 rounded-[var(--radius-panel)] border p-4 ${TONE[tone]}`}
     >
