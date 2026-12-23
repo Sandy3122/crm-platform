@@ -568,11 +568,6 @@ Follow-up **M12-12b-F1, a webhook secret that no row names** (from M12-12b, not 
 secret store that answered after its row was gone and the request's own removal leaves one secret in the store. It signs nothing. Fix: one
 prefix per tenant in the store, so the offboarding clears everything under it.
 - [ ] After an offboarding the store holds nothing under the tenant's prefix, also when a secret had no row.
-Follow-up **M12-22-F1, a worker that lost its claim can still delete a result** (found in the M12-22 audit, older than that branch, not
-built): `#save` in `src/platform/work/index.ts` calls `deleteWithheldResult` before the update that checks the attempt. When the claim was
-lost, that update changes nothing, but the deletion is committed, so a late worker can remove the result of the attempt that took over (the
-tenant export is the one kind of today that declares it). Fix: check the claim first, with the item's row `FOR UPDATE`, in the same transaction.
-- [ ] A worker that lost its claim and ends its item `dead`, `dropped` or `withheld` deletes nothing; the attempt that holds the claim keeps its result.
 Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
@@ -1127,6 +1122,10 @@ Tests: W = `test/work-save-failure.test.ts` (real PostgreSQL; the first one star
 - [x] Work cancelled by its key after a clash does not come back. (W "work cancelled by its key")
 - [x] An item not saved twice in a row, by any workers, raises the alert `work.item_never_saved` with its id. (W "another worker that
   takes the item over") A metrics hook that throws is not told as a result that was not saved. (W "a metrics hook")
+- [x] An export whose last retry fails ends `failed` and its files go; a retry with tries left deletes nothing; a worker that lost its
+  claim deletes nothing. (`test/export.test.ts` "retries", "a worker that lost its claim") Found in the audit and older than this task:
+  the row stayed `running` with its files, because the deletion looked at the outcome (`retry`) and not at the state the item ended in, and
+  it ran before the claim was checked. A run that is still writing after its export ended removes its file itself. ("a file finished after")
 - [x] The watch of a Unite connection comes back within an hour after it died. (`test/unite-watch.test.ts` "a watch that died") It
   is the job that notices a silent Unite; its failures add up over months, so it could end for good. The hourly call in
   `src/app/worker.ts` itself has no test.

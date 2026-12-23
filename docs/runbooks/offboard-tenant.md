@@ -41,6 +41,10 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    Reminders, sends and automation stop (only the export work runs).
 3. **export**: queues the full export for that admin. When the worker has written it, the admin downloads the files
    in the app (or `GET /v1/exports/{id}` and its files) and computes the SHA-256 of `manifest.json`.
+   If the export ended `failed`, run this step again: it queues a new one. While it is `queued` or `running` the step only repeats the same
+   export. In a database that ran a release from before M12-22, an export whose retries were used up stayed `running` for ever, with its
+   files, and holds this step up. It is one when its work item (kind `tenant.export`, `ref_id` = the export) is `dead`: ask engineering to end
+   it, so that its files go too. Only development databases can have one; look once before the first clinic goes live.
 4. **confirm**: the admin sends you that checksum in the ticket. A different checksum is refused
    (`checksum_mismatch`) and recorded. A match starts the 30-day wait; the output shows the first day deletion is
    allowed.
