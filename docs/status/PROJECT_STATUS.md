@@ -124,7 +124,7 @@ owner's settings.
 | Live Unite proofs (Q-046 B) | Unite sync is proven only on the simulator; required before go-live | Owner |
 | Live Meta lead ads and a real WhatsApp number | Built and tested on simulators only | Owner |
 | Revenue reports (Q-018) | Built but hidden until the Unite finance link is verified | Owner |
-| No move of a real clinic before M12-06a-F1 is merged | The second run of a move, an ordinary step for a clinic on Unite, can stop at a time limit while the old clinic is already closed | Build, then operator |
+| No move of a real clinic before M12-06a-F1 is merged | The second run of a move, an ordinary step for a clinic on Unite, can stop at a time limit while the old clinic is already closed. For a clinic with partners' programs also M12-02f-F1: nothing tells a partner of the last erasures but a step by hand in the runbook | Build, then operator |
 | Go-live settings: SMTP mail, identity keys, operator issuers | Set at deployment; production refuses to start without some of them | Owner |
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
 | Web bundle size | 566.64 of 570 kB after M12-25c (the owner raised the limit from 560 kB on 2026-12-23); only 4 kB is left | Build |
