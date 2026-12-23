@@ -1270,7 +1270,7 @@ Owner decisions recorded:
     owner's: no Deals and no tasks; a program is not given a role with sensitive, health or clinical fields, and such a field is not switched on for a role it holds (one given earlier stays until it is taken away); a person never gets this
     role. The role is known by its name: a route that renames roles needs a column first. A client is no longer told how many changes of a hidden record type there were. After the
     release an operator gives the role to older clinics once (`docs/runbooks/partner-sandbox.md` section 6).
-120. **M12-24 done 2026-12-23 (branch `m12-24-queue-late-start-2`, no migration; independent review passed).** A cause of late starts found while looking into proof A3: after a
+120. **M12-24 done 2026-12-23 (branch `m12-24-queue-late-start-2`, no migration; isolation audit and independent review passed).** A cause of late starts found while looking into proof A3: after a
     backlog PostgreSQL compiled the claim query on every run (500 to 761 ms instead of 5 to 23 ms, idle machine). Now off for the dispatcher. A
     claim round that fails is logged (`work.poll_failed`) and counted. The A3 failures first reported were not traced to it, and A3 still
     failed once in 6 runs with JIT off: its limits are unchanged. Second likely cause: 2 jobs at a time for one clinic, and the wait after

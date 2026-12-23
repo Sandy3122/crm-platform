@@ -1692,7 +1692,7 @@ Later: M12-13 clears its own key when it starts (`webhooks/deliver.ts`, `#take`)
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-24 Work starts on time after a backlog, and a failed claim is told
-Status: done 2026-12-23 (Claude Code; branch `m12-24-queue-late-start-2`; independent review passed) · Depends on: M12-22 · Migration: no · Decisions: PADR-005, 049, 053
+Status: done 2026-12-23 (Claude Code; branch `m12-24-queue-late-start-2`; isolation audit and independent review passed) · Depends on: M12-22 · Migration: no · Decisions: PADR-005, 049, 053
 Why: in proof A3 an item sometimes started seconds late although the queue was free. **A cause** was found, not proven to be the only one: when
 PostgreSQL takes its statistics during a backlog, it estimates the claim query as very expensive, also after the backlog is gone, and compiles
 it (JIT) on every run. In production the limit is 5 s: past it the pool takes nothing, and nothing said so.
