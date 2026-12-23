@@ -10,8 +10,8 @@
 // Designed states: loading, empty (no client; no call in the window), error with a retry, not permitted (403), and a disabled
 // client (it still answers; its past calls stay readable).
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, Users } from 'lucide-react';
-import { type Ref, useEffect, useMemo, useRef } from 'react';
+import { Plus, RefreshCw, Users } from 'lucide-react';
+import { type Ref, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, unwrap } from '@/api/client';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
@@ -23,6 +23,7 @@ import { Icon } from '@/components/ui/icon';
 import { Select, SelectItem } from '@/components/ui/select';
 import { formatDateOnly } from '@/lib/format';
 import { EmptyPlace } from '@/records/display';
+import { FormSheet } from '@/records/form-sheet';
 import { textLink } from '@/records/link-style';
 import { RecordList, RecordProblem } from '@/records/record-states';
 import { num, t } from '@/records/t';
@@ -38,6 +39,8 @@ import {
   type UsageDay,
   WINDOWS,
 } from './api-usage-rules';
+import { ClientForm } from './clients-form';
+import { ClientPanel } from './clients-panel';
 import { SettingsPage } from './frame';
 import { useServiceClients } from './webhooks-data';
 import { Fact, Note, QUIET } from './webhooks-parts';
@@ -66,6 +69,8 @@ const statusBadge = (c: Client) =>
 
 function ClientList() {
   const query = useServiceClients();
+  const [registering, setRegistering] = useState(false);
+  const queryClient = useQueryClient();
   const rows = useMemo(() => orderClients(query.data ?? []), [query.data]);
   const columns = useMemo<ColumnDef<Client>[]>(
     () => [
@@ -104,14 +109,20 @@ function ClientList() {
     ],
     [],
   );
+  const add = (
+    <Button onPress={() => setRegistering(true)}>
+      <Icon icon={Plus} name="Plus" className="size-4" />
+      {t('settings.clients.register', 'Register client')}
+    </Button>
+  );
   return (
     <SettingsPage
-      title={t('settings.apiUsage.title', 'API usage')}
+      title={t('settings.apiUsage.title', 'API clients')}
       description={t(
         'settings.apiUsage.description',
-        'How each service client used the API: how many calls, which ones failed and why, and whether it still uses parts that are being retired.',
+        'The partner software that may use your API with its own key, and how it used it: how many calls, which ones failed and why, and whether it still uses parts that are being retired.',
       )}
-      {...(query.status === 'success' ? { count: rows.length } : {})}
+      {...(query.status === 'success' ? { count: rows.length, actions: add } : {})}
     >
       <RecordList
         query={query}
@@ -124,13 +135,14 @@ function ClientList() {
             title={t('settings.apiUsage.empty.title', 'No service clients yet')}
             description={t(
               'settings.apiUsage.empty.description',
-              'A service client is a partner’s software with its own key. Its calls are counted here once it is registered.',
+              'A service client is a partner’s software with its own key. Register one with the partner’s public key. Its calls are counted here.',
             )}
+            action={add}
           />
         }
       >
         <DataTable
-          aria-label={t('settings.apiUsage.title', 'API usage')}
+          aria-label={t('settings.apiUsage.title', 'API clients')}
           columns={columns}
           data={rows}
           getRowId={(r) => r.id}
@@ -144,6 +156,24 @@ function ClientList() {
           maxBodyHeight="65svh"
         />
       </RecordList>
+      <FormSheet
+        open={registering}
+        onClose={() => setRegistering(false)}
+        title={t('settings.clients.register', 'Register client')}
+        description={t(
+          'settings.clients.register.description',
+          'Register the partner’s software with its public key and give it a role. Needs a second factor verified in the last 10 minutes.',
+        )}
+        fields={5}
+      >
+        <ClientForm
+          onClose={() => {
+            setRegistering(false);
+            void queryClient.invalidateQueries({ queryKey: ['service-clients'] });
+          }}
+          onDone={() => setRegistering(false)}
+        />
+      </FormSheet>
     </SettingsPage>
   );
 }
@@ -272,6 +302,7 @@ function ClientUsage({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadi
         </>
       }
     >
+      {client ? <ClientPanel client={client} headingRef={headingRef} /> : null}
       {client?.status === 'disabled' ? (
         <Note
           tone="info"
