@@ -123,6 +123,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
 | 7 | Jobs of one clinic start faster: a pool asks again as soon as a job finishes; the limit of 2 jobs at a time for one clinic stays, so no clinic can push out another | M12-24, **open**, blocks no task. Recommended: yes | After an empty round a pool waits 1 second, so one clinic gets about 2 job starts a second in a pool, however short the jobs are. Measured once with production settings on an idle Mac: 5 jobs had started after 2.5 s, 20 after 9.6 s. It changes how often the database is asked |
 | 8 | The 560 kB limit in `apps/web/package.json` (or room found elsewhere), so that the register form of M12-25c can come back (4.68 kB; it measured 562.39 kB) | M12-25c, **open**, blocks only M12-25c | Until then registering, a new key and a role are given with `tools/ops/register-client.mjs`, which needs somebody who can use a command line. The coordinator's choice of 2026-12-23 was the smaller cut; this is the owner's call, not decided |
+| 9 | The Contact's name in a list of conversations (`contact_display_name`) for partners: (a) leave it, with the warning in the contract and the guide; (b) a feed entry for each conversation of a Contact that gets another name; (c) no name for service clients | M12-20, first part, **open**, blocks no task. Recommended: (a), until a partner needs the name in conversations | A rename gives the conversation no entry, so a partner that saves the name keeps an old one. The coordinator chose (a) for now on 2026-12-23. (b) makes more entries and webhooks for every rename; (c) takes a field away from the API |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -1515,7 +1516,7 @@ Found on `main` twice on 2026-12-23 (GitHub runs 51277635728 and 51296721241): t
 Reviewers: none required by the changed files (`tools/orchestrate/run.ts reviewers`); the coordinator session read the code and the test.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25, M12-25b · Migration: no
+Status: in progress 2026-12-23 (Claude Code; the first part, the end-to-end partner test, on branch `m12-20a-partner-end-to-end`; the rest is to do) · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25, M12-25b · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
@@ -1532,6 +1533,13 @@ still missing: they move to M13 by name.
 Note from M12-18: leave `shared` of phones and e-mails out of the comparison "the same data as the API": it can change through
 another Contact, and the feed has no entry for that.
 Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
+Built so far (2026-12-23, Claude Code, branch `m12-20a-partner-end-to-end`): **only the end-to-end partner test**, `test/m12-exit-partner.test.ts`,
+the first four boxes in one story; its header says what is moved by hand and what is proven elsewhere. The published example values are checked in
+`test/api-samples.test.ts`. It found that a copy could keep a
+patient's old name in a conversation: `sync.mjs` no longer saves `contact_display_name` and `referral_headline`, and the guide and the contract say why.
+**The coordinator chose this repair of the texts and the sample, not the owner.** Changing the product instead has two ways: a feed entry for
+the conversations of a Contact that gets another name, or no name for service clients. Both are open, item 9 of "Needs the owner's yes".
+The boxes stay open until the review of the milestone. Everything else of this task is still to do.
 Reviewers: independent-reviewer, proof-runner.
 
 ## M12-25 A ready role for partner programs

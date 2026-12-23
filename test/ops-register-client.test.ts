@@ -1,7 +1,6 @@
 // M12-18: tools/ops/register-client.mjs, our own tool with which a clinic's administrator registers a partner's client until the screen
 // of M12-25 exists, and, since M12-25b, gives an existing client a new key or another role (docs/runbooks/partner-sandbox.md section 5). It handles sign-in codes and a session, so its refusals are tested:
 // the host, a private key, codes on the screen, and Ctrl-C. Real API, real sign-in, synthetic data only.
-import { spawn } from 'node:child_process';
 import { createPrivateKey } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -14,8 +13,9 @@ import { createSandbox } from '../src/app/sandbox.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { startWorld, type World } from './support/contract-world.ts';
 import { addStaffMember, cookieFrom, OutboxMailer, post } from './support/identity.ts';
+import { printedClientId, type RegisterJob, runRegisterClient } from './support/ops-programs.ts';
 import { makeKeyPair } from './support/partner-samples.ts';
-import { codeAt, enrol } from './support/second-factor.ts';
+import { enrol } from './support/second-factor.ts';
 import { postToken, tokenForm } from './support/service-client.ts';
 
 const TOOL = 'tools/ops/register-client.mjs';
@@ -46,66 +46,19 @@ afterAll(async () => {
   await w?.stop();
 });
 
-/** Runs the program and types an answer to each question, as the administrator would. `stopAt`: Ctrl-C at that question. */
+/** The administrator runs the program. */
 async function run(
-  o: {
+  o: RegisterJob & {
     role?: string;
     key?: string;
-    factor?: string;
     apiUrl?: string;
-    stopAt?: string;
-    /** M12-25b: `new-key` or `change-role` for the client with this id (sc1....) */
-    action?: 'new-key' | 'change-role';
-    client?: string;
-    /** change-role on a client that is limited to Locations: where, or the word that widens */
-    location?: string;
-    widen?: string;
     /** who signs in: the administrator unless given */
     as?: { email: string; secret: Buffer };
   } = {},
 ) {
   w.clock.advance(4 * 60_000); // an authenticator code works once, and five e-mail codes are sent in 15 minutes
-  const who = o.as ?? { email, secret };
-  const child = spawn(process.execPath, [TOOL], {
-    env: {
-      PATH: process.env.PATH,
-      API_URL: o.apiUrl ?? w.base,
-      CRM_API_HOST: 'api.example.com',
-      PUBLIC_KEY_FILE: o.key ?? publicKeyFile,
-      CLIENT_NAME: 'Calendar bridge',
-      PURPOSE: 'Reads Contacts for the calendar',
-      ROLE: o.role ?? 'Front desk',
-      ...(o.action ? { ACTION: o.action, CLIENT: o.client ?? '' } : {}),
-      ...(o.location ? { LOCATION: o.location } : {}),
-      ...(o.widen ? { WIDEN: o.widen } : {}),
-    },
-  });
-  const last = { 'new-key': 'Change the key? (yes/no): ', 'change-role': 'Change the role? (yes/no): ' };
-  const answers: [question: string | RegExp, answer: () => string][] = [
-    ['the address we gave you? (yes/no): ', () => 'yes'],
-    ['Your e-mail address: ', () => who.email],
-    ['The code from the e-mail (not shown): ', () => mail.codeFor(who.email)],
-    ['authenticator app (not shown): ', () => o.factor ?? codeAt(who.secret, w.clock.now())],
-    [
-      o.action === 'change-role' ? /\(yes\/no\): $/ : o.action ? last[o.action] : 'Register it? (yes/no): ',
-      () => 'yes',
-    ],
-  ];
-  let out = '';
-  let err = '';
-  child.stderr.on('data', (d: Buffer) => {
-    err += d;
-  });
-  child.stdout.on('data', (d: Buffer) => {
-    out += d;
-    const next = answers[0];
-    if (!next || !(typeof next[0] === 'string' ? out.endsWith(next[0]) : next[0].test(out))) return;
-    answers.shift();
-    if (o.stopAt && typeof next[0] === 'string' && next[0].includes(o.stopAt)) child.kill('SIGINT');
-    else child.stdin.write(`${next[1]()}\n`);
-  });
-  const status = await new Promise((r) => child.on('close', r));
-  return { status, out, err };
+  const { role = 'Front desk', key = publicKeyFile, apiUrl = w.base, as = { email, secret }, ...job } = o;
+  return runRegisterClient({ ...as, mail, clock: w.clock }, { role, publicKeyFile: key, apiUrl, ...job });
 }
 const count = async (sql: string) => Number((await w.root.query(sql, [tenantId])).rows[0].n);
 const active = () =>
@@ -115,7 +68,7 @@ const openSessions = () =>
 
 /** The partner's side: a token for the client id the program printed, and reads with it. */
 async function signedIn(out: string) {
-  const clientId = /partner: (sc1\.\S+)$/m.exec(out)?.[1] as string;
+  const clientId = printedClientId(out);
   const key = { alg: 'ES256' as const, privateKey: createPrivateKey(privateKeyPem) };
   const granted = await postToken(w, tokenForm({ clientId, key }, w.clock.now()));
   const { access_token } = (await granted.json()) as { access_token: string };
@@ -162,7 +115,7 @@ describe('register-client.mjs', () => {
 
   it('a new key and a new role for a client that exists: the old key works until the end of the overlap, nothing is registered again', async () => {
     const first = await run();
-    const clientId = /partner: (sc1\.\S+)$/m.exec(first.out)?.[1] as string;
+    const clientId = printedClientId(first.out);
     const old = { alg: 'ES256' as const, privateKey: createPrivateKey(privateKeyPem) };
     const next = makeKeyPair();
     const nextFile = join(dir, 'next.json');
@@ -225,7 +178,7 @@ describe('register-client.mjs', () => {
         where tenant_id = $1`,
       [tenantId, first, second],
     );
-    const clientId = /partner: (sc1\.\S+)$/m.exec((await run()).out)?.[1] as string;
+    const clientId = printedClientId((await run()).out);
     const key = { alg: 'ES256' as const, privateKey: createPrivateKey(privateKeyPem) };
     const reads = async () => {
       const granted = await postToken(w, tokenForm({ clientId, key }, w.clock.now()));
@@ -289,7 +242,7 @@ describe('register-client.mjs', () => {
     const { secret: theirs } = await enrol(w, cookieFrom(session).slice('__Host-crm_session='.length));
 
     const first = await run();
-    const clientId = /partner: (sc1\.\S+)$/m.exec(first.out)?.[1] as string;
+    const clientId = printedClientId(first.out);
     const next = makeKeyPair();
     const nextFile = join(dir, 'other.json');
     writeFileSync(nextFile, JSON.stringify(next.publicJwk));
