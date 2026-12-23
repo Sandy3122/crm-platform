@@ -5,6 +5,7 @@
       "src/**",
       "test/**",
       "tools/**",
+      "docs/api/samples/**",
       "apps/web/src/**",
       "*.ts",
       "*.json",
@@ -35,7 +36,7 @@
   },
   "overrides": [
     {
-      "includes": ["tools/**", "test/**"],
+      "includes": ["tools/**", "test/**", "docs/api/samples/**"],
       "linter": { "rules": { "suspicious": { "noConsole": "off", "noTemplateCurlyInString": "off" } } }
     },
     {
