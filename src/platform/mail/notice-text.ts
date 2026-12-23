@@ -58,11 +58,11 @@ const FEED =
 const WEBHOOK: Record<WebhookNoticeKind, (product: string) => { subject: string; body: string }> = {
   webhook_failing: (p) => ({
     subject: `${p}: a webhook endpoint is failing`,
-    body: `The last 5 webhooks to one of your endpoints failed. We keep trying. After about 3 days of failures we stop sending to it.\n\nWhat you can do: ask whoever runs the receiving system to check it.\n\n${FEED}`,
+    body: `The last 5 webhooks to one of your endpoints failed. We keep trying. After 3 to 4 days of failures we stop sending to it.\n\nWhat you can do: ask whoever runs the receiving system to check it.\n\n${FEED}`,
   }),
   webhook_paused: (p) => ({
     subject: `${p}: a webhook endpoint is paused`,
-    body: `Webhooks to one of your endpoints failed for about 3 days, so we stopped sending to it. It stays paused until an administrator turns it on again.\n\n${FEED}`,
+    body: `Webhooks to one of your endpoints failed for 3 to 4 days, so we stopped sending to it. It stays paused until an administrator turns it on again.\n\n${FEED}`,
   }),
   webhook_disabled: (p) => ({
     subject: `${p}: a webhook endpoint is turned off`,
