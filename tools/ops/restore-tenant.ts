@@ -62,6 +62,7 @@ import {
   cancelMove,
   checkLines,
   moveTenant,
+  type NotRestoredReason,
   RESTORE_MAX_BYTES,
   RESTORE_MAX_ROWS,
   RestoreRefused,
@@ -397,6 +398,12 @@ async function runReadUnite(): Promise<void> {
   } else if (!r.skipped) console.log('Done: every connected Location was compared with Unite.');
 }
 
+const NOT_RESTORED: Readonly<Record<NotRestoredReason, string>> = {
+  invite_again: 'invite the people again',
+  reconnect: 'connect it again',
+  history_only: 'history, kept in the export and never loaded',
+};
+
 async function runSetUpReminders(): Promise<void> {
   const r = await setUpReminders(setUpRemindersDeps(deps), {
     ...actor,
@@ -433,9 +440,7 @@ function print(r: RestoreReport): void {
   if (r.entriesLeft) for (const line of entryLines(r.entriesLeft, 'the old clinic')) console.log(line);
   console.log(`erased people skipped: ${r.skippedErasedIds}`);
   for (const [entity, why] of Object.entries(r.notRestored))
-    console.log(
-      `${entity}: not restored (${why === 'invite_again' ? 'invite the people again' : 'connect it again'})`,
-    );
+    console.log(`${entity}: not restored (${NOT_RESTORED[why]})`);
   if (r.notInExport.length > 0)
     console.log(`this export does not hold (older format, nothing loaded): ${r.notInExport.join(', ')}`);
   for (const line of checkLines(r.attention)) console.log(line);

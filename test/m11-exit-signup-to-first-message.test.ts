@@ -283,7 +283,18 @@ describe('M11-17 exit: a new clinic from signup to its first message to a patien
     );
     contactId = made.id;
     const contact = ok(await call(A.cookie, 'GET', `/v1/contacts/${contactId}`), 200);
-    pointId = contact.contact_points[0].id;
+    // the id in an answer is one per Contact (M12-27); the clinic's own point id is read from the table
+    pointId = await t.db.withTenant(
+      A.tenantId,
+      async ({ db }) =>
+        (
+          await db
+            .selectFrom('contact.contact_point')
+            .select('id')
+            .where('value', '=', `+${PATIENT_DIGITS}`)
+            .executeTakeFirstOrThrow()
+        ).id,
+    );
     expect(contact.contact_points[0]).toMatchObject({ kind: 'phone', value: `+${PATIENT_DIGITS}` });
 
     const inbound = {

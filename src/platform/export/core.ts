@@ -42,10 +42,10 @@ export const EXPORT_PERMISSIONS: readonly string[] = [
   'conversations.view',
 ];
 export const EXPORT_FORMAT = 'crm-tenant-export';
-/** 2 (M12-03), 3 (M12-04) and 4 (M12-05): more entity types than the one before. The files themselves did not change. */
-export const EXPORT_FORMAT_VERSION = 4;
+/** 2 (M12-03), 3 (M12-04), 4 (M12-05) and 5 (M12-06a): more entity types than the one before. The files themselves did not change. */
+export const EXPORT_FORMAT_VERSION = 5;
 /** what a restore reads; it reports the entity types an older export does not hold */
-export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3, 4];
+export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3, 4, 5];
 export const MANIFEST_NAME = 'manifest.json';
 /** the files helper prefix of one export, all its runs (the tenant is the helper's own argument) */
 export const exportPrefix = (exportId: string): string => `exports/${exportId}/`;
@@ -77,15 +77,17 @@ export interface ExportSource {
   read(tx: TenantTx, q: { after: string | null; limit: number }): Promise<ExportRow[]>;
 }
 
+const KEY_TYPE = { uuid: 'uuid', text: 'text', integer: 'integer' } as const;
+
 export interface ExportKey {
   column: string;
-  type: 'uuid' | 'text';
+  type: 'uuid' | 'text' | 'integer';
 }
 
 /**
  * A source over one table: the listed columns only, keyset pages in key order (`id` by default). `where` may narrow the
  * rows (it refers to the table as `t`). Row level security keeps every read to the item's tenant; `tenant_id` is never a
- * column of the file.
+ * column of the file. An empty `key` is a table with one row per tenant.
  */
 export function tableSource(o: {
   entity: string;
@@ -109,21 +111,21 @@ export function tableSource(o: {
 
   const object = sql.join(o.columns.flatMap((c) => [sql.lit(c), sql.ref(`t.${c}`)]));
   const keyCols = sql.join(key.map((k) => sql.ref(`t.${k.column}`)));
+  const order = key.length > 0 ? sql`order by ${keyCols}` : sql``;
   return {
     entity: o.entity,
     table: o.table,
     columns: [...o.columns],
     key: [...key],
     async read(tx, q) {
+      if (key.length === 0 && q.after !== null) return [];
       const conds: RawBuilder<unknown>[] = [];
       if (o.where) conds.push(o.where);
       if (q.after !== null) {
         const values = JSON.parse(q.after) as unknown;
         if (!Array.isArray(values) || values.length !== key.length)
           throw new Error('export cursor does not fit');
-        const after = sql.join(
-          key.map((k, i) => sql`${String(values[i])}::${sql.raw(k.type === 'uuid' ? 'uuid' : 'text')}`),
-        );
+        const after = sql.join(key.map((k, i) => sql`${String(values[i])}::${sql.raw(KEY_TYPE[k.type])}`));
         conds.push(sql`(${keyCols}) > (${after})`);
       }
       const where = conds.length > 0 ? sql`where ${sql.join(conds, sql` and `)}` : sql``;
@@ -131,7 +133,7 @@ export function tableSource(o: {
         select jsonb_build_object(${object}) as row
           from ${sql.table(o.table)} as t
           ${where}
-         order by ${keyCols}
+         ${order}
          limit ${q.limit}`.execute(tx.db);
       return r.rows.map(({ row }) => ({
         cursor: JSON.stringify(key.map((k) => row[k.column])),

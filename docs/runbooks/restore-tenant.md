@@ -106,6 +106,31 @@ Without `--confirm` it checks everything and prints how many records it would lo
   - leads with an unknown first source: the export is older than format 4 and did not hold it. Reports by source count them as unknown;
   - leads whose named source is not here: only its category is kept. Choose the source again if the report needs it;
   - bulk stage changes and inactivity changes that were still running: they are cancelled. Start a new one if it still matters.
+- **Doctors, rooms, times and hours** come back with the visits. `CHECK` lists:
+  - `restored visits whose time had been given to another visit`: the doctor, room or chair can have two visits at that time. The calendar does not show it, so the
+    clinic must get this list. The visit cannot be given another time. **Call the patient first** and agree the new time; then cancel it and book it
+    again at a free time. Tell the patient what may come: when the clinic has the cancellation message switched on, it goes out at once, and a
+    confirmation and later reminders of the new time can follow. A workflow of the clinic can also make a "book again" Task: close it;
+  - `coming visits whose doctor, room or time slot is missing or does not fit`: somebody else can be booked at that time. Check each one in the calendar before
+    the clinic reopens, and book it again with its doctor where that is missing (call the patient first, as above);
+  - `opening hours, working hours, ... NOT here`: something about that Location, doctor, room or service was changed after the export, or they do not fit. Compare with the clinic.
+- **An export of format 1 to 4** (made before M12-06a) holds no doctor, room or slot of a visit, no hours and no kinds of doctor or room. In a move every doctor or chair
+  that has a kind stays behind too. So make a new export whenever the old clinic still exists. If there is none, two `CHECK` lines say what to do by hand:
+  `doctors, rooms or chairs that are NOT here` (add each one again, and the hours) and `coming visits without a time slot` (give each one its doctor before the clinic takes
+  bookings). Work through the call list first.
+- **Settings:** what is live here always wins. What differs is a `CHECK` line, with ids only. Compare it with the clinic's administrator, who changes it in the settings.
+  - The IP list and the places the operator may ask from: **an empty list means from anywhere**. A list that is not empty gets nothing added. A lost one comes back from the export
+    without the entries the clinic took off after the export. Read its `CHECK` lines before the reopening:
+    `NOT here`: entries added after the export are missing. Enter them again.
+    `are back`: the clinic had taken off every entry of the export, and without them the list would be empty. Enter the entries of today first, then take these off.
+    `EMPTY`, and the audit log says that it was emptied: it stays empty. Ask the clinic whether it wants that.
+    `EMPTY`, and the export does not hold the list: the clinic made it after the export (or the export is of format 1 to 4). Enter it again with the clinic.
+  - The sign-in rule: `NO sign-in rule here` means that the clinic had one and the export does not hold it. `not the one the clinic chose last` means that the export held an older one.
+    The program never writes a rule from the audit log: the clinic chooses it again before the reopening.
+  - These lines come from the audit log. If that was lost too, no line can come: open the three settings with the clinic and look.
+  - A business setting whose value is outside the limits of today is not loaded and is listed. Look at the value that counts now.
+  After a move the IP list of the old clinic counts from the first sign-in on. Saved views do not move: each person makes them again.
+- **Emergency access and operator access** are `history, kept in the export and never loaded`. Nobody gets an old access back. Ask for a new one.
 - `contact_merge_requests held for an administrator`: a newer proposal about the same contact is open here and stays. Decide it, then run the same command again.
 - The **website form during a move**: from the moment the move closes the old clinic until the new clinic is opened, the form takes nothing. The visitor
   sees "not sent" (never "received"), so tell the clinic to show its phone number for that time. From the opening on the form goes on by itself in the new clinic,
@@ -314,7 +339,7 @@ What the step does by itself:
   and correct the Location in the new clinic.
 - `slot_taken`: another patient has that time by now. Call, **cancel the visit and book it again**; it cannot be moved.
 - `no_location_settings`: the Location has no settings row (language, currency, holidays, business hours), so no message about a visit can go out. Its time zone does come
-  with the export. A load gives a Location the settings row of its country; this appears only for a country without a pack. Ask a developer before you open.
+  with the export. An export since M12-06a holds the clinic's own row; for an older one a load gives the row of the country. So this appears only for a country without a pack. Ask a developer before you open.
 - `no_reminder_workflow`: no active automation reminds this visit. Switch it on before you run the step, if the clinic wants it.
 
 Running it twice sets nothing up twice. If it stopped, nothing was written: run it again. After another load, another `read-unite` or a cancelled move it must

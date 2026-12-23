@@ -1234,7 +1234,7 @@ Owner decisions recorded:
     The last commits, which moved and hardened the tool named next, were not reviewed again. There is no screen to register a service client: an administrator
     runs our own `tools/ops/register-client.mjs` (never handed to a partner) until the screen of M12-25b is built (coordinator's choice of 2026-12-23, not an owner's answer).
     **Found:** no role a clinic could give to a client held `changes.view` or `webhooks.manage`, so the feed and webhooks could not be used by a
-    partner before M12-25 (item 119). **Open finding for the isolation-auditor, older than this task:** `shared` on a phone or e-mail counts held Contacts and Contacts outside
+    partner before M12-25 (item 119). **Finding, older than this task (repaired in M12-27, item 124):** `shared` on a phone or e-mail counts held Contacts and Contacts outside
     the caller's Locations too, so a client limited to a Location learns one bit (somebody else has this number) about records it cannot see
     (`listContactPoints`, `src/modules/contact/commands.ts`). Owner: limits per plan (PADR-013, 022) are not built. Owner's yes wanted before the first
     partner: seven lines in `api/oasdiff-ignore.txt`, so that the contract may say `keys` can be empty (`docs/build/TASKS-M12.md`, item 6). Recommended: yes.
@@ -1286,9 +1286,18 @@ Owner decisions recorded:
     Pull request 2: the watch after the opening, visits the quiet polls find, and the first lead sweep counted from the opening.
 123. **M12-26 done 2026-12-23 (branch `m12-26-sandbox-two-at-once`; no migration).** Repairs the chance failure on `main` of the test "two runs at once for two addresses" (runs 51277635728 and 51296721241, codes `[0, 0]`). Cause: a sandbox run compared its address with the admin early, but after
     taking its lock it used an admin that had appeared in between without comparing again, so the second address was told "Done" for a sandbox it never joined (one admin, the first address). Now the second run is refused with `other_address`. The same address twice is unchanged; no new lock, limit or retry. A test holds the window open with the run's own lock and fails every time without the repair.
+124. **M12-27 done 2026-12-23 (isolation audit: safe to merge; branch `m12-27-shared-only-what-you-see`, no migration).** `shared` on a phone or e-mail counts only the other Contacts the caller may see, by the same Location and treating parts as the list
+    (`inReach`, SQL; the TypeScript form is `readableAmong`): not one on hold, not one at a Location outside the caller's. No decision asked for the old behaviour. Sending, holds of incoming messages and erasure are unchanged. Price: staff of one
+    Location lose the hint when the other Contact is elsewhere. The isolation audit's two medium findings are repaired here: the hint is one SQL statement (EXISTS per Contact and point, no 65,535-parameter failure; `treatedAmong` sends one array), and answers carry
+    one point id per Contact (uuid version 8 from sha256 over Contact id and point id), so an older id no longer tells that somebody had the number first (task entry).
+    The rule "may see this Contact" now exists twice (`readableAmong` in TypeScript, `inReach` in SQL); `test/contact-reach-twice.test.ts` ties them together for seven kinds of caller and five kinds of Contact, and `treatedAmong` is tested with 70,000 ids.
 125. **M12-20, first part, done 2026-12-23 (independent review: ready; branch `m12-20a-partner-end-to-end`, no migration); the rest of M12-20 is to do.** `test/m12-exit-partner.test.ts`: a partner in a sandbox as one story, from the operator's command to the day
     its access ends, with the real API, the worker's work and the sample programs a partner copies. **Found:** a copy could keep a patient's old name in a conversation, because a rename gives the conversation no entry in the feed. The sample no
     longer saves that name, and the guide and the contract warn. The coordinator chose this, not the owner; the two ways to change the product are item 9 of "Needs the owner's yes" (`docs/build/TASKS-M12.md`).
+126. **M12-06a done 2026-12-23 (branch `m12-06a-export-booking-settings-access`; no migration; isolation audit: safe to merge; independent review: ready).** The export (format 5) also holds the doctor, room and slot of
+    each visit, hours and rules, the settings, and who had emergency or operator access. A load brings a visit back together with its slot, never makes
+    the sign-in rule or the IP list looser, and never loads an old access. A visit whose time was given away meanwhile is kept, marked and listed.
+    Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 10 to 12 in the task file).
 128. **M12-02d in progress (branch `m12-02d-freeze-lock`, no migration): pull request 1 of 2, a complete freeze.** Maintenance and the freeze of an offboarding begin before or after a request of the staff, never during it. A command waits for such a request twice for
     2 seconds and is then refused by name (`waited_too_long`). No load runs beside an export of the same clinic (`export_running`). A clinic whose offboarding was requested is refused for a move by that name, before the new tenant is taken (`offboarding_started`, criterion 7).
     Pull request 2, the export inside maintenance, follows; the owner accepted PADR-100 for it on 2026-12-23. Until it is merged, changes between the export and the freeze can still be lost in a move.

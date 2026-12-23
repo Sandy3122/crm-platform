@@ -10,6 +10,7 @@ import { platformExportSources } from '../export/sources.ts';
 import { isUuid } from '../ids.ts';
 import { findPack, getLocationLocale, insertSeededLocale } from '../locale/index.ts';
 import { PROGRAM_ROLE_NAMES } from '../policy/index.ts';
+import { bookingDetailSinks, listingLostTypes, listingWithoutSlot } from './booking-sinks.ts';
 import {
   type LoadCtx,
   type NotRestoredReason,
@@ -18,14 +19,16 @@ import {
   sourceOf,
   tableSink,
 } from './core.ts';
+import { settingsSinks } from './settings-sinks.ts';
 
 const src = (entity: string) => sourceOf(platformExportSources, entity);
 const LOCATION = 'platform.location';
 const MEMBERSHIP = 'iam.membership';
 
 /**
- * M12-02c: a Location's settings row (language, holidays, business hours) is not in the export. One this load brings starts with the pack of its country,
- * as a new Location does (src/platform/tenancy/locations.ts): without a settings row no message about a visit can be sent.
+ * M12-02c: without a settings row (language, holidays, business hours) no message about a visit can be sent. An export of format 1 to 4 does not hold
+ * it, so a Location this load brings starts with the pack of its country, as a new one does (src/platform/tenancy/locations.ts). When the export
+ * holds the clinic's own row, nothing is written here: `location_locales` loads it, and what the clinic chose wins (M12-06a).
  */
 function locationSink(): RestoreSink {
   const base = tableSink(src('locations'), { stage: 0, uniqueBy: ['name'] });
@@ -39,8 +42,9 @@ function locationSink(): RestoreSink {
       const ids = rows.map((r) => String(r.id));
       const before = new Set((await among(tx, ids)).map((l) => l.id));
       const result = await base.load(tx, rows, ctx);
+      const own = new Set((ctx.exportRows.get('location_locales') ?? []).map((l) => String(l.location_id)));
       for (const l of await among(tx, ids)) {
-        const pack = before.has(l.id) ? undefined : findPack(l.country_code);
+        const pack = before.has(l.id) || own.has(l.id) ? undefined : findPack(l.country_code);
         // settings that outlived their Location stay as they are
         if (pack && !(await getLocationLocale(tx.db, l.id)))
           await insertSeededLocale(tx.db, l.id, pack, { now: () => ctx.now });
@@ -349,36 +353,40 @@ export const platformRestoreSinks: readonly RestoreSink[] = [
   // booking setup: configuration with a natural key (a service's name; a Resource's name in its Location), so a clash
   // with the target's own is left out like a role's
   tableSink(src('booking_services'), { stage: 0, skipAnyConflict: true, feed: 'booking_service' }),
-  tableSink(src('bookable_resources'), {
-    stage: 1,
-    skipAnyConflict: true,
-    requires: [
-      { column: 'location_id', table: LOCATION },
-      { column: 'resource_type_id', table: 'platform.resource_type' },
-      { column: 'membership_id', table: MEMBERSHIP },
-    ],
-    // the doctor's Membership of the source tenant means nothing in the new one: linked again there
-    clearOnMove: ['membership_id'],
-    feed: 'bookable_resource',
-  }),
-  tableSink(src('bookings'), {
-    stage: 2,
-    requires: [
-      { column: 'location_id', table: LOCATION },
-      { column: 'service_id', table: 'platform.booking_service' },
-    ],
-    selfRef: 'rebooked_booking_id',
-    feed: 'booking',
-    // re-audit of M11-13: a booking whose exported attendees are ALL erased people has nothing left to restore (its
-    // attendee rows stay out): it stays out too and the people are counted (a group booking with others comes back)
-    erasedVia: {
-      column: 'id',
-      entity: 'booking_attendees',
-      parentColumn: 'booking_id',
-      personColumn: 'contact_id',
-      when: 'all',
-    },
-  }),
+  listingLostTypes(
+    tableSink(src('bookable_resources'), {
+      stage: 1,
+      skipAnyConflict: true,
+      requires: [
+        { column: 'location_id', table: LOCATION },
+        { column: 'resource_type_id', table: 'platform.resource_type' },
+        { column: 'membership_id', table: MEMBERSHIP },
+      ],
+      // the doctor's Membership of the source tenant means nothing in the new one: linked again there
+      clearOnMove: ['membership_id'],
+      feed: 'bookable_resource',
+    }),
+  ),
+  listingWithoutSlot(
+    tableSink(src('bookings'), {
+      stage: 2,
+      requires: [
+        { column: 'location_id', table: LOCATION },
+        { column: 'service_id', table: 'platform.booking_service' },
+      ],
+      selfRef: 'rebooked_booking_id',
+      feed: 'booking',
+      // re-audit of M11-13: a booking whose exported attendees are ALL erased people has nothing left to restore (its
+      // attendee rows stay out): it stays out too and the people are counted (a group booking with others comes back)
+      erasedVia: {
+        column: 'id',
+        entity: 'booking_attendees',
+        parentColumn: 'booking_id',
+        personColumn: 'contact_id',
+        when: 'all',
+      },
+    }),
+  ),
   tableSink(src('booking_attendees'), {
     stage: 3,
     erasedRefs: ['contact_id'],
@@ -389,6 +397,8 @@ export const platformRestoreSinks: readonly RestoreSink[] = [
     selfRef: 'rebooked_attendee_id',
   }),
   bookingExternalLinkSink,
+  ...bookingDetailSinks,
+  ...settingsSinks,
   auditSink(),
 ];
 
@@ -402,4 +412,7 @@ export const platformNotRestored: Readonly<Record<string, NotRestoredReason>> = 
   // their keys and full addresses never leave: added again under a client of the target
   webhook_endpoints: 'reconnect',
   webhook_subscriptions: 'reconnect',
+  // M12-06a: an old grant or approval must never open anything again
+  emergency_access_grants: 'history_only',
+  operator_access_requests: 'history_only',
 };
