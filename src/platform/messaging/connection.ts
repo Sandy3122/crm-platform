@@ -437,15 +437,15 @@ async function lockConnection(
   tx: TenantTx,
   connectionId: string,
   routeId: string,
-): Promise<{ webhookId: string | null }> {
+): Promise<{ webhookId: string | null; previousRouteId: string | null }> {
   const row = await tx.db
     .selectFrom('inbound.whatsapp_connection')
-    .select(['route_id', 'status', 'provider_webhook_id'])
+    .select(['route_id', 'previous_route_id', 'status', 'provider_webhook_id'])
     .where('id', '=', connectionId)
     .forUpdate()
     .executeTakeFirst();
   if (!row || row.status === 'removed' || row.route_id !== routeId) throw new ConnectionError('not_found');
-  return { webhookId: row.provider_webhook_id };
+  return { webhookId: row.provider_webhook_id, previousRouteId: row.previous_route_id };
 }
 
 /**
@@ -650,6 +650,8 @@ async function markRemoved(
     const now = await lockConnection(tx, connectionId, stored.routeId);
     if (now.webhookId !== stored.webhookId) return false;
     await disconnectRoute(tx, stored.routeId, deps.clock);
+    // in the middle of a rotation the old route is still connected too
+    if (now.previousRouteId !== null) await disconnectRoute(tx, now.previousRouteId, deps.clock);
     await disconnectChannelRoute(tx, stored.channelId, deps.clock);
     await tx.db
       .updateTable('inbound.whatsapp_connection')

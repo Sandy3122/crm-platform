@@ -860,6 +860,11 @@ describe('a rotation that goes on after its clinic was closed (M12-28)', () => {
     const rotating = rotateWebhookToken({ ...r.deps, openChannel: () => watched }, tenantId, view.id);
     await expect(rotating).rejects.toMatchObject({ code: 'provider_failed' });
     expect(closed).toBe(true);
+    const routes = await (await t.raw('postgres')).query(
+      "select id from inbound.route where tenant_id = $1 and status = 'active'",
+      [tenantId],
+    );
+    expect(routes.rows, 'neither the old nor the new address stays connected').toEqual([]);
     return { made, told, left: (await r.sim.channel.listWebhooks([])).length, tenantId, id: view.id };
   }
 
