@@ -12,7 +12,8 @@
 import { createHash } from 'node:crypto';
 import { type AuditInput, audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
-import { sql, type TenantTx } from '../db/index.ts';
+import { sql, type TenantTx, type Updateable } from '../db/index.ts';
+import type { WebhookEndpointTable } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { checkCap, enforce } from '../limits/index.ts';
 import { limitsIn } from '../limits/resolver.ts';
@@ -20,9 +21,11 @@ import type { SecretRef } from '../secrets/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
 import { enqueue, type WorkRegistry } from '../work/index.ts';
 import { auditedHost } from './address.ts';
+import { wakeSenders } from './fan-out.ts';
 import { WEBHOOK_KEY_OVERLAP_MS, type WebhookScheme } from './keys.ts';
 import type { WebhookSubscription } from './subscriptions.ts';
 import { WEBHOOK_KEY_SWEEP_KIND } from './sweep.ts';
+import { nextTurnAt } from './turn.ts';
 
 /** How long a key that was made may wait for its endpoint to be saved. */
 export const WEBHOOK_KEY_RESERVED_MS = 3_600_000;
@@ -169,7 +172,13 @@ export async function getWebhookEndpoint(
   return isUuid(id) ? ((await views(tx, actor, now, id))[0] ?? null) : null;
 }
 
-const auditAs = (tx: TenantTx, actor: WebhookActor, action: string, id: string, data: AuditInput['data']) =>
+export const auditAs = (
+  tx: TenantTx,
+  actor: WebhookActor,
+  action: string,
+  id: string,
+  data: AuditInput['data'],
+) =>
   audit(tx, {
     actorType: actor.kind,
     actorId: actor.id,
@@ -364,11 +373,20 @@ export async function lockEndpoint(
   return row ? getWebhookEndpoint(tx, actor, id, now) : null;
 }
 
+type HealthOrAddress =
+  | 'name'
+  | 'url'
+  | 'host'
+  | 'state'
+  | 'state_changed_at'
+  | 'consecutive_failures'
+  | 'failing_since'
+  | 'slow_until';
 const touch = (
   tx: TenantTx,
   id: string,
   now: Date,
-  set: { name?: string; url?: string; host?: string; slow_until?: null },
+  set: Pick<Updateable<WebhookEndpointTable>, HealthOrAddress>,
 ) =>
   tx.db
     .updateTable('platform.webhook_endpoint')
@@ -404,8 +422,8 @@ export async function changeEndpoint(
   }
   await touch(tx, cur.id, now, {
     ...(name === undefined ? {} : { name }),
-    // a wait that the old address asked for does not bind the new one (M12-13)
-    ...(address ? { ...address, slow_until: null } : {}),
+    // a wait that the old address asked for does not bind the new one, and its days of failures are not the new one's
+    ...(address ? { ...address, slow_until: null, failing_since: null } : {}),
   });
   await auditAs(tx, actor, 'changed', cur.id, {
     changed: [
@@ -466,6 +484,33 @@ export async function endOverlap(
   await touch(tx, cur.id, now, {});
   await sweepAt(tx, deps, now, actor.correlationId);
   await auditAs(tx, actor, 'overlap_ended', cur.id, { previous_key_id: ended[0]?.id ?? null });
+  return written(tx, actor, cur.id, now);
+}
+
+/**
+ * An administrator turns a `paused` or `disabled` endpoint on again (M12-14, PADR-050): it starts as healthy as a new one. What
+ * was not made or not delivered meanwhile is in the feed; a dead delivery can be replayed. `cur` from `lockEndpoint`. One that is
+ * not stopped is unchanged.
+ */
+export async function enableEndpoint(
+  tx: TenantTx,
+  deps: WebhookDeps,
+  actor: WebhookActor,
+  cur: WebhookEndpointView,
+): Promise<WebhookEndpointView> {
+  if (cur.state !== 'paused' && cur.state !== 'disabled') return cur;
+  const now = deps.clock.now();
+  await touch(tx, cur.id, now, {
+    state: 'healthy',
+    state_changed_at: now,
+    consecutive_failures: 0,
+    failing_since: null,
+    slow_until: null,
+  });
+  // a delivery that no sender has closed yet goes now
+  const at = await nextTurnAt(tx, cur.id, now, false);
+  if (at) await wakeSenders(tx, deps.registry, deps.clock, cur.id, at, actor.correlationId);
+  await auditAs(tx, actor, 'enabled', cur.id, { was: cur.state });
   return written(tx, actor, cur.id, now);
 }
 
