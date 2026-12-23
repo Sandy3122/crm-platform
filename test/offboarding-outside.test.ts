@@ -1436,7 +1436,7 @@ describe('M12-07: "webhook removed by hand" for one connection whose key pair is
 });
 
 // =====================================================================================================================
-// M12-12b: the signing keys of webhook endpoints. Only their row names the secret; the step removes the secret, then the row.
+// M12-06c: what the store still holds when no row names it any more: removed last, just before the tombstone.
 describe('M12-06c: after the deletion the store holds nothing of the clinic', () => {
   const STORE = { code: 'outside_failed', system: 'secret_store' };
   /** a secret of the clinic that no row names */
@@ -1532,7 +1532,8 @@ describe('M12-06c: after the deletion the store holds nothing of the clinic', ()
     const ref = await stray(a);
     expect((await refusedAt(del(a, steps(), { secrets: undefined }))).code).toBe('secrets_unavailable');
     secrets.failAll = 1;
-    expect(await refusedAt(del(a))).toMatchObject(STORE);
+    // the clinic is gone: this must not read like a deletion that is not finished
+    expect(await refusedAt(del(a))).toMatchObject({ ...STORE, code: 'late_secrets_left' });
     expect(alive(ref)).toBe(true);
     expect(await del(a)).toMatchObject({ alreadyDeleted: true, secretsWithoutRow: 1 });
     expect(alive(ref)).toBe(false);
@@ -1542,6 +1543,8 @@ describe('M12-06c: after the deletion the store holds nothing of the clinic', ()
   }, 60_000);
 });
 
+// =====================================================================================================================
+// M12-12b: the signing keys of webhook endpoints. Only their row names the secret; the step removes the secret, then the row.
 describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
   const KEYS = { code: 'outside_failed', system: 'webhook_keys' };
   const HOOKS = '/v1/webhook-endpoints';

@@ -51,9 +51,12 @@ export interface SecretStore {
    * never "there is nothing".
    *
    * For the AWS store (go-live): the reference is the name and the tenant a tag, set in the same create call. List by the tag,
-   * every page, and compare the WHOLE tag value before each delete, because the filter matches the start of a value. A secret that
-   * is already gone is fine; a page that fails is an error. AWS says a list can be up to five minutes behind, so the operator's
-   * "run delete again" matters there. By default the list leaves out secrets that wait for their deletion.
+   * every page, and compare the WHOLE tag (key and value) before each delete, because the filter matches the start of a value [1].
+   * A secret that is already gone is fine; a page that fails is an error. A list "might not reflect changes from the last five
+   * minutes" [2], so the operator's "run delete again" matters there. By default the list leaves out secrets that wait for
+   * their deletion (IncludePlannedDeletion) [2]. Read on 2026-12-24, not tried against AWS:
+   * [1] https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_Filter.html
+   * [2] https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_ListSecrets.html
    */
   removeAllOf(tenantId: string): Promise<number>;
 }
