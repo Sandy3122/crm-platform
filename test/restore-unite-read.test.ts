@@ -11,6 +11,7 @@ import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createMessageErasure } from '../src/app/message-erasure.ts';
 import { connectUnite as connectMovedUnite } from '../src/app/restore-connections.ts';
+import { setUpRemindersDeps } from '../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../src/app/restore-unite.ts';
 import { createSendDeps } from '../src/app/send-ports.ts';
 import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
@@ -39,6 +40,7 @@ import {
   moveTenant,
   readUniteBeforeReopen,
   restoreTenant,
+  setUpReminders,
   type UniteReadDeps,
   unfinishedRestores,
   uniteChangesSinceRestore,
@@ -714,6 +716,63 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
     expect(sentTo(w, early)).toEqual(['reminder']);
     await live(50);
     expect(sentTo(w, early)).toEqual(['reminder']);
+    expect(sentTo(w, off)).toEqual([]);
+  }, 180_000);
+
+  it('changed in Unite after the reminders were set up, seen by a second read: moved earlier or later, one reminder at the new time; cancelled, none; the clinic opens only after the step ran again', async () => {
+    const w = await world('after-step');
+    const { clinic } = w.locations[0] as Place;
+    const early = appoint(clinic, 72);
+    const later = appoint(clinic, 40);
+    const off = appoint(clinic, 30);
+    const same = appoint(clinic, 30);
+    await arrive(w, early, later, off, same);
+    const exportId = await takeExport(w);
+    await enter(w.tenantId);
+    await lose(w.tenantId);
+    // their automations are lost too, so the step starts new ones
+    const c = await t.raw('postgres');
+    await c.query('set session_replication_role = replica');
+    await c.query('delete from platform.workflow_run where tenant_id = $1', [w.tenantId]);
+    await restore(w, exportId);
+    await read(w.tenantId);
+    const setUp = () =>
+      setUpReminders(setUpRemindersDeps({ db: t.db, clock, registry: toolRuntime.registry }), {
+        tenantId: w.tenantId,
+        confirm: true,
+        ...OPS,
+      });
+    expect((await setUp()).started).toBe(4);
+    moveInUnite(early, 26);
+    moveInUnite(later, 60);
+    cancelInUnite(off);
+    expect((await read(w.tenantId)).changes).toHaveLength(3);
+    expect(await codeOf(endMaintenance(t.db, command(w.tenantId)))).toBe('reminders_not_set_up');
+    const r = await setUp();
+    const saidOf = async (a: UniteAppointment) => {
+      const { id } = await visit(w.tenantId, a);
+      return r.lines.filter((l) => l.bookingId === id).map((l) => l.group);
+    };
+    for (const a of [early, later, same])
+      expect(['set_up', 'nothing']).toContain((await saidOf(a)).join());
+    expect(await saidOf(off)).toEqual([]);
+    const waits = await rows<{ entity_id: string; anchor_value: Date }>(
+      "select entity_id, anchor_value from platform.workflow_run where tenant_id = $1 and state = 'waiting'",
+      [w.tenantId],
+    );
+    for (const a of [early, later, same]) {
+      const v = await visit(w.tenantId, a);
+      expect(waits.filter((x) => x.entity_id === v.id).map((x) => x.anchor_value)).toEqual([v.starts_at]);
+    }
+    await endMaintenance(t.db, command(w.tenantId));
+    await live(23);
+    expect(sentTo(w, early)).toEqual([]);
+    await live(2);
+    expect(sentTo(w, early)).toEqual(['reminder']);
+    await live(32);
+    expect(sentTo(w, later)).toEqual([]);
+    await live(10);
+    for (const a of [early, later, same]) expect(sentTo(w, a)).toEqual(['reminder']);
     expect(sentTo(w, off)).toEqual([]);
   }, 180_000);
 

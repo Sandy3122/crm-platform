@@ -32,6 +32,7 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import {
   connectRoute,
   createWhatsAppConnection,
+  optOut,
   registerTemplate,
   storeInboxEntry,
 } from '../src/platform/inbound/index.ts';
@@ -646,7 +647,8 @@ describe('a clinic restored in place', () => {
     });
 
     const stranger = await clinic('stranger');
-    const theirs = await book(stranger, 48, await patient(stranger));
+    const other = await patient(stranger);
+    const theirs = await book(stranger, 48, other);
     expect(await codeOf(setUp(c.tenantId, { leaveOut: [visit.leftOut, theirs] }))).toBe('unknown_booking');
     const r = await setUp(c.tenantId, { leaveOut: [visit.leftOut] });
     const got = Object.fromEntries(names.map((n) => [n, said(r.lines, visit[n])]));
@@ -679,7 +681,7 @@ describe('a clinic restored in place', () => {
     await live(48);
     for (const n of names) expect([n, sentTo(c, who[n])]).toEqual([n, n === 'ok' ? 1 : 0]);
     expect([g1, g2, h1, h2].map((p) => sentTo(c, p))).toEqual([0, 0, 1, 0]);
-    expect(await count('platform.workflow_run', stranger.tenantId, "state = 'waiting'")).toBe(0); // it ran as always
+    expect(sentTo(stranger, other)).toBe(1); // the clinic next door is reminded as always, once
   }, 120_000);
 
   it('a paused, an archived and a changed automation: no active one is said once per visit; a new version starts under its own number; one that cannot start in the middle is on the list', async () => {
@@ -951,6 +953,353 @@ describe('a moved clinic', () => {
     await live(80);
     for (const x of names) expect([x, sentTo(n, who[x])]).toEqual([x, ['kept', 'yes'].includes(x) ? 1 : 0]);
     expect(names.map((x) => sentTo(c, who[x])).every((k) => k === 0)).toBe(true);
+  }, 120_000);
+
+  it('people changed in the old clinic after the export: no automatic reminder; an erased person is never to be contacted, a new number is looked up there; a waiting reminder of such a visit ends', async () => {
+    const c = await clinic('people');
+    const names = [
+      'same',
+      'erased',
+      'number',
+      'primary',
+      'noNumber',
+      'held',
+      'merged',
+      'otherPerson',
+      'otherPlace',
+      'cancelledErased',
+      'movedNumber',
+    ] as const;
+    const who = {} as Record<(typeof names)[number], Patient>;
+    const visit = {} as Record<(typeof names)[number], string>;
+    for (const x of names) {
+      who[x] = await patient(c);
+      visit[x] = await book(c, 60, who[x]);
+    }
+    const exportId = await takeExport(c);
+    clock.advance(HOUR);
+    // made there after the export, by somebody who was erased there later
+    const gone = await patient(c);
+    const theirs = await book(c, 60, gone);
+    const erase = async (...ids: string[]) => {
+      await wipe.query("update contact.contact set status = 'erased' where id = any($1) and tenant_id = $2", [
+        ids,
+        c.tenantId,
+      ]);
+      await wipe.query('delete from contact.contact_point_link where contact_id = any($1) and tenant_id = $2', [
+        ids,
+        c.tenantId,
+      ]);
+    };
+    await erase(who.erased.id, who.cancelledErased.id, gone.id);
+    const renumber = (p: Patient, value: string) =>
+      wipe.query('update contact.contact_point set value = $2 where id = $1 and tenant_id = $3', [
+        p.pointId,
+        value,
+        c.tenantId,
+      ]);
+    await renumber(who.number, '+971500009991');
+    await renumber(who.movedNumber, '+971500009992');
+    await t.db.withTenant(c.tenantId, async (tx) => {
+      await addContactPoint(ctxOf(tx), who.primary.id, {
+        kind: 'phone',
+        value: '+971500009993',
+        primary: true,
+      });
+      await cancelBooking(
+        tx,
+        { clock, events: events() },
+        { bookingId: visit.cancelledErased, reason: 'synthetic' },
+      );
+      await rescheduleBooking(
+        tx,
+        { clock, events: events() },
+        { bookingId: visit.movedNumber, startsAt: at(80) },
+      );
+    });
+    await wipe.query('delete from contact.contact_point_link where contact_id = $1 and tenant_id = $2', [
+      who.noNumber.id,
+      c.tenantId,
+    ]);
+    await insert('platform.retention_hold', {
+      tenant_id: c.tenantId,
+      entity_type: 'contact',
+      record_id: who.held.id,
+      reason: 'dispute',
+      review_on: '2027-06-01',
+      placed_at: clock.now(),
+    });
+    await wipe.query(
+      "update contact.contact set status = 'merged', merged_into = $2 where id = $1 and tenant_id = $3",
+      [who.merged.id, who.same.id, c.tenantId],
+    );
+    await wipe.query(
+      'update platform.booking_attendee set contact_id = $2 where booking_id = $1 and tenant_id = $3',
+      [visit.otherPerson, who.same.id, c.tenantId],
+    );
+    const loc2 = uuidv7();
+    await root.query(
+      `insert into platform.location (tenant_id, id, name, country_code, time_zone, phone_country, created_at)
+       select tenant_id, $2, 'Second', country_code, time_zone, phone_country, created_at from platform.location
+        where id = $1 and tenant_id = $3`,
+      [c.loc, loc2, c.tenantId],
+    );
+    await wipe.query('update platform.booking set location_id = $2 where id = $1 and tenant_id = $3', [
+      visit.otherPlace,
+      loc2,
+      c.tenantId,
+    ]);
+    await enter(c.tenantId);
+
+    const n = await arrived(c, exportId);
+    const r = await setUp(n.tenantId);
+    expect(Object.fromEntries(names.map((x) => [x, said(r.lines, visit[x])]))).toEqual({
+      same: ['set_up set_up'],
+      erased: ['call person_erased_in_old_clinic'],
+      number: ['call number_changed_in_old_clinic'],
+      primary: ['call number_changed_in_old_clinic'],
+      noNumber: ['call number_changed_in_old_clinic'],
+      held: ['call person_changed_in_old_clinic'],
+      merged: ['call person_changed_in_old_clinic'],
+      otherPerson: ['call changed_in_old_clinic'],
+      otherPlace: ['call changed_in_old_clinic'],
+      cancelledErased: ['call person_erased_in_old_clinic'], // not a second line that says to ask or call
+      movedNumber: ['call number_changed_in_old_clinic', 'call changed_in_old_clinic'],
+    });
+    expect(said(r.lines, theirs)).toEqual(['call person_erased_in_old_clinic']);
+    const text = reminderLines(r, clock.now()).join('\n');
+    expect(text).toMatch(/person_erased_in_old_clinic: .*do NOT contact/);
+    expect(text).toMatch(/number_changed_in_old_clinic: .*look it up in the old clinic/);
+    expect(text).not.toMatch(/Synthetic|97150000/);
+    await open(n.tenantId);
+    await live(62);
+    for (const x of names) expect([x, sentTo(n, who[x])]).toEqual([x, x === 'same' ? 1 : 0]);
+    expect(n.channel.controls.messages).toHaveLength(1);
+  }, 120_000);
+
+  it('a STOP after the export, on the thread of a patient with a visit: in the new clinic before it opens; no marketing message, and the reminder still goes, once', async () => {
+    const c = await clinic('stop-word');
+    const [p, q] = [await patient(c), await patient(c)];
+    for (const x of [p, q]) {
+      await book(c, 48, x);
+      await insert('inbound.whatsapp_conversation', {
+        tenant_id: c.tenantId,
+        connection_id: c.connectionId,
+        contact_wa_id: x.digits,
+        sender_kind: 'phone',
+        last_inbound_at: clock.now(),
+        window_expires_at: at(24),
+        created_at: clock.now(),
+        updated_at: clock.now(),
+      });
+      await t.db.withTenant(c.tenantId, (tx) =>
+        recordConsent(ctxOf(tx), {
+          contactPointId: x.pointId,
+          channel: 'whatsapp',
+          purpose: 'marketing',
+          kind: 'opt_in',
+          source: 'staff',
+        }),
+      );
+    }
+    const exportId = await takeExport(c);
+    await t.db.withTenant(c.tenantId, (tx) => optOut(tx, c.connectionId, p.digits, clock));
+    await enter(c.tenantId);
+    const n = await arrived(c, exportId);
+    const stopped = () =>
+      count('inbound.whatsapp_conversation', n.tenantId, `opted_out and contact_wa_id = '${p.digits}'`);
+    expect(await stopped()).toBe(0);
+    expect((await setUp(n.tenantId)).optOuts).toEqual({ copied: 1, unmatched: [] });
+    expect(await stopped()).toBe(1);
+    expect((await setUp(n.tenantId)).optOuts.copied).toBe(0);
+    await open(n.tenantId);
+    const marketing = (x: Patient) =>
+      t.db.withTenant(n.tenantId, (tx) =>
+        send.checkSend(tx, {
+          category: 'deferrable',
+          locationId: n.loc,
+          contactId: x.id,
+          contactPointId: x.pointId,
+          senderKey: x.digits,
+          to: { kind: 'phone', digits: x.digits },
+          content: {
+            kind: 'template',
+            templateName: 'appointment_reminder',
+            language: 'en',
+            bodyValues: { name: 'x', time: 'x' },
+          },
+        }),
+      );
+    expect(await marketing(p)).toEqual({ ok: false, code: 'opted_out' });
+    expect(await marketing(q)).toEqual({ ok: true });
+    await live(48);
+    expect([sentTo(n, p), sentTo(n, q)]).toEqual([1, 1]);
+  }, 60_000);
+
+  it('a reminder the old clinic switched off after the export is not sent here by itself', async () => {
+    const c = await clinic('switched-off');
+    const second = await publish(c, 'Second reminder', reminder('late', 1));
+    const p = await patient(c);
+    const b = await book(c, 48, p);
+    const exportId = await takeExport(c);
+    await root.query("update platform.workflow set status = 'paused' where id = $1 and tenant_id = $2", [
+      second,
+      c.tenantId,
+    ]);
+    await enter(c.tenantId);
+    const n = await arrived(c, exportId);
+    const r = await setUp(n.tenantId);
+    expect(said(r.lines, b).sort()).toEqual(['call switched_off_in_old_clinic', 'set_up set_up']);
+    await open(n.tenantId);
+    await live(48);
+    expect(sentTo(n, p)).toBe(1);
+  }, 60_000);
+
+  it('messages that reach the old clinic after the step: the opening is refused with their ids until the step ran again; the step keeps the ids that were accepted', async () => {
+    const c = await clinic('late-message');
+    const p = await patient(c);
+    const b = await book(c, 48, p);
+    const exportId = await takeExport(c);
+    const route = (
+      await root.query('select route_id from inbound.whatsapp_connection where id = $1', [c.connectionId])
+    ).rows[0].route_id as string;
+    const wrote = async (from: string): Promise<string> => {
+      const vendorEventId = `wamid.synthetic-${uuidv7()}`;
+      await t.db.withTenant(c.tenantId, (tx) =>
+        storeInboxEntry(tx, {
+          routeId: route,
+          system: 'gallabox',
+          vendorEventId,
+          eventType: 'message',
+          payload: {
+            id: `m-${uuidv7()}`,
+            accountId: 'acc',
+            channelId: 'chan',
+            contact: { name: 'Synthetic' },
+            whatsapp: { from, type: 'text', text: { body: 'hello' }, time: clock.now().toISOString() },
+          },
+        }),
+      );
+      return (await root.query('select id from inbound.inbox where vendor_event_id = $1', [vendorEventId]))
+        .rows[0].id;
+    };
+    const stranger = await wrote('971500009999');
+    await enter(c.tenantId);
+    const n = await arrived(c, exportId);
+    expect(said((await setUp(n.tenantId, { acceptUnprocessedMessages: 1 })).lines, b)).toEqual([
+      'set_up set_up',
+    ]);
+    const row = await root.query(
+      "select data from platform.audit_log where tenant_id = $1 and action = 'tenant.reminders_set_up'",
+      [n.tenantId],
+    );
+    expect(row.rows[0].data.messages_accepted).toEqual([stranger]);
+    const late = await wrote(p.digits);
+    const refused = await open(n.tenantId).catch((e) => e);
+    expect([refused.code, refused.ids]).toEqual(['messages_since_reminders', [late]]);
+    const r = await setUp(n.tenantId, { acceptUnprocessedMessages: 1 });
+    expect(said(r.lines, b)).toEqual(['call message_waiting']);
+    await open(n.tenantId);
+    await live(48);
+    expect(sentTo(n, p)).toBe(0);
+  }, 60_000);
+
+  it('a move cancelled while its target is being opened: refused before the mark of an opening is written', async () => {
+    const c = await clinic('race');
+    await book(c, 48, await patient(c));
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const n = await arrived(c, exportId);
+    await setUp(n.tenantId);
+    const opening = endMaintenance(t.db, {
+      ...command(n.tenantId),
+      // asked between the first look and the lock
+      leadFates: async () => {
+        await cancelMove(
+          { db: t.db, clock },
+          { fromTenantId: c.tenantId, toTenantId: n.tenantId, confirm: true, ...OPS },
+        );
+        return new Map();
+      },
+    });
+    expect(await codeOf(opening)).toBe('moved_out');
+    expect(
+      await count(
+        'platform.audit_log',
+        n.tenantId,
+        "action in ('tenant.move_target_opening', 'tenant.reopening')",
+      ),
+    ).toBe(0);
+  }, 60_000);
+
+  it('a reminder that waits ends when its visit goes on the call list, and one that waits for another time is set up anew', async () => {
+    const c = await clinic('waits');
+    const names = ['same', 'item', 'stopped', 'paused', 'earlier', 'later'] as const;
+    const who = {} as Record<(typeof names)[number], Patient>;
+    const visit = {} as Record<(typeof names)[number], string>;
+    for (const x of names) {
+      who[x] = await patient(c);
+      visit[x] = await book(c, 30, who[x]);
+    }
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    await lose(c.tenantId);
+    await restore(c, exportId);
+    await readUnite(c.tenantId);
+    expect((await setUp(c.tenantId)).started).toBe(6);
+    await insert('platform.sync_attention_item', {
+      tenant_id: c.tenantId,
+      unite_connection_id: uuidv7(),
+      location_id: c.loc,
+      kind: 'needs_attention',
+      appointment_id: `appt-${++seq}`,
+      booking_id: visit.item,
+      created_at: clock.now(),
+      updated_at: clock.now(),
+    });
+    await stop(c.tenantId, who.stopped);
+    // the time changed and nothing told the run
+    for (const [id, h] of [
+      [visit.earlier, 10],
+      [visit.later, 50],
+    ] as const)
+      await wipe.query('update platform.booking set starts_at = $2, ends_at = $3 where id = $1', [
+        id,
+        at(h),
+        at(h + 0.5),
+      ]);
+    const other = await publish(c, 'Paused reminder', reminder('other', 1));
+    await root.query("update platform.workflow set status = 'paused' where id = $1", [other]);
+    await wipe.query('update platform.workflow_run set workflow_id = $2 where entity_id = $1', [
+      visit.paused,
+      other,
+    ]);
+    await root.query("update platform.workflow set status = 'paused' where id = $1", [c.workflowId]);
+    expect(said((await setUp(c.tenantId, { confirm: false })).lines, visit.paused)).toEqual([
+      'call no_reminder_workflow',
+    ]);
+    await root.query("update platform.workflow set status = 'active' where id = $1", [c.workflowId]);
+
+    const r = await setUp(c.tenantId);
+    expect(said(r.lines, visit.same)).toEqual(['nothing already_waiting']);
+    expect(said(r.lines, visit.item)).toEqual(['call unite_item_open']);
+    expect(said(r.lines, visit.stopped)).toEqual(['call contact_not_usable']);
+    expect(said(r.lines, visit.earlier)).toEqual(['set_up set_up']);
+    expect(said(r.lines, visit.later)).toEqual(['set_up set_up']);
+    for (const x of ['item', 'stopped'] as const)
+      expect(
+        await count('platform.workflow_run', c.tenantId, `entity_id = '${visit[x]}' and state = 'waiting'`),
+      ).toBe(0);
+    await open(c.tenantId);
+    await live(7);
+    expect(sentTo(c, who.earlier)).toBe(0);
+    await live(1);
+    expect(sentTo(c, who.earlier)).toBe(1);
+    await live(39);
+    expect(sentTo(c, who.later)).toBe(0);
+    await live(3);
+    for (const x of ['same', 'earlier', 'later'] as const) expect([x, sentTo(c, who[x])]).toEqual([x, 1]);
+    expect([sentTo(c, who.item), sentTo(c, who.stopped)]).toEqual([0, 0]);
   }, 120_000);
 
   it('a cancelled move: the old clinic does not open before its reminders are back, and reminds once; nothing had to be read from Unite', async () => {
