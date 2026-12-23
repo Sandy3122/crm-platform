@@ -42,10 +42,10 @@ export const EXPORT_PERMISSIONS: readonly string[] = [
   'conversations.view',
 ];
 export const EXPORT_FORMAT = 'crm-tenant-export';
-/** 2 (M12-03), 3 (M12-04), 4 (M12-05) and 5 (M12-06a): more entity types than the one before. The files themselves did not change. */
-export const EXPORT_FORMAT_VERSION = 5;
+/** 2 (M12-03), 3 (M12-04), 4 (M12-05), 5 (M12-06a) and 6 (M12-06b): more entity types than the one before. The files themselves did not change. */
+export const EXPORT_FORMAT_VERSION = 6;
 /** what a restore reads; it reports the entity types an older export does not hold */
-export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3, 4, 5];
+export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3, 4, 5, 6];
 export const MANIFEST_NAME = 'manifest.json';
 /** the files helper prefix of one export, all its runs (the tenant is the helper's own argument) */
 export const exportPrefix = (exportId: string): string => `exports/${exportId}/`;
@@ -77,11 +77,11 @@ export interface ExportSource {
   read(tx: TenantTx, q: { after: string | null; limit: number }): Promise<ExportRow[]>;
 }
 
-const KEY_TYPE = { uuid: 'uuid', text: 'text', integer: 'integer' } as const;
+const KEY_TYPE = { uuid: 'uuid', text: 'text', integer: 'integer', date: 'date' } as const;
 
 export interface ExportKey {
   column: string;
-  type: 'uuid' | 'text' | 'integer';
+  type: 'uuid' | 'text' | 'integer' | 'date';
 }
 
 /**
