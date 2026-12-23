@@ -8,8 +8,16 @@
 --     same statement. So nothing of the old receipt counts for the new export, and the full wait begins again with its own.
 --     Step 5 (the deletion began) has no way back. That the old export is damaged is checked by the command
 --     (src/platform/tenancy/offboarding.ts): the database cannot read files.
--- Expand only and re-runnable: a function is replaced in place, no table is locked or rewritten, the trigger, rights and
--- policies stay. An older release never writes step 4 -> 3, so nothing changes for it.
+--  2. inquiry.first_touch_identifier: an index on the Meta lead id. Every Meta lead asks whether this clinic has a Lead of that
+--     id already (src/modules/inquiry/commands.ts, hasLeadOfMetaLead), inside the transaction that makes the Lead.
+-- Expand only and re-runnable: a function is replaced in place, the trigger, rights and policies stay, nothing is rewritten. The
+-- index is built non-concurrently, which is acceptable only because nothing is deployed yet (the rule in 000043): it takes a SHARE
+-- lock, so new Leads wait for the build and reads go on. An older release never writes step 4 -> 3, so nothing changes for it.
+set local lock_timeout = '5s';
+
+create index if not exists first_touch_identifier_meta_lead on inquiry.first_touch_identifier (tenant_id, meta_lead_id)
+  where meta_lead_id is not null;
+
 create or replace function platform.tenant_lifecycle_guard() returns trigger
   language plpgsql
   set search_path = pg_catalog
