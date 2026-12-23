@@ -1226,3 +1226,7 @@ Owner decisions recorded:
     "left out". A permission the clinic took away after the export never comes back by itself; a role that lacks one for no known reason is
     listed by name for a person. A wait for another command is the named refusal `waited_too_long`. The history
     connections of M12-04 that a stopped load leaves are used by the next run, never doubled.
+115. **M12-24 built 2026-12-23, in review (branch `m12-24-queue-late-start`, no migration).** The cause of the late starts in proof A3: after a
+    backlog PostgreSQL compiled the claim query on every run (about 500 ms instead of 5 to 20 ms). Now off for the dispatcher. A claim
+    round that fails is logged (`work.poll_failed`) and counted. A3 can still fail on an overloaded Mac; its limits are unchanged.
+    Open proposal for the owner: one clinic gets about 2 job starts a second in a pool.
