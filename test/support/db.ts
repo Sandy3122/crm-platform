@@ -27,7 +27,9 @@ export interface TestDb {
   dispose(): Promise<void>;
 }
 
-export async function createTestDb(opts: { appPoolSize?: number } = {}): Promise<TestDb> {
+export async function createTestDb(
+  opts: { appPoolSize?: number; statementTimeoutMs?: number } = {},
+): Promise<TestDb> {
   const name = `crm_t_${randomBytes(6).toString('hex')}`;
   const root = new pg.Client({ connectionString: ROOT_DATABASE_URL });
   await root.connect();
@@ -39,7 +41,7 @@ export async function createTestDb(opts: { appPoolSize?: number } = {}): Promise
     host: DB_HOST,
     port: DB_PORT,
     database: name,
-    statementTimeoutMs: 10_000,
+    statementTimeoutMs: opts.statementTimeoutMs ?? 10_000,
     app: role('crm_app', opts.appPoolSize ?? 5),
     dispatcher: role('crm_dispatcher', 2),
     router: role('crm_router', 1),

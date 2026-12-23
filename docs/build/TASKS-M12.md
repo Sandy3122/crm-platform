@@ -131,7 +131,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 14 | The shell's **Lock** button does nothing yet (`apps/web/src/components/layout/sidebar.tsx`: an empty handler, waiting for the PIN decision). A visible button that does nothing can make staff think the screen is locked. Suggested: hide it until lock-and-switch exists | M12-25c (found in the UI review; not changed in that task) | Sign-out, tenant switch and an ended session do empty what a sheet holds (the pasted key included); only Lock does not exist |
 | 15 | PADR-100 (`05f` section 35): the export a move needs is made in maintenance, and maintenance holds all other work except a short named list; the move's copy counts in the daily export limit but is never refused because of it | M12-02d (yes, 2026-12-23) | Changes between the export and the freeze were lost in a move, in silence. The accepted text of maintenance held every job |
 | 17 | Settings shows a warning before a new Unite connection is bound to a Location whose visits of the last 30 days would come a second time, and lets the business go on | M12-06b, **open**, blocks no task. Recommended: yes | Settings refuses today only while such a visit is still ahead (`live_bookings_exist`; new: also when it is linked to another connection). Later it says nothing: the past visits are then twice in the calendar and the reports. No patient gets a message by it, and the operator's own way (`connect-unite`) avoids it: only a visit that no load can tie to Unite (one of its people was erased, nobody is in it, or in a move it got its link after the export) can still come twice, and the operator gets these by id |
-| 21 | `tools/checks/db-catalog.ts`: a list of what `crm_connector` may READ, as there is one of what it may write | M12-06c, **open**, blocks no task, not built. Recommended: yes | The gate looks only at this role's write rights, so a wider read right would pass unseen; until then a test pins the columns (part 2) |
+| 21 | `tools/checks/db-catalog.ts`: a list of what `crm_connector` may READ, as there is one of what it may write | M12-06d, **open**, blocks no task, not built. Recommended: yes | The gate looks only at this role's write rights, so a wider read right would pass unseen; until then a test pins the columns (M12-06d) |
 | 22 | A deletion on a host without a secret store: (a) refuse it, a dry run too; (b) delete, and say in the report and the record that the store was not looked at | M12-06c, **open**, blocks no task. Recommended: (a), built so (coordinator's choice) | With (a) no clinic can be deleted in production before the AWS store exists, but "deleted" always means that its keys are gone too. With (b) a clinic could be deleted earlier, but a key could stay behind that no row names, and somebody must remember to look later. Without a store no key can be saved in production either, so (a) costs little today |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
@@ -719,9 +719,7 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
 - Row 18 of the owner list (shall the move refuse, instead of only warn?) was withdrawn on the day it was written. The new clinic must read Unite itself before it opens, over the same range, and finds what `read-unite` corrected in the old one; a refusal would only keep the clinic closed longer. PADR-100 stays as accepted.
   Not repaired, named limits: a **past** visit that was 30 days old at the read in the old clinic and is older at the read in the new one (a midnight between the two) keeps its older state; a Location the new clinic cannot read, or that opens off Unite, is compared by hand (runbook 2b).
 - **Follow-up, open, due before the first real move:** measure how long the old clinic is closed with a clinic of real size (`tools/dev/measure-restore.ts`), and write it in the runbook. First number (5,000 threads and visits, about 110,000 rows, made-up data, Apple M4 Pro with 24 GB, on battery at 22 %): export 1.7 seconds, move 17.5 seconds, 0.6 GB at the peak.
-- **Follow-up, open, own task M12-06a-F1: no real move before it is merged (found by that measurement, not caused by this task):** the same move run a second time stopped both times it was tried with `waited_too_long` (57014) after 19 seconds. The rebuild of "who treats whom" (`src/platform/relationship/index.ts`, `rebuildServiceRelationships`, M12-06a) ran into the limit of one statement: 10 seconds here,
-  5 by default (`CRM_DB_STATEMENT_TIMEOUT_MS`). The database had no statistics of the rows just loaded, so it chose a slow way. With `analyze` before the second run it took 4.5 seconds. Nothing is lost and the refusal has a name, but the old clinic is closed by then. In the first run the same rebuild needed about 3.7 seconds for one statement, near the default limit. For a clinic on Unite the second run is an ordinary step of every move since M12-06b (runbook, step 5), so this must be repaired before a real move.
-  Criterion for M12-06a-F1: a test makes the second `move` of step 5 in the real order, with an export from `export-for-move`, on rows the database has no statistics of, and it ends.
+- **Found by that measurement, repaired by M12-06a-F1:** the same move run a second time stopped with `waited_too_long` (57014). Its entry stands after M12-06a.
 - **Follow-up, open, due before the first real move (PADR-100, risk 2):** the check of every held item runs twice for each export and has no index of its own. Measure it with a large queue. First number: 100,000 held items, 0.07 seconds at the start and 0.56 at the end.
 - Reminders and opt-outs of the old clinic are still read live after a move (M12-02c). They should find nothing new now; they stay as the second guard.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -1032,6 +1030,44 @@ Known limits: what happened to a list or a sign-in rule after the export is know
 visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list
 (`test/reminders-set-up.test.ts`, "every case of the table": the real load writes the mark, the step reads it).
 
+## M12-06a-F1 The second run of a move ends within the time limit
+Status: done 2026-12-23 (Claude Code; branch `m12-06a-f1-relationship-rebuild`; isolation audit of `6495db48`: safe to merge, no finding; independent review of `6495db48`: code ready, three wordings corrected after it; the full run follows, and if it is red this goes back to in progress) · Depends on: M12-06a, M12-02d · Migration: no · Decisions: PADR-033, 021, 100
+Due: before the first real move and before the milestone closes.
+Found by the measurement of M12-02d: the same move run a second time stopped with `waited_too_long`, when the old clinic is already closed. For a clinic on Unite that second run is step 5 of every move.
+
+**Cause.** The rows were loaded a moment ago, so the database has no statistics of them. It expected one row, got 5,000, and compared every relationship with every visit (nested loops). The check for erased people compared every visit with every erased person, whatever the plan.
+
+**Repair** (`src/platform/relationship/index.ts`). Turning nested loops off for these statements is the repair; batches keep each statement short. The rebuild goes through the people in id order, 5,000 per batch, in the one transaction under the maintenance check, reads the erased people as one list, and changes only rows that differ. Nobody sees a part of it.
+Not chosen: `ANALYZE` after the load (the app role may not, it needs a migration, and one sample covers all clinics) and a longer limit (the work grew with the square).
+
+- [x] The second `move` of step 5, in the real order, with an export from `export-for-move`, on rows the database has no statistics of, ends within the product's 5 seconds per statement (`test/move-export.test.ts` "the same move a second time ends").
+- [x] Each statement reads each visit a fixed number of times; the total grows with batches times visits. A second rebuild changes no row (`test/service-relationship.test.ts` "a second full rebuild of a clinic just loaded").
+- [x] The same answer as the statement before it, with batches of 1, 2, 3 and 5,000: people erased as the entry and in its list, merged, several on one visit, another tenant's erased person, lost, wrong and stray rows, `staff_assigned` untouched ("the batches give the same answer"). The refresh after one visit is compared in the same test.
+- [x] The setting is put back after success, after an error in a savepoint and after an error that is not the database's; a caller's own value is kept ("nested loops are off for the rebuild only"). A batch below one person is refused.
+
+On the code before the repair (`20c8b7c1`) these fail: "the same move a second time ends", "a second full rebuild of a clinic just loaded" (39,021,000 rows read, 140,000 allowed; 3,000 rows changed, 0 allowed), "nested loops are off" and "a batch of no people" (both only because the old function had no batch). "The batches give the same answer" passes there, as it must: it compares with the old statement.
+Broken on purpose: 24 changes of the code in two rounds. 23 were caught at once; for the one that was not, a batch that reads the people before it again, a bound was added.
+
+**Measured** (made-up data on a developer's Mac, up to 500,000 rows; production not measured (the rebuild alone: up to 250,000 visits); Apple M4 Pro, 2026-12-23). One second rebuild, the two statements, no statistics:
+
+| Visits | Before | Now |
+|---|---|---|
+| 5,000 | 15.8 and 5.7 seconds | 0.015 and 0.024 seconds |
+| 50,000 | stopped at 5 seconds | 0.9 seconds in all, slowest statement 0.05 |
+| 250,000 | not run | 6.4 seconds in all, slowest statement 0.11 |
+
+One pass without batches is faster in all (2.0 seconds at 250,000), but writes a first load in one statement of 5.6 seconds, over the limit.
+The whole move with `tools/dev/measure-restore.ts` (limit 5 seconds, no statistics of the booking rows, all visits still to come, mains power): 5,000 threads and visits (110,000 rows): export 1.8 seconds, move 9.5, again 7.4, 0.55 GB. 22,700 (499,400 rows): export 7.0, move 108.5, again 52.9, 1.2 GB. The bookings to call alone: 0.1 seconds at 22,700, so left as it is. The slowest statement of a move: 1.7 seconds (first follow-up).
+The refresh after ONE visit (22,700 visits, median, old check against the new list): no erased people 4.0 and 4.1 ms, 5,000 erased 7.4 and 18.8 ms, 20,000 erased 19.1 and 65.2 ms. So that path keeps the old check: there are two texts, and a test compares their answers.
+
+Named limits and follow-ups, open:
+- **Before a clinic with more than a million visits is moved:** every batch reads all visits of the clinic, because a visit has no person column, so the total grows with batches times visits. Measure again and raise the batch or restructure if it takes minutes. Today's limit of 500,000 rows stops far below that.
+- **Before `RESTORE_MAX_ROWS` is raised:** the check of a doctor's slots for each 500 rows (`src/platform/restore/booking-sinks.ts`, `other_time`) took up to 1.7 seconds a statement at 22,700 visits; the 22 that passed 0.7 seconds took 31 seconds together, of 161 for both moves. It is below the limit of 5 seconds today.
+- **Search rebuild of contacts** (`src/modules/contact/search-rebuild.ts`, `staleContactIds`) still compares every contact with every erased person, and does not filter on entries of contacts. To do: 20,000 entries with long lists end within 5 seconds a statement. It runs in the queue after the opening and fails loudly there; it cannot stop a move.
+- **Reports rebuild:** one work item reads the whole clinic, with 30 seconds a statement and 120 in all. Never measured on a large clinic. To do: measure it at 500,000 rows before the first move of that size.
+- The rebuild says that it may only run in maintenance; it does not check. No shared check exists, and its one caller holds the maintenance itself (`src/platform/restore/run.ts`).
+Reviewers: isolation-auditor, independent-reviewer.
+
 ## M12-06b Export and restore 5: connected systems and money
 Status: done 2026-12-23 (Claude Code; branch `m12-06b-export-connected-systems`; isolation audit of `feaeeb47` and `684e4ae3`: safe to merge; independent review of both: ready) · Depends on: M12-06a, M12-02c · Migration: no · Decisions: PADR-030, 031, 046, 047, 049
 Steps: sources and sinks for `connected_system_setup` (with `visit_type_raw`) and `money_and_referrals`; export format 6. Built so:
@@ -1098,16 +1134,9 @@ first load of a connection starts no automation, and a later change in Unite is 
 after the last coming visit"). The visits are then twice in the calendar and in the reports; the runbook says what to tell the clinic. No code asks for a write to Unite today, and sending is off unless it is switched on.
 Reviewers: isolation-auditor (`feaeeb47`: safe to merge, no finding; `684e4ae3`: safe to merge), independent-reviewer (`feaeeb47` and `684e4ae3`: ready). This closes the export gap.
 
-## M12-06c Late secrets: two small gaps when a clinic is deleted
-Status: in progress 2026-12-23 (Claude Code; part 1, M12-12b-F1, on branch `m12-06c-secrets-of-a-clinic`: built and tested 2026-12-24, isolation audit and independent review done; part 2, M12-07-F1, to do) · Depends on: M12-06b · Migration: part 1 no; part 2 yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
-**M12-07-F1, a late connection row in a deleted clinic** (from M12-07): a worker process that dies right after it saved a WhatsApp or Meta
-connection, with the whole deletion finished between its two questions, leaves a connection row and its active route in a deleted clinic.
-Steps: two read grants for `crm_connector`: `state, moved_out_at` of `platform.tenant` (`id, kind` are there since 000078) and `id, state, attempt` of
-`platform.work_item`; row level security limits both to the transaction's tenant. The check moves into the transactions that save
-(`src/platform/messaging/connection.ts`, `src/platform/leadads/connection.ts`). Careful: `stillClaimedIn` locks the row (`for update`), which needs a right
-this role must not have; use a plain read. The lifecycle lock still makes "the clinic is closed" exact, and a claim lost in between is found by the question asked after the save, as today.
-- [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
-  new grants show `crm_connector` nothing of another clinic.
+## M12-06c Late secrets: a key that no row names goes with the clinic
+Status: done 2026-12-24 (Claude Code; branch `m12-06c-secrets-of-a-clinic`; isolation audit of `fa67b445`: safe to merge; independent review of `4c5cf141`: ready; the full run follows, and if it is red this goes back to in progress) · Depends on: M12-06b · Migration: no · Decisions: PADR-031, 041
+The second gap of this task as planned, M12-07-F1, is now M12-06d.
 **M12-12b-F1, a secret that no row names** (from M12-12b): a request that dies in the moment between a secret store that answered after its row
 was gone and the request's own removal leaves one secret in the store. It signs nothing. Until now the store did not know whose a secret is.
 Steps: the store is told the clinic with every new secret and keeps it **beside** the reference; one call per store, `removeAllOf`, removes everything of a clinic; the
@@ -1129,7 +1158,20 @@ names it, as before, and one without a row stays. That can only be in a develope
 keeps the key pair and asks for a retry, so that a configured worker can take it (`src/platform/messaging/settings.ts`, `connection_deps_unavailable`). Every claim raises `attempt`, so that worker
 takes the request for a crashed one, removes the pair and ends it as `provider_failed`. It fails visibly and nothing is left behind, but staff must connect again.
 Done when: a connect that only waited for a configured worker is carried out by it, and one that really crashed is still reconciled and never connected twice.
-Reviewers: isolation-auditor, independent-reviewer; part 2 also migration-reviewer.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-06d A late connection in a deleted clinic
+Status: todo · Depends on: M12-06c, M12-02f · Migration: yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
+Split off M12-06c on 2026-12-24, because it needs a migration that comes after the one of M12-02f.
+**M12-07-F1, a late connection row in a deleted clinic** (from M12-07): a worker process that dies right after it saved a WhatsApp or Meta
+connection, with the whole deletion finished between its two questions, leaves a connection row and its active route in a deleted clinic.
+Steps: two read grants for `crm_connector`: `state, moved_out_at` of `platform.tenant` (`id, kind` are there since 000078) and `id, state, attempt` of
+`platform.work_item`; row level security limits both to the transaction's tenant. The check moves into the transactions that save
+(`src/platform/messaging/connection.ts`, `src/platform/leadads/connection.ts`). Careful: `stillClaimedIn` locks the row (`for update`), which needs a right
+this role must not have; use a plain read. The lifecycle lock still makes "the clinic is closed" exact, and a claim lost in between is found by the question asked after the save, as today.
+- [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
+  new grants show `crm_connector` nothing of another clinic.
+Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
 Status: done 2026-12-23 (branch `m12-07-offboarding-secrets`) · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
@@ -1183,7 +1225,7 @@ Decided while building:
 Known limit: a worker process that dies between Gallabox registering a webhook and its id being saved leaves that webhook with no
 record and no alert; the operator checks Gallabox by channel before the final confirmation (runbook, step 5).
 Known limit: a worker process that dies in the moment after it saved and before it asks again can leave a connection row in a deleted
-clinic: follow-up M12-07-F1, now M12-06c.
+clinic: follow-up M12-07-F1, now M12-06d.
 Reviewers: isolation-auditor.
 
 ## M12-08 The provisioning role can only insert a tenant in the first state
