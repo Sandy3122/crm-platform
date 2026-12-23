@@ -67,9 +67,17 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import { canSendTemplate, getConversation, getTemplate, isWindowOpen, saidStop } from '../inbound/index.ts';
 import { tryLockSender } from '../inbound/raw-messages.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
+import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
 import { SANDBOX_TENANT, tenantKindIn } from '../tenancy/outside.ts';
 import { tenantStandingIn } from '../tenancy/suspension.ts';
-import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import {
+  enqueue,
+  heldNow,
+  type Outcome,
+  type WorkContext,
+  type WorkKind,
+  type WorkRegistry,
+} from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { parkedIdentifier } from './limits.ts';
 import {
@@ -1067,6 +1075,8 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
 
   // ---- step 1: one committed transaction before the call ----
   const prepared = await ctx.inTenant(async (tx): Promise<Prepared> => {
+    // M12-28: a freeze or a maintenance waits for this transaction, or it came first and is seen below
+    await lifecycleLock(tx, ctx.item.tenantId, 'shared');
     if (!(await ctx.stillClaimedIn(tx))) return { go: false, outcome: { status: 'done' } }; // the pool records "fenced"
     const a = await tx.db
       .selectFrom('inbound.message_attempt')
@@ -1128,6 +1138,9 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
         await ctx.completeIn(tx);
         return { go: false, outcome: { status: 'done' } };
     }
+    // M12-28: taken just before the clinic was frozen or put in maintenance: it goes back untouched and waits with the rest
+    if (await heldNow(tx, ctx.item.id))
+      return { go: false, outcome: { status: 'reschedule', notBefore: deps.clock.now() } };
     // M12-19: a partner's sandbox reaches no provider, and trying again cannot change that: DROPPED like the two below, with no
     // staff Task and no alert. A kind that cannot be read throws, so a clinic's message is tried again and never lost here.
     if ((await tenantKindIn(tx)) !== 'standard') {

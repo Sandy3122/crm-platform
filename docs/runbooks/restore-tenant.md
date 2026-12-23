@@ -398,6 +398,9 @@ After more than 48 hours the leads of the gap must also be fetched from Meta by 
 - That Gallabox shows the messages of the gap in its own inbox. If it does not, they are lost: the clinic tells its patients to call in that time,
   and goes through its coming visits by hand.
 - That Gallabox does not send the messages of the gap later to the new address. If it does, they arrive as ordinary messages: nothing to do.
+- **Unknown before the first real move: two webhooks for the same events in one Gallabox account.** Gallabox's public documents (read 2026-12-24, `docs/status/GALLABOX-CONTRACT-FACTS.md` section 14) show several webhooks in
+  one account and name no limit, but not what happens when two ask for the same events. If a new one replaced the old one, a change of the webhook address in the old clinic at the very moment of the release could
+  push out the new clinic's webhook. Try it once with a test account. Until then, after step 4, look in Gallabox under Settings, Webhooks: the new clinic's webhook must be there and switched on, and none of the old clinic.
 - That a Page token still works after the old clinic was disconnected. If step 4 says `the token was refused`, make a new one, then `prepare-keys`.
 - How long Meta keeps leads for fetching. Do not wait: the 48 hours above are the platform's own limit.
 

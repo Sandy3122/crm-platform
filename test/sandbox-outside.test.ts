@@ -16,7 +16,7 @@ import type { LeadAdsChannel } from '../src/platform/leadads/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { outsideKind } from '../src/platform/tenancy/outside.ts';
-import type { WorkContext } from '../src/platform/work/index.ts';
+import { claim, enqueue, type WorkContext } from '../src/platform/work/index.ts';
 import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
 
 const clock = new TestClock('2026-12-23T08:00:00Z');
@@ -228,7 +228,27 @@ describe('the code, with connection rows forced in as if the database had not re
       await sql`insert into inbound.message_outbox (attempt_id, payload, expires_at) values (${attempt}, '{}', now())`.execute(
         tx.db,
       );
+      await enqueue(tx, registry, clock, {
+        kind: send.name,
+        correlationId: uuidv7(),
+        refType: 'message_attempt',
+        refId: attempt,
+        dropAfter: new Date(clock.now().getTime() + 3_600_000),
+        runsWhenSuspended: true,
+      });
     });
+    // the job as a worker holds it: the send path asks for its row, and an item without one counts as held (M12-28)
+    const [claimed] = await claim(t.db, {
+      pool: send.pool,
+      workerId: 'sandbox-outside',
+      batch: 1,
+      perTenantPerRound: 1,
+      inflightCapPerTenant: 1,
+      leaseMsByKind: new Map([[send.name, send.leaseMs]]),
+      defaultLeaseMs: 60_000,
+      now: clock.now(),
+    });
+    expect(claimed).toMatchObject({ tenantId: sandbox, kind: send.name });
     const left = () =>
       t.db.withTenant(
         sandbox,
@@ -241,6 +261,7 @@ describe('the code, with connection rows forced in as if the database had not re
       );
     const item = (inTenant?: WorkContext['inTenant']) => ({
       ...ctx(sandbox, inTenant),
+      item: claimed as NonNullable<typeof claimed>,
       stillClaimedIn: async () => true,
       details: async () => ({
         refType: 'message_attempt',

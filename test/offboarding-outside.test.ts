@@ -363,8 +363,11 @@ async function drain(): Promise<void> {
   throw new Error('queue did not drain');
 }
 
-/** Steps 1-4 for a tenant (an admin downloads the manifest and sends its checksum); the clock moves to the wait's end. */
-async function toStepFive(tenantId: string): Promise<void> {
+/**
+ * Steps 1-4 for a tenant (an admin downloads the manifest and sends its checksum); the clock moves to the wait's end. With
+ * `workerStandsStill` a worker still holds work of the clinic: the export waits until it is given up as dead (M12-28).
+ */
+async function toStepFive(tenantId: string, workerStandsStill = false): Promise<void> {
   const m = await addStaffMember(t.db, keys, { tenantId, email: `outside-admin-${++seq}@example.invalid` });
   await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, ADMIN);
   const actor = { tenantId, ...OPS, clock };
@@ -377,6 +380,14 @@ async function toStepFive(tenantId: string): Promise<void> {
     registry,
   });
   await drain();
+  if (workerStandsStill) {
+    const waiting = await root.query('select state, error_code from platform.tenant_export where id = $1', [
+      exportId,
+    ]);
+    expect(waiting.rows).toEqual([{ state: 'queued', error_code: 'work_in_flight' }]);
+    clock.advance(20 * 60_000); // its lease and the margin of 15 minutes
+    await drain();
+  }
   const cookie = await makeSession(t.db, tenantId, m.membershipId, clock.now(), ADMIN);
   const res = await fetch(`${api.base}/v1/exports/${exportId}/files/manifest.json`, {
     ...withSession(cookie),
@@ -1203,7 +1214,7 @@ describe('M12-07: a connect worker that comes back late', () => {
     async (kind) => {
       const a = await active('Late Alpha');
       const w = await startLate(kind, a, 'check');
-      await toStepFive(a);
+      await toStepFive(a, true);
       await del(a);
       const hooks = gallabox.webhooks.size;
       await w.finish();
@@ -1218,7 +1229,7 @@ describe('M12-07: a connect worker that comes back late', () => {
   it('wa: it was told to go on and saved only after the outside systems were done: it undoes that itself, no webhook is made, the deletion is not stuck', async () => {
     const a = await active('Late Beta');
     const w = await startLate('wa', a, 'save');
-    await toStepFive(a);
+    await toStepFive(a, true);
     const hooks = gallabox.webhooks.size;
     const late: OutsideSystemStep = {
       system: 'test_late_worker',
@@ -1263,7 +1274,7 @@ describe('M12-07: a connect worker that comes back late', () => {
       const w = await startLate(kind, a, 'provider');
       const table = kind === 'wa' ? 'whatsapp_connection' : 'meta_page_connection';
       const id = (await root.query(`select id from inbound.${table} where tenant_id = $1`, [a])).rows[0].id;
-      await toStepFive(a);
+      await toStepFive(a, true);
       await del(a);
       alerts.length = 0;
       await w.finish();

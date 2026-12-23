@@ -91,7 +91,8 @@ export function registerWebhookKeySweep(
     priority: 3,
     orderingKey: 'none',
     expiry: { kind: 'never', reason: 'a key that is over must go, however late the run is' },
-    pause: { maintenance: 'hold', suspended: 'run', offboarding: 'run' },
+    // beside an export harmless: no export holds a signing key (export/not-exported.ts)
+    pause: { maintenance: 'hold', suspended: 'run', offboarding: 'run', besideExport: 'harmless' },
     retry: { maxAttempts: 12, baseDelayMs: 10_000, maxDelayMs: 3_600_000 },
     leaseMs: 120_000,
     timeoutMs: 60_000,

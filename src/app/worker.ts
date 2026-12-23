@@ -402,6 +402,182 @@ async function armRawMessagePurge(
   }
 }
 
+export interface HourlySweeps {
+  db: Database;
+  registry: WorkRegistry;
+  catalogue: PermissionCatalogue;
+  clock: Clock;
+  /** the process's own log line, and the logger the lines of one tenant are made from */
+  log: ReturnType<Logger['with']>;
+  baseLog: Logger;
+}
+
+/** The checks the worker makes at its start and every hour. Answers the timer, for the stop of the process. */
+export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
+  // Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
+  // hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
+  // logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
+  const { db, registry, catalogue, clock, log, baseLog } = o;
+  const uniteAlerts = createUniteAlerts({ logger: baseLog, metrics: new MetricsRegistry() });
+  const errorCode = (e: unknown): string => {
+    const c = (e as { code?: unknown }).code;
+    return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
+  };
+  let decisionDueLoggedOn = '';
+  const armSweeps = async () => {
+    // first: the locked admin role of every tenant gets the permissions this build added (M10-12); never throws per tenant
+    await keepAdminRolesCurrent(db, catalogue, baseLog).catch((e) =>
+      log.warn('access.admin_role_topup_failed', { error_code: errorCode(e) }),
+    );
+    // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
+    const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
+    for (const t of tenants) {
+      const correlationId = uuidv7();
+      try {
+        await db.withTenant(t.id, (tx) => ensureInactivitySweep(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) });
+      }
+      // the overdue sweep re-arms itself; this restarts it for a new tenant or after it went dead (M6-04f)
+      try {
+        await db.withTenant(t.id, (tx) => ensureTaskOverdueSweep(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('task.overdue_arm_failed', { error_code: errorCode(e) });
+      }
+      // M11-04: a tenant with an allowance at 100 % gets its notice of the day (armed only when one is due)
+      try {
+        await db.withTenant(t.id, (tx) => ensureUsageDailyNotice(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('usage.daily_notice_arm_failed', { error_code: errorCode(e) });
+      }
+      // M11-06: a tenant whose last bundle ends in 30, 7 or 1 days gets its renewal reminder (armed only when due)
+      try {
+        await db.withTenant(t.id, (tx) => ensureBillingRenewalSweep(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('billing.renewal_arm_failed', { error_code: errorCode(e) });
+      }
+      await armRawMessagePurge(db, registry, t.id, correlationId, baseLog);
+      // M12-10: a tenant whose oldest feed entry is past 30 days gets its purge, once a day
+      try {
+        await db.withTenant(t.id, (tx) => ensureFeedPurge(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('feed.purge_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-16: a tenant with usage counts older than 90 days gets their purge
+      try {
+        await db.withTenant(t.id, (tx) => ensureClientUsagePurge(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('client_usage.purge_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-12b: a webhook key that is over and that no run has taken (its item died)
+      try {
+        await db.withTenant(t.id, (tx) => ensureWebhookKeySweep(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('webhook.key_sweep_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-22: a Unite connection whose watch died gets it back (the watch is what notices a silent Unite)
+      try {
+        const armed = await db.withTenant(t.id, (tx) => ensureUniteWatches(tx, registry, clock));
+        if (armed > 0)
+          baseLog.with({ tenantId: t.id, correlationId }).warn('unite.watch_rearmed', { count: armed });
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('unite.watch_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-02c: after a restore or a move, a Location that waits for its first Unite read and has no working connection
+      try {
+        const quiet = await db.withTenant(t.id, (tx) => quietWithoutWatch(tx, clock.now()));
+        for (const q of quiet) uniteAlerts.quietTooLong({ tenantId: t.id, ...q });
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('unite.quiet_check_failed', { error_code: errorCode(e) });
+      }
+      // M12-13: an endpoint with webhook deliveries and no sender (its item died) gets one
+      try {
+        await db.withTenant(t.id, (tx) => ensureWebhookSenders(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('webhook.senders_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-14: webhook deliveries older than the feed window, and rows of deleted endpoints that nothing names any more
+      try {
+        await db.withTenant(t.id, (tx) => ensureWebhookPurge(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('webhook.purge_arm_failed', { error_code: errorCode(e) });
+      }
+      // search rows of an older pack or engine version are rewritten in the background (M8-04)
+      try {
+        await db.withTenant(t.id, (tx) => ensureContactSearchCurrent(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('contact.search_rebuild_arm_failed', { error_code: errorCode(e) });
+      }
+      // the same for Companies and Leads (M8-09); a Lead's row is also stale when its Contact changed after it
+      try {
+        await db.withTenant(t.id, (tx) => ensureCompanySearchCurrent(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('company.search_rebuild_arm_failed', { error_code: errorCode(e) });
+      }
+      try {
+        await db.withTenant(t.id, (tx) => ensureInquirySearchCurrent(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
+      }
+    }
+    // M12-07: a clinic that was moved out still owes the 30-day clearing while it is being offboarded
+    for (const id of await offboardingTenantIds(db))
+      await armRawMessagePurge(db, registry, id, uuidv7(), baseLog);
+    // M11-06 (PADR-097 point 6): once a day, the operator alert for the decision-due list: a count only (the ids come
+    // from `npm run ops:decision-due`). Nothing changes any tenant's state; suspension stays the operator command.
+    const today = clock.now().toISOString().slice(0, 10);
+    if (decisionDueLoggedOn !== today) {
+      try {
+        const due = await listDecisionDue(db, clock);
+        decisionDueLoggedOn = today;
+        if (due.length > 0) log.warn('billing.decision_due', { count: due.length });
+      } catch (e) {
+        log.warn('billing.decision_due_failed', { error_code: errorCode(e) });
+      }
+    }
+    // every live messaging connection has its three check chains (a new one, or one whose item died, is armed again)
+    await ensureMessagingChecks(db, registry, clock, (tenantId, e) =>
+      baseLog
+        .with({ tenantId, correlationId: uuidv7() })
+        .warn('messaging.checks_arm_failed', { error_code: errorCode(e) }),
+    );
+  };
+  const armAll = () =>
+    void armSweeps().catch((e) => log.warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) }));
+  armAll();
+  const timer = setInterval(armAll, 3_600_000);
+  timer.unref();
+  return timer;
+}
+
 // ---- the process (only when this file is the entry point, not when a test imports it) ----------------------------
 if (import.meta.main) {
   const config = loadConfig();
@@ -449,191 +625,14 @@ if (import.meta.main) {
   });
   log.info('worker.started');
 
-  // Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
-  // hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
-  // logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
-  const baseLog = createLogger({ clock: systemClock });
-  const uniteAlerts = createUniteAlerts({ logger: baseLog, metrics: new MetricsRegistry() });
-  const errorCode = (e: unknown): string => {
-    const c = (e as { code?: unknown }).code;
-    return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
-  };
-  let decisionDueLoggedOn = '';
-  const armSweeps = async () => {
-    // first: the locked admin role of every tenant gets the permissions this build added (M10-12); never throws per tenant
-    await keepAdminRolesCurrent(db, fencePermissions, baseLog).catch((e) =>
-      log.warn('access.admin_role_topup_failed', { error_code: errorCode(e) }),
-    );
-    // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
-    const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
-    for (const t of tenants) {
-      const correlationId = uuidv7();
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureInactivitySweep(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) });
-      }
-      // the overdue sweep re-arms itself; this restarts it for a new tenant or after it went dead (M6-04f)
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureTaskOverdueSweep(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('task.overdue_arm_failed', { error_code: errorCode(e) });
-      }
-      // M11-04: a tenant with an allowance at 100 % gets its notice of the day (armed only when one is due)
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureUsageDailyNotice(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('usage.daily_notice_arm_failed', { error_code: errorCode(e) });
-      }
-      // M11-06: a tenant whose last bundle ends in 30, 7 or 1 days gets its renewal reminder (armed only when due)
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureBillingRenewalSweep(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('billing.renewal_arm_failed', { error_code: errorCode(e) });
-      }
-      await armRawMessagePurge(db, runtime.registry, t.id, correlationId, baseLog);
-      // M12-10: a tenant whose oldest feed entry is past 30 days gets its purge, once a day
-      try {
-        await db.withTenant(t.id, (tx) => ensureFeedPurge(tx, runtime.registry, systemClock, correlationId));
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('feed.purge_arm_failed', { error_code: errorCode(e) });
-      }
-      // M12-16: a tenant with usage counts older than 90 days gets their purge
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureClientUsagePurge(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('client_usage.purge_arm_failed', { error_code: errorCode(e) });
-      }
-      // M12-12b: a webhook key that is over and that no run has taken (its item died)
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureWebhookKeySweep(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('webhook.key_sweep_arm_failed', { error_code: errorCode(e) });
-      }
-      // M12-22: a Unite connection whose watch died gets it back (the watch is what notices a silent Unite)
-      try {
-        const armed = await db.withTenant(t.id, (tx) =>
-          ensureUniteWatches(tx, runtime.registry, systemClock),
-        );
-        if (armed > 0)
-          baseLog.with({ tenantId: t.id, correlationId }).warn('unite.watch_rearmed', { count: armed });
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('unite.watch_arm_failed', { error_code: errorCode(e) });
-      }
-      // M12-02c: after a restore or a move, a Location that waits for its first Unite read and has no working connection
-      try {
-        const quiet = await db.withTenant(t.id, (tx) => quietWithoutWatch(tx, systemClock.now()));
-        for (const q of quiet) uniteAlerts.quietTooLong({ tenantId: t.id, ...q });
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('unite.quiet_check_failed', { error_code: errorCode(e) });
-      }
-      // M12-13: an endpoint with webhook deliveries and no sender (its item died) gets one
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureWebhookSenders(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('webhook.senders_arm_failed', { error_code: errorCode(e) });
-      }
-      // M12-14: webhook deliveries older than the feed window, and rows of deleted endpoints that nothing names any more
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureWebhookPurge(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('webhook.purge_arm_failed', { error_code: errorCode(e) });
-      }
-      // search rows of an older pack or engine version are rewritten in the background (M8-04)
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureContactSearchCurrent(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('contact.search_rebuild_arm_failed', { error_code: errorCode(e) });
-      }
-      // the same for Companies and Leads (M8-09); a Lead's row is also stale when its Contact changed after it
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureCompanySearchCurrent(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('company.search_rebuild_arm_failed', { error_code: errorCode(e) });
-      }
-      try {
-        await db.withTenant(t.id, (tx) =>
-          ensureInquirySearchCurrent(tx, runtime.registry, systemClock, correlationId),
-        );
-      } catch (e) {
-        baseLog
-          .with({ tenantId: t.id, correlationId })
-          .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
-      }
-    }
-    // M12-07: a clinic that was moved out still owes the 30-day clearing while it is being offboarded
-    for (const id of await offboardingTenantIds(db))
-      await armRawMessagePurge(db, runtime.registry, id, uuidv7(), baseLog);
-    // M11-06 (PADR-097 point 6): once a day, the operator alert for the decision-due list: a count only (the ids come
-    // from `npm run ops:decision-due`). Nothing changes any tenant's state; suspension stays the operator command.
-    const today = systemClock.now().toISOString().slice(0, 10);
-    if (decisionDueLoggedOn !== today) {
-      try {
-        const due = await listDecisionDue(db, systemClock);
-        decisionDueLoggedOn = today;
-        if (due.length > 0) log.warn('billing.decision_due', { count: due.length });
-      } catch (e) {
-        log.warn('billing.decision_due_failed', { error_code: errorCode(e) });
-      }
-    }
-    // every live messaging connection has its three check chains (a new one, or one whose item died, is armed again)
-    await ensureMessagingChecks(db, runtime.registry, systemClock, (tenantId, e) =>
-      baseLog
-        .with({ tenantId, correlationId: uuidv7() })
-        .warn('messaging.checks_arm_failed', { error_code: errorCode(e) }),
-    );
-  };
-  const armAll = () =>
-    void armSweeps().catch((e) => log.warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) }));
-  armAll();
-  const sweepTimer = setInterval(armAll, 3_600_000);
-  sweepTimer.unref();
+  const sweepTimer = startHourlySweeps({
+    db,
+    registry: runtime.registry,
+    catalogue: fencePermissions,
+    clock: systemClock,
+    log,
+    baseLog: createLogger({ clock: systemClock }),
+  });
 
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, () => {
