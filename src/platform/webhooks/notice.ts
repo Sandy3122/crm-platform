@@ -53,7 +53,7 @@ export interface WebhookNoticeDeps {
 export function webhookNoticeKind(deps: WebhookNoticeDeps): WorkKind {
   return {
     name: WEBHOOK_NOTICE_KIND,
-    pool: 'a', // an external write (the mail provider); lowest priority so it never delays a patient's message
+    pool: 'd', // a mail server that hangs must never take a place from a patient's message (pool a)
     priority: 3,
     orderingKey: 'none',
     expiry: { kind: 'never', reason: 'an endpoint that stopped stays stopped until somebody is told' },

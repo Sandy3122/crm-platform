@@ -70,7 +70,7 @@ const WEBHOOK: Record<WebhookNoticeKind, (product: string) => { subject: string;
   }),
   webhook_undelivered: (p) => ({
     subject: `${p}: a webhook could not be delivered`,
-    body: `At least one webhook to one of your endpoints could not be delivered after 10 attempts, so we stopped trying to send it. Others may have arrived.\n\n${FEED}`,
+    body: `At least one webhook to one of your endpoints could not be delivered: its 10 attempts failed, or it waited for more than 30 days. We stopped trying to send it. Others may have arrived.\n\n${FEED}`,
   }),
   webhook_key_lost: (p) => ({
     subject: `${p}: a webhook endpoint needs a new signing key`,
