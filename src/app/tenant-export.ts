@@ -54,6 +54,7 @@ import {
   type RestoreSink,
   useDataMigrations,
   useErasedSenders,
+  useExportTables,
   useNotRestored,
   useOutboxDiscard,
   useRestoreRebuilds,
@@ -155,6 +156,7 @@ export function registerTenantRestore(keys?: FingerprintKeys): void {
   useRestoreSinks(RESTORE_SINKS);
   useRestoreRebuilds(RESTORE_REBUILDS);
   useNotRestored(platformNotRestored);
+  useExportTables(EXPORT_SOURCES);
   useDataMigrations([]);
   useOutboxDiscard(deleteOutboxRows); // M12-02a: a move ends the source's unsent messages
 }

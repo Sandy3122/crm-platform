@@ -46,6 +46,7 @@ import {
   EXPORT_FORMAT,
   EXPORT_FORMAT_VERSIONS_READ,
   type ExportManifest,
+  type ExportSource,
   exportFolder,
   MANIFEST_NAME,
   readExport,
@@ -102,6 +103,7 @@ let registeredSinks: RestoreSink[] = [];
 let registeredRebuilds: RestoreRebuild[] = [];
 let registeredNotRestored: Record<string, NotRestoredReason> = {};
 let registeredDiscard: DiscardOutbox | undefined;
+let registeredTables: ReadonlyMap<string, string> = new Map();
 
 /**
  * The composition root hands the restore every entity type it loads (the platform's and each module's sinks), the same
@@ -119,6 +121,11 @@ export function useRestoreRebuilds(rebuilds: readonly RestoreRebuild[]): void {
 /** M11-13: the exported entity types no restore loads, with the reason the report gives (from the composition root). */
 export function useNotRestored(entities: Readonly<Record<string, NotRestoredReason>>): void {
   registeredNotRestored = { ...entities };
+}
+
+/** M12-05: the table behind each exported entity type, by which checkExport knows its uuid columns (from the composition root). */
+export function useExportTables(sources: readonly ExportSource[]): void {
+  registeredTables = new Map(sources.flatMap((s) => (s.table ? [[s.entity, s.table] as const] : [])));
 }
 
 /** M12-02a: how a move deletes the queued recipient and text of the source's unsent messages (the outbox's owner gives it). */
@@ -416,7 +423,35 @@ async function checkExport(
       throw new RestoreRefused('export_mismatch');
     }
   }
+  await uuidsInLowerCase(db, r.target, rows);
   return { rows, exportSchema: manifest.schema_version, targetSchema: schema };
+}
+
+/**
+ * M12-05: one case for every uuid of the export, once, before anything compares two of them. The database writes and answers
+ * lower case and takes both; a file edited or made by another tool may hold capitals. Compared as text such an id is another
+ * one: a history connection is made twice, a reference looks missing, an erased person is not recognised. Only columns of
+ * type uuid and uuid[]: a text stays as the clinic wrote it.
+ */
+async function uuidsInLowerCase(
+  db: Database,
+  tenantId: string,
+  rows: ReadonlyMap<string, Record<string, unknown>[]>,
+): Promise<void> {
+  const tables = [...registeredTables].filter(([entity]) => rows.has(entity));
+  const found = await db.withTenant(tenantId, (tx) =>
+    sql<{ entity: string; column: string }>`
+      select t.entity, a.attname::text as column
+        from unnest(${tables.map(([e]) => e)}::text[], ${tables.map(([, x]) => x)}::text[]) as t(entity, name)
+        join pg_namespace n on n.nspname = split_part(t.name, '.', 1)
+        join pg_class c on c.relnamespace = n.oid and c.relname = split_part(t.name, '.', 2)
+        join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+       where a.atttypid in ('uuid'::regtype, 'uuid[]'::regtype)`.execute(tx.db),
+  );
+  const lower = (v: unknown): unknown =>
+    typeof v === 'string' ? v.toLowerCase() : Array.isArray(v) ? v.map(lower) : v;
+  for (const { entity, column } of found.rows)
+    for (const row of rows.get(entity) ?? []) if (row[column] !== undefined) row[column] = lower(row[column]);
 }
 
 /** JSON with object keys in order: the manifest stored as jsonb comes back with its keys reordered. */
