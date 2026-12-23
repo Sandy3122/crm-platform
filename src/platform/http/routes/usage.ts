@@ -17,6 +17,7 @@ import { countExportsToday } from '../../export/index.ts';
 import { countStaffSeats } from '../../identity/seats.ts';
 import { GRACE_DAYS, LIMITS, type LimitKind, type LimitName, PLANS } from '../../limits/index.ts';
 import { mergeLimits } from '../../limits/resolver.ts';
+import { HISTORY_ONLY } from '../../messaging/connection.ts';
 import type { Pipeline } from '../auth.ts';
 
 const VIEW = 'usage.view';
@@ -59,6 +60,7 @@ async function capCounts(tx: TenantTx, now: Date): Promise<Partial<Record<LimitN
  * This month's outbound WhatsApp sends by category. Marketing: a deferrable send, or any send of a marketing template
  * (the effective category the send path decides on, never the caller's label). Service: a free-text reply inside the
  * window (no template). Transactional: the rest (booking messages, and a reply that used a utility template).
+ * In a moved clinic the sends that came along as history (M12-04) are not counted: the old tenant made and counted them.
  */
 async function whatsappVolume(
   tx: TenantTx,
@@ -77,7 +79,12 @@ async function whatsappVolume(
               from inbound.message_attempt a
               left join inbound.whatsapp_template t on t.tenant_id = a.tenant_id and t.id = a.template_id
              where a.created_at >= ${from} and a.created_at < ${to}
-               and a.status in (${sql.join([...REACHED_PROVIDER])})) x`.execute(tx.db);
+               and a.status in (${sql.join([...REACHED_PROVIDER])})
+               and not (exists (select 1 from platform.tenant m where m.move_source is not null)
+                        and a.connection_id in (select c.id from inbound.whatsapp_connection c
+                                                 where c.status = 'removed' and c.phone_number_id = ${HISTORY_ONLY}))) x`.execute(
+    tx.db,
+  );
   const row = r.rows[0];
   return {
     transactional: Number(row?.transactional ?? 0),

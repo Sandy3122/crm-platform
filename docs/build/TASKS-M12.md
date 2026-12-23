@@ -139,6 +139,9 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
 - Generated SDKs, streaming delivery, listings on named platforms: not needed at launch (PADR-013, PADR-043, Q-040).
 - Restore drill B11, the operations dashboards and alarms (feed lag, hot-record alert, PADR-059): M15. Fixed sending IP
   address: AWS, M15.
+- **Loading an export in a stream instead of holding it in memory** (found in M12-04): needed before the first restore or move of a clinic
+  with more than 500,000 rows or 400 MB in its export. Until then the command refuses such an export, and an operator can raise the limit on a
+  host with more memory. Not part of M12.
 - Import tooling: M13. AI features: M14. Subdomains, custom domains, tenant-to-tenant configuration copy: later growth.
 
 ## What already exists (do not rebuild)
@@ -177,7 +180,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 
 | Lane | Tasks in order | Owns |
 |---|---|---|
-| A | M12-02a, 02g, 02b, 02e, 02h, 02c, 02d, 02f, 03, 04, 05, 06a, 06b | `restore`, `export`, `automation` |
+| A | M12-02a, 02g, 03, 02b, 04, 02e, 02h, 02c, 02d, 02f, 05, 06a, 06b | `restore`, `export`, `automation` |
 | B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
 | C | M12-21, 08, 07, 19, then 09 (08 moved forward by the coordinator, 2026-12-23) | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
@@ -185,6 +188,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 - **Migration slot:** one branch at a time may touch `migrations/current.sql`; first come, first served. Tasks that need it:
   02a, 02f, 10, 12b, 16, 19, 21 (and 08, 09).
 - Across lanes: 07 waits for 02a and 12b waits for 07 (all three change offboarding); 04 waits for 21.
+- 04 does not wait for 02f: its load asks the ledger and the fingerprints of the old clinic itself, while both are there.
 - Shared files (`api/openapi.yaml`, `not-exported.ts`, the status files): the branch that merges second takes `main` in and
   runs the gates again.
 - `AGENTS.md` keeps the strict order "merged, then next branch"; parallel lanes use separate worktrees, one agent each.
@@ -352,6 +356,7 @@ Choices made while building:
 - Move: the mobiles of the appointments THIS read sees are looked up in the old tenant's erasures, and a match is carried into the new
   tenant: neither the read nor a later poll brings that person back. Everyone else who was erased there can still come back by a
   later appointment, a lead sweep or an import: M12-02f. Without the erasure key nothing is read.
+  Closed in M12-04: nor with a wrong or incomplete key, of this clinic or of the old one in a move (`fingerprintKeysFit`).
 - The ordinary poll no longer applies an answer when maintenance began while it was asking (P "maintenance begins during the call").
 - For M12-02e: links load only when the target's Unite connection has the SAME id as the source's, and binding a Location is refused while
   it has visits without a link. So: connect with the source's connection id, run the move again, bind, then read.
@@ -411,6 +416,15 @@ reports them as already present (`restore/run.ts`). The clinic then opens with c
 - [ ] Rows that `onlyInto` left out are reported as left out, never as already present.
 - [ ] Role permissions that the clinic changed on purpose after the export are not overwritten and not added back.
 - [ ] A lock wait that times out (57014) is a named refusal that says to run the command again, not a raw error.
+- [ ] From M12-04: a load that stopped can leave removed WhatsApp connections that only hold history, with their routes, and no thread
+  on them yet. The database never lets their status change, and they can do nothing. The next run of the same load uses them.
+  `abandon-restore` leaves them where they are and does not count them as a live connection; the target of a cancelled move can only
+  be offboarded, and its deletion removes them. A test for both.
+- [ ] From M12-04: the state of the clinic is checked in the transaction right before these rows are written, because the connector
+  role cannot read it. If maintenance ends between the two, the rows stay and the next batch is refused. Closing that needs a
+  migration (the role may read state, mode and the move mark of its own tenant); decide here whether it is worth one.
+- [ ] From M12-04: those rows are written before the first batch and without `stillThisRun` (`restore/run.ts`, `sink.before`). When the
+  clinic was opened and closed again since the run began, that write belongs to no run of this stay. Begin the run again there too.
 - [ ] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load.
 Reviewers: isolation-auditor, independent-reviewer.
 
@@ -424,9 +438,9 @@ A booking and its reminder go to exactly one of three groups:
 - **set up again:** booked, reminder time ahead, active reminder workflow, active sending connection for the Location;
 - **call list:** time passed; no such workflow or connection; contact not usable; a Unite booking whose Location had no complete
   read in M12-02b; or a step that was handed over but never reached the provider (action log row, but `message_attempt` queued,
-  pending or failed);
-- **nothing to do:** already sent (`message_attempt` for that booking and workflow accepted, sent, delivered, read or of unknown
-  outcome), or a run still waiting. In a move this is read from the live source, not from the export: the source may have
+  pending or failed), or nobody knows whether it did (`outcome_unknown`; a load stores a pending attempt so, M12-04);
+- **nothing to do:** already sent (`message_attempt` for that booking and workflow accepted, sent, delivered or read),
+  or a run still waiting. In a move this is read from the live source, not from the export: the source may have
   sent after the export was made.
 - [ ] A restored booking whose reminder time is ahead gets one reminder, at the right time, through the normal send gates
   (consent, opt-out, contact time). One whose time has passed gets none and is on the call list.
@@ -487,6 +501,8 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
   exported from M12-04 on; until then the opt-out is taken from the live source, M12-02c.)
 - [ ] An export and a restore into the same tenant never run together. A restore in place still accepts an older export.
 - [ ] A person whose rights were removed while the export ran gets no result; another tenant's export id is refused.
+- [ ] Small follow-up from M12-04: a source whose offboarding was requested before maintenance is refused as `offboarding_started`, before the
+  target is claimed. Today it is refused as `source_live`, which names the wrong cause, and the target is already claimed.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
@@ -512,6 +528,11 @@ Two cases, kept apart:
 - [ ] An erasure in the source between the export and the end of the move is copied too; running the move again adds nothing twice.
 - [ ] Only the source of this move is read, only during the move; no other tenant's rows are read or matched, and a number erased
   in an unrelated clinic is not blocked here.
+- [ ] An erased record id still answers in the new clinic the way it did in the old one.
+- [ ] Erasures made in the new clinic itself are kept.
+- [ ] An unknown or different key version is refused.
+- [ ] Copied fingerprint rows are never counted or shown as persons (PADR-042 amendment 1): one row is not one person.
+- [ ] Nothing of it appears in an export.
 - [ ] No value is stored or logged in clear; the copied rows are append-only and are deleted with the tenant.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
@@ -575,11 +596,11 @@ For the tasks that follow:
 - M12-02c: a run with the reason `restored` (`RUN_RESTORED`) does **not** count as done, also when it carries the fixed trigger id of an earlier
   re-arm. The database key (workflow, version, trigger id) would then refuse the new run, so the id needs one more part, for example the restore.
 - M12-02e: the purpose the clinic gave each template (`platform_category`) is read from the export, not from the live source.
-- M12-04: load `inbound.whatsapp_conversation` before stage 8. Until then a move counts the "got this twice" flags as missing a reference.
+- M12-04: load `inbound.whatsapp_conversation` before stage 8. Until then a move counts the "got this twice" flags as missing a reference. (built in M12-04)
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-04 Export and restore 2: messages and messaging choices
-Status: todo · Depends on: M12-02f, M12-03, M12-21 · Migration: no · Decisions: PADR-030, 029, 048
+Status: done 2026-12-23 (Claude Code; branch `m12-04-export-messages`; no migration; isolation audit and independent review passed) · Depends on: M12-03, M12-21 · Decisions: PADR-030, 029, 048
 Steps: sources and sinks for `messages` (with `conversation.first_touch`) and `messaging_choices`, but `inbound.message_outbox` and
 `inbound.inbox` move to `NOT_CLINIC_RECORDS`: the first is a short-lived queue copy, the second the raw delivery whose text is in
 `conversation.message_stub`. Attempts not finished at export time are loaded as not sent and listed for the operator.
@@ -589,11 +610,57 @@ checked through its conversation and the ledger.
 Fingerprints (from M12-21, PADR-042 amendment 1): one row is not one person. A value erased again has further rows, and WhatsApp user
 ids are stored under kind `phone`. Never count these rows or show them as persons; only ask whether a value is there, through
 `src/platform/retention`.
-- [ ] Message bodies, statuses and order are equal after a move; nothing is sent; the unsent list is right.
-- [ ] An opt-out made after the export was taken still holds after a restore in place: the live row wins.
-- [ ] An erased person's messages, number and consent rows are not loaded back from an older export, in a restore and a move.
-- [ ] A number that was erased and now belongs to an active contact of the clinic keeps its rows: an opt-out is never lost.
-- [ ] No message body or number in any log line. Provider tokens and secret references are not in the files.
+Tests: X = `test/restore-messages.test.ts` (real export, move, erasure, queue and send path; simulated WhatsApp).
+- [x] Message bodies, statuses and order are equal after a move; nothing is sent; the unsent list is right. (X "texts, order, statuses, advert")
+- [x] An opt-out made after the export was taken still holds after a restore in place: the live row wins. (X "a "no" said after the export stays")
+- [x] An erased person's messages, number and consent rows are not loaded back from an older export, in a restore and a move. (X "in place: no
+  text, number or consent comes back" and "a move: the same, read with the key of the source")
+- [x] One rule for a number that was erased: what was written after the last erasure is kept, whatever it is. What was written before stays out,
+  except a "no" on a number that belongs to an active contact again. What stays out is counted per kind and shown, so the total fits the
+  export. (X "in place: no text" and "what was written after the erasure is kept")
+- [x] What the clinic received and had not processed at the export is counted in the manifest and shown. A move and a deletion need the
+  operator's acceptance. (X "what waits unprocessed"; `test/export-move-cli.test.ts` "offboard-tenant delete")
+- [x] What changed after the export is not overwritten, also in a second run. (X "what changed after the export")
+- [x] No message body or number in any log line, report, operator line or audit row; provider ids, tokens and secret references are not in the
+  files. (X "texts, order, statuses, advert")
+
+Where this text did not fit the code, and what was done:
+- **A thread, a consent and a send attempt each need a WhatsApp connection row, and a move never restores one.** So each missing connection gets a
+  history row: the same id, status `removed` (the database never lets that change), no key, no provider id, its own disconnected route. It
+  cannot send, receive or be switched on. The same after a loss in place that took the connection row.
+- **The STOP flag is kept per connection.** A clinic that connects again has a new connection, so the old STOP was not seen. This was also so without
+  a move. Now marketing is refused when the number said STOP on this connection or on a removed one of the clinic; START clears both.
+- **"Not finished" is two things.** `queued` was not sent: stored `failed` with `restored_unsent`, listed as `messages_not_sent`. `pending` may have
+  gone out: stored `outcome_unknown`, listed as `messages_outcome_unknown`. Neither is ever sent again.
+- **`inbound.whatsapp_consent` is written by no production code.** The answers that decide are in `contact.consent`, in the export since format 1:
+  dated and only added, so an older export cannot undo a later "no".
+- **`inbound.inbox` is not only a copy.** A message still waiting to be processed at the export is not in it, so it is counted (above). Pictures and voice notes were never
+  downloaded, so there is no file to export: the message comes without a text.
+
+Choices made while building:
+- A sender row made again after a loss, with a "no" in the export and none here: nobody knows which is later, so the "no" stays, and the row is
+  listed (`opt_out_kept`). A row with the same id is the live one and wins.
+- In a move the 24-hour window is closed at the load. Nothing marks a thread as unread; a thread whose last reply was not sent shows as "needs reply".
+- A row of an erased sender is found by the fingerprint of the number, in a move with the source's key too. No key on the host, or not the one
+  that made the fingerprints: refused (`fingerprint_key_missing`, `fingerprint_key_wrong`), never guessed. Each erasure keeps a check value for that.
+- An export also needs `conversations.view`: it holds the message texts. A role with the other four rights can no longer export.
+- The usage page does not count sends that came along in a move.
+- An export with more than 500,000 rows, or more than 400 MB of files, is refused from its manifest, before a file is read, also in a dry
+  run before the maintenance (`export_too_large`; `--max-rows` and `--max-mb` raise it).
+- The deletion takes the code of every group the export does not hold (`--accept-data-not-in-export <code,code,...>`). A code left out or
+  not on the list is refused, so a group added later is never accepted by habit.
+- The restore marker's audit row holds the waiting counts and whether the operator accepted them in a move. Numbers only.
+- Export format 3. A clinic that confirmed format 1 or 2 is still told that messages and messaging choices are missing.
+
+Measured with `tools/dev/measure-restore.ts 30000` (one machine; 30,000 threads, 300,000 messages, 150,000 attempts, 510,000 rows; Node's heap
+limited to 2 GB): export 8 seconds, move 35 seconds, the same move again 46 seconds, 1.4 GB of memory at the peak, because `run.ts` holds the
+whole export in memory. With long texts (20,000 threads, 200,000 messages of 1,000 characters, the same heap): Arabic, 490 MB of files, 2.3 GB at
+the peak; Hindi, 640 MB, 2.4 GB. Both ran, so the limit is 400 MB. Loading in a stream: see "Left out".
+
+Known limits: the clinic's default contact time is in the group `settings` (M12-06a). An attempt with no thread and no booking cannot be tied to
+an erased person; it holds a keyed hash, no number. After a move the patient's next message opens a new thread.
+For M12-02e: the history connection keeps the source's id, so the new connection needs its own.
+For M12-05: a lead or form still waiting in `inbound.inbox` at the export is not in it either.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-05 Export and restore 3: forms, lead history, record links
@@ -975,7 +1042,7 @@ Choices made while building:
 - An attempt of 5 seconds or more, also a success, leaves its endpoint one request at a time for 10 minutes. (L "two clinics with
   three slow receivers each")
 - 429, 502, 503 and 504 only slow the endpoint down, as PADR-050 says, and never make it `failing`. But when it gives nothing else for the
-  whole retry period (a delivery used its ten attempts, or 3 days without a success), it is `paused` and told like any other. A
+  whole retry period (a delivery used its ten attempts, or 3 days without a success; 91 hours since M12-14), it is `paused` and told like any other. A
   `Retry-After` shorter than the attempt's own wait is raised to it, up to a minute. (R "answers that ask to slow down")
 - Time in which nothing could be tried moves the start of the 3 days. It is measured at the next request, under the endpoint's row
   lock, so it does not matter which work item wakes first. (R "a hold of more than 3 days")
@@ -983,7 +1050,7 @@ Choices made while building:
   is not counted and the next turn decides. (R "asked again just before the request")
 - Per endpoint 5 requests a second, 10 in one go. Attempts after 5 s, 5 min, 30 min, 2, 5, 10, 14, 20 and 24 h, each up to 20 %
   earlier or later: 10 attempts in about 76 h.
-- A failing endpoint gets one request at a time, with a pause of 10 s that doubles up to 5 min. `paused`: failing for 72 h, or
+- A failing endpoint gets one request at a time, with a pause of 10 s that doubles up to 5 min. `paused`: failing for 72 h (91 h since M12-14), or
   a delivery used up its attempts and nothing else arrived in that time. `Retry-After` counts up to 3 days.
 - One change that a receiver refuses for ever while it takes others ends `dead` with its own notice (at most one a day per endpoint);
   the endpoint stays healthy.
@@ -1014,18 +1081,55 @@ Note for M12-14: enable again must set `state`, `consecutive_failures`, `failing
 replay sets `attempts` to 0 and wakes too. A ping has no entry: `prepareDelivery` needs a branch for it, today it would end `entry_gone`.
 
 ## M12-14 Webhook history, replay, test ping, enable again
-Status: todo · Depends on: M12-13 · Migration: no · Decisions: PADR-050
+Status: done 2026-12-23 (Claude Code; branch `m12-14-webhook-history-replay`; no migration; all 4 criteria; isolation audit and correctness review passed) · Depends on: M12-13 · Migration: no · Decisions: PADR-050, 099
 Steps: routes for state with recent deliveries (time, code, duration), replay of dead deliveries within the 30 feed days, a test
 ping, and enable again after pause or 410; a slow-endpoint value (95th percentile) in the state.
 Note from M12-12b: `platform.webhook_delivery` keeps the number of attempts and the last attempt (time, code, duration), not each
 attempt (PADR-099).
 The purge deletes the deliveries first, then the rows of deleted endpoints; an endpoint that still has a key is skipped until the key
 sweep is done with it (foreign keys).
-- [ ] Replay sends the same `webhook-id` and works once per request; a delivery past 30 days is refused.
-- [ ] The ping is signed like a real one, is rate limited and cannot reach a private address.
-- [ ] Each route: works with `webhooks.manage`, refused without it, 404 for another tenant.
-- [ ] Old delivery rows are purged with the feed window.
+Tests: H = `test/webhook-history.test.ts`, C = `test/webhook-clock-purge.test.ts`.
+- [x] Replay sends the same `webhook-id` and works once per request; a delivery past 30 days is refused. (H "replay")
+- [x] The ping is signed like a real one, is rate limited and cannot reach a private address. (H "ping")
+- [x] Each route: works with `webhooks.manage`, refused without it, 404 for another tenant. (H "who may, on every route")
+- [x] Old delivery rows are purged with the feed window. (C "the purge")
 Reviewers: isolation-auditor.
+
+Routes, all under `/v1/webhook-endpoints/{id}`: `health`, `deliveries`, `deliveries/{delivery_id}`, `deliveries/{delivery_id}/replay`, `ping`,
+`enable`. New paths and new schemas only; `api/oasdiff-ignore.txt` is unchanged.
+
+Handed over from the review of M12-13, and what was done:
+- **A receiver that always asks to wait** was never paused at a busy clinic. **A `Retry-After` of 3 days** used up the whole time by
+  itself. One rule answers both: an endpoint is paused when nothing was taken for as long as ten attempts can take at most, 91
+  hours (76 h and 20 %), for every kind of failure. Waits that were asked for count, holds of the clinic do not. No wait goes past that moment: a last
+  attempt is made then. The hand-over asked for the age of the oldest waiting delivery; the time since the first failure
+  is used, because a delivery's age also holds maintenance, and a replayed one is old from the start. (C "a receiver that asks to wait")
+- **The start of the failing time stayed after a dropped delivery.** It now stands only while a delivery that was tried and failed is still owed; it moves
+  to the oldest one that is left, or ends. A new address clears it too, with the count, `failing`, the wait and the attempts of what waits (H "what still waits"). (C "the start of the failing time")
+- **The purge** is its own daily work kind, `platform.webhook_purge`: finished deliveries older than 30 days, then rows of endpoints deleted
+  30 days ago that have no delivery and no key. Nothing stays for ever. (C "a deleted endpoint", "a full batch queues the next run itself")
+  A deleted clinic loses its webhook rows with all others, moved out or not (`test/offboarding.test.ts` "M12-02a: a tenant that was moved
+  out goes through all five steps"; `test/offboarding-outside.test.ts` "a store that fails half way").
+- After M12-22 a waiting purge that meets a newer one with its key is merged with it: `platform.webhook_purge` has one key per clinic, names no
+  record or person and has no `deleteWithheldResult`, so two of them are always the same work.
+- **Only the last attempt is kept**: said in the contract for the tag, the list and the schema.
+
+Choices made while building:
+- A replay is for one delivery. There is no "replay all": after a long gap the feed is the way back (PADR-050). A replay that is already on its way is
+  answered as it is, so asking twice sends once. It goes behind what is due. 60 a minute per endpoint, 120 per tenant.
+- A ping is a delivery row of kind `ping` and takes the same way out. It is tried once, says nothing about the endpoint's health (also a 410), and only a
+  `Retry-After` is followed. One at a time per endpoint; 6 a minute per endpoint, 20 per tenant.
+- These limits are counted in memory per copy of the API, like all others.
+- `paused` and `disabled` refuse replay and ping (400 `endpoint_paused`, `endpoint_disabled`): turn it on first. 400 and not 409: no existing 409 code fits,
+  and a new code was not wanted; the errors[] code says why.
+- The history shows no record id. The type (`contact.updated`) is shown only once a request went out: before that nobody has asked
+  whether the client may know of the change.
+- Enable needs `If-Match` and no second factor: the address and the key stay as they were.
+
+Limits: a filter on a state that is rare reads through the endpoint's 30 days of rows (no index for it). On an endpoint with a long queue a ping
+waits its turn. The 95th percentile cannot leave out the answers of an earlier address: a delivery row does not say which address it went to.
+PADR-050's slow-endpoint **notice** is built: at the second slow success in a row, once until a fast one (`test/webhook-slow-receiver.test.ts`; C "a
+slow receiver that answers 200"). It looks at the 200 deliveries around the last one, so among old retries it can come one answer late.
 
 ## M12-15 Settings screen: webhooks and service-client usage
 Status: todo · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070

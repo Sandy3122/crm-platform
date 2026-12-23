@@ -134,7 +134,7 @@ const POINT = 'contact.contact_point';
  * carried (owner's decision, M11-12 review).
  */
 export const contactRestoreSinks: readonly RestoreSink[] = [
-  tableSink(src('tag_definitions'), { stage: 0 }),
+  tableSink(src('tag_definitions'), { stage: 0, uniqueBy: ['code'] }),
   tableSink(src('contacts'), {
     stage: 2,
     erasedRefs: ['id', 'merged_into'],

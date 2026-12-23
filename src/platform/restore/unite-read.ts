@@ -49,6 +49,7 @@ import { windowRange } from '../unite/windows.ts';
 import { hasOpenWrite } from '../unite/write.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { RestoreRefused } from './core.ts';
+import { refuseUnfitKeys } from './key-fit.ts';
 import { refuseWorkInFlight } from './moved-source.ts';
 
 const WINDOW = 'nightly';
@@ -275,8 +276,7 @@ export async function readUniteBeforeReopen(
   const atSource = stay.moveSource ? await boundInSource(db, stay.moveSource, tenantId) : [];
   const loose = await db.withTenant(tenantId, (tx) => notConnected(tx, clock.now(), atSource));
   const skipped = bindings.length + loose.length === 0;
-  if (bindings.some((b) => b.state === 'active') && !deps.keys)
-    throw new RestoreRefused('erasure_key_missing');
+  if (bindings.some((b) => b.state === 'active')) await fittingKeys(deps, tenantId, stay.moveSource);
 
   const locations: UniteLocationResult[] = [];
   for (const b of bindings) {
@@ -390,7 +390,6 @@ async function readLocation(
   run: LocationRun,
 ): Promise<{ appointments: number } | { reason: UniteNotDone; detail?: string }> {
   const { db, clock } = deps;
-  const keys = deps.keys as FingerprintKeys;
   // the row as it is now: an earlier Location's read has moved the version of a shared connection
   const before = await db.withTenant(tenantId, async (tx) => {
     const b = (await bindingsOf(tx, known.location_id))[0];
@@ -399,6 +398,8 @@ async function readLocation(
     return reason ? { reason } : { b, reason: null };
   });
   if (before.reason !== null) return { reason: before.reason };
+  // asked again: the connection may have been switched on since the check at the start
+  const keys = await fittingKeys(deps, tenantId, run.stay.moveSource);
   const { b } = before;
   const conn = { id: b.connection_id, environment: b.environment, credentialRef: b.credential_ref };
 
@@ -496,6 +497,22 @@ async function readLocation(
       ...(typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? { detail: code } : {}),
     };
   }
+}
+
+/** The erasure keys, once they are known to fit this tenant and, after a move, its source (M12-04). Else refused. */
+async function fittingKeys(
+  { db, keys }: UniteReadDeps,
+  tenantId: string,
+  source: string | null,
+): Promise<FingerprintKeys> {
+  if (!keys) throw new RestoreRefused('erasure_key_missing');
+  await db.withTenant(tenantId, (tx) => refuseUnfitKeys(tx, keys));
+  if (source)
+    await db.withTenant(source, async (tx) => {
+      await refuseOtherSource(tx, tenantId);
+      await refuseUnfitKeys(tx, keys);
+    });
+  return keys;
 }
 
 /** The source is read only while its own mark names this tenant as the target (the target's claim alone is not enough). */

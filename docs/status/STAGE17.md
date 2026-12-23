@@ -1140,7 +1140,7 @@ Owner decisions recorded:
     instruction.** Five choices for the partner API, and three for webhook delivery: a sandbox is a marked tenant in the one deployment; webhooks are signed `v2a`, or
     `v1` on request; an endpoint belongs to one service client and sends only what that client may see; https on port 443 only;
     and entries of erased, merged and out-of-scope records also go, id only, to clients limited to a Location, an exception to
-    PADR-043. Added in M12-13, also open: points 6 to 8 (one work item per endpoint, 8 places in pool c, slow receivers get one). Recommended: accept as written. The build goes on; each choice can still be changed.
+    PADR-043. Added in M12-13, also open: points 6 to 8 (one work item per endpoint, 8 places in pool c, slow receivers get one). Added in M12-14, also open: points 9 to 11 (paused after at most 91 hours, also when the receiver answers only 429 or 503, which changes PADR-050; replay one by one, a ping is tried once and can show whether a public host answers; the delivery list shows no record id). Recommended: accept as written. The build goes on; each choice can still be changed.
 101. **M12-08 done 2026-12-23 (branch `m12-08-provisioner-first-state`, migration 000076, schema 76; both reviews passed).** The database refuses
     a new tenant row in any state but `provisioning`. The policy the owner allowed is tightened, but it does not hold this alone
     (`tenant_self` also accepts the insert), so the insert trigger of M12-02a refuses it too. The trigger also refuses
@@ -1200,7 +1200,20 @@ Owner decisions recorded:
     The audit found an older defect, closed here too: an export whose retries were used up stayed `running` and kept its files. It ends
     `failed` now and the files go; a worker that lost its claim deletes nothing. What offboarding must still check of an export is in M12-05.
     Go-live: make the AWS log alarm for `work.item_never_saved`.
-111. **M12-09 in review 2026-12-23 (branch `m12-09-remove-unused-sign-ins`, migration 000079 committed, reviewed blob de65f331).** After a clinic is deleted, the
+111. **M12-14 done 2026-12-23 (branch `m12-14-webhook-history-replay`, no migration; all 4 criteria; isolation audit and correctness review passed).** An administrator or a partner can see how
+    a webhook address is doing and its deliveries of the last 30 days, send a dead one again, send a signed test message, and turn a
+    paused or disabled address on again. Old deliveries and rows of deleted addresses are removed every day. An address is now paused after at most 91 hours without a success,
+    whatever the receiver answers (PADR-099 points 9 to 11, proposed). Administrators are also told about an address that answers well but slowly. The screen for it is M12-15.
+112. **M12-04 done 2026-12-23 (branch `m12-04-export-messages`, no migration; isolation audit and independent review passed).** The export (format 3) now holds
+    WhatsApp threads, message texts, send attempts, consents and contact times, and a restore or move loads them as history: nothing is
+    sent, and what was not sent is listed. A STOP now also holds when the clinic connects its number again. Rows of an erased person are
+    recognised by the fingerprint of their number and stay out. An old connection is kept only as a removed row that holds the history.
+    After the first reviews: what was written after an erasure is kept, a wrong fingerprint key is refused, messages not processed at the
+    export are counted and must be accepted in a move and a deletion, an export needs `conversations.view`, and one with more than 500,000
+    rows or 400 MB is refused before anything is read (loading in a stream is a later task). A later poll or lead can still bring
+    back a person the old clinic erased: M12-02f, before any real move. What is sure to refuse a move (the erasure key, a Location name in
+    use) is now asked before the old clinic is closed.
+113. **M12-09 in review 2026-12-23 (branch `m12-09-remove-unused-sign-ins`, migration 000079 committed, reviewed blob de65f331).** After a clinic is deleted, the
     offboarding command removes the e-mail sign-ins of its people that nothing else uses, with address and second factors. A person who
     belongs or belonged to another clinic, and every operator, is kept: the database itself refuses. For a clinic deleted before this version, run
     `npm run ops:offboard-tenant -- identities` once (`docs/runbooks/offboard-tenant.md`, step 5). A new database role,

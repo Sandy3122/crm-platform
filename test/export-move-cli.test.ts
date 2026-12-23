@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EXPORT_SOURCES, registerTenantExport } from '../src/app/tenant-export.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { systemClock as clock } from '../src/platform/clock/index.ts';
 import {
   EXPORTED_SINCE,
@@ -36,7 +37,7 @@ import { testKeys } from './support/identity.ts';
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1203' };
 const ARGS = ['--operator', OPS.operator, '--ticket', OPS.ticket];
 const { registry } = buildRuntime(clock);
-const catalogue = platformPermissions();
+const catalogue = registerConversationPermissions(platformPermissions());
 const key = randomBytes(32);
 let t: TestDb;
 let root: Awaited<ReturnType<TestDb['raw']>>;
@@ -85,6 +86,7 @@ async function clinic(name: string) {
     'health_data.view',
     'sensitive_data.view',
     'revenue.view',
+    'conversations.view',
     'roles.manage',
   ]);
   return { tenantId, admin: m.membershipId };
@@ -112,9 +114,24 @@ describe('the operator commands, as an operator runs them', () => {
   it('offboard-tenant delete, dry run: a clinic that confirmed an export of format 1 is told that its workflows are lost', async () => {
     const { tenantId, admin } = await clinic('Offboard command');
     const actor = { tenantId, ...OPS, clock };
+    const route = uuidv7();
+    await root.query(
+      "insert into inbound.route (id, tenant_id, system, external_id) values ($1, $2, 'gallabox', 'cli-waiting')",
+      [route, tenantId],
+    );
+    await root.query(
+      `insert into inbound.inbox (tenant_id, route_id, system, vendor_event_id, event_type, payload, received_at, processed)
+       values ($1, $2, 'gallabox', 'cli-waiting', 'message', '{}', now(), false)`,
+      [tenantId, route],
+    );
     await requestOffboarding(t.db, actor);
     await freezeTenant(t.db, actor);
-    const { exportId } = await exportForOffboarding(t.db, { ...actor, adminMembershipId: admin, registry });
+    const { exportId } = await exportForOffboarding(t.db, {
+      ...actor,
+      adminMembershipId: admin,
+      permissions: catalogue,
+      registry,
+    });
     await writeExports();
     const name = `exports/${exportId}/manifest.json`;
     const m = JSON.parse((await files.get(tenantId, name)).toString('utf8')) as ExportManifest;
@@ -137,6 +154,7 @@ describe('the operator commands, as an operator runs them', () => {
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain('The export does NOT hold the following');
     expect(r.out).toMatch(/^ {2}workflows: /m);
+    expect(r.out).toContain('whatsapp 1, meta_leads 0, website_forms 0');
     expect(r.out).toContain('Dry run: nothing changed.');
   }, 120_000);
 
