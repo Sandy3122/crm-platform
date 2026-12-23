@@ -1151,7 +1151,7 @@ Owner decisions recorded:
 102. **M12-02g done 2026-12-23 (branch `m12-02g-one-load-at-a-time`, no migration; code review passed).** Two restores or moves into the same clinic at
     the same moment could make one of them stop with a database error (`load_failed`, 23505); no row was doubled. They now
     take turns. Found by GitHub on PR #255, whose failed check this explains. The review found an older gap, now task M12-02h: after a
-    load that stopped, the next run can leave custom roles without permissions and say they are present. Until then: check them by hand.
+    load that stopped, the next run could leave custom roles without permissions and say they are present (closed in entry 114).
 103. **M12-11 done 2026-12-23 (branch `m12-11-feed-visibility`, no migration).** The change feed shows a client only the entries
     of records its own GET would answer now. Erased, merged and out-of-scope records go, id only, also to clients limited to a
     Location (owner's yes 3; PADR-099 will record it). One line was added to `api/oasdiff-ignore.txt`. A held record is
@@ -1221,7 +1221,12 @@ Owner decisions recorded:
     its own, `CRM_DB_IDENTITY_REMOVER_PASSWORD`, which the API and the workers never get.
     On its lines in `tools/checks/db-catalog.ts`: the owner decided on 2026-12-22 to build it; these lines were shown to the owner in the session chat on 2026-12-23, with no separate answer. **For the owner (a proposal):** hold the caller rule and
     the foreign-key rule in `tools/checks` as release gates; today normal tests hold them. Recommended: yes.
-114. **M12-02e built 2026-12-23, in review (branch `m12-02e-release-connections`, no migration).** `npm run ops:move-connections` takes the WhatsApp
+114. **M12-02h done 2026-12-23 (branch `m12-02h-finish-stopped-load`, no migration; isolation audit and independent review passed).** A restore or move that stopped is finished
+    by the next run: a role comes with its permissions, and a record with its upgrade steps, or not at all. The report has a third word,
+    "left out". A permission the clinic took away after the export never comes back by itself; a role that lacks one for no known reason is
+    listed by name for a person. A wait for another command is the named refusal `waited_too_long`. The history
+    connections of M12-04 that a stopped load leaves are used by the next run, never doubled.
+115. **M12-02e built 2026-12-23, in review (branch `m12-02e-release-connections`, no migration).** `npm run ops:move-connections` takes the WhatsApp
     number and the Meta Page from the old clinic of a move and connects them, and Unite, in the new one, in five steps. Between the release and the
     connection nobody receives what patients write; the new clinic opens only when an operator confirmed that somebody looked for
     those messages, gave the number and the Page up by name, or the tool recorded that there was nothing to release. The clinic's

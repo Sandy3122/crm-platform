@@ -19,6 +19,7 @@ import {
 } from '../tenancy/moved-out.ts';
 import { RestoreRefused } from './core.ts';
 import { bookingsEndedByMove } from './moved-source.ts';
+import { namingWaits } from './waited.ts';
 
 export interface CancelMoveInput {
   fromTenantId: string;
@@ -43,10 +44,12 @@ export interface CancelMoveResult {
 const isSealed = (m: MoveMark, source: string): boolean =>
   m.movedTo === source && m.movedTargetChanges === null && m.moveSource === source;
 
-export async function cancelMove(
+export const cancelMove = (
   deps: { db: Database; clock: Clock },
   i: CancelMoveInput,
-): Promise<CancelMoveResult> {
+): Promise<CancelMoveResult> => namingWaits(() => cancel(deps, i));
+
+async function cancel(deps: { db: Database; clock: Clock }, i: CancelMoveInput): Promise<CancelMoveResult> {
   const { db, clock } = deps;
   const from = i.fromTenantId;
   const to = i.toTenantId;
