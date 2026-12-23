@@ -19,6 +19,9 @@ step of their own, `set-up-reminders` (3), and why the clinic does not open befo
 npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> --operator <you> --ticket <OPS-1234> --confirm
 ```
 
+`start-maintenance` lets the requests that are open finish first, so whatever staff saved before it is really there. A request that stays open for more than a few seconds makes it
+give up: `waited_too_long`, nothing changed. Run it again. It is safe to repeat, and staff can go on working meanwhile.
+
 **A move, in this order.** Each step names its section. Every command is first run without `--confirm`.
 
 1. Get the new keys (WhatsApp, Page token, Unite) from the clinic, so that nobody waits for them later. Make the export as late as you can.
@@ -61,6 +64,10 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
 - `waited_too_long`: another command was working on this clinic, or the database was slow. Nothing of the step that waited was
   written; earlier steps may already be done (for a move: the old clinic may already be closed). Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.
+- `export_running`: a worker still writes an export of the clinic you load into. A load beside it would put half of the loaded records into that export. Wait until the export has ended
+  and run the same command again. If its worker died, that takes up to 45 minutes.
+- `offboarding_started`, for a move: the offboarding of the old clinic was requested. It can only be offboarded now, not moved. The new tenant was not taken, unless the request
+  came in while this very command ran. An offboarding request cannot be taken back with a command: ask a developer.
 - Each line of the output counts the records: `loaded`, `already there` (from before this run), `left out` (something in the clinic stands against
   it: a permission of a role that was there, a name another record has) and `missing a reference`.
 - **A list of roles with permissions the export gives them and they do not have here:** nothing was added, so nobody got more access. Before you
@@ -318,8 +325,8 @@ npm run ops:restore-tenant -- set-up-reminders --tenant <id> --operator <you> --
 2. **A clinic restored from its own export:** it prints when the export was asked for. A visit the clinic itself cancelled or moved after that
    time is back in its old state, and nothing can see it. Ask the clinic which visits those are, and name each with `--leave-out <booking id>`. Such a
    visit gets no reminder: somebody calls. The step remembers them. There is no undo.
-3. **After a move:** WhatsApp messages can wait unread in the old clinic. One can be a STOP or "I cannot come". A message of a patient with a
-   coming visit puts that visit on the call list. The others are printed by id: look at them first, then add `--accept-unprocessed-messages <number>`
+3. **After a move:** WhatsApp messages can wait unread in the old clinic. One can be a STOP or "I cannot come". WhatsApp can also have said there, during
+   the maintenance, that a message of the clinic did not arrive. Either one puts the coming visit it belongs to on the call list. The others are printed by id: look at them first, then add `--accept-unprocessed-messages <number>`
    with exactly the number it printed. Another number is refused.
 4. Run it with `--confirm`. Copy the list into the ticket. It holds booking ids, times and reasons, no names or numbers.
 5. Give the call list to the clinic's manager before the opening, the earliest visits first. The clinic calls each patient and confirms it in the ticket.
@@ -333,6 +340,11 @@ What the step does by itself:
   - `number_changed_in_old_clinic`: do not use the number that is in the new clinic. Look the new one up in the old clinic (it can still be read).
   - `person_changed_in_old_clinic`: merged with another record, or put on hold or off hold. Look there first.
 - **Known limit:** a first name that was corrected in the old clinic after the export is not compared. The reminder goes to the right number and greets with the old name.
+- `message_failed_in_old_clinic`: a message to the patient about this visit (a confirmation, a new time, a reminder) did not arrive, and the clinic was never told. Call and
+  tell the patient. This is about that one message: a later reminder of the visit still goes out.
+  **Known limit:** when WhatsApp reports such a failure only after `release-connections` (2c), nobody is told: the old clinic does not get it any more, and the new one does not know the message. Ask the clinic to look, on the day of the opening, whether Gallabox shows a failed message (we have not checked that it does).
+  **The daily warning `inbound.raw_messages_unprocessed` for the old clinic:** what WhatsApp said about its messages during the maintenance is kept there, and is counted after 30 days until the
+  offboarding of the old clinic was asked for. Those that `set-up-reminders` showed need nothing more. The number also counts messages of patients that nobody processed: compare it with the list of that step.
 - `switched_off_in_old_clinic`: the old clinic paused this automation or switched the message type off after the export. Ask whether it is still wanted.
 - A reminder that already waits ends when its visit goes on the call list, so nobody is told twice.
 - `changed_in_old_clinic`: the visit was cancelled, moved, given to another person or another Location there after the export. `only_in_old_clinic`: it was made there after the export and must be entered by hand.
@@ -367,7 +379,7 @@ npm run ops:tenant-lifecycle -- end-maintenance --tenant <id> --reason <code> --
 
 `end-maintenance` prints `CALL NOW` with every reminder whose time passed between step 3 and the opening. Those are not sent late: the clinic calls. So open soon after step 3.
 
-If the opening stopped half way, run it again. Until then nothing can be loaded or read any more (`opening_begun`). Messages that reached the old clinic meanwhile no longer
+If the opening stopped half way, or says `waited_too_long` with "The opening has begun", run the same command again: it finishes the opening. Until then nothing can be loaded or read any more (`opening_begun`). Messages that reached the old clinic meanwhile no longer
 stop it: they are printed as `CHECK NOW`. **Known limit:** a message that arrives in the very moment of the opening can miss that list. Look at the old clinic's messages once more after it.
 
 Search, custom field filters and reports are rebuilt by the worker after maintenance ends.
