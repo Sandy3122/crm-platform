@@ -59,7 +59,7 @@ import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
 import { testKeys } from './support/identity.ts';
 import { moveEarlierExport, nothingToRelease, proofOfEarlierExport, remindersDone } from './support/move.ts';
-import { bearerCall, registerClient } from './support/service-client.ts';
+import { bearerCall, postToken, registerClient, tokenForm } from './support/service-client.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1206' };
@@ -1054,7 +1054,8 @@ describe('the deletion job of an erasure has not run', () => {
     // that worker ends its job
     expect(await clearErasedContact(t.db, c.tenantId, gone)).toBe('done');
     await job(c, `state = 'done', finished_at = '${clock.now().toISOString()}', lease_until = null`);
-    clock.advance(HOUR);
+    // the export looks again after a minute; the lease would still hold it, so only the end of the job lets it start
+    clock.advance(61_000);
     await drain();
     await expect(exportOfMove(c)).resolves.toMatchObject({ state: 'done', errorCode: null });
   }, 60_000);
@@ -1198,7 +1199,9 @@ describe('a partner that was not told of the last erasure', () => {
     );
     const api = await startApi(t.db, clock, { registry, permissions: catalogue, feedRules });
     const read = async (cursor?: string) => {
-      const token = await api.token({ tenantId: c.tenantId, clientId: client.clientId });
+      const minted = await postToken(api, tokenForm(client, clock.now()));
+      expect(minted.status).toBe(200);
+      const token = ((await minted.json()) as { access_token: string }).access_token;
       const res = await bearerCall(
         api,
         token,
