@@ -6,12 +6,15 @@
 // A form list or a lead list that cannot be read in full is an error, so the sweep retries and alerts: a short list
 // that looked complete would lose leads silently.
 import type { Clock } from '../clock/index.ts';
+import type { Database } from '../db/index.ts';
+import { otherHolders } from '../inbound/index.ts';
 import {
   inboundSweepKind,
   type SweepAlert,
   type VendorLead,
   type VendorLeadLister,
 } from '../inbound/sweep.ts';
+import { sameClinic } from '../tenancy/moved-out.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { recordPageRead, recordPageReadFailure } from './connection.ts';
 import { LeadAdsError } from './errors.ts';
@@ -25,15 +28,50 @@ export const notConnectedResolver: LeadAdsResolver = async () => {
   throw new LeadAdsError('auth_failed');
 };
 
-export function createLeadLister(resolve: LeadAdsResolver, clock: Clock): VendorLeadLister {
+/** The earliest moment a Page's sweep may ask for: `since`, or later (see `createSweepStart`). */
+export type SweepStart = (route: {
+  tenantId: string;
+  routeId: string;
+  pageExternalId: string;
+  since: Date;
+}) => Promise<Date>;
+
+/**
+ * M12-02e. A Page can go from one tenant to another. Meta gives its leads of the last 48 hours to whoever has a token for it, so a
+ * sweep would hand the new tenant leads made while the Page was another clinic's, or nobody's after that. Such a tenant's sweep
+ * begins at its own connect. Not when no other tenant ever had the Page, and not between the two tenants of one move.
+ */
+export function createSweepStart(db: Database): SweepStart {
+  return async ({ tenantId, routeId, pageExternalId, since }) => {
+    const own = await db.withTenant(tenantId, (tx) =>
+      tx.db
+        .selectFrom('inbound.meta_page_connection')
+        .select('connected_at')
+        .where('route_id', '=', routeId)
+        .executeTakeFirst(),
+    );
+    const connectedAt = own ? new Date(own.connected_at as string | Date) : null;
+    if (connectedAt === null || connectedAt.getTime() <= since.getTime()) return since;
+    const holders = await db.withRouter((tx) => otherHolders(tx, 'meta_leadgen', pageExternalId, tenantId));
+    for (const other of holders) if (!(await sameClinic(db, tenantId, other))) return connectedAt;
+    return since;
+  };
+}
+
+export function createLeadLister(
+  resolve: LeadAdsResolver,
+  clock: Clock,
+  start?: SweepStart,
+): VendorLeadLister {
   return {
-    async listLeads({ tenantId, routeId, pageExternalId, since, deadline, onSkipped }) {
+    async listLeads({ tenantId, routeId, pageExternalId, since: lookback, deadline, onSkipped }) {
       // stop before the run's budget, never in the middle of the kind's timeout (that would skip the sweep's catch)
       const inTime = () => {
         if (clock.now().getTime() >= deadline.getTime()) throw new LeadAdsError('unavailable');
       };
       inTime();
       const channel = await resolve({ tenantId, routeId, pageExternalId });
+      const since = start ? await start({ tenantId, routeId, pageExternalId, since: lookback }) : lookback;
       inTime();
       const forms = await channel.listForms(pageExternalId, { deadline });
       const out: VendorLead[] = [];
@@ -67,12 +105,19 @@ export function createLeadLister(resolve: LeadAdsResolver, clock: Clock): Vendor
 /** Registers the hourly sweep kind with the real lister. The API and the worker both call this (same ports). */
 export function registerLeadSweep(
   registry: WorkRegistry,
-  deps: { clock: Clock; resolve: LeadAdsResolver; alert?: SweepAlert; questionAlert?: QuestionAlert },
+  deps: {
+    clock: Clock;
+    resolve: LeadAdsResolver;
+    /** absent only where no real Page can be read (tests of the sweep itself) */
+    start?: SweepStart;
+    alert?: SweepAlert;
+    questionAlert?: QuestionAlert;
+  },
 ): void {
   registry.register(
     inboundSweepKind(
       deps.clock,
-      createLeadLister(deps.resolve, deps.clock),
+      createLeadLister(deps.resolve, deps.clock, deps.start),
       () => registry,
       deps.alert,
       // after each successful sweep, the Page's form questions are read again (M5-05): new ones are listed for mapping

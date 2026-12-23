@@ -173,3 +173,14 @@ export const clearMovedOut = (db: Database, i: MarkInput): Promise<boolean> =>
     action: 'tenant.move_cancelled',
     data: { side: 'source' },
   });
+
+/**
+ * Whether `other` held what `tenantId` holds now because of one move between the two: `other` is the old clinic of a move into
+ * this tenant that was not cancelled, or the sealed target of this clinic's own cancelled move. Then it is one clinic's data.
+ */
+export async function sameClinic(db: Database, tenantId: string, other: string): Promise<boolean> {
+  const mine = await moveMarkOf(db, tenantId);
+  if (mine?.moveSource === other && mine.movedTo === null) return true;
+  const theirs = await moveMarkOf(db, other);
+  return theirs?.moveSource === tenantId && theirs.movedTo === tenantId;
+}
