@@ -15,9 +15,11 @@ import { TestClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { sequence } from '../../src/platform/feed/index.ts';
 import type { ApiServer } from '../../src/platform/http/server.ts';
+import { createEmailCodeProvider, type IdentityKeys } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { connectRoute } from '../../src/platform/inbound/index.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
+import type { Mailer } from '../../src/platform/mail/index.ts';
 import { connectGallabox, createSimulatedChannel } from '../../src/platform/messaging/index.ts';
 import { createAccess, type PermissionCatalogue } from '../../src/platform/policy/index.ts';
 import type { Runtime } from '../../src/platform/runtime/index.ts';
@@ -146,6 +148,8 @@ export interface World {
   permissions: PermissionCatalogue;
   root: pg.Client;
   logs: string[];
+  /** the identity keys of this API, to make people who can sign in */
+  keys: IdentityKeys;
   A: Clinic;
   B: Clinic;
   stop(): Promise<void>;
@@ -169,7 +173,8 @@ export const fillPath = (path: string, params: Record<string, string>): string =
 export const asAdmin = (c: Clinic): Record<string, string> => withSession(c.admin).headers;
 export const asClient = (c: Clinic): Record<string, string> => ({ authorization: `Bearer ${c.token}` });
 
-export async function startWorld(): Promise<World> {
+/** `mailer`: real sign-in by e-mail code, for a test that signs a person in (default: the routes are only mounted). */
+export async function startWorld(o: { mailer?: Mailer } = {}): Promise<World> {
   const t = await createTestDb({ appPoolSize: 8 });
   const dir = mkdtempSync(join(tmpdir(), 'crm-contract-'));
   const clock = new TestClock('2026-12-23T08:00:00Z');
@@ -204,14 +209,14 @@ export async function startWorld(): Promise<World> {
       },
     },
     secrets: new LocalFileSecretStore(join(dir, 'secrets'), { NODE_ENV: 'test' }),
-    mailer: { send: async () => undefined } as never,
-    // only mounted: no test here signs a person in or up
-    identity: {} as never,
+    mailer: o.mailer ?? ({ send: async () => undefined } as never),
+    // without a mailer only mounted: such a test signs nobody in or up
+    identity: o.mailer ? createEmailCodeProvider({ db: t.db, clock, mailer: o.mailer, keys }) : ({} as never),
     signup: {} as never,
   });
   const base = `http://127.0.0.1:${await server.listen()}`;
   const demos = await seedAllDemos({ db: t.db, clock, keys });
-  const world = { t, server, base, clock, runtime, permissions, root, logs };
+  const world = { t, server, base, clock, runtime, permissions, root, logs, keys };
   const clinics: Clinic[] = [];
   for (const [i, demo] of demos.entries())
     clinics.push(await fill(world, demo.tenantId, i, DEMO_MARKETS[i]?.countryCode as string));

@@ -1226,7 +1226,19 @@ Owner decisions recorded:
     "left out". A permission the clinic took away after the export never comes back by itself; a role that lacks one for no known reason is
     listed by name for a person. A wait for another command is the named refusal `waited_too_long`. The history
     connections of M12-04 that a stopped load leaves are used by the next run, never doubled.
-115. **M12-02e done 2026-12-23 (branch `m12-02e-release-connections`, no migration; isolation audit and independent review passed).** `npm run ops:move-connections` takes the WhatsApp
+115. **M12-18 done 2026-12-23 (branch `m12-18-api-docs-2`, no migration; all 5 criteria have a test).** Partners
+    have guides in `docs/api/` and one page made by `npm run api:docs` with the guides and the reference: no script, no outside address.
+    The code in the guides is run by the tests against the real API. A change of the published contract needs a line in the
+    changelog (`npm run api:changelog`). Open for the owner: the public address of the documentation; a placeholder stands in
+    `docs/api/README.md`. Two rounds of independent review: the findings are fixed, except the owner's item below.
+    The last commits, which moved and hardened the tool named next, were not reviewed again. There is no screen to register a service client: an administrator
+    runs our own `tools/ops/register-client.mjs` (never handed to a partner) until the new task M12-25 is built (coordinator's choice of 2026-12-23, not an owner's answer).
+    **Found:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, so the feed and webhooks cannot be used by a
+    partner before M12-25. **Open finding for the isolation-auditor, older than this task:** `shared` on a phone or e-mail counts held Contacts and Contacts outside
+    the caller's Locations too, so a client limited to a Location learns one bit (somebody else has this number) about records it cannot see
+    (`listContactPoints`, `src/modules/contact/commands.ts`). Owner: limits per plan (PADR-013, 022) are not built. Owner's yes wanted before the first
+    partner: seven lines in `api/oasdiff-ignore.txt`, so that the contract may say `keys` can be empty (`docs/build/TASKS-M12.md`, item 6). Recommended: yes.
+116. **M12-02e done 2026-12-23 (branch `m12-02e-release-connections`, no migration; isolation audit and independent review passed).** `npm run ops:move-connections` takes the WhatsApp
     number and the Meta Page from the old clinic of a move and connects them, and Unite, in the new one, in five steps. Between the release and the
     connection nobody receives what patients write; the new clinic opens only when an operator confirmed that somebody looked for
     those messages, gave the number and the Page up by name, or the tool recorded that there was nothing to release. What the old clinic
