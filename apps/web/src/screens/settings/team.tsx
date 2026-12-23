@@ -83,7 +83,7 @@ function RolesForm({
   /** after an invite: the rows the admin typed (so a failed save of them is not lost) and a note on why this opened */
   start?: { rows: AssignmentRow[] | null; notice: string };
 }) {
-  const { roles, roleOptions, whereOptions } = useRoleChoices();
+  const { roles, roleOptions, whereOptions } = useRoleChoices(member.role_assignments.map((a) => a.role_id));
   // null: an assignment with a scope this screen cannot read; the editor is not offered (M10-11, fail closed)
   const [readable, setReadable] = useState(() => rowsOf(member));
   const [rows, setRows] = useState<AssignmentRow[]>(() =>

@@ -53,10 +53,24 @@ export interface Administrator {
   clock: Clock;
 }
 
-/** Runs register-client.mjs and types an answer to each question, as the administrator would. `stopAt`: Ctrl-C at that question. */
+/** What the administrator does with the program; nothing given: register a client. */
+export interface RegisterJob {
+  /** M12-25b: `new-key` or `change-role` for the client with this id (sc1....) */
+  action?: 'new-key' | 'change-role';
+  client?: string;
+  /** change-role on a client that is limited to Locations: where, or the word that widens */
+  location?: string;
+  widen?: string;
+  /** another authenticator code than the right one */
+  factor?: string;
+  /** Ctrl-C at this question */
+  stopAt?: string;
+}
+
+/** Runs register-client.mjs and types an answer to each question, as the administrator would. */
 export async function runRegisterClient(
   who: Administrator,
-  o: { apiUrl: string; publicKeyFile: string; role: string; factor?: string; stopAt?: string },
+  o: RegisterJob & { apiUrl: string; publicKeyFile: string; role: string },
 ): Promise<{ status: number | null; out: string; err: string }> {
   const child = spawn(process.execPath, ['tools/ops/register-client.mjs'], {
     env: {
@@ -67,14 +81,19 @@ export async function runRegisterClient(
       CLIENT_NAME: 'Calendar bridge',
       PURPOSE: 'Reads Contacts for the calendar',
       ROLE: o.role,
+      ...(o.action ? { ACTION: o.action, CLIENT: o.client ?? '' } : {}),
+      ...(o.location ? { LOCATION: o.location } : {}),
+      ...(o.widen ? { WIDEN: o.widen } : {}),
     },
   });
-  const answers: [question: string, answer: () => string][] = [
+  // a change of role asks in other words when it widens
+  const last = { 'new-key': 'Change the key? (yes/no): ', 'change-role': /\(yes\/no\): $/ };
+  const answers: [question: string | RegExp, answer: () => string][] = [
     ['the address we gave you? (yes/no): ', () => 'yes'],
     ['Your e-mail address: ', () => who.email],
     ['The code from the e-mail (not shown): ', () => who.mail.codeFor(who.email)],
     ['authenticator app (not shown): ', () => o.factor ?? codeAt(who.secret, who.clock.now())],
-    ['Register it? (yes/no): ', () => 'yes'],
+    [o.action ? last[o.action] : 'Register it? (yes/no): ', () => 'yes'],
   ];
   let out = '';
   let err = '';
@@ -84,9 +103,9 @@ export async function runRegisterClient(
   child.stdout.on('data', (d: Buffer) => {
     out += d;
     const next = answers[0];
-    if (!next || !out.endsWith(next[0])) return;
+    if (!next || !(typeof next[0] === 'string' ? out.endsWith(next[0]) : next[0].test(out))) return;
     answers.shift();
-    if (o.stopAt && next[0].includes(o.stopAt)) child.kill('SIGINT');
+    if (o.stopAt && typeof next[0] === 'string' && next[0].includes(o.stopAt)) child.kill('SIGINT');
     else child.stdin.write(`${next[1]()}\n`);
   });
   return { status: await closed(child), out, err };
