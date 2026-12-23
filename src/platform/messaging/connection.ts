@@ -636,25 +636,31 @@ export async function removeConnectionByHand(
   return true;
 }
 
+/** Stands where a connection that only holds history would have the provider's number and account ids. */
+export const HISTORY_ONLY = 'history';
+
 /**
  * M12-04: the old threads, consents and send attempts of a loaded export each name their WhatsApp connection, and a
  * connection itself is never restored. So each one that is not here gets a row that only holds the history: the same id,
  * `removed` (the database never lets that change), no key and no id of the provider, and a disconnected route of its own.
  * It cannot send, receive or be switched on, and it holds no number or channel that a real connection could want.
  * `meta_cloud` only because that shape needs no reference to a secret.
+ *
+ * Under the locks of the load: two loads take turns, and maintenance cannot end while this writes. The connector role
+ * cannot read the tenant's state, so the check is the transaction right before. Between the two the maintenance can still
+ * end; then the next batch is refused, and these rows stay, as after any load that stopped.
  */
 export async function keepConnectionsAsHistory(
   db: Database,
   clock: Clock,
   tenantId: string,
   connections: readonly { id: string; displayPhone: string; createdAt: string }[],
+  load: { stillAllowed(): Promise<void>; lock(tx: TenantTx): Promise<void> },
 ): Promise<void> {
   if (connections.length === 0) return;
+  await load.stillAllowed();
   await db.withConnector(tenantId, async (tx) => {
-    // two loads at once take turns, so none leaves a route without its connection
-    await sql`select pg_advisory_xact_lock(hashtextextended(${`connection-history:${tenantId}`}, 0))`.execute(
-      tx.db,
-    );
+    await load.lock(tx);
     const here = await tx.db.selectFrom('inbound.whatsapp_connection').select('id').execute();
     const known = new Set(here.map((r) => r.id));
     for (const c of connections) {
@@ -675,8 +681,8 @@ export async function keepConnectionsAsHistory(
           id: c.id,
           route_id: route.id,
           provider: 'meta_cloud',
-          phone_number_id: 'history',
-          waba_id: 'history',
+          phone_number_id: HISTORY_ONLY,
+          waba_id: HISTORY_ONLY,
           display_phone: c.displayPhone,
           status: 'removed',
           created_at: new Date(c.createdAt),

@@ -170,6 +170,17 @@ export interface ErasedVia {
   when: 'all' | 'any';
 }
 
+/** M12-04: what a sink's `before` gets. */
+export interface BeforeCtx {
+  tenantId: string;
+  exportRows: LoadCtx['exportRows'];
+  clock: Clock;
+  /** throws the refusal when the target left maintenance, or was sealed or deleted (a transaction of its own) */
+  stillAllowed(): Promise<void>;
+  /** the load lock and the lifecycle lock, as every batch takes them, for the caller's transaction (any role) */
+  lock(tx: TenantTx): Promise<void>;
+}
+
 export interface RestoreSink {
   entity: string;
   /** load order: lower stages first (configuration, then records, then the rows that link them) */
@@ -195,11 +206,11 @@ export interface RestoreSink {
   columns?: readonly string[];
   /** M12-04: the people and WhatsApp senders each row belongs to, worked out from the whole export (see owners.ts) */
   owners?(exportRows: LoadCtx['exportRows']): OwnersOf;
-  /** M12-04: run once before the first batch of a confirmed load, in transactions of its own; safe to repeat */
-  before?(
-    db: Database,
-    c: { tenantId: string; exportRows: LoadCtx['exportRows']; clock: Clock },
-  ): Promise<void>;
+  /**
+   * M12-04: run once before the first batch of a confirmed load, in transactions of its own; safe to repeat. Whoever writes
+   * there calls `stillAllowed` right before, and `lock` first inside the writing transaction.
+   */
+  before?(db: Database, c: BeforeCtx): Promise<void>;
   /** inserts the rows (already filtered for erased ids) in the caller's tenant transaction */
   load(tx: TenantTx, rows: readonly Record<string, unknown>[], ctx: LoadCtx): Promise<LoadResult>;
 }

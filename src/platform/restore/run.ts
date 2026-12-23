@@ -281,8 +281,7 @@ async function refuseUsedTarget(
  * and only here, so whoever waits for it holds nothing another transaction could want.
  */
 async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
-  await sql`select pg_advisory_xact_lock(hashtextextended(${`tenant-load:${tenantId}`}, 0))`.execute(tx.db);
-  await lifecycleLock(tx, tenantId, 'shared');
+  await loadLocks(tx, tenantId);
   const now = await tx.db
     .selectFrom('platform.tenant')
     .select(['state', 'mode', 'moved_to'])
@@ -290,6 +289,11 @@ async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
   if (!now || now.state === 'deleted') throw new RestoreRefused('tenant_deleted');
   if (now.state !== 'active' || now.mode !== 'maintenance') throw new RestoreRefused('not_in_maintenance');
   if (now.moved_to) throw new RestoreRefused('move_cancelled'); // sealed since the first check
+}
+
+async function loadLocks(tx: TenantTx, tenantId: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`tenant-load:${tenantId}`}, 0))`.execute(tx.db);
+  await lifecycleLock(tx, tenantId, 'shared');
 }
 
 /** A database error's SQLSTATE (five characters), or undefined for anything else. */
@@ -505,7 +509,13 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     };
     const ownersOf = sink.owners?.(rows);
     if (r.confirm && all.length > 0)
-      await sink.before?.(db, { tenantId: r.target, exportRows: rows, clock: deps.clock });
+      await sink.before?.(db, {
+        tenantId: r.target,
+        exportRows: rows,
+        clock: deps.clock,
+        stillAllowed: () => db.withTenant(r.target, (tx) => holdMaintenance(tx, r.target)),
+        lock: (tx) => loadLocks(tx, r.target),
+      });
     for (let i = 0; i < all.length; i += batchSize) {
       const batch = all.slice(i, i + batchSize);
       const owned = ownersOf ? batch.map(ownersOf) : [];
