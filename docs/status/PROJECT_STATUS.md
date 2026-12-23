@@ -58,7 +58,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-02b | Read Unite once before a restored clinic reopens | A | Done 2026-12-23 |
 | M12-02e | Free the old clinic's WhatsApp number and Meta Page in a move, and connect them in the new one | A | Done 2026-12-23 |
 | M12-02h | A restore or move that stopped is fully finished by the next run, and roles that lack a permission are listed by name | A | Done 2026-12-23 |
-| M12-02c | Set reminders up again after a restore or move (patient safety) | A | To do |
+| M12-02c | Set reminders up again after a restore or move (patient safety) | A | In progress: part 1 of 2 built, in review |
 | M12-02d | A move uses an export made after the old clinic was frozen, so no late change is lost | A | To do |
 | M12-02f | People erased in the old clinic stay erased in the new one (privacy) | A | To do |
 | M12-03 | Export and restore: workflows, notification settings, templates (templates of a moved clinic come with M12-02e, its reminders with M12-02c) | A | Done 2026-12-23 |

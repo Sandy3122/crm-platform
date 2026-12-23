@@ -1259,3 +1259,8 @@ Owner decisions recorded:
     "not sent"), entries only the other clinic of a move has are named and must be accepted, and a Meta lead that is here makes no second Lead. Taken in with M12-02e: the first opening asks about the
     number and the Page first and then about the entries, with one list that says which leads come by themselves.
     Open, in M12-02c: the first lead sweep after an opening must look back from the opening, not from its own run; until then the operator checks each lead of the list.
+118. **M12-02c in progress (branch `m12-02c-reminders-again`, no migration): pull request 1 of 2 is built and in review.** `npm run ops:restore-tenant -- set-up-reminders`
+    sets each certain reminder up again before a restored or moved clinic opens, and prints a call list with a reason for the rest. The clinic does not
+    open before it. Never sent again: what was sent here or in the old clinic, or may have been. Found by the test that goes the whole real way: after a move no reminder
+    would have been sent, because a Location's time zone and language settings do not come with it; a load now gives it those of its country.
+    Pull request 2: the watch after the opening, visits the quiet polls find, and the first lead sweep counted from the opening.
