@@ -957,7 +957,7 @@ visit is cancelled, the time is offered again. Such a visit cannot be moved, onl
 (`test/reminders-set-up.test.ts`, "every case of the table": the real load writes the mark, the step reads it).
 
 ## M12-06b Export and restore 5: connected systems and money
-Status: in progress (Claude Code; branch `m12-06b-export-connected-systems`; built, in review) · Depends on: M12-06a, M12-02c · Migration: no · Decisions: PADR-030, 031, 046, 047, 049
+Status: in progress (Claude Code; branch `m12-06b-export-connected-systems`; built, repairs of the review in work; criteria are ticked again when the tests ran on the final commit) · Depends on: M12-06a, M12-02c · Migration: no · Decisions: PADR-030, 031, 046, 047, 049
 Steps: sources and sinks for `connected_system_setup` (with `visit_type_raw`) and `money_and_referrals`; export format 6. Built so:
 - **A load never makes a connection**: its key is in no file. In place a lost Unite connection or Location binding is listed. In a move
   `connect-unite` makes it, and the same move, run a second time, then brings the doctor and visit type maps, the items and the changes.
@@ -969,24 +969,46 @@ Steps: sources and sinks for `connected_system_setup` (with `visit_type_raw`) an
 - **Items** keep their state, open included; `resolved_by` stays empty in a move. Of a visit with an erased person nothing comes back.
 - **A month closed here is never changed**; when the export has other numbers it is listed. A lost close comes back with its correction
   lines in one transaction, before the reports are rebuilt. No line goes into a month that is closed here.
+- **A Unite connection lost in place** (review F3). The load writes down which Locations were on Unite in the export and lost their connection
+  (audit `unite.restore_was_connected`, for this maintenance). So the opening refuses with `location_not_on_unite`, and their coming visits go on the call
+  list (`unite_not_read`) instead of getting a reminder. `connect-unite` with the same clinic as `--from` and `--to` makes the connection again under its old id
+  from the restored export; the same restore then brings the links, so no visit comes twice. A Location cannot be bound in the settings while a coming
+  visit is not linked to that very connection (`live_bookings_exist`).
 - `set-up-reminders` also reads the open items and changes of the old clinic, so a clinic that moves without Unite calls these patients.
-- CHECK list: `unite_writes_open`, `unite_items_not_loaded`, `unite_connection_missing`, `unite_location_missing`, `month_close_kept`, `invoice_without_visit`.
+- CHECK list: `unite_writes_open`, `unite_items_not_loaded`, `unite_connection_missing`, `unite_location_missing`, `month_close_kept`, `month_line_kept`,
+  `unite_writes_without_visit`, `invoice_without_visit`.
 - From the audit of M12-06a: `sign_in_policy_lost` no longer appears when the clinic's last choice was the code by e-mail, which is what no row means.
 Tests: C = `test/restore-connected.test.ts`, S = `test/restore-stopped.test.ts` (stops at every type; a second clinic with the same ids at Unite and the same invoice numbers stays as it was).
-- [x] Restore in place with a live Unite connection, an open write in the export and its work item still held: after the reopening
+- [ ] Restore in place with a live Unite connection, an open write in the export and its work item still held: after the reopening
   no Unite write call is made, the poll of the Location runs, and a person sees every write that was open. (C, first test)
-- [x] An open "missing" item is still open after the restore and still holds the reminder. (C)
-- [x] A moved clinic makes no call to Unite, Gallabox or Meta until a person connects it again. (C: two days of the whole worker)
-- [x] After a move a Location that Unite ran is closed for our own bookings until Unite is connected again or a person decides otherwise. M12-02c builds the
+- [ ] An open "missing" item is still open after the restore and still holds the reminder. (C)
+- [ ] A moved clinic makes no call to Unite, Gallabox or Meta until a person connects it again. (C: two days of the whole worker)
+- [ ] After a move a Location that Unite ran is closed for our own bookings until Unite is connected again or a person decides otherwise. M12-02c builds the
   gate; this task only checks that it holds. (criterion added by the coordinator in M12-06a) (C)
-- [x] A restore in place never overwrites a live month close. (C)
-- [x] No secret, secret reference or key is in any export file (a scan test over all sources). (C reads every file; `test/export.test.ts` checks the columns of every source)
-- [x] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those. (Two lines are left: the content of messages, and the
+- [ ] A restore in place never overwrites a live month close. (C)
+- [ ] No secret, secret reference or key is in any export file (a scan test over all sources). (C reads every file; `test/export.test.ts` checks the columns of every source)
+- [ ] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those. (Two lines are left: the content of messages, and the
   notes of emergency accesses. `test/offboarding.test.ts`)
-- [x] A full export, move and deletion on one clinic with every group filled passes end to end. Both runbooks are updated. (S: "the whole way of a clinic with every group filled")
+- [ ] A full export, move and deletion on one clinic with every group filled passes end to end. Both runbooks are updated. (S: "the whole way of a clinic with every group filled")
 
-Known limits: a Unite connection made
-new in place gets a new id, so the visits of the export do not fit it. No code asks for a write to Unite today, and sending is off unless it is switched on.
+Different from the plan:
+1. The load context carries the work registry, because a load opens items for staff. The export has a new kind of key, a date.
+2. A closed month and its correction lines are written in one transaction, not as two groups; the second group only counts.
+3. A correction line also loads when its source month came back and its target month is open here; never into a month closed here.
+4. Lost Unite connections and Locations are only compared and listed; in a move they say `reconnect`.
+5. `set-up-reminders` also reads the open items and changes of the old clinic.
+6. The plan called `booking_external_links.fingerprint` the only hash in the export. `message_attempts.recipient_hash` and
+   `workflow_versions.content_hash` are there too, from before; the scan test names all three.
+
+Open follow-ups (found by the audit, not built here):
+- **The visit type text from Unite stays after an erasure.** `unite_visit_type_map.raw_value` is free text that Unite sends. If somebody at the clinic typed a
+  person's name into a visit type there, that name stays here after the person was erased, and it is now also in the export file.
+- **Two clinics could find shared patients.** `message_attempts.recipient_hash` is made with one key for the whole platform, so the same phone number gives the
+  same code in every clinic's export. Two clinics that put their exports side by side could see which patients they share. A key per clinic, or a
+  new code for each export, would end that. From before this task.
+
+Known limits: a connection that was made by hand and whose coming visits are all over brings the visits of the last weeks a second time (the runbook says: never do
+that). No code asks for a write to Unite today, and sending is off unless it is switched on.
 Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 
 ## M12-06c Late secrets: two small gaps when a clinic is deleted
