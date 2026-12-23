@@ -420,18 +420,20 @@ so the next run never has to guess what an earlier one did.
   export does not hold tell this, no clock is compared. ("a load stops, the clinic opens, an administrator takes a permission away",
   "a permission taken away after the export stays away when the role itself is lost later")
 - [x] A wait that times out (57014, or the lock limit 55P03) is the named refusal `waited_too_long`, for a restore, a move and a cancelled move.
-  It says to run the command again. ("another command holds the clinic"; only 57014 is made to happen in the test)
+  It says to run the command again. ("another command holds the clinic": the test sees that the wait was for the other session's lock;
+  only 57014 is made to happen)
 - [x] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load. It goes through every
-  registered sink, for a move and in place, and fails with the name of an entity type that has no row in `test/support/restore-world.ts`.
+  registered sink, also inside a type's second batch and in a rebuild, for a move and in place; another clinic stays unchanged. It fails with the name of an entity type that has no row in `test/support/restore-world.ts`.
   It was seen to fail with the old way of writing permissions and with the old, late data steps.
 - [ ] A move that stopped after it wrote the history connections of M12-04 is finished by the next run: one row per connection, no second one.
   Waits for M12-04 in `main`; read in its branch only, not tested.
 
-- When nothing can tell why a role lacks a permission, nothing is added (nobody's access is widened) and the command lists the role by name
-  with the permissions. The names are printed only, never written to the audit data or a log.
+- When nothing can tell why a role lacks a permission, nothing is added (nobody's access is widened) and the command lists the role by id
+  with the permissions. The names are printed last, in a part marked as not for the ticket; they are never in the audit data or a log.
 - A permission that was taken away and given again after the export does not come back with a role that was lost: it is listed.
 - A data step now runs in the transaction of its rows: it sees them and what loaded before them, never rows of a later stage.
-Reviewers: isolation-auditor, independent-reviewer.
+  It declares what else it reads (`reads`); one that reads the same or a later stage is refused before the first write.
+Reviewers: isolation-auditor (safe to merge), independent-reviewer (ready), 2026-12-23; their low findings are worked in.
 
 ## M12-02c Reminders set up again after a restore or move
 Status: todo · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
