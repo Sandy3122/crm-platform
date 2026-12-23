@@ -13,6 +13,7 @@ export {
   reconcileCreate,
   splitOversized,
 } from './adapter.ts';
+export { quietWithoutWatch } from './after-restore.ts';
 export type { UniteApi } from './api.ts';
 export { readBothLists } from './api.ts';
 export { comparableMobile } from './erased-mobile.ts';

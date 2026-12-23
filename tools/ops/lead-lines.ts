@@ -1,7 +1,7 @@
 // The lines about Meta leads after a move (M12-02e): ops:move-connections prints the counts when it connects the Page, and until when
 // the new tenant must be open; ops:tenant-lifecycle prints that too. The leads themselves are named in one place only, the list of the
 // opening (src/platform/tenancy/entries-left.ts, openingLines). Counts and times only.
-import type { LeadsLeft, OpenUntil } from '../../src/platform/restore/leads-left.ts';
+import type { LeadsLeft, LeadsNotHere, OpenUntil } from '../../src/platform/restore/leads-left.ts';
 
 export function leadLines(l: LeadsLeft): string[] {
   const out = [
@@ -14,6 +14,29 @@ export function leadLines(l: LeadsLeft): string[] {
   if (l.notComing.length > 0)
     out.push(
       `WARNING: ${l.notComing.length} lead(s) of the old clinic do NOT come by themselves (made more than 48 hours before an opening now, or in a time when the Page was, or may still have been, another clinic's). Type nothing in yet: the dry run of the opening (ops:tenant-lifecycle end-maintenance) names each one.`,
+    );
+  return out;
+}
+
+/** `check-leads`: an hour after the opening. Ids and times only. */
+export function notHereLines(r: LeadsNotHere | null): string[] {
+  if (r === null)
+    return ['This tenant was never opened as the new tenant of a move: there is nothing to compare.'];
+  const out = [`opened ${r.openedAt.toISOString()}`];
+  for (const page of r.waiting)
+    out.push(
+      `Page ${page}: NOT YET. Its first sweep since the opening has not succeeded. Type nothing in for it; run this again in an hour. Still so after three hours: look at the Page's connection in the clinic's settings.`,
+    );
+  if (r.missing.length > 0)
+    out.push(
+      `${r.missing.length} Meta lead(s) of the old clinic should have come by themselves and did NOT. Enter them by hand:`,
+      ...r.missing.map((l) => `  ${l.id}  received ${l.receivedAt.toISOString()}`),
+    );
+  else
+    out.push(
+      r.waiting.length > 0
+        ? 'The other Pages: nothing is missing.'
+        : 'Every Meta lead that should have come by itself is here. Those marked BY HAND at the opening are still yours to enter.',
     );
   return out;
 }

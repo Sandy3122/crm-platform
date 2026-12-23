@@ -72,7 +72,7 @@ import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { offboardingTenantIds, runnableTenantIds } from '../platform/tenancy/index.ts';
-import { createUniteAlerts, ensureUniteWatches } from '../platform/unite/index.ts';
+import { createUniteAlerts, ensureUniteWatches, quietWithoutWatch } from '../platform/unite/index.ts';
 import {
   ensureWebhookKeySweep,
   ensureWebhookPurge,
@@ -93,6 +93,7 @@ import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { configuredMailer } from './mailer.ts';
 import { senderErasedAt } from './message-erasure.ts';
+import { remindNew } from './restore-reminders.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
 import { registerTenantExport } from './tenant-export.ts';
@@ -320,6 +321,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     secrets,
     hosts: config.unite,
     followBooking: runtime.workflow.followBooking,
+    remindNew: remindNew({ clock, registry: runtime.registry }),
     // an erased person is not brought back by an unmatched appointment (PADR-042); no root key: the check is skipped
     ...(config.retention.fingerprintRootKey
       ? { keys: fingerprintKeys(config.retention.fingerprintRootKey) }
@@ -451,6 +453,7 @@ if (import.meta.main) {
   // hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
   // logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
   const baseLog = createLogger({ clock: systemClock });
+  const uniteAlerts = createUniteAlerts({ logger: baseLog, metrics: new MetricsRegistry() });
   const errorCode = (e: unknown): string => {
     const c = (e as { code?: unknown }).code;
     return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
@@ -544,6 +547,15 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('unite.watch_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-02c: after a restore or a move, a Location that waits for its first Unite read and has no working connection
+      try {
+        const quiet = await db.withTenant(t.id, (tx) => quietWithoutWatch(tx, systemClock.now()));
+        for (const q of quiet) uniteAlerts.quietTooLong({ tenantId: t.id, ...q });
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('unite.quiet_check_failed', { error_code: errorCode(e) });
       }
       // M12-13: an endpoint with webhook deliveries and no sender (its item died) gets one
       try {

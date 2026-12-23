@@ -127,6 +127,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 10 | The note a person types when they open an emergency access is not in the export, so a deletion loses it. Recommended: leave it so | M12-06a, **open** | PADR-077 says the platform never returns the note. The export holds who, whom, when and the reason code, and the deletion names the notes and asks |
 | 11 | A restore can put two visits at one time without the permission `scheduling.overbook`. Recommended: accept | M12-06a, **open** | An exception to proof A8, criterion 3. Only when a lost visit comes back and its time was given away meanwhile: both visits are real, so it is kept, marked and listed |
 | 12 | Two acceptance criteria of M12-06a have other words than planned. Recommended: accept | M12-06a, **open** | The task entry shows the old and the new words and why |
+| 13 | A visit first found in Unite after a restored clinic reopened: (a) when all its reminders wait, no item for staff; it stands only in the operator's list `unite-changes`; (b) an item for each such visit | M12-02c, part 2, **open**, blocks no task. Recommended: (a), built so | The patient gets the reminder but no confirmation message. (b) tells the clinic of each one, but after a restore that can be many items that need nothing |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -365,8 +366,9 @@ Choices made while building:
   the tenant's own last restore do not fit together (rows lost, or brought back by an export), every Location is quiet until a new proof.
 - Staff are told in the app: each booking a quiet poll made or changed opens one attention item. A new kind needs a migration, so
   it is `operation_conflict` (holds no reminder, cancels nothing) with the new answer field `after_restore`: `new` says that no reminder is
-  set up (until M12-02c). A Location still quiet a day after the reopening gives one ops alert (`unite.quiet_after_restore`); two days when
-  only the nightly window is open. No alert for a switched off connection: its watch does not run, and the command said so.
+  set up (M12-02c: at least one reminder could not be set up). A Location still quiet a day after the reopening gives one ops alert (`unite.quiet_after_restore`); two days when
+  only the nightly window is open. A switched off or missing connection has no watch: since M12-02c the worker's hourly
+  look gives the same alert for it.
 - A stopped restore that cannot be finished is given up by name (`abandon-restore`, audited). It counts as a load, so Unite is read again. The
   first load of a move cannot be given up: M12-02a's rule stays.
 - A waiting reminder follows a visit that Unite moved (`followBooking` in the workflow engine): without an event it would have kept the
@@ -515,7 +517,7 @@ so the next run never has to guess what an earlier one did.
 Reviewers: isolation-auditor (safe to merge), independent-reviewer (ready), 2026-12-23; their low findings are worked in.
 
 ## M12-02c Reminders set up again after a restore or move
-Status: in progress 2026-12-23 (Claude Code; branch `m12-02c-reminders-again`; pull request 1 of 2) · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
+Status: done 2026-12-23 (Claude Code; branches `m12-02c-reminders-again`, part 1, and `m12-02c-part-2`; isolation audit: safe to merge; independent review and ui review: ready) · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
 Steps: an engine-owned function that starts the reminder run of a future booking directly, with no business event. It holds the
 tenant's lifecycle lock exclusively. A fixed trigger id is made from booking and workflow. The database key also contains the
 workflow version, so the function itself checks: any run with that id, in any version or state, counts as done. A separate
@@ -528,7 +530,8 @@ A booking and its reminder go to exactly one of three groups:
 - **nothing to do:** already sent (`message_attempt` for that booking and workflow accepted, sent, delivered or read),
   or a run still waiting. In a move this is read from the live source, not from the export: the source may have
   sent after the export was made.
-Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.ts` (the whole real way of a move by the commands alone).
+Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.ts` (the whole real way of a move by the commands alone),
+U = `test/restore-unite-read.test.ts`, M = `test/move-connections.test.ts`.
 - [x] A restored booking whose reminder time is ahead gets one reminder, at the right time, through the normal send gates
   (consent, opt-out, contact time). One whose time has passed gets none and is on the call list.
   (K; R "each patient is reminded once", "every case of the table")
@@ -565,13 +568,18 @@ Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.
   (the same test)
 - [x] After a cancelled move the source's reminders, ended by the move (`tenant_moved`), are set up again before it reopens.
   (R "a cancelled move")
-- [ ] From the last review of M12-02b: a Location whose connection is disabled or missing after the reopening gives no alert (the
+- [x] From the last review of M12-02b: a Location whose connection is disabled or missing after the reopening gives no alert (the
   watch does not run for it); only the runbook covers it. It is alerted or named here as well.
-- [ ] From the same review: when the one `unite.restore_loaded` row of a Location is lost, that Location polls in the ordinary way. Fix: loads
+  (U "a Location that was not read and has no working Unite connection". The worker looks once an hour; the alert comes once)
+- [x] From the same review: when the one `unite.restore_loaded` row of a Location is lost, that Location polls in the ordinary way. Fix: loads
   counted, no such row, and restored visits from Unite at the Location: a proof is still required.
-- [ ] A visit first seen by a quiet poll after the reopening (M12-02b) started no run: that poll calls the same set-up function for it, and
+  (U "the row that says a load wrote visits here is lost". The trace is the change feed, which is kept 30 days)
+- [x] A visit first seen by a quiet poll after the reopening (M12-02b) started no run: that poll calls the same set-up function for it, and
   its reminder is sent once. The attention item then no longer says that a reminder is missing (`after_restore: new`). A visit the
   read before the reopening found is set up by this step like any other.
+  (U "a visit first seen by a quiet poll gets its reminder". **The coordinator's choice, open for the owner:** a new visit whose reminders all wait
+  gives no attention item; one with a reminder that cannot be set up, or a person nobody can write to, keeps its item. The item's sentence and the
+  description of `after_restore` in the contract say so (no change of the answer). Such a visit gets no confirmation message and stands in `unite-changes`)
 - [x] From M12-03: a run ended by a load (reason `restored`) is not "done". Such runs keep their trigger id, and two unique keys then block a new
   run: the fixed id of this step, and the booking's own id that "arm existing bookings" uses (`armBackfill`: workflow, version, trigger
   id, `on conflict do nothing`). A move clears `backfill_armed_at`, so the button works again, but it arms nothing for a booking whose
@@ -579,19 +587,20 @@ Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.
   (R "a message type switched on with a backfill after the restore")
 - [x] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
   (R "a paused, an archived and a changed automation": no active one)
-- [ ] After the opening, from the last review of M12-05: the first lead sweep of a moved clinic asks for the leads since 48 hours before the **opening**, not before its own run
+- [x] After the opening, from the last review of M12-05: the first lead sweep of a moved clinic asks for the leads since 48 hours before the **opening**, not before its own run
   (`src/platform/inbound/sweep.ts`, `since`). Today a first good run more than about 15 minutes after the opening can miss a lead that the list of the opening called
   "comes by itself"; until this is built the runbook has the operator check each one. A test: the first good sweep runs hours late and the lead still arrives, once.
+  (M "the first lead sweep after the opening"; the new command `check-leads` names what did not come)
 - [x] A clinic does not open while a Location that Unite ran is not connected to Unite, unless the operator names it.
   (R "Locations Unite ran in the old clinic")
 
-The points still open are pull request 2.
 Found while building:
 - **After a move no reminder would have been sent.** A Location's settings row (`platform.location_locale`: language, currency, holidays, business hours) is not in the export (its time zone is), and the
   send action stops without them (`no_location_locale`), at the time of the reminder. Only the whole real way (K) showed it. A Location a load
   brings now starts with the pack of its country, like a new Location; settings that are there stay. Nothing in the product changes these settings today, so nothing is
   lost. The step also asks the send action's own question: a Location without settings puts its visits on the call list (`no_location_settings`).
-  Since M12-06a the export holds these settings, and the clinic's own win over the pack.
+  Since M12-06a the export holds these settings, and the clinic's own win over the pack. (`test/restore-booking-settings.test.ts`, "a Location's own language, holidays and hours":
+  in place, in a move, and an older export, which gets the pack)
 - **A gap in the opening, made by this task and closed in it.** The opening looks in one transaction and writes in a second. In a clinic where nothing was
   loaded the first left no row, so a waiting load or read of Unite could run in between. Every opening now leaves one (`tenant.reopening`,
   or `tenant.move_target_opening`), so an ordinary end of maintenance has two audit rows.
@@ -606,6 +615,9 @@ Found while building:
   - A person erased in the old clinic after they were loaded: no automatic reminder, and the call list says so. Since M12-02f the clinic does not open with them.
   - Not compared, on purpose: the doctor and the service (no message names them), a corrected first name, the template and times of a workflow edited there.
   - What K does not run as a command: `prepare-keys`, `release-connections` and `connect-target` call the provider; they run as functions against the local fake.
+- **From the reviews of part 2:** what a load wrote is found by the ids between its start and its end, not by reading the whole change feed at each poll (206,000 entries:
+  20.5 ms before, about 6 ms after; measured before the last repair, which finds the end of a stopped load in another way). A load that stopped ends with the run that finished it (U "a load that stopped and was finished by a second run"). The wires to the worker
+  have their own test (`test/restore-watch-wiring.test.ts`).
 - The row of a finished step is written by one function (`recordRemindersSetUp`), also for tests about something else.
 - Measured: 3,001 coming visits, 4.4 seconds; a second run 0.8 seconds.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -681,7 +693,10 @@ How it works:
 - The order at the end of a move: read the old clinic's erasures, look for loaded records of those people (then: refused), copy, ask the old clinic once more, marker.
   So an erasure is known here only when nothing of its person was loaded. The first version copied before it looked: a refused second run left a clinic whose opening no longer
   saw the missing erasure (found while testing; E "erased while the move runs a second time").
-- **Known limit:** an erasure in the old clinic in the moment between the opening's last look there and its write is not seen. The two clinics are never locked together.
+- **Known limit, closed in practice:** the opening reads the old clinic right before its own lock, never under it, so an erasure there between that look and the write would not be
+  seen. No erasure can begin there by then: the API route is the only way to erase, it answers 503 from the start of maintenance on, and a moved-out clinic cannot leave maintenance or
+  be offboarded before the new one was opened. What is left is a request that was already running when the maintenance began and is still open at the opening. The tests of a
+  late erasure call the erasing function itself. A request that comes in during the move: the runbook, section 1 (erase in the new clinic after its opening).
 - The first opening and `read-unite` ask the old clinic too. Something is missing: `erasures_not_copied`, and the refusal prints the move to run again.
 - Somebody erased after they were loaded: every later run is refused, `source_erased_during_move`. Until now a second run went through, with the person inside
   (found while preparing this task; failing test first).
@@ -694,7 +709,7 @@ Choices of the coordinator, **open for the owner, not approved**:
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
-Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; one criterion stays open: reminder once with M12-02c; templates in a move: M12-02e, in narrower words) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
+Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; the reminder once: M12-02c; templates in a move: M12-02e, in narrower words) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
 The coordinator started it on 2026-12-23 beside the other tasks of lane A: M12-02d is lane order, nothing here needs its code.
 Steps: export sources and restore sinks for the group `workflows` in `not-exported.ts`; take the group out of that list.
 History comes back as history: a run that was waiting is stored as ended and never wakes up. Workflows of a moved clinic
@@ -965,7 +980,8 @@ last two take every type. Every type of this task is also stopped inside its sec
 that was stopped, and after every stop no visit is without its slot. `bookable_resources` is stopped inside its second batch too. The two tests: 26 and 27 seconds on a calm Mac, 68 and 29 on a busy one; the limit is 180.
 
 Known limits: what happened to a list or a sign-in rule after the export is known from the audit log only; when that was lost too, no line can come (the runbook says so). The calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
-visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list.
+visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list
+(`test/reminders-set-up.test.ts`, "every case of the table": the real load writes the mark, the step reads it).
 
 ## M12-06b Export and restore 5: connected systems and money
 Status: todo · Depends on: M12-06a · Migration: no · Decisions: PADR-030, 031, 046, 047
