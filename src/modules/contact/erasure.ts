@@ -30,6 +30,7 @@ import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { Grants } from '../../platform/policy/index.ts';
 import {
+  CONTACT_ERASURE_KIND,
   erasedAmong,
   type FingerprintKeys,
   heldAmong,
@@ -43,7 +44,7 @@ import { deleteExternalRefs } from './external-ref.ts';
 import { indexContact } from './search-index.ts';
 import { deleteContactTags } from './tags.ts';
 
-export const CONTACT_ERASURE_KIND = 'contact.erasure';
+export { CONTACT_ERASURE_KIND };
 /** what an erased Contact's name becomes (the row stays as the tombstone the 410 answers from) */
 export const ERASED_NAME = 'Erased';
 

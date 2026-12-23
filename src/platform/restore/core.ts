@@ -87,6 +87,8 @@ export type RestoreRefusal =
   | 'source_erased_during_move'
   /** M12-02f: the old clinic of a move holds an erasure this tenant does not know: run the move again, which copies it */
   | 'erasures_not_copied'
+  /** M12-02f: a deletion of the old clinic has not run to its end; in maintenance it waits, and after a move it would never run */
+  | 'erasure_unfinished'
   /** M12-02h: a wait for another command's lock, or a slow statement, reached the limit: nothing of that step was written */
   | 'waited_too_long'
   /** M12-02d: a worker writes an export of the tenant to load into: it would hold a part of what is being loaded */

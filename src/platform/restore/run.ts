@@ -56,7 +56,7 @@ import {
 import { FEED_SEQUENCE_KIND, recordChanges } from '../feed/index.ts';
 import { type Files, FilesError } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { erasedRootsAmong } from '../retention/index.ts';
+import { erasedRootsAmong, erasureUnfinished } from '../retention/index.ts';
 import { type CommandAfterExport, commandsAfterExport } from '../tenancy/after-export.ts';
 import { openingBegun } from '../tenancy/connection-gap.ts';
 import { type EntryLeft, entriesSinceExport } from '../tenancy/entries-left.ts';
@@ -317,6 +317,8 @@ async function checkTenants(
   } else await refuseUsedTarget(db, r, to, sinks);
   await db.withTenant(r.source, async (tx) => {
     await refuseWorkInFlight(tx, clock);
+    // M12-02f: asked before the mark only. After it the way out (open the clinic) is closed, and no erasure can be added
+    if (!from.movedTo && (await erasureUnfinished(tx))) throw new RestoreRefused('erasure_unfinished');
     // M12-02d (PADR-100 point 9): only what was exported after the freeze holds every change of the clinic. An id that is no export of
     // the source is refused as unknown (checkExport)
     if (isUuid(r.exportId) && (await readExport(tx, r.exportId)) && !(await madeForThisStay(tx, r.exportId)))

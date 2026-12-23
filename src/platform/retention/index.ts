@@ -29,6 +29,23 @@ import { isUuid } from '../ids.ts';
 export type { HoldReason, HoldReleaseReason } from '../db/schema.ts';
 
 export const ERASURE_LAG_DAYS = 35;
+/** The job that ends the erasure of a Contact (src/modules/contact/erasure.ts); named here because a move asks for it. */
+export const CONTACT_ERASURE_KIND = 'contact.erasure';
+
+/**
+ * M12-02f: an erasure of this tenant has not deleted everything yet: its job waits, is held, or failed for good. In a clinic that was
+ * moved out it would never run, so a move is refused before that.
+ */
+export async function erasureUnfinished(tx: TenantTx): Promise<boolean> {
+  const r = await tx.db
+    .selectFrom('platform.work_item')
+    .select('id')
+    .where('kind', '=', CONTACT_ERASURE_KIND)
+    .where('state', '<>', 'done')
+    .limit(1)
+    .executeTakeFirst();
+  return r !== undefined;
+}
 export const HOLD_REASONS: readonly HoldReason[] = ['dispute', 'legal_request', 'crm_duty', 'other'];
 export const RELEASE_REASONS: readonly HoldReleaseReason[] = [
   'resolved',
