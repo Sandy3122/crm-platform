@@ -1226,7 +1226,31 @@ Owner decisions recorded:
     "left out". A permission the clinic took away after the export never comes back by itself; a role that lacks one for no known reason is
     listed by name for a person. A wait for another command is the named refusal `waited_too_long`. The history
     connections of M12-04 that a stopped load leaves are used by the next run, never doubled.
-115. **M12-15 done 2026-12-23 (branch `m12-15-webhook-settings-screen`, no migration; ui-reviewer review passed).** Settings > Developers has two new screens: Webhooks (add and edit,
+115. **M12-18 done 2026-12-23 (branch `m12-18-api-docs-2`, no migration; all 5 criteria have a test).** Partners
+    have guides in `docs/api/` and one page made by `npm run api:docs` with the guides and the reference: no script, no outside address.
+    The code in the guides is run by the tests against the real API. A change of the published contract needs a line in the
+    changelog (`npm run api:changelog`). Open for the owner: the public address of the documentation; a placeholder stands in
+    `docs/api/README.md`. Two rounds of independent review: the findings are fixed, except the owner's item below.
+    The last commits, which moved and hardened the tool named next, were not reviewed again. There is no screen to register a service client: an administrator
+    runs our own `tools/ops/register-client.mjs` (never handed to a partner) until the new task M12-25 is built (coordinator's choice of 2026-12-23, not an owner's answer).
+    **Found:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, so the feed and webhooks cannot be used by a
+    partner before M12-25. **Open finding for the isolation-auditor, older than this task:** `shared` on a phone or e-mail counts held Contacts and Contacts outside
+    the caller's Locations too, so a client limited to a Location learns one bit (somebody else has this number) about records it cannot see
+    (`listContactPoints`, `src/modules/contact/commands.ts`). Owner: limits per plan (PADR-013, 022) are not built. Owner's yes wanted before the first
+    partner: seven lines in `api/oasdiff-ignore.txt`, so that the contract may say `keys` can be empty (`docs/build/TASKS-M12.md`, item 6). Recommended: yes.
+116. **M12-02e done 2026-12-23 (branch `m12-02e-release-connections`, no migration; isolation audit and independent review passed).** `npm run ops:move-connections` takes the WhatsApp
+    number and the Meta Page from the old clinic of a move and connects them, and Unite, in the new one, in five steps. Between the release and the
+    connection nobody receives what patients write; the new clinic opens only when an operator confirmed that somebody looked for
+    those messages, gave the number and the Page up by name, or the tool recorded that there was nothing to release. What the old clinic
+    still has then must be named once more (`--accept-left-behind`). The clinic's
+    template purposes come from the export. Not verified with Gallabox: whether it shows the messages of that time.
+    **Incident, for the owner to know:** the first runs of its tests very probably called the live Gallabox address, with synthetic keys and ids
+    only. The traffic was not captured. Since then no Node test process can reach anything but this machine and the test database
+    (`test/support/network-guard.ts`; details in the task entry).
+    **An older case, also for the owner:** since 2026-11-23 the test `test/m4-composition.test.ts` very probably sent a WhatsApp send request with made-up keys
+    and a made-up recipient to the live address of the provider on every full run. Nobody saw the answers. Fixed, and the guard blocks it now.
+    Needs nothing from the owner: three more tests get the local fake (follow-up M12-02e-F1 in the task file); none makes a call today.
+117. **M12-15 done 2026-12-23 (branch `m12-15-webhook-settings-screen`, no migration; ui-reviewer review passed).** Settings > Developers has two new screens: Webhooks (add and edit,
     the key shown once, health, 30 days of deliveries, test message, replay of one dead delivery, new key, enable again, delete) and API usage (per client and day, errors in plain words, deprecation notice).
     All JavaScript is 557.8 kB of the 560 kB limit (entry 91.4 kB); the limit and the measuring were not changed. To fit, `vite.config.ts` has one chunk group for small shared modules. **The price:** the start page's real first
     load grows by about 7 kB (242.4 to 249.8 kB), the team page by about 10 kB, and only 2.2 kB of the 560 kB is left, so M12-25 (a new screen) needs room. **For the owner (a proposal, not built):** check the real first load

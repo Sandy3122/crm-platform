@@ -18,7 +18,7 @@ import { type AuditValue, audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
-import { lifecycleLock } from './lifecycle.ts';
+import { lifecycleLock } from './lifecycle-lock.ts';
 import type { TenantKind } from './outside.ts';
 
 export interface MoveMark {
@@ -173,3 +173,33 @@ export const clearMovedOut = (db: Database, i: MarkInput): Promise<boolean> =>
     action: 'tenant.move_cancelled',
     data: { side: 'source' },
   });
+
+const MAX_MOVES = 100;
+/**
+ * The tenant a clinic began in: the chain of moves followed back. `move_source` is written once and never cleared, also when the
+ * move is cancelled, and a tenant has only one. So two tenants are one clinic exactly when this gives the same id for both. Null
+ * when the chain does not end (the database cannot rule out a loop): then nobody may be taken for the same clinic.
+ */
+export async function firstTenantOf(db: Database, tenantId: string): Promise<string | null> {
+  let id = tenantId;
+  for (let n = 0; n < MAX_MOVES; n++) {
+    const m = await moveMarkOf(db, id);
+    if (m === null) return null;
+    if (m.moveSource === null) return id;
+    id = m.moveSource;
+  }
+  return null;
+}
+
+/** The old clinic, while `tenantId` is the target of its move and was never opened since that move began; null for any other tenant. */
+export async function moveBeingOpened(
+  db: Database,
+  tenantId: string,
+): Promise<{ source: string; modeChanges: number } | null> {
+  const target = await moveMarkOf(db, tenantId);
+  if (!target?.moveSource || target.movedOutAt !== null) return null;
+  const source = await moveMarkOf(db, target.moveSource);
+  return source?.movedTo === tenantId && source.movedTargetChanges === target.modeChanges
+    ? { source: target.moveSource, modeChanges: target.modeChanges }
+    : null;
+}

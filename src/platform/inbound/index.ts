@@ -45,6 +45,24 @@ export async function resolveRoute(
   return row ? { routeId: row.id, tenantId: row.tenant_id, system: row.system } : null;
 }
 
+/** The other tenants that have, or ever had, this Page or number: ids only, for the platform's own checks, never shown. */
+export async function otherHolders(
+  tx: RouterTx,
+  system: InboundRouteTable['system'],
+  externalId: string,
+  tenantId: string,
+): Promise<string[]> {
+  const rows = await tx.db
+    .selectFrom('inbound.route')
+    .select('tenant_id')
+    .distinct()
+    .where('system', '=', system)
+    .where('external_id', '=', externalId)
+    .where('tenant_id', '<>', tenantId)
+    .execute();
+  return rows.map((r) => r.tenant_id);
+}
+
 export async function parkNotification(
   tx: RouterTx,
   data: Insertable<ParkedNotificationTable>,

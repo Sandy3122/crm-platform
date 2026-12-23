@@ -284,6 +284,8 @@ describe('the code, with connection rows forced in as if the database had not re
     expect(files).toEqual([
       'app/leadads-ports.ts', // used by the Page resolver, the ad names and the Page request kind (all tested above)
       'app/offboarding.ts', // only disconnects; a sandbox has nothing to disconnect
+      // M12-02e, operator only: each step refuses a sandbox on either side first (move-connections.test.ts)
+      'app/restore-connections.ts',
       'app/send-ports.ts',
       'app/template-ports.ts',
       'modules/integration/unite-kinds.ts',

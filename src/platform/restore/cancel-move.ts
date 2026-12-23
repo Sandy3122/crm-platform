@@ -9,6 +9,7 @@
 import type { Clock } from '../clock/index.ts';
 import type { Database } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
+import { connectionGapIn } from '../tenancy/connection-gap.ts';
 import {
   clearMovedOut,
   type MoveMark,
@@ -33,6 +34,8 @@ export interface CancelMoveResult {
   dryRun: boolean;
   /** the move was already cancelled and nothing changed */
   repeated: boolean;
+  /** a release of the old clinic's number or Page was started for this move: it may be gone or deaf (M12-02e) */
+  releaseStarted: boolean;
   /** ids of the source's coming bookings whose reminder or message the move ended */
   bookings: string[];
 }
@@ -58,6 +61,7 @@ async function cancel(deps: { db: Database; clock: Clock }, i: CancelMoveInput):
   const done = async (repeated: boolean): Promise<CancelMoveResult> => ({
     dryRun: !i.confirm,
     repeated,
+    releaseStarted: (await db.withTenant(to, connectionGapIn)) !== null,
     bookings: await db.withTenant(from, (tx) => bookingsEndedByMove(tx, clock)),
   });
 
