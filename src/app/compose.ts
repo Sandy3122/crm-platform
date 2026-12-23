@@ -136,6 +136,7 @@ import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
 import { registerTenantExport } from './tenant-export.ts';
 import { registerUsageNotices } from './usage-notices.ts';
+import { registerWebhookDelivery } from './webhook-delivery.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
@@ -310,6 +311,8 @@ export function composeRuntime(
   registerClientUsagePurge(registry, { clock });
   // M12-12b: webhook keys whose time is over; the API queues their removal, the worker does it
   registerWebhookKeySweep(registry, { clock });
+  // M12-13: webhook deliveries and their notices; the API only queues them, the worker sends
+  registerWebhookDelivery(registry, { clock, catalogue: buildPermissionCatalogue() });
   // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
   registerFieldIndexBackfill(registry);
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding

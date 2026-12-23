@@ -32,6 +32,7 @@ import {
   reportingImpls,
 } from '../reporting/index.ts';
 import { runnableTenantIds } from '../tenancy/index.ts';
+import { fanOutChanges } from '../webhooks/index.ts';
 import { type PermissionAtFence, type Pool, WorkerPool, WorkRegistry, workMetrics } from '../work/index.ts';
 
 /**
@@ -134,7 +135,13 @@ export function buildRuntime(clock: Clock): Runtime {
   const registry = new WorkRegistry();
   const bus = new EventBus(registry, clock);
   registry.register(idempotencyExpireKind(clock, () => registry));
-  registry.register(feedSequencerKind(clock, () => registry));
+  registry.register(
+    feedSequencerKind(
+      clock,
+      () => registry,
+      (tx, range, correlationId) => fanOutChanges(tx, registry, clock, range, correlationId),
+    ),
+  );
   registry.register(reservationExpireKind(clock));
   const inbound: Runtime['inbound'] = { port: undefined };
   // the one send path, set by the composition root; the inbox processor reads it at run time (the holding reply)
@@ -186,7 +193,10 @@ export function buildRuntime(clock: Clock): Runtime {
   return { registry, bus, reporting, automation, inbound, messaging, workflow, notices };
 }
 
-const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 2, d: 2, e: 1 };
+// c (webhooks): a tenant gets at most half of a pool, 4 here, and an endpoint at most 2 (PADR-050), so one receiver that hangs
+// leaves room for the tenant's other endpoints, and one tenant leaves room for the others (M12-13; the sizing note of
+// PADR-049 says 4 in all). A slot only waits for an answer: it holds no database connection meanwhile.
+const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 8, d: 2, e: 1 };
 
 export interface RunningWorkers {
   metrics: MetricsRegistry;
