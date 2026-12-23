@@ -110,6 +110,7 @@ const withHistory: NonNullable<RestoreSink['before']> = async (db, c) => {
 
 const conversations = tableSink(src('whatsapp_conversations'), {
   stage: 6,
+  // one thread for each number of a connection: the thread that is here stays
   skipAnyConflict: true,
   requires: [CONNECTION],
 });
@@ -197,6 +198,7 @@ const consentSink: RestoreSink = {
 
 const attempts = tableSink(src('message_attempts'), {
   stage: 7,
+  // same provider id or idempotency key: it is the same message, and the row here knows its later state
   skipAnyConflict: true,
   requires: [CONNECTION, { column: 'location_id', table: 'platform.location' }],
   erasedVia: {

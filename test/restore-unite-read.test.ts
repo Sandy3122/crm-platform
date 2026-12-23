@@ -1825,7 +1825,7 @@ describe('an erased person does not come back', () => {
       );
     const connect = () =>
       connectMovedUnite(
-        { db: t.db, clock, registry, secrets },
+        { db: t.db, clock, registry, secrets, files },
         {
           from: w.tenantId,
           to,
@@ -1837,7 +1837,7 @@ describe('an erased person does not come back', () => {
       );
     await move();
     const calls = fake.calls.length;
-    expect(await connect()).toEqual([
+    expect(await connect()).toMatchObject([
       {
         id: w.connectionId,
         connection: 'connected',

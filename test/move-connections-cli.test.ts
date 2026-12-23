@@ -2,28 +2,41 @@
 // exit codes. It never reaches a provider here: the process has no public address and no Meta app, and Unite is never called by
 // this command. What each step does is tested in move-connections.test.ts.
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { createConnection } from '../src/modules/integration/connections.ts';
 import { registerUniteKinds } from '../src/modules/integration/index.ts';
 import { systemClock as clock } from '../src/platform/clock/index.ts';
+import { requestExport } from '../src/platform/export/index.ts';
+import { createFiles, type Files } from '../src/platform/files/index.ts';
+import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute, disconnectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
 import { firstSweep } from '../src/platform/leadads/first-sweep.ts';
+import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { GAP_ENDED, GAP_STARTED, recordGap } from '../src/platform/tenancy/connection-gap.ts';
 import { startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
-import { claimMoveTarget, markMovedOut, moveMarkOf } from '../src/platform/tenancy/moved-out.ts';
+import { moveMarkOf } from '../src/platform/tenancy/moved-out.ts';
+import { WorkerPool } from '../src/platform/work/index.ts';
+import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
-import { remindersDone } from './support/move.ts';
+import { testKeys } from './support/identity.ts';
+import { moveEarlierExport as moveTenant, remindersDone } from './support/move.ts';
 
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
 const KEY = 'SYNTHETIC-KEY-that-must-not-show';
 let t: TestDb;
 let dir: string;
+const fileKey = randomBytes(32);
+let filesDir: string;
+let files: Files;
 let from: string;
 let to: string;
 let connectionId: string;
@@ -39,6 +52,8 @@ const run = (args: string[], input?: string, tool = 'move-connections') =>
         CRM_DB_NAME: t.name,
         CRM_DB_PASSWORD: DB_PASSWORD,
         CRM_DEV_SECRETS_DIR: dir,
+        FILES_ROOT: filesDir,
+        FILES_ENCRYPTION_KEY: fileKey.toString('base64'),
       },
     });
     let out = '';
@@ -53,6 +68,8 @@ const who = () => ['--from', from, '--to', to, '--operator', OPS.operator, '--ti
 beforeAll(async () => {
   t = await createTestDb();
   dir = mkdtempSync(join(tmpdir(), 'crm-move-connections-cli-'));
+  filesDir = mkdtempSync(join(tmpdir(), 'crm-move-connections-cli-files-'));
+  files = createFiles({ dir: filesDir, encryptionKey: fileKey });
   const runtime = buildRuntime(clock);
   const { registry } = runtime;
   registerUniteKinds(registry, {
@@ -78,26 +95,48 @@ beforeAll(async () => {
         )
       ).id,
   );
-  const root = await t.raw('postgres');
+  registerTenantExport(registry, { db: t.db, clock, files });
+  registerRestoreRebuildKinds(registry);
+  const m = await addStaffMember(t.db, testKeys(), { tenantId: from, email: 'command@example.invalid' });
+  await grantPermissions(t.db, from, { kind: 'membership', id: m.membershipId }, [
+    'export.run',
+    'health_data.view',
+    'sensitive_data.view',
+    'revenue.view',
+    'conversations.view',
+  ]);
+  const { id: exportId } = await t.db.withTenant(from, (tx) =>
+    requestExport(tx, { registry, clock }, { membershipId: m.membershipId, correlationId: uuidv7() }),
+  );
+  for (let n = 1; n > 0; ) {
+    n = 0;
+    for (const pool of ['a', 'b', 'c', 'd', 'e'] as const)
+      n += (
+        await new WorkerPool(t.db, registry, clock, {
+          pool,
+          workerId: `move-cli-${pool}`,
+          concurrency: 2,
+          holdsPermission: (tx, id, permission, locationId) =>
+            createAccess({
+              tx,
+              catalogue: registerConversationPermissions(platformPermissions()),
+              actor: { kind: 'membership', id },
+              clock,
+            }).can(permission, locationId ?? undefined),
+        }).runOnce()
+      ).length;
+  }
   for (const tenantId of [from, to])
     await startMaintenance(t.db, { tenantId, reason: 'move', ...OPS, clock, registry });
-  // as a finished move leaves the two: the loaded service of the connection, the mark and the end of the load
-  await root.query(
-    `insert into platform.booking_service (tenant_id, id, name, duration_minutes, group_capacity)
-     select $1, s.id, s.name, s.duration_minutes, s.group_capacity
-       from platform.booking_service s join platform.unite_connection c on c.fallback_service_id = s.id and c.tenant_id = s.tenant_id
-      where c.id = $2`,
-    [to, connectionId],
+  const moved = await moveTenant(
+    { db: t.db, clock, registry, files },
+    { fromTenantId: from, exportId, toTenantId: to, confirm: true, ...OPS },
   );
-  const i = { ...OPS, clock, correlationId: uuidv7() };
-  await claimMoveTarget(t.db, { ...i, tenantId: to, otherTenantId: from });
-  const changes = (await moveMarkOf(t.db, to))?.modeChanges as number;
-  await markMovedOut(t.db, { ...i, tenantId: from, otherTenantId: to, targetChanges: changes });
-  await root.query('update platform.tenant set move_loaded_at = $1 where id = $2', [clock.now(), to]);
+  expect(moved.marked).toBe(true);
 }, 90_000);
 afterAll(async () => {
   await t?.dispose();
-  rmSync(dir, { recursive: true, force: true });
+  for (const d of [dir, filesDir]) rmSync(d, { recursive: true, force: true });
 });
 
 describe('move-connections, as an operator runs it', () => {
@@ -120,6 +159,23 @@ describe('move-connections, as an operator runs it', () => {
     ];
     for (const r of refused) expect(r.code, r.out).toBe(2);
     expect(refused.at(-1)?.out).toContain('Refused (nothing_released)');
+
+    // the move is loaded, so the refusal must not tell the operator to do that first
+    const root = await t.raw('postgres');
+    const loaded = await root.query('select last_restore_export as id from platform.tenant where id = $1', [
+      to,
+    ]);
+    const names = (id: string | null) =>
+      root.query('update platform.tenant set last_restore_export = $2 where id = $1', [to, id]);
+    for (const id of [null, uuidv7()]) {
+      await names(id);
+      const unknown = await run(['connect-unite', ...who(), '--keys', '--confirm'], good);
+      expect(unknown.code, unknown.out).toBe(2);
+      expect(unknown.out).toContain('Refused (move_export_unknown). The move is loaded');
+      expect(unknown.out).not.toContain(KEY);
+    }
+    await names(loaded.rows[0].id);
+    expect(readdirSync(dir)).toEqual([]);
 
     const dry = await run(['connect-unite', ...who(), '--keys'], good);
     expect(dry.code, dry.out).toBe(0);

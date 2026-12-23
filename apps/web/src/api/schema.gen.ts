@@ -4516,7 +4516,7 @@ export interface paths {
         put?: never;
         /**
          * Bind a Location to a Unite clinic
-         * @description Needs `integrations.manage` for the whole tenant. From then on the Location's bookings belong to Unite. A switch is a planned cutover: refused with 400 `bad_request`, error code `live_bookings_exist`, while the Location still has live Scheduling bookings (booked and ending in the future). A Location that already has an active booking connection, or a clinic already bound on this connection, is 400 with the error code `already_bound`. Polling of the Location starts at once.
+         * @description Needs `integrations.manage` for the whole tenant. From then on the Location's bookings belong to Unite. A switch is a planned cutover: refused with 400 `bad_request`, error code `live_bookings_exist`, while the Location still has live bookings (booked and ending in the future) that are not linked to this connection: bookings made here, or bookings that came from another Unite connection. This connection would bring them a second time. A Location that already has an active booking connection, or a clinic already bound on this connection, is 400 with the error code `already_bound`. Polling of the Location starts at once.
          */
         post: operations["bindUniteLocation"];
         delete?: never;
