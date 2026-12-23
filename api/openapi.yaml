@@ -11575,9 +11575,9 @@ components:
           description: '`failing`: the last 5 attempts failed; one request at a time is tried until one succeeds. `paused`: nothing was taken for the whole retry period (at most 91 hours), nothing new is sent. `disabled`: the receiver answered 410. `POST /v1/webhook-endpoints/{id}/enable` turns both on again. The administrators of the tenant are told about each.'
         keys:
           type: array
-          minItems: 1
+          minItems: 0
           maxItems: 2
-          description: The current key first, then a replaced key that still signs.
+          description: The current key first, then a replaced key that still signs. Empty when the service client is disabled.
           items: { $ref: '#/components/schemas/WebhookKey' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time, description: 'The last change by a person or a client.' }
