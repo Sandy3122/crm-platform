@@ -6,8 +6,9 @@ type S = components['schemas'];
 export type Role = S['Role'];
 export type Client = S['ServiceClient'];
 
-/** The roles a person can be given: not the one made for programs. */
-export const personRoles = (roles: readonly Role[]): Role[] => roles.filter((r) => !r.for_programs);
+/** The roles a person can be given: not the one made for programs, unless the person holds it already (so it can be seen and taken off). */
+export const personRoles = (roles: readonly Role[], held: readonly string[] = []): Role[] =>
+  roles.filter((r) => !r.for_programs || held.includes(r.id));
 
 /** `one`: a single key; `overlap`: the replaced key still works until `previous_key_expires_at`. */
 export const keyState = (

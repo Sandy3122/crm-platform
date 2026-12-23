@@ -20,11 +20,11 @@ export function treatingLabel(): string {
 }
 
 /** The role and place choices every row offers. */
-export function useRoleChoices() {
+export function useRoleChoices(held: readonly string[] = []) {
   const roles = useRoles();
   const locations = useLocationsQuery();
-  // the role made for programs is for a service client, never for a person (the API refuses it too)
-  const roleOptions: SelectOption[] = personRoles(roles.data?.data ?? []).map((r) => ({
+  // the role made for programs is for a service client, never for a person (the API refuses it too); one a person holds already stays, so it can be taken off
+  const roleOptions: SelectOption[] = personRoles(roles.data?.data ?? [], held).map((r) => ({
     id: r.id,
     label: r.name,
   }));

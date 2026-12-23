@@ -18,8 +18,13 @@ describe('the roles offered', () => {
     role('Reports', { client_allowed: true }),
     role('Partner program', { client_allowed: true, for_programs: true }),
   ];
-  it('never offers the program role to a person', () => {
+  it('never offers the program role to a person, unless the person holds it already (so it can be taken off)', () => {
     expect(personRoles(all).map((r) => r.name)).toEqual(['Doctor', 'Reports']);
+    expect(personRoles(all, ['Partner program']).map((r) => r.name)).toEqual([
+      'Doctor',
+      'Reports',
+      'Partner program',
+    ]);
   });
 });
 

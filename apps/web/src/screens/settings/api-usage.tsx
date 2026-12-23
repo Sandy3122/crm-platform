@@ -110,7 +110,7 @@ function ClientList() {
       title={t('settings.apiUsage.title', 'API clients')}
       description={t(
         'settings.apiUsage.description',
-        'How each service client used the API: how many calls, which ones failed and why, and whether it still uses parts that are being retired. We register a client, give it a new key or a role with you: ask us.',
+        'How each service client used the API: how many calls, which ones failed and why, and whether it still uses parts that are being retired. Your platform operator registers a client and gives it a key or a role, together with your administrator.',
       )}
       {...(query.status === 'success' ? { count: rows.length } : {})}
     >
