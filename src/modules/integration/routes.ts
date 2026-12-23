@@ -23,7 +23,13 @@ import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import { normaliseSchedule } from '../../platform/unite/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { getService, lockLocation } from '../scheduling/index.ts';
-import { type AttentionKind, type AttentionRecord, afterRestoreOf, listAttention } from './attention.ts';
+import {
+  type AfterRestore,
+  type AttentionKind,
+  type AttentionRecord,
+  afterRestoreOf,
+  listAttention,
+} from './attention.ts';
 import { resolveAttentionByStaff, type StaffResolution } from './attention-resolve.ts';
 import {
   activeBindingsOf,
@@ -189,7 +195,7 @@ const presentDoctor = (r: DoctorRecord) => ({
   created_at: iso(r.created_at),
 });
 /** An item of the attention queue: ids and codes only (the table holds nothing else). */
-const presentAttention = (r: AttentionRecord, afterRestore?: 'new' | 'changed') => ({
+const presentAttention = (r: AttentionRecord, afterRestore?: AfterRestore) => ({
   id: r.id,
   kind: r.kind,
   state: r.state,

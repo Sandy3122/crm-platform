@@ -77,6 +77,8 @@ const toRecord = (
   version: r.version,
 });
 
+const FACT_ADDED = 'unite.sync.attention.fact_added';
+
 /** Open an item unless the same one is already open. Returns the new item's id, or null when one was open already. */
 export async function openAttention(
   tx: TenantTx,
@@ -108,7 +110,10 @@ export async function openAttention(
     )
     .returning('id')
     .executeTakeFirst();
-  if (!row) return null;
+  if (!row) {
+    await addFact(tx, deps, a, correlationId, afterRestore);
+    return null;
+  }
   await recordChange(tx, deps.registry, deps.clock, {
     entityType: 'sync_attention_item',
     entityId: row.id,
@@ -127,6 +132,60 @@ export async function openAttention(
     data: { kind: a.kind, ...(afterRestore ? { after_restore: afterRestore } : {}) },
   });
   return row.id;
+}
+
+/** What an item says about a restore. `conflict_…`: a clash of two changes as well, so staff must see both facts. */
+export type AfterRestore = 'new' | 'changed' | 'conflict_new' | 'conflict_changed';
+
+/**
+ * One open item stands for two different facts (M12-02b): a clash between a change here and one in Unite, and a change found by a
+ * quiet poll after a restore, of which nobody was told. When the second fact comes while the item is open, it is added to
+ * it; it would be lost otherwise. Nothing is written when the item says it already.
+ */
+async function addFact(
+  tx: TenantTx,
+  deps: Deps,
+  a: AttentionInput,
+  correlationId: string,
+  afterRestore?: 'new' | 'changed',
+): Promise<void> {
+  if (a.kind !== 'operation_conflict') return;
+  const open = await tx.db
+    .selectFrom('platform.sync_attention_item')
+    .select('id')
+    .where('unite_connection_id', '=', a.connectionId)
+    .where('appointment_id', '=', a.appointmentId)
+    .where('kind', '=', a.kind)
+    .where('state', '=', 'open')
+    .forUpdate()
+    .executeTakeFirst();
+  if (!open) return;
+  const says = (await afterRestoreOf(tx, [open.id])).get(open.id);
+  if (afterRestore ? says !== undefined : says === undefined || says.startsWith('conflict_')) return;
+  const item = await tx.db
+    .updateTable('platform.sync_attention_item')
+    .set({ updated_at: deps.clock.now() })
+    .set((eb) => ({ version: eb('version', '+', 1) }))
+    .where('id', '=', open.id)
+    .returning('version')
+    .executeTakeFirstOrThrow();
+  await recordChange(tx, deps.registry, deps.clock, {
+    entityType: 'sync_attention_item',
+    entityId: open.id,
+    entityVersion: item.version,
+    op: 'updated',
+    origin: deps.origin ?? 'sync',
+    correlationId,
+  });
+  await audit(tx, {
+    actorType: 'system',
+    actorId: null,
+    action: FACT_ADDED,
+    entityType: 'sync_attention_item',
+    entityId: open.id,
+    correlationId,
+    data: { kind: a.kind, ...(afterRestore ? { after_restore: afterRestore } : {}) },
+  });
 }
 
 /** Resolve the open items of an appointment (the system, when the situation ended by itself: it came back). */
@@ -244,18 +303,21 @@ export async function listAttention(
   return (await b.limit(q.limit).execute()).map(toRecord);
 }
 
-/** Which of these items a quiet poll after a restore opened (it is in the audit row of the opening). */
+/** Which of these items a quiet poll after a restore opened or added to (it is in their audit rows), and if they are a clash too. */
 export async function afterRestoreOf(
   tx: TenantTx,
   ids: readonly string[],
-): Promise<Map<string, 'new' | 'changed'>> {
+): Promise<Map<string, AfterRestore>> {
   if (ids.length === 0) return new Map();
-  const r = await sql<{ id: string; what: 'new' | 'changed' }>`
-    select entity_id as id, data ->> 'after_restore' as what from platform.audit_log
+  const r = await sql<{ id: string; what: AfterRestore }>`
+    select entity_id as id,
+           case when bool_or(data ->> 'after_restore' is null) then 'conflict_' else '' end
+             || max(data ->> 'after_restore') as what
+      from platform.audit_log
      where entity_type = 'sync_attention_item' and entity_id = any(${[...ids]}::uuid[])
-       and action = 'unite.sync.attention.opened' and data ->> 'after_restore' in ('new', 'changed')`.execute(
-    tx.db,
-  );
+       and action in ('unite.sync.attention.opened', ${FACT_ADDED})
+     group by entity_id
+    having max(data ->> 'after_restore') in ('new', 'changed')`.execute(tx.db);
   return new Map(r.rows.map((x) => [x.id, x.what]));
 }
 
