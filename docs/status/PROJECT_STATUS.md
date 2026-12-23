@@ -72,7 +72,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-11 | Feed: a partner sees only what it may see (closes a gap of A5) | B | Done 2026-12-23 |
 | M12-12a | Webhooks: the address check and the signature | B | Done |
 | M12-12b | Webhook endpoints: tables, permission, keys, routes | B | Done 2026-12-23 |
-| M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | To do |
+| M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | In review |
 | M12-14 | Webhook history, replay, test ping | B | To do |
 | M12-15 | Settings screen for webhooks and partner usage | B | To do |
 | M12-16 | Usage per partner, deprecation notices | D | Done 2026-12-23 |

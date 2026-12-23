@@ -1162,3 +1162,9 @@ Owner decisions recorded:
     offboarding leaves one behind without a row that names it, apart from one very small gap named in the task entry. Go-live: the
     production secret store must exist first. After a restore of the whole database, rotate all webhook keys
     (`docs/runbooks/restore-tenant.md` section 6).
+105. **M12-13 built 2026-12-23, in review (branch `m12-13-webhook-delivery`, no migration).** Webhooks are sent now: ids, types and times
+    only, checked against the client's rights at the moment of sending, signed, tried 10 times over about 3 days. A receiver that
+    keeps failing is marked `failing`, then `paused`, and the administrators get a Task and an e-mail. A3's open part "outbound
+    webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner records
+    the result. Worker pool (c) runs 8 at once instead of the 4 in PADR-049's sizing note. Not proven here: a real receiver on
+    the internet, and the load of many clinics (no task plans that yet).

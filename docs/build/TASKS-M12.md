@@ -762,7 +762,7 @@ again: whoever lost the first answer rotates the key.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-13 Webhook delivery: send, retry, mark failing (closes A3)
-Status: todo · Depends on: M12-12b · Migration: no · Decisions: PADR-050, 043, 049
+Status: in review (Claude Code; branch `m12-13-webhook-delivery`; no migration) · Depends on: M12-12b · Migration: no · Decisions: PADR-050, 043, 049
 Steps: when an entry is numbered, one delivery per endpoint subscribed to it (small, bounded work, so the feed is not slowed); a
 work kind in pool (c) that sends through M12-12a; at most 2 at once and a rate limit per endpoint, and a cap per tenant;
 retries with jitter over about 3 days, then `dead`; states healthy, failing (5 failures in a row), paused (failing for the whole
@@ -775,20 +775,61 @@ delivery is filtered by the client's rights at that moment; a disabled client's 
 the endpoint and skips deleted, paused and disabled ones. Delivery ids come from the platform clock (`uuidv7()` of the database is only
 the default), or the history sorts by `created_at`. The work kind's timeout must be longer than 15 s. Pass a signal to
 `post` and abort it when the lease is lost or the worker stops.
-- [ ] A receiver that takes 25 s is cut at 15 s and after 5 in a row is `failing`, with one notice; another endpoint of the same
-  tenant and other tenants are not slowed. (A3)
-- [ ] After about 3 days of failures the endpoint is `paused` with one notice, and new entries make no delivery for it.
-- [ ] Only subscribed record and change types are sent. A burst stays within the endpoint's rate and the 2 at once.
-- [ ] 2xx is success; 3xx is a failure and is not followed; 410 disables with a notice; 429 and 503 with `Retry-After` slow only
-  that endpoint; retries carry the same `webhook-id`.
-- [ ] During a key rotation every request carries both signatures, old and new; after the overlap only the new one. The key id is not
-  sent: the receiver tries the keys it trusts.
-- [ ] A crash after the send gives at most a repeat with the same `webhook-id`, never a lost delivery.
-- [ ] Maintenance and suspension hold deliveries, the retry clock stops and nothing counts as a failure.
-- [ ] An entry the client may not see is not sent, also when its role was taken away after the entry was written.
-- [ ] The body holds ids, codes, version and time only; logs hold no address path, query, body or key.
+Tests: D = `test/webhook-delivery.test.ts`, F = `test/webhook-delivery-failures.test.ts`, L = `test/webhook-slow-receiver.test.ts`.
+- [x] A receiver that takes 25 s is cut at 15 s and after 5 in a row is `failing`, with one notice; another endpoint of the same
+  tenant and other tenants are not slowed. (A3) (L, real time and real HTTP)
+- [x] After about 3 days of failures the endpoint is `paused` with one notice, and new entries make no delivery for it. (F "ten attempts over
+  about 3 days")
+- [x] Only subscribed record and change types are sent. A burst stays within the endpoint's rate and the 2 at once. (D "only what
+  the endpoint subscribed to", "a burst")
+- [x] 2xx is success; 3xx is a failure and is not followed; 410 disables with a notice; 429 and 503 with `Retry-After` slow only
+  that endpoint; retries carry the same `webhook-id`. (F "answers")
+- [x] During a key rotation every request carries both signatures, old and new; after the overlap only the new one. The key id is not
+  sent: the receiver tries the keys it trusts. (D "signatures")
+- [x] A crash after the send gives at most a repeat with the same `webhook-id`, never a lost delivery. (F "a crash after
+  the send", "a delivery whose sender is gone for good")
+- [x] Maintenance and suspension hold deliveries, the retry clock stops and nothing counts as a failure. (F "holds")
+- [x] An entry the client may not see is not sent, also when its role was taken away after the entry was written. (D "the
+  rights of the client at the moment of sending")
+- [x] The body holds ids, codes, version and time only; logs hold no address path, query, body or key. (D "the entry of
+  the feed and nothing else")
 - [ ] A3 re-run by proof-runner: this gap is closed.
 Reviewers: isolation-auditor, independent-reviewer, proof-runner.
+
+Choices made while building:
+- A work item (`webhook.deliver`) stands for an endpoint, not for a delivery. There are two per endpoint, each with its own ordering
+  key, so the queue itself never runs a third. The deliveries are rows; 10,000 waiting ones are still two items.
+- Deliveries are made in the transaction that numbers the entries: no entry is numbered without them.
+- Pool (c) runs 8 at once instead of the 4 in PADR-049's sizing note, so one clinic gets at most 4 places (the queue's own half rule).
+  Webhooks are its only user; each place holds one connection and no database transaction while it waits. Not measured under the load of many clinics; no task plans that yet.
+- Per endpoint 5 requests a second, 10 in one go. Attempts after 5 s, 5 min, 30 min, 2, 5, 10, 14, 20 and 24 h, each up to 20 %
+  earlier or later: 10 attempts in about 76 h.
+- A failing endpoint gets one request at a time, with a pause of 10 s that doubles up to 5 min. `paused`: failing for 72 h, or
+  a delivery used up its attempts and nothing else arrived in that time. `Retry-After` counts up to 3 days.
+- One change that a receiver refuses for ever while it takes others ends `dead` with its own notice (at most one a day per endpoint);
+  the endpoint stays healthy.
+- A fault of ours (no secret store, a lost key, a worker that stops) is not counted against the receiver. When the current key
+  is lost, the administrators are told to rotate it. We never send unsigned.
+- Notices: a Task for the administrators and an e-mail to everyone with `webhooks.manage` for the whole clinic and to the client's
+  owner. The Task comes first, so it is there when the mail server is not. Neither holds the endpoint's name or address.
+- Entries with the origin `restore`, `migration` or `import` make no delivery. `parameter_change` does: it is one small change.
+  A rights check that says no is final for that delivery, as in the feed.
+- What waits, and what happens to it:
+
+| The clinic is | A waiting delivery | Afterwards |
+|---|---|---|
+| in maintenance or suspended | kept, not tried, not counted; new changes add deliveries | all are sent at the endpoint's rate; a change older than 30 days is purged from the feed and its delivery ends `dropped` (`entry_gone`) |
+| offboarding | kept, never tried | deleted with the clinic |
+| moved out | the source stays in maintenance: kept, never tried | deleted with the source; the new clinic connects again |
+| normal, but the endpoint is paused or disabled | `dead` | can be replayed (M12-14) |
+| normal, but the client is disabled or the endpoint deleted | `dropped` | nothing |
+
+Limits: two clinics with four hanging receivers each can fill the pool for up to 15 seconds per request, until the endpoints are `failing`
+and get one request at a time. A request that is open when an address changes or an endpoint is deleted still ends. Order is not promised.
+Found, not changed (older code): a work item with a dedupe key that is tried again can meet a newer waiting item with the same key; the
+unique index then refuses the write and the item waits for its lease to end. This kind avoids it by clearing its key at the start.
+Note for M12-14: enable again must set `state`, `consecutive_failures`, `failing_since` and `slow_until`, and call `wakeSenders`; a
+replay sets `attempts` to 0 and wakes too. A ping has no entry: `prepareDelivery` needs a branch for it, today it would end `entry_gone`.
 
 ## M12-14 Webhook history, replay, test ping, enable again
 Status: todo · Depends on: M12-13 · Migration: no · Decisions: PADR-050
