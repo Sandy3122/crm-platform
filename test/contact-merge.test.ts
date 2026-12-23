@@ -110,7 +110,7 @@ describe('propose and confirm', () => {
     // the survivor keeps its own values: nothing is filled from the loser (an empty Location stays empty)
     expect(survivor).toMatchObject({ name: 'Keep One', locationId: null, version: keep.version + 1 });
     const points = await run(A, (c) => listContactPoints(c.tx, keep.id));
-    expect(points.map((x) => [x.value, x.isPrimary, x.shared])).toEqual([['+971501110001', true, false]]);
+    expect(points.map((x) => [x.value, x.isPrimary, x.sharedInClinic])).toEqual([['+971501110001', true, false]]);
   });
 
   it('refuses a second open proposal for the same loser, a second confirmation and a closed request', async () => {
@@ -251,7 +251,7 @@ describe('contact points and consent', () => {
     const points = await run(A, (c) => listContactPoints(c.tx, keep.id));
     expect(points.map((x) => x.value).sort()).toEqual(['+971501110002', 'cp.dup@example.test']);
     // the shared phone is no longer "shared": only one active Contact uses it
-    expect(points.every((x) => !x.shared)).toBe(true);
+    expect(points.every((x) => !x.sharedInClinic)).toBe(true);
     const left = await t.db.withTenant(A.tenantId, (tx) =>
       tx.db
         .selectFrom('contact.contact_point_link')

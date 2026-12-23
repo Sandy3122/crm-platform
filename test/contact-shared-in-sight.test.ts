@@ -8,6 +8,7 @@ import {
   registerContactRoutes,
 } from '../src/modules/contact/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
@@ -29,6 +30,7 @@ import { registerClient } from './support/service-client.ts';
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 type Headers = { headers: Record<string, string> };
 interface Point {
+  id: string;
   value: string;
   shared: boolean;
 }
@@ -39,6 +41,11 @@ const FAMILY = '+971507770011'; // one Contact at each Location
 const HOLD = '+971507770022'; // two at the main Location, one of them on hold
 const TWO = '+971507770033'; // two at the main Location
 const CLINICS = '+971507770044'; // one here, one in another clinic
+const GONE = '+971507770055'; // two at the main Location, one of them merged away
+const AGE = '+971507770066'; // first used by a Contact at the branch, then by one at the main Location
+const FRESH = '+971507770077'; // a number nobody had before
+const BULK = '+971507770088'; // 66,000 Contacts at the branch
+const BULK_COUNT = 66_000;
 
 let t: TestDb;
 let api: ApiHarness;
@@ -152,6 +159,19 @@ beforeAll(async () => {
   ids.twoB = await create(callers.owner, 'Two B', main, TWO);
   ids.here = await create(callers.owner, 'Here', main, CLINICS);
   await create(ownerB, 'Elsewhere', B.locationIds[0] as string, CLINICS);
+  ids.stays = await create(callers.owner, 'Stays', main, GONE);
+  ids.gone = await create(callers.owner, 'Gone', main, GONE);
+  await t.db.withTenant(A.tenantId, async ({ db }) => {
+    await db
+      .updateTable('contact.contact')
+      .set({ status: 'merged', merged_into: ids.here as string })
+      .where('id', '=', ids.gone as string)
+      .execute();
+  });
+  ids.hiddenFirst = await create(callers.owner, 'Hidden First', branch, AGE);
+  await new Promise((r) => setTimeout(r, 20));
+  ids.visibleLater = await create(callers.owner, 'Visible Later', main, AGE);
+  ids.fresh = await create(callers.owner, 'Fresh', main, FRESH);
   await t.db.withTenant(A.tenantId, (tx) =>
     placeContactHold(
       {
@@ -213,4 +233,83 @@ describe('`shared` counts only the Contacts the caller may see', () => {
     for (const as of [callers.owner, callers.client, callers.mainPerson])
       expect(await sharedOf(as, ids.here as string)).toBe(false);
   });
+});
+
+describe('the active Contacts only, and no id that tells who had the number first', () => {
+  it('a Contact that was merged away does not count', async () => {
+    for (const as of [callers.owner, callers.client, callers.mainPerson])
+      expect(await sharedOf(as, ids.stays as string)).toBe(false);
+  });
+
+  /** the point as the client reads it, and the clinic's own id of it from the database */
+  const pointOf = async (as: Headers, contactId: string): Promise<Point> => {
+    const res = await fetch(`${api.base}/v1/contacts/${contactId}`, as);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { contact_points: Point[] }).contact_points[0] as Point;
+  };
+  const realIdOf = (value: string) =>
+    t.db.withTenant(
+      A.tenantId,
+      async ({ db }) =>
+        (
+          await db
+            .selectFrom('contact.contact_point')
+            .select('id')
+            .where('value', '=', value)
+            .executeTakeFirstOrThrow()
+        ).id,
+    );
+  const version = (id: string) => id[14];
+
+  it('the point id in an answer is one per Contact, holds no time, and is never the clinic-wide id', async () => {
+    const real = await realIdOf(AGE);
+    const seen = await pointOf(callers.mainClient, ids.visibleLater as string);
+    const control = await pointOf(callers.mainClient, ids.fresh as string);
+    // a hidden Contact that had the number first changes nothing in what the caller reads, compared with a fresh number
+    expect(seen.shared).toBe(false);
+    expect(control.shared).toBe(false);
+    expect(seen.id).not.toBe(real);
+    expect(version(seen.id)).toBe('8');
+    expect(version(control.id)).toBe('8');
+    // the same Contact and point always read the same id (single read and list), another Contact reads another one
+    expect(await pointOf(callers.mainClient, ids.visibleLater as string)).toEqual(seen);
+    const list = await fetch(`${api.base}/v1/contacts?limit=200`, callers.owner);
+    const page = (await list.json()) as { data: { id: string; contact_points: Point[] }[] };
+    const mine = page.data.find((c) => c.id === ids.visibleLater)?.contact_points[0];
+    const theirs = page.data.find((c) => c.id === ids.hiddenFirst)?.contact_points[0];
+    expect(mine?.id).toBe(seen.id);
+    expect(theirs?.id).not.toBe(seen.id);
+    expect(theirs?.id).not.toBe(real);
+  });
+
+  it('a page whose number 66,000 other Contacts share still answers, and says shared only for what the caller sees', async () => {
+    await t.db.withTenant(A.tenantId, async ({ db }) => {
+      const point = await db
+        .insertInto('contact.contact_point')
+        .values({ kind: 'phone', value: BULK })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await sql`insert into contact.contact_point_link (contact_id, contact_point_id, created_at)
+                values (${ids.twoA}::uuid, ${point.id}::uuid, now())`.execute(db);
+      await sql`insert into contact.contact (id, name, location_id, created_at, updated_at)
+                select uuidv7(), 'Bulk ' || g, ${branch}::uuid, now(), now() from generate_series(1, ${BULK_COUNT}::int) g`.execute(
+        db,
+      );
+      await sql`insert into contact.contact_point_link (contact_id, contact_point_id, created_at)
+                select c.id, ${point.id}::uuid, now() from contact.contact c where c.name like 'Bulk %'`.execute(
+        db,
+      );
+    });
+    const bulkOf = async (as: Headers) => {
+      const res = await fetch(`${api.base}/v1/contacts?limit=50`, as);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { data: { id: string; contact_points: Point[] }[] };
+      return body.data.find((c) => c.id === ids.twoA)?.contact_points.find((x) => x.value === BULK)?.shared;
+    };
+    // the treating doctor sees the page (and none of the 66,000 at the branch); the Location person too (main only)
+    expect(await bulkOf(callers.doctor)).toBe(false);
+    expect(await bulkOf(callers.mainPerson)).toBe(false);
+    // the whole clinic sees the first of them
+    expect(await bulkOf(callers.owner)).toBe(true);
+  }, 120_000);
 });
