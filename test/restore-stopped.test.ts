@@ -970,7 +970,7 @@ describe('the connections that only hold history (M12-04)', () => {
     const { id, manifest } = await takeExport(s);
     const filled = [...new Set(EXPORT_SOURCES.flatMap((x) => (x.table ? [x.table] : [])))];
     type Row = { key: string; name: string | null };
-    /** each row by its key, and by its name where it has one */
+    /** each row by its key; the name only makes a failure readable */
     const rowsIn = async (tenantId: string) => {
       const out: Record<string, Row[]> = {};
       for (const table of filled)
@@ -1064,8 +1064,7 @@ describe('the connections that only hold history (M12-04)', () => {
     expect(new Set(freeText.rows.map((r) => r.free_text_default)).size).toBe(
       report.attention.field_default_differs || report.attention.field_default_stricter ? 2 : 1,
     );
-    // no group arrived in part, row by row. A row may be missing only when the new clinic had one of the same name itself (a starter)
-    // An audit row cannot keep its id in a move: the id alone is the key, across all tenants. So the load derives a new one from the new
+    // no group arrived in part: every row of the old clinic is looked for by its key, without an exception for what the new one had
     // clinic and the old id (auditSink), and each old row is looked for by that. Only `tenant.moved_out` is left out: the move itself
     // writes it in the old clinic, after the export
     const auditRows = (
@@ -1079,9 +1078,9 @@ describe('the connections that only hold history (M12-04)', () => {
     const lost = filled
       .filter((table) => !HISTORY.includes(table) && !staysBehind.includes(table))
       .flatMap((table) =>
-        missing(table === 'platform.audit_log' ? auditRows : (before[table] ?? []), moved[table] ?? [])
-          .filter((r) => r.name === null || !own[table]?.some((o) => o.name === r.name))
-          .map((r) => `${table} ${r.key} ${r.name}`),
+        missing(table === 'platform.audit_log' ? auditRows : (before[table] ?? []), moved[table] ?? []).map(
+          (r) => `${table} ${r.key} ${r.name}`,
+        ),
       );
     expect(lost).toEqual([]);
     // the number and the Page came only as the rows that hold the history of the threads and leads: nothing is connected
