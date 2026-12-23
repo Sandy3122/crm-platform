@@ -29,6 +29,7 @@ import {
   manifestDigest,
   readExport,
   requestExport,
+  type WaitingMessages,
 } from '../export/core.ts';
 import { type NotExportedCategory, notExportedIn } from '../export/not-exported.ts';
 import type { Files } from '../files/index.ts';
@@ -36,6 +37,7 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import {
   ADMIN_TIER_PERMISSIONS,
   createAccess,
+  type PermissionCatalogue,
   platformPermissions,
   tenantWideHolders,
 } from '../policy/index.ts';
@@ -365,7 +367,12 @@ export async function freezeTenant(
  */
 export async function exportForOffboarding(
   db: Database,
-  a: OffboardingActor & { adminMembershipId: string; registry: WorkRegistry },
+  a: OffboardingActor & {
+    adminMembershipId: string;
+    registry: WorkRegistry;
+    /** the whole catalogue (the export needs a permission of the conversation module) */
+    permissions: PermissionCatalogue;
+  },
 ): Promise<{ step: 3; exportId: string; repeated: boolean }> {
   checkActor(a);
   if (!isUuid(a.adminMembershipId)) throw new OffboardingRefused('not_export_admin');
@@ -379,11 +386,10 @@ export async function exportForOffboarding(
     if (prior && prior.state !== 'failed') return { step: 3, exportId: id, repeated: true };
   }
   const correlationId = uuidv7();
-  const catalogue = platformPermissions();
   const exportId = await db.withTenant(a.tenantId, async (tx) => {
     const access = createAccess({
       tx,
-      catalogue,
+      catalogue: a.permissions,
       actor: { kind: 'membership', id: a.adminMembershipId },
       clock,
     });
@@ -696,6 +702,27 @@ export async function notInConfirmedExport(
   return notExportedIn(await confirmedExportFormat(db, tenantId, await liveStatus(db, tenantId)));
 }
 
+/** M12-04: what waited unprocessed at the export of this offboarding; from the record once the deletion began. Null: not known. */
+export async function waitingAtConfirmedExport(
+  db: Database,
+  tenantId: string,
+): Promise<WaitingMessages | null> {
+  const { step, exportId } = await liveStatus(db, tenantId);
+  if (step === 5) {
+    const started = await db.withTenant(tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.tenant_offboarding_event')
+        .select('data')
+        .where('action', '=', 'offboarding.deletion_started')
+        .executeTakeFirst(),
+    );
+    return (started?.data as { waiting?: WaitingMessages | null } | undefined)?.waiting ?? null;
+  }
+  if (!exportId) return null;
+  const record = await db.withTenant(tenantId, (tx) => readExport(tx, exportId));
+  return record?.manifest?.waiting ?? null;
+}
+
 /** The codes earlier runs of this deletion recorded as accepted (deleted although the export does not carry them). */
 async function acceptedBefore(db: Database, tenantId: string): Promise<Set<string>> {
   const rows = await db.withTenant(tenantId, (tx) =>
@@ -816,6 +843,7 @@ export async function deleteTenant(
       : undefined;
     if (!exported?.manifest || manifestDigest(exported.manifest as ExportManifest) !== s.receiptSha256)
       throw new OffboardingRefused('checksum_mismatch');
+    const waiting = exported.manifest.waiting ?? null;
     const identities = await identityCandidates(db, a.tenantId);
     await db
       .withProvisioner(a.tenantId, async (tx) => {
@@ -831,7 +859,12 @@ export async function deleteTenant(
           action: 'offboarding.deletion_started',
           operator: a.operator,
           ticket: a.ticket,
-          data: { identities, accepted_not_exported: missing, export_format: exportFormat },
+          data: {
+            identities,
+            accepted_not_exported: missing,
+            export_format: exportFormat,
+            waiting,
+          },
         });
       })
       .catch(asRefusal);

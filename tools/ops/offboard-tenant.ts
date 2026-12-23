@@ -24,11 +24,13 @@
 // one is recorded. Prints codes, ids and counts only. Exit codes: 0 done (or dry run); 2 refused (code only); 1 failed.
 // Runbook: docs/runbooks/offboard-tenant.md.
 import { parseArgs } from 'node:util';
+import { buildPermissionCatalogue } from '../../src/app/compose.ts';
 import { offboardingOutsideSteps, webhookRemovedByHand } from '../../src/app/offboarding.ts';
 import { registerTenantExport } from '../../src/app/tenant-export.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
+import { waitingLine } from '../../src/platform/export/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { listConnections } from '../../src/platform/messaging/index.ts';
@@ -42,6 +44,7 @@ import {
   OffboardingRefused,
   offboardingStatus,
   requestOffboarding,
+  waitingAtConfirmedExport,
 } from '../../src/platform/tenancy/offboarding.ts';
 import { WorkRegistry } from '../../src/platform/work/index.ts';
 
@@ -112,6 +115,7 @@ async function printNotExported(): Promise<void> {
   if (missing.length === 0) return;
   console.log('The export does NOT hold the following, and the deletion removes it for good:');
   for (const c of missing) console.log(`  ${c.code}: ${c.what}`);
+  console.log(`  ${waitingLine(await waitingAtConfirmedExport(db, tenantId))}`);
   console.log('If the clinic agreed to lose it, add --accept-data-not-in-export to the delete command.');
 }
 
@@ -141,7 +145,12 @@ try {
   } else if (command === 'export') {
     const registry = new WorkRegistry();
     registerTenantExport(registry, { db, clock, files: filesFromConfig(config) });
-    const r = await exportForOffboarding(db, { ...actor, adminMembershipId: args.admin as string, registry });
+    const r = await exportForOffboarding(db, {
+      ...actor,
+      adminMembershipId: args.admin as string,
+      registry,
+      permissions: buildPermissionCatalogue(),
+    });
     console.log(`Step 3 recorded: export ${r.exportId}${r.repeated ? ' (already queued)' : ' queued'}.`);
   } else if (command === 'confirm') {
     const r = await confirmReceipt(db, { ...actor, sha256: args.sha256 as string });
