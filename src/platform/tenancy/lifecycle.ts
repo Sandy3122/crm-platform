@@ -26,6 +26,7 @@ import type { LifecycleNoticeKind, Mailer } from '../mail/index.ts';
 import { SEND_KIND } from '../messaging/send.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { connectionGapOpen } from './connection-gap.ts';
 import { lifecycleLock } from './lifecycle-lock.ts';
 
 export { lifecycleLock } from './lifecycle-lock.ts';
@@ -102,13 +103,15 @@ export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
 /**
  * M12-02a. `moved_out`: the clinic's records were moved to another tenant; this one can only be offboarded.
  * `move_unfinished`: the target of a move that holds only a part of the clinic yet; it cannot be opened.
+ * M12-02e, `connection_gap_open`: the old clinic's number or Page was released for this one and nobody confirmed the gap yet.
  */
 export type TransitionRefusal =
   | 'illegal_transition'
   | 'clinic_phone_missing'
   | 'unknown_tenant'
   | 'moved_out'
-  | 'move_unfinished';
+  | 'move_unfinished'
+  | 'connection_gap_open';
 
 export class TransitionRefused extends Error {
   readonly code: TransitionRefusal;
@@ -192,6 +195,10 @@ export async function checkTransition(
   if (held) throw new TransitionRefused(held);
   if (now.state !== row.from.state || now.mode !== row.from.mode)
     throw new TransitionRefused('illegal_transition');
+  // a check of this code only, not of the database: a release that starts at this very moment is not seen (M12-02e). The
+  // release looks at this tenant again right after it wrote its start, so what is left is the time between two statements
+  if (command === 'end_maintenance' && (await db.withTenant(tenantId, connectionGapOpen)))
+    throw new TransitionRefused('connection_gap_open');
   if (command === 'suspend') {
     const phone = await db.withTenant(tenantId, async (tx) =>
       tx.db.selectFrom('platform.tenant').select('clinic_phone').executeTakeFirst(),

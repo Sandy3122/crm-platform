@@ -180,6 +180,10 @@ try {
       console.error(
         'This tenant is the target of a move whose load has not finished: it holds only a part of the clinic. Run the move again until it says Done, or cancel it.',
       );
+    if (e.code === 'connection_gap_open')
+      console.error(
+        'The WhatsApp number or Meta Page of the old clinic was released for this tenant. Finish connect-target, look for the messages of that time, then run confirm-gap (npm run ops:move-connections).',
+      );
     process.exitCode = 2;
   } else throw e;
 } finally {
