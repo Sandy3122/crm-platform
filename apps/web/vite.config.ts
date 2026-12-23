@@ -61,11 +61,11 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          // Small modules (under 1.55 kB before compression: our own helpers, the icons) used by more than one screen
+          // Small modules (under 1.55 kB before compression: our own helpers and the icons) used by two or more screens
           // each had a file of their own, and every file costs its import and export lines. Together they are one file.
-          // Measured (M12-15, gzip): all JavaScript 577.8 -> about 557.5 kB; the start page loads about 7 kB more (242.4
-          // -> 249.8); the webhook page 1 kB more. It is a trade of first load for total size: raise the number and the total
-          // falls more but every screen loads more. The entry file is smaller (138 -> 92 kB).
+          // Measured (M12-15, gzip, size-limit): all JavaScript 577.8 -> 557.8 kB, entry file 137.9 -> 91.4 kB. The price:
+          // the start page's real first load grows by about 7 kB (242.4 -> 249.8), the team page by about 10 kB. A higher
+          // number lowers the total more and makes every first load bigger; a lower one does the reverse. Table: docs/build/TASKS-M12.md (M12-15).
           groups: [{ name: 'small', test: /apps\/web\/src\/|lucide-react/, minShareCount: 2, maxModuleSize: 1550 }],
         },
       },
