@@ -8,7 +8,7 @@
 //       everything, says what it would do and changes nothing. The number is 1 unless given; a reset takes the next one.
 //
 // Safe to repeat, also twice at once: the tenant id follows from the partner and the number. A repeat does only what is
-// missing; a finished sandbox is left alone (exit 0). A clinic is never touched. The partner's code (a-z, 0-9, -), handle and
+// missing; a finished sandbox is left alone (exit 0). It must give the same address and ticket (other_address, other_ticket). A clinic is never touched. The partner's code (a-z, 0-9, -), handle and
 // ticket are short codes, never a person's name or an address. The address is never printed or logged.
 // Exit codes: 0 done, already there, or a clean dry run; 2 refused; 3 INCOMPLETE (run the same command again); 4 FAILED before
 // a tenant was made.
@@ -104,16 +104,16 @@ function causeCode(e: unknown): string {
 const db = new Database(config.db);
 const correlationId = uuidv7();
 const tenantId = sandboxTenantId(partner, number);
+const by = { operator, ticket, correlationId };
 try {
   if (!args.yes) {
     const what = {
       none: 'would make it, with its admin and the made-up records',
       unfinished: 'is there but not finished: would do what is missing',
       finished: 'is there and finished: nothing to do',
-    }[await sandboxState(db, tenantId)];
+    }[await sandboxState(db, keys, tenantId, { adminEmail, by })];
     console.log(`Dry run: sandbox ${partner} ${number}, tenant ${tenantId}: ${what}. Nothing changed.`);
   } else {
-    const by = { operator, ticket, correlationId };
     const out = await createSandbox(db, keys, { partner, number, country, adminEmail, by }, systemClock);
     console.log(`sandbox tenant ${out.tenantId}`);
     console.log(

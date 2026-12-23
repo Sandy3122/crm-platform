@@ -34,13 +34,13 @@ afterAll(async () => {
   await t?.dispose();
 });
 
-const run = (partner: string, more: string[] = []) =>
+const run = (partner: string, more: string[] = [], o: { address?: string; ticket?: string } = {}) =>
   new Promise<{ code: number | null; out: string }>((resolve) => {
     const args = [
       '--operator',
       OPS.operator,
       '--ticket',
-      OPS.ticket,
+      o.ticket ?? OPS.ticket,
       '--partner',
       partner,
       '--country',
@@ -69,7 +69,7 @@ const run = (partner: string, more: string[] = []) =>
       expect(out).not.toContain(PARTNER_ADDRESS);
       resolve({ code, out });
     });
-    p.stdin.end(`${PARTNER_ADDRESS}\n`);
+    p.stdin.end(`${o.address ?? PARTNER_ADDRESS}\n`);
   });
 /** everything a run makes, counted as the superuser */
 const made = async (id: string) =>
@@ -100,6 +100,24 @@ describe('ops:create-sandbox', () => {
     expect(again.out).toContain('already finished');
     expect(await made(id)).toEqual(WHOLE);
 
+    // another address or ticket is refused, in the dry run too, and nothing changes; the address itself is stored nowhere
+    for (const more of [[], ['--yes']])
+      for (const [o, code] of [
+        [{ address: 'someone.else@example.invalid' }, 'other_address'],
+        [{ ticket: 'OPS-9999' }, 'other_ticket'],
+      ] as const) {
+        const r = await run('partner-a', more, o);
+        expect(r.code, r.out).toBe(2);
+        expect(r.out).toContain(code);
+      }
+    expect(await made(id)).toEqual(WHOLE);
+    const row = await root.query(
+      `select data::text as d from platform.audit_log where tenant_id = $1 and action = 'tenant.provisioned'`,
+      [id],
+    );
+    expect(row.rows[0].d).toMatch(/"admin_digest": ?"[0-9a-f]{64}"/);
+    expect(row.rows[0].d).not.toContain('@');
+
     // a reset: the old one is offboarded (and refused from then on), the partner gets the next number
     const actor = { tenantId: id, ...OPS };
     await requestOffboarding(t.db, actor);
@@ -121,6 +139,15 @@ describe('ops:create-sandbox', () => {
     for (const r of both) expect([0, 3], r.out).toContain(r.code);
     expect((await run('partner-b', ['--yes'])).code).toBe(0);
     expect(await made(sandboxTenantId('partner-b', 1))).toEqual(WHOLE);
+  }, 120_000);
+
+  it('two runs at once for two addresses: one admin, and the other run is refused', async () => {
+    const both = await Promise.all([
+      run('partner-e', ['--yes']),
+      run('partner-e', ['--yes'], { address: 'someone.else@example.invalid' }),
+    ]);
+    expect(both.map((r) => r.code).sort(), both.map((r) => r.out).join()).toEqual([0, 2]);
+    expect(await made(sandboxTenantId('partner-e', 1))).toEqual(WHOLE);
   }, 120_000);
 
   it('finishes a sandbox whose run stopped right after the tenant was made', async () => {

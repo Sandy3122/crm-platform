@@ -3,20 +3,21 @@
 //
 // It can be repeated. The tenant id is computed from the partner's code and the number, so a second run, or two at once,
 // finds the tenant instead of making another. A repeat does only what is missing; the loaded records are the last step, so
-// once they are there nothing is done at all. A tenant with that id that is not a sandbox is never touched.
+// once they are there nothing is done at all. A repeat must name the same address and ticket. A tenant with that id that is not a sandbox is never touched.
 import { audit } from '../platform/audit/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
-import { type Database, sql } from '../platform/db/index.ts';
-import type { IdentityKeys } from '../platform/identity/index.ts';
+import { type Database, sql, type TenantTx } from '../platform/db/index.ts';
+import { addressDigest, type IdentityKeys } from '../platform/identity/index.ts';
 import { TENANT_ADMIN_ROLE } from '../platform/policy/index.ts';
+import { provisionTenant } from '../platform/tenancy/index.ts';
 import { sandboxTenantId } from '../platform/tenancy/sandbox-id.ts';
 import {
   checkBy,
+  ensureEmailAdmin,
   finishTenant,
   type ProvisionedBy,
   ProvisioningIncomplete,
   ProvisioningRefused,
-  provisionTenantForEmailAdmin,
   resumeTenantForEmailAdmin,
 } from './provision.ts';
 import { loadSandboxData, SANDBOX_DATA_LOADED, SandboxDataRefused } from './sandbox-data.ts';
@@ -31,8 +32,32 @@ export interface SandboxInput {
 
 export type SandboxState = 'none' | 'unfinished' | 'finished';
 
-/** Where the sandbox stands. Throws ProvisioningRefused for a clinic with that id, and for a sandbox that has ended. */
-export async function sandboxState(db: Database, tenantId: string): Promise<SandboxState> {
+/** What the first run was given and every repeat must give again. The address is kept as a keyed digest only. */
+type Claim = Pick<SandboxInput, 'adminEmail' | 'by'>;
+const digestOf = (keys: IdentityKeys, tenantId: string, c: Claim): string =>
+  addressDigest(keys, `sandbox_admin:${tenantId}`, c.adminEmail);
+
+function sameClaim(data: unknown, digest: string, ticket: string): void {
+  const d = data as { ticket?: unknown; admin_digest?: unknown };
+  if (d.ticket !== ticket)
+    throw new ProvisioningRefused('other_ticket', 'that sandbox was made for another ticket: give that one');
+  if (d.admin_digest !== digest)
+    throw new ProvisioningRefused(
+      'other_address',
+      'that sandbox was made for another e-mail address: give that one, or add the person on the Team screen',
+    );
+}
+
+/**
+ * Where the sandbox stands. Throws ProvisioningRefused for a clinic with that id, for a sandbox that has ended, and for one
+ * that was made for another address or ticket.
+ */
+export async function sandboxState(
+  db: Database,
+  keys: IdentityKeys,
+  tenantId: string,
+  claim: Claim,
+): Promise<SandboxState> {
   // as the provisioning role: its own row only, and nothing of the tenant's data
   const row = await db.withProvisioner(tenantId, (tx) =>
     tx.db
@@ -49,8 +74,18 @@ export async function sandboxState(db: Database, tenantId: string): Promise<Sand
       'sandbox_ended',
       'that sandbox is suspended, being offboarded or deleted: use the next --number for a new one',
     );
-  return (await readInside(db, tenantId)).loaded ? 'finished' : 'unfinished';
+  const inside = await readInside(db, tenantId);
+  if (inside.made) sameClaim(inside.made.data, digestOf(keys, tenantId, claim), claim.by.ticket);
+  return inside.loaded ? 'finished' : 'unfinished';
 }
+
+const madeRow = (tx: TenantTx) =>
+  tx.db
+    .selectFrom('platform.audit_log')
+    .select('data')
+    .where('action', '=', 'tenant.provisioned')
+    .limit(1)
+    .executeTakeFirst();
 
 const readInside = (db: Database, tenantId: string) =>
   db.withTenant(tenantId, async (tx) => {
@@ -71,22 +106,24 @@ const readInside = (db: Database, tenantId: string) =>
       .orderBy('a.membership_id')
       .limit(1)
       .executeTakeFirst();
-    return { loaded: loaded !== undefined, admin: admin?.membership_id };
+    return {
+      loaded: loaded !== undefined,
+      admin: admin?.membership_id ?? undefined,
+      made: await madeRow(tx),
+    };
   });
 
-/** A run that stopped between the tenant and its audit row left none, and the repair of the admin asks for it. */
-const ensureProvisionedRow = (db: Database, tenantId: string, by: ProvisionedBy): Promise<void> =>
+/**
+ * Writes `tenant.provisioned` once, before any admin is added; whoever comes second (a repeat, or a run at the same moment)
+ * must have been given the same ticket and address. So a run that stopped anywhere can be finished, and by nobody else.
+ */
+const claimSandbox = (db: Database, tenantId: string, digest: string, by: ProvisionedBy): Promise<void> =>
   db.withTenant(tenantId, async (tx) => {
     await sql`select pg_advisory_xact_lock(hashtextextended(${`sandbox-made:${tenantId}`}, 0))`.execute(
       tx.db,
     );
-    const there = await tx.db
-      .selectFrom('platform.audit_log')
-      .select('id')
-      .where('action', '=', 'tenant.provisioned')
-      .limit(1)
-      .executeTakeFirst();
-    if (there) return;
+    const there = await madeRow(tx);
+    if (there) return sameClaim(there.data, digest, by.ticket);
     await audit(tx, {
       actorType: 'operator',
       actorId: null,
@@ -94,40 +131,27 @@ const ensureProvisionedRow = (db: Database, tenantId: string, by: ProvisionedBy)
       entityType: 'tenant',
       entityId: tenantId,
       correlationId: by.correlationId,
-      data: { operator: by.operator, ticket: by.ticket },
+      data: { operator: by.operator, ticket: by.ticket, admin_digest: digest },
     });
   });
 
-async function makeTenant(
-  db: Database,
-  keys: IdentityKeys,
-  tenantId: string,
-  i: SandboxInput,
-  clock: Clock,
-): Promise<string | undefined> {
+/** The tenant and its first rows, in one transaction. False: a run at the same moment was faster. */
+async function makeTenant(db: Database, tenantId: string, i: SandboxInput, clock: Clock): Promise<boolean> {
   try {
-    const name = `Sandbox ${i.partner} ${i.number}`;
-    const made = await provisionTenantForEmailAdmin(
+    await provisionTenant(
       db,
-      keys,
       {
-        tenant: {
-          name,
-          countryCode: i.country,
-          locations: [{ name: 'Sample Clinic', countryCode: i.country }],
-          tenantId,
-          kind: 'sandbox',
-        },
-        adminEmail: i.adminEmail,
-        by: i.by,
+        tenantId,
+        kind: 'sandbox',
+        name: `Sandbox ${i.partner} ${i.number}`,
+        countryCode: i.country,
+        locations: [{ name: 'Sample Clinic', countryCode: i.country }],
       },
       clock,
     );
-    return made.adminMembershipId;
+    return true;
   } catch (e) {
-    // another run of the same command was faster by a moment: go on as a repeat
-    if ((e as { code?: string }).code === '23505' && (await sandboxState(db, tenantId)) !== 'none')
-      return undefined;
+    if ((e as { code?: string }).code === '23505') return false;
     throw e;
   }
 }
@@ -161,17 +185,18 @@ export async function createSandbox(
 ): Promise<{ tenantId: string; made: boolean }> {
   checkBy(i.by);
   const tenantId = sandboxTenantId(i.partner, i.number);
-  const state = await sandboxState(db, tenantId);
+  const state = await sandboxState(db, keys, tenantId, i);
   if (state === 'finished') return { tenantId, made: false };
-  let admin = state === 'none' ? await makeTenant(db, keys, tenantId, i, clock) : undefined;
+  const mine = state === 'none' && (await makeTenant(db, tenantId, i, clock));
+  // the faster run may have been for a clinic, or have ended meanwhile: asked again before anything is written
+  if (!mine) await sandboxState(db, keys, tenantId, i);
   try {
-    if (admin === undefined) {
-      await ensureProvisionedRow(db, tenantId, i.by);
-      admin = (await readInside(db, tenantId)).admin ?? undefined;
-      // the rules of `create-tenant --resume` hold: no person removed from the sandbox is brought back
-      if (admin === undefined) admin = await repairAdmin(db, keys, tenantId, i);
-      else await finishTenant(db, { tenantId, adminMembershipId: admin }, clock);
-    }
+    await claimSandbox(db, tenantId, digestOf(keys, tenantId, i), i.by);
+    let admin = (await readInside(db, tenantId)).admin;
+    if (admin !== undefined) await finishTenant(db, { tenantId, adminMembershipId: admin }, clock);
+    else if (mine) admin = await ensureEmailAdmin(db, keys, { tenantId, adminEmail: i.adminEmail }, clock);
+    // the rules of `create-tenant --resume` hold: no person removed from the sandbox is brought back
+    else admin = await repairAdmin(db, keys, tenantId, i);
     const currency = i.country === 'IN' ? 'INR' : 'AED';
     await loadSandboxData({ db, clock }, { tenantId, membershipId: admin, currency });
     return { tenantId, made: true };
