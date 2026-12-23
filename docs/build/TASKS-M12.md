@@ -867,7 +867,7 @@ Choices made while building:
 - An attempt of 5 seconds or more, also a success, leaves its endpoint one request at a time for 10 minutes. (L "two clinics with
   three slow receivers each")
 - 429, 502, 503 and 504 only slow the endpoint down, as PADR-050 says, and never make it `failing`. But when it gives nothing else for the
-  whole retry period (a delivery used its ten attempts, or 3 days without a success), it is `paused` and told like any other. A
+  whole retry period (a delivery used its ten attempts, or 3 days without a success; 91 hours since M12-14), it is `paused` and told like any other. A
   `Retry-After` shorter than the attempt's own wait is raised to it, up to a minute. (R "answers that ask to slow down")
 - Time in which nothing could be tried moves the start of the 3 days. It is measured at the next request, under the endpoint's row
   lock, so it does not matter which work item wakes first. (R "a hold of more than 3 days")
@@ -875,7 +875,7 @@ Choices made while building:
   is not counted and the next turn decides. (R "asked again just before the request")
 - Per endpoint 5 requests a second, 10 in one go. Attempts after 5 s, 5 min, 30 min, 2, 5, 10, 14, 20 and 24 h, each up to 20 %
   earlier or later: 10 attempts in about 76 h.
-- A failing endpoint gets one request at a time, with a pause of 10 s that doubles up to 5 min. `paused`: failing for 72 h, or
+- A failing endpoint gets one request at a time, with a pause of 10 s that doubles up to 5 min. `paused`: failing for 72 h (91 h since M12-14), or
   a delivery used up its attempts and nothing else arrived in that time. `Retry-After` counts up to 3 days.
 - One change that a receiver refuses for ever while it takes others ends `dead` with its own notice (at most one a day per endpoint);
   the endpoint stays healthy.
@@ -906,18 +906,48 @@ Note for M12-14: enable again must set `state`, `consecutive_failures`, `failing
 replay sets `attempts` to 0 and wakes too. A ping has no entry: `prepareDelivery` needs a branch for it, today it would end `entry_gone`.
 
 ## M12-14 Webhook history, replay, test ping, enable again
-Status: todo · Depends on: M12-13 · Migration: no · Decisions: PADR-050
+Status: in review (Claude Code; branch `m12-14-webhook-history-replay`; no migration; all 4 criteria) · Depends on: M12-13 · Migration: no · Decisions: PADR-050
 Steps: routes for state with recent deliveries (time, code, duration), replay of dead deliveries within the 30 feed days, a test
 ping, and enable again after pause or 410; a slow-endpoint value (95th percentile) in the state.
 Note from M12-12b: `platform.webhook_delivery` keeps the number of attempts and the last attempt (time, code, duration), not each
 attempt (PADR-099).
 The purge deletes the deliveries first, then the rows of deleted endpoints; an endpoint that still has a key is skipped until the key
 sweep is done with it (foreign keys).
-- [ ] Replay sends the same `webhook-id` and works once per request; a delivery past 30 days is refused.
-- [ ] The ping is signed like a real one, is rate limited and cannot reach a private address.
-- [ ] Each route: works with `webhooks.manage`, refused without it, 404 for another tenant.
-- [ ] Old delivery rows are purged with the feed window.
+Tests: H = `test/webhook-history.test.ts`, C = `test/webhook-clock-purge.test.ts`.
+- [x] Replay sends the same `webhook-id` and works once per request; a delivery past 30 days is refused. (H "replay")
+- [x] The ping is signed like a real one, is rate limited and cannot reach a private address. (H "ping")
+- [x] Each route: works with `webhooks.manage`, refused without it, 404 for another tenant. (H "who may, on every route")
+- [x] Old delivery rows are purged with the feed window. (C "the purge")
 Reviewers: isolation-auditor.
+
+Routes, all under `/v1/webhook-endpoints/{id}`: `health`, `deliveries`, `deliveries/{delivery_id}`, `deliveries/{delivery_id}/replay`, `ping`,
+`enable`. New paths and new schemas only; `api/oasdiff-ignore.txt` is unchanged.
+
+Handed over from the review of M12-13, and what was done:
+- **A receiver that always asks to wait** was never paused at a busy clinic. **A `Retry-After` of 3 days** used up the whole time by
+  itself. One rule answers both: an endpoint is paused when nothing was taken for as long as ten attempts can take at most, 91
+  hours (76 h and 20 %), for every kind of failure. Waits that were asked for count, holds of the clinic do not. So 3 days, the longest wait we follow,
+  leave 19 hours of ordinary attempts. The hand-over asked for the age of the oldest waiting delivery; the time since the first failure
+  is used, because a delivery's age also holds maintenance, and a replayed one is old from the start. (C "a receiver that asks to wait")
+- **The start of the failing time stayed after a dropped delivery.** It now stands only while a delivery that was tried and failed is still owed; it moves
+  to the oldest one that is left, or ends. A new address clears it too. (C "the start of the failing time")
+- **The purge** is its own daily work kind, `platform.webhook_purge`: finished deliveries older than 30 days, then rows of endpoints deleted
+  30 days ago that have no delivery and no key. Nothing stays for ever. (C "a deleted endpoint")
+- **Only the last attempt is kept**: said in the contract for the tag, the list and the schema.
+
+Choices made while building:
+- A replay is for one delivery. There is no "replay all": after a long gap the feed is the way back (PADR-050). A replay that is already on its way is
+  answered as it is, so asking twice sends once. It goes behind what is due. 60 a minute per endpoint, 120 per tenant.
+- A ping is a delivery row of kind `ping` and takes the same way out. It is tried once, says nothing about the endpoint's health (also a 410), and only a
+  `Retry-After` is followed. One at a time per endpoint; 6 a minute per endpoint, 20 per tenant.
+- These limits are counted in memory per copy of the API, like all others.
+- `paused` and `disabled` refuse replay and ping (400 `endpoint_paused`, `endpoint_disabled`): turn it on first. No new problem codes.
+- The history shows no record id. The type (`contact.updated`) is shown only once a request went out: before that nobody has asked
+  whether the client may know of the change.
+- Enable needs `If-Match` and no second factor: the address and the key stay as they were.
+
+Limits: a filter on a state that is rare reads through the endpoint's 30 days of rows (no index for it). On an endpoint with a long queue a ping
+waits its turn. PADR-050's slow-endpoint **notice** is not built: only the value is shown.
 
 ## M12-15 Settings screen: webhooks and service-client usage
 Status: todo · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070

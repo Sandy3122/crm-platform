@@ -3243,6 +3243,13 @@ Points 6 to 8 were added on 2026-12-23 in M12-13. They are built, and they are *
 8. **A slow success counts.** An answer after 5 seconds or more leaves that endpoint one request at a time for 10 minutes. It is no
    failure and causes no notice (PADR-050: "a slow 200 never counts as a failure").
 
+Points 9 and 10 were added on 2026-12-23 in M12-14. They are built, and they are **proposals too: the owner has not answered them**.
+
+9. **An endpoint is paused after at most 91 hours without a success** (PADR-050: "the whole retry period, about 3 days"). 91 hours is the longest
+   the ten attempts can take. A wait the receiver asked for counts; maintenance and suspension do not.
+10. **A replay is asked for one delivery at a time, and a test ping is tried once** and changes nothing in the endpoint's health. Both have limits per
+    endpoint and per tenant.
+
 ### Problem/Context
 PADR-043 and PADR-050 leave open whose rights decide what an endpoint is told, which signature id is used, and which ports are allowed.
 PADR-044 asks for a sandbox, and PADR-060 allows one production deployment. Once a record is erased or merged, its Location
@@ -3261,6 +3268,9 @@ can no longer be read, so a strict reading of PADR-043 would never tell a Locati
   thousands of items in the queue that every pool reads, and the limit of two per endpoint would need its own lock.
 - **4 places (point 7).** Not chosen: two endpoints that hang would take all of them for 15 seconds. More than 8 waits for a measurement.
 - **Only failures count (point 8).** Not chosen: a receiver that always answers after 14 seconds would hold two places for ever.
+- **72 hours, and waits that were asked for left out (point 9).** Not chosen: a receiver that asks to wait every time would never be paused, and one
+  that asked for 3 days once would be paused at its first failure after it.
+- **Replay everything that is dead (point 10).** Not chosen: the feed gives the same changes in one read, without thousands of requests.
 - **Gone records to tenant-wide clients only.** Follows PADR-043 to the letter. Not chosen: a partner limited to a Location would keep
   data of an erased person for good.
 
@@ -3300,4 +3310,4 @@ PADR-043 (05c:220-250); PADR-044 (05c:252-277) with PADR-092 (§26); PADR-050 (0
 `docs/build/TASKS-M12.md` (owner decisions 2 to 5 and 14; "Needs the owner's yes"); Standard Webhooks, `spec/standard-webhooks.md`
 (github.com/standard-webhooks/standard-webhooks, last changed 2026-11-18); `src/platform/egress`; branch
 `m12-11-feed-visibility`, `src/platform/feed/visibility.ts`; for points 6 to 8 PADR-049 (05d:9-41), `src/platform/webhooks/turn.ts`,
-`test/webhook-slow-receiver.test.ts`.
+`test/webhook-slow-receiver.test.ts`; for points 9 and 10 `src/platform/webhooks/outcome.ts`, `history.ts`, `test/webhook-clock-purge.test.ts`.
