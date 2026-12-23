@@ -586,7 +586,7 @@ export interface paths {
         put?: never;
         /**
          * Create a Contact
-         * @description Needs `contacts.manage` (for the Location, if one is given). Phones are read in the Location's phone country (or with a +country code) and stored as E.164; an invalid number is 400. A phone or e-mail already used by another Contact is linked, not duplicated (it then shows as `shared`).
+         * @description Needs `contacts.manage` (for the Location, if one is given). Phones are read in the Location's phone country (or with a +country code) and stored as E.164; an invalid number is 400. A phone or e-mail already used by another Contact is linked, not duplicated (it then shows as `shared` if you may see that Contact).
          */
         post: operations["createContact"];
         delete?: never;
@@ -6436,7 +6436,7 @@ export interface components {
             /** @description A phone written the way people write it in the Contact's Location country. */
             display: string;
             primary: boolean;
-            /** @description More than one active Contact uses this point (worked out, never stored). It can change through another Contact, and then this Contact gets no entry in the change feed. */
+            /** @description Another active Contact that you may see uses this point (worked out, never stored). A Contact on hold or outside your Locations never counts. It can change through another Contact, and then this Contact gets no entry in the change feed. */
             shared: boolean;
         };
         Contact: {
