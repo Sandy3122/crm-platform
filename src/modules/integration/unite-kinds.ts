@@ -31,6 +31,8 @@ export interface UniteKindOptions {
   hosts?: { sandboxUrl?: string | undefined; productionUrl?: string | undefined } | undefined;
   /** the erasure fingerprint keys: an erased person's phone on an unmatched appointment creates nothing (PADR-042) */
   keys?: FingerprintKeys | undefined;
+  /** the workflow engine's `followBooking`; needed by the first polls after a restore (M12-02b) */
+  followBooking?: Parameters<typeof createUniteSyncApplier>[0]['followBooking'];
   /** ops alerts: the worker passes the logger and counter backed implementation; the API process needs none */
   alerts?: (UniteAlerts & WatchAlerts) | undefined;
   /** the gap between two calls of one connection; default 500 ms (two a second, PADR-022); tests may set 0 */
@@ -50,12 +52,13 @@ export interface UniteKindOptions {
     | undefined;
 }
 
-export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions): void {
-  // M12-19: in a partner's sandbox none of them runs, so no Unite client is ever built for one
-  const register = (kind: WorkKind) => registry.register(outsideKind(kind));
+/** The Unite client of a connection, from the secret store and the configured hosts; `UniteNotConfigured` without them. */
+export function uniteClients(
+  o: Pick<UniteKindOptions, 'clock' | 'secrets' | 'hosts' | 'pacerGapMs' | 'fetch'>,
+): (conn: UniteConnectionRef) => UniteApi {
   // one client per connection and credential reference: it keeps its token between polls (a token lives 240 minutes)
   const clients = new Map<string, UniteApi>();
-  const apiFor = (conn: UniteConnectionRef): UniteApi => {
+  return (conn) => {
     const baseUrl = conn.environment === 'sandbox' ? o.hosts?.sandboxUrl : o.hosts?.productionUrl;
     if (!o.secrets || !baseUrl) throw new UniteNotConfigured();
     const key = `${conn.id}:${conn.credentialRef}:${baseUrl}`;
@@ -76,6 +79,12 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
     }
     return api;
   };
+}
+
+export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions): void {
+  // M12-19: in a partner's sandbox none of them runs, so no Unite client is ever built for one
+  const register = (kind: WorkKind) => registry.register(outsideKind(kind));
+  const apiFor = uniteClients(o);
   register(
     unitePollKind({
       clock: o.clock,
@@ -90,6 +99,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
         bus: o.bus,
         ...(o.onAttention ? { onAttention: o.onAttention } : {}),
         ...(o.keys ? { keys: o.keys } : {}),
+        ...(o.followBooking ? { followBooking: o.followBooking } : {}),
       }),
     }),
   );

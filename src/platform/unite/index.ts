@@ -15,6 +15,7 @@ export {
 } from './adapter.ts';
 export type { UniteApi } from './api.ts';
 export { readBothLists } from './api.ts';
+export { comparableMobile } from './erased-mobile.ts';
 export {
   createUniteHttpApi,
   localToWire,

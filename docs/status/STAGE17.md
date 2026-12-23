@@ -1183,3 +1183,12 @@ Owner decisions recorded:
     webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner records
     the result. Three choices are proposed in PADR-099, points 6 to 8; the owner has not answered them. Not proven here: a real receiver on
     the internet, and the load of many clinics (no task plans that yet).
+109. **M12-02b done 2026-12-23 (branch `m12-02b-unite-read-before-reopen`, no migration; last look of the reviewers before the merge).** `ops:restore-tenant --
+    read-unite` reads Unite once per connected Location while the clinic is in maintenance, corrects what changed since the export
+    with origin `restore` (no event, no automation, no message) and prints the visits it changed for staff. A read that cannot be
+    trusted changes nothing. A visit Unite moved takes its waiting reminder along. After the reviews: a clinic reopened without
+    the read, or a Location it could not read, is corrected quietly by its first polls, so no patient hears a cancellation twice;
+    `unite-changes` prints the staff list at any time. In a move only the erased people this read sees are recognised in the new
+    clinic; the rest is the new task M12-02f. **Go-live: no real
+    move before M12-02f is merged.** What a quiet poll changed is also an attention item in the app.
+    Two lines were added to `api/oasdiff-ignore.txt` for its new optional answer field `after_restore`; the owner was not asked separately.

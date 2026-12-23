@@ -67,6 +67,18 @@ export type RestoreRefusal =
   | 'target_opened'
   /** M12-02a, cancel: the offboarding of the source has begun */
   | 'offboarding_started'
+  /** M12-02b, the Unite read: the target of a move whose load has not finished */
+  | 'move_unfinished'
+  /** M12-02b: the tenant this one names as its source is not marked as moved to it */
+  | 'not_the_source'
+  /** M12-02b: no such unfinished run in this stay in maintenance: nothing to give up */
+  | 'run_not_found'
+  /** M12-02b: a load into this tenant is running, or stopped before its end */
+  | 'restore_unfinished'
+  /** M12-02b: no erasure fingerprint key here, so an erased person could not be told from a new patient */
+  | 'erasure_key_missing'
+  /** M12-02b: the tenant was reopened, or something was restored, while Unite was being read */
+  | 'changed_meanwhile'
   /** a move loaded a row of a record the source erased while the move ran: the marker is not set (PADR-029) */
   | 'source_erased_during_move'
   /** the database refused a batch (another unique key, a reference, a check): the SQLSTATE and the entity code only */

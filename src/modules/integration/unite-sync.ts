@@ -11,6 +11,8 @@
 //
 // First load (`input.firstLoad`): change entries with origin `import` and NO business events, so no confirmation or
 // reminder trigger fires for appointments that already existed (PADR-079). Later polls use origin `sync` with events.
+// The read before a restored clinic reopens (`input.restore`, M12-02b): origin `restore`, no events, no automatic link between a
+// cancelled and a new visit (everything it finds is found at once, so "within 30 minutes" says nothing: staff decide).
 // Nothing here logs: the audit rows and change entries carry ids, versions and codes only.
 import { audit } from '../../platform/audit/index.ts';
 import { linkRebooking } from '../../platform/booking/commands.ts';
@@ -26,10 +28,11 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { uuidv7 } from '../../platform/ids.ts';
-import { normalizePhone } from '../../platform/locale/index.ts';
+import { enqueueRollupRebuild } from '../../platform/reporting/index.ts';
 import { type FingerprintKeys, isErasedValue } from '../../platform/retention/index.ts';
 import {
   type ApplyInput,
+  comparableMobile,
   fingerprint,
   mapUniteStatus,
   parseZonedTime,
@@ -89,6 +92,12 @@ export interface UniteSyncDeps {
    * nothing. Left out (no root key configured), the check is skipped and today's behaviour stays (fail open).
    */
   keys?: FingerprintKeys | undefined;
+  /**
+   * The workflow engine's `followBooking` (M12-02b): with origin `restore` there is no event, so the runs that already wait about a
+   * changed visit are moved to its new time here. Left out, such an apply fails (nothing is written): a reminder left at
+   * the old time of a visit moved earlier would come too late.
+   */
+  followBooking?: ((tx: TenantTx, bookingId: string, correlationId: string) => Promise<void>) | undefined;
 }
 
 const mapStatus = (
@@ -127,23 +136,35 @@ class Applier {
   readonly #tx: TenantTx;
   readonly #deps: UniteSyncDeps;
   readonly #in: ApplyInput;
-  readonly #correlationId = uuidv7();
-  readonly #origin: 'import' | 'sync';
+  readonly #correlationId: string;
+  readonly #origin: 'import' | 'sync' | 'restore';
   readonly #doctors = new Map<string, string>();
   readonly #visitTypes = new Map<string, string | null>();
   #fallbackServiceId = '';
+  /** the bookings this run made or changed */
+  readonly #written: { id: string; appointmentId: string; what: 'new' | 'changed' }[] = [];
 
   constructor(tx: TenantTx, deps: UniteSyncDeps, input: ApplyInput) {
     this.#tx = tx;
     this.#deps = deps;
     this.#in = input;
-    this.#origin = input.firstLoad ? 'import' : 'sync';
+    this.#correlationId = input.restore?.correlationId ?? uuidv7();
+    this.#origin = input.restore ? 'restore' : input.firstLoad ? 'import' : 'sync';
   }
 
   get #events() {
-    return this.#in.firstLoad
-      ? undefined
-      : { bus: this.#deps.bus, origin: 'sync' as const, correlationId: this.#correlationId };
+    return this.#origin === 'sync'
+      ? { bus: this.#deps.bus, origin: 'sync' as const, correlationId: this.#correlationId }
+      : undefined;
+  }
+
+  /** for the attention queue: its feed entries carry `restore` when the restore's read writes them */
+  get #attentionDeps() {
+    return {
+      clock: this.#deps.clock,
+      registry: this.#deps.registry,
+      origin: this.#origin === 'restore' ? ('restore' as const) : ('sync' as const),
+    };
   }
 
   async #loadMaps(): Promise<void> {
@@ -218,7 +239,7 @@ class Applier {
     );
     await resolveAttentionFor(
       this.#tx,
-      this.#deps,
+      this.#attentionDeps,
       {
         connectionId: connection.id,
         appointmentIds: back.map((l) => l.appointmentId),
@@ -229,6 +250,40 @@ class Applier {
     );
 
     for (const l of change.missing) await this.#missing(l);
+    if (this.#in.restore) await this.#followWithoutEvents();
+  }
+
+  /** What the events would have done besides messages: waiting runs follow a changed visit, and the reports are rebuilt. */
+  async #followWithoutEvents(): Promise<void> {
+    const { added, changed } = this.#in.change;
+    if (added.length + changed.length === 0) return;
+    const follow = this.#deps.followBooking;
+    if (!follow) throw new Error('unite applier: followBooking is needed for an apply with origin restore');
+    for (const w of this.#written.filter((x) => x.what === 'changed').sort((a, b) => (a.id < b.id ? -1 : 1)))
+      await follow(this.#tx, w.id, this.#correlationId);
+    if (this.#in.restore?.tellStaff) for (const w of this.#written) await this.#tellStaff(w);
+    await enqueueRollupRebuild(this.#tx, this.#deps.registry, this.#deps.clock, 'all', this.#correlationId);
+  }
+
+  /**
+   * A quiet poll after a reopening: nobody was told of this change, and no reminder was set up for a new visit. The kind is the
+   * existing one for "here and in Unite are not the same, look at it" (it holds no reminder back and cancels nothing);
+   * `after_restore` in its audit row is what the queue shows staff.
+   */
+  async #tellStaff(w: { id: string; appointmentId: string; what: 'new' | 'changed' }): Promise<void> {
+    await openAttention(
+      this.#tx,
+      this.#attentionDeps,
+      {
+        connectionId: this.#in.connection.id,
+        locationId: this.#in.locationId,
+        kind: 'operation_conflict',
+        appointmentId: w.appointmentId,
+        bookingId: w.id,
+      },
+      this.#correlationId,
+      w.what,
+    );
   }
 
   /**
@@ -259,7 +314,7 @@ class Applier {
       const due = new Date(Math.max(this.#in.now.getTime(), new Date(b.starts_at).getTime() - 60 * 60_000));
       await openAttention(
         this.#tx,
-        this.#deps,
+        this.#attentionDeps,
         { ...base, kind: 'missing', dueAt: due },
         this.#correlationId,
       );
@@ -273,6 +328,8 @@ class Applier {
         data: {},
       });
     } else if (
+      // the restore's read may run twice within minutes: that is no second absence
+      !this.#in.restore &&
       l.syncState === 'missing_in_external' &&
       (this.#in.window === 'nightly' || this.#in.window === 'sweep')
     ) {
@@ -282,7 +339,12 @@ class Applier {
         .set((eb) => ({ version: eb('version', '+', 1) }))
         .where('id', '=', l.linkId)
         .execute();
-      await openAttention(this.#tx, this.#deps, { ...base, kind: 'needs_attention' }, this.#correlationId);
+      await openAttention(
+        this.#tx,
+        this.#attentionDeps,
+        { ...base, kind: 'needs_attention' },
+        this.#correlationId,
+      );
     }
   }
 
@@ -309,7 +371,7 @@ class Applier {
       ...(bookingId ? { bookingId } : {}),
       ...extra,
     };
-    await openAttention(this.#tx, this.#deps, item, this.#correlationId);
+    await openAttention(this.#tx, this.#attentionDeps, item, this.#correlationId);
     await this.#deps.onAttention?.(this.#tx, item);
   }
 
@@ -370,15 +432,13 @@ class Applier {
    */
   async #isErasedMobile(a: UniteAppointment): Promise<boolean> {
     const keys = this.#deps.keys;
-    const mobile = a.PatientMobile.trim();
-    if (!keys || mobile.length === 0) return false;
+    if (!keys) return false;
     const loc = await this.#tx.db
       .selectFrom('platform.location')
       .select('phone_country')
       .where('id', '=', this.#in.locationId)
       .executeTakeFirst();
-    const country = loc?.phone_country ?? (mobile.startsWith('+') ? 'AE' : '');
-    const phone = normalizePhone(mobile, country)?.e164;
+    const phone = comparableMobile(a.PatientMobile, loc?.phone_country);
     return phone !== undefined && (await isErasedValue(this.#tx, keys, 'phone', phone));
   }
 
@@ -446,10 +506,9 @@ class Applier {
       clock: this.#deps.clock,
       registry: this.#deps.registry,
       actor: { actorType: 'system', actorId: null, correlationId: this.#correlationId },
-      // A Contact's own origin can only be one that emits (`ContactCtx.origin` is `Origin`, which has no `import`),
-      // so the first load is kept apart HERE instead: M6-22 publishes `contact.created` on a later sync only, so a
-      // welcome workflow never fires for the whole back catalogue the first load brings in.
-      origin: 'sync',
+      // The first load is kept apart by `events`: M6-22 publishes `contact.created` on a later sync only, so a welcome
+      // workflow never fires for the whole back catalogue the first load brings in.
+      origin: this.#origin === 'restore' ? 'restore' : 'sync',
       ...(this.#origin === 'sync' ? { events: { bus: this.#deps.bus } } : {}),
     };
     const contactId = await this.#contactFor(a, cctx);
@@ -488,6 +547,7 @@ class Applier {
       })
       .execute();
     await this.#record(made.bookingId, made.version, 'created', 'unite.sync.booking.created');
+    this.#written.push({ id: made.bookingId, appointmentId: a.AppointmentId, what: 'new' });
     if (!status.known) await this.#attention('unknown_status', a, made.bookingId);
     if (status.booking === 'booked' && !this.#in.firstLoad)
       await this.#tryRebook(a, made.bookingId, made.attendeeId, contactId);
@@ -545,8 +605,10 @@ class Applier {
       .set((eb) => ({ version: eb('version', '+', 1) }))
       .where('id', '=', linkId)
       .execute();
-    if (result.changed)
+    if (result.changed) {
       await this.#record(bookingId, result.version, 'updated', 'unite.sync.booking.updated');
+      this.#written.push({ id: bookingId, appointmentId: a.AppointmentId, what: 'changed' });
+    }
     if (!status.known) await this.#attention('unknown_status', a, bookingId);
     for (const f of result.flags) await this.#attention(f, a, bookingId);
   }
@@ -588,7 +650,7 @@ class Applier {
     const strong = same.filter(
       (r) => r.location_id === this.#in.locationId && r.clinic_id === this.#in.clinicId,
     );
-    if (strong.length === 1 && same.length === 1) {
+    if (!this.#in.restore && strong.length === 1 && same.length === 1) {
       const old = strong[0] as Row;
       const inquiryId = await openInquiryOfAttendee(this.#tx, old.attendee_id, contactId);
       if (inquiryId !== null) {

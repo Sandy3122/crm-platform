@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Clock, TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import {
   type ApplyInput,
   diffAgainstLinks,
@@ -749,6 +750,38 @@ describe('audit fixes (M3-05 to M3-07 isolation audit)', () => {
     expect(applied).toHaveLength(0);
     expect(await queuedFor('near')).toHaveLength(0); // dropped, not rescheduled
     expect((await windowRow('near'))?.first_load_completed_at).toBeNull();
+  });
+
+  it('M12-02b: maintenance begins during the call (a restore may follow): nothing is applied, the poll comes back later', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    const inner = simulatedUniteApi(sim);
+    const original = pollDeps.apiFor;
+    const command = {
+      tenantId: A.tenantId,
+      reason: 'restore',
+      operator: 'ops',
+      ticket: 'T-1',
+      clock,
+      registry,
+    };
+    pollDeps.apiFor = () =>
+      ({
+        ...inner,
+        getAllAppointments: async (...a: Parameters<UniteApi['getAllAppointments']>) => {
+          await startMaintenance(t.db, command);
+          return inner.getAllAppointments(...a);
+        },
+      }) as UniteApi;
+    try {
+      await enqueueNow('near');
+      await runDue();
+      expect(applied).toHaveLength(0);
+      expect(await queuedFor('near')).toHaveLength(1);
+      expect((await windowRow('near'))?.last_complete_at).toBeNull();
+    } finally {
+      pollDeps.apiFor = original;
+      await endMaintenance(t.db, command);
+    }
   });
 
   it('M1: a connection paused during the call: the apply waits (rescheduled), nothing is written', async () => {

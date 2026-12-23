@@ -20,7 +20,7 @@ export {
   registerIntegrationPermissions,
 } from './permissions.ts';
 export { registerIntegrationRoutes } from './routes.ts';
-export { registerUniteKinds, type UniteKindOptions } from './unite-kinds.ts';
+export { registerUniteKinds, type UniteKindOptions, uniteClients } from './unite-kinds.ts';
 export {
   type AttentionItem,
   createUniteSyncApplier,

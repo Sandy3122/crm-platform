@@ -23,7 +23,13 @@ import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import { normaliseSchedule } from '../../platform/unite/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { getService, lockLocation } from '../scheduling/index.ts';
-import { type AttentionKind, type AttentionRecord, listAttention } from './attention.ts';
+import {
+  type AfterRestore,
+  type AttentionKind,
+  type AttentionRecord,
+  afterRestoreOf,
+  listAttention,
+} from './attention.ts';
 import { resolveAttentionByStaff, type StaffResolution } from './attention-resolve.ts';
 import { refuseInSandbox } from './clinic-only.ts';
 import {
@@ -128,7 +134,7 @@ const detailSchema = obj({
 });
 const visitTypeSchema = obj({ id: S, raw_value: S, service_id: NS, first_seen_at: S, updated_at: S });
 const doctorSchema = obj({ id: S, doctor_id: S, external_name: S, resource_id: S, created_at: S });
-const attentionSchema = obj({
+const attentionBase = obj({
   id: S,
   kind: S,
   state: S,
@@ -143,6 +149,8 @@ const attentionSchema = obj({
   resolved_at: NS,
   version: { type: 'integer' },
 });
+/** `after_restore` is sent only when it applies: it is not in `required`, so a client that knows the older answer goes on */
+const attentionSchema = { ...attentionBase, properties: { ...attentionBase.properties, after_restore: S } };
 
 const iso = (d: Date | null) => (d === null ? null : new Date(d).toISOString());
 /** The response of a connection: a list of fields, so the credential reference can never slip into it. */
@@ -188,7 +196,7 @@ const presentDoctor = (r: DoctorRecord) => ({
   created_at: iso(r.created_at),
 });
 /** An item of the attention queue: ids and codes only (the table holds nothing else). */
-const presentAttention = (r: AttentionRecord) => ({
+const presentAttention = (r: AttentionRecord, afterRestore?: AfterRestore) => ({
   id: r.id,
   kind: r.kind,
   state: r.state,
@@ -201,6 +209,7 @@ const presentAttention = (r: AttentionRecord) => ({
   due_at: iso(r.dueAt),
   created_at: iso(r.createdAt),
   resolved_at: iso(r.resolvedAt),
+  ...(afterRestore ? { after_restore: afterRestore } : {}),
   version: r.version,
 });
 
@@ -640,8 +649,12 @@ export function registerIntegrationRoutes(
         });
         const kept = rows.slice(0, limit);
         const last = kept[kept.length - 1];
+        const marks = await afterRestoreOf(
+          p.tx,
+          kept.map((r) => r.id),
+        );
         return {
-          data: kept.map(presentAttention),
+          data: kept.map((r) => presentAttention(r, marks.get(r.id))),
           next_cursor: rows.length > limit && last ? encodeAttentionCursor(last) : null,
         };
       });
@@ -684,7 +697,10 @@ export function registerIntegrationRoutes(
             req.params.id,
             req.body.resolution,
           )) ?? notFound();
-        return { status: 200, body: presentAttention(done) };
+        return {
+          status: 200,
+          body: presentAttention(done, (await afterRestoreOf(p.tx, [done.id])).get(done.id)),
+        };
       });
       return send(reply, r);
     },
