@@ -1,16 +1,18 @@
 // Role templates (M10-10, PADR-007/040: "vertical modules ship default role templates, copied into the tenant at
-// provisioning"). Six ordinary roles, the owner-approved matrix of the task's plan; the provenance is the owner's
-// approval of 2026-12, not an earlier decision document.
+// provisioning"). Six ordinary roles for people, the owner-approved matrix of the task's plan (the provenance is the
+// owner's approval of 2026-12, not an earlier decision document), and since M12-25 one for a partner's program.
 //
 // Rules:
 //  - CREATE ONLY. A template is created only when no role of that name exists yet in the tenant. A role that already
 //    has the name (any `is_system` value, any permissions) is never touched: nothing added, removed or renamed. It is
-//    reported as skipped. This is the opposite of `ensureTenantAdminRole`'s top-up rule on purpose: these six are
+//    reported as skipped. This is the opposite of `ensureTenantAdminRole`'s top-up rule on purpose: these are
 //    ordinary tenant data a person may already have shaped (or narrowed through the field-visibility route), and
 //    nothing here may widen what someone holds outside the escalation rule in roles.ts.
-//  - No template holds `scheduling.overbook` or anything only the locked "Tenant admin" role holds (`roles.manage`
-//    included). M10-21 (review 3 M4, PADR-033): "Doctor" holds `break_glass.use` (emergency access, audited on every
-//    use); a tenant admin switches it per role through `POST /v1/roles/{id}/field-visibility`.
+//  - No template holds `scheduling.overbook`, `roles.manage` or another right that only the locked "Tenant admin" role
+//    has, with one exception: "Partner program" (M12-25) holds `changes.view` and `webhooks.manage`. So only somebody who
+//    holds both, today a Tenant admin, can give it (the escalation rule). It is meant for service clients, holds nothing
+//    of CLIENT_FORBIDDEN_PERMISSIONS and changes no record.
+//    M10-21 (review 3 M4, PADR-033): "Doctor" holds `break_glass.use` (emergency access, audited on every use); a tenant admin switches it per role through `POST /v1/roles/{id}/field-visibility`.
 //    M10-20 (owner decisions 2026-12-21, PADR-096): "Clinic admin" holds `roles.assign` (and
 //    `forms.submit`) so it can give the people it invites a role, and take roles away, under the escalation rule
 //    (roles.ts): it can give Manager, Front desk, Call centre and Clinic admin, never Doctor (clinical data),
@@ -37,6 +39,8 @@ import { type PermissionCatalogue, ROLE_SWITCH_PERMISSIONS } from './catalogue.t
 export interface RoleTemplate {
   name: string;
   permissions: string[];
+  /** made for service clients: never given to a person (roles.ts, and the restore) */
+  forPrograms?: true;
 }
 
 const MANAGER: string[] = [
@@ -66,7 +70,9 @@ const MANAGER: string[] = [
   'export.run',
 ];
 
-/** The owner-approved matrix (M10-10 plan, "Permission matrix"). */
+export const PARTNER_PROGRAM_ROLE = 'Partner program';
+
+/** The owner-approved matrix (M10-10 plan, "Permission matrix") and the partner role of M12-25. */
 export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   {
     name: 'Front desk',
@@ -151,7 +157,34 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'workflows.publish',
     ],
   },
+  {
+    // M12-25: for a partner's service client. It reads the change feed and the records behind it, and keeps its own webhook
+    // endpoints (PADR-043: "a client with the subscription permission"; PADR-099 point 3: its own only). At one Location
+    // `webhooks.manage` opens nothing (it counts tenant-wide only), so staff add the endpoint of such a client.
+    // `conversations.view` shows that a thread exists, never a message text: that needs a health permission.
+    // No Deals and no tasks (the coordinator's choice, not the owner's; on the owner's list): a Deal shows its amount and its
+    // lost reason, and a task its title and note, to every holder of the view right.
+    name: PARTNER_PROGRAM_ROLE,
+    forPrograms: true,
+    permissions: [
+      'changes.view',
+      'webhooks.manage',
+      'contacts.view',
+      'companies.view',
+      'inquiries.view',
+      'conversations.view',
+    ],
+  },
 ];
+
+/**
+ * The names of the roles made for programs (M12-25; the coordinator's choice, not the owner's). The database holds no mark, so
+ * such a role is known by its name: renamed there by hand (no route does it) it is not known any more, and a clinic's own role
+ * of the same name counts as one. A sure mark needs a column on `iam.role`. The system role never counts.
+ */
+export const PROGRAM_ROLE_NAMES: readonly string[] = ROLE_TEMPLATES.filter((t) => t.forPrograms).map(
+  (t) => t.name,
+);
 
 /**
  * Permissions added to a template after it first shipped (M10-20). The operator backfill adds exactly these, and only
@@ -224,8 +257,14 @@ export interface BackfillResult extends RoleTemplatesResult {
   tenantId: string;
   /** existing template roles that gained (or in a dry run would gain) their TEMPLATE_TOP_UPS permissions */
   toppedUp: TopUp[];
-  /** roles of a TEMPLATE_TOP_UPS name that lack an addition but do not have the template's earlier shape: untouched */
+  /**
+   * Untouched roles for a person to look at: one of a TEMPLATE_TOP_UPS name that lacks an addition but does not have the
+   * template's earlier shape, and a "Partner program" role that holds other permissions than the template (M12-25: a
+   * clinic may have made a role of that name itself, and an administrator would give it to a partner by its name)
+   */
   differs: string[];
+  /** for each name in `differs`: how many Memberships hold that role (any scope) */
+  differsHeldBy: Record<string, number>;
   /** present only when this tenant's transaction failed (nothing was written for it) */
   error?: string;
 }
@@ -245,9 +284,18 @@ type AuditActor =
 async function pendingTopUps(
   tx: TenantTx,
   live: Set<string> | null,
-): Promise<{ topUps: (TopUp & { roleId: string })[]; differs: string[] }> {
+): Promise<{
+  topUps: (TopUp & { roleId: string })[];
+  differs: string[];
+  differsHeldBy: Record<string, number>;
+}> {
   const out: (TopUp & { roleId: string })[] = [];
   const differs: string[] = [];
+  const differsHeldBy: Record<string, number> = {};
+  const differing = async (name: string, roleId: string) => {
+    differs.push(name);
+    differsHeldBy[name] = await peopleWith(tx, roleId);
+  };
   for (const tpl of TEMPLATE_TOP_UPS) {
     const role = await tx.db
       .selectFrom('iam.role')
@@ -268,17 +316,42 @@ async function pendingTopUps(
     const added = tpl.permissions.filter((p) => !held.has(p) && (!live || live.has(p)));
     if (added.length === 0) continue;
     if (!hasEarlierTemplateShape(tpl.name, held) || (await switchedByHand(tx, role.id, tpl.permissions))) {
-      differs.push(tpl.name);
+      await differing(tpl.name, role.id);
       continue;
     }
-    const holders = await tx.db
-      .selectFrom('iam.role_assignment')
-      .select((eb) => eb.fn.count<string>('membership_id').distinct().as('n'))
-      .where('role_id', '=', role.id)
-      .executeTakeFirstOrThrow();
-    out.push({ roleId: role.id, name: tpl.name, added, holders: Number(holders.n) });
+    out.push({ roleId: role.id, name: tpl.name, added, holders: await peopleWith(tx, role.id) });
   }
-  return { topUps: out, differs };
+  const own = await differingPartnerRole(tx, live);
+  if (own) await differing(PARTNER_PROGRAM_ROLE, own);
+  return { topUps: out, differs, differsHeldBy };
+}
+
+/** How many Memberships hold the role, in any scope. */
+async function peopleWith(tx: TenantTx, roleId: string): Promise<number> {
+  const holders = await tx.db
+    .selectFrom('iam.role_assignment')
+    .select((eb) => eb.fn.count<string>('membership_id').distinct().as('n'))
+    .where('role_id', '=', roleId)
+    .executeTakeFirstOrThrow();
+  return Number(holders.n);
+}
+
+/** The id of the tenant's role named "Partner program" when it does not hold exactly the template's permissions. Reads only. */
+async function differingPartnerRole(tx: TenantTx, live: Set<string> | null): Promise<string | null> {
+  const role = await tx.db
+    .selectFrom('iam.role')
+    .select('id')
+    .where('name', '=', PARTNER_PROGRAM_ROLE)
+    .executeTakeFirst();
+  if (!role) return null;
+  const rows = await tx.db
+    .selectFrom('iam.role_permission')
+    .select('permission')
+    .where('role_id', '=', role.id)
+    .execute();
+  const template = ROLE_TEMPLATES.find((t) => t.name === PARTNER_PROGRAM_ROLE)?.permissions ?? [];
+  const wanted = new Set(live ? template.filter((p) => live.has(p)) : template);
+  return rows.length !== wanted.size || rows.some((r) => !wanted.has(r.permission)) ? role.id : null;
 }
 
 async function ensureFor(
@@ -287,13 +360,14 @@ async function ensureFor(
   catalogue: PermissionCatalogue | undefined,
   actor: AuditActor,
   topUp: boolean,
-): Promise<RoleTemplatesResult & { toppedUp: TopUp[]; differs: string[] }> {
+): Promise<Omit<BackfillResult, 'tenantId' | 'error'>> {
   const live = catalogue ? new Set(catalogue.list().map((p) => p.key)) : null;
   return db.withTenant(tenantId, async (tx) => {
     const created: string[] = [];
     const skippedNameTaken: string[] = [];
     const toppedUp: TopUp[] = [];
     let differs: string[] = [];
+    let differsHeldBy: Record<string, number> = {};
     // fixed order, so two runs at the same moment for one tenant wait on each other instead of deadlocking
     for (const tpl of ROLE_TEMPLATES) {
       const row = await tx.db
@@ -318,6 +392,7 @@ async function ensureFor(
     if (topUp) {
       const pending = await pendingTopUps(tx, live);
       differs = pending.differs;
+      differsHeldBy = pending.differsHeldBy;
       for (const p of pending.topUps) {
         const rows = await tx.db
           .insertInto('iam.role_permission')
@@ -358,7 +433,7 @@ async function ensureFor(
         },
       });
     }
-    return { created, skippedNameTaken, toppedUp, differs };
+    return { created, skippedNameTaken, toppedUp, differs, differsHeldBy };
   });
 }
 
@@ -423,6 +498,7 @@ export async function backfillRoleTemplates(
           skippedNameTaken: names.filter((n) => taken.has(n)),
           toppedUp: pending.topUps.map(({ name, added, holders }) => ({ name, added, holders })),
           differs: pending.differs,
+          differsHeldBy: pending.differsHeldBy,
         });
         continue;
       }
@@ -441,6 +517,7 @@ export async function backfillRoleTemplates(
         skippedNameTaken: [],
         toppedUp: [],
         differs: [],
+        differsHeldBy: {},
         error: e instanceof Error ? e.message : 'unknown error',
       });
     }

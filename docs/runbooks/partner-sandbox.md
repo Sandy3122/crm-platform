@@ -32,7 +32,7 @@ npm run ops:create-sandbox -- --operator <your handle> --ticket <OPS-1234> --par
 
 Type the partner's address on standard input. This is a dry run. Run it again with `--yes` to make the sandbox. It prints the
 tenant id. The partner signs in with an e-mailed code and sees the notice "This is a sandbox" on every page. **There is no screen for
-registering a service client yet** (M12-25). Section 5 says how it is done today.
+registering a service client yet** (M12-25b). Section 5 says how it is done today.
 
 | Exit | Meaning | What to do |
 |---|---|---|
@@ -52,7 +52,7 @@ A sandbox is not emptied. The partner gets a new one, and the old one is offboar
 3. Offboard the old one with `offboard-tenant.md`. Its clients are refused from the freeze on. The normal wait before the
    deletion applies to a sandbox too.
 
-## 5. Register a service client (until the screen of M12-25 exists)
+## 5. Register a service client (until the screen of M12-25b exists)
 
 **Who:** the first admin of the sandbox, or a clinic's administrator with the role "Tenant admin". **Never you.** An operator's access is
 read-only and cannot register a client. Never ask an administrator for a sign-in code, an authenticator code or a session cookie, and
@@ -60,7 +60,7 @@ never tell them to copy a cookie out of a browser. Whoever asks for that, also i
 
 There is one safe way today: the administrator runs our small program on their own computer. It signs in as them, holds the
 session in memory only, and signs out at the end. It needs somebody who can use a command line. **For a clinic that has nobody like
-that there is no safe way today: wait for M12-25.** Do not register a client at a real clinic before M12-25 is done.
+that there is no safe way today: wait for M12-25b.** Do not register a client at a real clinic before M12-25b is done.
 
 What you do:
 
@@ -77,8 +77,11 @@ What the administrator does, with Node.js 22 or later (the `API_URL` line is for
 
    ```
    API_URL=https://api.example.com CRM_API_HOST=api.example.com PUBLIC_KEY_FILE=client-public.json CLIENT_NAME="Calendar bridge" \
-     PURPOSE="Reads Contacts for the calendar" ROLE="Front desk" node register-client.mjs
+     PURPOSE="Reads Contacts for the calendar" ROLE="Partner program" node register-client.mjs
    ```
+
+   "Partner program" is the ready role for programs: it reads Contacts, Companies, Inquiries, conversations and the change feed, and keeps
+   the client's own webhook endpoints. It opens no Deals, tasks or bookings and changes nothing. It cannot be given to a person.
 
    It talks only to this computer and to the host in `CRM_API_HOST`. `--other-host` switches that off: only for our own tests.
 3. Compare the printed address with the one you got from us, and type `yes`. Then type the e-mail address, the code from the e-mail, and the code of the authenticator app. The codes are
@@ -115,3 +118,27 @@ its `csrf_token` in the header `X-CSRF-Token`:
 role. So a partner can call the API, but the change feed and webhooks answer 403. Tell the partner before they start.
 
 `test/ops-register-client.test.ts` runs these steps against a sandbox made by `ops:create-sandbox`'s own code.
+
+**One Location only.** The program gives the role for the whole clinic. A client with the role for single Locations cannot add a webhook endpoint
+itself; a staff member with `webhooks.manage` for the whole clinic does it (`POST /v1/webhook-endpoints` with `service_client_id`).
+
+## 6. Once after the release: the role "Partner program" in older clinics
+
+New clinics and sandboxes get the role when they are made. Those made before M12-25 get it from an operator, once, after the release is
+deployed and its worker has started:
+
+```
+node tools/ops/backfill-role-templates.ts --operator <your handle> --ticket <OPS-1234>
+node tools/ops/backfill-role-templates.ts --operator <your handle> --ticket <OPS-1234> --yes
+```
+
+The first is a dry run: read the list for each clinic before the second. The command also adds every other ready role or later right that an
+older clinic lacks. It can be repeated. A role with the same name that a clinic made itself is not changed: it is reported as one that
+differs, with the number of people who hold it. Look at it by hand before a partner gets it, and do not rename it in the database: the
+system knows this role by its name.
+
+**A plain "403 forbidden" when an administrator changes the roles of a staff member** can mean this role. "Partner program" is for programs, so it is
+refused for a person, also when it is the clinic's own role of that name, and also when the person already holds it and the change keeps it. Take
+that role away from the person first (this works), then make the other change. If the clinic needs a role of its own with those rights for its staff,
+tell engineering: there is no screen that makes or renames one. The same 403 also means that the administrator does not hold every right of
+the role they give or take away. Every refusal is in the clinic's audit log as `access.escalation_denied`.

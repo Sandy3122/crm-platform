@@ -61,6 +61,7 @@ import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
 
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
@@ -789,7 +790,7 @@ describe('a changed export is refused before any write', () => {
       expect(await feedCount(target.tenantId)).toBe(0);
       expect((await marker(target.tenantId)).last_restore_export).toBeNull();
     };
-    const key = `exports/${id}/contacts.jsonl`;
+    const key = await exportFileKey(files, s.tenantId, id, 'contacts.jsonl');
     const original = await files.get(s.tenantId, key);
     const put = async (bytes: Buffer) => {
       await files.delete(s.tenantId, key);
@@ -811,7 +812,7 @@ describe('a changed export is refused before any write', () => {
     await refusedAndEmpty('export_mismatch');
     // 4. a manifest of a newer schema than this build (row and file both say so: the refusal does not depend on which is read)
     await files.put(s.tenantId, key, original);
-    const manifestKey = `exports/${id}/manifest.json`;
+    const manifestKey = await exportFileKey(files, s.tenantId, id, 'manifest.json');
     const manifestFile = JSON.parse((await files.get(s.tenantId, manifestKey)).toString('utf8')) as Record<
       string,
       unknown
@@ -999,8 +1000,8 @@ async function resign(
   change: (rows: Record<string, unknown>[]) => Record<string, unknown>[],
 ): Promise<() => Promise<void>> {
   const name = `${entity}.jsonl`;
-  const fileKey = `exports/${exportId}/${name}`;
-  const manifestKey = `exports/${exportId}/manifest.json`;
+  const fileKey = await exportFileKey(files, tenantId, exportId, name);
+  const manifestKey = await exportFileKey(files, tenantId, exportId, 'manifest.json');
   const originalFile = await files.get(tenantId, fileKey);
   const originalManifest = await files.get(tenantId, manifestKey);
   const manifest = JSON.parse(originalManifest.toString('utf8')) as ExportManifest;

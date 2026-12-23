@@ -375,7 +375,7 @@ try {
       incomplete('NOT complete: the gap goes on. Do what each line says, then run it again.');
     else
       console.log(
-        'Done. Now look in Gallabox and in Meta for messages and leads of the gap (runbook), then run confirm-gap. The clinic must confirm its settings checklist again.',
+        'Done. Now look in Gallabox for the messages of the gap (runbook), then run confirm-gap. Type no Meta lead in: the opening says which ones come by themselves. The clinic must confirm its settings checklist again.',
       );
   }
 

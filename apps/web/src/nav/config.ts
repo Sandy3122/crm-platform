@@ -57,6 +57,8 @@ export interface NavItem {
   entity?: EntityKey;
   section?: 'main' | 'admin';
   bottomBar?: boolean;
+  /** a page that opens one item in place by a search parameter holding its id (`?endpoint=<id>`): the page's crumb then links back to its list */
+  inPlace?: string;
 }
 
 const m = (id: string, message: string): Msg => ({ id, message });
@@ -306,6 +308,23 @@ export const NAV: NavItem[] = [
             m('nav.automationsStandardMessages', 'Standard messages'),
             'workflows.view',
           ),
+        ],
+      },
+      {
+        id: 'developers',
+        label: m('nav.developers', 'Developers'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'developers',
+        children: [
+          {
+            ...page('webhooks', 'webhooks', m('nav.webhooks', 'Webhooks'), 'webhooks.manage'),
+            inPlace: 'endpoint',
+          },
+          {
+            ...page('api-usage', 'api-usage', m('nav.apiUsage', 'API usage'), 'service_clients.manage'),
+            inPlace: 'client',
+          },
         ],
       },
     ],

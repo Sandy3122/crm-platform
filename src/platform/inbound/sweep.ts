@@ -253,6 +253,7 @@ export function inboundSweepKind(
             eventType: 'leadgen',
             payload: lead.payload,
             source: 'sweep',
+            receivedAt: clock.now(),
           });
           if (!entry.duplicate) await enqueueInboxProcessing(tx, registry(), clock, entry.id, ctx.item.id);
         }

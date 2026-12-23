@@ -14,7 +14,7 @@
 // export and nothing else; a work kind without runs_when_offboarding is not claimed; the tombstone refuses restore, move
 // and provisioning --resume and answers like an unknown tenant.
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -34,7 +34,7 @@ import {
   type NotExportedCategory,
   notExportedIn,
 } from '../src/platform/export/index.ts';
-import { createFiles, type Files } from '../src/platform/files/index.ts';
+import { createFiles, type Files, FilesError } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute } from '../src/platform/inbound/index.ts';
@@ -69,6 +69,7 @@ import {
   withSession,
 } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
 import { registerClient } from './support/service-client.ts';
 
@@ -201,7 +202,7 @@ const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 /** Makes a written export look like one of format 1 (made before M12-03): fewer files, the old number. */
 async function asFormatOne(tenantId: string, exportId: string): Promise<void> {
-  const key = `exports/${exportId}/manifest.json`;
+  const key = await exportFileKey(files, tenantId, exportId, 'manifest.json');
   const m = JSON.parse((await files.get(tenantId, key)).toString('utf8')) as ExportManifest;
   const later = EXPORTED_SINCE.flatMap((c) => [...c.tables]);
   const gone = EXPORT_SOURCES.filter((s) => s.table && later.includes(s.table)).map((s) => s.entity);
@@ -236,7 +237,7 @@ async function toStepFour(
   const res = await download(cookie, exportId, 'manifest.json');
   expect(res.status).toBe(200);
   const digest = sha256(Buffer.from(await res.arrayBuffer()));
-  const { waitUntil } = await confirmReceipt(t.db, { ...actor, sha256: digest });
+  const { waitUntil } = await confirmReceipt(t.db, { ...actor, files, sha256: digest });
   return { exportId, cookie, waitUntil, digest };
 }
 
@@ -328,11 +329,15 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
         }),
       ),
     ).toBe('out_of_order');
-    expect(await refusal(confirmReceipt(t.db, { ...actor, sha256: '0'.repeat(64) }))).toBe('out_of_order');
+    expect(await refusal(confirmReceipt(t.db, { ...actor, files, sha256: '0'.repeat(64) }))).toBe(
+      'out_of_order',
+    );
     expect(await refusal(del())).toBe('out_of_order');
 
     await requestOffboarding(t.db, actor);
-    expect(await refusal(confirmReceipt(t.db, { ...actor, sha256: '0'.repeat(64) }))).toBe('out_of_order');
+    expect(await refusal(confirmReceipt(t.db, { ...actor, files, sha256: '0'.repeat(64) }))).toBe(
+      'out_of_order',
+    );
     expect(await refusal(del())).toBe('out_of_order');
     await freezeTenant(t.db, actor);
     expect(await refusal(del())).toBe('out_of_order');
@@ -343,18 +348,18 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
       registry,
     });
     // the export is not written yet: the confirmation waits for it
-    expect(await refusal(confirmReceipt(t.db, { ...actor, sha256: '0'.repeat(64) }))).toBe(
+    expect(await refusal(confirmReceipt(t.db, { ...actor, files, sha256: '0'.repeat(64) }))).toBe(
       'export_not_ready',
     );
     await drain();
     // a checksum that is not the manifest's is refused and nothing moves on
-    expect(await refusal(confirmReceipt(t.db, { ...actor, sha256: 'a'.repeat(64) }))).toBe(
+    expect(await refusal(confirmReceipt(t.db, { ...actor, files, sha256: 'a'.repeat(64) }))).toBe(
       'checksum_mismatch',
     );
     expect(await refusal(del())).toBe('out_of_order');
     const res = await download(await admin.cookie(), exportId, 'manifest.json');
     const digest = sha256(Buffer.from(await res.arrayBuffer()));
-    const { waitUntil } = await confirmReceipt(t.db, { ...actor, sha256: digest });
+    const { waitUntil } = await confirmReceipt(t.db, { ...actor, files, sha256: digest });
     expect(waitUntil.getTime() - clock.now().getTime()).toBe(OFFBOARDING_WAIT_DAYS * DAY);
     // from step 4 on, the provisioning role cannot shorten the wait, swap the receipt or the export, or set deleted_at
     const id = tenant.tenantId;
@@ -643,6 +648,331 @@ describe('the work queue serves an offboarding tenant only the kinds that declar
 });
 
 // ====================================================================================================================
+describe('M12-05: no clinic is deleted on an export that is not whole', () => {
+  const stateOf = async (tenantId: string, exportId: string) => ({
+    tenant: (
+      await root.query(
+        'select state, offboarding_step, offboarding_export_id, offboarding_receipt_sha256, offboarding_wait_until from platform.tenant where id = $1',
+        [tenantId],
+      )
+    ).rows[0],
+    rows: await rowsByTable(tenantId),
+    files: (await files.list(tenantId, `exports/${exportId}/`)).sort(),
+  });
+
+  it('a file missing, shortened, exchanged or altered on disk: step 4 and the deletion refuse with export_damaged and change nothing', async () => {
+    const { tenantId } = await makeTenant(t.db, `Offboard damaged ${++seq}`, 'AE');
+    const actor = { tenantId, ...OPS, clock };
+    const admin = await addMember(tenantId, 'damaged-admin', ADMIN);
+    await requestOffboarding(t.db, actor);
+    await freezeTenant(t.db, actor);
+    const queue = (from: Files | undefined = files) =>
+      exportForOffboarding(t.db, {
+        ...actor,
+        files: from,
+        adminMembershipId: admin.membershipId,
+        permissions: catalogue,
+        registry,
+      });
+    const { exportId } = await queue();
+    await drain();
+    const digest = async (id: string) =>
+      sha256(Buffer.from(await (await download(await admin.cookie(), id, 'manifest.json')).arrayBuffer()));
+    const damages = async (id: string, attempt: () => Promise<unknown>) => {
+      const before = await stateOf(tenantId, id);
+      for (const file of ['memberships.jsonl', 'manifest.json']) {
+        const key = await exportFileKey(files, tenantId, id, file);
+        const own = await files.get(tenantId, key);
+        expect(own.length).toBeGreaterThan(10);
+        const onDisk = join(dir, tenantId, key);
+        const raw = readFileSync(onDisk);
+        const flipped = Buffer.from(raw);
+        flipped[flipped.length - 20] = (flipped[flipped.length - 20] as number) ^ 1;
+        const cases: [string, () => Promise<void> | void][] = [
+          ['missing', () => files.delete(tenantId, key)],
+          ['shorter', () => files.put(tenantId, key, own.subarray(0, own.length - 1))],
+          ['same size, other bytes', () => files.put(tenantId, key, Buffer.alloc(own.length, 'x'))],
+          ['altered on disk', () => writeFileSync(onDisk, flipped)],
+        ];
+        if (file === 'manifest.json') {
+          const other = { ...JSON.parse(own.toString('utf8')), schema_version: 1 };
+          cases.push([
+            'another manifest',
+            () => files.put(tenantId, key, Buffer.from(JSON.stringify(other))),
+          ]);
+        }
+        for (const [name, damage] of cases) {
+          await damage();
+          expect(await refusal(attempt()), `${file}: ${name}`).toBe('export_damaged');
+          await files.delete(tenantId, key);
+          writeFileSync(onDisk, raw);
+        }
+      }
+      expect(await stateOf(tenantId, id)).toEqual(before);
+      const key = await exportFileKey(files, tenantId, id, 'memberships.jsonl');
+      return () => files.delete(tenantId, key);
+    };
+
+    const first = await digest(exportId);
+    expect(await refusal(confirmReceipt(t.db, { ...actor, files: undefined, sha256: first }))).toBe(
+      'files_unavailable',
+    );
+    const loseFile = await damages(exportId, () => confirmReceipt(t.db, { ...actor, files, sha256: first }));
+    // whole: the step only repeats itself. Damaged: it makes a new export, and that one is confirmed
+    expect(await queue()).toMatchObject({ exportId, repeated: true });
+    await loseFile();
+    const again = await queue();
+    expect(again).toMatchObject({ repeated: false });
+    expect(again.exportId).not.toBe(exportId);
+    await drain();
+    // a run that stopped right after its step was recorded: the damaged export can still be downloaded. The next run ends it
+    const old = 'select state, manifest from platform.tenant_export where id = $1';
+    expect((await root.query(old, [exportId])).rows).toEqual([{ state: 'failed', manifest: null }]);
+    await root.query(
+      `update platform.tenant_export e set state = 'done', manifest = n.manifest, error_code = null
+         from platform.tenant_export n where e.id = $1 and n.id = $2`,
+      [exportId, again.exportId],
+    );
+    expect(await queue()).toMatchObject({ exportId: again.exportId, repeated: true });
+    expect((await root.query(old, [exportId])).rows).toEqual([{ state: 'failed', manifest: null }]);
+    expect((await root.query(old, [again.exportId])).rows[0].state).toBe('done');
+    const secondDigest = await digest(again.exportId);
+    const { waitUntil } = await confirmReceipt(t.db, { ...actor, files, sha256: secondDigest });
+    clock.set(waitUntil);
+    let outsideRan = 0;
+    let outsideFails = false;
+    const del = (from: Files = files) =>
+      deleteTenant(t.db, {
+        ...actor,
+        files: from,
+        outside: [
+          {
+            system: 'counted',
+            run: async () => {
+              if (outsideFails) throw new Error('outside');
+              return ++outsideRan;
+            },
+          },
+        ],
+        acceptNotExported: NOT_EXPORTED.map((c) => c.code),
+      });
+    const loseConfirmed = await damages(again.exportId, del);
+
+    // a disk error is not damage: it is thrown as it is, and no new export is made for it
+    const before = await stateOf(tenantId, again.exportId);
+    const broken: Files = { ...files, digest: () => Promise.reject(new FilesError('storage', 'EIO')) };
+    await expect(del(broken)).rejects.toMatchObject({ name: 'FilesError', code: 'storage' });
+    await expect(queue(broken)).rejects.toMatchObject({ name: 'FilesError', code: 'storage' });
+    // no way back while the confirmed export is whole, or when nobody can look
+    expect(await refusal(queue())).toBe('out_of_order');
+    const blind = exportForOffboarding(t.db, {
+      ...actor,
+      adminMembershipId: admin.membershipId,
+      permissions: catalogue,
+      registry,
+    });
+    expect(await refusal(blind)).toBe('files_unavailable');
+    expect(await stateOf(tenantId, again.exportId)).toEqual(before);
+
+    // damaged during the wait: a new export, back at step 3, nothing of the old receipt left
+    await loseConfirmed();
+    const third = await queue();
+    expect(third.repeated).toBe(false);
+    expect((await stateOf(tenantId, third.exportId)).tenant).toEqual({
+      state: 'offboarding',
+      offboarding_step: 3,
+      offboarding_export_id: third.exportId,
+      offboarding_receipt_sha256: null,
+      offboarding_wait_until: null,
+    });
+    const event = await root.query(
+      "select operator, ticket, data from platform.tenant_offboarding_event where tenant_id = $1 and data ->> 'export_id' = $2",
+      [tenantId, third.exportId],
+    );
+    expect(event.rows).toEqual([
+      {
+        operator: OPS.operator,
+        ticket: OPS.ticket,
+        data: {
+          export_id: third.exportId,
+          admin_membership_id: admin.membershipId,
+          replaces_damaged: again.exportId,
+          receipt_cleared: true,
+        },
+      },
+    ]);
+    expect(await refusal(del())).toBe('out_of_order');
+    await drain();
+    // the damaged ones are not offered any more and leave no files
+    for (const id of [exportId, again.exportId]) {
+      expect(await files.list(tenantId, `exports/${id}/`)).toEqual([]);
+      const row = await root.query(
+        'select state, manifest, error_code from platform.tenant_export where id = $1',
+        [id],
+      );
+      expect(row.rows).toEqual([{ state: 'failed', manifest: null, error_code: 'export_damaged' }]);
+    }
+    // the new one is confirmed with its own checksum, and the whole wait starts again
+    expect(await refusal(confirmReceipt(t.db, { ...actor, files, sha256: secondDigest }))).toBe(
+      'checksum_mismatch',
+    );
+    const confirmed = await confirmReceipt(t.db, { ...actor, files, sha256: await digest(third.exportId) });
+    expect(confirmed.waitUntil.getTime()).toBe(clock.now().getTime() + OFFBOARDING_WAIT_DAYS * 86_400_000);
+    expect(await refusal(del())).toBe('waiting_period');
+    clock.set(confirmed.waitUntil);
+    expect(outsideRan).toBe(0);
+    // once the deletion began there is no way back, whatever happens to the export
+    outsideFails = true;
+    expect(await refusal(del())).toBe('outside_failed');
+    await files.delete(tenantId, await exportFileKey(files, tenantId, third.exportId, 'memberships.jsonl'));
+    expect(await refusal(queue())).toBe('out_of_order');
+    outsideFails = false;
+    expect((await del()).alreadyDeleted).toBe(false);
+    expect(outsideRan).toBe(1);
+  }, 120_000);
+
+  it('step 4 changes while a command works: a deletion that looked at the old state is refused, and an export that cannot be recorded ends failed', async () => {
+    const { tenantId } = await makeTenant(t.db, `Offboard race ${++seq}`, 'AE');
+    const actor = { tenantId, ...OPS, clock };
+    const admin = await addMember(tenantId, 'race-admin', ADMIN);
+    const { exportId, waitUntil, digest } = await toStepFour(tenantId, admin);
+    clock.set(waitUntil);
+    const set = (column: string, value: unknown) =>
+      root.query(`update platform.tenant set ${column} = $2 where id = $1`, [tenantId, value]);
+    /** the files, with one change of the tenant's row while they are read back */
+    const during = (change: () => Promise<unknown>): Files => {
+      let once: (() => Promise<unknown>) | undefined = change;
+      return {
+        ...files,
+        digest: async (...args) => {
+          const run = once;
+          once = undefined;
+          await run?.();
+          return files.digest(...args);
+        },
+      };
+    };
+    let outsideRan = 0;
+    const del = (from: Files) =>
+      deleteTenant(t.db, {
+        ...actor,
+        files: from,
+        outside: [{ system: 'counted', run: async () => ++outsideRan }],
+        acceptNotExported: NOT_EXPORTED.map((c) => c.code),
+      });
+    for (const [column, other, own] of [
+      ['offboarding_export_id', uuidv7(), exportId],
+      ['offboarding_receipt_sha256', 'b'.repeat(64), digest],
+      ['offboarding_wait_until', new Date(waitUntil.getTime() + 1), waitUntil],
+    ] as const) {
+      expect(await refusal(del(during(() => set(column, other)))), column).toBe('out_of_order');
+      const now = await stateOf(tenantId, exportId);
+      expect(now.tenant, column).toMatchObject({
+        state: 'offboarding',
+        offboarding_step: 4,
+        [column]: other,
+      });
+      await set(column, own);
+    }
+    expect(outsideRan).toBe(0);
+
+    // the deletion begins while a new export is being asked for in place of a damaged one
+    const key = await exportFileKey(files, tenantId, exportId, 'memberships.jsonl');
+    const own = await files.get(tenantId, key);
+    await files.delete(tenantId, key);
+    const queue = exportForOffboarding(t.db, {
+      ...actor,
+      files: during(() => set('offboarding_step', 5)),
+      adminMembershipId: admin.membershipId,
+      permissions: catalogue,
+      registry,
+    });
+    expect(await refusal(queue)).toBe('out_of_order');
+    await drain();
+    const made = await root.query(
+      'select id, state, error_code from platform.tenant_export where tenant_id = $1 and id <> $2',
+      [tenantId, exportId],
+    );
+    expect(made.rows).toEqual([{ id: expect.any(String), state: 'failed', error_code: 'not_recorded' }]);
+    expect(await files.list(tenantId, `exports/${made.rows[0].id}/`)).toEqual([]);
+    // the confirmed one is not touched, and with its file back the unchanged state is accepted
+    expect((await stateOf(tenantId, exportId)).tenant).toMatchObject({ offboarding_export_id: exportId });
+    await set('offboarding_step', 4);
+    await files.put(tenantId, key, own);
+    expect((await del(files)).alreadyDeleted).toBe(false);
+    expect(outsideRan).toBe(1);
+  }, 120_000);
+
+  it('the database itself: step 4 goes back to 3 only with another export and an empty receipt and wait, and step 5 never', async () => {
+    const { tenantId } = await makeTenant(t.db, `Offboard way back ${++seq}`, 'AE');
+    const old = uuidv7();
+    const at = async (step: number) =>
+      root.query(
+        `update platform.tenant set state = 'offboarding', offboarding_step = $2, offboarding_export_id = $3,
+                offboarding_receipt_sha256 = $4, offboarding_wait_until = $5 where id = $1`,
+        [tenantId, step, old, 'a'.repeat(64), clock.now()],
+      );
+    const back = (set: string) =>
+      asProvisioner(tenantId, `update platform.tenant set ${set} where id = $1`, [tenantId]);
+    const cleared = 'offboarding_receipt_sha256 = null, offboarding_wait_until = null';
+    const whole = `offboarding_step = 3, offboarding_export_id = '${uuidv7()}', ${cleared}`;
+    await at(4);
+    expect(await back(whole)).toBe('ok'); // the control (rolled back)
+    for (const set of [
+      `offboarding_step = 3, ${cleared}`, // the same export
+      `offboarding_step = 3, offboarding_export_id = null, ${cleared}`,
+      whole.replace('offboarding_receipt_sha256 = null, ', ''),
+      whole.replace(', offboarding_wait_until = null', ''),
+      whole.replace('offboarding_step = 3', 'offboarding_step = 2'),
+      whole.replace('offboarding_step = 3, ', ''), // stays at 4
+      cleared,
+      `${whole}, offboarding_ticket = 'OTHER'`,
+      `${whole}, mode = 'maintenance'`,
+      `${whole}, moved_out_at = now(), moved_to = '${uuidv7()}'`,
+      `${whole}, move_source = '${uuidv7()}'`,
+      `${whole}, state = 'deleted', deleted_at = now()`,
+    ])
+      expect(await back(set), set).toBe('23514');
+    await at(5);
+    expect(await back(whole)).toBe('23514');
+  });
+
+  it('an export made before each run had its folder is read, checked, confirmed and deleted as before', async () => {
+    const { tenantId } = await makeTenant(t.db, `Offboard old layout ${++seq}`, 'AE');
+    const admin = await addMember(tenantId, 'old-layout', ADMIN);
+    const { exportId, waitUntil } = await toStepFour(tenantId, admin, async (id, exportIdNow) => {
+      const manifestKey = await exportFileKey(files, id, exportIdNow, 'manifest.json');
+      const { run, ...old } = JSON.parse(
+        (await files.get(id, manifestKey)).toString('utf8'),
+      ) as ExportManifest;
+      expect(run).toBeDefined();
+      for (const f of old.files) {
+        const key = await exportFileKey(files, id, exportIdNow, f.name);
+        await files.put(id, `exports/${exportIdNow}/${f.name}`, await files.get(id, key));
+        await files.delete(id, key);
+      }
+      await files.delete(id, manifestKey);
+      await files.put(id, `exports/${exportIdNow}/manifest.json`, Buffer.from(JSON.stringify(old)));
+      await root.query('update platform.tenant_export set manifest = $2::jsonb where id = $1', [
+        exportIdNow,
+        JSON.stringify(old),
+      ]);
+    });
+    expect((await download(await admin.cookie(), exportId, 'locations.jsonl')).status).toBe(200);
+    clock.set(waitUntil);
+    const done = await deleteTenant(t.db, {
+      tenantId,
+      ...OPS,
+      clock,
+      files,
+      outside: outside(),
+      acceptNotExported: NOT_EXPORTED.map((c) => c.code),
+    });
+    expect(done.alreadyDeleted).toBe(false);
+  }, 120_000);
+});
+
+// ====================================================================================================================
 describe('step 5: a crash half way, a re-run, and nothing left but the kept records', () => {
   let A: string;
   let B: string;
@@ -924,7 +1254,15 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
 describe('what the export does not carry is named (M11-18)', () => {
   it('an export of format 1 the clinic confirmed: the deletion names what joined later, asks for it, and still knows it after the export row is gone (M12-03)', async () => {
     const joined = EXPORTED_SINCE.map((c) => c.code);
-    expect(joined).toEqual(['workflows', 'webhook_endpoints', 'messages', 'messaging_choices']);
+    expect(joined).toEqual([
+      'workflows',
+      'webhook_endpoints',
+      'messages',
+      'messaging_choices',
+      'forms',
+      'lead_history',
+      'record_links',
+    ]);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
     await toStepFour(today.tenantId, await addMember(today.tenantId, 'format-two', ADMIN));
@@ -983,7 +1321,7 @@ describe('what the export does not carry is named (M11-18)', () => {
         ),
       ]),
     );
-    expect(perFormat).toEqual({ 2: 12, 3: 8 });
+    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17 });
     expect(Math.max(...EXPORTED_SINCE.map((c) => c.since))).toBe(EXPORT_FORMAT_VERSION);
     const carried = EXPORT_SOURCES.flatMap((s) => (s.columns ?? []).map((c) => `${s.table}.${c}`));
     for (const c of EXPORTED_SINCE.flatMap((x) => [...(x.columns ?? [])])) expect(carried).toContain(c);

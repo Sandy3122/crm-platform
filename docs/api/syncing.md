@@ -8,9 +8,11 @@ This program does all of it. Give it a client from [Getting started](getting-sta
 
 [samples/sync.mjs](samples/sync.mjs)
 
-Your client needs `changes.view` (today no ready role of a clinic holds it, see [Getting started](getting-started.md)), and the right to view each type of record you keep: `contacts.view`, `companies.view`,
-`inquiries.view`, `deals.view`, `tasks.view` and `conversations.view`. Ask for them for the whole clinic, not for single Locations
-(the reason is below).
+Your client needs `changes.view`, and the right to view each type of record you keep: `contacts.view`, `companies.view`,
+`inquiries.view`, `deals.view`, `tasks.view` and `conversations.view`. The ready role "Partner program" holds all of them **except the
+two for Deals and tasks** (see [Getting started](getting-started.md)). With that role, leave `deal` and `task` out of the list
+`RESOURCES` that you give to the program: their lists answer 403, and the program would stop there. Ask for the role for the whole
+clinic, not for single Locations (the reason is below).
 
 ## The first load
 

@@ -358,7 +358,13 @@ export function buildServer(deps: {
       registry: deps.registry,
     });
     // M12-14 (PADR-050): their health and deliveries, a replay, a test ping
-    registerWebhookDeliveryRoutes(app, { pipeline, clock, limiter, registry: deps.registry });
+    registerWebhookDeliveryRoutes(app, {
+      pipeline,
+      clock,
+      limiter,
+      registry: deps.registry,
+      rules: deps.feedRules ?? {},
+    });
   }
   // The tenant's allowed operator access locations (M10-03): self-declared labels the request step checks
   registerOperatorAccessLocationRoutes(app, { pipeline, clock });

@@ -210,6 +210,7 @@ export function registerWebhookRoutes(
               vendorEventId: ev.vendorEventId,
               eventType: ev.eventType,
               payload: ev.payload,
+              receivedAt: clock.now(),
             });
             // processing is a work item in the same transaction; a vendor retry (duplicate) adds none
             if (!entry.duplicate) await enqueueInboxProcessing(tx, registry, clock, entry.id, req.id);

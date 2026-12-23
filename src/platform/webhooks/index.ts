@@ -11,6 +11,7 @@ export {
   pingWebhookEndpoint,
   replayWebhookDelivery,
   type SendAnswer,
+  type ViewTypes,
   WEBHOOK_DELIVERY_STATES,
   type WebhookDeliveryState,
   type WebhookDeliveryView,

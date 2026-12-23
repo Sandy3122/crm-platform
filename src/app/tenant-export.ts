@@ -39,6 +39,7 @@ import {
 } from '../platform/export/index.ts';
 import { FIELD_INDEX_BACKFILL_KIND, requestFieldIndexRebuild } from '../platform/fields/index.ts';
 import type { Files } from '../platform/files/index.ts';
+import { formExportSources, formRestoreSinks } from '../platform/inbound/export-sources.ts';
 import { messagingExportSources, messagingRestoreSinks } from '../platform/messaging/export-sources.ts';
 import {
   notificationExportSources,
@@ -53,6 +54,7 @@ import {
   type RestoreSink,
   useDataMigrations,
   useErasedSenders,
+  useExportTables,
   useNotRestored,
   useOutboxDiscard,
   useRestoreRebuilds,
@@ -74,6 +76,7 @@ export const EXPORT_SOURCES: readonly ExportSource[] = [
   ...automationExportSources,
   ...notificationExportSources,
   ...messagingExportSources,
+  ...formExportSources,
   ...contactExportSources,
   ...companyExportSources,
   ...inquiryExportSources,
@@ -91,6 +94,7 @@ export const RESTORE_SINKS: readonly RestoreSink[] = [
   ...automationRestoreSinks,
   ...notificationRestoreSinks,
   ...messagingRestoreSinks,
+  ...formRestoreSinks,
   ...contactRestoreSinks,
   ...companyRestoreSinks,
   ...inquiryRestoreSinks,
@@ -152,6 +156,7 @@ export function registerTenantRestore(keys?: FingerprintKeys): void {
   useRestoreSinks(RESTORE_SINKS);
   useRestoreRebuilds(RESTORE_REBUILDS);
   useNotRestored(platformNotRestored);
+  useExportTables(EXPORT_SOURCES);
   useDataMigrations([]);
   useOutboxDiscard(deleteOutboxRows); // M12-02a: a move ends the source's unsent messages
 }

@@ -12,14 +12,14 @@
 //  * Encrypted at rest (crypto.ts): AES-256-GCM with the key from configuration; version, key id, tenant and key are
 //    authenticated.
 //  * `get` returns the whole verified plaintext (no byte before the integrity check passed). `put` takes bytes or a
-//    stream and encrypts as it writes.
+//    stream and encrypts as it writes. `digest` answers only the size and checksum, without holding the file.
 //  * Errors are FilesError with a fixed message: not_found, invalid_key, invalid_tenant, integrity, conflict, and
 //    storage (any other disk or bucket failure, carrying only its error code such as EACCES).
 //    Nothing here logs; callers log the error code only.
 import type { Config } from '../config/index.ts';
 import { isUuid } from '../ids.ts';
 import { type FilesAdapter, LocalDiskAdapter } from './adapter.ts';
-import { open, seal } from './crypto.ts';
+import { digest, open, seal } from './crypto.ts';
 import { FilesError } from './errors.ts';
 
 export type { FilesAdapter } from './adapter.ts';
@@ -32,6 +32,8 @@ export interface Files {
   put(tenantId: string, key: string, body: FileBody): Promise<void>;
   /** The verified plaintext; FilesError('not_found') when the tenant has no such key, 'integrity' when it was altered. */
   get(tenantId: string, key: string): Promise<Buffer>;
+  /** Size and SHA-256 (hex) of the verified plaintext, read as a stream: for a file of any size. Errors as `get`. */
+  digest(tenantId: string, key: string): Promise<{ bytes: number; sha256: string }>;
   /** Deleting a missing key is not an error (a retried work item may delete twice). */
   delete(tenantId: string, key: string): Promise<void>;
   /** The tenant's keys starting with `prefix` ('' = all), relative to the tenant, in no fixed order. */
@@ -93,6 +95,12 @@ export function createFiles(options: FilesOptions): Files {
       checkTenant(tenantId);
       checkKey(key);
       return open(encryptionKey, tenantId, key, adapter.read(`${tenantId}/${key}`));
+    },
+
+    async digest(tenantId, key) {
+      checkTenant(tenantId);
+      checkKey(key);
+      return digest(encryptionKey, tenantId, key, adapter.read(`${tenantId}/${key}`));
     },
 
     async delete(tenantId, key) {

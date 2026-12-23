@@ -1,10 +1,12 @@
 // The Inquiry module's entity types in the tenant export (M11-11, PADR-030): the configuration (stages, lost reasons,
-// sources), the referrers, the Inquiries and their stage history. Previews, bulk jobs and first-touch identifiers are
-// operational and are not exported. M11-13: the inactivity rule's version and value of a Lead closed by inactivity go
-// out too (numbers, no personal data): the table requires them for that outcome, so without them such a Lead could not
-// be restored.
+// sources), the referrers, the Inquiries and their stage history. M11-13: the inactivity rule's version and value of a Lead
+// closed by inactivity go out too (numbers, no personal data): the table requires them for that outcome, so without them such
+// a Lead could not be restored. M12-05: where each Lead came from, its links to visits, its referrer changes, and what bulk and
+// inactivity changes did (export-history.ts).
+import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
 import { type RestoreSink, sourceOf, tableSink } from '../../platform/restore/index.ts';
+import { inquiryHistorySinks, inquiryHistorySources } from './export-history.ts';
 
 export const inquiryExportSources: readonly ExportSource[] = [
   tableSource({
@@ -79,14 +81,93 @@ export const inquiryExportSources: readonly ExportSource[] = [
       'origin',
       'membership_id',
       'changed_at',
+      'inactivity_change_id',
     ],
   }),
+  ...inquiryHistorySources,
 ];
 
 const src = (entity: string) => sourceOf(inquiryExportSources, entity);
 const CONTACT = 'contact.contact';
 const STAGE = 'inquiry.stage';
 const LOST = 'inquiry.lost_reason';
+
+/** The provenance of a first touch this load had to make up, because the export is older than format 4. */
+export const FIRST_TOUCH_NOT_EXPORTED = 'imported:old_export';
+
+const inquiries = tableSink(src('inquiries'), {
+  stage: 4,
+  erasedRefs: ['contact_id'],
+  requires: [
+    { column: 'contact_id', table: CONTACT },
+    { column: 'location_id', table: 'platform.location' },
+    { column: 'stage_id', table: STAGE },
+    { column: 'lost_reason_id', table: LOST },
+    { column: 'referrer_id', table: 'inquiry.referrer' },
+  ],
+  clearOnMove: ['assignee_membership_id'],
+  feed: 'inquiry',
+});
+
+/**
+ * A Lead without a first touch is not shown anywhere. An export older than format 4 does not hold them, so each Lead it brings
+ * gets one that says "source unknown", and is listed. Never for a newer export: there the clinic's own row follows.
+ */
+async function firstTouchOfOldExport(tx: TenantTx, inserted: readonly string[]): Promise<void> {
+  await sql`
+    insert into inquiry.first_touch (inquiry_id, provenance, source_category, captured_at)
+    select i.id, ${FIRST_TOUCH_NOT_EXPORTED}, 'unknown', i.created_at from inquiry.inquiry i
+     where i.id = any(${inserted}::uuid[])
+    on conflict (tenant_id, inquiry_id) do nothing`.execute(tx.db);
+}
+
+const inquirySink: RestoreSink = {
+  ...inquiries,
+  async load(tx, rows, ctx) {
+    const loaded = await inquiries.load(tx, rows, ctx);
+    if (ctx.exportRows.has('inquiry_first_touches')) return loaded;
+    await firstTouchOfOldExport(tx, loaded.ids ?? []);
+    // read back, so a second run after a stopped one names the same Leads
+    const r = await sql<{ id: string }>`
+      select inquiry_id as id from inquiry.first_touch
+       where provenance = ${FIRST_TOUCH_NOT_EXPORTED} and inquiry_id = any(${rows.map((x) => x.id)}::uuid[])
+       order by 1`.execute(tx.db);
+    const ids = r.rows.map((x) => x.id);
+    return ids.length > 0
+      ? { ...loaded, attention: { lead_source_unknown: { count: ids.length, ids } } }
+      : loaded;
+  },
+};
+
+const stageChanges = tableSink(src('inquiry_stage_changes'), {
+  stage: 5,
+  requires: [
+    { column: 'inquiry_id', table: 'inquiry.inquiry' },
+    { column: 'from_stage_id', table: STAGE },
+    { column: 'to_stage_id', table: STAGE },
+    { column: 'lost_reason_id', table: LOST },
+  ],
+  clearOnMove: ['membership_id'],
+});
+
+const stageChangeSink: RestoreSink = {
+  ...stageChanges,
+  async load(tx, rows, ctx) {
+    // the stage change is the record; which inactivity change made it is a detail that must not cost it
+    const known = await sql<{ id: string }>`
+      select id from inquiry.inactivity_change
+       where id = any(${rows.flatMap((x) => x.inactivity_change_id ?? [])}::uuid[])`.execute(tx.db);
+    const here = new Set(known.rows.map((x) => x.id));
+    return stageChanges.load(
+      tx,
+      rows.map((x) => ({
+        ...x,
+        inactivity_change_id: here.has(String(x.inactivity_change_id)) ? x.inactivity_change_id : null,
+      })),
+      ctx,
+    );
+  },
+};
 
 /**
  * The restore sinks of the same entity types (M11-13, PADR-030 related record set). The configuration has a natural key
@@ -107,27 +188,7 @@ export const inquiryRestoreSinks: readonly RestoreSink[] = [
     ],
     feed: 'referrer',
   }),
-  tableSink(src('inquiries'), {
-    stage: 4,
-    erasedRefs: ['contact_id'],
-    requires: [
-      { column: 'contact_id', table: CONTACT },
-      { column: 'location_id', table: 'platform.location' },
-      { column: 'stage_id', table: STAGE },
-      { column: 'lost_reason_id', table: LOST },
-      { column: 'referrer_id', table: 'inquiry.referrer' },
-    ],
-    clearOnMove: ['assignee_membership_id'],
-    feed: 'inquiry',
-  }),
-  tableSink(src('inquiry_stage_changes'), {
-    stage: 5,
-    requires: [
-      { column: 'inquiry_id', table: 'inquiry.inquiry' },
-      { column: 'from_stage_id', table: STAGE },
-      { column: 'to_stage_id', table: STAGE },
-      { column: 'lost_reason_id', table: LOST },
-    ],
-    clearOnMove: ['membership_id'],
-  }),
+  inquirySink,
+  stageChangeSink,
+  ...inquiryHistorySinks,
 ];

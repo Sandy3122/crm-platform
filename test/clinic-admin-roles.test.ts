@@ -171,13 +171,13 @@ describe('Clinic admin template gives roles to the people it invites (M10-20)', 
     }
   });
 
-  it('the escalation rule still binds it: Doctor and Marketing are refused 403, nothing changes, and it cannot change its own roles', async () => {
+  it('the escalation rule still binds it: Doctor, Marketing and Partner program are refused 403, nothing changes, and it cannot change its own roles', async () => {
     const c = await clinicWithAdmin('refused');
     const invitee = (await (await invite(c.cookie)).json()).membership_id as string;
     const frontDesk = c.roles.get('Front desk') as string;
     expect((await giveRoles(c.cookie, invitee, [frontDesk])).status).toBe(200);
 
-    for (const name of ['Doctor', 'Marketing']) {
+    for (const name of ['Doctor', 'Marketing', 'Partner program']) {
       const r = await giveRoles(c.cookie, invitee, [c.roles.get(name) as string]);
       expect(r.status, name).toBe(403);
       expect((await r.json()).code).toBe('forbidden');
@@ -226,6 +226,39 @@ describe('roles.assign is not roles.manage (PADR-096)', () => {
     expect(await assignmentsOf(c.tenantId, invitee)).toEqual([clinicAdmin]);
     expect((await giveRoles(ownerCookie, invitee, [])).status).toBe(200);
     expect(await assignmentsOf(c.tenantId, invitee)).toEqual([]);
+  });
+
+  // M12-25: a role made for programs. The Tenant admin holds all its rights, so only the mark on the template refuses it.
+  it('a Tenant admin cannot give a person the role "Partner program": 403, audited, nothing changes; one held from before can be taken away', async () => {
+    const c = await clinicWithAdmin('programs');
+    const owner = await addStaffMember(t.db, keys, {
+      tenantId: c.tenantId,
+      email: `owner-${++seq}@example.invalid`,
+    });
+    await ensureTenantAdminRole(t.db, { tenantId: c.tenantId, membershipId: owner.membershipId, catalogue });
+    const ownerCookie = await makeSession(t.db, c.tenantId, owner.membershipId, clock.now(), []);
+    const invitee = (await (await invite(ownerCookie)).json()).membership_id as string;
+    const [frontDesk, partner] = [
+      c.roles.get('Front desk') as string,
+      c.roles.get('Partner program') as string,
+    ];
+    expect((await giveRoles(ownerCookie, invitee, [frontDesk])).status).toBe(200);
+
+    const before = (await escalationDenials(c.tenantId)).length;
+    const res = await giveRoles(ownerCookie, invitee, [frontDesk, partner]);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('forbidden');
+    expect(await assignmentsOf(c.tenantId, invitee)).toEqual([frontDesk]);
+    expect((await escalationDenials(c.tenantId)).length).toBe(before + 1);
+
+    await t.db.withTenant(c.tenantId, (tx) =>
+      tx.db
+        .insertInto('iam.role_assignment')
+        .values({ role_id: partner, membership_id: invitee, scope_type: 'tenant', location_id: null })
+        .execute(),
+    );
+    expect((await giveRoles(ownerCookie, invitee, [frontDesk])).status).toBe(200);
+    expect(await assignmentsOf(c.tenantId, invitee)).toEqual([frontDesk]);
   });
 
   it("a Clinic admin reads the role list, but changing a role's field visibility is refused 403 and changes nothing", async () => {

@@ -1,4 +1,4 @@
-// OUR OWN TOOL, NOT FOR PARTNERS (M12-18; docs/runbooks/partner-sandbox.md section 5; the screen of M12-25 replaces it). An administrator
+// OUR OWN TOOL, NOT FOR PARTNERS (M12-18; docs/runbooks/partner-sandbox.md section 5; the screen of M12-25b replaces it). An administrator
 // of a clinic runs it on their own computer to register a partner's client and give it one role. We hand it over ourselves: nobody
 // may learn to type sign-in codes into a program that comes from a partner. So it stays out of docs/api, and a test holds that.
 //

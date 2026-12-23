@@ -21,6 +21,7 @@ import { createAccess, type PermissionCatalogue } from '../../src/platform/polic
 import { WorkerPool, type WorkRegistry } from '../../src/platform/work/index.ts';
 import { grantPermissions } from './api.ts';
 import { makeTenant, type TestDb } from './db.ts';
+import { exportFileKey } from './export-files.ts';
 
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
@@ -331,7 +332,7 @@ export function restoreWorlds(
     exportId: string,
     change: (m: ExportManifest) => ExportManifest,
   ): Promise<void> {
-    const key = `exports/${exportId}/manifest.json`;
+    const key = await exportFileKey(rig.files, tenantId, exportId, 'manifest.json');
     const m = change(JSON.parse((await rig.files.get(tenantId, key)).toString('utf8')) as ExportManifest);
     await rig.files.delete(tenantId, key);
     await rig.files.put(tenantId, key, Buffer.from(JSON.stringify(m)));
@@ -464,6 +465,100 @@ export function restoreWorlds(
     await q(
       `insert into platform.notification_duplicate_flag (tenant_id, type_code, conversation_id, flagged_at) values ($1, 'booking_confirmation', $2, $3)`,
       [thread, at],
+    );
+    // M12-05: the forms, the history around the two Leads and the links between records
+    const [page, form, preview, change, job] = [uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7()];
+    const first = async (table: string) =>
+      (await q(`select id from ${table} where tenant_id = $1 order by id limit 1`, [])).rows[0].id as string;
+    const [lead, source, stage, referrer, attendee, deal] = [
+      await first('inquiry.inquiry'),
+      await first('inquiry.source'),
+      await first('inquiry.stage'),
+      await first('inquiry.referrer'),
+      await first('platform.booking_attendee'),
+      await first('deal.deal'),
+    ];
+    await q(
+      `insert into inbound.route (id, tenant_id, system, external_id) values ($2, $1, 'meta_leadgen', $3)`,
+      [page, `page_${s.tag}`],
+    );
+    await q(
+      `insert into inbound.hosted_form (tenant_id, id, form_key, allowed_origins, created_at) values ($1, $2, $3, '{https://site.example.com}', $4)`,
+      [form, `form-key-${s.tag}`, at],
+    );
+    // three of each: more than one batch
+    for (const n of [1, 2, 3]) {
+      await q(
+        `insert into inbound.form_question (tenant_id, id, route_id, form_id, field_key, label, question_type, first_seen_at, last_seen_at) values ($1, $2, $3, 'form-1', $4, 'Which day?', 'CUSTOM', $5, $5)`,
+        [uuidv7(), page, `question_${n}`, at],
+      );
+      await q(
+        `insert into inbound.form_field_map (tenant_id, id, route_id, hosted_form_id, form_id, field_key, kind, target, created_at, updated_at) values ($1, $2, $3, $4, 'form-1', $5, 'ignore', '{}', $6, $6)`,
+        [uuidv7(), n === 3 ? null : page, n === 3 ? form : null, `question_${n}`, at],
+      );
+      const inbox = uuidv7();
+      await q(
+        `insert into inbound.inbox (tenant_id, id, route_id, system, vendor_event_id, event_type, source, processed, processed_at, received_at) values ($1, $2, $3, 'meta_leadgen', $4, 'leadgen', 'webhook', true, $5::timestamptz - interval '1 second', $5::timestamptz - interval '1 second')`,
+        [inbox, page, `lead-${s.tag}-${n}`, at],
+      );
+      await q(
+        `insert into inbound.unmapped_answer (tenant_id, id, route_id, form_id, field_key, reason, raw_values, inbox_id, contact_id, created_at) values ($1, $2, $3, 'form-1', $4, 'no_mapping', '{monday}', $5, $6, $7)`,
+        [uuidv7(), page, `question_${n}`, inbox, s.contactIds[0], at],
+      );
+    }
+    await q(
+      `insert into inquiry.first_touch (tenant_id, inquiry_id, provenance, source_category, source_id, captured_at) select $1, id, 'captured', 'website', $2, $3 from inquiry.inquiry where tenant_id = $1`,
+      [source, at],
+    );
+    await q(
+      `insert into inquiry.first_touch_identifier (tenant_id, inquiry_id, meta_lead_id) values ($1, $2, $3)`,
+      [lead, `lead-${s.tag}-1`],
+    );
+    await q(
+      `insert into inquiry.attendee_link (tenant_id, id, inquiry_id, booking_attendee_id, method, linked_at) values ($1, $2, $3, $4, 'exact', $5)`,
+      [uuidv7(), lead, attendee, at],
+    );
+    await q(
+      `insert into inquiry.referrer_change (tenant_id, id, inquiry_id, to_referrer_id, origin, membership_id, changed_at) values ($1, $2, $3, $4, 'user', $5, $6)`,
+      [uuidv7(), lead, referrer, s.membershipId, at],
+    );
+    await q(
+      `insert into inquiry.bulk_job (tenant_id, id, state, stage_id, ids, planned, started_by, started_at) values ($1, $2, 'running', $3, $4, 1, $5, $6)`,
+      [job, stage, [lead], s.membershipId, at],
+    );
+    await q(
+      `insert into inquiry.bulk_job_item (tenant_id, job_id, inquiry_id, outcome) values ($1, $2, $3, 'changed')`,
+      [job, lead],
+    );
+    await q(
+      `insert into inquiry.inactivity_preview (tenant_id, id, days, base_version, as_of, cutoff, count, created_by, expires_at) values ($1, $2, 30, 1, $3, $3, 1, $4, $3)`,
+      [preview, at, s.membershipId],
+    );
+    await q(
+      `insert into inquiry.inactivity_preview_item (tenant_id, preview_id, inquiry_id) values ($1, $2, $3)`,
+      [preview, lead],
+    );
+    await q(
+      `insert into inquiry.inactivity_change (tenant_id, id, preview_id, version, mode, planned, state, started_by, started_at) values ($1, $2, $3, 2, 'backlog', 1, 'running', $4, $5)`,
+      [change, preview, s.membershipId, at],
+    );
+    // the same Contact proposed three times: two decided, the last one open
+    for (const status of ['cancelled', 'confirmed', 'proposed']) {
+      await new Promise((done) => setTimeout(done, 2)); // a later request has a later id
+      const merge = uuidv7();
+      await q(
+        `insert into contact.merge_request (tenant_id, id, loser_id, survivor_id, proposed_by, proposed_at) values ($1, $2, $3, $4, $5, $6)`,
+        [merge, s.contactIds[2], s.contactIds[1], s.membershipId, at],
+      );
+      if (status !== 'proposed')
+        await q(
+          `update contact.merge_request set status = $3, decided_by = $4, decided_at = $5, moved = $6::jsonb, version = 2 where tenant_id = $1 and id = $2`,
+          [merge, status, s.membershipId, at, status === 'confirmed' ? '{"consents": 1}' : null],
+        );
+    }
+    await q(
+      `insert into deal.subject_link (tenant_id, id, deal_id, subject_type, subject_id, role, created_at) values ($1, $2, $3, 'patient', $4, 'subject', $5)`,
+      [uuidv7(), deal, uuidv7(), at],
     );
     return { workflowId: flow, roleId: role, connectionId: wa };
   }

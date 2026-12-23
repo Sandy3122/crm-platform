@@ -51,7 +51,8 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    same export. An export that stays `running` for ever holds this step up: see "An export that stays `running`" in section 4.
 4. **confirm**: the admin sends you that checksum in the ticket. A different checksum is refused
    (`checksum_mismatch`) and recorded. A match starts the 30-day wait; the output shows the first day deletion is
-   allowed.
+   allowed. Every file of the export is read back first: `export_damaged` means one is missing or changed. Nothing was recorded. Run step 3
+   again: it makes a new export, and the clinic downloads that one.
 5. **delete**: before the final `--confirm`, open Gallabox and check the clinic's WhatsApp channels for webhooks of this platform that
    belong to no connection we know. If a worker process dies between Gallabox registering a webhook and us saving its id, that webhook
    stays at Gallabox with no record and no alert here. Remove it in the Gallabox screen by hand.
@@ -59,7 +60,7 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    The command is refused (`waiting_period`) before that day, again if a retention hold was placed meanwhile, if the
    receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured
    (`files_unavailable`): without it nobody could say whether files stay behind.
-   - **The export is not complete.** It does not hold forms, booking details and some other data (and no messages when it is of format 1 or 2), and this
+   - **The export is not complete.** It does not hold booking details, settings and some other data (no messages when it is of format 1 or 2, no forms and lead history before format 4), and this
      step deletes them for good. Pictures and voice notes come without their content, and so does the text of a pressed reply button. Messages
      and leads not processed yet at the export are not in it: the list says how many, and one may be a STOP. Run `delete` without `--confirm` first: it prints the list. The list is
      made for the export this clinic confirmed: an export from an older release holds less, so its list is longer. Send that list to the clinic
@@ -96,6 +97,10 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
 ## 4. When something fails
 
 - Exit 2 prints `Refused (<code>)`: nothing changed; fix the cause and run the same step again.
+- `export_damaged` at step 5: a file of the export the clinic confirmed is missing or changed on our side. Nothing was deleted. Run step 3 (`export`) again: it makes a
+  new export, goes back to step 3 and clears the receipt and the wait. The clinic downloads the new export and confirms its checksum, and the full 30 days start
+  again. The damaged export can no longer be downloaded and its files are removed. The step is refused (`out_of_order`) while the confirmed export is whole and once
+  the deletion has begun, and (`files_unavailable`) on a host without the file storage. Find out why the file was damaged.
 - Exit 1 prints `Failed (<kind>)` and step 5 may have stopped half way. Run `delete` again: it continues where it
   stopped and finishes with the same result. If an outside system fails (`outside_failed`), the command names it
   (`Stopped at: ...`): check that provider's status and run again; the tenant stays frozen meanwhile. `setup_requests` is

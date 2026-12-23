@@ -1,5 +1,6 @@
-// Operator command (M10-10): the one-time backfill of the six role templates into tenants that existed before
-// provisioning created them. Not an HTTP route; run on an operations host with the API's database settings.
+// Operator command (M10-10): the backfill of the role templates into tenants that existed before provisioning
+// created them (M12-25: "Partner program", the role for a partner's service client, in every older clinic and sandbox).
+// Not an HTTP route; run on an operations host with the API's database settings.
 //
 //   node tools/ops/backfill-role-templates.ts --operator <your handle> --ticket <ticket ref>
 //       a dry run: per tenant, which template names would be created and which are already taken; changes nothing
@@ -7,7 +8,8 @@
 //       creates the missing templates, one transaction per tenant, and writes one audit row in each tenant that got
 //       something (operator, ticket, role codes and counts)
 //
-// Templates are CREATE ONLY: a role that already has a template's name is not re-shaped (reported as taken). The one
+// Templates are CREATE ONLY: a role that already has a template's name is not re-shaped (reported as taken; a "Partner
+// program" role that holds other permissions than the template is also named as one that differs). The one
 // exception is a template's later additions (TEMPLATE_TOP_UPS, M10-20: "Clinic admin" gains roles.assign and
 // forms.submit; M10-21: "Doctor" gains break_glass.use, emergency access): an existing non-system role of that name gains exactly those, nothing else. The dry run lists them per
 // tenant; read it before --yes. Run it only after this build's worker has started once: the worker gives each tenant's
@@ -81,7 +83,7 @@ try {
       );
     for (const name of r.differs)
       console.log(
-        `tenant ${r.tenantId}: role "${name}" differs from the template: NOT topped up (change it by hand)`,
+        `tenant ${r.tenantId}: role "${name}" (held by ${r.differsHeldBy[name] ?? 0} people) differs from the template: NOT changed (look at it by hand)`,
       );
   }
   const failed = results.filter((r) => r.error);

@@ -91,7 +91,7 @@ motion. No entrance animations, parallax or decorative motion.
   in place with explicit Save; version conflicts (412) explained with "reload and reapply".
 - **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
   validation derived from the OpenAPI schema; the server's answer is final.
-- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14, 2026-12-07 and M9-09): only
+- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14, 2026-12-07, M9-09 and M12-15): only
   these actions ask first. The list is the set of screens that open `ConfirmDialog`; a new one is added here in the
   same change.
   - unlink a company, close a deal, cancel an activity;
@@ -119,6 +119,10 @@ motion. No entrance animations, parallax or decorative motion.
   - tighten the sign-in policy (M10-19): moving off "E-mail code only", or dropping a method, holds every admin session at
     its next request, the person's own included. The dialog says so and links to Second factor. Loosening it, or adding a
     method, asks nothing;
+  - delete a webhook (nothing more is sent, what waits is not sent and its history can no longer be read; the red button), make a new webhook
+    key (for 24 hours every message carries two signatures, then the old key stops; for a shared secret the new secret is
+    shown once), and stop the old key early (a receiver that has not changed yet starts to refuse messages at once; the red
+    button) (M12-15);
   - the actions that start real messages to patients: "Switch on from this time" and "Cover these {bookings} too" in
     Settings > Standard messages (owner decision 2026-12-07), and "Publish and turn on" for an automation (it acts by
     itself from then on). The dialog says in plain words that the CRM will send messages, and from when or to how many
@@ -127,8 +131,8 @@ motion. No entrance animations, parallax or decorative motion.
     tenant's own word, never a fixed "visits" or "bookings".
 
   Nothing else does: complete, reopen, change stage and restore can be undone, and complete and change stage open a
-  sheet only for a note or a choice. **Owner decision to confirm** for "close a month" (M7-14 build) and "remove a person
-  from a visit" (M6-04a build): they were added by those builds and are listed here so the list and the screens agree.
+  sheet only for a note or a choice. **Owner decision to confirm** for "close a month" (M7-14 build), "remove a person
+  from a visit" (M6-04a build) and the three webhook actions (M12-15 build): they were added by those builds and are listed here so the list and the screens agree.
   One shared component, `records/confirm-dialog.tsx`, an
   `alertdialog` on the dialog primitive:
   - the title asks the question with the action and the record word ("Close this deal?"); the main button names the same

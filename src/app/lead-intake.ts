@@ -9,7 +9,8 @@
 //    fingerprint key configured no erasure can have happened, so there is nothing to compare.
 //  * Identity is never guessed: exactly one active Contact on the lead's phone and e-mail is the person; none, a new
 //    Contact; two or more, a new Contact as well (staff may merge; a family phone is never auto-merged, M1).
-//  * Every lead is a NEW Inquiry (PADR-014), with first-touch attribution and the lead id kept apart as an erasable
+//  * A Meta lead whose id a Lead of this tenant already holds creates nothing (M12-05). Every other
+//    lead is a NEW Inquiry (PADR-014), with first-touch attribution and the lead id kept apart as an erasable
 //    identifier (PADR-052). The Inquiry's Location: the mapped answer or the connection's default; otherwise the
 //    Contact's own Location, then the tenant's first Location (an Inquiry always has one; the clinic answer that could
 //    not be mapped is listed for staff with the unmapped answers).
@@ -26,7 +27,7 @@ import {
   listContactPoints,
   recordConsent,
 } from '../modules/contact/index.ts';
-import { createInquiry } from '../modules/inquiry/index.ts';
+import { createInquiry, hasLeadOfMetaLead } from '../modules/inquiry/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
 import type { EventBus } from '../platform/events/index.ts';
@@ -125,6 +126,10 @@ export function createLeadIntake(deps: {
         // M6-22: a Contact made from a lead publishes `contact.created`, so a first-contact workflow can start
         ...(deps.bus ? { events: { bus: deps.bus } } : {}),
       };
+      // M12-05: the inbox entry is the dedupe, but a restore can lose it and keep the Lead. The sweep then brings the lead
+      // again: a second Lead, and the clinic's own workflow could write to the patient twice
+      if (req.sourceCategory !== 'website' && (await hasLeadOfMetaLead(tx, req.leadRef)))
+        return { outcome: 'already_here' };
       // one rule for the submit route and for processing (lead-identity.ts): a mapped Location must exist in this tenant
       const who = await leadIdentity(tx, intake);
       if (!isIdentified(who)) return { outcome: 'not_identified' };

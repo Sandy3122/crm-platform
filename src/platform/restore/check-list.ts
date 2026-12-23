@@ -23,6 +23,14 @@ const WHAT: Readonly<Record<string, string>> = {
     'WhatsApp messages that were being sent at the export: nobody knows whether they arrived. Never sent again from here',
   opt_out_kept:
     'WhatsApp senders with two different answers: a STOP in the export and none here. The STOP is kept (ids of the sender rows)',
+  lead_source_unknown:
+    'Leads whose first contact source is now "unknown": this export is older than format 4 and does not hold it. Reports by source count them there',
+  lead_source_cleared:
+    'Leads whose named source is not in this tenant (it has its own with the same key): only the category of the source is kept',
+  bulk_changes_ended:
+    'bulk stage changes that were still running at the export and are now cancelled. The Leads they had not reached keep their stage: start a new one if it still matters',
+  inactivity_changes_ended:
+    'inactivity changes that were still closing Leads at the export and are now cancelled. The other Leads stay open',
 };
 
 export function checkLines(attention: Readonly<Record<string, RestoreAttention>>): string[] {

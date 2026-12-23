@@ -8,6 +8,7 @@ import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { platformExportSources } from '../export/sources.ts';
 import { isUuid } from '../ids.ts';
+import { PROGRAM_ROLE_NAMES } from '../policy/index.ts';
 import {
   type LoadCtx,
   type NotRestoredReason,
@@ -71,7 +72,8 @@ function auditSink(): RestoreSink {
  *  - it has no live role assignment now (any live one means its roles were set since: they win);
  *  - no audit row about it was written after the export (an audit row about the Membership that the export does not
  *    hold: removed, reactivated, invite accepted or roles changed since; time-free, so the clocks cannot disagree);
- *  - the grant has not expired.
+ *  - the grant has not expired;
+ *  - its role is not one made for programs (M12-25): such a role is not given to a person, here as in roles.ts.
  * Every other row of a live reference is listed in the report for an administrator (`heldForReview`, ids only). It only
  * ever ADDS a grant to a member who has none, so the last-admin rule (someone keeps roles.manage and members.manage) and
  * the mirror rule (nobody takes away what they could not give) cannot be crossed: nothing is taken away. One audit row
@@ -123,6 +125,9 @@ function roleAssignmentSink(): RestoreSink {
           where m.kind = 'staff' and m.status = 'active'
             and (ok.expires_at is null or ok.expires_at > ${ctx.now})
             and not exists (select 1 from present p where p.id = ok.id)
+            and not exists (
+              select 1 from iam.role p
+              where p.id = ok.role_id and not p.is_system and p.name = any(${[...PROGRAM_ROLE_NAMES]}::text[]))
             and not exists (
               select 1 from iam.role_assignment a
               where a.membership_id = ok.membership_id and (a.expires_at is null or a.expires_at > ${ctx.now}))
@@ -222,8 +227,7 @@ function rolePermissionSink(): RestoreSink {
     requires: [{ column: 'role_id', table: 'iam.role' }],
     onlyInto: { column: 'role_id', entity: 'roles' },
   });
-  // one case for the uuid: the database writes lower case, the export file may not
-  const keyOf = (row: Record<string, unknown>) => `${String(row.role_id).toLowerCase()} ${row.permission}`;
+  const keyOf = (row: Record<string, unknown>) => `${row.role_id} ${row.permission}`;
   return {
     ...base,
     async loadInto(tx, roleIds, ctx) {
@@ -365,6 +369,8 @@ export const platformNotRestored: Readonly<Record<string, NotRestoredReason>> = 
   memberships: 'invite_again',
   service_clients: 'reconnect',
   whatsapp_connections: 'reconnect',
+  // M12-05: the clinic connects its Page again; the forms load onto a route that only holds the history
+  lead_form_pages: 'reconnect',
   // their keys and full addresses never leave: added again under a client of the target
   webhook_endpoints: 'reconnect',
   webhook_subscriptions: 'reconnect',
