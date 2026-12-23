@@ -783,20 +783,17 @@ export class WorkerPool {
   ): Promise<{ fenced: boolean; merged: boolean; deadCode?: string }> {
     const now = this.#clock.now();
     return this.#db.withTenant(item.tenantId, async (tx) => {
-      // PADR-074 Decision 3: a withheld result is deleted. `deliverIn` does that for the result it refuses to hand
-      // over, but an item can reach a terminal state WITHOUT ever reaching the fence - dropped before its handler
-      // ran (a removed Membership, an expired drop_after), dead after its retries, or the two fence-bypass codes -
-      // and the result an earlier attempt built would then outlive every one of those. So the deleter runs for
-      // every terminal state that is not a delivery (isolation-auditor, 2026-12-05, medium M1).
-      //
-      // A throw here rolls this recording back with it: the item stays claimed, its lease expires and it is tried
-      // again. That is deliberate and it is the same direction the fence takes - a result that cannot be deleted
-      // must not be written off as finished - but it means a deleter that ALWAYS throws keeps the item out of a
-      // terminal state. Its dead-letter owner sees the item sitting there, which is the right place for it.
-      const terminalWithoutDelivery =
-        outcome.status === 'withheld' || outcome.status === 'dropped' || outcome.status === 'dead';
-      if (terminalWithoutDelivery && kind.deleteWithheldResult !== undefined)
-        await kind.deleteWithheldResult(tx, item);
+      // our claim first, locked until the commit: a worker that lost it records nothing and deletes nothing, because the
+      // result may be the one of the attempt that took over (M12-22)
+      const own = await tx.db
+        .selectFrom('platform.work_item')
+        .select('failures')
+        .where('id', '=', item.id)
+        .where('attempt', '=', item.attempt)
+        .where('state', '=', 'claimed')
+        .forUpdate()
+        .executeTakeFirst();
+      if (!own) return { fenced: true, merged: false };
       let set: Updateable<WorkItemTable>;
       switch (outcome.status) {
         case 'done':
@@ -820,7 +817,7 @@ export class WorkerPool {
             state: 'dead',
             lease_until: null,
             last_error_code: outcome.errorCode,
-            failures: sql<number>`failures + 1` as never,
+            failures: own.failures + 1,
           };
           break;
         case 'reschedule':
@@ -831,16 +828,11 @@ export class WorkerPool {
             state: 'outcome_unknown',
             lease_until: null,
             last_error_code: outcome.errorCode,
-            failures: sql<number>`failures + 1` as never,
+            failures: own.failures + 1,
           };
           break;
         case 'retry': {
-          const current = await tx.db
-            .selectFrom('platform.work_item')
-            .select('failures')
-            .where('id', '=', item.id)
-            .executeTakeFirstOrThrow();
-          const failures = current.failures + 1;
+          const failures = own.failures + 1;
           if (failures >= kind.retry.maxAttempts) {
             set = { state: 'dead', lease_until: null, last_error_code: outcome.errorCode, failures };
           } else {
@@ -859,6 +851,19 @@ export class WorkerPool {
           break;
         }
       }
+      // PADR-074 Decision 3: a result that is not handed over is deleted. `deliverIn` does that for the result it refuses to
+      // hand over, but an item can end WITHOUT ever reaching the fence - dropped before its handler ran (a removed
+      // Membership, an expired drop_after), dead by its handler, by a fence-bypass code or because its retries ran out -
+      // and the result an earlier attempt built would then outlive it. So the state the item really ENDS in decides, not
+      // the outcome: a retry that will run again deletes nothing, the last one does (isolation-auditor, 2026-12-05, M1;
+      // M12-22).
+      //
+      // A throw here rolls this recording back with it: the item stays claimed, its lease expires and it is tried
+      // again. That is deliberate and it is the same direction the fence takes - a result that cannot be deleted
+      // must not be written off as finished - but it means a deleter that ALWAYS throws keeps the item out of a
+      // terminal state. Its dead-letter owner sees the item sitting there, which is the right place for it.
+      if (set.state === 'withheld' || set.state === 'dropped' || set.state === 'dead')
+        await kind.deleteWithheldResult?.(tx, item);
       const taken =
         merge && set.state === 'ready'
           ? await this.#mergeWaiting(

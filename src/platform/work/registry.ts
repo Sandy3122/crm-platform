@@ -159,8 +159,12 @@ export interface WorkKind {
    * WHEN IT RUNS: on every terminal state that is not a delivery. The fence calls it when it WITHHOLDS, inside the
    * same transaction and behind the same locks, so the result cannot outlive the refusal to hand it over; and the
    * recorder calls it when the item ends `withheld`, `dropped` (a removed Membership before the handler ran, an
-   * expired `drop_after`) or `dead` (retries exhausted, a timeout, `fence_required`, `fence_bypassed`), because a
+   * expired `drop_after`) or `dead` (the last retry failed or timed out, `fence_required`, `fence_bypassed`, `key_clash`), because a
    * result an earlier attempt built would otherwise survive all of those.
+   *
+   * Never for a retry that will run again, and never by a worker that lost its claim: both ask after the item's own row is
+   * locked. `outcome_unknown` is not an end: a person still decides. Code that ends waiting items itself (`dropWaiting`, a
+   * move) does not call it, so do not use that for a kind that declares one.
    *
    * A throw rolls that transaction back, so the item stays claimed, its lease expires and it is tried again: a
    * result that cannot be deleted must not be written off as finished. A deleter that always throws therefore
