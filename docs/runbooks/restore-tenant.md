@@ -171,6 +171,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - After a move the Facebook Page is connected again in section 2c (`connect-target`); the field maps of its lead forms are copied by that. Check them once.
 - After a restore in place that lost the store of incoming entries, the lead sweep brings the Meta leads of the last 48 hours a second time. One whose
   Lead came back is recognised by its Meta id and makes no second Lead. A lead that came after the export is a new Lead again: that is right, its first one is lost.
+  It also starts the active "new lead" automations again, so staff can get a second task or notice for a person the old system already handled after the export. A Meta lead whose Lead came across with the export starts nothing.
 - **Entries left behind** (`entries_left_behind`): website form entries and Meta leads that the other tenant of a move received and this one does not have.
   Each one is printed with its id, its time and whether it was processed there. Copy the list into the ticket. You are asked at three moments:
   1. `move`: what the old clinic received or processed after its export, or still holds. Best: do not accept. Reopen the old clinic, let it process them, start the
