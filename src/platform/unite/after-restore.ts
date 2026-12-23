@@ -20,7 +20,7 @@ import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import { OPENING, REOPENING } from '../tenancy/connection-gap.ts';
-import { lastRestoreStay, loadsBegun } from '../tenancy/restore-marker.ts';
+import { lastRestoreStay, loadSpans, loadsBegun } from '../tenancy/restore-marker.ts';
 import { UNITE_RESTORE_READ } from '../tenancy/unite-locations.ts';
 import type { WindowKind } from './windows.ts';
 
@@ -47,13 +47,18 @@ interface Proof {
  * Location, so it says nothing about this one.
  */
 async function holdsLoadedVisits(tx: TenantTx, locationId: string): Promise<boolean> {
-  const r = await sql`
-    select 1 from platform.change_entry c
-      join platform.booking b on b.id = c.entity_id and b.version = c.entity_version
-     where c.entity_type = 'booking' and c.origin in ('restore', 'migration') and b.location_id = ${locationId}
-       and exists (select 1 from platform.booking_external_link l where l.booking_id = b.id)
-     limit 1`.execute(tx.db);
-  return r.rows.length > 0;
+  // asked at every poll of a Location without the row: so only the entries between the start and the end of each load are read
+  for (const { from, to } of await loadSpans(tx)) {
+    const r = await sql`
+      select 1 from platform.change_entry c
+        join platform.booking b on b.id = c.entity_id and b.version = c.entity_version
+       where c.id > ${from}::uuid and c.id < ${to}::uuid
+         and c.entity_type = 'booking' and c.origin = 'restore' and b.location_id = ${locationId}
+         and exists (select 1 from platform.booking_external_link l where l.booking_id = b.id)
+       limit 1`.execute(tx.db);
+    if (r.rows.length > 0) return true;
+  }
+  return false;
 }
 
 /** What proves that a Location was compared since the last load into it; null: nothing has to be proven. */

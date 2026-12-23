@@ -228,6 +228,23 @@ export async function abandonRestoreRun(
   });
 }
 
+/**
+ * Between which ids each load wrote, from its start to its own end. The database makes the ids of audit rows and of feed entries, in the order
+ * of time, so a reader finds what a load wrote through the primary key and not by reading the whole feed.
+ */
+export async function loadSpans(tx: TenantTx): Promise<{ from: string; to: string }[]> {
+  const r = await sql<{ from: string; to: string }>`
+    select s.id as "from", coalesce((
+             select f.id from platform.audit_log f
+              where f.entity_type = 'tenant' and f.entity_id = s.entity_id and f.id > s.id
+                and f.action in ('tenant.restored', ${ABANDONED}) and f.data ->> 'run' = s.data ->> 'run'
+              order by f.id limit 1), 'ffffffff-ffff-ffff-ffff-ffffffffffff') as "to"
+      from platform.audit_log s
+     where s.entity_type = 'tenant' and s.entity_id = ${tx.tenantId} and s.action = ${STARTED}
+     order by s.id desc`.execute(tx.db);
+  return r.rows;
+}
+
 /** The stay in maintenance (`mode_changes`) in which something was last loaded; null: never. */
 export async function lastRestoreStay(tx: TenantTx): Promise<number | null> {
   const r = await sql<{ stay: number | null }>`
