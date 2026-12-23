@@ -83,7 +83,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-21 | Erasing a person also clears raw and queued WhatsApp messages; raw messages are cleared after 30 days (privacy, built early) | C | Done |
 | M12-22 | The background worker keeps running when the database refuses one result (found in a review) | B | Done 2026-12-23 |
 | M12-25 | A ready role for partner programs, so a partner can use the change feed and webhooks | B | Done 2026-12-23 |
-| M12-25b | Settings screen to register a partner's program (needed before the first real partner) | B | To do |
+| M12-25b | Settings screen to register a partner's program (needed before the first real partner) | B | Built in the smallest cut (register, stop old key, disable); waits for review and the size check. New key and change of role come later |
 | M12-20 | Exit: partner test end to end, proofs, review, release | — | To do |
 
 M11, the last released milestone: task file `docs/build/TASKS-M11.md`, close note `docs/status/M11-CLOSE.md`.
