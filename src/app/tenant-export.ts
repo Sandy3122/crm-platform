@@ -21,6 +21,7 @@ import { conversationExportSources, conversationRestoreSinks } from '../modules/
 import { dealExportSources, dealRestoreSinks } from '../modules/deal/index.ts';
 import {
   enqueueInquirySearchRebuild,
+  INACTIVITY_KEY,
   INQUIRY_SEARCH_REBUILD_KIND,
   inquiryExportSources,
   inquiryRestoreSinks,
@@ -41,6 +42,11 @@ import {
 import { FIELD_INDEX_BACKFILL_KIND, requestFieldIndexRebuild } from '../platform/fields/index.ts';
 import type { Files } from '../platform/files/index.ts';
 import { formExportSources, formRestoreSinks } from '../platform/inbound/export-sources.ts';
+import {
+  CONTACT_TIME_DEFAULT_KEY,
+  CONTACT_TIME_DEFAULT_TEMPLATE,
+  contactTimeParameters,
+} from '../platform/messaging/contact-time.ts';
 import { messagingExportSources, messagingRestoreSinks } from '../platform/messaging/export-sources.ts';
 import {
   notificationExportSources,
@@ -58,12 +64,14 @@ import {
   useExportTables,
   useNotRestored,
   useOutboxDiscard,
+  useParameterLimits,
   useRestoreRebuilds,
   useRestoreSinks,
 } from '../platform/restore/index.ts';
 import type { FingerprintKeys } from '../platform/retention/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
+import { inactivity } from './inquiry-config.ts';
 
 import { erasedSendersCheck } from './restore-erased.ts';
 
@@ -160,6 +168,14 @@ export function registerTenantRestore(keys?: FingerprintKeys): void {
   useNotRestored(platformNotRestored);
   useExportTables(EXPORT_SOURCES);
   useDataMigrations([]);
+  useParameterLimits([
+    { key: INACTIVITY_KEY, ...inactivity },
+    {
+      key: CONTACT_TIME_DEFAULT_KEY,
+      catalogue: contactTimeParameters,
+      template: CONTACT_TIME_DEFAULT_TEMPLATE,
+    },
+  ]);
   useOutboxDiscard(deleteOutboxRows); // M12-02a: a move ends the source's unsent messages
 }
 
