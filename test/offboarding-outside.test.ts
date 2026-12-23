@@ -24,6 +24,7 @@ import { registerTenantExport } from '../src/app/tenant-export.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { createWebhookEgress } from '../src/platform/egress/index.ts';
+import { EXPORT_FORMAT_VERSION, notExportedIn } from '../src/platform/export/index.ts';
 import { createFiles } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { connectRoute, createWhatsAppConnection } from '../src/platform/inbound/index.ts';
@@ -411,7 +412,7 @@ describe('step 5 removes the tenant at the outside messaging systems and nothing
       clock,
       files: filesHelper,
       outside: steps(),
-      acceptNotExported: true,
+      acceptNotExported: notExportedIn(EXPORT_FORMAT_VERSION).map((c) => c.code),
     });
     expect(report.alreadyDeleted).toBe(false);
     // the report counts what each outside system removed: two WhatsApp connections, one Page, no Unite credential
@@ -642,7 +643,7 @@ const del = (tenantId: string, outside: OutsideSystemStep[] = steps(), more: obj
     clock,
     files: filesHelper,
     outside,
-    acceptNotExported: true,
+    acceptNotExported: notExportedIn(EXPORT_FORMAT_VERSION).map((c) => c.code),
     ...more,
   });
 const SETUP = { code: 'outside_failed', system: 'setup_requests' };
