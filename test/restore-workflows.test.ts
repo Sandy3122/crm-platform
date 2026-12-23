@@ -68,6 +68,7 @@ import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecy
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
 
 const HOUR = 3_600_000;
@@ -409,13 +410,15 @@ const manifestOf = async (exportId: string): Promise<ExportManifest> =>
   (await root.query('select manifest from platform.tenant_export where id = $1', [exportId])).rows[0]
     .manifest;
 const fileOf = async (tenantId: string, exportId: string, entity: string): Promise<string> =>
-  (await files.get(tenantId, `exports/${exportId}/${entity}.jsonl`)).toString('utf8');
+  (await files.get(tenantId, await exportFileKey(files, tenantId, exportId, `${entity}.jsonl`))).toString(
+    'utf8',
+  );
 async function resign(
   tenantId: string,
   exportId: string,
   change: (m: ExportManifest) => void,
 ): Promise<void> {
-  const key = `exports/${exportId}/manifest.json`;
+  const key = await exportFileKey(files, tenantId, exportId, 'manifest.json');
   const m = JSON.parse((await files.get(tenantId, key)).toString('utf8')) as ExportManifest;
   change(m);
   await files.delete(tenantId, key);
