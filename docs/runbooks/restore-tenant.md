@@ -19,6 +19,9 @@ step of their own, `set-up-reminders` (3), and why the clinic does not open befo
 npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> --operator <you> --ticket <OPS-1234> --confirm
 ```
 
+`start-maintenance` lets the requests that are open finish first, so whatever staff saved before it is really there. A request that stays open for more than a few seconds makes it
+give up: `waited_too_long`, nothing changed. Run it again. It is safe to repeat, and staff can go on working meanwhile.
+
 **A move, in this order.** Each step names its section. Every command is first run without `--confirm`.
 
 1. Get the new keys (WhatsApp, Page token, Unite) from the clinic, so that nobody waits for them later. Make the export as late as you can.
@@ -61,6 +64,10 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
 - `waited_too_long`: another command was working on this clinic, or the database was slow. Nothing of the step that waited was
   written; earlier steps may already be done (for a move: the old clinic may already be closed). Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.
+- `export_running`: a worker still writes an export of the clinic you load into. A load beside it would put half of the loaded records into that export. Wait until the export has ended
+  and run the same command again. If its worker died, that takes up to 45 minutes.
+- `offboarding_started`, for a move: the offboarding of the old clinic was requested. It can only be offboarded now, not moved. The new tenant was not taken, unless the request
+  came in while this very command ran. An offboarding request cannot be taken back with a command: ask a developer.
 - Each line of the output counts the records: `loaded`, `already there` (from before this run), `left out` (something in the clinic stands against
   it: a permission of a role that was there, a name another record has) and `missing a reference`.
 - **A list of roles with permissions the export gives them and they do not have here:** nothing was added, so nobody got more access. Before you
@@ -334,7 +341,7 @@ npm run ops:tenant-lifecycle -- end-maintenance --tenant <id> --reason <code> --
 
 `end-maintenance` prints `CALL NOW` with every reminder whose time passed between step 3 and the opening. Those are not sent late: the clinic calls. So open soon after step 3.
 
-If the opening stopped half way, run it again. Until then nothing can be loaded or read any more (`opening_begun`). Messages that reached the old clinic meanwhile no longer
+If the opening stopped half way, or says `waited_too_long` with "The opening has begun", run the same command again: it finishes the opening. Until then nothing can be loaded or read any more (`opening_begun`). Messages that reached the old clinic meanwhile no longer
 stop it: they are printed as `CHECK NOW`. **Known limit:** a message that arrives in the very moment of the opening can miss that list. Look at the old clinic's messages once more after it.
 
 Search, custom field filters and reports are rebuilt by the worker after maintenance ends.

@@ -611,7 +611,7 @@ Found while building:
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02d A move uses an export made after the source was frozen for the move
-Status: todo · Depends on: M12-02c · Migration: no (to be confirmed) · Decisions: PADR-021, 030, 074
+Status: in progress 2026-12-23 (Claude Code; branch `m12-02d-freeze-lock`; pull request 1 of 2: a complete freeze) · Depends on: M12-02c · Migration: no · Decisions: PADR-021, 030, 074, 100 (pull request 2)
 Why: today an export can only run before maintenance starts, so every change between the export and the start of maintenance is
 lost in a move, in silence. Found while preparing M12-02a.
 Finding, checked in the code on 2026-12-22: `tenant.export` and its cleanup declare `maintenance: 'hold'` (`export/kind.ts` 105,
@@ -632,8 +632,22 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
   exported from M12-04 on; until then the opt-out is taken from the live source, M12-02c.)
 - [ ] An export and a restore into the same tenant never run together. A restore in place still accepts an older export.
 - [ ] A person whose rights were removed while the export ran gets no result; another tenant's export id is refused.
-- [ ] Small follow-up from M12-04: a source whose offboarding was requested before maintenance is refused as `offboarding_started`, before the
+- [x] Small follow-up from M12-04: a source whose offboarding was requested before maintenance is refused as `offboarding_started`, before the
   target is claimed. Today it is refused as `source_live`, which names the wrong cause, and the target is already claimed.
+  (F "refused as offboarding_started", "requested after the first look")
+
+F = `test/freeze-lock.test.ts`. **Pull request 1** (no migration, no change of the API contract) makes the freeze complete. The points still open need the export inside
+maintenance, which is pull request 2. Until that is merged, a change made between the export and the freeze is still lost in a move, and no real clinic is moved.
+- **What was wrong.** A request read "not in maintenance", and could save after maintenance had begun. Now every request that writes holds the clinic's lifecycle lock (shared)
+  from its first statement to its commit, so a freeze begins before it or after it. Reads, sign-out and what else maintenance allows take no lock. An invite link does the same.
+  This is the half of "a write in progress is in the export" that is about staff. The half about work items is pull request 2. (F "a write that is open when maintenance begins")
+- **No command waits without an end.** New writes of a clinic stand behind a command that waits for the lock alone. So a command waits 2 seconds, lets the others through for one second, tries once more, and is
+  then refused as `waited_too_long`. Of `end-maintenance` the first half may be written by then: it says so, and the same command finishes the opening. (F "a command that waited too long")
+- **A load never runs beside an export of the same clinic** (`export_running`): asked in the dry run, and under the locks before every batch. A dead worker is waited for until its lease and 15 minutes are
+  over. An ordinary export is not started in maintenance, so looking from the side of the load is enough today; the export of pull request 2 must look from its own side too. A restore in place takes an older
+  export as before. (F "a load and an export of the same clinic")
+- Found: a clinic whose offboarding was requested cannot be put in maintenance at all (the database refuses it). So "put it in maintenance first" was no way out for it.
+- Lock order where one transaction takes several: load lock, lifecycle lock, other advisory locks, rows. The freeze of an offboarding and a request that renews its session: tested in both orders, no deadlock.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
