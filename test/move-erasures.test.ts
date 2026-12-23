@@ -1042,11 +1042,13 @@ describe('an erasure request that is open when the maintenance of the old clinic
           exportId = made.exportId as string;
         }
         const to = await target();
-        // in the export of the move nobody has to be left out: the person was gone before it was made
-        expect(await move(c.tenantId, exportId, to, { real })).toMatchObject({
-          marked: true,
-          skippedErasedIds: real ? 0 : 1,
-        });
+        const moved = await move(c.tenantId, exportId, to, { real });
+        expect(moved).toMatchObject({ marked: true, skippedErasedIds: 1 });
+        // in the export of the move the person is gone already: only the history still names them, by id
+        if (real)
+          expect(Object.entries(moved.leftOutErased).flatMap(([e, rows]) => (rows > 0 ? [e] : []))).toEqual([
+            'audit_entries',
+          ]);
         expect((await root.query('select id from contact.contact where tenant_id = $1', [to])).rows).toEqual([
           { id: second },
         ]);
