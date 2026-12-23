@@ -19,6 +19,7 @@ import type { WorkContext, WorkKind, WorkRegistry } from '../work/index.ts';
 import type { WebhookDeliveryAlert } from './alert.ts';
 import { errorCodeOf, WEBHOOK_DELIVER_KIND, WEBHOOK_ENDPOINT_REF, wakeSenders } from './fan-out.ts';
 import { requeueFanOuts } from './fan-out-again.ts';
+import { webhookIdOf } from './history.ts';
 import { queueWebhookNotice, type TellAdmins } from './notice.ts';
 import { type Attempt, recordAttempt } from './outcome.ts';
 import { type PrepareDeps, prepareDelivery } from './prepare.ts';
@@ -164,7 +165,7 @@ class Run {
         deps.alert?.keyUnusable({ ...who, code: 'secret_store_missing' });
         return { result: { kind: 'released', pause: true } };
       }
-      const message = { id: `msg_${turn.deliveryId}`, endpointId: turn.endpoint.id, body: p.body };
+      const message = { id: webhookIdOf(turn.deliveryId), endpointId: turn.endpoint.id, body: p.body };
       const signed = await signDelivery({ clock: deps.clock, secrets: sender.secrets }, message, p.keys);
       for (const k of signed.unusable) deps.alert?.keyUnusable({ ...who, code: k.code });
       if (!signed.headers) {
@@ -200,7 +201,7 @@ class Run {
       return { kind: 'answered', status, retryAfterSeconds, durationMs: durationMs() };
     } catch (e) {
       if (!(e instanceof EgressError) || e.code === 'request_invalid') throw e;
-      if (e.code === 'aborted') return { kind: 'released', pause: false };
+      if (e.code === 'aborted') return { kind: 'released', pause: false, mayHaveArrived: true };
       return { kind: 'failed', code: e.code, durationMs: durationMs() };
     } finally {
       clearInterval(beat);

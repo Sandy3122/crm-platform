@@ -61,7 +61,20 @@ export class Receiver {
   }
 }
 
-export function webhookRig(t: TestDb, clock: TestClock, receivers: Receiver[]) {
+/** `dns`: what a host name leads to in this rig; without it the real resolver is asked. */
+export function webhookRig(
+  t: TestDb,
+  clock: TestClock,
+  receivers: Receiver[],
+  dns?: Record<string, string[]>,
+) {
+  const testSeams = {
+    resolver: () => ({
+      resolve4: async (host: string) => dns?.[host] ?? [],
+      resolve6: async () => [],
+      cancel: () => {},
+    }),
+  };
   const secrets = new InMemorySecretStore();
   const mailer = new OutboxMailer();
   const identityKeys = testKeys();
@@ -73,7 +86,11 @@ export function webhookRig(t: TestDb, clock: TestClock, receivers: Receiver[]) {
     clock,
     catalogue,
     sender: {
-      egress: createWebhookEgress({ clock, localReceivers: receivers.map((r) => r.origin) }),
+      egress: createWebhookEgress({
+        clock,
+        localReceivers: receivers.map((r) => r.origin),
+        ...(dns ? { testSeams } : {}),
+      }),
       secrets,
     },
     alert: webhookDeliveryAlert(logger, new MetricsRegistry()),

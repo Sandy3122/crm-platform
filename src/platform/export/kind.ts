@@ -24,6 +24,7 @@ import {
 } from '../work/index.ts';
 import {
   checkSources,
+  countWaiting,
   EXPORT_FORMAT,
   EXPORT_FORMAT_VERSION,
   EXPORT_PERMISSIONS,
@@ -86,6 +87,20 @@ async function noteError(ctx: WorkContext, exportId: string, code: string): Prom
       .where('state', 'in', ['queued', 'running'])
       .execute(),
   );
+}
+
+/**
+ * After each file: a run that was timed out or lost its claim may still be writing when its export has ended `failed` and
+ * the cleanup has already been through the folder. It then removes the file it just wrote itself. When the export is not
+ * failed yet, the cleanup comes later and finds the file. A file of an export that runs again or is done is never touched.
+ */
+async function removeIfEnded(ctx: WorkContext, files: Files, exportId: string, key: string): Promise<void> {
+  const row = await ctx.inTenant((tx) =>
+    tx.db.selectFrom('platform.tenant_export').select('state').where('id', '=', exportId).executeTakeFirst(),
+  );
+  if (row?.state !== 'failed') return;
+  await files.delete(ctx.item.tenantId, key);
+  throw new FencedOut(ctx.item.id, ctx.item.attempt);
 }
 
 /**
@@ -230,6 +245,7 @@ export function tenantExportKind(opts: {
         } catch (e) {
           throw failure ?? e;
         }
+        await removeIfEnded(ctx, files, exportId, `${prefix}${name}`);
         written.push({
           name,
           entity: source.entity,
@@ -243,6 +259,7 @@ export function tenantExportKind(opts: {
         async (tx) =>
           (await sql<{ v: number }>`select platform.schema_version() as v`.execute(tx.db)).rows[0]?.v ?? 0,
       );
+      const waiting = await ctx.inTenant(countWaiting);
       const manifest: ExportManifest = {
         format: EXPORT_FORMAT,
         format_version: EXPORT_FORMAT_VERSION,
@@ -250,9 +267,11 @@ export function tenantExportKind(opts: {
         export_id: exportId,
         generated_at: ctx.clock.now().toISOString(),
         files: written,
+        waiting,
       };
       const manifestText = JSON.stringify(manifest);
       await files.put(tenantId, `${prefix}${MANIFEST_NAME}`, Buffer.from(manifestText, 'utf8'));
+      await removeIfEnded(ctx, files, exportId, `${prefix}${MANIFEST_NAME}`);
 
       let delivered = false;
       await ctx.inTenant(async (tx) => {

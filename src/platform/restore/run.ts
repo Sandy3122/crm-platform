@@ -35,6 +35,7 @@
 // A dry run (confirm false) does 1-3 and counts the rows each entity would load (less the erased ones); it writes nothing.
 // Entity types a restore never loads are named in the report with the reason (NotRestoredReason): people are invited
 // again, connections whose secrets never leave are connected again; a move also leaves the in-place-only entities.
+import { constants } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { type BookingToCall, bookingsToCall } from '../booking/index.ts';
 import type { Clock } from '../clock/index.ts';
@@ -46,8 +47,10 @@ import {
   exportPrefix,
   MANIFEST_NAME,
   readExport,
+  WAITING_CHANNELS,
+  type WaitingMessages,
 } from '../export/core.ts';
-import { recordChanges } from '../feed/index.ts';
+import { FEED_SEQUENCE_KIND, recordChanges } from '../feed/index.ts';
 import { type Files, FilesError } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
@@ -74,8 +77,20 @@ import {
 } from './core.ts';
 import { applyDataMigration, type DataMigrationStep, dataMigrationsFor } from './migrate.ts';
 import { closeMoveSource, type DiscardOutbox, refuseWorkInFlight, type SourceEnded } from './moved-source.ts';
+import { refuseUnfitSenderKey, rowsOfErasedSenders, sendersErasedIn } from './owners.ts';
 
 export const RESTORE_BATCH_SIZE = 500;
+/**
+ * M12-04: the whole export is held in memory. Measured with tools/dev/measure-restore.ts: 510,000 rows took 1.4 GB in all and
+ * ran with Node's heap limited to 2 GB. Above this the operator gives more memory and says so (`maxRows`).
+ */
+export const RESTORE_MAX_ROWS = 500_000;
+/**
+ * The same for the size of the files: long texts cost memory, not rows. Measured with 200,000 messages of 1,000 characters
+ * and the heap limited to 2 GB: Arabic, 490 MB of files, took 2.3 GB in all; Hindi, 640 MB, took 2.4 GB. Both ran.
+ */
+export const RESTORE_MAX_BYTES = 400_000_000;
+const UNIQUE_VIOLATION = '23505';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const ENTITY = /^[a-z][a-z0-9_]{0,62}$/;
 
@@ -136,6 +151,10 @@ export interface RestoreDeps {
 interface Actor {
   /** false: a dry run (checks and counts only) */
   confirm: boolean;
+  /** M12-04: more rows than RESTORE_MAX_ROWS, on a host with the memory for it */
+  maxRows?: number;
+  /** more bytes of files than RESTORE_MAX_BYTES, on a host with the memory for it */
+  maxBytes?: number;
   /** the operator's handle and the ticket (short codes), stored in the audit row when given */
   operator?: string;
   ticket?: string;
@@ -148,6 +167,8 @@ export interface RestoreReport {
   perEntity: Record<string, number>;
   /** distinct erased records met in the export (a count only, never an id) */
   skippedErasedIds: number;
+  /** M12-04: per entity code: rows left out because their person or sender was erased (rows, never people) */
+  leftOutErased: Record<string, number>;
   /** per entity code: rows already in the target (same id), left as they are */
   alreadyPresent: Record<string, number>;
   /** per entity code: rows not loaded because a record they reference is not in the target */
@@ -157,6 +178,8 @@ export interface RestoreReport {
    * role assignment comes back only to an active member with no live role and no access change since the export.
    */
   heldForReview: Record<string, string[]>;
+  /** M12-04: what waited unprocessed at the export, counts by channel; null: this export did not count it */
+  waiting: WaitingMessages | null;
   /** M12-03: loaded, but a person must look at it (codes, counts and ids only); empty on a dry run */
   attention: Record<string, RestoreAttention>;
   /** M12-03: entity types this build loads that the export has no file for (an export of an older format) */
@@ -192,7 +215,13 @@ export function restoreTenant(
 /** Loads tenant `fromTenantId`'s export into the new tenant `toTenantId` (in maintenance; never the source itself). */
 export function moveTenant(
   deps: RestoreDeps,
-  input: Actor & { fromTenantId: string; exportId: string; toTenantId: string },
+  input: Actor & {
+    fromTenantId: string;
+    exportId: string;
+    toTenantId: string;
+    /** M12-04: what waited unprocessed at the export stays behind, and the operator knows */
+    acceptWaiting?: boolean;
+  },
 ): Promise<RestoreReport> {
   return run(deps, { ...input, mode: 'move', source: input.fromTenantId, target: input.toTenantId });
 }
@@ -202,6 +231,7 @@ interface Run extends Actor {
   source: string;
   target: string;
   exportId: string;
+  acceptWaiting?: boolean;
 }
 
 /** A move's checks give the target's count of maintenance changes, which the source remembers (M12-02a); a restore: null. */
@@ -288,8 +318,7 @@ async function refuseUsedTarget(
  * and only here, so whoever waits for it holds nothing another transaction could want.
  */
 async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
-  await sql`select pg_advisory_xact_lock(hashtextextended(${`tenant-load:${tenantId}`}, 0))`.execute(tx.db);
-  await lifecycleLock(tx, tenantId, 'shared');
+  await loadLocks(tx, tenantId);
   const now = await tx.db
     .selectFrom('platform.tenant')
     .select(['state', 'mode', 'moved_to'])
@@ -297,6 +326,11 @@ async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
   if (!now || now.state === 'deleted') throw new RestoreRefused('tenant_deleted');
   if (now.state !== 'active' || now.mode !== 'maintenance') throw new RestoreRefused('not_in_maintenance');
   if (now.moved_to) throw new RestoreRefused('move_cancelled'); // sealed since the first check
+}
+
+async function loadLocks(tx: TenantTx, tenantId: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`tenant-load:${tenantId}`}, 0))`.execute(tx.db);
+  await lifecycleLock(tx, tenantId, 'shared');
 }
 
 /** A database error's SQLSTATE (five characters), or undefined for anything else. */
@@ -422,6 +456,59 @@ const idsIn = (rows: readonly Record<string, unknown>[], columns: readonly strin
   return [...ids];
 };
 
+/**
+ * M12-04: from the manifest alone: refused when the export is too large for this command. Says what waited unprocessed. An
+ * unknown export is refused later, by checkExport, with its own code.
+ */
+async function checkSize(db: Database, r: Run): Promise<WaitingMessages | null> {
+  const manifest = isUuid(r.exportId)
+    ? (await db.withTenant(r.source, (tx) => readExport(tx, r.exportId)))?.manifest
+    : undefined;
+  if (!manifest) return null;
+  const files = Array.isArray(manifest.files) ? manifest.files : [];
+  const sum = (of: 'rows' | 'bytes') => files.reduce((n, f) => n + Number(f[of]), 0);
+  if (
+    sum('rows') > (r.maxRows ?? RESTORE_MAX_ROWS) ||
+    sum('bytes') > (r.maxBytes ?? RESTORE_MAX_BYTES) ||
+    // each file is read as one string, and Node has a longest string, whatever the memory
+    files.some((f) => Number(f.bytes) > constants.MAX_STRING_LENGTH)
+  )
+    throw new RestoreRefused('export_too_large');
+  return manifest.waiting ?? null;
+}
+
+/**
+ * M12-04: what would refuse the load in one of its batches and can be known now. In a move the old clinic is closed before
+ * the first batch, so this is asked before that, in the dry run too.
+ */
+async function refuseKnownLater(
+  db: Database,
+  r: Run,
+  sinks: readonly RestoreSink[],
+  rows: ReadonlyMap<string, Record<string, unknown>[]>,
+): Promise<void> {
+  const loaded = sinks.filter((s) => !(r.mode === 'move' && s.inPlaceOnly));
+  const hasSenders = loaded.some((s) => {
+    const ownersOf = s.owners?.(rows);
+    return ownersOf && (rows.get(s.entity) ?? []).some((row) => ownersOf(row).senders.length > 0);
+  });
+  if (hasSenders)
+    for (const id of new Set([r.source, r.target])) await db.withTenant(id, refuseUnfitSenderKey);
+  await db.withTenant(r.target, async (tx) => {
+    for (const s of loaded) {
+      let state: string | undefined;
+      try {
+        if (await s.taken?.(tx, rows.get(s.entity) ?? [])) state = UNIQUE_VIOLATION;
+      } catch (e) {
+        // a value the column cannot hold: the code only, as in a batch
+        state = sqlstateOf(e);
+        if (!state) throw e;
+      }
+      if (state) throw new RestoreRefused('load_failed', s.entity, state);
+    }
+  });
+}
+
 async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const { db } = deps;
   if (!isUuid(r.source) || !isUuid(r.target)) throw new RestoreRefused('unknown_tenant');
@@ -436,15 +523,21 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const sinks = deps.sinks ? checkSinks(deps.sinks) : registeredSinks;
   if (sinks.length === 0) throw new Error('no restore sinks: the composition root calls useRestoreSinks');
 
+  // before anything else, so a dry run says it while the clinic still works
+  const waiting = await checkSize(db, r);
   const targetChanges = await checkTenants(db, deps.clock, r, sinks);
   if (!deps.files) throw new RestoreRefused('files_unavailable');
   const { rows, exportSchema, targetSchema } = await checkExport(db, deps.files, r);
   const move = r.mode === 'move';
+  // not counted (an older export) is not zero
+  if (move && r.confirm && !r.acceptWaiting && (!waiting || Object.values(waiting).some((n) => n > 0)))
+    throw new RestoreRefused('messages_waiting');
   const rebuilds = deps.rebuilds ? checkRebuilds(deps.rebuilds) : registeredRebuilds;
   const steps = dataMigrationsFor(exportSchema, targetSchema, deps.dataMigrations);
   // every kind a rebuild may queue, and every data step's entity, are checked before the first write: a run never
   // stops between its last batch and its marker for something the composition root forgot
   for (const rb of rebuilds) for (const k of rb.kinds) deps.registry.get(k);
+  deps.registry.get(FEED_SEQUENCE_KIND); // every batch with a feed entry queues it
   for (const step of steps) {
     const sink = sinks.find((x) => x.entity === step.entity);
     if (!sink?.feed || sink.feed !== step.feed) throw new Error(`data step ${step.name}: entity not loaded`);
@@ -456,6 +549,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     for (const row of rows.get(sink.entity) ?? [])
       for (const k of Object.keys(row)) if (!allowed.has(k)) throw new RestoreRefused('export_mismatch');
   }
+  await refuseKnownLater(db, r, sinks, rows);
 
   const correlationId = uuidv7();
   // M12-02a: the source is closed for good, and its coming reminders ended, before anything is written in the target
@@ -487,6 +581,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const loadedRefs = new Set<string>();
   const perEntity: Record<string, number> = {};
   const alreadyPresent: Record<string, number> = {};
+  const leftOutErased: Record<string, number> = {};
   const missingReferences: Record<string, number> = {};
   const heldForReview: Record<string, string[]> = {};
   /** ids of the rows each id-keyed entity type actually inserted (data steps upgrade these; `onlyInto` sinks load into these) */
@@ -504,6 +599,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     let written = 0;
     let present = 0;
     let missing = 0;
+    let erasedRows = 0;
     // the people each row belongs to through another exported entity (a booking's attendees), from the export
     const via = sink.erasedVia;
     const people = new Map<string, string[]>();
@@ -518,20 +614,49 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       const v = via ? row[via.column] : undefined;
       return typeof v === 'string' ? (people.get(v) ?? []) : [];
     };
+    const ownersOf = sink.owners?.(rows);
+    if (r.confirm && all.length > 0)
+      await sink.before?.(db, {
+        tenantId: r.target,
+        exportRows: rows,
+        clock: deps.clock,
+        stillAllowed: () => db.withTenant(r.target, (tx) => holdMaintenance(tx, r.target)),
+        lock: (tx) => loadLocks(tx, r.target),
+      });
     for (let i = 0; i < all.length; i += batchSize) {
       const batch = all.slice(i, i + batchSize);
-      const ids = [...new Set([...idsIn(batch, sink.erasedRefs), ...batch.flatMap(peopleOf)])];
+      const owned = ownersOf ? batch.map(ownersOf) : [];
+      const ids = [
+        ...new Set([
+          ...idsIn(batch, sink.erasedRefs),
+          ...batch.flatMap(peopleOf),
+          ...owned.flatMap((o) => o.people),
+        ]),
+      ];
       // the source's ledger first, in its own transaction (never one inside another)
       const sourceErased =
         move && ids.length > 0
           ? await db.withTenant(r.source, (tx) => erasedRootsAmong(tx, ids))
           : new Map<string, string>();
+      const sendersInSource =
+        move && owned.length > 0
+          ? await db.withTenant(r.source, (tx) => sendersErasedIn(tx, owned))
+          : new Map<string, Date>();
       await db.withTenant(r.target, async (tx) => {
         const erased = ids.length > 0 ? await erasedRootsAmong(tx, ids) : new Map<string, string>();
         for (const [id, root] of sourceErased) if (!erased.has(id)) erased.set(id, root);
+        const ofErasedSender = await rowsOfErasedSenders(tx, owned, sendersInSource);
         const keep: Record<string, unknown>[] = [];
-        for (const row of batch) {
-          let hit = false;
+        for (const [at, row] of batch.entries()) {
+          const own = owned[at];
+          let hit = own !== undefined && ofErasedSender.has(own);
+          for (const id of own?.people ?? []) {
+            const root = erased.get(id);
+            if (root !== undefined) {
+              hit = true;
+              erasedRecords.add(root);
+            }
+          }
           for (const c of sink.erasedRefs) {
             const v = row[c];
             const root = typeof v === 'string' ? erased.get(v) : undefined;
@@ -553,6 +678,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           }
           if (!hit) keep.push(row);
         }
+        erasedRows += batch.length - keep.length;
         if (!r.confirm) {
           written += keep.length;
           return;
@@ -618,6 +744,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       });
     }
     perEntity[sink.entity] = written;
+    leftOutErased[sink.entity] = erasedRows;
     alreadyPresent[sink.entity] = present;
     missingReferences[sink.entity] = missing;
   }
@@ -676,7 +803,16 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       mode: r.mode,
       ...(r.operator !== undefined ? { operator: r.operator } : {}),
       ...(r.ticket !== undefined ? { ticket: r.ticket } : {}),
-      counts: { ...perEntity, erased_records_skipped: erasedRecords.size, bookings_to_call: callList.length },
+      counts: {
+        ...perEntity,
+        erased_records_skipped: erasedRecords.size,
+        bookings_to_call: callList.length,
+        // M12-04: what stayed behind unprocessed, and whether the operator accepted it (1) in a move
+        ...(waiting
+          ? Object.fromEntries(WAITING_CHANNELS.map((c) => [`waiting_${c}`, Number(waiting[c])]))
+          : { waiting_not_counted: 1 }),
+        ...(move ? { waiting_accepted: r.acceptWaiting ? 1 : 0 } : {}),
+      },
       run: runMark,
       clock: deps.clock,
     });
@@ -691,7 +827,9 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     mode: r.mode,
     dryRun: !r.confirm,
     perEntity,
+    waiting,
     skippedErasedIds: erasedRecords.size,
+    leftOutErased,
     alreadyPresent,
     missingReferences,
     heldForReview,

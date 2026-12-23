@@ -74,6 +74,16 @@ import { nothingToRelease } from './support/move.ts';
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1203' };
+/** what joined with format 3 (M12-04) */
+const FORMAT_THREE = [
+  'contact_time_preferences',
+  'contact_time_windows',
+  'conversation_identifiers',
+  'message_attempts',
+  'messages',
+  'whatsapp_consents',
+  'whatsapp_conversations',
+];
 const NEW_ENTITIES = [
   'notification_duplicate_flags',
   'notification_type_locations',
@@ -241,6 +251,7 @@ async function world(label: string): Promise<World> {
     'health_data.view',
     'sensitive_data.view',
     'revenue.view',
+    'conversations.view',
   ]);
   const channel = createSimulatedChannel({ clock });
   const connectionId = await t.db.withConnector(tenantId, async (tx) =>
@@ -492,7 +503,7 @@ describe('a move', () => {
     for (const [table, without] of Object.entries(EQUAL))
       expect(await rowsOf(table, to, without), table).toEqual(await rowsOf(table, w.tenantId, without));
     const manifest = await manifestOf(exportId);
-    expect(manifest.format_version).toBe(2);
+    expect(manifest.format_version).toBe(3);
     for (const e of NEW_ENTITIES.filter((x) => x !== 'whatsapp_templates')) {
       expect(report.perEntity[e], e).toBe(manifest.files.find((f) => f.entity === e)?.rows);
       expect(report.missingReferences[e], e).toBe(0);
@@ -576,7 +587,8 @@ describe('a move', () => {
       0,
     );
     expect(sent(w)).toBe(1);
-    expect(await count('inbound.message_attempt', to)).toBe(0);
+    // the one sent before the export came along as history (M12-04); nothing was added to it
+    expect(await count('inbound.message_attempt', to)).toBe(1);
     expect(await count('platform.workflow_run', to)).toBe(runsBefore);
     expect(await count('platform.workflow_run_step', to, "step_id = 'old'")).toBe(0); // the clean-up was armed
 
@@ -880,17 +892,17 @@ describe('an export of format 1', () => {
     await enter(w.tenantId);
     const to = await target();
     await resign(w.tenantId, exportId, (m) => {
-      m.format_version = 3;
+      m.format_version = 4;
     });
     await expect(move(w, exportId, to)).rejects.toMatchObject({ code: 'export_mismatch' });
     await resign(w.tenantId, exportId, (m) => {
       m.format_version = 1;
-      m.files = m.files.filter((f) => !NEW_ENTITIES.includes(f.entity));
+      m.files = m.files.filter((f) => ![...NEW_ENTITIES, ...FORMAT_THREE].includes(f.entity));
     });
     const report = await move(w, exportId, to);
     expect(report.marked).toBe(true);
     expect(report.perEntity.contacts).toBe(1);
-    expect([...report.notInExport].sort()).toEqual(NEW_ENTITIES);
+    expect([...report.notInExport].sort()).toEqual([...NEW_ENTITIES, ...FORMAT_THREE].sort());
     expect(await count('platform.workflow_version', to)).toBe(0);
   });
 });

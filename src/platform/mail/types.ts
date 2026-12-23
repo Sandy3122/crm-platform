@@ -36,6 +36,7 @@ export type WebhookNoticeKind =
   | 'webhook_paused'
   | 'webhook_disabled'
   | 'webhook_undelivered'
+  | 'webhook_slow'
   | 'webhook_key_lost';
 export type AdminNoticeKind = UsageNoticeKind | RenewalNoticeKind | LifecycleNoticeKind | WebhookNoticeKind;
 

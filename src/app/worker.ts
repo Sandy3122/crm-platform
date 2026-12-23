@@ -71,9 +71,10 @@ import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { offboardingTenantIds, runnableTenantIds } from '../platform/tenancy/index.ts';
-import { createUniteAlerts } from '../platform/unite/index.ts';
+import { createUniteAlerts, ensureUniteWatches } from '../platform/unite/index.ts';
 import {
   ensureWebhookKeySweep,
+  ensureWebhookPurge,
   ensureWebhookSenders,
   registerWebhookKeySweep,
   webhookDeliveryAlert,
@@ -530,6 +531,18 @@ if (import.meta.main) {
           .with({ tenantId: t.id, correlationId })
           .warn('webhook.key_sweep_arm_failed', { error_code: errorCode(e) });
       }
+      // M12-22: a Unite connection whose watch died gets it back (the watch is what notices a silent Unite)
+      try {
+        const armed = await db.withTenant(t.id, (tx) =>
+          ensureUniteWatches(tx, runtime.registry, systemClock),
+        );
+        if (armed > 0)
+          baseLog.with({ tenantId: t.id, correlationId }).warn('unite.watch_rearmed', { count: armed });
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('unite.watch_arm_failed', { error_code: errorCode(e) });
+      }
       // M12-13: an endpoint with webhook deliveries and no sender (its item died) gets one
       try {
         await db.withTenant(t.id, (tx) =>
@@ -539,6 +552,16 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('webhook.senders_arm_failed', { error_code: errorCode(e) });
+      }
+      // M12-14: webhook deliveries older than the feed window, and rows of deleted endpoints that nothing names any more
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureWebhookPurge(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('webhook.purge_arm_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

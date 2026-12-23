@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { connectUnite, moveConnectionDeps } from '../src/app/restore-connections.ts';
 import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
 import { type ContactCtx, createContact } from '../src/modules/contact/index.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { createInquiry, ensureInquirySetup } from '../src/modules/inquiry/index.ts';
 import { bindLocation, createConnection } from '../src/modules/integration/connections.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
@@ -64,7 +65,7 @@ const logger = createLogger({
     },
   } as never,
 });
-const catalogue = platformPermissions();
+const catalogue = registerConversationPermissions(platformPermissions());
 
 /** A secret store a test can stop at one call. */
 class StoppingSecrets extends WatchedSecrets {
@@ -204,6 +205,7 @@ async function clinic(): Promise<Clinic> {
   const m = await addStaffMember(t.db, testKeys(), { tenantId, email: `conn-${n}@example.invalid` });
   await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, [
     'export.run',
+    'conversations.view',
     'health_data.view',
     'sensitive_data.view',
     'revenue.view',
@@ -223,6 +225,20 @@ async function clinic(): Promise<Clinic> {
     await setTemplatePlatformCategory(tx, deps.registry, clock, tpl?.id as string, 'transactional', uuidv7());
     await ensureInquirySetup(ctxOf(tx));
     const c = await createContact(ctxOf(tx), { name: `Synthetic ${n}`, locationId: l.id });
+    // an old thread: a move brings it with a removed connection that only holds history, under the OLD connection's id (M12-04)
+    await tx.db
+      .insertInto('inbound.whatsapp_conversation')
+      .values({
+        connection_id: wa,
+        contact_wa_id: `97150111${String(1000 + n)}`,
+        last_inbound_at: clock.now(),
+        window_expires_at: clock.now(),
+        opted_out_at: null,
+        first_touch_referral: null,
+        conversation_id: null,
+        updated_at: clock.now(),
+      })
+      .execute();
     return { locationId: l.id, contactId: c.id };
   });
   await drain();
@@ -321,7 +337,7 @@ async function target(): Promise<string> {
 const move = (from: string, exportId: string, to: string) =>
   moveTenant(
     { db: t.db, clock, registry: deps.registry, files },
-    { fromTenantId: from, exportId, toTenantId: to, confirm: true, ...OPS },
+    { fromTenantId: from, exportId, toTenantId: to, confirm: true, acceptWaiting: true, ...OPS },
   );
 /** exported, closed and moved */
 async function moved(c: Clinic): Promise<string> {
@@ -425,6 +441,13 @@ describe('the way through', () => {
     const before = await outside(c.tenantId);
     const messages = gallabox.messages.size;
 
+    const history = async () =>
+      rows(
+        'select id, status, secret_ref from inbound.whatsapp_connection where tenant_id = $1 and id = $2',
+        [to, c.wa],
+      );
+    expect(await history()).toEqual([{ id: c.wa, status: 'removed', secret_ref: null }]);
+
     // the move alone released nothing, and dry runs write nothing
     expect(await activeRoutes(c.tenantId)).toEqual([c.pageId, c.channelId].sort());
     expect(await prepare(c, to, keysOf(c), false)).toMatchObject([{ keys: 'missing' }, { keys: 'missing' }]);
@@ -515,6 +538,8 @@ describe('the way through', () => {
       },
     ]);
     expect(await inbox(to)).toEqual([{ id: known, processed: true, lead_outcome: 'created' }]);
+
+    expect(await history()).toEqual([{ id: c.wa, status: 'removed', secret_ref: null }]); // holds history, stays removed
 
     // again: nothing is connected, marked or released twice
     const webhooks = gallabox.webhooks.size;
@@ -947,7 +972,11 @@ describe('after a cancelled move', () => {
       ),
     ).toMatchObject({ releaseStarted: true });
     expect(await codeOf(connect(c, to))).toBe('move_cancelled');
-    expect(await release(c, to, { side: 'target' })).toMatchObject({ complete: true });
+    const freed = await release(c, to, { side: 'target' });
+    expect(freed).toMatchObject({ complete: true, byHand: [] });
+    // the new connections only: the removed one that holds the history (the old connection's id) is not one of them
+    expect(freed.connections.map((x) => x.outcome)).toEqual(['released', 'released']);
+    expect(freed.connections.map((x) => x.id)).not.toContain(c.wa);
     expect(await activeRoutes(to)).toEqual([]);
     expect(await strays(to)).toEqual([]);
     await connectWa(c.tenantId, c.channelId);

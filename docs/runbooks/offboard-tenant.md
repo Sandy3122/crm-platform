@@ -9,7 +9,7 @@ Every command is a dry run (it only shows where the tenant stands) until you add
 - The clinic's owner, in writing, through a support ticket (`OPS-1234`). Check the request against the contact in the
   operations register, never only against the ticket.
 - The tenant id, your operator handle and the ticket. For step 3: the Membership id of the clinic admin who receives
-  the export (they must hold export and every field-read right). Run on an operations host with the API's
+  the export (they must hold export, every field-read right and the right to see conversations). Run on an operations host with the API's
   `CRM_DB_*`, file storage and secret store settings.
 
 ## 2. Before the first deploy with this release
@@ -28,7 +28,7 @@ npm run ops:offboard-tenant -- export  --tenant <id> --admin <membership id> --o
 npm run ops:offboard-tenant -- confirm --tenant <id> --sha256 <hex> --operator <you> --ticket <OPS-1234> --confirm
 npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234>
     # prints what will be lost; nothing is deleted. Read step 5, get the clinic's written yes, and only then:
-npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234> --accept-data-not-in-export --confirm
+npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234> --accept-data-not-in-export <code,code,...> --confirm
 ```
 
 1. **request**: records the verified request. A clinic that was moved to another tenant starts here from maintenance; do
@@ -41,6 +41,8 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    Reminders, sends and automation stop (only the export work runs).
 3. **export**: queues the full export for that admin. When the worker has written it, the admin downloads the files
    in the app (or `GET /v1/exports/{id}` and its files) and computes the SHA-256 of `manifest.json`.
+   If the export ended `failed`, run this step again: it queues a new one. While it is `queued` or `running` the step only repeats the
+   same export. An export that stays `running` for ever holds this step up: see "An export that stays `running`" in section 4.
 4. **confirm**: the admin sends you that checksum in the ticket. A different checksum is refused
    (`checksum_mismatch`) and recorded. A match starts the 30-day wait; the output shows the first day deletion is
    allowed.
@@ -51,11 +53,13 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    The command is refused (`waiting_period`) before that day, again if a retention hold was placed meanwhile, if the
    receipt no longer matches the export (`checksum_mismatch`), and when the host has no file storage configured
    (`files_unavailable`): without it nobody could say whether files stay behind.
-   - **The export is not complete.** It does not hold message bodies, forms and some other data, and this
-     step deletes them for good. Run `delete` without `--confirm` first: it prints the list. The list is
+   - **The export is not complete.** It does not hold forms, booking details and some other data (and no messages when it is of format 1 or 2), and this
+     step deletes them for good. Pictures and voice notes come without their content, and so does the text of a pressed reply button. Messages
+     and leads not processed yet at the export are not in it: the list says how many, and one may be a STOP. Run `delete` without `--confirm` first: it prints the list. The list is
      made for the export this clinic confirmed: an export from an older release holds less, so its list is longer. Send that list to the clinic
-     in the ticket and wait for a written yes. Only then run it with `--accept-data-not-in-export --confirm`;
-     without the first flag the command refuses (`export_incomplete`) and deletes nothing. What was accepted is kept in the offboarding record. To continue
+     in the ticket and wait for a written yes. Only then run it with `--accept-data-not-in-export <code,code,...> --confirm`
+     and name **every** code of the list the clinic agreed to. One missing (`export_incomplete`) or one not on the list (`not_exported_unknown`) is
+     refused and nothing is deleted. Never copy the codes from an earlier ticket. What was accepted is kept in the offboarding record. To continue
      a deletion that stopped half way you do not need the flag again, unless the list has grown since (a newer release):
      then it refuses until the clinic agreed to the new list too.
 
@@ -92,4 +96,13 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
   listed (`Still connected`). If it is not, it was released but the record may be missing: write it in the ticket yourself.
 - The warnings `messaging.webhook_left_behind` and `leadads.unsubscribe_unconfirmed` (with a connection id) name a webhook or a Page
   subscription the platform could not take back: remove it in the Gallabox screen or in the Meta app.
+- **An export that stays `running`.** Up to M12-22 an export whose retries were used up kept the state `running`, with its files. Since then
+  such an export ends `failed` and its files go by themselves, so these rows can only come from before M12-22. Nothing was in production then:
+  only development and test databases can hold one. Look once before the first clinic goes live, as the database administrator (the
+  application's roles see one clinic at a time); this only reads and must return no row:
+  `select e.tenant_id, e.id from platform.tenant_export e join platform.work_item w on w.tenant_id = e.tenant_id and w.ref_id = e.id
+  and w.kind = 'tenant.export' where e.state in ('queued', 'running') and w.state not in ('ready', 'claimed');`
+  If it returns a row, the database is an old development or test one: do not go live on it, set up a new, empty one. Nobody edits
+  `platform.work_item` or `platform.tenant_export` by hand: the files would stay behind. A row found after go-live is a new defect: stop the
+  offboarding of that clinic and report the two ids.
 - There is no undo after step 5. Before step 5 there is no cancel command yet: ask engineering.

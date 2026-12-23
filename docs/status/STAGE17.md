@@ -1140,7 +1140,7 @@ Owner decisions recorded:
     instruction.** Five choices for the partner API, and three for webhook delivery: a sandbox is a marked tenant in the one deployment; webhooks are signed `v2a`, or
     `v1` on request; an endpoint belongs to one service client and sends only what that client may see; https on port 443 only;
     and entries of erased, merged and out-of-scope records also go, id only, to clients limited to a Location, an exception to
-    PADR-043. Added in M12-13, also open: points 6 to 8 (one work item per endpoint, 8 places in pool c, slow receivers get one). Recommended: accept as written. The build goes on; each choice can still be changed.
+    PADR-043. Added in M12-13, also open: points 6 to 8 (one work item per endpoint, 8 places in pool c, slow receivers get one). Added in M12-14, also open: points 9 to 11 (paused after at most 91 hours, also when the receiver answers only 429 or 503, which changes PADR-050; replay one by one, a ping is tried once and can show whether a public host answers; the delivery list shows no record id). Recommended: accept as written. The build goes on; each choice can still be changed.
 101. **M12-08 done 2026-12-23 (branch `m12-08-provisioner-first-state`, migration 000076, schema 76; both reviews passed).** The database refuses
     a new tenant row in any state but `provisioning`. The policy the owner allowed is tightened, but it does not hold this alone
     (`tenant_self` also accepts the insert), so the insert trigger of M12-02a refuses it too. The trigger also refuses
@@ -1177,7 +1177,7 @@ Owner decisions recorded:
     stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
     The same question covers hosted forms: one published from a sandbox would collect real people's details (today the partner is told not to).
     That a sandbox sends webhooks is tested in M12-13 (entry 108).
-108. **M12-13 built 2026-12-23, in review (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
+108. **M12-13 merged 2026-12-23, proof A3 to be re-run after M12-22 (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
     only, checked against the client's rights at the moment of sending, signed, tried 10 times over about 3 days. A receiver that
     keeps failing is marked `failing`, then `paused`, and the administrators get a Task and an e-mail. A3's open part "outbound
     webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner records
@@ -1192,10 +1192,30 @@ Owner decisions recorded:
     clinic; the rest is the new task M12-02f. **Go-live: no real
     move before M12-02f is merged.** What a quiet poll changed is also an attention item in the app.
     Two lines were added to `api/oasdiff-ignore.txt` for its new optional answer field `after_restore`; the owner was not asked separately.
-110. **M12-02e built 2026-12-23, in review (branch `m12-02e-release-connections`, no migration).** `npm run ops:move-connections` takes the WhatsApp
+110. **M12-22 done 2026-12-23 (branch `m12-22-worker-survives-failed-save`, no migration; independent review passed).** A database error while the worker saves how
+    an item ended no longer stops the whole worker: the item is tried again after its lease, and a log line and a counter say so. An item
+    that goes back to waiting while a newer one with the same key waits is merged with it, so nothing is lost or doubled. An
+    item that is never saved raises an alert (`docs/runbooks/work-queue.md`), and a dead Unite watch is started again every hour.
+    The audit found an older defect, closed here too: an export whose retries were used up stayed `running` and kept its files. It ends
+    `failed` now and the files go; a worker that lost its claim deletes nothing. What offboarding must still check of an export is in M12-05.
+    Go-live: make the AWS log alarm for `work.item_never_saved`.
+111. **M12-14 done 2026-12-23 (branch `m12-14-webhook-history-replay`, no migration; all 4 criteria; isolation audit and correctness review passed).** An administrator or a partner can see how
+    a webhook address is doing and its deliveries of the last 30 days, send a dead one again, send a signed test message, and turn a
+    paused or disabled address on again. Old deliveries and rows of deleted addresses are removed every day. An address is now paused after at most 91 hours without a success,
+    whatever the receiver answers (PADR-099 points 9 to 11, proposed). Administrators are also told about an address that answers well but slowly. The screen for it is M12-15.
+112. **M12-04 done 2026-12-23 (branch `m12-04-export-messages`, no migration; isolation audit and independent review passed).** The export (format 3) now holds
+    WhatsApp threads, message texts, send attempts, consents and contact times, and a restore or move loads them as history: nothing is
+    sent, and what was not sent is listed. A STOP now also holds when the clinic connects its number again. Rows of an erased person are
+    recognised by the fingerprint of their number and stay out. An old connection is kept only as a removed row that holds the history.
+    After the first reviews: what was written after an erasure is kept, a wrong fingerprint key is refused, messages not processed at the
+    export are counted and must be accepted in a move and a deletion, an export needs `conversations.view`, and one with more than 500,000
+    rows or 400 MB is refused before anything is read (loading in a stream is a later task). A later poll or lead can still bring
+    back a person the old clinic erased: M12-02f, before any real move. What is sure to refuse a move (the erasure key, a Location name in
+    use) is now asked before the old clinic is closed.
+113. **M12-02e built 2026-12-23, in review (branch `m12-02e-release-connections`, no migration).** `npm run ops:move-connections` takes the WhatsApp
     number and the Meta Page from the old clinic of a move and connects them, and Unite, in the new one, in five steps. Between the release and the
-    connection nobody receives what patients write; the new clinic cannot be opened before an operator confirms that somebody looked for those
-    messages. The clinic's template purposes come from the export. Not verified with Gallabox: whether it shows the messages of that time.
+    connection nobody receives what patients write; the new clinic opens only when an operator confirmed that somebody looked for
+    those messages, gave the number and the Page up by name, or the tool recorded that there was nothing to release. The clinic's template purposes come from the export. Not verified with Gallabox: whether it shows the messages of that time.
     **Incident, for the owner to know:** the first runs of its tests very probably called the live Gallabox address, with synthetic keys and ids
     only. The traffic was not captured. Since then no Node test process can reach anything but this machine and the test database
     (`test/support/network-guard.ts`; details in the task entry).

@@ -6,6 +6,8 @@
 //   DELETE /v1/webhook-endpoints/{id}                       (If-Match)                                   200 { id }
 //   POST   /v1/webhook-endpoints/{id}/rotate-key            new key (step-up, If-Match)                  200 { endpoint, signing_secret }
 //   POST   /v1/webhook-endpoints/{id}/previous-key/revoke   end the key overlap now (If-Match)           200 endpoint + ETag
+//   POST   /v1/webhook-endpoints/{id}/enable                on again after `paused` or `disabled` (If-Match)  200 endpoint + ETag
+// Health, deliveries, replay and ping: webhook-deliveries.ts.
 // All need `webhooks.manage` for the whole tenant. Staff also need a fresh second factor where a key is made or the address
 // changes; a service client has none to give, and reaches its own endpoints only (PADR-043 lets a client register them).
 //
@@ -35,6 +37,7 @@ import {
   checkNewEndpoint,
   checkWebhookAddress,
   deleteEndpoint,
+  enableEndpoint,
   endOverlap,
   getWebhookEndpoint,
   insertEndpoint,
@@ -495,6 +498,20 @@ export function registerWebhookEndpointRoutes(app: FastifyInstance, deps: Webhoo
         const actor = await caller(p, req);
         const cur = await forChange(p, actor, req);
         return { status: 200, body: await endOverlap(p.tx, deps, actor, cur) };
+      });
+      return send(reply, r, r.body, r.body.etag);
+    }),
+  );
+
+  app.post<{ Params: { id: string } }>(
+    `${BASE}/:id/enable`,
+    { schema: { response: { 200: endpointSchema } } },
+    answering(async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        const actor = await caller(p, req);
+        const cur = await forChange(p, actor, req);
+        if (cur.service_client_status !== 'active') throw bad('service_client_id', 'client_disabled');
+        return { status: 200, body: await enableEndpoint(p.tx, deps, actor, cur) };
       });
       return send(reply, r, r.body, r.body.etag);
     }),
