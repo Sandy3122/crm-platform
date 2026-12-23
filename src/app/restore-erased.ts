@@ -6,25 +6,19 @@
 // nothing to prove there. Both are asked, each in its own transaction, in every batch: an erasure can happen meanwhile.
 import { findContactsByPoint } from '../modules/contact/index.ts';
 import { phoneOfKey } from '../platform/inbound/raw-messages.ts';
-import { type ErasedSenders, RestoreRefused, type Sender, senderId } from '../platform/restore/index.ts';
-import {
-  erasedValuesAt,
-  type FingerprintKeys,
-  fingerprintKeysFit,
-  providerSenderValue,
-} from '../platform/retention/index.ts';
+import { type ErasedSenders, refuseUnfitKeys, type Sender, senderId } from '../platform/restore/index.ts';
+import { erasedValuesAt, type FingerprintKeys, providerSenderValue } from '../platform/retention/index.ts';
 
 const storedValue = (s: Sender): string =>
   s.kind === 'phone' ? phoneOfKey(s.key) : providerSenderValue(s.key);
 
 export function erasedSendersCheck(keys: FingerprintKeys | undefined): ErasedSenders {
   return {
+    refuseUnfit: (tx) => refuseUnfitKeys(tx, keys),
     async erasedAt(tx, senders) {
       // with a missing or wrong key nobody could tell whose numbers these are: never guessed
-      const fit = await fingerprintKeysFit(tx, keys);
-      if (fit === 'missing') throw new RestoreRefused('fingerprint_key_missing');
-      if (fit === 'wrong') throw new RestoreRefused('fingerprint_key_wrong');
-      if (fit === 'none' || !keys) return new Map();
+      await refuseUnfitKeys(tx, keys);
+      if (!keys) return new Map(); // nobody was erased here
       const found = await erasedValuesAt(tx, keys, 'phone', senders.map(storedValue));
       return new Map(
         senders.flatMap((s) => {
