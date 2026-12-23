@@ -41,8 +41,8 @@ export interface EraserTx {
 }
 
 /**
- * The deletion role's view (PADR-031 step 5, M11-14): inside one offboarded tenant's context, deletes that tenant's rows
- * (and the identity rows of people who belonged to no other tenant). DELETE only: it reads no tenant column.
+ * The deletion role's view (PADR-031 step 5, M11-14): inside one offboarded tenant's context, deletes that tenant's rows.
+ * DELETE only: it reads no tenant column.
  */
 export interface DeleterTx {
   readonly tenantId: string;
@@ -121,6 +121,7 @@ export class Database {
   readonly #eraser: Kysely<DB>;
   readonly #connector: Kysely<DB>;
   readonly #deleter: Kysely<DB>;
+  readonly #identityRemover: Kysely<DB>;
 
   constructor(cfg: Config['db']) {
     this.#app = makePool(cfg, cfg.app, 'app');
@@ -130,6 +131,7 @@ export class Database {
     this.#eraser = makePool(cfg, cfg.eraser, 'eraser');
     this.#connector = makePool(cfg, cfg.connector, 'connector');
     this.#deleter = makePool(cfg, cfg.deleter, 'deleter');
+    this.#identityRemover = makePool(cfg, cfg.identityRemover, 'identity-remover');
   }
 
   /** BEGIN → tenant context (local to this transaction) → fn → COMMIT; ROLLBACK on error. */
@@ -193,7 +195,7 @@ export class Database {
   /**
    * Deletion role (crm_deleter) inside one tenant's context (PADR-031 step 5, M11-14). Only the offboarding tool's
    * deletion step calls it (src/platform/tenancy/offboarding.ts); its grants are DELETE on the tenant tables a deleted
-   * tenant does not keep, and the identity rows' ids (migration of M11-14).
+   * tenant does not keep (migration of M11-14).
    */
   withDeleter<T>(tenantId: string, fn: (tx: DeleterTx) => Promise<T>, opts?: TxOptions): Promise<T> {
     if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
@@ -203,8 +205,21 @@ export class Database {
     });
   }
 
+  /**
+   * The role that removes unused sign-ins (crm_identity_remover), in one deleted tenant's context (M12-09). Only
+   * src/platform/tenancy/unused-identities.ts calls it; its grants are the short list in tools/checks/db-catalog.ts.
+   */
+  withIdentityRemover<T>(tenantId: string, fn: (tx: DeleterTx) => Promise<T>): Promise<T> {
+    if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
+    return run(this.#identityRemover, undefined, async (trx) => {
+      await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
+      return fn({ tenantId, db: trx });
+    });
+  }
+
   async close(): Promise<void> {
     await Promise.all([
+      this.#identityRemover.destroy(),
       this.#deleter.destroy(),
       this.#eraser.destroy(),
       this.#connector.destroy(),

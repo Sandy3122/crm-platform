@@ -164,6 +164,8 @@ export interface Config {
     connector: DbRoleConfig;
     /** the deletion role (crm_deleter): only the offboarding tool's step 5 uses it (PADR-031, M11-14) */
     deleter: DbRoleConfig;
+    /** the role that removes unused sign-ins (crm_identity_remover): only tenancy/unused-identities.ts uses it (M12-09) */
+    identityRemover: DbRoleConfig;
   };
 }
 
@@ -658,6 +660,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       eraser: { user: 'crm_eraser', password, poolSize: int(env.CRM_DB_ERASER_POOL, 1) },
       connector: { user: 'crm_connector', password, poolSize: int(env.CRM_DB_CONNECTOR_POOL, 1) },
       deleter: { user: 'crm_deleter', password, poolSize: int(env.CRM_DB_DELETER_POOL, 1) },
+      identityRemover: {
+        user: 'crm_identity_remover',
+        password,
+        poolSize: int(env.CRM_DB_IDENTITY_REMOVER_POOL, 1),
+      },
     },
   };
 }
