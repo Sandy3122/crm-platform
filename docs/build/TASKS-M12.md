@@ -120,6 +120,19 @@ of a real person who wrote on WhatsApp is not complete.
 | 3 | Send `erased`, `merged` and `removed_from_scope` (id only) also to clients limited to a Location | M12-11, last step (yes, 2026-12-22) | PADR-043 says entries a client cannot see are skipped; this is an exception to it. Without it such a partner is never told to delete its copy. Everything else in M12-11 goes on |
 | 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | 556.6 kB is used. The task first makes room |
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
+| 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
+
+The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
+
+```
+GET /v1/webhook-endpoints the `data/items/keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints the `endpoint/keys` response property's minItems was unset from `1` for the response status `201`
+GET /v1/webhook-endpoints/{id} the `keys` response property's minItems was unset from `1` for the response status `200`
+PATCH /v1/webhook-endpoints/{id} the `keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints/{id}/enable the `keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints/{id}/previous-key/revoke the `keys` response property's minItems was unset from `1` for the response status `200`
+POST /v1/webhook-endpoints/{id}/rotate-key the `endpoint/keys` response property's minItems was unset from `1` for the response status `200`
+```
 
 No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change check already runs in GitHub CI.
 
@@ -130,6 +143,8 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
 - The production secret store (AWS). Webhook signing keys need it, so webhooks cannot run in production before it exists.
 - How long Meta lead entries (a pointer and ids) and website form entries (an id) stay in `inbound.inbox`. The owner's answer
   of 2026-12-22 names WhatsApp messages only (30 days, M12-21), so these are kept for good today. Recommended: 30 days too.
+- **Limits per plan are not built** (PADR-013, PADR-022): every clinic and client has the same call limits, and the higher value of plan 2
+  (300 calls a minute) is used nowhere. Build it, or take the value out of plan 2? The partner guide promises no number. (Found in M12-18.)
 - Whether partners need one fixed sending IP address (AWS network; the code leaves one place for it).
 
 ## Left out, and where it belongs
@@ -181,7 +196,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 | Lane | Tasks in order | Owns |
 |---|---|---|
 | A | M12-02a, 02g, 03, 02b, 04, 02e, 02h, 02c, 02d, 02f, 05, 06a, 06b | `restore`, `export`, `automation` |
-| B | M12-10, 11, 12b, 13, 14, 15; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
+| B | M12-10, 11, 12b, 13, 14, 15, 25; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
 | C | M12-21, 08, 07, 19, then 09 (08 moved forward by the coordinator, 2026-12-23) | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
 
@@ -1273,16 +1288,40 @@ Tests that broke on a busy machine (what they prove is unchanged):
   alone. The other 11 gates passed.
 
 ## M12-18 API docs: reference, style guide, partner guides, changelog
-Status: todo · Depends on: M12-14, M12-17 · Migration: no · Decisions: PADR-013, 043, 050, 092
+Status: done 2026-12-23 (Claude Code; branch `m12-18-api-docs-2`) · Depends on: M12-14, M12-17 · Migration: no · Decisions: PADR-013, 043, 050, 092
 Steps: `docs/api/`: getting started (client, key, token), style guide (R-011 RFCs), syncing with the feed (first load, resume,
 410 and full resync, erased and merged), receiving webhooks (verify `v2a` and `v1`, 5 minutes, repeats, order by `version`,
 missed ones come from the feed), using it from an integration platform (generic, no names), limits, versions and deprecation,
 `CHANGELOG.md`; an npm script that builds a static reference from `api/openapi.yaml` with the Redocly tool already used.
-- [ ] The build works offline and the page makes no third-party request.
-- [ ] The code samples in the guides are the files the tests run, not copies.
-- [ ] A test fails when the contract changes without a changelog line.
-- [ ] Internal and operator routes are not in the published reference, or are marked as staff routes.
-- [ ] No real clinic, person, address or key in any example.
+- [x] The build works offline and the page makes no third-party request.
+  (`test/api-docs.test.ts`: "is built without a network", "makes no request")
+- [x] The code samples in the guides are the files the tests run, not copies.
+  (`test/api-docs.test.ts`: "a guide holds no code of its own"; `test/api-samples.test.ts` runs them on the real API and real webhooks)
+- [x] A test fails when the contract changes without a changelog line.
+  (`test/api-docs.test.ts`: "the changelog rule")
+- [x] Internal and operator routes are not in the published reference, or are marked as staff routes.
+  (`test/api-docs.test.ts`: "what is published"; `test/api-docs-routes.test.ts`: a client calls every published route)
+- [x] No real clinic, person, address or key in any example.
+  (`test/api-docs.test.ts`: "only reserved addresses, numbers and e-mails, and no private key")
+Commands: `npm run api:docs` writes `dist/api-docs/index.html` (one file, no script). After a change of the contract: add a point to
+`docs/api/CHANGELOG.md` that names each changed route or schema in backticks, run `npm run api:changelog`, commit both. A change
+of wording only needs neither.
+Choices: what is published is one list of tags in `tools/api-docs/surface.ts`; the nine staff routes for service clients are shown and
+marked, because a partner must know them. The samples are in `docs/api/samples/`, not under `test/support/` as owner decision 13
+says: a partner reads and copies them there, and M12-20 uses the same files (`test/support/partner-samples.ts`).
+Open for the owner: the public address of the documentation and of the API. The placeholder `https://api.example.com` is in one
+place, `docs/api/README.md`; the build reads it from there.
+After two rounds of independent review (2026-12-23; the last commits, which moved and hardened the tool, were not reviewed again): every guide with a read loop says when to delete a copy, and that 404, 410 and 301 are answers;
+the runbook no longer names a screen that does not exist, and `register-client.mjs` registers a client as the signed-in administrator
+(tested against a real sandbox). It is our own tool in `tools/ops/`, not a sample: no partner text asks for a sign-in code, a cookie or a
+second factor, and a test holds that. The changelog rule refuses a missing snapshot, a reworded old point and a snapshot written by hand;
+the texts say that `WebhookEndpoint.keys` is empty for a disabled client (its schema still says at least one key: owner item 6); the sample client signs with all three kinds of keys; the build checks the page before it writes it.
+The comparison of the changelog with `origin/main` is skipped until this task is merged, because main has no snapshot yet; it works from
+the next branch on. The snapshot holds the operations, the schemas, the server addresses and the ways to sign in.
+**Found, open:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, and no route or screen makes a role. So
+a partner at a real clinic or sandbox cannot use the change feed or webhooks today: M12-25 must solve it.
+**Found, open, older than this task (for the isolation-auditor):** `shared` of a phone or e-mail also counts held Contacts and Contacts
+outside the caller's Locations (`listContactPoints` in `src/modules/contact/commands.ts`, and the list version of it).
 Reviewers: independent-reviewer.
 
 ## M12-19 Sandbox tenant per partner
@@ -1322,7 +1361,7 @@ Screens touched: the shell of every signed-in page (`app-shell.tsx`), one notice
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21 · Migration: no
+Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25 · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
@@ -1336,8 +1375,39 @@ still missing: they move to M13 by name.
   the move uses an export made after the source was frozen (M12-02d).
 - [ ] `npm run ci` green; independent review with no open high or medium finding; the browser run green or its failures named as
   not touched by M12.
+Note from M12-18: leave `shared` of phones and e-mails out of the comparison "the same data as the API": it can change through
+another Contact, and the feed has no entry for that.
 Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
 Reviewers: independent-reviewer, proof-runner.
+
+## M12-25 Register a service client in the settings, with a ready role for partner programs
+Status: todo · Depends on: M12-15 and its bundle result · Migration: no (expected) · Decisions: PADR-044, 092, 096, 070
+Added by the coordinator on 2026-12-23, after the review of M12-18. This is the coordinator's choice, not an owner's answer.
+**Needed before the first real partner.** Today only our own `tools/ops/register-client.mjs` can register a client, and it needs a command line.
+Steps: run `modern-web-guidance` first. Settings, then Developers: the list of clients; register one with its public key; its rights and
+Locations; change the key; end the old key; disable. The routes are there (`/v1/service-clients`). A second factor is asked for where
+the routes want one.
+**Required part: a ready role for partner programs**, before M12-20. Today no role a clinic can give to a client holds `changes.view` or
+`webhooks.manage`, and no route makes a role (found in M12-18), so no partner can use the feed or webhooks.
+- One more entry in `src/platform/policy/role-templates.ts`, with least rights: `changes.view` and the view rights of the feed's record types
+  (`contacts.view`, `companies.view`, `inquiries.view`, `deals.view`, `tasks.view`, `conversations.view`). No right to change records, and
+  no `health_data.view`, `sensitive_data.view`, `clinical_record.view` or `revenue.view`.
+- `webhooks.manage` only if the owner's limits for a client allow it. The list of 2026-12-21 (`CLIENT_FORBIDDEN_PERMISSIONS`) does not forbid it
+  today; check that and PADR-092 and PADR-099 first. If it may not be in the role, a staff member adds the endpoint for the client.
+- Clinics that exist get the role through the operator backfill (dry run first, operator and ticket, audited). A role a clinic
+  made with the same name is not touched, only reported.
+- [ ] An administrator registers a client with a public key and sees the client id; a private key is refused before it is sent.
+- [ ] A client registered the ordinary way (the screen's calls, the ready role, no direct database write) reads the feed and gets a webhook
+  endpoint: it makes one itself, or staff make it if the role may not hold `webhooks.manage`. It cannot change a record. (test)
+  This test belongs here: the sync test of M12-18 (`test/api-samples.test.ts`) gives its client the rights directly in the database.
+- [ ] A new clinic and a new sandbox have the role; the backfill gives it to existing ones once, and leaves a role of the same name alone. (test)
+- [ ] The role can be given for the whole clinic or for single Locations; what it allows is shown before it is saved.
+- [ ] Changing the key, ending the old one and disabling work, each with its warning; an old second factor asks for a new code.
+- [ ] Without `service_clients.manage` the page shows no data and no button works; another clinic's client answers 404.
+- [ ] No key material in page titles, addresses, browser storage or logs. All JS stays within the bundle limit.
+- [ ] The guide (`docs/api/getting-started.md` section 3, and the notes in `syncing.md` and `webhooks.md`) and
+  `docs/runbooks/partner-sandbox.md` section 5 name the screen instead of the program.
+Reviewers: ui-reviewer, isolation-auditor.
 
 ## M12-21 Erasing a person also clears raw and queued WhatsApp messages
 Status: done 2026-12-23 (Claude Code; PR #251) · Depends on: M12-01 · Migration: yes · Decisions: PADR-012, 029, 042
