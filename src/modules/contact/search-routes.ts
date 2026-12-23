@@ -27,7 +27,7 @@ import {
   type Viewer,
   viewerFor,
 } from '../../platform/search/index.ts';
-import { type ContactPointView, type ContactRecord, getContacts, listContactPointsFor } from './commands.ts';
+import { type ContactPointRow, type ContactRecord, getContacts, listContactPointsFor } from './commands.ts';
 
 interface SearchBody {
   entity_type: string;
@@ -107,7 +107,7 @@ export function decodeCursor(cursor: string): { recordId: string; score: number 
  * One result: the same two hints GET /v1/contacts shows this caller for this Contact (date_of_birth is returned there
  * unconditionally: if it ever becomes permission-gated there, gate it here the same way).
  */
-export function searchResultOf(r: ContactRecord, pts: ContactPointView[]) {
+export function searchResultOf(r: ContactRecord, pts: ContactPointRow[]) {
   const phone = pts.find((x) => x.kind === 'phone' && x.isPrimary) ?? pts.find((x) => x.kind === 'phone');
   const last4 = phone ? phone.value.replace(/\D/g, '').slice(-4) : '';
   return {

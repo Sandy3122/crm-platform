@@ -45,6 +45,7 @@ import {
   applyDataMigration,
   callListLines,
   cancelMove,
+  checkLines,
   type DataMigrationStep,
   type RestoreReport,
   restoreTenant,
@@ -119,6 +120,9 @@ const MOVE_SKIPS: Record<string, string> = {
   whatsapp_connections: 'reconnect',
   whatsapp_templates: 'reconnect',
   lead_form_pages: 'reconnect',
+  emergency_access_grants: 'history_only',
+  operator_access_requests: 'history_only',
+  saved_views: 'invite_again',
 };
 
 let t: TestDb;
@@ -237,6 +241,10 @@ describe('criterion 1: full round trip — export, move into an empty tenant, ex
     const s = await world('trip');
     const source = await takeExport({ tenantId: s.tenantId, membershipId: s.membershipId });
     const target = await emptyTarget('trip');
+    // as a real new clinic starts (the test helper sets the other value)
+    await root.query("update platform.field_settings set free_text_default = 'health' where tenant_id = $1", [
+      target.tenantId,
+    ]);
     const before = await takeExport(target); // the target's own rows (its admin, role, Location, audit)
     await maintenance(s.tenantId);
     await maintenance(target.tenantId);
@@ -256,12 +264,24 @@ describe('criterion 1: full round trip — export, move into an empty tenant, ex
         expect(rowsIn(after.manifest, e), e).toBeGreaterThanOrEqual(own + f.rows);
         continue;
       }
-      const expected = MOVE_SKIPS[e] ? own : own + f.rows;
+      // one row per clinic: the new clinic's own stays
+      const expected = MOVE_SKIPS[e] || e === 'field_settings' ? own : own + f.rows;
       expect(rowsIn(after.manifest, e), `rows of ${e}`).toBe(expected);
       // the same bytes when the target had none of its own and no column was cleared on the way
       if (own === 0 && !MOVE_SKIPS[e] && !CLEARED_ON_MOVE.has(e) && f.rows > 0)
         expect(shaOf(after.manifest, e), `checksum of ${e}`).toBe(f.sha256);
     }
+    // the old clinic had chosen that new text fields are no health data; the new one starts with the careful value and keeps it
+    const choice = async (tenantId: string) =>
+      (
+        await root.query('select free_text_default as v from platform.field_settings where tenant_id = $1', [
+          tenantId,
+        ])
+      ).rows;
+    expect(await choice(s.tenantId)).toEqual([{ v: 'normal' }]);
+    expect(await choice(target.tenantId)).toEqual([{ v: 'health' }]);
+    expect(report.attention.field_default_stricter).toEqual({ count: 1, ids: [] });
+    expect(checkLines(report.attention).join('\n')).toContain('the old clinic had chosen that they are not');
     // not vacuous: every part-2 entity type had rows in the source
     for (const e of ENTITIES) expect(rowsIn(source.manifest, e), `source ${e}`).toBeGreaterThan(0);
     // the cleared columns are empty in the target (the source's Membership means nothing there)
@@ -554,6 +574,8 @@ describe('in place: conversations, audit, role assignments, relationships', () =
     expect(inPlace.notRestored).toEqual({
       memberships: 'invite_again',
       service_clients: 'reconnect',
+      emergency_access_grants: 'history_only',
+      operator_access_requests: 'history_only',
       webhook_endpoints: 'reconnect',
       webhook_subscriptions: 'reconnect',
       whatsapp_connections: 'reconnect',

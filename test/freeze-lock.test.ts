@@ -164,18 +164,26 @@ const codeOf = (p: Promise<unknown>): Promise<unknown> =>
   );
 
 /** until some session waits for an advisory lock (`advisory`) or for a row (`transactionid`) */
-async function someoneWaits(kind: 'advisory' | 'transactionid'): Promise<void> {
+async function someoneWaits(kind: 'advisory' | 'transactionid', sessions = 1): Promise<void> {
   for (let i = 0; i < 200; i++) {
     const r = await root.query(
       `select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid
         where not l.granted and l.locktype = $1 and a.datname = current_database()`,
       [kind],
     );
-    if (r.rows.length > 0) return;
+    if (r.rows.length >= sessions) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error(`nobody waits for ${kind}`);
 }
+
+const waiters = async (): Promise<number> =>
+  (
+    await root.query(
+      `select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid
+        where not l.granted and l.locktype = 'advisory' and a.datname = current_database()`,
+    )
+  ).rows.length;
 
 /** the database, with something done around one of its two transactions */
 function around(
@@ -222,9 +230,16 @@ describe('a write that is open when maintenance begins', () => {
     expect((await write(other, 'In the other clinic')).status).toBe(200);
     expect(frozen).toBe(false);
     expect((await tenantRow(a.tenantId)).mode).toBe('normal');
+    // one sent while the command waits: it stands behind the command, and must see the mode the command wrote
+    const between = write(cookie, 'Sent while it waits');
+    await someoneWaits('advisory', 2);
     p.go();
     expect((await open).status).toBe(200);
     await start;
+    const refused = await between;
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({ code: 'tenant_maintenance' });
+    expect(await contactsNamed(a.tenantId, 'Sent while it waits')).toBe(0);
     expect(await contactsNamed(a.tenantId, 'Written just before')).toBe(1);
     expect((await tenantRow(a.tenantId)).mode).toBe('maintenance');
     const late = await write(cookie, 'Written after');
@@ -289,7 +304,9 @@ describe('a command that waited too long', () => {
     await holder.query(LOCK, [lifecycleKey(a.tenantId)]);
     const start = startMaintenance(t.db, input(a.tenantId));
     await someoneWaits('advisory');
-    await new Promise((resolve) => setTimeout(resolve, 2500)); // the first try has given up after 2 s, the second begins after 3 s
+    // the first try has given up after 2 s (nobody waits any more, and nothing is changed), the second begins after 3 s
+    await expect.poll(() => waiters(), { timeout: 2800, interval: 20 }).toBe(0);
+    expect((await tenantRow(a.tenantId)).mode).toBe('normal');
     await holder.query('rollback');
     await start;
     expect((await tenantRow(a.tenantId)).mode).toBe('maintenance');
@@ -317,6 +334,24 @@ describe('a command that waited too long', () => {
     await holder.query('rollback');
     await endMaintenance(t.db, input(a.tenantId));
     expect((await tenantRow(a.tenantId)).mode).toBe('normal');
+  });
+
+  it('end-maintenance, second half, any other refusal: it says too that the opening has begun', async () => {
+    const a = await world('half-lost');
+    await startMaintenance(t.db, input(a.tenantId));
+    const db = around('withProvisioner', {
+      before: async () => {
+        if ((await auditsOf(a.tenantId, 'tenant.reopening')) === 0) return;
+        await root.query(
+          "update platform.tenant set mode = 'normal', maintenance_since = null where id = $1",
+          [a.tenantId],
+        );
+      },
+    });
+    await expect(endMaintenance(db, input(a.tenantId))).rejects.toMatchObject({
+      code: 'illegal_transition',
+      openingBegun: true,
+    });
   });
 
   it('end-maintenance, first half, and the request of an offboarding: nothing changed', async () => {

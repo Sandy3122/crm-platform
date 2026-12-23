@@ -124,7 +124,10 @@ of a real person who wrote on WhatsApp is not complete.
 | 7 | Jobs of one clinic start faster: a pool asks again as soon as a job finishes; the limit of 2 jobs at a time for one clinic stays, so no clinic can push out another | M12-24, **open**, blocks no task. Recommended: yes | After an empty round a pool waits 1 second, so one clinic gets about 2 job starts a second in a pool, however short the jobs are. Measured once with production settings on an idle Mac: 5 jobs had started after 2.5 s, 20 after 9.6 s. It changes how often the database is asked |
 | 8 | The 560 kB limit in `apps/web/package.json` (or room found elsewhere), so that the register form of M12-25c can come back (4.68 kB; it measured 562.39 kB) | M12-25c, **open**, blocks only M12-25c | Until then registering, a new key and a role are given with `tools/ops/register-client.mjs`, which needs somebody who can use a command line. The coordinator's choice of 2026-12-23 was the smaller cut; this is the owner's call, not decided |
 | 9 | The Contact's name in a list of conversations (`contact_display_name`) for partners: (a) leave it, with the warning in the contract and the guide; (b) a feed entry for each conversation of a Contact that gets another name; (c) no name for service clients | M12-20, first part, **open**, blocks no task. Recommended: (a), until a partner needs the name in conversations | A rename gives the conversation no entry, so a partner that saves the name keeps an old one. The coordinator chose (a) for now on 2026-12-23. (b) makes more entries and webhooks for every rename; (c) takes a field away from the API |
-| 10 | PADR-100 (`05f` section 35): the export a move needs is made in maintenance, and maintenance holds all other work except a short named list; the move's copy counts in the daily export limit but is never refused because of it | M12-02d (yes, 2026-12-23) | Changes between the export and the freeze were lost in a move, in silence. The accepted text of maintenance held every job |
+| 10 | The note a person types when they open an emergency access is not in the export, so a deletion loses it. Recommended: leave it so | M12-06a, **open** | PADR-077 says the platform never returns the note. The export holds who, whom, when and the reason code, and the deletion names the notes and asks |
+| 11 | A restore can put two visits at one time without the permission `scheduling.overbook`. Recommended: accept | M12-06a, **open** | An exception to proof A8, criterion 3. Only when a lost visit comes back and its time was given away meanwhile: both visits are real, so it is kept, marked and listed |
+| 12 | Two acceptance criteria of M12-06a have other words than planned. Recommended: accept | M12-06a, **open** | The task entry shows the old and the new words and why |
+| 13 | PADR-100 (`05f` section 35): the export a move needs is made in maintenance, and maintenance holds all other work except a short named list; the move's copy counts in the daily export limit but is never refused because of it | M12-02d (yes, 2026-12-23) | Changes between the export and the freeze were lost in a move, in silence. The accepted text of maintenance held every job |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -590,7 +593,7 @@ Found while building:
   send action stops without them (`no_location_locale`), at the time of the reminder. Only the whole real way (K) showed it. A Location a load
   brings now starts with the pack of its country, like a new Location; settings that are there stay. Nothing in the product changes these settings today, so nothing is
   lost. The step also asks the send action's own question: a Location without settings puts its visits on the call list (`no_location_settings`).
-  M12-06a, when it exports these settings: its load must win over the pack.
+  Since M12-06a the export holds these settings, and the clinic's own win over the pack.
 - **A gap in the opening, made by this task and closed in it.** The opening looks in one transaction and writes in a second. In a clinic where nothing was
   loaded the first left no row, so a waiting load or read of Unite could run in between. Every opening now leaves one (`tenant.reopening`,
   or `tenant.move_target_opening`), so an ordinary end of maintenance has two audit rows.
@@ -638,15 +641,28 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
 
 F = `test/freeze-lock.test.ts`. **Pull request 1** (no migration, no change of the API contract) makes the freeze complete. The points still open need the export inside
 maintenance, which is pull request 2. Until that is merged, a change made between the export and the freeze is still lost in a move, and no real clinic is moved.
-- **What was wrong.** A request read "not in maintenance", and could save after maintenance had begun. Now every request that writes holds the clinic's lifecycle lock (shared)
-  from its first statement to its commit, so a freeze begins before it or after it. Reads, sign-out and what else maintenance allows take no lock. An invite link does the same.
+- **What was wrong.** A request read "not in maintenance", and could save after maintenance had begun. Now a request of the staff or of a service client that maintenance refuses holds the
+  clinic's lifecycle lock (shared) from its first statement to its commit, so a freeze begins before it or after it. An invite link and the WhatsApp webhook do the same.
   This is the half of "a write in progress is in the export" that is about staff. The half about work items is pull request 2. (F "a write that is open when maintenance begins")
+- **What still writes without the lock, and why that is safe.** The webhook of Meta leads: it only stores the entry, which is in no export; its processing is held in maintenance, and a move names what is left
+  (`entries_left_behind`). Sign-out, a switch of the clinic and the second factor: maintenance allows them, and they write only sign-in data, which no export holds. The operator commands `clear-ip-allowlist`,
+  `reset-second-factor`, `register-client` and `set-plan`: the operator runs them, one at a time, and does not run them during a move.
+- **A WhatsApp notice that arrives in maintenance** ("delivered", "failed") was applied at once: a failed one made a staff Task in a clinic that, after a move, nobody opens again. Now it is kept as an inbox entry
+  (ids, a status and a time; no number, no text), WhatsApp gets the same answer, and it is applied once when the maintenance ends, also after a restore in place. In a move a failed message that was promised to a
+  patient puts its visit on the call list (`message_failed_in_old_clinic`); without a coming visit it is printed by id with its visit, and must be accepted like an unread message. One that comes after the reminders
+  step stops the opening (`messages_since_reminders`). It is no message of a patient, so an export does not count it as waiting. It is cleared after 30 days like a message; in a moved-out clinic also when it was never
+  processed. (`test/m4-composition.test.ts` "M12-02d", `test/reminders-set-up.test.ts` "a message of the clinic that did not arrive", `test/raw-message-purge.test.ts`)
+- **The backfill of role templates** skips a clinic in maintenance and names it, in the dry run too. (`test/ops-backfill-role-templates.test.ts`)
 - **What the lock costs a write request**, measured 2026-12-23 on the development machine while other tests ran (small write through the real API and PostgreSQL 18, half with the lock and half without, mixed):
+  on a busy Mac with the database on the same machine:
   one after another 10.9 ms before, 11.3 ms after (median of 1,500 each; the slowest 5 % from 14.0 and 14.4 ms). Ten at once: 20 to 26 ms before, 21 to 29 ms after, with no steady difference above the noise.
+  In production it is one more round trip to the database for each write, plus the wait behind a command: at most about 5 seconds in all, for that clinic only.
 - **No command waits without an end.** New writes of a clinic stand behind a command that waits for the lock alone. So a command waits 2 seconds, lets the others through for one second, tries once more, and is
-  then refused as `waited_too_long`. Of `end-maintenance` the first half may be written by then: it says so, and the same command finishes the opening. (F "a command that waited too long")
-- **A load never runs beside an export of the same clinic** (`export_running`): asked in the dry run, and under the locks before every batch. A dead worker is waited for until its lease and 15 minutes are
-  over. An ordinary export is not started in maintenance, so looking from the side of the load is enough today; the export of pull request 2 must look from its own side too. A restore in place takes an older
+  then refused as `waited_too_long`. Of `end-maintenance` the first half may be written by then: it says so, and the same command finishes the opening.
+  Every other refusal of the second half says it too, and never "Nothing changed". A read of Unite before the opening that waited too long names its Location `waited_too_long`. When step 3 of an offboarding waited
+  too long, one retired row of its export stays; the next run makes a new one. (F "a command that waited too long")
+- **A load does not begin or go on beside an export of the same clinic** (`export_running`). This pull request looks from the side of the load only; the side of the export follows in pull request 2. It is asked in the dry run, and under the locks before every batch. A dead worker is waited for until its lease and 15 minutes are
+  over. An ordinary export is not started in maintenance, so looking from the side of the load is enough today. A restore in place takes an older
   export as before. (F "a load and an export of the same clinic")
 - Found: a clinic whose offboarding was requested cannot be put in maintenance at all (the database refuses it). So "put it in maintenance first" was no way out for it.
 - Lock order where one transaction takes several: load lock, lifecycle lock, other advisory locks, rows. The freeze of an offboarding and a request that renews its session: tested in both orders, no deadlock.
@@ -898,14 +914,75 @@ Known limit: a file that an export run is still writing when the clean-up looks 
 clinic is deleted. No list names it, and nobody can download it.
 
 ## M12-06a Export and restore 4: booking details, settings, access history
-Status: todo · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023
+Status: done 2026-12-23 (Claude Code; branch `m12-06a-export-booking-settings-access`; isolation audit: safe to merge; independent review: ready) · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023
 Steps: sources and sinks for `booking_details` and `settings`; `access_history` is exported and never loaded (a new reason in the
 restore report). Sign-in and network rules of a live tenant are never overwritten.
-- [ ] After a move the doctor, room, opening hours and rules of every booking are equal, and no double booking appears.
-- [ ] An export with an open emergency grant, an approved operator request and an operator location gives no access after a restore
-  or move: the grant, the operator and the location are refused.
-- [ ] A restore in place does not loosen the live sign-in policy or IP list.
+Tests: B = `test/restore-booking-settings.test.ts` (real export, load, booking commands and HTTP), S = `test/restore-stopped.test.ts` (stops at every type).
+- [x] After a move the doctor, room, opening hours and rules of every booking are equal, and there is no double booking that nobody was told of.
+  (B "a move: the doctor, room, slot", "in place: a visit whose time was given away", "a load that stopped right after the visits"; S)
+- [x] An export with an open emergency grant, an approved operator request and an operator location gives no access after a restore or move: the grant and
+  the operator are refused, and loading never lets an operator in from more places than the live clinic allows. (B "the access history opens nothing")
+- [x] A restore in place does not loosen the live sign-in policy or IP list. (B "sign-in rule and IP list in place")
+- [x] What the clinic changed after the export stays: hours, a deleted view, a newer parameter. (B "hours and choices", "a parameter, a saved view")
 Reviewers: isolation-auditor.
+
+**Two criteria have other words than in the plan.** The coordinator's choice, not the owner's. Both are on the owner's list (`docs/status/PROJECT_STATUS.md`).
+- First criterion. Old: "... are equal, and no double booking appears." New: "... and there is no double booking that nobody was told of." Why: when a lost visit comes back
+  and its time was given to another patient meanwhile, both visits are real. The choice is to drop one in silence or to keep both, mark it and list it. A move into an
+  empty clinic makes none.
+- Second criterion. Old: "... gives no access after a restore or move: the grant, the operator and the location are refused." New: "the grant and the operator are refused, and
+  loading never lets an operator in from more places than the live clinic allows." Why: the list of places is a limit, not a permission. An empty list means "from
+  anywhere", so refusing to load it would open the clinic wider. A place gives nobody access: from a place on the list an operator can only ask, and is not in until the
+  clinic says yes. (B "a move: no grant, no request and no operator comes along")
+
+**Gap in older exports:** exports of format 1 to 4 hold no `resource_type`. A move from one drops every doctor or chair that has a type, and its visits
+have no doctor and no slot, so their time looks free. Two CHECK lines name them: `resource_type_missing` (each doctor or chair that is not here) and `visit_without_slot`
+(each coming visit). The runbook says what to do. (B "an export of format 4": a move, and a restore in place)
+
+Choices of the coordinator (not of the owner; all reversible):
+- The list of places operators may ask from is loaded like the IP list: only into a clinic that has none and did not empty it on purpose.
+- The note of an emergency grant is not exported. It is its own group in `NOT_EXPORTED` (`emergency_access_notes`), so a deletion asks. On the owner's list.
+- A lost visit whose time was given away meanwhile is kept, marked overbooked (`restored_slot_taken`) and listed on every run. A visit is never dropped in silence.
+- Saved views: in place yes, in a move no (a view needs an owner, and the old staff are not there). The report says so.
+
+How it works:
+- Export format 5. A link and its slot are written in the transaction of their visit. One that was lost alone comes back only when the visit has the same
+  version as in the export; a coming visit without it is listed (`booking_slot_not_restored`).
+- `bookable_resources` is read before `resource_types`. No screen or command removes a type today; if one were gone by then, its doctor is listed (`resource_type_missing`).
+- The files are read one after the other, not at one moment. `visit_resources` and `visit_slots` are read after `bookings`. A visit moved in between
+  then has a slot at another time; the load lists it with the same code.
+- Hours, breaks, days off, closures, rules and service choices come back only when their doctor, room, service or Location was not changed since the
+  export (by audit id, no clock). Otherwise `schedule_changed_since`.
+- An empty IP list means "from anywhere". So nothing is added to a list that is not empty. A lost list comes back without the entries the clinic took off after the export: a closed
+  branch must not get in again (the newest audit row about an entry decides). Only when that would leave it empty although the clinic did not empty it, all entries come back and are
+  listed (`ip_list_removed_back`). It stays empty when the newest audit row says that it was emptied; the operator then reads that it is EMPTY. Entries added after the
+  export are listed by id (the audit log holds no address). The same for the places operators may ask from. (isolation audit; B "a list that was changed after the export")
+- A list or sign-in rule that is not here and that the export does not hold is named (`ip_list_lost`, `operator_locations_lost`, `sign_in_policy_lost`), and so is a rule older than
+  the clinic's last choice (`sign_in_policy_older`). The loader asks these three types once also when the export has no row of them. In a move it also reads what the old
+  clinic's audit log says after the export; for an export of format 1 to 4 it reads the export's own audit entries. (isolation audit and independent review; B "a list made after an
+  export that held none", "made after an export that held none: no line while", "a sign-in rule chosen after the export", "an export with an older sign-in rule",
+  "a move: the sign-in rule and the lists it does not hold")
+- A Location's own language, holidays and business hours win over the pack of its country that a load gives a Location without settings (M12-02c): the pack is written only when the
+  export does not hold the clinic's own row, so for exports of format 1 to 4. (B "a Location's own language, holidays and hours")
+- A business parameter: a version above the live highest is written only when no person chose the live one after the export, and only
+  when its value is inside the limits of today (`assertInBounds`); what is outside, or has a key no code knows, is listed. (B "a parameter value outside the limits")
+- New text fields: a new clinic starts with "health data". A move keeps that and says when the old clinic had chosen otherwise. (B "a move into a clinic whose new text fields")
+- The reason text of a slot comes back as `erased` when everybody of the visit was erased.
+
+Measured with `tools/dev/measure-restore.ts 22700` (one busy machine; 22,700 threads and visits, about 499,000 rows; Node's heap limited to 2 GB): move 97
+seconds, the same move again 25 seconds, 1.2 GB at the peak. A visit now counts two rows more towards the limit of 500,000. The limit stays.
+A clinic that is mostly visits (`tools/dev/measure-restore.ts 1000 ascii 160 60`: 60,000 visits of 20 doctors, about 317,000 rows): the first try stopped with `waited_too_long`. The rebuild of
+"who treats whom" read all visits of a doctor for every patient of that doctor, which no load had to do before it brought the doctors of the visits. It now reads each visit once
+(`src/platform/relationship/index.ts`; the change after a single visit works as before; `test/service-relationship.test.ts` "a full rebuild reads each visit" counts the rows read). After that: move 65 seconds, the same move again 13 seconds, 0.8 GB at the peak.
+
+`test/restore-stopped.test.ts` still stops at every type, at its start and inside its second batch. The run after a stop loads all types of the same stage again, while the later
+types of that stage are missing. It leaves out the types of the stages before, because the time grew with the square of the number of types. The first run of each stage and the
+last two take every type. Every type of this task is also stopped inside its second batch, except `field_settings` and
+`sign_in_policy` (one row for each clinic); the test names them (`ONE_BATCH`). Many older types have one or two rows in the test clinic and are stopped at only, as before. After a stop inside a second batch the finished types are compared too, not only the type
+that was stopped, and after every stop no visit is without its slot. `bookable_resources` is stopped inside its second batch too. The two tests: 26 and 27 seconds on a calm Mac, 68 and 29 on a busy one; the limit is 180.
+
+Known limits: what happened to a list or a sign-in rule after the export is known from the audit log only; when that was lost too, no line can come (the runbook says so). The calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
+visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list.
 
 ## M12-06b Export and restore 5: connected systems and money
 Status: todo · Depends on: M12-06a · Migration: no · Decisions: PADR-030, 031, 046, 047
@@ -920,6 +997,8 @@ stops a reminder for an appointment that is gone in Unite. Closing them on load 
   no Unite write call is made, the poll of the Location runs, and a person sees every write that was open.
 - [ ] An open "missing" item is still open after the restore and still holds the reminder.
 - [ ] A moved clinic makes no call to Unite, Gallabox or Meta until a person connects it again.
+- [ ] After a move a Location that Unite ran is closed for our own bookings until Unite is connected again or a person decides otherwise. M12-02c builds the
+  gate; this task only checks that it holds. (criterion added by the coordinator in M12-06a)
 - [ ] A restore in place never overwrites a live month close.
 - [ ] No secret, secret reference or key is in any export file (a scan test over all sources).
 - [ ] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those.
@@ -1536,7 +1615,7 @@ The comparison of the changelog with `origin/main` is skipped until this task is
 the next branch on. The snapshot holds the operations, the schemas, the server addresses and the ways to sign in.
 **Found, open:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, and no route or screen makes a role. So
 a partner at a real clinic or sandbox could not use the change feed or webhooks: solved by the ready role of M12-25.
-**Found, open, older than this task (for the isolation-auditor):** `shared` of a phone or e-mail also counts held Contacts and Contacts
+**Found, older than this task (repaired in M12-27):** `shared` of a phone or e-mail also counts held Contacts and Contacts
 outside the caller's Locations (`listContactPoints` in `src/modules/contact/commands.ts`, and the list version of it).
 Reviewers: independent-reviewer.
 
@@ -1877,3 +1956,49 @@ wrong result). Nothing is built.
 Measured once or a few times on a shared Mac with other work running, with throwaway scripts that are not in the repository.
 
 Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-27 `shared` on a phone or e-mail counts only the Contacts you may see
+Status: done 2026-12-23 (isolation audit: safe to merge; Claude Code; branch `m12-27-shared-only-what-you-see`) · Depends on: M12-18 (found there) · Migration: no · Decisions: PADR-028, 029, 040, 053
+Why: `shared: true` also counted Contacts on hold and Contacts outside the caller's Locations. So a caller learned that somebody they may not see has this
+number. It never gave a name or an id, and never counted another clinic.
+
+**Decisions checked first: none asks for the old behaviour.** PADR-028 (05b:282) says only that "shared" is worked out and that messages from
+such a number are held for staff; that check has its own code and is unchanged. PADR-053 (05d:293) says a shared number gives every linked Contact, "each subject to
+scope". PADR-029 (05b:308): a held Contact is visible only to a role with its own right. Duplicates go through the import review and the merge a person confirms.
+
+- [x] A person and a service client for one Location do not learn of a Contact at another Location, and still see `shared` for two Contacts of their own.
+- [x] A treating doctor learns only of Contacts they treat.
+- [x] A Contact on hold never shows through the number, for any caller, also one who may see held Contacts (that read is audited, this one is not).
+- [x] A Contact of another clinic never counts.
+- [x] A caller for the whole clinic sees every other shared number as before.
+
+All in `test/contact-shared-in-sight.test.ts`, through the list and the single read; the first three failed on the old code.
+
+Built: `pointsSharedInSight` (`src/modules/contact/reach.ts`) works out `shared` in SQL (`pointsUsedByOthersInReach`, with `inReach`, the same Location and treating parts as the list). `GET /v1/contacts` and `GET /v1/contacts/{id}` use it.
+**The visibility rule now exists twice:** `readableAmong` (TypeScript) and `inReach` (SQL). `test/contact-reach-twice.test.ts` ties them together: for seven kinds of caller (whole clinic, one Location, treating doctor, doctor plus Location,
+service client, emergency access, no right) and five kinds of Contact (at the Location, at another Location, without a Location, on hold, merged away) the list, `readableAmong` and the `shared` read must name the same Contacts, and the ones written down in the test.
+Whoever changes one rule changes the other, or that test fails.
+The two searches never answered `shared`, so they no longer work it out. Sending, incoming messages, Unite and erasure count over the whole clinic as before.
+Contract: only descriptions changed. The meaning changed, so the partner changelog has a point.
+Price: staff of one Location lose the hint "Another contact uses this phone" when that Contact is at another Location or on hold.
+
+**Isolation audit (2026-12-23), two medium findings, both repaired here:**
+1. `pointsSharedInSight` read every user of every number on the page into the program. With 70,000 Contacts on one placeholder number `GET /v1/contacts`
+   gave 500 for a treating doctor (more than 65,535 parameters in `treatedAmong`). Now one statement with an EXISTS per (Contact, point) that stops at its
+   first match (`pointsUsedByOthersInReach`, `commands.ts`), built from the same parts as the list (`inReach`: Location, treating, active, not on hold; the
+   rule is written once). `treatedAmong` had the same limit for every caller; it now sends one array (`= any($1::uuid[])`, as `heldAmong`). Test: a doctor's page
+   whose number 66,000 other Contacts share answers 200.
+2. **The id of a phone or e-mail.** A new Contact with a known number gets the id the number already has (`addContactPoint`), and the id is a uuidv7 that holds the time
+   it was made. So any reader, also "Partner program", could see from an older id that somebody else had the number first. Answers now carry one id per Contact
+   and point (`pointAnswerId`, `src/modules/contact/point-id.ts`): a uuid version 8 from sha256 over the Contact's id and the point's id; the same for the same pair,
+   different for every Contact, no time in it, no secret needed (the point id has random bits). Checked first: the id leaves only in `contact_points[].id` of
+   `GET /v1/contacts` and `GET /v1/contacts/{id}` (the web client uses it only as a React list key); no route, search, webhook, feed entry or sample takes it or carries it.
+   The full export keeps the real ids. Tests: the id has version 8, is not the clinic's id, is stable between single read and list, differs between the two Contacts of one
+   number; a hidden earlier Contact changes nothing in the answer compared with a fresh number.
+   Two older tests read the point id from an answer as if it were the clinic's: `test/contact-api.test.ts` (same id on both Contacts, now different) and
+   `test/m11-exit-signup-to-first-message.test.ts` (took it as the point of a consent, now read from the table).
+3. Also: a test that a merged-away Contact does not count; the contract wording of `shared` (a Contact on hold never counts, also for callers who may see held
+   Contacts); the clinic-wide flag on the platform's own point view is now `sharedInClinic`, so nobody passes it on to a caller by mistake.
+4. The rule exists twice, so `test/contact-reach-twice.test.ts` ties it together (see "Built"); `treatedAmong` is tested with 70,000 ids.
+
+Reviewer: isolation-auditor (2026-12-23: safe to merge, all eight breaks caught).

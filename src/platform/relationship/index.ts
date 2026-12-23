@@ -60,24 +60,31 @@ function pairsFor(t: Target) {
 
 async function project(tx: TenantTx, target: Target, months: number): Promise<void> {
   const pairs = pairsFor(target);
+  // The rebuild takes every pair, so it reads each visit once. Through the pairs it would read all visits of a doctor for every
+  // patient of that doctor, and a restore of 60,000 visits ran into the statement limit (M12-06a)
+  const visits =
+    target.kind === 'all'
+      ? sql`platform.booking_resource br
+      join platform.booking_attendee a on a.tenant_id = br.tenant_id and a.booking_id = br.booking_id`
+      : sql`(${pairs}) p
+      join platform.booking_resource br on br.tenant_id = platform.current_tenant_id() and br.resource_id = p.resource_id
+      join platform.booking_attendee a on a.tenant_id = br.tenant_id and a.booking_id = br.booking_id
+                                      and a.contact_id = p.contact_id`;
   // the derivation: one row per pair that has history that counts
   const derived = sql`
-    select p.resource_id, p.contact_id,
+    select br.resource_id, a.contact_id,
            min(b.created_at) as valid_from,
            greatest(
              max(b.ends_at) filter (where b.status <> 'cancelled' and a.status in ('booked', 'confirmed')),
              (max(a.attended_at) filter (where a.status = 'attended') at time zone 'UTC'
                 + make_interval(months => ${months}::int)) at time zone 'UTC'
            ) as valid_until
-      from (${pairs}) p
-      join platform.booking_resource br on br.tenant_id = platform.current_tenant_id() and br.resource_id = p.resource_id
-      join platform.booking_attendee a on a.tenant_id = br.tenant_id and a.booking_id = br.booking_id
-                                      and a.contact_id = p.contact_id
+      from ${visits}
       join platform.booking b on b.tenant_id = br.tenant_id and b.id = br.booking_id
      where (a.status = 'attended' or (b.status <> 'cancelled' and a.status in ('booked', 'confirmed')))
        and not exists (select 1 from platform.erasure_ledger l
-                        where l.entity_type = 'contact' and (l.record_id = p.contact_id or p.contact_id = any(l.related_ids)))
-     group by p.resource_id, p.contact_id`;
+                        where l.entity_type = 'contact' and (l.record_id = a.contact_id or a.contact_id = any(l.related_ids)))
+     group by br.resource_id, a.contact_id`;
   // pairs that no longer have history lose their row
   await sql`
     with pairs as (${pairs}), derived as (${derived})
@@ -194,8 +201,9 @@ export async function treatedAmong(
   now: Date,
 ): Promise<string[]> {
   if (contactIds.length === 0) return [];
+  // one array parameter, not one per id: a page or a candidate set of more than 65,535 ids must not fail the statement
   const rows = await treatedContactIds(tx, membershipId, now)
-    .where('r.contact_id', 'in', contactIds)
+    .where(sql<boolean>`r.contact_id = any(${contactIds}::uuid[])`)
     .execute();
   return rows.map((r) => r.contact_id);
 }

@@ -44,6 +44,7 @@ export {
   useRestoreRebuilds,
   useRestoreSinks,
 } from './run.ts';
+export { type ParameterLimits, useParameterLimits } from './settings-sinks.ts';
 export { platformNotRestored, platformRestoreSinks } from './sinks.ts';
 export {
   abandonRestore,

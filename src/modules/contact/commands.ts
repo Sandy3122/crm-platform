@@ -81,9 +81,15 @@ export interface ContactPointView {
   /** a phone in the form people write it in the display country; the value itself for an e-mail */
   display: string;
   isPrimary: boolean;
-  /** more than one active Contact uses this point (derived) */
-  shared: boolean;
+  /**
+   * More than one active Contact uses this point (derived), counted over the whole clinic: for the platform's own rules,
+   * never for an answer to a caller. Answers use `pointsSharedInSight` (reach.ts), which counts only what the caller may see.
+   */
+  sharedInClinic: boolean;
 }
+
+/** A point as the page reads give it: without `shared`, which depends on who asks. */
+export type ContactPointRow = Omit<ContactPointView, 'sharedInClinic'>;
 
 export interface CustomFieldWrite {
   /** definition id -> value; null clears */
@@ -592,7 +598,7 @@ export async function listContactPoints(
     value: r.value,
     display: r.kind === 'phone' && country ? formatPhone(r.value, country) : r.value,
     isPrimary: r.is_primary,
-    shared: r.users > 1,
+    sharedInClinic: r.users > 1,
   }));
 }
 
@@ -842,23 +848,76 @@ export async function listContacts(
   // the tag tests go into this statement, next to the reach, so a page is never thinned out after it was counted
   if (q.tag) query = query.where(carriesTag(q.tag, 'contact.contact.id'));
   if (q.withoutTag) query = query.where(carriesNotTag(q.withoutTag, 'contact.contact.id'));
-  if (locations !== 'all') {
-    query = query.where((eb) =>
-      eb.or([
-        ...(locations.length > 0 ? [eb('location_id', 'in', locations)] : []),
-        ...(treating ? [eb('id', 'in', treatedContactIds(tx, treating.membershipId, treating.now))] : []),
-      ]),
-    );
-  }
+  if (locations !== 'all') query = query.where(inReach(tx, { locations, treating }, 'id', 'location_id'));
   return (await query.execute()).map((r) => toRecord(r as Row));
+}
+
+/** The caller's reach over Contacts: the Locations it lists (`'all'`: every one), and the Contacts it treats right now. */
+export interface ContactReach {
+  locations: 'all' | string[];
+  treating: { membershipId: string; now: Date } | null;
+}
+
+/**
+ * "This Contact is in the caller's reach" as a condition on a Contact's id and Location columns (names as the statement
+ * knows them, such as `c.id`). The list and the `shared` hint both use it. It is the SQL form of `readableAmong` (reach.ts,
+ * without break-glass): the rule exists twice, and `test/contact-reach-twice.test.ts` fails when only one of them changes.
+ * Only for a reach that is not `'all'`.
+ */
+export function inReach(tx: TenantTx, reach: ContactReach, idColumn: string, locationColumn: string) {
+  const parts = [
+    ...(reach.locations !== 'all' && reach.locations.length > 0
+      ? [sql<boolean>`${sql.ref(locationColumn)} = any(${reach.locations}::uuid[])`]
+      : []),
+    ...(reach.treating
+      ? [
+          sql<boolean>`${sql.ref(idColumn)} in ${treatedContactIds(tx, reach.treating.membershipId, reach.treating.now)}`,
+        ]
+      : []),
+  ];
+  return parts.length > 0 ? sql<boolean>`(${sql.join(parts, sql` or `)})` : sql<boolean>`false`;
+}
+
+/**
+ * Of these Contacts' phones and e-mails, which does ANOTHER active Contact use that the caller may see (`inReach`, not on
+ * hold)? Keys are `contactId:pointId`. One pass in SQL, each (Contact, point) stopping at its first match; only page-sized
+ * results leave the database, however many Contacts share a number.
+ */
+export async function pointsUsedByOthersInReach(
+  tx: TenantTx,
+  reach: ContactReach,
+  contactIds: readonly string[],
+): Promise<Set<string>> {
+  if (contactIds.length === 0) return new Set();
+  const rows = await tx.db
+    .selectFrom('contact.contact_point_link as l')
+    .select(['l.contact_id', 'l.contact_point_id'])
+    .where(sql<boolean>`l.contact_id = any(${[...contactIds]}::uuid[])`)
+    .where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom('contact.contact_point_link as o')
+          .innerJoin('contact.contact as c', (j) =>
+            j.onRef('c.id', '=', 'o.contact_id').onRef('c.tenant_id', '=', 'o.tenant_id'),
+          )
+          .select(sql<number>`1`.as('one'))
+          .whereRef('o.contact_point_id', '=', 'l.contact_point_id')
+          .whereRef('o.contact_id', '<>', 'l.contact_id')
+          .where('c.status', '=', 'active')
+          .where(notHeld('contact', 'c.id'))
+          .$if(reach.locations !== 'all', (q) => q.where(inReach(tx, reach, 'c.id', 'c.location_id'))),
+      ),
+    )
+    .execute();
+  return new Set(rows.map((r) => `${r.contact_id}:${r.contact_point_id}`));
 }
 
 /** The points of several Contacts at once, with each Contact's own Location country deciding the phone display. */
 export async function listContactPointsFor(
   tx: TenantTx,
   contacts: ContactRecord[],
-): Promise<Map<string, ContactPointView[]>> {
-  const out = new Map<string, ContactPointView[]>(contacts.map((c) => [c.id, []]));
+): Promise<Map<string, ContactPointRow[]>> {
+  const out = new Map<string, ContactPointRow[]>(contacts.map((c) => [c.id, []]));
   if (contacts.length === 0) return out;
   const ids = contacts.map((c) => c.id);
   const countries = new Map(
@@ -872,16 +931,7 @@ export async function listContactPointsFor(
     .innerJoin('contact.contact_point as p', (j) =>
       j.onRef('p.id', '=', 'l.contact_point_id').onRef('p.tenant_id', '=', 'l.tenant_id'),
     )
-    .select([
-      'l.contact_id',
-      'p.id',
-      'p.kind',
-      'p.value',
-      'l.is_primary',
-      sql<number>`(select count(*) from contact.contact_point_link o
-                    join contact.contact oc on oc.tenant_id = o.tenant_id and oc.id = o.contact_id
-                   where o.contact_point_id = p.id and oc.status = 'active')::int`.as('users'),
-    ])
+    .select(['l.contact_id', 'p.id', 'p.kind', 'p.value', 'l.is_primary'])
     .where('l.contact_id', 'in', ids)
     .orderBy('p.id')
     .execute();
@@ -895,7 +945,6 @@ export async function listContactPointsFor(
       value: r.value,
       display: r.kind === 'phone' && country ? formatPhone(r.value, country) : r.value,
       isPrimary: r.is_primary,
-      shared: r.users > 1,
     });
   }
   return out;

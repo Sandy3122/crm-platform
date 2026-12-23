@@ -28,7 +28,7 @@ import {
 import { registerPublicFormRoutes } from '../src/modules/integration/hosted-form-public-route.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
-import { type ExportManifest, requestExport } from '../src/platform/export/index.ts';
+import { EXPORT_FORMAT_VERSION, type ExportManifest, requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { RateLimiter } from '../src/platform/http/rate-limit.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
@@ -518,7 +518,7 @@ describe('a move', () => {
     await c.preview(); // looked at, never used: a screen's working state
     const exportId = await takeExport(c);
     const manifest = await manifestOf(exportId);
-    expect(manifest.format_version).toBe(4);
+    expect(manifest.format_version).toBe(EXPORT_FORMAT_VERSION);
     for (const e of NEW_ENTITIES)
       expect(manifest.files.find((f) => f.entity === e)?.rows, e).toBeGreaterThan(0);
     expect(manifest.files.find((f) => f.entity === 'inquiry_inactivity_previews')?.rows).toBe(2);

@@ -1,7 +1,11 @@
 // What the old clinic of a move still holds that must reach the new one before a reminder may go out (M12-02c): messages nobody
-// processed, and a STOP that came after the export. Read in the old clinic's own transaction; nothing here is logged or printed but ids.
+// processed, the notice that a message to a patient failed (M12-02d), and a STOP that came after the export. Read in
+// the old clinic's own transaction; nothing here is logged or printed but ids.
 import { sql, type TenantTx } from '../db/index.ts';
 import { parseGallaboxInbound } from '../messaging/gallabox-inbound.ts';
+import { MESSAGE_STATUSES, type MessageStatus, mergeStatus } from '../messaging/types.ts';
+import { type DeliveryNotice, readDeliveryNotice } from './delivery-notice.ts';
+import { DELIVERY_NOTICE } from './event-types.ts';
 import { phoneOfKey, STILL_RAW, senderOf } from './raw-messages.ts';
 
 export interface WaitingMessage {
@@ -9,20 +13,58 @@ export interface WaitingMessage {
   id: string;
   /** the sender's number (E.164); null when it cannot be tied to a number */
   phone: string | null;
+  /** set: no message of a patient but the notice that OUR message failed, and the visit it was about */
+  failed?: { bookingId: string | null };
 }
 
-/** WhatsApp messages the transaction's tenant received and never processed. A delivery notice is no message. */
+/**
+ * WhatsApp messages the transaction's tenant received and never processed. A delivery notice is none, except the one that a promised
+ * message (not marketing) failed: in a clinic at work it makes a Task.
+ */
 export async function waitingMessages(tx: TenantTx): Promise<WaitingMessage[]> {
-  const r = await sql<{ id: string; payload: unknown }>`
-    select id, payload from inbound.inbox
+  const r = await sql<{ id: string; event_type: string; payload: unknown }>`
+    select id, event_type, payload from inbound.inbox
      where not processed and event_type <> 'history' and ${STILL_RAW}
      order by received_at, id`.execute(tx.db);
-  return r.rows.flatMap(({ id, payload }) => {
+  const attempts = await attemptsOf(
+    tx,
+    r.rows.flatMap((x) => (x.event_type === DELIVERY_NOTICE ? [readDeliveryNotice(x.payload)] : [])),
+  );
+  return r.rows.flatMap(({ id, event_type, payload }) => {
+    if (event_type === DELIVERY_NOTICE) {
+      const n = readDeliveryNotice(payload);
+      const a = n?.status === 'failed' ? attempts.get(n.attemptId) : undefined;
+      return a?.untold ? [{ id, phone: null, failed: { bookingId: a.bookingId } }] : [];
+    }
     const event = parseGallaboxInbound(payload);
     if (event.kind === 'message_status' || event.kind === 'template_status') return [];
     const sender = event.kind === 'message_received' ? senderOf(event) : undefined;
     return [{ id, phone: sender?.ref.kind === 'phone' ? phoneOfKey(sender.key) : null }];
   });
+}
+
+/** The attempts these notices name; `untold`: applied, the notice would mark it failed and make the Task. */
+async function attemptsOf(
+  tx: TenantTx,
+  notices: readonly (DeliveryNotice | undefined)[],
+): Promise<Map<string, { bookingId: string | null; untold: boolean }>> {
+  const ids = [...new Set(notices.flatMap((n) => (n ? [n.attemptId] : [])))];
+  if (ids.length === 0) return new Map();
+  const rows = await tx.db
+    .selectFrom('inbound.message_attempt')
+    .select(['id', 'status', 'category', 'booking_id'])
+    .where('id', 'in', ids)
+    .execute();
+  return new Map(
+    rows.map((a) => {
+      const now: MessageStatus = (MESSAGE_STATUSES as readonly string[]).includes(a.status)
+        ? (a.status as MessageStatus)
+        : 'accepted';
+      const untold =
+        a.category === 'transactional' && now !== 'failed' && mergeStatus(now, 'failed') === 'failed';
+      return [a.id, { bookingId: a.booking_id, untold }];
+    }),
+  );
 }
 
 export interface StoppedThread {

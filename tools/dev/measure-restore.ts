@@ -2,8 +2,9 @@
 // template, fills one synthetic clinic, exports it, moves it twice and removes the database. Synthetic data only. The limit
 // RESTORE_MAX_ROWS (src/platform/restore/run.ts) comes from this.
 //   npm run test -- test/restore-messages.test.ts        (once: it makes the template)
-//   node --env-file=.env.local tools/dev/measure-restore.ts [threads, default 20000] [ascii | arabic | hindi] [characters per text]
-// Per thread: 1 sender row, 5 send attempts and 10 messages (160 characters of ASCII unless told otherwise), so 17 rows.
+//   node --env-file=.env.local tools/dev/measure-restore.ts [threads, default 20000] [ascii | arabic | hindi] [characters per text] [visits per thread, default 1]
+// Per thread: 1 sender row, 5 send attempts and 10 messages (160 characters of ASCII unless told otherwise), and (M12-06a) a
+// Contact with one visit: its seat, its doctor and its slot. So 22 rows, and 5 more for each further visit.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,8 +33,11 @@ const TEXTS: Record<string, string> = {
 };
 const word = TEXTS[process.argv[3] ?? 'ascii'];
 const length = Number(process.argv[4] ?? 160);
-if (!word || !Number.isSafeInteger(length) || length < 1)
-  throw new Error('text: ascii, arabic or hindi, and a length');
+const perThread = Number(process.argv[5] ?? 1);
+if (!word || !Number.isSafeInteger(length) || length < 1 || !Number.isSafeInteger(perThread) || perThread < 1)
+  throw new Error('text: ascii, arabic or hindi, a length, and the visits per thread');
+const visits = threads * perThread;
+const rowsMade = threads * 17 + visits * 5;
 const clock = new TestClock('2026-12-23T06:00:00Z');
 const { registry } = buildRuntime(clock);
 const t = await createTestDb({ appPoolSize: 5 });
@@ -101,8 +105,46 @@ try {
        from generate_series(1, $2::int) i, generate_series(1, 10) j`,
     [tenant, threads, word.repeat(Math.ceil(length / word.length)).slice(0, length)],
   );
+  const service = uuidv7();
+  await pg.query(
+    `insert into platform.booking_service (tenant_id, id, name, duration_minutes) values ($1, $2, 'Check-up', 30)`,
+    [tenant, service],
+  );
+  // 20 doctors, one visit after the other
+  await pg.query(
+    `insert into platform.bookable_resource (tenant_id, id, location_id, name)
+     select $1, ${id('8010', 'd')}, $2, 'Doctor ' || d from generate_series(0, 19) d`,
+    [tenant, loc],
+  );
+  await pg.query(
+    `insert into contact.contact (tenant_id, id, name, location_id, created_at, updated_at)
+     select $1, ${id('8011', 'i')}, 'Synthetic ' || i, $2, now(), now() from generate_series(1, $3::int) i`,
+    [tenant, loc, visits],
+  );
+  const start = "timestamptz '2026-01-01 00:00Z' + (i / 20) * interval '30 minutes'";
+  await pg.query(
+    `insert into platform.booking (tenant_id, id, location_id, service_id, starts_at, ends_at, capacity)
+     select $1, ${id('8012', 'i')}, $2, $3, ${start}, ${start} + interval '30 minutes', 1 from generate_series(1, $4::int) i`,
+    [tenant, loc, service, visits],
+  );
+  await pg.query(
+    `insert into platform.booking_attendee (tenant_id, id, booking_id, contact_id)
+     select $1, ${id('8013', 'i')}, ${id('8012', 'i')}, ${id('8011', 'i')} from generate_series(1, $2::int) i`,
+    [tenant, visits],
+  );
+  await pg.query(
+    `insert into platform.booking_resource (tenant_id, id, booking_id, resource_id)
+     select $1, ${id('8014', 'i')}, ${id('8012', 'i')}, ${id('8010', 'i % 20')} from generate_series(1, $2::int) i`,
+    [tenant, visits],
+  );
+  await pg.query(
+    `insert into platform.resource_occupancy (tenant_id, resource_id, kind, booking_resource_id, occupied)
+     select $1, ${id('8010', 'i % 20')}, 'booking', ${id('8014', 'i')}, tstzrange(${start}, ${start} + interval '30 minutes', '[)')
+       from generate_series(1, $2::int) i`,
+    [tenant, visits],
+  );
   await pg.query('analyze');
-  console.log(`clinic: ${threads} threads, about ${threads * 17} rows`);
+  console.log(`clinic: ${threads} threads, ${visits} visits, about ${rowsMade} rows`);
 
   const ops = { operator: 'measure', ticket: 'MEASURE-1' };
   for (const tenantId of [from.tenantId, to.tenantId])
@@ -138,7 +180,7 @@ try {
           exportId,
           toTenantId: to.tenantId,
           confirm: true,
-          maxRows: threads * 20,
+          maxRows: rowsMade + threads * 3,
           ...ops,
         },
       ),

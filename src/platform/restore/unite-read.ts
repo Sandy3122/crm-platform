@@ -21,7 +21,7 @@ import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { carryErasure, erasureOfValue, type FingerprintKeys, type LedgerEntry } from '../retention/index.ts';
 import { openingBegun } from '../tenancy/connection-gap.ts';
-import { lifecycleLock, withSecondTry } from '../tenancy/lifecycle-lock.ts';
+import { LifecycleLockBusy, lifecycleLock, withSecondTry } from '../tenancy/lifecycle-lock.ts';
 import { requireOutside } from '../tenancy/outside.ts';
 import {
   abandonRestoreRun,
@@ -91,6 +91,8 @@ export type UniteNotDone =
   | 'bookings_without_link'
   /** too many visits vanished at once (PADR-046): the answer is not believed */
   | 'mass_absence'
+  /** other work of the clinic held the lifecycle lock through both tries: nothing of this Location was applied */
+  | 'waited_too_long'
   /** the database refused a change: nothing of this Location was applied */
   | 'apply_failed';
 
@@ -500,6 +502,7 @@ async function readLocation(
     return await withSecondTry(() => db.withTenant(tenantId, apply));
   } catch (e) {
     if (e instanceof RestoreRefused) throw e;
+    if (e instanceof LifecycleLockBusy) return { reason: 'waited_too_long' };
     // rolled back; if the database is gone, recording this fails too and stops the run
     const code = (e as { code?: unknown } | null)?.code;
     return {

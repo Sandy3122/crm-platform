@@ -386,13 +386,16 @@ async function run(
       );
     }
   }
+  // a refusal from here on leaves the first half of an opening written (M12-02d)
+  const begun = command === 'end_maintenance';
+  const refuse = (code: TransitionRefusal) => new TransitionRefused(code, [], begun);
   try {
     const change = async (tx: TenantTx) => {
       // first, so a restore batch running now finishes before the state or mode changes (M11-12)
       await lifecycleLock(tx, input.tenantId, 'exclusive');
       const w = await write(tx, now);
       // the expected state and mode were gone (another command won a race): nothing was written
-      if (!w.updated) throw new TransitionRefused('illegal_transition');
+      if (!w.updated) throw refuse('illegal_transition');
       decisionDueOn = w.decisionDueOn;
       // ONE audit row: codes, ids and a date only (PADR-053); never the clinic phone or a person
       await audit(tx, {
@@ -413,17 +416,15 @@ async function run(
         },
       });
     };
-    await withSecondTry(() => db.withProvisioner(input.tenantId, change)).catch(
-      waited(command === 'end_maintenance'),
-    );
+    await withSecondTry(() => db.withProvisioner(input.tenantId, change)).catch(waited(begun));
   } catch (e) {
     // the database's own refusal (the guard trigger or the policy's check) is the same answer as the matrix's
     if ((e as { code?: unknown }).code === '23514') {
       const constraint = (e as { constraint?: unknown }).constraint;
-      if (constraint === CLINIC_PHONE_REQUIRED) throw new TransitionRefused('clinic_phone_missing');
-      if (constraint === MOVED_OUT) throw new TransitionRefused('moved_out');
-      if (constraint === MOVE_UNFINISHED) throw new TransitionRefused('move_unfinished');
-      throw new TransitionRefused('illegal_transition');
+      if (constraint === CLINIC_PHONE_REQUIRED) throw refuse('clinic_phone_missing');
+      if (constraint === MOVED_OUT) throw refuse('moved_out');
+      if (constraint === MOVE_UNFINISHED) throw refuse('move_unfinished');
+      throw refuse('illegal_transition');
     }
     throw e;
   }
