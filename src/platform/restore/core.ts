@@ -15,10 +15,11 @@
 //  * `feed`: the change-feed entity type of the rows, when they have one; the runner records one entry per row actually
 //    inserted, origin `restore`. No business event is ever emitted (PADR-021 Stage 06/08 notes).
 import type { Clock } from '../clock/index.ts';
-import { type RawBuilder, sql, type TenantTx } from '../db/index.ts';
+import { type Database, type RawBuilder, sql, type TenantTx } from '../db/index.ts';
 import type { ExportKey, ExportSource } from '../export/core.ts';
 import type { FeedEntityType } from '../feed/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import type { OwnersOf } from './owners.ts';
 
 export type RestoreRefusal =
   /** no such tenant (source or target) */
@@ -81,6 +82,14 @@ export type RestoreRefusal =
   | 'changed_meanwhile'
   /** a move loaded a row of a record the source erased while the move ran: the marker is not set (PADR-029) */
   | 'source_erased_during_move'
+  /** M12-04: people were erased here, but the fingerprint key (or the version of it they were written with) is not configured, so their numbers cannot be recognised */
+  | 'fingerprint_key_missing'
+  /** M12-04: the configured key is not the one that wrote these fingerprints (or nothing can prove that it is) */
+  | 'fingerprint_key_wrong'
+  /** M12-04: the export has more rows or bytes than this command may hold in memory; nothing was read or written */
+  | 'export_too_large'
+  /** M12-04: a move, and the clinic had unprocessed messages at the export that nobody accepted to leave behind */
+  | 'messages_waiting'
   /** the database refused a batch (another unique key, a reference, a check): the SQLSTATE and the entity code only */
   | 'load_failed';
 
@@ -179,6 +188,17 @@ export interface ErasedVia {
   when: 'all' | 'any';
 }
 
+/** M12-04: what a sink's `before` gets. */
+export interface BeforeCtx {
+  tenantId: string;
+  exportRows: LoadCtx['exportRows'];
+  clock: Clock;
+  /** throws the refusal when the target left maintenance, or was sealed or deleted (a transaction of its own) */
+  stillAllowed(): Promise<void>;
+  /** the load lock and the lifecycle lock, as every batch takes them, for the caller's transaction (any role) */
+  lock(tx: TenantTx): Promise<void>;
+}
+
 export interface RestoreSink {
   entity: string;
   /** load order: lower stages first (configuration, then records, then the rows that link them) */
@@ -200,8 +220,20 @@ export interface RestoreSink {
   feed?: FeedEntityType;
   /** M12-02a: whether the tenant has a row of this entity; only for a clinic's records, never for its set-up */
   hasAny?(tx: TenantTx): Promise<boolean>;
+  /**
+   * M12-04: whether one of these rows is sure to be refused by the database, because a row with another id has its name or
+   * code already. Only for set-up a new tenant can have; asked before the load closes or writes anything.
+   */
+  taken?(tx: TenantTx, rows: readonly Record<string, unknown>[]): Promise<boolean>;
   /** the only columns a row of this entity may carry; a row with any other key refuses the whole restore */
   columns?: readonly string[];
+  /** M12-04: the people and WhatsApp senders each row belongs to, worked out from the whole export (see owners.ts) */
+  owners?(exportRows: LoadCtx['exportRows']): OwnersOf;
+  /**
+   * M12-04: run once before the first batch of a confirmed load, in transactions of its own; safe to repeat. Whoever writes
+   * there calls `stillAllowed` right before, and `lock` first inside the writing transaction.
+   */
+  before?(db: Database, c: BeforeCtx): Promise<void>;
   /** inserts the rows (already filtered for erased ids) in the caller's tenant transaction */
   load(tx: TenantTx, rows: readonly Record<string, unknown>[], ctx: LoadCtx): Promise<LoadResult>;
 }
@@ -234,6 +266,8 @@ export function tableSink(
      * rows that reference it are then left out as missing references. Never for records.
      */
     skipAnyConflict?: boolean;
+    /** M12-04: the columns of its other unique key, when a collision refuses the load: see RestoreSink.taken */
+    uniqueBy?: readonly string[];
     /**
      * Columns written as null on a MOVE (owner's decision, M11-12 review): Membership ids of the source tenant (who
      * recorded, verified, revoked or created) mean nothing in the new tenant. An in-place restore keeps them.
@@ -270,6 +304,7 @@ export function tableSink(
   for (const c of [
     ...erasedRefs,
     ...clearOnMove,
+    ...(opts.uniqueBy ?? []),
     ...requires.map((r) => r.column),
     ...(opts.selfRef ? [opts.selfRef] : []),
     ...(opts.onlyInto ? [opts.onlyInto.column] : []),
@@ -305,6 +340,7 @@ export function tableSink(
     ? sql`jsonb_build_object('id', ins.id, 'version', ${columns.includes('version') ? sql`ins.version` : sql`1`})`
     : sql`null::jsonb`;
   const into = opts.onlyInto;
+  const uniqueBy = opts.uniqueBy ?? [];
 
   return {
     entity: source.entity,
@@ -316,6 +352,24 @@ export function tableSink(
       ? {
           hasAny: async (tx: TenantTx) =>
             (await sql`select 1 from ${sql.table(table)} limit 1`.execute(tx.db)).rows.length > 0,
+        }
+      : {}),
+    ...(uniqueBy.length > 0
+      ? {
+          // a row whose id is here is skipped by the insert, whatever its name is now
+          taken: async (tx: TenantTx, rows: readonly Record<string, unknown>[]) =>
+            (
+              await sql`
+                select 1 from jsonb_populate_recordset(null::${sql.table(table)}, ${JSON.stringify(rows)}::jsonb) r
+                  join ${sql.table(table)} h
+                    on ${sql.join(
+                      uniqueBy.map((c) => sql`${sql.ref(`h.${c}`)} = ${sql.ref(`r.${c}`)}`),
+                      sql` and `,
+                    )}
+                 where not exists (select 1 from ${sql.table(table)} s where s.id = r.id) limit 1`.execute(
+                tx.db,
+              )
+            ).rows.length > 0,
         }
       : {}),
     ...(opts.inPlaceOnly ? { inPlaceOnly: true } : {}),

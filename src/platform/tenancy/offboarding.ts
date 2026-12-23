@@ -12,8 +12,8 @@
 //              separate flag, that the data the export does not carry is lost (export_incomplete); resumable and
 //              idempotent: outside systems first
 //              (while their ids are still in rows), the tenant's files, every tenant table children first (one table per
-//              transaction, through the deletion role), identity rows of people with no other tenant, then the tombstone
-//              (state deleted). Kept: the tenant row, bundles, invoices and payments (PADR-097), retention holds and the
+//              transaction, through the deletion role), then the tombstone
+//              (state deleted); then the sign-ins nobody else uses (unused-identities.ts, M12-09). Kept: the tenant row, bundles, invoices and payments (PADR-097), retention holds and the
 //              offboarding events.
 // Three layers say the same order: here (OffboardingRefused before any write), the write itself (it names the step and
 // state it expects), and the database (provisioner_lifecycle and tenant_lifecycle_guard, migration of M11-14).
@@ -29,6 +29,7 @@ import {
   manifestDigest,
   readExport,
   requestExport,
+  type WaitingMessages,
 } from '../export/core.ts';
 import { type NotExportedCategory, notExportedIn } from '../export/not-exported.ts';
 import type { Files } from '../files/index.ts';
@@ -36,6 +37,7 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import {
   ADMIN_TIER_PERMISSIONS,
   createAccess,
+  type PermissionCatalogue,
   platformPermissions,
   tenantWideHolders,
 } from '../policy/index.ts';
@@ -92,6 +94,8 @@ export type OffboardingRefusal =
   | 'outside_failed'
   | 'files_unavailable'
   | 'export_incomplete'
+  /** M12-04: a code was accepted that is not on the list of what the export does not hold */
+  | 'not_exported_unknown'
   /** M12-07: "webhook removed by hand" was said of a connection it may not be said of (src/app/offboarding.ts) */
   | 'not_by_hand'
   /** M12-02a: a cancelled move is half done (both tenants marked): finish the cancel first */
@@ -132,7 +136,7 @@ export interface OffboardingStatus {
   movedTo: string | null;
 }
 
-function checkActor(a: OffboardingActor): void {
+export function checkActor(a: OffboardingActor): void {
   if (!isUuid(a.tenantId)) throw new OffboardingRefused('unknown_tenant');
   if (!CODE.test(a.operator) || !CODE.test(a.ticket))
     throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
@@ -208,7 +212,7 @@ export async function hasOpenHold(db: Database, tenantId: string): Promise<boole
 }
 
 /** One offboarding event, as the provisioning role (insert only, no RETURNING: that role reads no tenant rows). */
-async function recordEvent(
+export async function recordEvent(
   tx: TenantTx,
   e: {
     at: Date;
@@ -365,7 +369,12 @@ export async function freezeTenant(
  */
 export async function exportForOffboarding(
   db: Database,
-  a: OffboardingActor & { adminMembershipId: string; registry: WorkRegistry },
+  a: OffboardingActor & {
+    adminMembershipId: string;
+    registry: WorkRegistry;
+    /** the whole catalogue (the export needs a permission of the conversation module) */
+    permissions: PermissionCatalogue;
+  },
 ): Promise<{ step: 3; exportId: string; repeated: boolean }> {
   checkActor(a);
   if (!isUuid(a.adminMembershipId)) throw new OffboardingRefused('not_export_admin');
@@ -379,11 +388,10 @@ export async function exportForOffboarding(
     if (prior && prior.state !== 'failed') return { step: 3, exportId: id, repeated: true };
   }
   const correlationId = uuidv7();
-  const catalogue = platformPermissions();
   const exportId = await db.withTenant(a.tenantId, async (tx) => {
     const access = createAccess({
       tx,
-      catalogue,
+      catalogue: a.permissions,
       actor: { kind: 'membership', id: a.adminMembershipId },
       clock,
     });
@@ -501,10 +509,11 @@ export interface OutsideSystemStep {
 
 export interface DeletionDeps {
   /**
-   * M11-18: the operator accepts that everything the confirmed export does not hold (notInConfirmedExport) is deleted.
-   * Without it the deletion is refused (export_incomplete), unless an earlier run of this deletion recorded it.
+   * M11-18, M12-04: the codes of what the confirmed export does not hold (notInConfirmedExport) and the clinic agreed to
+   * lose, each by name. One left out is refused (export_incomplete), unless an earlier run of this deletion recorded it; one
+   * that is not on the list is refused too (not_exported_unknown). So a category added later is never accepted by habit.
    */
-  acceptNotExported?: boolean;
+  acceptNotExported?: readonly string[];
   /** the one files helper; absent = refused (files_unavailable): nobody could say whether files stay behind */
   files?: Files | undefined;
   outside: readonly OutsideSystemStep[];
@@ -519,7 +528,7 @@ export interface DeletionReport {
   files: number;
   tables: number;
   rows: number;
-  /** people recorded at the start who belonged to this tenant; their identity rows wait for the owner's decision */
+  /** people recorded at the start who belonged to this tenant; their unused sign-ins are removed next (unused-identities.ts) */
   identitiesPending: number;
 }
 
@@ -696,6 +705,27 @@ export async function notInConfirmedExport(
   return notExportedIn(await confirmedExportFormat(db, tenantId, await liveStatus(db, tenantId)));
 }
 
+/** M12-04: what waited unprocessed at the export of this offboarding; from the record once the deletion began. Null: not known. */
+export async function waitingAtConfirmedExport(
+  db: Database,
+  tenantId: string,
+): Promise<WaitingMessages | null> {
+  const { step, exportId } = await liveStatus(db, tenantId);
+  if (step === 5) {
+    const started = await db.withTenant(tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.tenant_offboarding_event')
+        .select('data')
+        .where('action', '=', 'offboarding.deletion_started')
+        .executeTakeFirst(),
+    );
+    return (started?.data as { waiting?: WaitingMessages | null } | undefined)?.waiting ?? null;
+  }
+  if (!exportId) return null;
+  const record = await db.withTenant(tenantId, (tx) => readExport(tx, exportId));
+  return record?.manifest?.waiting ?? null;
+}
+
 /** The codes earlier runs of this deletion recorded as accepted (deleted although the export does not carry them). */
 async function acceptedBefore(db: Database, tenantId: string): Promise<Set<string>> {
   const rows = await db.withTenant(tenantId, (tx) =>
@@ -731,8 +761,8 @@ async function recordedCandidates(db: Database, tenantId: string): Promise<strin
 }
 
 /**
- * The recorded people of this tenant who have no sign-in link to any other tenant: the identities the M12 cleanup will
- * remove. A person who also belongs to another tenant keeps their identity and is not counted. Ids only.
+ * The recorded people of this tenant who have no sign-in link to any other tenant: the identities unused-identities.ts will
+ * remove at most. A person who also belongs to another tenant keeps their identity and is not counted. Ids only.
  */
 async function identitiesLeftWithoutTenant(db: Database, tenantId: string): Promise<string[]> {
   const candidates = await recordedCandidates(db, tenantId);
@@ -754,7 +784,7 @@ async function identitiesLeftWithoutTenant(db: Database, tenantId: string): Prom
  * tenant is still leased, or without the operator's acceptance of what the export does not carry (recorded with the
  * start, so a resumed run does not ask again). Resumable and idempotent: a run that stopped anywhere is simply run again and reaches the same
  * end; a run on a tenant already deleted changes nothing. Order: (1) outside systems, (2) the tenant's files, (3) every
- * tenant table children first, one per transaction, as crm_deleter, (4) identity rows: recorded, not deleted (owner decision pending),
+ * tenant table children first, one per transaction, as crm_deleter, (4) identity rows: counted, removed after the tombstone (unused-identities.ts),
  * (5) caches (the platform keeps no shared cache store today: nothing to clear), (6) the tombstone.
  */
 export async function deleteTenant(
@@ -806,7 +836,10 @@ export async function deleteTenant(
   const missing = notExportedIn(exportFormat).map((c) => c.code);
   const before = s.step === 5 ? await acceptedBefore(db, a.tenantId) : new Set<string>();
   const accepted = missing.every((c) => before.has(c));
-  if (!accepted && a.acceptNotExported !== true) throw new OffboardingRefused('export_incomplete');
+  const named = a.acceptNotExported ?? [];
+  if (named.some((c) => !missing.includes(c))) throw new OffboardingRefused('not_exported_unknown');
+  if (!missing.every((c) => before.has(c) || named.includes(c)))
+    throw new OffboardingRefused('export_incomplete');
 
   // (0) the start, once: step 5 and the identities to look at later, recorded before anything is removed
   if (s.step === 4) {
@@ -816,6 +849,7 @@ export async function deleteTenant(
       : undefined;
     if (!exported?.manifest || manifestDigest(exported.manifest as ExportManifest) !== s.receiptSha256)
       throw new OffboardingRefused('checksum_mismatch');
+    const waiting = exported.manifest.waiting ?? null;
     const identities = await identityCandidates(db, a.tenantId);
     await db
       .withProvisioner(a.tenantId, async (tx) => {
@@ -831,7 +865,12 @@ export async function deleteTenant(
           action: 'offboarding.deletion_started',
           operator: a.operator,
           ticket: a.ticket,
-          data: { identities, accepted_not_exported: missing, export_format: exportFormat },
+          data: {
+            identities,
+            accepted_not_exported: missing,
+            export_format: exportFormat,
+            waiting,
+          },
         });
       })
       .catch(asRefusal);
@@ -891,10 +930,8 @@ export async function deleteTenant(
   }
   await event('offboarding.tables_deleted', { tables: report.tables, rows: report.rows });
 
-  // (4) identity rows: NOT deleted here. The iam tables are shared by every tenant and have no row level security, so no
-  // role can be given DELETE on them without being able to remove another tenant's (or an operator's) rows, and the
-  // gates forbid a SECURITY DEFINER function (tools/checks). Identities of a deleted tenant stay until M12; the people
-  // were recorded at the start (ids only). Their sign-in to this tenant is refused (it is deleted).
+  // (4) identity rows: NOT deleted here. They are shared by every tenant; the ones nothing else uses are removed once this
+  // tenant is a tombstone (unused-identities.ts, M12-09), which the database asks for. Until then sign-in to it is refused.
   report.identitiesPending = (await identitiesLeftWithoutTenant(db, a.tenantId)).length;
   await event('offboarding.identities_pending', { pending: report.identitiesPending });
 

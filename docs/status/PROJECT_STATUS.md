@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-23 (M11 released; M12 in progress, 16 of 30 build tasks done).
+Last updated: 2026-12-23 (M11 released; M12 in progress, 19 of 30 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 16 of 30 build tasks done (M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02g, M12-03, M12-10, M12-11, M12-14, M12-16, M12-17, M12-19, M12-22, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
+M12 is in progress: 19 of 30 build tasks done (M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02g, M12-03, M12-04, M12-10, M12-11, M12-14, M12-16, M12-17, M12-19, M12-22, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -62,20 +62,20 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-02d | A move uses an export made after the old clinic was frozen, so no late change is lost | A | To do |
 | M12-02f | People erased in the old clinic stay erased in the new one (privacy) | A | To do |
 | M12-03 | Export and restore: workflows, notification settings, templates (templates of a moved clinic come with M12-02e, its reminders with M12-02c) | A | Done 2026-12-23 |
-| M12-04 | Export and restore: messages and messaging choices | A | To do |
+| M12-04 | Export and restore: messages and messaging choices | A | Done 2026-12-23 |
 | M12-05 | Export and restore: forms, lead history, record links | A | To do |
 | M12-06a | Export and restore: booking details, settings, access history | A | To do |
 | M12-06b | Export and restore: connected systems and money | A | To do |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups; old messages of a moved clinic are cleared | C | Done 2026-12-23 |
 | M12-08 | A new clinic can only be created in the first state | C | Done 2026-12-23 |
-| M12-09 | Remove sign-in identities nobody uses any more | C | To do (owner agreed) |
+| M12-09 | Remove sign-in identities nobody uses any more | C | Done 2026-12-23 |
 | M12-10 | Feed: merge target, a position to resume from, daily clean-up | B | Done 2026-12-23 |
 | M12-11 | Feed: a partner sees only what it may see (closes a gap of A5) | B | Done 2026-12-23 |
 | M12-12a | Webhooks: the address check and the signature | B | Done |
 | M12-12b | Webhook endpoints: tables, permission, keys, routes | B | Done 2026-12-23 |
-| M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | Merged; proof A3 to be re-run after M12-22 (9 of 10 criteria), so not counted as done |
+| M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | Done 2026-12-23 (proof A3 re-run recorded) |
 | M12-14 | Webhook history, replay, test ping | B | Done 2026-12-23 |
-| M12-15 | Settings screen for webhooks and partner usage | B | Built, waits for review; the bundle is 17 kB over its limit (owner yes 4) |
+| M12-15 | Settings screen for webhooks and partner usage | B | Built, in review; the bundle fits (557.8 of 560 kB) but only 2 kB is left, and the start page loads about 7 kB more |
 | M12-16 | Usage per partner, deprecation notices | D | Done 2026-12-23 |
 | M12-17 | Partner API test list: map it and fill the gaps | D | Done 2026-12-23; two points wait for M12-20 and M15 |
 | M12-18 | API docs, style guide, partner guides, changelog | D | To do |
@@ -95,7 +95,7 @@ owner's settings.
 |---|---|---|
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
 | Reminders after a restore or a tenant move (patient safety) | The system prints a call list, but a person must check every booking until the automatic step is built (M12-02b to 02e) | Build |
-| Complete the clinic export (messages, forms, booking details, settings and more; workflows are done) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-04 to M12-06b) | Build |
+| Complete the clinic export (forms, booking details, settings and more; workflows and messages are done) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-05 to M12-06b) | Build |
 | Erasing a person leaves their raw WhatsApp messages in the incoming store | Built (M12-21, done). After the deployment, when no old copy of the app runs, run `npm run ops:clear-erased-messages` once for people erased earlier | Operator, after the deployment |
 | How long to keep raw Meta lead ads and website form entries | WhatsApp messages are cleared after 30 days (owner, 2026-12-22); these two are kept for good today. Recommended: 30 days | Owner |
 | First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store | Owner |

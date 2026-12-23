@@ -15,6 +15,7 @@ import {
   placeContactHold,
   proposeMerge,
 } from '../../src/modules/contact/index.ts';
+import { registerConversationPermissions } from '../../src/modules/conversation/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { Database, sql } from '../../src/platform/db/index.ts';
 import { consumeOnce, EventBus } from '../../src/platform/events/index.ts';
@@ -425,7 +426,7 @@ describe('outbox: events and their consumers', () => {
 describe('A5 (1): real restore and migration write paths (M11-13)', () => {
   const rt = buildRuntime(clock);
   const keys = testKeys();
-  const catalogue = platformPermissions();
+  const catalogue = registerConversationPermissions(platformPermissions());
   let dir = '';
   let files: Files;
   let S = '';
@@ -449,6 +450,7 @@ describe('A5 (1): real restore and migration write paths (M11-13)', () => {
       'health_data.view',
       'sensitive_data.view',
       'revenue.view',
+      'conversations.view',
     ]);
     await t.db.withTenant(S, async (tx) => {
       for (const name of ['Wrenfield Testperson', 'Ostrava Sampleton'])

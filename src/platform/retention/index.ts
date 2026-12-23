@@ -386,6 +386,82 @@ export async function erasedValueAt(
   return latest;
 }
 
+/**
+ * `erasedValueAt` for many values at once (M12-04: a restore asks it per batch): value -> when it was last erased. A value
+ * never erased is absent.
+ */
+export async function erasedValuesAt(
+  tx: TenantTx,
+  keys: FingerprintKeys,
+  kind: FingerprintKind,
+  normalized: readonly string[],
+): Promise<Map<string, Date>> {
+  const latest = new Map<string, Date>();
+  for (const v of keys.versions) {
+    const key = keys.forTenant(tx.tenantId, v);
+    let open = [...new Set(normalized)];
+    for (let n = 1; open.length > 0; n++) {
+      const byPrint = new Map(open.map((x) => [fingerprint(key, kind, nth(x, n)).toString('hex'), x]));
+      const r = await sql<{ print: string; erased_at: Date }>`
+        select encode(f.fingerprint, 'hex') as print, l.erased_at
+          from platform.erasure_fingerprint f
+          join platform.erasure_ledger l on l.id = f.ledger_id
+         where f.kind = ${kind} and f.key_version = ${v}
+           and f.fingerprint in (select decode(x, 'hex') from unnest(${[...byPrint.keys()]}::text[]) x)`.execute(
+        tx.db,
+      );
+      open = [];
+      for (const row of r.rows) {
+        const value = byPrint.get(row.print) as string;
+        const so = latest.get(value);
+        if (so === undefined || row.erased_at > so) latest.set(value, row.erased_at);
+        open.push(value);
+      }
+    }
+  }
+  return latest;
+}
+
+/**
+ * The check row of one erasure (M12-04): its own ledger id, fingerprinted with the key that wrote the erasure's other rows.
+ * Kept as a `phone` value with a prefix no phone number and no provider sender has, so no lookup of an address meets it.
+ */
+const keyCheckValue = (ledgerId: string): string => `key-check:${ledgerId}`;
+
+/**
+ * Can these keys recognise every value erased in the caller's tenant? Asked before a restore trusts "never erased".
+ *  - `none`: no fingerprint here, nothing to recognise;
+ *  - `missing`: no key, or rows of a key version these keys do not have;
+ *  - `wrong`: an erasure whose check row these keys do not reproduce (another key under the same version, or an erasure
+ *    from before M12-04, which has no check row: nobody can prove that one).
+ * Per erasure and not once per tenant, so a single erasure written with a wrong key is found as well.
+ */
+export async function fingerprintKeysFit(
+  tx: TenantTx,
+  keys: FingerprintKeys | undefined,
+): Promise<'none' | 'fit' | 'missing' | 'wrong'> {
+  const r = await sql<{ ledger_id: string; key_version: number }>`
+    select distinct ledger_id, key_version from platform.erasure_fingerprint`.execute(tx.db);
+  if (r.rows.length === 0) return 'none';
+  if (!keys || r.rows.some((x) => !keys.versions.includes(x.key_version))) return 'missing';
+  const checks = r.rows.map((x) => ({
+    ledger: x.ledger_id,
+    version: x.key_version,
+    print: fingerprint(
+      keys.forTenant(tx.tenantId, x.key_version),
+      'phone',
+      keyCheckValue(x.ledger_id),
+    ).toString('hex'),
+  }));
+  const unproven = await sql<{ n: number }>`
+    select count(*)::int as n from jsonb_to_recordset(${JSON.stringify(checks)}::jsonb)
+             as c(ledger uuid, version smallint, print text)
+     where not exists (select 1 from platform.erasure_fingerprint f
+                        where f.kind = 'phone' and f.key_version = c.version and f.ledger_id = c.ledger
+                          and f.fingerprint = decode(c.print, 'hex'))`.execute(tx.db);
+  return unproven.rows[0]?.n === 0 ? 'fit' : 'wrong';
+}
+
 async function addFingerprints(
   tx: TenantTx,
   keys: FingerprintKeys,
@@ -393,7 +469,19 @@ async function addFingerprints(
   now: Date,
   values: readonly { kind: FingerprintKind; value: string }[],
 ): Promise<void> {
+  if (values.length === 0) return;
   const key = keys.forTenant(tx.tenantId);
+  await tx.db
+    .insertInto('platform.erasure_fingerprint')
+    .values({
+      kind: 'phone',
+      fingerprint: fingerprint(key, 'phone', keyCheckValue(ledgerId)),
+      key_version: keys.current,
+      ledger_id: ledgerId,
+      created_at: now,
+    })
+    .onConflict((oc) => oc.doNothing())
+    .execute();
   for (const v of values)
     for (let n = 1; ; n++) {
       const r = await tx.db

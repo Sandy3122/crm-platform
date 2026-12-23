@@ -155,7 +155,7 @@ beforeAll(async () => {
   root = await t.raw('postgres');
   dir = mkdtempSync(join(tmpdir(), 'crm-unite-read-test-'));
   files = createFiles({ dir, encryptionKey: randomBytes(32) });
-  registerTenantExport(registry, { db: t.db, clock, files });
+  registerTenantExport(registry, { db: t.db, clock, files, fingerprintKeys: fpKeys });
   registerRestoreRebuildKinds(registry);
   registry.register(contactErasureKind(t.db));
 }, 90_000);
@@ -301,6 +301,7 @@ async function world(label: string, nLocations = 1): Promise<World> {
     'health_data.view',
     'sensitive_data.view',
     'revenue.view',
+    'conversations.view',
   ]);
   const channel = createSimulatedChannel({ clock });
   const wa = await t.db.withConnector(tenantId, async (tx) =>
@@ -1300,6 +1301,26 @@ describe('an erased person does not come back', () => {
     await drain();
   };
 
+  /** another key under the same version, and a host that lacks the version: refused, nobody asked, nothing written */
+  const refusesUnfitKeys = async (tenantId: string) => {
+    const before = [fake.calls.length, await picture(tenantId)];
+    for (const dry of [true, false]) {
+      const wrong = deps({ keys: fingerprintKeys(randomBytes(32)) });
+      expect(await codeOf(read(tenantId, { deps: wrong, dry }))).toBe('fingerprint_key_wrong');
+      const without = deps({ keys: fingerprintKeys(randomBytes(32), 2) });
+      expect(await codeOf(read(tenantId, { deps: without, dry }))).toBe('fingerprint_key_missing');
+    }
+    expect([fake.calls.length, await picture(tenantId)]).toEqual(before);
+  };
+
+  it('a clinic that erased nobody is read with any key', async () => {
+    const w = await world('nobody erased');
+    await arrive(w, appoint(w.locations[0]?.clinic as string, 47));
+    await enter(w.tenantId);
+    const r = await read(w.tenantId, { deps: deps({ keys: fingerprintKeys(randomBytes(32), 2) }) });
+    expect(r.locations[0]?.outcome).toBe('complete');
+  }, 60_000);
+
   it('in place: erased after the export, still in Unite: no patient, no visit, staff are told; without the erasure key nothing is read', async () => {
     const w = await world('erased');
     const { id: locationId, clinic } = w.locations[0] as Place;
@@ -1315,6 +1336,25 @@ describe('an erased person does not come back', () => {
     const contacts = await count('contact.contact', w.tenantId);
     const calls = fake.calls.length;
     expect(await codeOf(read(w.tenantId, { deps: deps({ keys: undefined }) }))).toBe('erasure_key_missing');
+    await refusesUnfitKeys(w.tenantId);
+    // switched on after the check at the start (the third transaction reads the Location): checked again before Unite is asked
+    const connection = (to: string) =>
+      root.query('update platform.unite_connection set state = $2 where tenant_id = $1', [w.tenantId, to]);
+    for (const [keys, code] of [
+      [undefined, 'erasure_key_missing'],
+      [fingerprintKeys(randomBytes(32)), 'fingerprint_key_wrong'],
+    ] as const) {
+      await connection('disabled');
+      let n = 0;
+      const db: typeof t.db = Object.assign(Object.create(t.db), {
+        withTenant: async (...a: Parameters<typeof t.db.withTenant>) => {
+          if (++n === 3) await connection('active');
+          return t.db.withTenant(...a);
+        },
+      });
+      expect(await codeOf(read(w.tenantId, { deps: deps({ keys, db }) }))).toBe(code);
+      expect(n).toBeGreaterThanOrEqual(3);
+    }
     expect(fake.calls.length).toBe(calls);
     const r = await read(w.tenantId);
     expect(r.changes).toHaveLength(1);
@@ -1334,6 +1374,21 @@ describe('an erased person does not come back', () => {
     const off = appoint(clinic, 62);
     await arrive(w, gone, kept, off);
     await erase(w, (await visit(w.tenantId, gone)).contact_id);
+    // messages move too (M12-04): a thread with a STOP, and a message about a visit that was not sent yet
+    await root.query(
+      `with thread as (
+         insert into conversation.conversation (tenant_id, channel, identity_state, location_id, created_at, updated_at)
+         values ($1, 'whatsapp', 'held_for_staff', $2, $3, $3) returning id),
+       sender as (
+         insert into inbound.whatsapp_conversation
+           (tenant_id, connection_id, contact_wa_id, conversation_id, last_inbound_at, window_expires_at, opted_out, opted_out_at)
+         select $1, c.id, '971500066001', thread.id, $3, $3, true, $3 from thread, inbound.whatsapp_connection c
+          where c.tenant_id = $1 returning id, connection_id)
+       insert into inbound.message_attempt
+         (id, tenant_id, connection_id, location_id, category, status, recipient_hash, wa_conversation_id, booking_id, created_at, updated_at)
+       select $5, $1, connection_id, $2, 'transactional', 'queued', md5('synthetic'), id, $4, $3, $3 from sender`,
+      [w.tenantId, locationId, clock.now(), (await visit(w.tenantId, off)).id, uuidv7()],
+    );
     const exportId = await takeExport(w);
     await enter(w.tenantId);
     // the erased person has a new appointment in Unite, not read yet
@@ -1384,6 +1439,9 @@ describe('an erased person does not come back', () => {
     expect(await codeOf(read(to))).toBe('not_the_source');
     await force.query('update platform.tenant set moved_to = $1 where id = $2', [to, w.tenantId]);
     const contacts = await count('contact.contact', to);
+    // the erasure is known only in the old clinic: its key is asked too
+    expect(await count('platform.erasure_ledger', to)).toBe(0);
+    await refusesUnfitKeys(to);
     const r = await read(to);
     expect(r.locations[0]).toEqual({
       locationId,
@@ -1394,6 +1452,19 @@ describe('an erased person does not come back', () => {
     expect(await count('platform.booking', to)).toBe(bookings); // nothing twice
     expect(await count('contact.contact', to)).toBe(contacts);
     expect((await visit(to, off)).status).toBe('cancelled');
+    // the messages are history: the read neither sends nor needs them, and the STOP is there before the clinic opens
+    const history = await root.query(
+      `select m.status, m.booking_id, s.opted_out, c.status as connection from inbound.message_attempt m
+         join inbound.whatsapp_conversation s on s.id = m.wa_conversation_id and s.tenant_id = m.tenant_id
+         join inbound.whatsapp_connection c on c.id = m.connection_id and c.tenant_id = m.tenant_id
+        where m.tenant_id = $1`,
+      [to],
+    );
+    expect(history.rows).toEqual([
+      { status: 'failed', booking_id: (await visit(to, off)).id, opted_out: true, connection: 'removed' },
+    ]);
+    expect(r.changes.find((c) => c.what === 'changed')?.mayNotKnow).toBe(true);
+    expect(await count('inbound.message_outbox', to)).toBe(0);
     expect((await visit(to, kept)).status).toBe('booked');
     expect(await visit(to, back)).toBeUndefined();
     expect(r.changes.map((c) => c.what)).toEqual(expect.arrayContaining(['changed', 'erased_patient']));

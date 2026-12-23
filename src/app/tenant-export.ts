@@ -52,13 +52,17 @@ import {
   type RestoreRebuild,
   type RestoreSink,
   useDataMigrations,
+  useErasedSenders,
   useNotRestored,
   useOutboxDiscard,
   useRestoreRebuilds,
   useRestoreSinks,
 } from '../platform/restore/index.ts';
+import type { FingerprintKeys } from '../platform/retention/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
+
+import { erasedSendersCheck } from './restore-erased.ts';
 
 export { TENANT_EXPORT_CLEANUP_KIND, TENANT_EXPORT_KIND } from '../platform/export/index.ts';
 
@@ -141,8 +145,10 @@ export const RESTORE_REBUILDS: readonly RestoreRebuild[] = [
 /**
  * Hands the restore its sinks, rebuilds and the entity types it never loads (the restore tool; registerTenantExport does
  * it too, so export and restore go together). No module declares a data step for an older export yet (M11-13).
+ * `keys` (M12-04): without them a tenant that erased people is refused, because their numbers cannot be recognised.
  */
-export function registerTenantRestore(): void {
+export function registerTenantRestore(keys?: FingerprintKeys): void {
+  useErasedSenders(erasedSendersCheck(keys));
   useRestoreSinks(RESTORE_SINKS);
   useRestoreRebuilds(RESTORE_REBUILDS);
   useNotRestored(platformNotRestored);
@@ -173,6 +179,8 @@ export function registerTenantExport(
     /** the one files helper (filesFromConfig); absent = an export cannot be written (the routes answer 503) */
     files: Files | undefined;
     pageSize?: number;
+    /** only for a process that also restores (tests); the API and the worker never do */
+    fingerprintKeys?: FingerprintKeys;
   },
 ): void {
   registry.register(
@@ -187,5 +195,5 @@ export function registerTenantExport(
   // the removal of a failed export's files, queued by the export kind when it ends without a delivery
   registry.register(tenantExportCleanupKind({ files: opts.files }));
   // the restore reads what the export writes: its sinks are declared with the sources above
-  registerTenantRestore();
+  registerTenantRestore(opts.fingerprintKeys);
 }
