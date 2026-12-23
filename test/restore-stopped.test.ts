@@ -53,7 +53,7 @@ import {
 import { createTestDb, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
-import { moveEarlierExport as moveTenant } from './support/move.ts';
+import { moveEarlierExport as moveTenant, proofOfEarlierExport } from './support/move.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
 
 const clock = new TestClock('2026-12-22T09:00:00Z');
@@ -790,6 +790,7 @@ describe('a data step reads only what is loaded before it', () => {
     const to = (await emptyTarget('step-order')).tenantId;
     await maintenance(s.tenantId);
     await maintenance(to);
+    await proofOfEarlierExport(t.db, s.tenantId, id);
     const before = [await everything(s.tenantId), await everything(to)];
     const stage = (entity: string) => SINKS.find((x) => x.entity === entity)?.stage ?? -1;
     expect(stage('consents')).toBeGreaterThan(stage('contacts'));
@@ -857,6 +858,7 @@ describe('the connections that only hold history (M12-04)', () => {
         acceptWaiting,
         ...OPS,
       });
+    await proofOfEarlierExport(t.db, s.tenantId, id);
     const untouched = [await everything(s.tenantId), await everything(to)];
     await expect(move(false)).rejects.toMatchObject({ code: 'messages_waiting' });
     expect([await everything(s.tenantId), await everything(to)]).toEqual(untouched);

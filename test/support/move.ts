@@ -45,24 +45,22 @@ export async function remindersDone(db: Database, clock: Clock, tenantId: string
  * proof, in the dry run too, is in move-export.test.ts.
  */
 export const moveEarlierExport: typeof moveTenant = async (deps, input) => {
-  const { fromTenantId: from, exportId } = input;
-  const source = await moveMarkOf(deps.db, from);
-  if (source?.mode === 'maintenance')
-    await deps.db
-      .withTenant(from, async (tx) => {
-        const x = await readExport(tx, exportId);
-        if (!x || (await madeForThisStay(tx, exportId))) return null;
-        const id = uuidv7();
-        await recordMoveExport(tx, { ...OPS, exportId, membershipId: id, correlationId: id });
-        return x.requested_at;
-      })
-      .then(async (at) => {
-        if (at !== null)
-          await deps.db.withProvisioner(from, (tx) =>
-            sql`update platform.tenant set maintenance_since = ${new Date(at)} where id = ${from}`.execute(
-              tx.db,
-            ),
-          );
-      });
+  await proofOfEarlierExport(deps.db, input.fromTenantId, input.exportId);
   return moveTenant(deps, input);
 };
+
+/** That proof alone, for a test that compares the old clinic before and after a refused move: call it before the first look. */
+export async function proofOfEarlierExport(db: Database, from: string, exportId: string): Promise<void> {
+  if ((await moveMarkOf(db, from))?.mode !== 'maintenance') return;
+  const at = await db.withTenant(from, async (tx) => {
+    const x = await readExport(tx, exportId);
+    if (!x || (await madeForThisStay(tx, exportId))) return null;
+    const id = uuidv7();
+    await recordMoveExport(tx, { ...OPS, exportId, membershipId: id, correlationId: id });
+    return x.requested_at;
+  });
+  if (at === null) return;
+  await db.withProvisioner(from, (tx) =>
+    sql`update platform.tenant set maintenance_since = ${new Date(at)} where id = ${from}`.execute(tx.db),
+  );
+}
