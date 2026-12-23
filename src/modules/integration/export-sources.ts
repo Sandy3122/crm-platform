@@ -19,7 +19,7 @@ import {
 } from '../../platform/restore/index.ts';
 import { noteWasOnUnite } from '../../platform/tenancy/unite-locations.ts';
 import { openAttention } from './attention.ts';
-import { type MovedUniteConnection, unlinkedSince } from './moved-connection.ts';
+import { type MovedUniteConnection, type UniteLink, unlinkedSince } from './moved-connection.ts';
 
 type Row = Record<string, unknown>;
 
@@ -117,6 +117,40 @@ export const integrationExportSources: readonly ExportSource[] = [
 
 const src = (entity: string) => sourceOf(integrationExportSources, entity);
 
+/** The links to Unite in an export, by connection, of the visits that are here and that Unite would still list. */
+export async function uniteLinksOf(
+  tx: TenantTx,
+  exportRows: ReadonlyMap<string, readonly Row[]>,
+  now: Date,
+): Promise<Map<string, UniteLink[]>> {
+  const recent = new Set<unknown>(
+    (
+      await tx.db
+        .selectFrom('platform.booking')
+        .select('id')
+        .where('ends_at', '>', unlinkedSince(now))
+        .execute()
+    ).map((b) => b.id),
+  );
+  const people = new Map<unknown, string[]>();
+  for (const a of exportRows.get('booking_attendees') ?? [])
+    if (recent.has(a.booking_id))
+      people.set(a.booking_id, [...(people.get(a.booking_id) ?? []), String(a.contact_id)]);
+  const out = new Map<string, UniteLink[]>();
+  for (const l of exportRows.get('booking_external_links') ?? []) {
+    if (!recent.has(l.booking_id)) continue;
+    const of = out.get(String(l.unite_connection_id)) ?? [];
+    of.push({
+      booking_id: String(l.booking_id),
+      appointment_id: String(l.appointment_id),
+      people: people.get(l.booking_id) ?? [],
+      late: false,
+    });
+    out.set(String(l.unite_connection_id), of);
+  }
+  return out;
+}
+
 /**
  * After a restore in place: the connections and Locations of the export that are lost here, to be made again under their old ids
  * (`connect-unite`). A Location whose row is still here was unbound by the clinic, and one that is served by another connection
@@ -143,16 +177,7 @@ export async function uniteConnectionsLost(
       ? !ids.has(String(l.id))
       : now === l.unite_connection_id && !ids.has(String(l.id));
   });
-  const recent = new Set<unknown>(
-    (
-      await tx.db
-        .selectFrom('platform.booking')
-        .select('id')
-        .where('ends_at', '>', unlinkedSince(now))
-        .execute()
-    ).map((b) => b.id),
-  );
-  const links = (exportRows.get('booking_external_links') ?? []).filter((l) => recent.has(l.booking_id));
+  const links = await uniteLinksOf(tx, exportRows, now);
   const replaced: string[] = [];
   const lost = (exportRows.get(CONNECTIONS) ?? []).flatMap((c): MovedUniteConnection[] => {
     const bindings = waiting.flatMap((l) =>
@@ -187,11 +212,7 @@ export async function uniteConnectionsLost(
           days: c.sync_days as number[],
         },
         bindings,
-        links: links.flatMap((l) =>
-          l.unite_connection_id === c.id
-            ? [{ booking_id: String(l.booking_id), appointment_id: String(l.appointment_id) }]
-            : [],
-        ),
+        links: links.get(String(c.id)) ?? [],
       },
     ];
   });
