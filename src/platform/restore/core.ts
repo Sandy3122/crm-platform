@@ -504,6 +504,16 @@ export function sourceOf(sources: readonly ExportSource[], entity: string): Expo
   return s;
 }
 
+/** One entry per role: its permissions can come in two batches. */
+export function mergeRoles(roles: readonly RoleToCheck[]): RoleToCheck[] {
+  const byId = new Map<string, RoleToCheck>();
+  for (const r of roles) {
+    const so = byId.get(r.roleId);
+    byId.set(r.roleId, so ? { ...so, permissions: [...so.permissions, ...r.permissions] } : r);
+  }
+  return [...byId.values()];
+}
+
 /** Every entity code once; sinks in load order (stage, then entity code). */
 export function checkSinks(sinks: readonly RestoreSink[]): RestoreSink[] {
   const seen = new Set<string>();
@@ -516,10 +526,19 @@ export function checkSinks(sinks: readonly RestoreSink[]): RestoreSink[] {
     const parent = sinks.find((x) => x.entity === s.into?.entity);
     if (!parent || parent.stage >= s.stage || !s.loadInto)
       throw new Error(`restore entity ${s.entity}: ${s.into.entity} must load before it`);
-    // `loadInto` runs in the parent's batch, which knows nothing of these: they would be skipped in silence
-    if (s.erasedRefs.length > 0 || s.erasedVia || s.selfRef || s.feed || s.inPlaceOnly)
+    // `loadInto` runs in the parent's batch, which knows nothing of these: they would be skipped in silence, and a row of
+    // an erased person would come back (`owners`) or be written before what it needs (`before`)
+    if (
+      s.erasedRefs.length > 0 ||
+      s.erasedVia ||
+      s.owners ||
+      s.before ||
+      s.selfRef ||
+      s.feed ||
+      s.inPlaceOnly
+    )
       throw new Error(
-        `restore entity ${s.entity}: loaded with its parent, so it has no check, order or feed of its own`,
+        `restore entity ${s.entity}: loaded with its parent, so it has no check, preparation, order or feed of its own`,
       );
   }
   return [...sinks].sort((a, b) =>

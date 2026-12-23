@@ -71,6 +71,7 @@ import {
   byDue,
   checkSinks,
   type LoadCtx,
+  mergeRoles,
   type NotRestoredReason,
   type RestoreAttention,
   type RestoreRebuild,
@@ -80,7 +81,7 @@ import {
 import { applyStep, checkStepOrder, type DataMigrationStep, dataMigrationsFor } from './migrate.ts';
 import { closeMoveSource, type DiscardOutbox, refuseWorkInFlight, type SourceEnded } from './moved-source.ts';
 import { refuseUnfitSenderKey, rowsOfErasedSenders, sendersErasedIn } from './owners.ts';
-import { loading, namingWaits, sqlstateOf } from './waited.ts';
+import { loading, namingWaits } from './waited.ts';
 
 export const RESTORE_BATCH_SIZE = 500;
 /**
@@ -501,17 +502,10 @@ async function refuseKnownLater(
   if (hasSenders)
     for (const id of new Set([r.source, r.target])) await db.withTenant(id, refuseUnfitSenderKey);
   await db.withTenant(r.target, async (tx) => {
-    for (const s of loaded) {
-      let state: string | undefined;
-      try {
-        if (await s.taken?.(tx, rows.get(s.entity) ?? [])) state = UNIQUE_VIOLATION;
-      } catch (e) {
-        // a value the column cannot hold: the code only, as in a batch
-        state = sqlstateOf(e);
-        if (!state) throw e;
-      }
-      if (state) throw new RestoreRefused('load_failed', s.entity, state);
-    }
+    // a value the column cannot hold is refused by its code only, as in a batch
+    for (const s of loaded)
+      if (await loading(s.entity, async () => s.taken?.(tx, rows.get(s.entity) ?? [])))
+        throw new RestoreRefused('load_failed', s.entity, UNIQUE_VIOLATION);
   });
 }
 
@@ -623,14 +617,27 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       return typeof v === 'string' ? (people.get(v) ?? []) : [];
     };
     const ownersOf = sink.owners?.(rows);
-    if (r.confirm && all.length > 0)
-      await sink.before?.(db, {
-        tenantId: r.target,
-        exportRows: rows,
-        clock: deps.clock,
-        stillAllowed: () => db.withTenant(r.target, (tx) => holdMaintenance(tx, r.target)),
-        lock: (tx) => loadLocks(tx, r.target),
-      });
+    const before = sink.before;
+    if (before && runMark && all.length > 0) {
+      // M12-02h: these rows belong to a run of this stay in maintenance, as those of a batch do. Asked before they are
+      // written, and once more after: the role that writes them cannot read the tenant's state in its own transaction, so
+      // the clinic can be opened in between. The rows then stay (they can do nothing), and the load stops here or begins again.
+      const stillAllowed = () =>
+        db.withTenant(r.target, async (tx) => {
+          await holdMaintenance(tx, r.target);
+          if (runMark) runMark = await stillThisRun(tx, runMark);
+        });
+      await loading(sink.entity, () =>
+        before(db, {
+          tenantId: r.target,
+          exportRows: rows,
+          clock: deps.clock,
+          stillAllowed,
+          lock: (tx) => loadLocks(tx, r.target),
+        }),
+      );
+      await stillAllowed();
+    }
     for (let i = 0; i < all.length; i += batchSize) {
       const batch = all.slice(i, i + batchSize);
       const owned = ownersOf ? batch.map(ownersOf) : [];
@@ -724,7 +731,9 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
             count: (so?.count ?? 0) + a.count,
             ids: [...new Set([...(so?.ids ?? []), ...a.ids])],
             ...(a.runs || so?.runs ? { runs: [...(so?.runs ?? []), ...(a.runs ?? [])].sort(byDue) } : {}),
-            ...(a.roles || so?.roles ? { roles: [...(so?.roles ?? []), ...(a.roles ?? [])] } : {}),
+            ...(a.roles || so?.roles
+              ? { roles: mergeRoles([...(so?.roles ?? []), ...(a.roles ?? [])]) }
+              : {}),
           };
         }
         const held = loaded.held ?? [];
