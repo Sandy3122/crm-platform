@@ -59,6 +59,7 @@ import {
   type RestoreReport,
   readUniteBeforeReopen,
   restoreTenant,
+  screenOnlyLines,
   type UniteReadChange,
   unfinishedRestores,
   uniteChangesSinceRestore,
@@ -148,7 +149,7 @@ const HINTS: Readonly<Record<string, string>> = {
   move_cancelled: 'The move was cancelled while it ran.',
   cancel_unfinished: 'A cancel of this move stopped half way.',
   waited_too_long:
-    'Another command was working on this clinic, or the database was slow. Nothing of this step was written. Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.',
+    'Another command was working on this clinic, or the database was slow. Nothing of the step that waited was written; earlier steps may already be done, and stay. Run the same command again: it goes on from there. If it happens twice and nobody else is working on this clinic, ask a developer.',
   work_in_flight:
     'A worker still holds work of the old clinic (a message may be on its way). Run the same command again in a few minutes (after a worker died: about 20). Until then the old clinic sends nothing new.',
   not_moved: 'The old clinic is not marked as moved to this tenant: there is nothing to cancel.',
@@ -403,6 +404,7 @@ try {
         'Next, before the clinic reopens: read-unite. Visits cancelled or moved in Unite since the export are in their old state until then.',
       );
     }
+    for (const line of screenOnlyLines(report.attention)) console.log(line);
   }
 } catch (e) {
   // codes only: never a database message, detail or row (they can hold a person's values)

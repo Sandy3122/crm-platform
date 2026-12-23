@@ -1,5 +1,7 @@
-// What a restore or move loaded that a person must check (M12-03), in plain words, for the operator's screen and the ticket.
-// Ids, codes and times only. The whole list, never cut.
+// What a restore or move loaded that a person must check (M12-03), in plain words. The whole list, never cut.
+//  - checkLines: for the operator's screen AND the ticket. Ids, codes and times only, never a name.
+//  - screenOnlyLines (M12-02h): the names behind role ids, typed by the clinic. For the operator's screen only: never in
+//    the ticket, the audit data or a log. The command prints them last, apart from the lists that are copied.
 import type { RestoreAttention } from './core.ts';
 
 const WHAT: Readonly<Record<string, string>> = {
@@ -30,8 +32,20 @@ export function checkLines(attention: Readonly<Record<string, RestoreAttention>>
           ),
         ]
       : a.roles
-        ? a.roles.map((r) => `  role "${r.name}" ${r.roleId}: ${r.permissions.join(', ')}`)
+        ? a.roles.map((r) => `  role ${r.roleId}: ${r.permissions.join(', ')}`)
         : a.ids.map((id) => `  ${id}`);
     return [head, ...list, `  end of this list: ${a.count}`];
   });
+}
+
+export function screenOnlyLines(attention: Readonly<Record<string, RestoreAttention>>): string[] {
+  const roles = Object.values(attention).flatMap((a) => a.roles ?? []);
+  if (roles.length === 0) return [];
+  return [
+    '',
+    'ON YOUR SCREEN ONLY, NOT FOR THE TICKET: the names of the roles in the CHECK list',
+    // quoted and escaped: a name is the clinic's own text and must not control the terminal
+    ...roles.map((r) => `  role ${r.roleId} = ${JSON.stringify(r.name)}`),
+    'END OF THE PART THAT IS NOT FOR THE TICKET',
+  ];
 }

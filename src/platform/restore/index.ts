@@ -7,7 +7,7 @@
 
 export { callListLines } from './call-list.ts';
 export { type CancelMoveInput, type CancelMoveResult, cancelMove } from './cancel-move.ts';
-export { checkLines } from './check-list.ts';
+export { checkLines, screenOnlyLines } from './check-list.ts';
 export * from './core.ts';
 export {
   applyDataMigration,
