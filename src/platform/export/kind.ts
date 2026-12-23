@@ -85,14 +85,36 @@ async function queueCleanup(
   deps: { clock: Clock; registry: () => WorkRegistry },
   exportId: string,
   correlationId: string,
+  dedupeKey = `cleanup:${exportId}`,
 ): Promise<void> {
   await enqueue(tx, deps.registry(), deps.clock, {
     kind: TENANT_EXPORT_CLEANUP_KIND,
     correlationId,
     refType: 'tenant_export',
     refId: exportId,
-    dedupeKey: `cleanup:${exportId}`,
+    dedupeKey,
   });
+}
+
+/**
+ * M12-05: a finished export whose files are damaged, after another one took its place in an offboarding. It ends `failed`, so nobody
+ * downloads it any more, and what is left of its files is removed. False when it was not finished or is already retired.
+ */
+export async function retireDamagedExport(
+  tx: TenantTx,
+  deps: { clock: Clock; registry: () => WorkRegistry },
+  exportId: string,
+  correlationId: string,
+): Promise<boolean> {
+  const r = await tx.db
+    .updateTable('platform.tenant_export')
+    .set({ state: 'failed', finished_at: deps.clock.now(), manifest: null, error_code: 'export_damaged' })
+    .where('id', '=', exportId)
+    .where('state', '=', 'done')
+    .executeTakeFirst();
+  if (r.numUpdatedRows !== 1n) return false;
+  await queueCleanup(tx, deps, exportId, correlationId, `cleanup:${exportId}:damaged`);
+  return true;
 }
 
 /** Notes why the export will not finish; the row ends `failed` with it when the item ends (deleteWithheldResult). */
