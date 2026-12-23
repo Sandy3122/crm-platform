@@ -12,6 +12,8 @@ export type Standing = 'suspended' | 'maintenance' | null;
 export interface StandingState {
   tenantState?: 'active' | 'suspended';
   tenantMode?: 'normal' | 'maintenance';
+  /** M12-19: a partner's sandbox; it never changes, so no refused or accepted change touches it */
+  tenantKind?: 'standard' | 'sandbox';
   fromRefusal?: ('state' | 'mode')[];
 }
 
@@ -45,6 +47,14 @@ export const useStanding = (): Standing =>
     standingStore.subscribe,
     () => standingOf(current),
     () => null,
+  );
+
+/** Whether the shell says that this workspace is a partner's sandbox. */
+export const useSandbox = (): boolean =>
+  useSyncExternalStore(
+    standingStore.subscribe,
+    () => current.tenantKind === 'sandbox',
+    () => false,
   );
 
 /** What a refused request says about the standing; null when it says nothing (any other refusal). */
@@ -100,9 +110,10 @@ export const isChange = (method: string, path: string): boolean =>
  * in the session read stays until the next session read says otherwise.
  */
 export function noteAccepted(): void {
-  const { tenantState, tenantMode, fromRefusal } = current;
+  const { tenantState, tenantMode, tenantKind, fromRefusal } = current;
   if (!fromRefusal?.length) return;
   standingStore.set({
+    ...(tenantKind ? { tenantKind } : {}),
     ...(tenantState && !fromRefusal.includes('state') ? { tenantState } : {}),
     ...(tenantMode && !fromRefusal.includes('mode') ? { tenantMode } : {}),
   });

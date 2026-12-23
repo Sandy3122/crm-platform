@@ -1171,3 +1171,9 @@ Owner decisions recorded:
     its test named in the task entry: 7 were covered, 10 are new, 3 wait for M12-13, M12-20 and M15, 1 is left out. Fixed on the way: after the
     35 days an erased Contact could still be told from an unknown id (410 or 403 instead of 404) on its tags, holds, changes and
     merges, and a percent-encoded path skipped the check for credentials in the query string.
+107. **M12-19 done 2026-12-23 (branch `m12-19-sandbox-tenants`, migration 000078, schema 78; migration, isolation and UI reviews passed).** A partner gets its own
+    sandbox with made-up records from one command, `npm run ops:create-sandbox` (`docs/runbooks/partner-sandbox.md`). A sandbox can never
+    connect Unite, WhatsApp or Facebook: the code and the database both refuse. Make no sandbox before every older copy of the application has
+    stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
+    The same question covers hosted forms: one published from a sandbox would collect real people's details (today the partner is told not to).
+    Open: that a sandbox sends webhooks is proven in M12-13.

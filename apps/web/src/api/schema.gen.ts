@@ -6169,6 +6169,11 @@ export interface components {
              * @enum {string}
              */
             tenant_mode: "normal" | "maintenance";
+            /**
+             * @description The session's own tenant is a clinic (standard) or a partner's sandbox, which holds made-up records and reaches no outside system.
+             * @enum {string}
+             */
+            tenant_kind?: "standard" | "sandbox";
         };
         Problem: {
             /** @constant */

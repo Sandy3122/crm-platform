@@ -129,7 +129,8 @@ describe('a tenant is only ever inserted in the first state', () => {
     // state: the tests above. The marks of a move: test/moved-out.test.ts (tenant_moved_out).
     const elsewhere = ['state', 'moved_out_at', 'moved_to', 'moved_target_changes', 'move_source'];
     elsewhere.push('move_loaded_at', 'mode_changes');
-    const free = ['id', 'name', 'country_code', 'clinic_phone', 'created_at', 'state_changed_at'];
+    // kind (M12-19): chosen by the insert and never changed after it (test/sandbox-outside.test.ts)
+    const free = ['id', 'name', 'country_code', 'clinic_phone', 'created_at', 'state_changed_at', 'kind'];
     const columns = await root.query(
       "select attname from pg_attribute where attrelid = 'platform.tenant'::regclass and attnum > 0 and not attisdropped",
     );

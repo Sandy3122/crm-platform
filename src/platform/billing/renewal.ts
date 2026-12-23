@@ -22,6 +22,7 @@ import { createLogger } from '../log/index.ts';
 import type { Mailer, RenewalNoticeKind } from '../mail/index.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import { runnableTenantIds } from '../tenancy/index.ts';
+import { SANDBOX_TENANT, tenantKindIn } from '../tenancy/outside.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { DAY_MS, dayOf, daysBetween, type EffectiveBundle, lastBundle } from './read.ts';
 
@@ -78,6 +79,7 @@ async function dueReminder(
   if (!bundle) return null;
   const offset = offsetFor(daysBetween(dayOf(now), bundle.ends_on));
   if (offset === null) return null;
+  if ((await tenantKindIn(tx)) !== 'standard') return null; // M12-19: a partner's sandbox pays nothing
   const sent = await tx.db
     .selectFrom('platform.billing_notice')
     .select('offset_days')
@@ -126,6 +128,7 @@ export async function decisionDueIn(
 ): Promise<{ bundleId: string; endedOn: string } | null> {
   const bundle = await lastBundle(tx);
   if (!bundle || bundle.ends_on > dayOf(now)) return null;
+  if ((await tenantKindIn(tx)) !== 'standard') return null; // M12-19: nothing to renew in a partner's sandbox
   return { bundleId: bundle.id, endedOn: bundle.ends_on };
 }
 
@@ -290,7 +293,8 @@ function mailKind(deps: BillingDeps): WorkKind {
         const offset = Number(m[2]) as Offset;
         // a renewal recorded since the sweep (a later bundle, or this one replaced): nothing to remind any more
         const last = await lastBundle(tx);
-        if (!last || last.id !== bundleId) return { skip: true as const };
+        if (!last || last.id !== bundleId) return { skip: true as const, reason: 'renewed' };
+        if ((await tenantKindIn(tx)) !== 'standard') return { skip: true as const, reason: SANDBOX_TENANT };
         const addresses = await staffSignInEmailsIn(
           tx,
           keys,
@@ -318,7 +322,7 @@ function mailKind(deps: BillingDeps): WorkKind {
           entityType: 'tenant_bundle',
           correlationId,
           data: prepared.skip
-            ? { reason: 'renewed' }
+            ? { reason: prepared.reason }
             : { notice: prepared.kind, recipients: prepared.to.length },
         });
         await ctx.completeIn(tx);
