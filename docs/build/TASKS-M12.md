@@ -775,7 +775,8 @@ delivery is filtered by the client's rights at that moment; a disabled client's 
 the endpoint and skips deleted, paused and disabled ones. Delivery ids come from the platform clock (`uuidv7()` of the database is only
 the default), or the history sorts by `created_at`. The work kind's timeout must be longer than 15 s. Pass a signal to
 `post` and abort it when the lease is lost or the worker stops.
-Tests: D = `test/webhook-delivery.test.ts`, F = `test/webhook-delivery-failures.test.ts`, L = `test/webhook-slow-receiver.test.ts`.
+Tests: D = `test/webhook-delivery.test.ts`, F = `test/webhook-delivery-failures.test.ts`, L = `test/webhook-slow-receiver.test.ts`,
+R = `test/webhook-delivery-safety.test.ts` (what the reviews found), A1 = `test/proofs/a1-m12-webhooks.test.ts`.
 - [x] A receiver that takes 25 s is cut at 15 s and after 5 in a row is `failing`, with one notice; another endpoint of the same
   tenant and other tenants are not slowed. (A3) (L, real time and real HTTP)
 - [x] After about 3 days of failures the endpoint is `paused` with one notice, and new entries make no delivery for it. (F "ten attempts over
@@ -799,9 +800,19 @@ Reviewers: isolation-auditor, independent-reviewer, proof-runner.
 Choices made while building:
 - A work item (`webhook.deliver`) stands for an endpoint, not for a delivery. There are two per endpoint, each with its own ordering
   key, so the queue itself never runs a third. The deliveries are rows; 10,000 waiting ones are still two items.
-- Deliveries are made in the transaction that numbers the entries: no entry is numbered without them.
-- Pool (c) runs 8 at once instead of the 4 in PADR-049's sizing note, so one clinic gets at most 4 places (the queue's own half rule).
-  Webhooks are its only user; each place holds one connection and no database transaction while it waits. Not measured under the load of many clinics; no task plans that yet.
+- Deliveries are made in the transaction that numbers the entries. A fault there is undone to a savepoint (`withSavepoint`, new in
+  `src/platform/db`), so the feed goes on; the same transaction queues the range again (`webhook.fan_out`, tried for about 40 hours, then
+  queued again by the hourly pass), and the fault is logged and counted. So no entry is lost. (R "a fault while the deliveries are made")
+- Pool (c) runs 8 at once instead of the 4 in PADR-049's sizing note, and one clinic gets at most 3 places. Webhooks are its only user; a
+  place holds no database transaction while it waits. Not measured under the load of many clinics; no task plans that yet.
+- An attempt of 5 seconds or more, also a success, leaves its endpoint one request at a time for 10 minutes. (L "two clinics with
+  three slow receivers each")
+- 429, 502, 503 and 504 only slow the endpoint down, as PADR-050 says: never `failing`, never `paused`. The delivery still ends after its
+  tenth attempt, with a notice. (R "only slows down")
+- Time in which nothing could be tried moves the start of the 3 days. It is measured at the next request, under the endpoint's row
+  lock, so it does not matter which work item wakes first. (R "a hold of more than 3 days")
+- Just before the request the endpoint, its client and the clinic are read again. If anything changed, nothing goes out, the attempt
+  is not counted and the next turn decides. (R "asked again just before the request")
 - Per endpoint 5 requests a second, 10 in one go. Attempts after 5 s, 5 min, 30 min, 2, 5, 10, 14, 20 and 24 h, each up to 20 %
   earlier or later: 10 attempts in about 76 h.
 - A failing endpoint gets one request at a time, with a pause of 10 s that doubles up to 5 min. `paused`: failing for 72 h, or
@@ -812,22 +823,25 @@ Choices made while building:
   is lost, the administrators are told to rotate it. We never send unsigned.
 - Notices: a Task for the administrators and an e-mail to everyone with `webhooks.manage` for the whole clinic and to the client's
   owner. The Task comes first, so it is there when the mail server is not. Neither holds the endpoint's name or address.
-- Entries with the origin `restore`, `migration` or `import` make no delivery. `parameter_change` does: it is one small change.
-  A rights check that says no is final for that delivery, as in the feed.
+  They run in pool (d), so a mail server that hangs takes no place from a patient's message.
+- Entries with the origin `restore`, `migration`, `import` or `parameter_change` make no delivery: the same list as the business
+  events (`NON_EVENT_ORIGINS`). They are in the feed, and the contract says so. A rights check that says no is final for that delivery, as in the feed.
 - What waits, and what happens to it:
 
 | The clinic is | A waiting delivery | Afterwards |
 |---|---|---|
-| in maintenance or suspended | kept, not tried, not counted; new changes add deliveries | all are sent at the endpoint's rate; a change older than 30 days is purged from the feed and its delivery ends `dropped` (`entry_gone`) |
+| in maintenance or suspended | kept, not tried, not counted; new changes add deliveries | all are sent at the endpoint's rate; a change older than 30 days is purged from the feed and its delivery ends `dropped` (`entry_gone`), told once |
 | offboarding | kept, never tried | deleted with the clinic |
 | moved out | the source stays in maintenance: kept, never tried | deleted with the source; the new clinic connects again |
 | normal, but the endpoint is paused or disabled | `dead` | can be replayed (M12-14) |
 | normal, but the client is disabled or the endpoint deleted | `dropped` | nothing |
 
-Limits: two clinics with four hanging receivers each can fill the pool for up to 15 seconds per request, until the endpoints are `failing`
-and get one request at a time. A request that is open when an address changes or an endpoint is deleted still ends. Order is not promised.
-Found, not changed (older code): a work item with a dedupe key that is tried again can meet a newer waiting item with the same key; the
+Limits: three clinics that each have three slow receivers can still fill the pool (9 for 8 places). A fourth clinic then waits until one
+place is free, at most about 20 seconds, because the clinic that was served longest ago goes first. An endpoint that was not slow in the
+last 10 minutes gets two places until its first slow answer. A request that is open when an address changes or an endpoint is deleted still ends. Order is not promised.
+Found, not changed (older code, now M12-22): a work item with a dedupe key that is tried again can meet a newer waiting item with the same key; the
 unique index then refuses the write and the item waits for its lease to end. This kind avoids it by clearing its key at the start.
+The isolation audit asked for a `WorkContext` method for that instead of a write to `platform.work_item` here; it waits for M12-22.
 Note for M12-14: enable again must set `state`, `consecutive_failures`, `failing_since` and `slow_until`, and call `wakeSenders`; a
 replay sets `attempts` to 0 and wakes too. A ping has no entry: `prepareDelivery` needs a branch for it, today it would end `entry_gone`.
 
