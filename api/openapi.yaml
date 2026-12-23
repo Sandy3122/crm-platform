@@ -12674,7 +12674,8 @@ components:
           type: string
           description: >
             The Contact's name, in lists only; omitted without `contacts.view` in the Contact's Location, when the
-            thread has no Contact, and on the read of one conversation (follow `contact_id`).
+            thread has no Contact, and on the read of one conversation (follow `contact_id`). It can change with the
+            Contact: a rename gives the conversation no entry in the change feed. Do not save it; take the name from the Contact.
         referral_headline:
           type: string
           description: >
