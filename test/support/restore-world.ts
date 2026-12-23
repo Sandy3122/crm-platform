@@ -601,8 +601,8 @@ export function restoreWorlds(
         [loc, day],
       );
       await q(
-        `insert into platform.parameter_version (tenant_id, key, version, value, min_value, max_value, effective_from, mode, set_by_membership, set_at) values ($1, 'synthetic.days', $2, $3, 1, 90, $4, 'forward', $5, $4)`,
-        [day, 10 * day, at, s.membershipId],
+        `insert into platform.parameter_version (tenant_id, key, version, value, min_value, max_value, effective_from, mode, set_by_membership, set_at) values ($1, 'inquiry.inactivity_days', $2, $3, 30, 180, $4, 'forward', $5, $4)`,
+        [day, 30 + 10 * day, at, s.membershipId],
       );
       await q(
         `insert into platform.tenant_ip_allowlist (tenant_id, cidr, label, created_at) values ($1, $2, 'Front desk', $3)`,

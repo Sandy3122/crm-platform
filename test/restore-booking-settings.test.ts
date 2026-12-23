@@ -156,11 +156,17 @@ const rows = async (table: string, tenantId: string, without: string[] = []) =>
 const lose = (tenantId: string, table: string, where = 'true') =>
   wipe.query(`delete from ${table} where tenant_id = $1 and ${where}`, [tenantId]);
 /** what the clinic's own commands leave in the audit log when staff change something */
-const audited = (s: World, action: string, entityType: string, entityId: string | null) =>
+const audited = (
+  s: World,
+  action: string,
+  entityType: string,
+  entityId: string | null,
+  data: Record<string, unknown> = {},
+) =>
   root.query(
     `insert into platform.audit_log (tenant_id, at, actor_type, actor_id, action, entity_type, entity_id, correlation_id, data)
-     values ($1, $2, 'membership', $3, $4, $5, $6, $7, '{}')`,
-    [s.tenantId, clock.now(), s.membershipId, action, entityType, entityId, uuidv7()],
+     values ($1, $2, 'membership', $3, $4, $5, $6, $7, $8)`,
+    [s.tenantId, clock.now(), s.membershipId, action, entityType, entityId, uuidv7(), JSON.stringify(data)],
   );
 const idOf = async (table: string, tenantId: string, where = 'true') =>
   (
@@ -519,7 +525,7 @@ describe('the access history opens nothing', () => {
     };
     await maintenance(s.tenantId);
     const report = await restore(s, e);
-    expect(report.attention.operator_locations_differ?.count).toBe(1);
+    expect(report.attention.operator_locations_differs?.count).toBe(1);
     await normal(s.tenantId);
     await nothingOpen();
     expect(await Promise.all(HISTORY.map((x) => rows(x, s.tenantId)))).toEqual(ended);
@@ -595,7 +601,7 @@ describe('settings: what is live wins, and nothing gets looser', () => {
     for (const code of [
       'sign_in_policy_differs',
       'ip_list_differs',
-      'operator_locations_differ',
+      'operator_locations_differs',
       'parameter_differs',
     ])
       expect(same.attention).not.toHaveProperty(code);
@@ -625,10 +631,127 @@ describe('settings: what is live wins, and nothing gets looser', () => {
 
     // the clinic switched the list off
     await lose(s.tenantId, IP);
-    await audited(s, 'security.ip_allowlist.removed', 'tenant_ip_allowlist', gone);
+    await audited(s, 'security.ip_allowlist.removed', 'ip_allowlist_entry', gone, { entries_after: 0 });
     const off = await load();
     expect(await rows(IP, s.tenantId)).toEqual([]);
-    expect(off.attention.ip_list_differs?.count).toBe(3);
+    expect(off.attention.ip_list_empty?.count).toBe(3);
+    expect(off.attention).not.toHaveProperty('ip_list_differs');
+    expect(checkLines(off.attention).join('\n')).toMatch(/list is EMPTY.*from any address/);
+  }, 60_000);
+
+  const LISTS = [
+    {
+      table: IP,
+      entity: 'ip_allowlist',
+      type: 'ip_allowlist_entry',
+      added: 'security.ip_allowlist.added',
+      removed: 'security.ip_allowlist.removed',
+      cleared: 'security.ip_allowlist.cleared_by_operator',
+      code: 'ip_list',
+    },
+    {
+      table: 'platform.tenant_operator_access_location',
+      entity: 'operator_access_locations',
+      type: 'operator_access_location',
+      added: 'operator_access.location_added',
+      removed: 'operator_access.location_removed',
+      cleared: null,
+      code: 'operator_locations',
+    },
+  ];
+  it.each(LISTS)(
+    '$entity: a list that was only changed after the export and then lost comes back whole; only one that was emptied stays empty, and the operator is told which',
+    async (l) => {
+      const s = await world(`lost-${l.code.slice(0, 2)}`);
+      await everyEntity(s);
+      const e = await takeExport(s);
+      const all = await rows(l.table, s.tenantId);
+      const [first, second] = all.map((r) => r.id as string) as [string, string];
+      const load = async () => {
+        await maintenance(s.tenantId);
+        return restore(s, e);
+      };
+      // one more entry, one entry less, then everything is lost
+      const later = uuidv7();
+      await audited(s, l.added, l.type, later, { entries_after: 4 });
+      await audited(s, l.removed, l.type, first, { entries_after: 3 });
+      await lose(s.tenantId, l.table);
+      for (const run of [1, 2]) {
+        const report = await load();
+        expect(await rows(l.table, s.tenantId), `run ${run}`).toEqual(all);
+        expect(report.attention[`${l.code}_added_missing`], `run ${run}`).toEqual({ count: 1, ids: [later] });
+        expect(report.attention[`${l.code}_removed_back`], `run ${run}`).toEqual({ count: 1, ids: [first] });
+        expect(report.attention).not.toHaveProperty(`${l.code}_empty`);
+        expect(report.attention).not.toHaveProperty(`${l.code}_differs`);
+      }
+      // emptied, filled again, lost: not empty on purpose, and every entry of the export had been taken off
+      if (l.cleared) await audited(s, l.cleared, 'tenant', s.tenantId, { entries_removed: 3 });
+      else await audited(s, l.removed, l.type, second, { entries_after: 0 });
+      const last = uuidv7();
+      await audited(s, l.added, l.type, last, { entries_after: 1 });
+      await lose(s.tenantId, l.table);
+      const again = await load();
+      expect(await rows(l.table, s.tenantId)).toEqual(all);
+      expect(again.attention[`${l.code}_added_missing`]?.ids).toContain(last);
+      expect(again.attention[`${l.code}_removed_back`]?.ids).toEqual(
+        expect.arrayContaining(l.cleared ? all.map((r) => r.id) : [first, second]),
+      );
+      // emptied and left so
+      if (l.cleared) await audited(s, l.cleared, 'tenant', s.tenantId, { entries_removed: 1 });
+      else await audited(s, l.removed, l.type, last, { entries_after: 0 });
+      await lose(s.tenantId, l.table);
+      const off = await load();
+      expect(await rows(l.table, s.tenantId)).toEqual([]);
+      expect(off.attention[`${l.code}_empty`]?.count).toBe(3);
+      expect(checkLines(off.attention).join('\n')).toMatch(/EMPTY.*from any (address|place)/);
+    },
+    60_000,
+  );
+
+  it('a parameter value outside the limits of today is listed and not loaded; one inside them is', async () => {
+    const s = await world('limits');
+    await everyEntity(s);
+    const KEY = 'inquiry.inactivity_days';
+    // allowed when it was set; the limits of today are 30 to 180. And a key no code knows any more
+    await root.query(
+      `insert into platform.parameter_version (tenant_id, key, version, value, min_value, max_value, effective_from, mode, set_by_membership, set_at)
+       values ($1, $4, 4, 300, 7, 365, $2, 'forward', $3, $2), ($1, 'synthetic.gone', 1, 5, 1, 90, $2, 'forward', $3, $2)`,
+      [s.tenantId, clock.now(), s.membershipId, KEY],
+    );
+    const e = await takeExport(s);
+    await lose(s.tenantId, 'platform.parameter_version');
+    await maintenance(s.tenantId);
+    for (const run of [1, 2]) {
+      const report = await restore(s, e);
+      const held = await rows('platform.parameter_version', s.tenantId);
+      expect(
+        held.map((r) => [r.key, r.value]),
+        `run ${run}`,
+      ).toEqual([40, 50, 60].map((v) => [KEY, v]));
+      const listed = report.attention.parameter_out_of_bounds;
+      expect({ ...listed, ids: [...(listed?.ids ?? [])].sort() }, `run ${run}`).toEqual({
+        count: 2,
+        ids: [KEY, 'synthetic.gone'],
+      });
+      expect(report.attention).not.toHaveProperty('parameter_differs');
+      expect(report.leftOut.parameter_versions).toBe(2);
+    }
+  }, 60_000);
+
+  it('a move into a clinic whose new text fields count as health data keeps that, and says that the old clinic had chosen otherwise', async () => {
+    const s = await world('fields');
+    await everyEntity(s);
+    const DEFAULT = 'platform.field_settings';
+    await root.query(`update ${DEFAULT} set free_text_default = 'normal' where tenant_id = $1`, [s.tenantId]);
+    const e = await takeExport(s);
+    await maintenance(s.tenantId);
+    const to = (await emptyTarget('fields')).tenantId;
+    await root.query(`update ${DEFAULT} set free_text_default = 'health' where tenant_id = $1`, [to]);
+    await maintenance(to);
+    const report = await move(s, e, to);
+    expect((await rows(DEFAULT, to))[0]?.free_text_default).toBe('health');
+    expect(report.attention.field_default_stricter).toEqual({ count: 1, ids: [] });
+    expect(report.attention).not.toHaveProperty('field_default_differs');
   }, 60_000);
 
   it('a parameter, a saved view and the default of new fields: a newer choice stays, what was lost comes back', async () => {
@@ -642,7 +765,7 @@ describe('settings: what is live wins, and nothing gets looser', () => {
     const highest = async () =>
       (
         await root.query(
-          `select version, value from ${PARAMETER} where tenant_id = $1 and key = 'synthetic.days' order by version desc limit 1`,
+          `select version, value from ${PARAMETER} where tenant_id = $1 and key = 'inquiry.inactivity_days' order by version desc limit 1`,
           [s.tenantId],
         )
       ).rows[0];
@@ -650,23 +773,23 @@ describe('settings: what is live wins, and nothing gets looser', () => {
       await maintenance(s.tenantId);
       return restore(s, e);
     };
-    await lose(s.tenantId, PARAMETER, "key = 'synthetic.days' and version > 1");
+    await lose(s.tenantId, PARAMETER, "key = 'inquiry.inactivity_days' and version > 1");
     await lose(s.tenantId, 'platform.saved_view');
     await root.query("update platform.field_settings set free_text_default = 'normal' where tenant_id = $1", [
       s.tenantId,
     ]);
     const first = await load();
-    expect(await highest()).toEqual({ version: 3, value: 30 });
+    expect(await highest()).toEqual({ version: 3, value: 60 });
     expect(await rows('platform.saved_view', s.tenantId)).toHaveLength(1);
     expect(first.attention).not.toHaveProperty('parameter_differs');
     expect(first.attention.field_default_differs?.count).toBe(1);
     expect((await rows('platform.field_settings', s.tenantId))[0]?.free_text_default).toBe('normal');
 
     // after a loss somebody chose 77 days: the export's higher version must not overrule it
-    await lose(s.tenantId, PARAMETER, "key = 'synthetic.days' and version > 1");
+    await lose(s.tenantId, PARAMETER, "key = 'inquiry.inactivity_days' and version > 1");
     await root.query(
       `insert into ${PARAMETER} (tenant_id, key, version, value, min_value, max_value, effective_from, mode, set_by_membership, set_at)
-       values ($1, 'synthetic.days', 2, 77, 1, 90, $2, 'forward', $3, $2)`,
+       values ($1, 'inquiry.inactivity_days', 2, 77, 30, 180, $2, 'forward', $3, $2)`,
       [s.tenantId, inDays(0, 1), s.membershipId],
     );
     const view = await idOf('platform.saved_view', s.tenantId);
@@ -675,7 +798,7 @@ describe('settings: what is live wins, and nothing gets looser', () => {
     for (const _ of [1, 2]) {
       const report = await load();
       expect(await highest()).toEqual({ version: 2, value: 77 });
-      expect(report.attention.parameter_differs).toEqual({ count: 1, ids: ['synthetic.days'] });
+      expect(report.attention.parameter_differs).toEqual({ count: 1, ids: ['inquiry.inactivity_days'] });
       expect(await rows('platform.saved_view', s.tenantId)).toEqual([]);
     }
   }, 60_000);
