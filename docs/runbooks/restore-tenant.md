@@ -332,7 +332,7 @@ What the step does by itself:
   and correct the Location in the new clinic.
 - `slot_taken`: another patient has that time by now. Call, **cancel the visit and book it again**; it cannot be moved.
 - `no_location_settings`: the Location has no settings row (language, currency, holidays, business hours), so no message about a visit can go out. Its time zone does come
-  with the export. A load gives a Location the settings row of its country; this appears only for a country without a pack. Ask a developer before you open.
+  with the export. An export since M12-06a holds the clinic's own row; for an older one a load gives the row of the country. So this appears only for a country without a pack. Ask a developer before you open.
 - `no_reminder_workflow`: no active automation reminds this visit. Switch it on before you run the step, if the clinic wants it.
 
 Running it twice sets nothing up twice. If it stopped, nothing was written: run it again. After another load, another `read-unite` or a cancelled move it must
