@@ -9,6 +9,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { setUpRemindersDeps } from '../src/app/restore-reminders.ts';
+import { uniteReadDeps } from '../src/app/restore-unite.ts';
 import {
   EXPORT_SOURCES,
   RESTORE_REBUILDS,
@@ -38,11 +40,14 @@ import {
   moveTenant,
   type RestoreReport,
   type RestoreSink,
+  readUniteBeforeReopen,
   restoreTenant,
   screenOnlyLines,
+  setUpReminders,
   unfinishedRestores,
 } from '../src/platform/restore/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { endMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import {
   confirmReceipt,
   deleteTenant,
@@ -54,6 +59,7 @@ import {
 import { createTestDb, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
+import { nothingToRelease } from './support/move.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
 import { registerClient } from './support/service-client.ts';
 
@@ -985,8 +991,49 @@ describe('the connections that only hold history (M12-04)', () => {
       ...OPS,
     });
     expect(report.marked).toBe(true);
-    await normal(to);
+    // the opening as an operator does it: only the release of the number and the Page is a bare record (move-connections.test.ts has it)
+    const tools = buildRuntime(clock);
+    registerRestoreRebuildKinds(tools.registry);
+    await nothingToRelease(t.db, clock, to);
+    await readUniteBeforeReopen(
+      uniteReadDeps({
+        db: t.db,
+        clock,
+        runtime: tools,
+        config: {
+          unite: { sandboxUrl: 'https://unite.invalid', productionUrl: undefined },
+          retention: { fingerprintRootKey: undefined },
+        } as never,
+      }),
+      { tenantId: to, confirm: true, ...OPS },
+    );
+    await setUpReminders(setUpRemindersDeps({ db: t.db, clock, registry: tools.registry }), {
+      tenantId: to,
+      confirm: true,
+      ...OPS,
+    });
+    const open = (accept: { acceptNotOnUnite?: string[]; acceptEntriesLeft?: boolean }) =>
+      endMaintenance(t.db, { tenantId: to, reason: 'move', ...OPS, clock, registry, ...accept });
+    const refused = await open({ acceptEntriesLeft: true }).catch((e) => e);
+    expect(refused).toMatchObject({ code: 'location_not_on_unite' });
+    await open({ acceptEntriesLeft: true, acceptNotOnUnite: refused.ids });
     const moved = await counts(to);
+
+    // every group arrived, but for what the report says stays behind and what names the Unite connection, which nobody made here
+    const staysBehind = new Set([
+      ...EXPORT_SOURCES.flatMap((x) => (x.table && report.notRestored[x.entity] ? [x.table] : [])),
+      'platform.booking_external_link',
+      'platform.unite_doctor_map',
+      'platform.unite_visit_type_map',
+      'platform.unite_attention_item',
+      'platform.external_operation',
+    ]);
+    expect(filled.filter((table) => moved[table] === 0).sort()).toEqual([...staysBehind].sort());
+    // and no group arrived in part
+    const fewer = filled.filter(
+      (table) => !staysBehind.has(table) && (moved[table] as number) < (before[table] as number),
+    );
+    expect(fewer).toEqual([]);
 
     const actor = { tenantId: s.tenantId, ...OPS, clock };
     await requestOffboarding(t.db, actor);

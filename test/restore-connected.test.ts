@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connectUnite, moveConnectionDeps } from '../src/app/restore-connections.ts';
 import { setUpRemindersDeps } from '../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../src/app/restore-unite.ts';
@@ -35,6 +35,7 @@ import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
 import { requestExternalWrite, type UniteAppointment, UniteSimulator } from '../src/platform/unite/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
@@ -364,10 +365,21 @@ describe('changes that were on their way to Unite at the export', () => {
     expect(reasons(lines, lost.id)).toEqual(['unite_item_open']);
     expect(reasons(lines, done.id)).not.toContain('unite_item_open');
     await endMaintenance(t.db, command(c.tenantId));
-    await root.query(
+    // all three work items waited through the restore; now they are due, and they run
+    const queued = async () =>
+      (
+        await root.query<{ ref_id: string; state: string }>(
+          "select ref_id, state from platform.work_item where tenant_id = $1 and ref_type = 'external_operation' order by ref_id",
+          [c.tenantId],
+        )
+      ).rows;
+    const ids = [openId, lostId, doneId].sort();
+    expect(await queued()).toEqual(ids.map((ref_id) => ({ ref_id, state: 'ready' })));
+    const due = await root.query(
       "update platform.work_item set not_before = $2 where tenant_id = $1 and ref_type = 'external_operation' and state = 'ready'",
       [c.tenantId, clock.now()],
     );
+    expect(due.rowCount).toBe(3);
     const complete = async () =>
       (
         await root.query<{ at: Date }>(
@@ -379,6 +391,7 @@ describe('changes that were on their way to Unite at the export', () => {
     await poll();
     expect(sim.writes).toEqual([]);
     expect((await complete()).getTime()).toBeGreaterThan(before.getTime());
+    expect((await queued()).filter((w) => w.state === 'ready' || w.state === 'claimed')).toEqual([]);
     expect(await settled()).toEqual(after);
     // not vacuous: this worker does send a change that staff make now
     await root.query('update platform.work_item set not_before = $2 where ref_id = $1', [
@@ -388,6 +401,23 @@ describe('changes that were on their way to Unite at the export', () => {
     await drain();
     expect(sim.writes).toHaveLength(1);
     sim.writes.length = 0;
+  }, 120_000);
+});
+
+describe('a change on its way to Unite, of a visit that no longer exists', () => {
+  it('is not sent and is on the CHECK list, whether its row was lost or is still here', async () => {
+    const c = await clinicOnUnite('no-visit');
+    const [lost, live] = (await visits(c, 40, 41)) as [Visit, Visit];
+    const [lostId, liveId] = [await changeOnItsWay(c, lost), await changeOnItsWay(c, live)];
+    await lose(c.tenantId, 'platform.booking', `id in ('${lost.id}', '${live.id}')`);
+    const { id: exportId } = await takeExport(c);
+    await lose(c.tenantId, WRITES, `id = '${lostId}'`);
+    await enter(c.tenantId);
+    for (const run of [1, 2]) {
+      const report = await restore(c.tenantId, exportId);
+      expect(told(report, 'unite_writes_without_visit'), `run ${run}`).toEqual([lost.id, live.id].sort());
+      expect(await rowsOf(WRITES, c.tenantId)).toMatchObject([{ id: liveId, state: 'needs_attention' }]);
+    }
   }, 120_000);
 });
 
@@ -585,6 +615,22 @@ describe('the open items of a clinic on Unite', () => {
     ]);
     // the change in the old clinic is as it was: the move writes nothing about it there
     expect(await rowsOf(WRITES, c.tenantId)).toMatchObject([{ id: writeId, state: 'pending' }]);
+    // it is due there, and never sent: that clinic stays in maintenance, and once its offboarding began only the export runs
+    const stillHeld = async () => {
+      await root.query(
+        "update platform.work_item set not_before = $2 where ref_id = $1 and state = 'ready'",
+        [writeId, clock.now()],
+      );
+      await drain();
+      expect(sim.writes).toEqual([]);
+      expect(await rowsOf(WRITES, c.tenantId)).toMatchObject([{ id: writeId, state: 'pending' }]);
+      const item = await root.query(
+        'select state from platform.work_item where ref_id = $1 and tenant_id = $2',
+        [writeId, c.tenantId],
+      );
+      expect(item.rows).toEqual([{ state: 'ready' }]);
+    };
+    await stillHeld();
     // an open change would refuse this read
     clock.advance(60_000);
     expect((await read(to)).locations).toMatchObject([{ locationId: c.loc, outcome: 'complete' }]);
@@ -595,6 +641,150 @@ describe('the open items of a clinic on Unite', () => {
     const lines = (await setUp(to)).lines;
     expect(reasons(lines, missing.id)).not.toContain('unite_item_open');
     expect(reasons(lines, changed.id)).toEqual(['unite_item_open']);
+    await endMaintenance(t.db, command(to));
+    const offboarding = { tenantId: c.tenantId, ...OPS, clock };
+    await requestOffboarding(t.db, offboarding);
+    await stillHeld();
+    await freezeTenant(t.db, offboarding);
+    await stillHeld();
+  }, 120_000);
+});
+
+// ====================================================================================================================
+describe('a Unite connection that is lost in place', () => {
+  const NAMES_IT = [
+    'platform.booking_external_link',
+    'platform.unite_window_state',
+    'platform.unite_doctor_map',
+    'platform.unite_visit_type_map',
+    ITEMS,
+    WRITES,
+    'platform.location_booking_connection',
+  ];
+  const bookings = (c: Clinic) => rowsOf('platform.booking', c.tenantId);
+  const reconnect = (c: Clinic, withKeys = true) =>
+    connectUnite(
+      { db: t.db, clock, registry, secrets, files: rig.files },
+      {
+        from: c.tenantId,
+        to: c.tenantId,
+        confirm: true,
+        ...OPS,
+        keys: withKeys ? [{ id: c.connectionId, app_id: 'test-app', app_key: 'test-key' }] : [],
+        newKeys: false,
+      },
+    );
+  /** a new connection made in the settings, and the Location bound to it */
+  const connectAnew = (c: Clinic) =>
+    t.db.withTenant(c.tenantId, async (tx) => {
+      const conn = await createConnection(ctxOf(tx), {
+        name: 'Unite made again',
+        environment: 'sandbox',
+        credentialRef: `ref-${uuidv7()}`,
+      });
+      await bindLocation(ctxOf(tx), conn.id, { locationId: c.loc, externalClinicId: c.clinic });
+    });
+  const refusedAnew = async (c: Clinic) =>
+    expect(await connectAnew(c).catch((e) => e.extra?.errors)).toEqual([
+      expect.objectContaining({ code: 'live_bookings_exist' }),
+    ]);
+
+  it('the clinic does not open until a person decides, its coming visits are on the call list, and a new connection is refused while they are ahead', async () => {
+    const c = await clinicOnUnite('lost-connection');
+    const coming = (await visits(c, 40, 41)) as [Visit, Visit];
+    const { id: exportId } = await takeExport(c);
+    for (const table of [...NAMES_IT, 'platform.unite_connection']) await lose(c.tenantId, table);
+    await enter(c.tenantId);
+    clock.advance(60_000);
+    for (const run of [1, 2]) {
+      const report = await restore(c.tenantId, exportId);
+      expect(told(report, 'unite_connection_missing'), `run ${run}`).toEqual([c.connectionId]);
+    }
+    expect((await read(c.tenantId)).locations).toMatchObject([
+      { locationId: c.loc, outcome: 'not_done', reason: 'not_connected' },
+    ]);
+    const lines = (await setUp(c.tenantId)).lines;
+    for (const v of coming) expect(reasons(lines, v.id)).toEqual(['unite_not_read']);
+    await expect(endMaintenance(t.db, command(c.tenantId))).rejects.toMatchObject({
+      code: 'location_not_on_unite',
+      ids: [c.loc],
+    });
+    await refusedAnew(c);
+    await endMaintenance(t.db, { ...command(c.tenantId), acceptNotOnUnite: [c.loc] });
+    await refusedAnew(c);
+    const before = await bookings(c);
+    await poll();
+    expect(await bookings(c)).toEqual(before);
+  }, 120_000);
+
+  it('an export that names no Location, only the links of its visits: the opening asks as well', async () => {
+    const c = await clinicOnUnite('lost-links');
+    await visits(c, 40);
+    await lose(c.tenantId, 'platform.location_booking_connection');
+    const { id: exportId } = await takeExport(c);
+    for (const table of [...NAMES_IT, 'platform.unite_connection']) await lose(c.tenantId, table);
+    await enter(c.tenantId);
+    expect((await restore(c.tenantId, exportId)).attention).not.toHaveProperty('unite_location_missing');
+    await expect(endMaintenance(t.db, command(c.tenantId))).rejects.toMatchObject({
+      code: 'location_not_on_unite',
+      ids: [c.loc],
+    });
+  }, 120_000);
+
+  it('connect-unite makes it again under its old id: the same restore ties each visit to its appointment, and Unite brings none a second time', async () => {
+    const c = await clinicOnUnite('made-again');
+    const coming = (await visits(c, 40, 41)) as [Visit, Visit];
+    expect(await reconnect(c).catch((e) => e.code)).toBe('not_in_maintenance');
+    const { id: exportId } = await takeExport(c);
+    const links = await rowsOf('platform.booking_external_link', c.tenantId);
+    for (const table of [...NAMES_IT, 'platform.unite_connection']) await lose(c.tenantId, table);
+    await enter(c.tenantId);
+    expect(await reconnect(c).catch((e) => e.code)).toBe('not_restored');
+    clock.advance(60_000);
+    await restore(c.tenantId, exportId);
+    expect(await reconnect(c, false)).toMatchObject([{ id: c.connectionId, connection: 'keys_needed' }]);
+    expect(await reconnect(c)).toEqual([
+      {
+        id: c.connectionId,
+        connection: 'connected',
+        locations: [{ id: c.loc, outcome: 'live_bookings_exist' }],
+      },
+    ]);
+    clock.advance(1000);
+    const again = await restore(c.tenantId, exportId);
+    expect(again.attention).not.toHaveProperty('unite_connection_missing');
+    expect(await rowsOf('platform.booking_external_link', c.tenantId)).toEqual(links);
+    expect(await reconnect(c)).toMatchObject([{ locations: [{ id: c.loc, outcome: 'bound' }] }]);
+    expect(await reconnect(c)).toEqual([]);
+    const before = (await bookings(c)).map((b) => b.id);
+    clock.advance(60_000);
+    expect((await read(c.tenantId)).locations).toMatchObject([{ locationId: c.loc, outcome: 'complete' }]);
+    const lines = (await setUp(c.tenantId)).lines;
+    for (const v of coming) expect(reasons(lines, v.id)).toEqual(['no_reminder_workflow']);
+    await endMaintenance(t.db, command(c.tenantId));
+    await poll();
+    expect((await bookings(c)).map((b) => b.id)).toEqual(before);
+  }, 120_000);
+
+  it('only the Location is lost: connect-unite binds it at once, without keys; the settings do not bind it to another connection', async () => {
+    const c = await clinicOnUnite('lost-location');
+    await visits(c, 40);
+    const { id: exportId } = await takeExport(c);
+    await lose(c.tenantId, 'platform.location_booking_connection');
+    await enter(c.tenantId);
+    await restore(c.tenantId, exportId);
+    await refusedAnew(c);
+    expect(await reconnect(c, false)).toEqual([
+      { id: c.connectionId, connection: 'connected', locations: [{ id: c.loc, outcome: 'bound' }] },
+    ]);
+    expect(await rowsOf('platform.location_booking_connection', c.tenantId)).toMatchObject([
+      {
+        location_id: c.loc,
+        unite_connection_id: c.connectionId,
+        external_clinic_id: c.clinic,
+        state: 'active',
+      },
+    ]);
   }, 120_000);
 });
 
@@ -739,5 +929,81 @@ describe('the closed months of the referral report', () => {
     await drain();
     expect(await rowsOf(CLOSES, s.tenantId)).toEqual(expected);
     expect(await rowsOf(LINES, s.tenantId, `target_month in ('${OCT}', '${NOV}')`)).toEqual([]);
+  }, 60_000);
+
+  it('a correction that a month closed here holds already stays as it is and is listed; the lines of a kept month are not touched', async () => {
+    const s = await world('month-lines');
+    const leads = await rowsOf('inquiry.inquiry', s.tenantId);
+    const close = (month: string | undefined) =>
+      root.query(`insert into ${CLOSES} (tenant_id, month, closed_at, frozen) values ($1, $2, $3, '[]')`, [
+        s.tenantId,
+        month,
+        clock.now(),
+      ]);
+    const line = (target: string | undefined, lead: unknown, delta: number) =>
+      root.query(
+        `insert into ${LINES} (tenant_id, source_month, target_month, location_id, step, patient_kind, inquiry_id, delta, created_at) values ($1, $2, $3, $4, 'booked', 'new', $5, $6, $7)`,
+        [s.tenantId, OCT, target, s.tenant.locationIds[0], lead, delta, clock.now()],
+      );
+    await close(OCT);
+    await line(DEC, leads[0]?.id, 1);
+    const [exported] = await rowsOf(LINES, s.tenantId);
+    const { id: exportId } = await takeExport(s);
+    // October is lost with its correction. November is closed here, and holds that same correction and another one
+    await lose(s.tenantId, CLOSES);
+    await lose(s.tenantId, LINES);
+    await close(NOV);
+    await line(NOV, leads[0]?.id, -1);
+    await line(NOV, leads[1]?.id, 1);
+    const kept = await rowsOf(LINES, s.tenantId);
+    expect(kept).toHaveLength(2);
+    await maintenance(s.tenantId);
+    const report = await restore(s.tenantId, exportId);
+    expect((await rowsOf(CLOSES, s.tenantId)).map((c) => c.month)).toEqual([OCT, NOV]);
+    expect(await rowsOf(LINES, s.tenantId)).toEqual(kept);
+    expect(told(report, 'month_line_kept')).toEqual([exported?.id]);
+  }, 60_000);
+
+  it('a month that is closed while the load writes keeps its numbers and its correction lines', async () => {
+    const s = await world('month-race');
+    const [lead] = await rowsOf('inquiry.inquiry', s.tenantId);
+    const close = (by: RestoreRig['root'], frozen: string) =>
+      by.query(`insert into ${CLOSES} (tenant_id, month, closed_at, frozen) values ($1, $2, $3, $4)`, [
+        s.tenantId,
+        OCT,
+        clock.now(),
+        frozen,
+      ]);
+    await close(root, '[]');
+    const { id: exportId } = await takeExport(s);
+    await lose(s.tenantId, CLOSES);
+    await maintenance(s.tenantId);
+    // somebody else closes October, with a line in it, and has not committed when the load comes to October
+    const other = await t.raw('postgres');
+    await other.query('begin');
+    const frozen = [
+      { locationId: s.tenant.locationIds[0], step: 'booked', patientKind: 'new', ids: [lead?.id] },
+    ];
+    await close(other, JSON.stringify(frozen));
+    await other.query(
+      `insert into ${LINES} (tenant_id, source_month, target_month, location_id, step, patient_kind, inquiry_id, delta, created_at) values ($1, $2, $2, $3, 'booked', 'new', $4, 1, $5)`,
+      [s.tenantId, OCT, s.tenant.locationIds[0], lead?.id, clock.now()],
+    );
+    const { rows: me } = await other.query<{ pid: number }>('select pg_backend_pid() as pid');
+    const running = restore(s.tenantId, exportId);
+    await vi.waitFor(
+      async () => {
+        const waiting = await root.query(
+          'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+          [me[0]?.pid],
+        );
+        expect(waiting.rows).toHaveLength(1);
+      },
+      { timeout: 20_000, interval: 50 },
+    );
+    await other.query('commit');
+    expect(told(await running, 'month_close_kept')).toEqual([OCT]);
+    expect(await rowsOf(CLOSES, s.tenantId)).toMatchObject([{ month: OCT, frozen }]);
+    expect(await rowsOf(LINES, s.tenantId)).toMatchObject([{ target_month: OCT, delta: 1 }]);
   }, 60_000);
 });
