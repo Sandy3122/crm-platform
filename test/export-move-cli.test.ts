@@ -199,13 +199,26 @@ describe('the operator commands, as an operator runs them', () => {
        values ($1, $2, $3, $4, 'open', 'call_back', 'Call back', 'user', $4, $4)`,
       [tenantId, ids.task, loc, ago],
     );
-    const { id: exportId } = await t.db.withTenant(tenantId, (tx) =>
+    const { id: early } = await t.db.withTenant(tenantId, (tx) =>
       requestExport(tx, { registry, clock }, { membershipId: admin, correlationId: uuidv7() }),
     );
     await writeExports();
     const { tenantId: to } = await makeTenant(t.db, 'Move command target', 'AE');
     for (const id of [tenantId, to])
       await startMaintenance(t.db, { tenantId: id, reason: 'move', ...OPS, clock, registry });
+    // M12-02d: only an export asked for after the maintenance began is taken, and one command asks for it and says how far it is
+    const older = await run('restore-tenant', ['move', '--from', tenantId, '--export', early, '--to', to]);
+    expect(older.code, older.out).toBe(2);
+    expect(older.out).toContain('Refused (export_before_maintenance)');
+    const forMove = ['export-for-move', '--tenant', tenantId, '--admin', admin];
+    expect((await run('restore-tenant', forMove)).out).toContain('No export was made for a move');
+    const asked = await run('restore-tenant', [...forMove, '--confirm']);
+    expect(asked.code, asked.out).toBe(0);
+    expect(asked.out).toContain('Asked for. The worker writes it.');
+    await writeExports();
+    const written = await run('restore-tenant', forMove);
+    const exportId = /^Ready\. Give it to the move: --export (\S+)\. /m.exec(written.out)?.[1] as string;
+    expect(asked.out, written.out).toContain(`export ${exportId}: queued`);
 
     // a website entry that came after the export: named and refused, until the operator accepts it (M12-05)
     const late = uuidv7();
