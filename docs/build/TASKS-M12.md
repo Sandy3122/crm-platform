@@ -718,6 +718,9 @@ How it works:
   `lead-processing`, 13 tries.) Limit: Meta keeps a lead for 90 days; one that waits longer cannot be read there any more. **A wrong key** (not a missing one)
   is noticed only by a move, not by a look-up; the check of the key is on the list for the first deployment. This reverses a tested choice of the hotfix before M9 (the sync went on without a key); its test was rewritten.
 - The old clinic is read in transactions that can only read.
+- **A visit of several people** (found in M12-06b, the same bug here and in `main`): one of them erased after the export and before the move refused the move for good (`source_erased_during_move`),
+  because the kept visit counted them as loaded. Now the visit comes with the others, and only somebody who was really loaded refuses. (E "a visit of two people".) M12-06b changes the
+  same line; who merges second keeps both rules and both sets of tests.
 - The first opening and `read-unite` ask the old clinic too. Something is missing: `erasures_not_copied`, and the refusal prints the move to run again.
 - Somebody erased after they were loaded: every later run is refused, `source_erased_during_move`. Until now a second run went through, with the person inside
   (found while preparing this task; failing test first).

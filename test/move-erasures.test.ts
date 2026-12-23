@@ -373,6 +373,65 @@ describe('somebody erased in the old clinic while the move runs, after their rec
       { id: stays },
     ]);
   }, 60_000);
+
+  it('a visit of two people, one erased after the export: the visit comes with the other one, and the move goes on, also a second time; erased after the load: refused', async () => {
+    const visitOf = async (c: Clinic, people: string[]): Promise<string> => {
+      const at = clock.now();
+      const service_id = await insert('platform.booking_service', {
+        tenant_id: c.tenantId,
+        name: `Synthetic service ${++seq}`,
+        duration_minutes: 30,
+        group_capacity: 2,
+      });
+      const booking_id = await insert('platform.booking', {
+        tenant_id: c.tenantId,
+        location_id: c.loc,
+        service_id,
+        starts_at: new Date(at.getTime() - 48 * HOUR),
+        ends_at: new Date(at.getTime() - 47 * HOUR),
+        capacity: 2,
+        updated_at: at,
+      });
+      for (const contact_id of people)
+        await insert('platform.booking_attendee', {
+          tenant_id: c.tenantId,
+          booking_id,
+          contact_id,
+          updated_at: at,
+        });
+      return booking_id;
+    };
+    const c = await clinic('shared visit');
+    const phone = digits();
+    const [gone, stays] = [await person(c, { phone }), await person(c, { phone: digits() })];
+    const visit = await visitOf(c, [gone, stays]);
+    const exportId = await takeExport(c);
+    await erase(c.tenantId, gone);
+    await enter(c.tenantId);
+    const to = await target();
+    for (let i = 0; i < 2; i++) {
+      const r = await move(c.tenantId, exportId, to);
+      expect([r.marked, r.skippedErasedIds]).toEqual([true, 1]);
+    }
+    const rows = async (table: string, column: string) =>
+      (await root.query(`select ${column} as id from ${table} where tenant_id = $1`, [to])).rows;
+    expect(await rows('platform.booking', 'id')).toEqual([{ id: visit }]);
+    expect(await rows('platform.booking_attendee', 'contact_id')).toEqual([{ id: stays }]);
+    expect(await rows('contact.contact', 'id')).toEqual([{ id: stays }]);
+    expect(await known(to, 'phone', `+${phone}`)).toBe(true);
+
+    const d = await clinic('shared visit late');
+    const late = await person(d, { phone: digits() });
+    await visitOf(d, [late, await person(d, { phone: digits() })]);
+    const second = await takeExport(d);
+    await enter(d.tenantId);
+    const other = await target();
+    await expect(
+      move(d.tenantId, second, other, { sinks: andThen(() => erase(d.tenantId, late)) }),
+    ).rejects.toMatchObject(LATE);
+    await expect(move(d.tenantId, second, other)).rejects.toMatchObject(LATE);
+    expect(await marked(other)).toBe(false);
+  }, 120_000);
 });
 
 // ---- the erasures in the new clinic --------------------------------------------------------------------------------------

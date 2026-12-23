@@ -778,12 +778,13 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         const loaded = await loading(sink.entity, () => sink.load(tx, keep, ctx));
         if (move) {
           const owners = ownersOf ? keep.map(ownersOf) : [];
+          // a visit of several people is kept for the others: one who was erased before is not loaded, so is no late erasure
           for (const id of [
             ...idsIn(keep, sink.erasedRefs),
             ...keep.flatMap(peopleOf),
             ...owners.flatMap((o) => o.people),
           ])
-            loadedRefs.add(id);
+            if (!erased.has(id)) loadedRefs.add(id);
           noteLoadedSenders(loadedSenders, owners, sendersInSource);
         }
         written += loaded.inserted;
