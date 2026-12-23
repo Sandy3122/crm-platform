@@ -10,7 +10,7 @@ import { audit } from '../platform/audit/index.ts';
 import { seedStarterWorkflows } from '../platform/automation/starters.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
-import type { Database, TenantTx } from '../platform/db/index.ts';
+import { type Database, sql, type TenantTx } from '../platform/db/index.ts';
 import {
   addStaffMember,
   ensureIdentity,
@@ -184,6 +184,30 @@ export async function assertResumable(
 }
 
 /**
+ * Joins the first admin under the `--resume` rule and returns the Membership (it holds no role yet: `finishTenant`). One at a
+ * time per tenant: of two runs at the same moment with two addresses, the second finds the first one's Membership and is refused.
+ */
+export async function joinFirstAdmin(
+  db: Database,
+  keys: IdentityKeys,
+  input: { tenantId: string; adminEmail: string },
+): Promise<string> {
+  await assertResumable(db, keys, input);
+  const identityId = await ensureIdentity(db, keys, { tenantId: input.tenantId, email: input.adminEmail });
+  return db.withTenant(input.tenantId, async (tx) => {
+    await sql`select pg_advisory_xact_lock(hashtextextended(${`first-admin:${input.tenantId}`}, 0))`.execute(
+      tx.db,
+    );
+    const refusal = await resumeRefusal(tx, identityId);
+    if (refusal) refuse(refusal);
+    const joined = await joinTenant(tx, identityId);
+    // removed between the check and here: throwing rolls the reactivation back (the transaction ends with nothing)
+    if (joined.outcome === 'reactivated') refuse('membership_not_active');
+    return joined.membershipId;
+  });
+}
+
+/**
  * The repair of a tenant whose provisioning stopped half way (`create-tenant --resume`): checked first
  * (`assertResumable`), then the admin is joined in ONE tenant transaction that checks the rule again and refuses a
  * Membership that would be reactivated (a person removed after the first check), so nothing is granted then. Then the
@@ -197,16 +221,7 @@ export async function resumeTenantForEmailAdmin(
   clock: Clock = systemClock,
 ): Promise<{ adminMembershipId: string }> {
   checkBy(input.by);
-  await assertResumable(db, keys, input);
-  const identityId = await ensureIdentity(db, keys, { tenantId: input.tenantId, email: input.adminEmail });
-  const adminMembershipId = await db.withTenant(input.tenantId, async (tx) => {
-    const refusal = await resumeRefusal(tx, identityId);
-    if (refusal) refuse(refusal);
-    const joined = await joinTenant(tx, identityId);
-    // removed between the check and here: throwing rolls the reactivation back (the transaction ends with nothing)
-    if (joined.outcome === 'reactivated') refuse('membership_not_active');
-    return joined.membershipId;
-  });
+  const adminMembershipId = await joinFirstAdmin(db, keys, input);
   try {
     await finishTenant(db, { tenantId: input.tenantId, adminMembershipId }, clock);
     await auditProvisioning(db, input.tenantId, 'tenant.provision_resumed', input.by, {

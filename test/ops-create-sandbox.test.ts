@@ -7,6 +7,7 @@ import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { composeRuntime } from '../src/app/compose.ts';
 import { registerTenantRestore } from '../src/app/tenant-export.ts';
+import { audit } from '../src/platform/audit/index.ts';
 import { ensureBillingRenewalSweep, listDecisionDue, recordBundle } from '../src/platform/billing/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -100,7 +101,7 @@ describe('ops:create-sandbox', () => {
     expect(again.out).toContain('already finished');
     expect(await made(id)).toEqual(WHOLE);
 
-    // another address or ticket is refused, in the dry run too, and nothing changes; the address itself is stored nowhere
+    // another address or ticket is refused, in the dry run too, and nothing changes
     for (const more of [[], ['--yes']])
       for (const [o, code] of [
         [{ address: 'someone.else@example.invalid' }, 'other_address'],
@@ -115,8 +116,8 @@ describe('ops:create-sandbox', () => {
       `select data::text as d from platform.audit_log where tenant_id = $1 and action = 'tenant.provisioned'`,
       [id],
     );
-    expect(row.rows[0].d).toMatch(/"admin_digest": ?"[0-9a-f]{64}"/);
-    expect(row.rows[0].d).not.toContain('@');
+    // the ticket, the operator and nothing about the person: this row goes to the partner in a full export
+    expect(JSON.parse(row.rows[0].d)).toEqual(OPS);
 
     // a reset: the old one is offboarded (and refused from then on), the partner gets the next number
     const actor = { tenantId: id, ...OPS };
@@ -159,6 +160,22 @@ describe('ops:create-sandbox', () => {
       kind: 'sandbox',
       locations: [{ name: 'Sample Clinic', countryCode: 'AE' }],
     });
+    // stopped after its audit row, before any admin: nobody has access yet, so the ticket alone decides
+    await t.db.withTenant(id, (tx) =>
+      audit(tx, {
+        actorType: 'operator',
+        actorId: null,
+        action: 'tenant.provisioned',
+        entityType: 'tenant',
+        entityId: id,
+        correlationId: id,
+        data: OPS,
+      }),
+    );
+    const other = await run('partner-c', ['--yes'], { ticket: 'OPS-999' });
+    expect(other.code, other.out).toBe(2);
+    expect(other.out).toContain('other_ticket');
+    expect((await made(id)).people).toBe(0);
     const r = await run('partner-c', ['--yes']);
     expect(r.code, r.out).toBe(0);
     expect(await made(id)).toEqual(WHOLE);

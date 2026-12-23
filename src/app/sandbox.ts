@@ -7,18 +7,17 @@
 import { audit } from '../platform/audit/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { type Database, sql, type TenantTx } from '../platform/db/index.ts';
-import { addressDigest, type IdentityKeys } from '../platform/identity/index.ts';
+import { type IdentityKeys, tenantsForEmail } from '../platform/identity/index.ts';
 import { TENANT_ADMIN_ROLE } from '../platform/policy/index.ts';
 import { provisionTenant } from '../platform/tenancy/index.ts';
 import { sandboxTenantId } from '../platform/tenancy/sandbox-id.ts';
 import {
   checkBy,
-  ensureEmailAdmin,
   finishTenant,
+  joinFirstAdmin,
   type ProvisionedBy,
   ProvisioningIncomplete,
   ProvisioningRefused,
-  resumeTenantForEmailAdmin,
 } from './provision.ts';
 import { loadSandboxData, SANDBOX_DATA_LOADED, SandboxDataRefused } from './sandbox-data.ts';
 
@@ -32,20 +31,18 @@ export interface SandboxInput {
 
 export type SandboxState = 'none' | 'unfinished' | 'finished';
 
-/** What the first run was given and every repeat must give again. The address is kept as a keyed digest only. */
+/** What the first run was given and every repeat must give again. The address is stored nowhere for this. */
 type Claim = Pick<SandboxInput, 'adminEmail' | 'by'>;
-const digestOf = (keys: IdentityKeys, tenantId: string, c: Claim): string =>
-  addressDigest(keys, `sandbox_admin:${tenantId}`, c.adminEmail);
 
-function sameClaim(data: unknown, digest: string, ticket: string): void {
-  const d = data as { ticket?: unknown; admin_digest?: unknown };
-  if (d.ticket !== ticket)
+const otherAddress = () =>
+  new ProvisioningRefused(
+    'other_address',
+    'that sandbox has another admin: give that e-mail address, or add the person on the Team screen',
+  );
+
+function sameTicket(data: unknown, ticket: string): void {
+  if ((data as { ticket?: unknown }).ticket !== ticket)
     throw new ProvisioningRefused('other_ticket', 'that sandbox was made for another ticket: give that one');
-  if (d.admin_digest !== digest)
-    throw new ProvisioningRefused(
-      'other_address',
-      'that sandbox was made for another e-mail address: give that one, or add the person on the Team screen',
-    );
 }
 
 /**
@@ -75,7 +72,10 @@ export async function sandboxState(
       'that sandbox is suspended, being offboarded or deleted: use the next --number for a new one',
     );
   const inside = await readInside(db, tenantId);
-  if (inside.made) sameClaim(inside.made.data, digestOf(keys, tenantId, claim), claim.by.ticket);
+  if (inside.made) sameTicket(inside.made.data, claim.by.ticket);
+  // with no admin yet nobody has access, so there is no address to compare
+  if (inside.admin !== undefined && !(await tenantsForEmail(db, keys, claim.adminEmail)).includes(tenantId))
+    throw otherAddress();
   return inside.loaded ? 'finished' : 'unfinished';
 }
 
@@ -115,15 +115,15 @@ const readInside = (db: Database, tenantId: string) =>
 
 /**
  * Writes `tenant.provisioned` once, before any admin is added; whoever comes second (a repeat, or a run at the same moment)
- * must have been given the same ticket and address. So a run that stopped anywhere can be finished, and by nobody else.
+ * must have been given the same ticket.
  */
-const claimSandbox = (db: Database, tenantId: string, digest: string, by: ProvisionedBy): Promise<void> =>
+const claimSandbox = (db: Database, tenantId: string, by: ProvisionedBy): Promise<void> =>
   db.withTenant(tenantId, async (tx) => {
     await sql`select pg_advisory_xact_lock(hashtextextended(${`sandbox-made:${tenantId}`}, 0))`.execute(
       tx.db,
     );
     const there = await madeRow(tx);
-    if (there) return sameClaim(there.data, digest, by.ticket);
+    if (there) return sameTicket(there.data, by.ticket);
     await audit(tx, {
       actorType: 'operator',
       actorId: null,
@@ -131,7 +131,7 @@ const claimSandbox = (db: Database, tenantId: string, digest: string, by: Provis
       entityType: 'tenant',
       entityId: tenantId,
       correlationId: by.correlationId,
-      data: { operator: by.operator, ticket: by.ticket, admin_digest: digest },
+      data: { operator: by.operator, ticket: by.ticket },
     });
   });
 
@@ -156,22 +156,25 @@ async function makeTenant(db: Database, tenantId: string, i: SandboxInput, clock
   }
 }
 
-async function repairAdmin(
+/** The first admin, by the rules of `create-tenant --resume`: no person removed from the sandbox is brought back. */
+async function firstAdmin(
   db: Database,
   keys: IdentityKeys,
   tenantId: string,
   i: SandboxInput,
 ): Promise<string> {
   try {
-    const r = await resumeTenantForEmailAdmin(db, keys, { tenantId, adminEmail: i.adminEmail, by: i.by });
-    return r.adminMembershipId;
+    return await joinFirstAdmin(db, keys, { tenantId, adminEmail: i.adminEmail });
   } catch (e) {
-    // another run of the same command gave the sandbox its admin a moment ago
-    const admin =
-      e instanceof ProvisioningRefused && e.code === 'already_finished'
-        ? (await readInside(db, tenantId)).admin
-        : undefined;
-    if (admin) return admin;
+    if (!(e instanceof ProvisioningRefused)) throw e;
+    // another run at the same moment joined somebody else
+    if (e.code === 'tenant_in_use') throw otherAddress();
+    // or finished the admin of this same run: asked again, which also compares the address
+    if (e.code === 'already_finished') {
+      await sandboxState(db, keys, tenantId, i);
+      const { admin } = await readInside(db, tenantId);
+      if (admin !== undefined) return admin;
+    }
     throw e;
   }
 }
@@ -191,12 +194,9 @@ export async function createSandbox(
   // the faster run may have been for a clinic, or have ended meanwhile: asked again before anything is written
   if (!mine) await sandboxState(db, keys, tenantId, i);
   try {
-    await claimSandbox(db, tenantId, digestOf(keys, tenantId, i), i.by);
-    let admin = (await readInside(db, tenantId)).admin;
-    if (admin !== undefined) await finishTenant(db, { tenantId, adminMembershipId: admin }, clock);
-    else if (mine) admin = await ensureEmailAdmin(db, keys, { tenantId, adminEmail: i.adminEmail }, clock);
-    // the rules of `create-tenant --resume` hold: no person removed from the sandbox is brought back
-    else admin = await repairAdmin(db, keys, tenantId, i);
+    await claimSandbox(db, tenantId, i.by);
+    const admin = (await readInside(db, tenantId)).admin ?? (await firstAdmin(db, keys, tenantId, i));
+    await finishTenant(db, { tenantId, adminMembershipId: admin }, clock);
     const currency = i.country === 'IN' ? 'INR' : 'AED';
     await loadSandboxData({ db, clock }, { tenantId, membershipId: admin, currency });
     return { tenantId, made: true };
