@@ -66,7 +66,7 @@ test('a missing second factor keeps what was typed; when the role call fails the
   const sheet = await fill(page);
   await chooseOption(page, sheet, 'Role', 'Partner program');
   await sheet.getByRole('button', { name: 'Register client' }).click();
-  await expect(sheet.getByText('second factor verified in the last 10 minutes', { exact: false })).toBeVisible();
+  await expect(sheet.getByText('This needs a second factor verified in the last 10 minutes', { exact: false })).toBeVisible();
   await expect(sheet.getByRole('link', { name: /second factor page/i })).toBeVisible();
   await expect(sheet.getByLabel('Name')).toHaveValue('Lab system');
   await expect(sheet.getByLabel('Public key')).toHaveValue(PUBLIC);

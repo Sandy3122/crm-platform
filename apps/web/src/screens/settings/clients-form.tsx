@@ -16,7 +16,7 @@ import { SheetForm } from '@/records/form-sheet';
 import { useLocationsQuery } from '@/records/lookups';
 import { useRoles } from '@/records/roles';
 import { t } from '@/records/t';
-import { giveRole, register, useClientWrite, useOwner } from './clients-data';
+import { register, replaceRoles, useClientWrite, useOwner } from './clients-data';
 import { KeyField, keyProblem } from './clients-key-field';
 import { type Client, checkKey, clientRoles, type KeyCheck } from './clients-rules';
 import { CopyValue, Note, QUIET, SecondFactorLink } from './webhooks-parts';
@@ -121,11 +121,13 @@ export function ClientForm({ onClose, onDone }: { onClose: () => void; onDone: (
   });
   const roleWrite = useClientWrite<{ id: string; role: string; place: string }, unknown>({
     send: (body, h) =>
-      giveRole(
+      replaceRoles(
         body.id,
-        body.place === ALL
-          ? { role_id: body.role, scope_type: 'tenant' }
-          : { role_id: body.role, scope_type: 'location', location_id: body.place },
+        [
+          body.place === ALL
+            ? { role_id: body.role, scope_type: 'tenant' }
+            : { role_id: body.role, scope_type: 'location', location_id: body.place },
+        ],
         h,
       ),
     onStepUp: setStepUp,
