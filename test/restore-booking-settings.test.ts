@@ -355,6 +355,15 @@ describe('booking details', () => {
     expect(await slotOf(s.tenantId, lost)).toEqual([
       { active: true, overbooked: true, reason: 'restored_slot_taken' },
     ]);
+    // proof A8: no staff member acted, so each load leaves its own row in the audit log
+    expect(
+      (
+        await root.query(
+          "select actor_type from platform.audit_log where tenant_id = $1 and action = 'tenant.restored'",
+          [s.tenantId],
+        )
+      ).rows,
+    ).toHaveLength(2);
     expect(await slotOf(s.tenantId, other)).toEqual([{ active: true, overbooked: false, reason: null }]);
     expect(await slotOf(s.tenantId, sameSince)).toEqual([{ active: true, overbooked: false, reason: null }]);
     expect(await slotOf(s.tenantId, movedSince)).toEqual([{ active: null, overbooked: null, reason: null }]);
@@ -706,6 +715,8 @@ describe('settings: what is live wins, and nothing gets looser', () => {
       removed: 'security.ip_allowlist.removed',
       cleared: 'security.ip_allowlist.cleared_by_operator',
       code: 'ip_list',
+      insert:
+        "insert into platform.tenant_ip_allowlist (tenant_id, cidr, label, created_at) values ($1, '192.0.2.9/32', 'Front desk', $2)",
     },
     {
       table: 'platform.tenant_operator_access_location',
@@ -715,45 +726,60 @@ describe('settings: what is live wins, and nothing gets looser', () => {
       removed: 'operator_access.location_removed',
       cleared: null,
       code: 'operator_locations',
+      insert:
+        "insert into platform.tenant_operator_access_location (tenant_id, label, created_at) values ($1, 'office_9', $2)",
     },
   ];
   it.each(LISTS)(
-    '$entity: a list that was only changed after the export and then lost comes back whole; only one that was emptied stays empty, and the operator is told which',
+    '$entity: a list that was changed after the export and then lost comes back without what the clinic took off; only one that was emptied stays empty, and the operator is told which',
     async (l) => {
       const s = await world(`lost-${l.code.slice(0, 2)}`);
       await everyEntity(s);
       const e = await takeExport(s);
       const all = await rows(l.table, s.tenantId);
-      const [first, second] = all.map((r) => r.id as string) as [string, string];
+      const ids = all.map((r) => r.id as string);
+      const first = ids[0] as string;
       const load = async () => {
         await maintenance(s.tenantId);
         return restore(s, e);
       };
-      // one more entry, one entry less, then everything is lost
+      // one more entry, one entry less (a branch that closed), then everything is lost
       const later = uuidv7();
       await audited(s, l.added, l.type, later, { entries_after: 4 });
       await audited(s, l.removed, l.type, first, { entries_after: 3 });
       await lose(s.tenantId, l.table);
       for (const run of [1, 2]) {
         const report = await load();
-        expect(await rows(l.table, s.tenantId), `run ${run}`).toEqual(all);
+        expect(await rows(l.table, s.tenantId), `run ${run}`).toEqual(all.filter((r) => r.id !== first));
+        expect(report.leftOut[l.entity], `run ${run}`).toBe(1);
         expect(report.attention[`${l.code}_added_missing`], `run ${run}`).toEqual({ count: 1, ids: [later] });
-        expect(report.attention[`${l.code}_removed_back`], `run ${run}`).toEqual({ count: 1, ids: [first] });
-        expect(report.attention).not.toHaveProperty(`${l.code}_empty`);
-        expect(report.attention).not.toHaveProperty(`${l.code}_differs`);
+        for (const what of ['removed_back', 'empty', 'differs', 'lost'])
+          expect(report.attention).not.toHaveProperty(`${l.code}_${what}`);
       }
-      // emptied, filled again, lost: not empty on purpose, and every entry of the export had been taken off
-      if (l.cleared) await audited(s, l.cleared, 'tenant', s.tenantId, { entries_removed: 3 });
-      else await audited(s, l.removed, l.type, second, { entries_after: 0 });
+      // taken off and added again: the newest change decides
+      await audited(s, l.added, l.type, first, { entries_after: 4 });
+      await lose(s.tenantId, l.table);
+      const added = await load();
+      expect(await rows(l.table, s.tenantId)).toEqual(all);
+      expect(added.attention[`${l.code}_added_missing`]).toEqual({ count: 1, ids: [later] });
+      expect(added.attention).not.toHaveProperty(`${l.code}_removed_back`);
+
+      // emptied, filled again, lost: not empty on purpose, but the clinic had taken off every entry of the export
+      if (l.cleared) await audited(s, l.cleared, 'tenant', s.tenantId, { entries_removed: 4 });
+      else
+        for (const [n, id] of [...ids, later].entries())
+          await audited(s, l.removed, l.type, id, { entries_after: 3 - n });
       const last = uuidv7();
       await audited(s, l.added, l.type, last, { entries_after: 1 });
       await lose(s.tenantId, l.table);
-      const again = await load();
-      expect(await rows(l.table, s.tenantId)).toEqual(all);
-      expect(again.attention[`${l.code}_added_missing`]?.ids).toContain(last);
-      expect(again.attention[`${l.code}_removed_back`]?.ids).toEqual(
-        expect.arrayContaining(l.cleared ? all.map((r) => r.id) : [first, second]),
-      );
+      for (const run of [1, 2]) {
+        const again = await load();
+        expect(await rows(l.table, s.tenantId), `run ${run}`).toEqual(all);
+        expect(again.attention[`${l.code}_added_missing`], `run ${run}`).toEqual({ count: 1, ids: [last] });
+        expect([...(again.attention[`${l.code}_removed_back`]?.ids ?? [])].sort(), `run ${run}`).toEqual(
+          [...ids].sort(),
+        );
+      }
       // emptied and left so
       if (l.cleared) await audited(s, l.cleared, 'tenant', s.tenantId, { entries_removed: 1 });
       else await audited(s, l.removed, l.type, last, { entries_after: 0 });
@@ -765,6 +791,121 @@ describe('settings: what is live wins, and nothing gets looser', () => {
     },
     60_000,
   );
+
+  it.each(LISTS)(
+    '$entity: a list made after an export that held none, and then lost, is named on every run, in place and in a move',
+    async (l) => {
+      const s = await world(`none-${l.code.slice(0, 2)}`);
+      await everyEntity(s);
+      await lose(s.tenantId, l.table);
+      const e = await takeExport(s);
+      const code = `${l.code}_lost`;
+      const load = async () => {
+        await maintenance(s.tenantId);
+        return restore(s, e);
+      };
+      const none = (report: RestoreReport) =>
+        expect(Object.keys(report.attention).filter((k) => k.startsWith(l.code))).toEqual([]);
+      none(await load());
+
+      const later = uuidv7();
+      await audited(s, l.added, l.type, later, { entries_after: 1 });
+      for (const run of [1, 2]) {
+        const report = await load();
+        expect(report.attention[code], `run ${run}`).toEqual({ count: 1, ids: [later] });
+        expect(checkLines(report.attention).join('\n')).toMatch(/EMPTY.*Enter it again before the reopening/);
+      }
+      // the audit log of the old clinic knows it, the one of the new clinic does not
+      const to = (await emptyTarget(`none-${l.code.slice(0, 2)}`)).tenantId;
+      await maintenance(to);
+      for (const run of [1, 2])
+        expect((await move(s, e, to)).attention[code], `move, run ${run}`).toEqual({
+          count: 1,
+          ids: [later],
+        });
+      expect(await rows(l.table, to)).toEqual([]);
+    },
+    60_000,
+  );
+
+  it.each(LISTS)(
+    '$entity: made after an export that held none: no line while the list is there, and none when the clinic emptied it itself',
+    async (l) => {
+      const s = await world(`kept-${l.code.slice(0, 2)}`);
+      await everyEntity(s);
+      await lose(s.tenantId, l.table);
+      const e = await takeExport(s);
+      await root.query(l.insert, [s.tenantId, clock.now()]);
+      const id = await idOf(l.table, s.tenantId);
+      await audited(s, l.added, l.type, id, { entries_after: 1 });
+      const codes = async () => {
+        await maintenance(s.tenantId);
+        return Object.keys((await restore(s, e)).attention).filter((k) => k.startsWith(l.code));
+      };
+      expect(await codes()).toEqual([]);
+      expect(await rows(l.table, s.tenantId)).toHaveLength(1);
+      await lose(s.tenantId, l.table);
+      await audited(s, l.removed, l.type, id, { entries_after: 0 });
+      expect(await codes()).toEqual([]);
+    },
+    60_000,
+  );
+
+  it('a sign-in rule chosen after the export and then lost is named on every run, in place and in a move; nothing writes it', async () => {
+    const s = await world('rule-lost');
+    await everyEntity(s);
+    await lose(s.tenantId, POLICY);
+    const without = await takeExport(s);
+    const load = async (e: Taken) => {
+      await maintenance(s.tenantId);
+      return restore(s, e);
+    };
+    expect(Object.keys((await load(without)).attention).filter((k) => k.startsWith('sign_in'))).toEqual([]);
+
+    await audited(s, 'sign_in_policy.changed', 'sign_in_policy', null, {
+      previous: [],
+      selected: ['passkey'],
+    });
+    for (const run of [1, 2]) {
+      const report = await load(without);
+      expect(report.attention.sign_in_policy_lost, `run ${run}`).toEqual({ count: 1, ids: [] });
+      expect(await methods(s)).toEqual([]);
+      expect(checkLines(report.attention).join('\n')).toMatch(/NO sign-in rule here/);
+    }
+    const to = (await emptyTarget('rule-lost')).tenantId;
+    await maintenance(to);
+    for (const run of [1, 2])
+      expect((await move(s, without, to)).attention.sign_in_policy_lost, `move, run ${run}`).toEqual({
+        count: 1,
+        ids: [],
+      });
+    expect(await rows(POLICY, to)).toEqual([]);
+  }, 60_000);
+
+  it('an export with an older sign-in rule brings that one back and says that the clinic chose another one since', async () => {
+    const s = await world('rule-older');
+    await everyEntity(s);
+    const e = await takeExport(s);
+    await audited(s, 'sign_in_policy.changed', 'sign_in_policy', null, {
+      previous: ['totp'],
+      selected: ['passkey'],
+    });
+    await lose(s.tenantId, POLICY);
+    await maintenance(s.tenantId);
+    for (const run of [1, 2]) {
+      const report = await restore(s, e);
+      expect(await methods(s)).toEqual([['totp']]);
+      expect(report.attention.sign_in_policy_older, `run ${run}`).toEqual({ count: 1, ids: [] });
+      expect(report.attention).not.toHaveProperty('sign_in_policy_lost');
+    }
+    // the rule that is live is the one the clinic chose last
+    await root.query(`update ${POLICY} set required_methods = '{passkey}' where tenant_id = $1`, [
+      s.tenantId,
+    ]);
+    const live = await restore(s, e);
+    expect(live.attention).not.toHaveProperty('sign_in_policy_older');
+    expect(live.attention.sign_in_policy_differs?.count).toBe(1);
+  }, 60_000);
 
   it('a parameter value outside the limits of today is listed and not loaded; one inside them is', async () => {
     const s = await world('limits');
@@ -896,6 +1037,27 @@ describe('an export of format 4', () => {
     const lines = checkLines(report.attention).join('\n');
     expect(lines).toMatch(/does not hold their type.*: 1\n/);
     expect(lines).toMatch(/coming visits without a time slot.*: 1\n/);
+  }, 60_000);
+
+  it('a move: the sign-in rule and the lists it does not hold are named from its own audit entries, on every run', async () => {
+    const s = await world('older-rules');
+    await everyEntity(s);
+    const [ip, place] = [uuidv7(), uuidv7()];
+    await audited(s, 'security.ip_allowlist.added', 'ip_allowlist_entry', ip, { entries_after: 1 });
+    await audited(s, 'operator_access.location_added', 'operator_access_location', place, {
+      entries_after: 1,
+    });
+    await audited(s, 'sign_in_policy.changed', 'sign_in_policy', null, { previous: [], selected: ['totp'] });
+    const e = await asFormat4(s);
+    await maintenance(s.tenantId);
+    const to = (await emptyTarget('older-rules')).tenantId;
+    await maintenance(to);
+    for (const run of [1, 2]) {
+      const { attention } = await move(s, e, to);
+      expect(attention.ip_list_lost, `run ${run}`).toEqual({ count: 1, ids: [ip] });
+      expect(attention.operator_locations_lost, `run ${run}`).toEqual({ count: 1, ids: [place] });
+      expect(attention.sign_in_policy_lost, `run ${run}`).toEqual({ count: 1, ids: [] });
+    }
   }, 60_000);
 
   it('in place: a lost visit comes back without its slot and is listed on every run; one that was not lost keeps its slot and is not', async () => {
