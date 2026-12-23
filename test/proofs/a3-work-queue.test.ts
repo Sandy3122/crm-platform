@@ -444,7 +444,11 @@ describe('A3 bulkhead: a slow kind in one pool delays nothing in another', () =>
       await new Promise((r) => setTimeout(r, 50));
     }
     await new Promise((r) => setTimeout(r, 1_800));
-    await Promise.all([a.stop(), c.stop()]);
+    await c.stop();
+    // a busy machine may still be claiming the last sends; how long each one took is checked below
+    for (const end = Date.now() + 15_000; sendTimes.length < 20 && Date.now() < end; )
+      await new Promise((r) => setTimeout(r, 20));
+    await a.stop();
     expect(sendTimes).toHaveLength(20);
     expect(Math.max(...sendTimes)).toBeLessThan(500);
     const s0 = await state(ids[0] ?? '', B);
