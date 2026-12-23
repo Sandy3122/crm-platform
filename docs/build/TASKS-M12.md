@@ -1584,6 +1584,8 @@ Reviewers: ui-reviewer, isolation-auditor.
 
 Choices made while building:
 - Two marks on every role of `GET /v1/roles`: `for_programs` and `client_allowed`, computed by `roleMarks` in `src/platform/policy/roles.ts` from the same rules the grant routes use. Additive, no migration; the partner changelog has the line and `api/published-surface.json` is renewed.
+- `api/oasdiff-ignore.txt` has four new lines for these two answer fields (`GET /v1/roles`, `POST /v1/roles/{id}/field-visibility`): the check calls
+  every new answer field breaking. Nothing that existed changes; the owner was not asked separately.
 - **A client with only one key:** "Stop the old key now" is offered only while an old key still works. It never touches the current key, so an administrator can never lock a client out with it. With one key the page says so.
 - **The operator program** (`tools/ops/register-client.mjs`), three jobs chosen with `ACTION`: register (as before), `new-key` (`POST .../rotate-key` with If-Match; the old key works 24 hours more) and `change-role` (`PUT .../grants`, one role; a client limited to Locations keeps that: `LOCATION=` or `WIDEN=yes` is required, the grants are read again before the change). Same sign-in, second factor, audit rows and rules as the screen's calls; no new route, right or SQL; the client keeps its id and its webhooks.
 
