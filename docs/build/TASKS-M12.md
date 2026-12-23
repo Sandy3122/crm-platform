@@ -1120,8 +1120,8 @@ Tests: W = `test/work-save-failure.test.ts` (real PostgreSQL; the first one star
 - [x] A clash on a reschedule: the earlier time and the later expiry stay. (W "reschedule") After a failure the item keeps its own
   time, so a new request never cuts a backoff or a vendor's Retry-After short. (W "retry")
 - [x] Work cancelled by its key after a clash does not come back. (W "work cancelled by its key")
-- [x] The same item not saved three times in a row raises the alert `work.item_never_saved` with its id. (`test/alerts.test.ts` "an
-  item whose outcome is never saved") A metrics hook that throws is not told as a result that was not saved. (W "a metrics hook")
+- [x] An item not saved twice in a row, by any workers, raises the alert `work.item_never_saved` with its id. (W "another worker that
+  takes the item over") A metrics hook that throws is not told as a result that was not saved. (W "a metrics hook")
 - [x] The watch of a Unite connection comes back within an hour after it died. (`test/unite-watch.test.ts` "a watch that died") It
   is the job that notices a silent Unite; its failures add up over months, so it could end for good. The hourly call in
   `src/app/worker.ts` itself has no test.
@@ -1133,7 +1133,10 @@ Choices made while building:
   kinds (billing, usage, clinic state) read what to send from their own key; and one sweep would become two for good.
 - The merge runs under the lock of the item's own claim, so a worker that lost its claim never ends the waiting item.
 - `runOnce` (tests only) still rejects, so a test sees the error. There is no global handler for unknown errors.
-- The alert counts in the memory of one worker process, so a restart begins again. What to do: `docs/runbooks/work-queue.md`, with the
+- Two items are merged only when they stand for the same work: same reference, person, Location and answer to suspension, and a kind
+  without `deleteWithheldResult`. Otherwise the item that goes back ends `dead` with `key_clash` and the waiting one is not touched. (W "not
+  the same work", "a merge never touches another tenant's") No kind of today can meet this: their keys name the record, and the export has none.
+- The alert needs no count: the claim shows that the attempt before was never saved. What to do: `docs/runbooks/work-queue.md`, with the
   log alarm to add on AWS (nothing in `infra/` was changed).
 Known limits: an item whose result can never be saved is tried again after each lease, without end; the alert says so. Two items with
 one key can still both RUN at the same time (the key holds for waiting items only; an ordering key prevents it). A merge keeps the older
