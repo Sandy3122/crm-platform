@@ -51,13 +51,16 @@ export interface UniteApi {
   updateAppointmentStatus(appointmentId: string, statusCode: string): Promise<void>;
 }
 
+/** All a snapshot needs. The restore's read gets nothing else, so it cannot write to Unite (M12-02b). */
+export type UniteReader = Pick<UniteApi, 'getAllAppointments'>;
+
 /**
  * Both lists of one window, merged by appointment id (a repeated id is one appointment). `call` wraps each read
  * (the poll and the write runner pass their pacer here); a failure of either read fails the whole window, so a
  * window is never half-read. The live list is read first.
  */
 export async function readBothLists(
-  api: UniteApi,
+  api: UniteReader,
   clinicId: string,
   from: string,
   to: string,

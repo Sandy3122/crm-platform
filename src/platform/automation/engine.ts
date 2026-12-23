@@ -22,6 +22,7 @@ import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { consumeOnce, type EventBus } from '../events/index.ts';
 import { ProblemError } from '../http/problems.ts';
+import { uuidv7 } from '../ids.ts';
 import { PLANS, type PlanLimits } from '../limits/index.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Access, Actor } from '../policy/index.ts';
@@ -648,6 +649,12 @@ export interface Engine {
    * being sent late. A key that is not a workflow step's answers true (the send is not a workflow's to judge).
    */
   stepStillValid(tx: TenantTx, key: string): Promise<boolean | 'visit_moved' | 'held'>;
+  /**
+   * The runs already waiting about this visit follow its times, as after `booking.rescheduled`, without any event: no run is
+   * started or woken by it. For the restore's read of Unite (M12-02b): a visit moved EARLIER would otherwise be reminded at
+   * the old time, which is too late.
+   */
+  followBooking(tx: TenantTx, bookingId: string, correlationId: string): Promise<void>;
 }
 
 export function createWorkflowEngine(deps: EngineDeps): Engine {
@@ -1915,6 +1922,25 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     return true;
   };
 
+  const followBooking = async (tx: TenantTx, bookingId: string, correlationId: string): Promise<void> => {
+    for (const type of ['booking.rescheduled', 'attendance.attended'])
+      await reanchor(
+        tx,
+        {
+          id: uuidv7(),
+          type,
+          origin: 'system',
+          entity_type: 'booking',
+          entity_id: bookingId,
+          correlation_id: correlationId,
+          chain_depth: 0,
+          entity_version: '0',
+          data: null,
+        },
+        clock.now(),
+      );
+  };
+
   registry.register(eventKind);
   registry.register(timerKind);
   const types = new Set(automation.triggers().map((t) => t.eventType));
@@ -1926,5 +1952,5 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   automation.onTriggerRegistered((t) => {
     if (!eventTypes.includes(t.eventType)) eventTypes.push(t.eventType);
   });
-  return { eventKind, timerKind, stepStillValid };
+  return { eventKind, timerKind, stepStillValid, followBooking };
 }

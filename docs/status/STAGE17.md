@@ -1177,13 +1177,22 @@ Owner decisions recorded:
     stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
     The same question covers hosted forms: one published from a sandbox would collect real people's details (today the partner is told not to).
     That a sandbox sends webhooks is tested in M12-13 (entry 108).
-108. **M12-13 built 2026-12-23, in review (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
+108. **M12-13 merged 2026-12-23, A3 to be re-run (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
     only, checked against the client's rights at the moment of sending, signed, tried 10 times over about 3 days. A receiver that
     keeps failing is marked `failing`, then `paused`, and the administrators get a Task and an e-mail. A3's open part "outbound
     webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner records
     the result. Three choices are proposed in PADR-099, points 6 to 8; the owner has not answered them. Not proven here: a real receiver on
     the internet, and the load of many clinics (no task plans that yet).
-109. **M12-14 built 2026-12-23, in review (branch `m12-14-webhook-history-replay`, no migration; all 4 criteria).** An administrator or a partner can see how
+109. **M12-02b done 2026-12-23 (branch `m12-02b-unite-read-before-reopen`, no migration; last look of the reviewers before the merge).** `ops:restore-tenant --
+    read-unite` reads Unite once per connected Location while the clinic is in maintenance, corrects what changed since the export
+    with origin `restore` (no event, no automation, no message) and prints the visits it changed for staff. A read that cannot be
+    trusted changes nothing. A visit Unite moved takes its waiting reminder along. After the reviews: a clinic reopened without
+    the read, or a Location it could not read, is corrected quietly by its first polls, so no patient hears a cancellation twice;
+    `unite-changes` prints the staff list at any time. In a move only the erased people this read sees are recognised in the new
+    clinic; the rest is the new task M12-02f. **Go-live: no real
+    move before M12-02f is merged.** What a quiet poll changed is also an attention item in the app.
+    Two lines were added to `api/oasdiff-ignore.txt` for its new optional answer field `after_restore`; the owner was not asked separately.
+110. **M12-14 built 2026-12-23, in review (branch `m12-14-webhook-history-replay`, no migration; all 4 criteria).** An administrator or a partner can see how
     a webhook address is doing and its deliveries of the last 30 days, send a dead one again, send a signed test message, and turn a
     paused or disabled address on again. Old deliveries and rows of deleted addresses are removed every day. An address is now paused after at most 91 hours without a success,
     whatever the receiver answers (PADR-099 points 9 to 11, proposed). Administrators are also told about an address that answers well but slowly. The screen for it is M12-15.

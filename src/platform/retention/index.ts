@@ -333,6 +333,27 @@ export async function isErasedValue(
   return false;
 }
 
+/** The ledger entry whose erasure fingerprinted this normalized value in the caller's tenant (M12-02b), or undefined. */
+export async function erasureOfValue(
+  tx: TenantTx,
+  keys: FingerprintKeys,
+  kind: FingerprintKind,
+  normalized: string,
+): Promise<LedgerEntry | undefined> {
+  for (const v of keys.versions) {
+    const r = await tx.db
+      .selectFrom('platform.erasure_fingerprint as f')
+      .innerJoin('platform.erasure_ledger as l', 'l.id', 'f.ledger_id')
+      .select(['l.entity_type', 'l.record_id'])
+      .where('f.kind', '=', kind)
+      .where('f.key_version', '=', v)
+      .where('f.fingerprint', '=', fingerprint(keys.forTenant(tx.tenantId, v), kind, normalized))
+      .executeTakeFirst();
+    if (r) return erasedEntry(tx, r.entity_type, r.record_id);
+  }
+  return undefined;
+}
+
 /** A value erased again gets a further row, so its latest date is known (the first row alone blocks re-import). */
 const nth = (value: string, n: number): string => (n === 1 ? value : `${value}#again:${n}`);
 
@@ -389,6 +410,44 @@ async function addFingerprints(
         .executeTakeFirst();
       if (r.numInsertedOrUpdatedRows === 1n) break;
     }
+}
+
+/**
+ * A moved clinic (M12-02b): an erasure recorded in the old tenant, met again by one of the person's values, is recorded in the
+ * caller's tenant too, with its original dates. The fingerprints cannot be copied (each tenant has its own key), so this
+ * can only be done when the value itself is seen. A value already known here: nothing.
+ */
+export async function carryErasure(
+  c: RetentionCtx,
+  keys: FingerprintKeys,
+  from: LedgerEntry,
+  value: { kind: FingerprintKind; value: string },
+): Promise<void> {
+  if (await isErasedValue(c.tx, keys, value.kind, value.value)) return;
+  await lockSubject(c.tx, from.entityType, from.recordId);
+  let id = (await erasedEntry(c.tx, from.entityType, from.recordId))?.id;
+  id ??= (
+    await c.tx.db
+      .insertInto('platform.erasure_ledger')
+      .values({
+        entity_type: from.entityType,
+        record_id: from.recordId,
+        related_ids: from.relatedIds,
+        erased_by: null,
+        erased_at: from.erasedAt,
+        keep_until: from.keepUntil,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+  ).id;
+  await addFingerprints(c.tx, keys, id, from.erasedAt, [value]);
+  await audit(c.tx, {
+    ...c.actor,
+    action: 'retention.erasure_carried',
+    entityType: from.entityType,
+    entityId: from.recordId,
+    data: { ledger_id: id, fingerprints: 1 },
+  });
 }
 
 /**

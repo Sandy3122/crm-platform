@@ -14231,6 +14231,13 @@ components:
         due_at: { type: [string, 'null'], format: date-time }
         created_at: { type: string, format: date-time }
         resolved_at: { type: [string, 'null'], format: date-time }
+        after_restore:
+          type: string
+          enum: [new, changed, conflict_new, conflict_changed]
+          description: |
+            Present only when the first sync after a restore or move found a change of this booking: nobody was told of this change. `new`: a booking
+            first seen then, with no reminder set up. `changed`: a booking that was cancelled, moved or changed. With
+            `conflict_` in front: the item is also about a change made here that clashed with one made in Unite.
         version: { type: integer }
     UniteAttentionPage:
       type: object

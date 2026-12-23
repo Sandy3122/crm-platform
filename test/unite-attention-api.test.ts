@@ -419,6 +419,53 @@ describe('the queue list', () => {
     expect(done.data[0].resolved_at).toEqual(expect.any(String));
   });
 
+  it('an item a quiet poll after a restore opened says so, in the list and when it is resolved; another item does not have the field', async () => {
+    const id = await t.db.withTenant(A.tenantId, (tx) =>
+      openAttention(
+        tx,
+        { clock, registry },
+        {
+          connectionId: connA,
+          locationId: locA2,
+          kind: 'operation_conflict',
+          appointmentId: `appt-${++seq}`,
+        },
+        uuidv7(),
+        'new',
+      ),
+    );
+    const all = ok(await get(viewer, `${Q}?location_id=${locA2}`), 200).data as Json[];
+    validate('UniteAttentionItem', all[0]);
+    expect(all.find((i) => i.id === id)?.after_restore).toBe('new');
+    expect(all.filter((i) => i.id !== id).every((i) => !('after_restore' in i))).toBe(true);
+    expect(ok(await resolve(admin, id as string, 'dismissed'), 200).after_restore).toBe('new');
+  });
+
+  it('an open conflict that a quiet poll meets, and the other way round, says both; saying it again writes nothing', async () => {
+    const poll = (appointmentId: string, what?: 'new' | 'changed') =>
+      t.db.withTenant(A.tenantId, (tx) =>
+        openAttention(
+          tx,
+          { clock, registry },
+          { connectionId: connA, locationId: locA2, kind: 'operation_conflict', appointmentId },
+          uuidv7(),
+          what,
+        ),
+      );
+    const [one, two] = [`appt-${++seq}`, `appt-${++seq}`];
+    const first = await poll(one);
+    const second = await poll(two, 'new');
+    expect([await poll(one, 'changed'), await poll(two)]).toEqual([null, null]);
+    await poll(one, 'changed');
+    await poll(one);
+    await poll(two);
+    const all = ok(await get(viewer, `${Q}?location_id=${locA2}`), 200).data as Json[];
+    const seen = (id: string | null) => all.find((i) => i.id === id);
+    expect(seen(first)).toMatchObject({ after_restore: 'conflict_changed', state: 'open', version: 2 });
+    expect(seen(second)).toMatchObject({ after_restore: 'conflict_new', state: 'open', version: 2 });
+    validate('UniteAttentionItem', seen(first));
+  });
+
   it('a bad cursor, kind or location id is 400', async () => {
     refused(await get(viewer, `${Q}?cursor=bm90LWEtY3Vyc29y`), 'invalid');
     problem(await get(viewer, `${Q}?kind=nonsense`), 'bad_request');

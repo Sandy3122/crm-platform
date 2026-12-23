@@ -59,8 +59,8 @@ import {
   goneKeep,
   gonePending,
   goneTitle,
-  kindSays,
-  kindTitle,
+  itemSays,
+  itemTitle,
   resolvedWord,
   tabWord,
 } from './attention-words';
@@ -145,7 +145,7 @@ function Row({
       className="flex flex-col gap-2 border-b border-[var(--color-line)] py-4 outline-none last:border-b-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[color:var(--color-focus)]"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h2 className="font-medium text-[var(--color-ink)]">{kindTitle(item.kind)}</h2>
+        <h2 className="font-medium text-[var(--color-ink)]">{itemTitle(item)}</h2>
         {overdue ? (
           <Badge variant="warning" className="gap-1">
             <Icon icon={CircleAlert} name="CircleAlert" className="size-3.5" />
@@ -153,7 +153,7 @@ function Row({
           </Badge>
         ) : null}
       </div>
-      <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">{kindSays(item.kind)}</p>
+      <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">{itemSays(item)}</p>
       <dl className="flex flex-wrap gap-x-6 gap-y-1">
         <div className="flex items-baseline gap-1.5">
           <dt className={QUIET}>{t('attention.fact.uniteId', 'ID in Unite')}</dt>

@@ -115,6 +115,40 @@ export function kindSays(kind: Kind): string {
   }
 }
 
+type Titled = { kind: Kind; after_restore?: string };
+
+/** The heading of an item. A first sync after a restore says so; a value this client does not know falls back to the kind. */
+export function itemTitle(item: Titled): string {
+  const booking = bookingWord();
+  if (item.after_restore === 'new')
+    return t('attention.kind.afterRestoreNew', 'New {booking} found after a restore', { booking });
+  if (item.after_restore === 'changed')
+    return t('attention.kind.afterRestoreChanged', 'Changed {booking} found after a restore', { booking });
+  return kindTitle(item.kind);
+}
+
+/** What the item says. After a restore nobody was told of the change, so a person has to. A clash of two changes stays visible. */
+export function itemSays(item: Titled): string {
+  if (item.after_restore === 'conflict_new' || item.after_restore === 'conflict_changed') {
+    const found = item.after_restore === 'conflict_new' ? 'new' : 'changed';
+    return `${kindSays(item.kind)} ${itemSays({ ...item, after_restore: found })}`;
+  }
+  const booking = bookingWord();
+  if (item.after_restore === 'new')
+    return t(
+      'attention.says.afterRestoreNew',
+      'This {booking} was found in Unite after the clinic was restored. No message was sent and no reminder is set up. Call the person.',
+      { booking },
+    );
+  if (item.after_restore === 'changed')
+    return t(
+      'attention.says.afterRestoreChanged',
+      'This {booking} is different in Unite from the restored copy. No message was sent. Check it, and call the person if they may not know.',
+      { booking },
+    );
+  return kindSays(item.kind);
+}
+
 /** The button that resolves an item with this resolution, for this kind. */
 export function actionLabel(kind: Kind, resolution: Resolution): string {
   switch (resolution) {
