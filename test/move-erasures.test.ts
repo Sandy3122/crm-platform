@@ -896,6 +896,7 @@ describe('an erasure request that is open when the maintenance of the old clinic
     const wait = new Promise<void>((r) => {
       go = r;
     });
+    let openRequest: Promise<Response> | undefined;
     const api = await startApi(t.db, clock, {
       registry,
       permissions: catalogue,
@@ -926,6 +927,7 @@ describe('an erasure request that is open when the maintenance of the old clinic
         });
       const exportId = await takeExport(c);
       const request = post(first);
+      openRequest = request;
       await Promise.race([
         written,
         request.then((r) => Promise.reject(new Error(`answered ${r.status} too early`))),
@@ -957,6 +959,7 @@ describe('an erasure request that is open when the maintenance of the old clinic
       await open(to);
     } finally {
       go();
+      await openRequest?.catch(() => {}); // closed while it is open, its connection would hold the server for a minute
       await api.server.app.close(); // `stop` would close the database of the other tests too
     }
   }, 60_000);
