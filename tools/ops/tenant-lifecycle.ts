@@ -26,6 +26,7 @@ import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
+import { entriesLeftAtOpening, entryLines } from '../../src/platform/tenancy/entries-left.ts';
 import {
   checkTransition,
   endMaintenance,
@@ -69,6 +70,7 @@ let args: {
   phone?: string;
   clear?: boolean;
   confirm?: boolean;
+  'accept-entries-left-behind'?: boolean;
 };
 try {
   ({ values: args, positionals } = parseArgs({
@@ -81,6 +83,7 @@ try {
       phone: { type: 'string' },
       clear: { type: 'boolean', default: false },
       confirm: { type: 'boolean', default: false },
+      'accept-entries-left-behind': { type: 'boolean', default: false },
     },
     strict: true,
     allowPositionals: true,
@@ -136,6 +139,10 @@ try {
     console.log(
       `impact: ${impact.remindersDueNext7Days} reminder(s) due in the next 7 days, ${impact.openConversations} open conversation(s), ${impact.queuedSends} queued send(s)`,
     );
+    // the first opening of the target of a move: what stays behind in the old clinic (M12-05)
+    if (cmd === 'end_maintenance')
+      for (const line of entryLines(await entriesLeftAtOpening(db, tenantId), 'the old clinic'))
+        console.log(line);
     if (args.confirm !== true) {
       console.log('Dry run: nothing changed. Run again with --confirm to make the change.');
     } else {
@@ -149,6 +156,7 @@ try {
         ticket: args.ticket as string,
         clock,
         registry,
+        acceptEntriesLeft: args['accept-entries-left-behind'] === true,
       };
       const r =
         cmd === 'suspend'
@@ -179,6 +187,10 @@ try {
     if (e.code === 'move_unfinished')
       console.error(
         'This tenant is the target of a move whose load has not finished: it holds only a part of the clinic. Run the move again until it says Done, or cancel it.',
+      );
+    if (e.code === 'entries_left_behind')
+      console.error(
+        'The entries listed above are only in the old clinic. Write them over by hand (runbook restore-tenant.md, "Entries left behind"), then run the same command with --accept-entries-left-behind.',
       );
     process.exitCode = 2;
   } else throw e;

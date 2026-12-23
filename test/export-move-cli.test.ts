@@ -42,12 +42,16 @@ const catalogue = registerConversationPermissions(platformPermissions());
 const key = randomBytes(32);
 let t: TestDb;
 let root: Awaited<ReturnType<TestDb['raw']>>;
+/** foreign keys off: an inbox row without its form */
+let wipe: Awaited<ReturnType<TestDb['raw']>>;
 let files: Files;
 let dir: string;
 
 beforeAll(async () => {
   t = await createTestDb();
   root = await t.raw('postgres');
+  wipe = await t.raw('postgres');
+  await wipe.query('set session_replication_role = replica');
   dir = mkdtempSync(join(tmpdir(), 'crm-export-move-cli-test-'));
   files = createFiles({ dir, encryptionKey: key });
   registerTenantExport(registry, { db: t.db, clock, files });
@@ -202,17 +206,23 @@ describe('the operator commands, as an operator runs them', () => {
     for (const id of [tenantId, to])
       await startMaintenance(t.db, { tenantId: id, reason: 'move', ...OPS, clock, registry });
 
-    const r = await run('restore-tenant', [
-      'move',
-      '--from',
-      tenantId,
-      '--export',
-      exportId,
-      '--to',
-      to,
-      '--confirm',
-    ]);
+    // a website entry that came after the export: named and refused, until the operator accepts it (M12-05)
+    const late = uuidv7();
+    await wipe.query(
+      `insert into inbound.inbox (id, hosted_form_id, tenant_id, system, vendor_event_id, event_type, payload, source, received_at, processed)
+       values ($1::uuid, $1::uuid, $2, 'hosted_form', 'late', 'entry', '{"note":"Quillfeather"}', 'hosted_form', now(), false)`,
+      [late, tenantId],
+    );
+    const args = ['move', '--from', tenantId, '--export', exportId, '--to', to, '--confirm'];
+    const refused = await run('restore-tenant', args);
+    expect(refused.code, refused.out).toBe(2);
+    expect(refused.out).toContain('Refused (entries_left_behind)');
+    expect(refused.out).toContain(`  ${late}  website form  received `);
+    expect(refused.out).not.toContain('Quillfeather');
+
+    const r = await run('restore-tenant', [...args, '--accept-waiting-left-behind']);
     expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain(`  ${late}  website form  received `);
     const due = new Date(ago.getTime() + 86_400_000).toISOString();
     expect(r.out).toMatch(/^CHECK automation runs that were waiting .*: 2$/m);
     expect(r.out).toContain(`  contact ${ids.contact}  workflow ${ids.workflow}  step recall  ${due}\n`);
@@ -226,5 +236,13 @@ describe('the operator commands, as an operator runs them', () => {
     expect(r.out).toContain(`  ${ids.task}\n  end of this list: 1\n`);
     expect(r.out).toContain('Done. Restore marker set');
     expect(r.out).not.toMatch(/Quillfeather|Call back/);
+
+    const open = ['end-maintenance', '--tenant', to, '--reason', 'moved', '--confirm'];
+    const closed = await run('tenant-lifecycle', open);
+    expect(closed.code, closed.out).toBe(2);
+    expect(closed.out).toContain(`  ${late}  website form  received `);
+    expect(closed.out).toContain('--accept-entries-left-behind');
+    const opened = await run('tenant-lifecycle', [...open, '--accept-entries-left-behind']);
+    expect(opened.code, opened.out).toBe(0);
   }, 120_000);
 });
