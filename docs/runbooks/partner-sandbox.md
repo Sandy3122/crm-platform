@@ -115,13 +115,16 @@ rules (the sign-in, the second factor, the question before it changes anything),
 
 ```
 ACTION=new-key CLIENT=sc1.… PUBLIC_KEY_FILE=client-public.json API_URL=… CRM_API_HOST=… node register-client.mjs
-ACTION=change-role CLIENT=sc1.… ROLE="Partner program" API_URL=… CRM_API_HOST=… node register-client.mjs
+ACTION=change-role CLIENT=sc1.… ROLE="Partner program" [LOCATION=… | WIDEN=yes] API_URL=… CRM_API_HOST=… node register-client.mjs
 ```
 
 `new-key` calls `GET /v1/service-clients`, `GET /v1/service-clients/{id}` and `POST /v1/service-clients/{id}/rotate-key` (If-Match). The old key keeps working for
 24 hours, as on the route; a second change inside that time is refused with `key_overlap_active`. For a key that was leaked, end the old key at once on the
-client's page ("Stop the old key now"). `change-role` calls `GET /v1/roles`, `GET /v1/service-clients/{id}/grants` and `PUT /v1/service-clients/{id}/grants`: it shows the
-roles the client has now and replaces them with the one named, for the whole clinic. A person without the right to manage service clients gets `403 forbidden` and nothing changes.
+client's page ("Stop the old key now"). `change-role` calls `GET /v1/roles`, `GET /v1/service-clients/{id}/grants` (twice: before the question and again just before the change; it stops if the
+roles changed in between), `GET /v1/locations` and `PUT /v1/service-clients/{id}/grants`. It names the client, shows every role it has now with its place
+(the Location by name), the one it will have, and which roles go away. **A client that is limited to Locations keeps that:** without a choice the program
+refuses and changes nothing. `LOCATION=<id or name>` gives the role at that one Location only. `WIDEN=yes` (only that word) gives the role for the whole clinic;
+the question then says that the client gets access to ALL locations. A person without the right to manage service clients gets `403 forbidden` and nothing changes.
 The client keeps its id and its webhooks.
 
 | It prints | Meaning |
