@@ -19,7 +19,13 @@ import { type AuditValue, audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { carryErasure, erasureOfValue, type FingerprintKeys, type LedgerEntry } from '../retention/index.ts';
+import {
+  carryErasure,
+  erasureOfValue,
+  type FingerprintKeys,
+  fingerprintKeysFit,
+  type LedgerEntry,
+} from '../retention/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { requireOutside } from '../tenancy/outside.ts';
 import {
@@ -275,8 +281,17 @@ export async function readUniteBeforeReopen(
   const atSource = stay.moveSource ? await boundInSource(db, stay.moveSource, tenantId) : [];
   const loose = await db.withTenant(tenantId, (tx) => notConnected(tx, clock.now(), atSource));
   const skipped = bindings.length + loose.length === 0;
-  if (bindings.some((b) => b.state === 'active') && !deps.keys)
-    throw new RestoreRefused('erasure_key_missing');
+  if (bindings.some((b) => b.state === 'active')) {
+    if (!deps.keys) throw new RestoreRefused('erasure_key_missing');
+    // M12-04: a key that does not fit finds nobody and says nothing. Asked here and in the source of a move, as the load does
+    await db.withTenant(tenantId, (tx) => refuseUnfitKeys(tx, deps.keys));
+    const source = stay.moveSource;
+    if (source)
+      await db.withTenant(source, async (tx) => {
+        await refuseOtherSource(tx, tenantId);
+        await refuseUnfitKeys(tx, deps.keys);
+      });
+  }
 
   const locations: UniteLocationResult[] = [];
   for (const b of bindings) {
@@ -496,6 +511,12 @@ async function readLocation(
       ...(typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? { detail: code } : {}),
     };
   }
+}
+
+async function refuseUnfitKeys(tx: TenantTx, keys: FingerprintKeys | undefined): Promise<void> {
+  const fit = await fingerprintKeysFit(tx, keys);
+  if (fit === 'missing') throw new RestoreRefused('fingerprint_key_missing');
+  if (fit === 'wrong') throw new RestoreRefused('fingerprint_key_wrong');
 }
 
 /** The source is read only while its own mark names this tenant as the target (the target's claim alone is not enough). */

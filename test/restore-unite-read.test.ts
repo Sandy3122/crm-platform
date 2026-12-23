@@ -1301,6 +1301,26 @@ describe('an erased person does not come back', () => {
     await drain();
   };
 
+  /** another key under the same version, and a host that lacks the version: refused, nobody asked, nothing written */
+  const refusesUnfitKeys = async (tenantId: string) => {
+    const before = [fake.calls.length, await picture(tenantId)];
+    for (const dry of [true, false]) {
+      const wrong = deps({ keys: fingerprintKeys(randomBytes(32)) });
+      expect(await codeOf(read(tenantId, { deps: wrong, dry }))).toBe('fingerprint_key_wrong');
+      const without = deps({ keys: fingerprintKeys(randomBytes(32), 2) });
+      expect(await codeOf(read(tenantId, { deps: without, dry }))).toBe('fingerprint_key_missing');
+    }
+    expect([fake.calls.length, await picture(tenantId)]).toEqual(before);
+  };
+
+  it('a clinic that erased nobody is read with any key', async () => {
+    const w = await world('nobody erased');
+    await arrive(w, appoint(w.locations[0]?.clinic as string, 47));
+    await enter(w.tenantId);
+    const r = await read(w.tenantId, { deps: deps({ keys: fingerprintKeys(randomBytes(32), 2) }) });
+    expect(r.locations[0]?.outcome).toBe('complete');
+  }, 60_000);
+
   it('in place: erased after the export, still in Unite: no patient, no visit, staff are told; without the erasure key nothing is read', async () => {
     const w = await world('erased');
     const { id: locationId, clinic } = w.locations[0] as Place;
@@ -1316,6 +1336,7 @@ describe('an erased person does not come back', () => {
     const contacts = await count('contact.contact', w.tenantId);
     const calls = fake.calls.length;
     expect(await codeOf(read(w.tenantId, { deps: deps({ keys: undefined }) }))).toBe('erasure_key_missing');
+    await refusesUnfitKeys(w.tenantId);
     expect(fake.calls.length).toBe(calls);
     const r = await read(w.tenantId);
     expect(r.changes).toHaveLength(1);
@@ -1400,6 +1421,9 @@ describe('an erased person does not come back', () => {
     expect(await codeOf(read(to))).toBe('not_the_source');
     await force.query('update platform.tenant set moved_to = $1 where id = $2', [to, w.tenantId]);
     const contacts = await count('contact.contact', to);
+    // the erasure is known only in the old clinic: its key is asked too
+    expect(await count('platform.erasure_ledger', to)).toBe(0);
+    await refusesUnfitKeys(to);
     const r = await read(to);
     expect(r.locations[0]).toEqual({
       locationId,
