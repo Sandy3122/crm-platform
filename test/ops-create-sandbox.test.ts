@@ -1,8 +1,6 @@
 // M12-19: tools/ops/create-sandbox.ts, run as a program the way an operator does, against this file's own database: the dry
 // run, a repeat, two at once, a run that stopped half way, the next number after a reset, and a clinic that is never touched.
 // Then what a sandbox never gets: a renewal reminder, a place on the decision list, a move. Synthetic data only.
-import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { composeRuntime } from '../src/app/compose.ts';
@@ -16,14 +14,12 @@ import { provisionTenant } from '../src/platform/tenancy/index.ts';
 import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
 import { sandboxTenantId } from '../src/platform/tenancy/sandbox-id.ts';
 import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
-import { DB_PASSWORD } from './support/env.ts';
+import { testKeys } from './support/identity.ts';
+import { runCreateSandbox } from './support/ops-programs.ts';
 
 const PARTNER_ADDRESS = 'partner.admin@example.invalid';
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1219' };
-const env = {
-  hmac: randomBytes(32).toString('base64'),
-  enc: randomBytes(32).toString('base64'),
-};
+const keys = testKeys();
 let t: TestDb;
 let root: pg.Client;
 
@@ -36,42 +32,7 @@ afterAll(async () => {
 });
 
 const run = (partner: string, more: string[] = [], o: { address?: string; ticket?: string } = {}) =>
-  new Promise<{ code: number | null; out: string }>((resolve) => {
-    const args = [
-      '--operator',
-      OPS.operator,
-      '--ticket',
-      o.ticket ?? OPS.ticket,
-      '--partner',
-      partner,
-      '--country',
-      'AE',
-    ];
-    const p = spawn(process.execPath, ['tools/ops/create-sandbox.ts', ...args, ...more], {
-      env: {
-        PATH: process.env.PATH ?? '',
-        NODE_ENV: 'test',
-        CRM_DB_HOST: t.config.host,
-        CRM_DB_PORT: String(t.config.port),
-        CRM_DB_NAME: t.name,
-        CRM_DB_PASSWORD: DB_PASSWORD,
-        CRM_IDENTITY_HMAC_KEY: env.hmac,
-        CRM_IDENTITY_ENCRYPTION_KEY: env.enc,
-      },
-    });
-    let out = '';
-    p.stdout.on('data', (d) => {
-      out += d;
-    });
-    p.stderr.on('data', (d) => {
-      out += d;
-    });
-    p.on('close', (code) => {
-      expect(out).not.toContain(PARTNER_ADDRESS);
-      resolve({ code, out });
-    });
-    p.stdin.end(`${o.address ?? PARTNER_ADDRESS}\n`);
-  });
+  runCreateSandbox(t, keys, { ...OPS, address: PARTNER_ADDRESS, partner, ...o }, more);
 /** everything a run makes, counted as the superuser */
 const made = async (id: string) =>
   (
