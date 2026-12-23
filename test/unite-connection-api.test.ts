@@ -319,6 +319,7 @@ describe('create a connection', () => {
     // the stored value is the JSON the HTTP client reads (a test may reveal; src may not, test/secrets-boundary)
     const ref = await refOf(A.tenantId, body.id);
     expect(JSON.parse(await secrets.reveal(ref))).toEqual({ app_id: appIdOf(n), app_key: appKeyOf(n) });
+    expect(secrets.refs(A.tenantId)).toContain(ref); // M12-06c: stored for this tenant
     // the one fallback service
     const svc = ok(await get(admin, `/v1/scheduling/services/${body.fallback_service_id}`), 200);
     expect(svc).toMatchObject({ name: `Unmapped visit type (Main clinic ${n})`, duration_minutes: 30 });

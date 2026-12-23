@@ -223,6 +223,7 @@ async function clinicOnUnite(label: string): Promise<Clinic> {
   const m = await addStaffMember(t.db, testKeys(), { tenantId, email: `connected-${seq}@example.invalid` });
   await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, PERMISSIONS);
   const credentialRef = await secrets.put(
+    tenantId,
     'unite_connection',
     JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
   );
@@ -681,6 +682,7 @@ describe('a Unite connection that is lost in place', () => {
   /** a new connection made in the settings, and the Location bound to it */
   const connectAnew = async (c: Clinic) => {
     const credentialRef = await secrets.put(
+      c.tenantId,
       'unite_connection',
       JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
     );

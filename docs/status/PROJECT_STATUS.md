@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-24 (M11 released; M12 in progress, 34 of 37 build tasks done).
+Last updated: 2026-12-24 (M11 released; M12 in progress, 35 of 38 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 34 of 37 build tasks done, M12-28 built and in review (M12-02d, M12-06b, M12-25c, M12-02c, M12-06a, M12-27, M12-26, M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
+M12 is in progress: 35 of 38 build tasks done, M12-28 built and reviewed, its full run pending (M12-06c, M12-02d, M12-06b, M12-25c, M12-02c, M12-06a, M12-27, M12-26, M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -68,7 +68,8 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-06a | Export and restore: booking details, settings, access history | A | Done 2026-12-23 |
 | M12-06a-F1 | The second run of a move ends within the time limit (made-up data on a developer's Mac, up to 500,000 rows; production not measured) | A | Done 2026-12-23 |
 | M12-06b | Export and restore: connected systems and money | A | Done 2026-12-23 |
-| M12-06c | Late secrets: two small gaps when a clinic is deleted (split off M12-06b) | C | To do |
+| M12-06c | Deleting a clinic also removes keys that nothing points to any more | C | Done 2026-12-24 |
+| M12-06d | A late WhatsApp or Meta connection cannot be left in a deleted clinic (split off M12-06c) | C | To do, after M12-02f |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups; old messages of a moved clinic are cleared | C | Done 2026-12-23 |
 | M12-08 | A new clinic can only be created in the first state | C | Done 2026-12-23 |
 | M12-09 | Remove sign-in identities nobody uses any more | C | Done 2026-12-23 |
@@ -113,7 +114,7 @@ owner's settings.
 | After a lost Unite connection, a new one made by hand can bring the visits of the last 30 days twice (M12-06b) | No patient gets a message by it, but the visit numbers are too high. The operator has a safe way. Recommended: Settings warns before such a connection is bound, and lets the business go on (item 17 in the task file) | Owner, then build |
 | The written note of an emergency access is not in the export | It can hold health information, so it is named as left out before a clinic is deleted. Recommended: accept | Owner |
 | How long to keep raw Meta lead ads and website form entries | WhatsApp messages are cleared after 30 days (owner, 2026-12-22); these two are kept for good today. Recommended: 30 days | Owner |
-| First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store | Owner |
+| First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store, and no clinic can be deleted there: the deletion is refused, because nobody could say whether a key stays behind (M12-06c; owner list, item 22). The operator's command must use the same store as the API and the worker: with another one it reports 0 and nobody notices | Owner |
 | Give older clinics and sandboxes the role "Partner program" | Run `tools/ops/backfill-role-templates.ts` once, dry run first (`docs/runbooks/partner-sandbox.md` section 6) | Operator, after the deployment |
 | May a partner see Deals and tasks, and may a program ever see sensitive, health or clinical fields? | Both are closed today by the coordinator's choice, not the owner's. Recommended: keep the second closed for good; open the first when amounts and free text have rights of their own | Owner |
 | The patient's name in a list of conversations, for partners | A rename is not told in the change feed, so a partner that saves the name keeps the old one. The guide warns, and our sample does not save it. Recommended: leave it so until a partner needs the name there (`docs/build/TASKS-M12.md`, "Needs the owner's yes", item 9) | Owner |
@@ -137,7 +138,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 ## What comes next
 
-1. Build M12, going on with M12-02f (a safe move: erased people stay erased), then two small gaps when a clinic is deleted (M12-06c).
+1. Build M12, going on with M12-02f (a safe move: erased people stay erased), then a small gap when a clinic is deleted (M12-06d).
 2. Owner: no M12 task waits for an answer (the four questions were answered on 2026-12-22, `docs/build/TASKS-M12.md`). Still open:
    how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not

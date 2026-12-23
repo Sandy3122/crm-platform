@@ -26,6 +26,7 @@ import {
   confirmReceipt,
   exportForOffboarding,
   freezeTenant,
+  offboardingStatus,
   requestOffboarding,
 } from '../src/platform/tenancy/offboarding.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
@@ -47,6 +48,7 @@ let root: Awaited<ReturnType<TestDb['raw']>>;
 let wipe: Awaited<ReturnType<TestDb['raw']>>;
 let files: Files;
 let dir: string;
+let secretsDir: string;
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -54,15 +56,16 @@ beforeAll(async () => {
   wipe = await t.raw('postgres');
   await wipe.query('set session_replication_role = replica');
   dir = mkdtempSync(join(tmpdir(), 'crm-export-move-cli-test-'));
+  secretsDir = mkdtempSync(join(tmpdir(), 'crm-export-move-cli-secrets-'));
   files = createFiles({ dir, encryptionKey: key });
   registerTenantExport(registry, { db: t.db, clock, files });
 }, 90_000);
 afterAll(async () => {
   await t?.dispose();
-  rmSync(dir, { recursive: true, force: true });
+  for (const d of [dir, secretsDir]) rmSync(d, { recursive: true, force: true });
 });
 
-const run = (tool: string, args: string[]) =>
+const run = (tool: string, args: string[], env: Record<string, string> = {}) =>
   new Promise<{ code: number; out: string }>((done) =>
     execFile(
       process.execPath,
@@ -79,6 +82,7 @@ const run = (tool: string, args: string[]) =>
           CRM_ERASURE_FINGERPRINT_KEY: randomBytes(32).toString('base64'),
           FILES_ROOT: dir,
           FILES_ENCRYPTION_KEY: key.toString('base64'),
+          ...env,
         },
       },
       (e, stdout, stderr) => done({ code: e ? Number(e.code) : 0, out: `${stdout}\n${stderr}` }),
@@ -156,7 +160,20 @@ describe('the operator commands, as an operator runs them', () => {
     const served = row.rows[0]?.manifest as ExportManifest;
     await confirmReceipt(t.db, { ...actor, files, sha256: manifestDigest(served) });
 
-    const r = await run('offboard-tenant', ['delete', '--tenant', tenantId]);
+    // M12-06c: a host without a secret store refuses first, a dry run too, and says nothing that reads like a plan
+    const before = await offboardingStatus(t.db, tenantId);
+    for (const more of [[], ['--confirm']]) {
+      const refused = await run('offboard-tenant', ['delete', '--tenant', tenantId, ...more]);
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.out).toContain('Refused (secrets_unavailable)');
+      expect(refused.out).not.toContain('Dry run');
+      expect(refused.out).not.toContain('The export does NOT hold');
+    }
+    expect(await offboardingStatus(t.db, tenantId)).toEqual(before);
+
+    const r = await run('offboard-tenant', ['delete', '--tenant', tenantId], {
+      CRM_DEV_SECRETS_DIR: secretsDir,
+    });
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain('The export does NOT hold the following');
     expect(r.out).toMatch(/^ {2}workflows: /m);

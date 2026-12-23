@@ -16,9 +16,11 @@
 //       [--accept-data-not-in-export <code,code,...>] [--webhook-removed-by-hand <connection id>] [--confirm]
 //       step 5: refused before the wait ends, without --accept-data-not-in-export with every code the command lists (the export does not carry everything
 //       this deletes; the command lists what is missing; a run that continues a started deletion needs it no more) and without the files helper
-//       (files_unavailable). --webhook-removed-by-hand: only for a deletion that stopped at `whatsapp` because the key
+//       (files_unavailable) or the secret store (secrets_unavailable, a dry run too).
+//       --webhook-removed-by-hand: only for a deletion that stopped at `whatsapp` because the key
 //       pair of that one connection is gone; it is refused in every other case (not_by_hand), and recorded; removes the outside
 //       connections, files and every tenant row, then leaves the tombstone. Safe to run again after a failure: it continues.
+//       On a clinic already deleted it clears the secret store once more (a secret that came in after the last look).
 //
 //   npm run ops:offboard-tenant -- identities --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]
 //       after the deletion (which already does it once): removes the sign-ins of the clinic's people that nothing else
@@ -167,6 +169,9 @@ if ((command === 'delete' || command === 'identities') && !identityRemover)
   );
 const db = new Database(config.db, { identityRemover });
 const clock = systemClock;
+const secrets = config.devSecrets
+  ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
+  : undefined;
 const tenantId = args.tenant as string;
 const actor = { tenantId, operator: args.operator ?? '', ticket: args.ticket ?? '', clock };
 try {
@@ -177,6 +182,8 @@ try {
       `wait until: ${s.waitUntil ? s.waitUntil.toISOString() : 'none'}${s.movedTo ? `; moved to: ${s.movedTo}` : ''}`,
   );
   if (s.step === 3 && s.exportId) await printExport(s.exportId);
+  // before anything else, a dry run too: nobody should plan a deletion this host cannot do
+  if (command === 'delete' && !secrets) throw new OffboardingRefused('secrets_unavailable');
   if (command === 'status' || !args.confirm) {
     if (command === 'delete' && s.state === 'offboarding') await printNotExported();
     if (command === 'identities')
@@ -214,9 +221,6 @@ try {
   } else if (command === 'identities') {
     console.log(signIns(await removeUnusedIdentities(db, actor), 'removed'));
   } else {
-    const secrets = config.devSecrets
-      ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
-      : undefined;
     const meta =
       config.meta?.appId !== undefined
         ? { appId: config.meta.appId, graphVersion: config.meta.graphVersion }
@@ -229,6 +233,7 @@ try {
       ...actor,
       acceptNotExported: accepted,
       files: filesFromConfig(config),
+      secrets,
       outside: offboardingOutsideSteps({
         db,
         clock,
@@ -238,10 +243,12 @@ try {
         meta,
       }),
     });
-    if (r.alreadyDeleted) console.log('Already deleted: nothing to do.');
+    if (r.alreadyDeleted)
+      console.log(`Already deleted. Secrets that came in late, now removed: ${r.secretsWithoutRow}.`);
     else
       console.log(
         `Step 5 done: outside ${JSON.stringify(r.outside)}, files ${r.files}, tables ${r.tables}, rows ${r.rows}, ` +
+          `secrets that no row named ${r.secretsWithoutRow}. ` +
           'The tenant is a tombstone.',
       );
     // the clinic is gone whatever happens here: a failure below leaves only sign-ins, and the command to run is named
@@ -260,6 +267,14 @@ try {
     if (e.system === 'whatsapp')
       for (const c of await listConnections(db, actor.tenantId).catch(() => []))
         console.error(`Still connected: ${c.id}`);
+    if (e.code === 'late_secrets_left')
+      console.error(
+        'The clinic is deleted already, but the secret store could not be cleared. Check the store and run delete again.',
+      );
+    if (e.code === 'secrets_unavailable')
+      console.error(
+        'This host has no secret store, so nobody could say whether a key of the clinic stays behind. Nothing was changed. See "secrets_unavailable" in docs/runbooks/offboard-tenant.md.',
+      );
     if (e.code === 'not_by_hand')
       console.error(
         'Nothing was changed. This is only for a WhatsApp connection of this clinic that still names a webhook and whose keys the secret store no longer has.',

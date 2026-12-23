@@ -637,6 +637,7 @@ describe('H4 and M5: a half-configured process', () => {
     // nothing else of pool a may be waiting, so each run below takes this request's item
     await drain(['a']);
     const ref = await secrets.put(
+      A.tenantId,
       'gallabox_keys',
       JSON.stringify({ apiKey: 'k', apiSecret: 's', displayPhone: 'x' }),
     );

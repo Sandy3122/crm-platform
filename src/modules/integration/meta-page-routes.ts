@@ -237,14 +237,14 @@ export function registerMetaPageRoutes(
     ) => Promise<{ status: number; body: ReturnType<typeof presentRequest> }>,
   ) {
     const stored: { ref: SecretRef; secrets: SecretStore }[] = [];
-    const store = async (secrets: SecretStore, value: string) => {
-      const ref = await secrets.put(META_PAGE_TOKEN_PURPOSE, value);
+    const store = async (tenantId: string, secrets: SecretStore, value: string) => {
+      const ref = await secrets.put(tenantId, META_PAGE_TOKEN_PURPOSE, value);
       stored.push({ ref, secrets });
       return ref;
     };
     let r: Awaited<ReturnType<typeof pipeline.runWrite<ReturnType<typeof presentRequest>>>>;
     try {
-      r = await pipeline.runWrite(req, (p) => fn(p, store));
+      r = await pipeline.runWrite(req, (p) => fn(p, (s, value) => store(p.tx.tenantId, s, value)));
     } catch (e) {
       for (const s of stored) await s.secrets.remove(s.ref).catch(() => undefined);
       throw e;

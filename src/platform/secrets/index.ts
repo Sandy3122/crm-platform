@@ -8,9 +8,13 @@
 //  * Two implementations ship in M3: in memory (tests) and a local file (development only; refused in production).
 //    The AWS Secrets Manager implementation is deferred (infra is the owner's); it is a go-live item.
 //  * A SecretError message never contains the value or the reference's purpose text.
+//  * The store knows which tenant a secret belongs to, so an offboarding can remove one that no row names any more (M12-06c).
+//    The tenant is kept beside the reference, not in it: `platform.webhook_key` checks the form of its references (000077).
+//    A secret stored before M12-06c has no tenant: it works as always and goes through the row that names it.
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isUuid } from '../ids.ts';
 
 declare const refBrand: unique symbol;
 /** An opaque reference to a stored secret. Safe to keep in the database; reveals nothing. */
@@ -26,17 +30,35 @@ export class SecretError extends Error {
 }
 
 export interface SecretStore {
-  /** `purpose` is a short code like `unite_connection` (letters, digits, dot, underscore): it names the use, not the value. */
-  put(purpose: string, value: string): Promise<SecretRef>;
+  /**
+   * `tenantId` is the tenant the secret belongs to. `purpose` is a short code like `unite_connection` (letters, digits, dot,
+   * underscore): it names the use, not the value.
+   */
+  put(tenantId: string, purpose: string, value: string): Promise<SecretRef>;
   /**
    * Stores a value under a reference made before by `newSecretRef`. The caller commits the reference to the database first,
    * so a crash can never leave a secret that no row names. A reference that already holds a value is refused (`invalid`).
    */
-  putAt(ref: SecretRef, value: string): Promise<void>;
+  putAt(tenantId: string, ref: SecretRef, value: string): Promise<void>;
   /** Only the Unite HTTP client calls this. */
   reveal(ref: SecretRef): Promise<string>;
+  /** The secret stays the tenant's it was stored for. */
   rotate(ref: SecretRef, value: string): Promise<void>;
   remove(ref: SecretRef): Promise<void>;
+  /**
+   * Removes every secret stored for this tenant and answers how many. Only the deletion of a tenant calls this
+   * (tenancy/offboarding.ts). Safe to repeat: none left answers 0. Any failure throws, also half way: "I could not look" is
+   * never "there is nothing".
+   *
+   * For the AWS store (go-live): the reference is the name and the tenant a tag, set in the same create call. List by the tag,
+   * every page, and compare the WHOLE tag (key and value) before each delete, because the filter matches the start of a value [1].
+   * A secret that is already gone is fine; a page that fails is an error. A list "might not reflect changes from the last five
+   * minutes" [2], so the operator's "run delete again" matters there. By default the list leaves out secrets that wait for
+   * their deletion (IncludePlannedDeletion) [2]. Read on 2026-12-24, not tried against AWS:
+   * [1] https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_Filter.html
+   * [2] https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_ListSecrets.html
+   */
+  removeAllOf(tenantId: string): Promise<number>;
 }
 
 /**
@@ -71,35 +93,43 @@ function checkRef(ref: string): void {
   if (!REF.test(ref)) throw new SecretError('not_found'); // a malformed reference answers like an unknown one
 }
 
-export class InMemorySecretStore implements SecretStore {
-  readonly #values = new Map<string, string>();
+/** The same rule for both stores: a whole tenant id, so an empty or shortened one can never stand for more than one tenant. */
+function checkTenant(tenantId: string): void {
+  if (!isUuid(tenantId)) throw new SecretError('invalid');
+}
 
-  async put(purpose: string, value: string): Promise<SecretRef> {
+export class InMemorySecretStore implements SecretStore {
+  readonly #values = new Map<string, { tenant: string; value: string }>();
+
+  async put(tenantId: string, purpose: string, value: string): Promise<SecretRef> {
+    checkTenant(tenantId);
     checkValue(value);
     const ref = newSecretRef(purpose);
-    this.#values.set(ref, value);
+    this.#values.set(ref, { tenant: tenantId, value });
     return ref;
   }
 
-  async putAt(ref: SecretRef, value: string): Promise<void> {
+  async putAt(tenantId: string, ref: SecretRef, value: string): Promise<void> {
+    checkTenant(tenantId);
     checkRef(ref);
     checkValue(value);
     if (this.#values.has(ref)) throw new SecretError('invalid');
-    this.#values.set(ref, value);
+    this.#values.set(ref, { tenant: tenantId, value });
   }
 
   async reveal(ref: SecretRef): Promise<string> {
     checkRef(ref);
     const v = this.#values.get(ref);
     if (v === undefined) throw new SecretError('not_found');
-    return v;
+    return v.value;
   }
 
   async rotate(ref: SecretRef, value: string): Promise<void> {
     checkRef(ref);
     checkValue(value);
-    if (!this.#values.has(ref)) throw new SecretError('not_found');
-    this.#values.set(ref, value);
+    const v = this.#values.get(ref);
+    if (v === undefined) throw new SecretError('not_found');
+    this.#values.set(ref, { ...v, value });
   }
 
   async remove(ref: SecretRef): Promise<void> {
@@ -107,10 +137,39 @@ export class InMemorySecretStore implements SecretStore {
     if (!this.#values.delete(ref)) throw new SecretError('not_found');
   }
 
+  async removeAllOf(tenantId: string): Promise<number> {
+    checkTenant(tenantId);
+    const refs = this.refs(tenantId);
+    for (const ref of refs) this.#values.delete(ref);
+    return refs.length;
+  }
+
   /** Test helper: how many secrets are held (never the values). */
   get size(): number {
     return this.#values.size;
   }
+
+  /** Test helper: the references held, of one tenant or of all (never the values). */
+  refs(tenantId?: string): string[] {
+    return [...this.#values]
+      .filter(([, v]) => tenantId === undefined || v.tenant === tenantId)
+      .map(([r]) => r);
+  }
+}
+
+/** An entry of the file: with its tenant, or only the value (stored before M12-06c: whose it is, nobody can say). */
+type FileEntry = string | { tenant: string; value: string };
+
+// The file can be edited by hand, so an entry can be anything. A wrong one belongs to nobody, like an old one: it must not stop
+// the deletion of every tenant. Reading its value is an error, never "not there".
+function entryTenant(v: unknown): string | undefined {
+  const tenant = (v as { tenant?: unknown } | null)?.tenant;
+  return typeof tenant === 'string' ? tenant : undefined;
+}
+function entryValue(v: unknown): string {
+  const value = typeof v === 'string' ? v : (v as { value?: unknown } | null)?.value;
+  if (typeof value !== 'string') throw new SecretError('invalid');
+  return value;
 }
 
 /**
@@ -134,16 +193,16 @@ export class LocalFileSecretStore implements SecretStore {
     return run;
   }
 
-  async #load(): Promise<Record<string, string>> {
+  async #load(): Promise<Record<string, FileEntry>> {
     try {
-      return JSON.parse(await readFile(this.#file, 'utf8')) as Record<string, string>;
+      return JSON.parse(await readFile(this.#file, 'utf8')) as Record<string, FileEntry>;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {};
       throw e;
     }
   }
 
-  async #save(all: Record<string, string>): Promise<void> {
+  async #save(all: Record<string, FileEntry>): Promise<void> {
     await mkdir(path.dirname(this.#file), { recursive: true, mode: 0o700 });
     const tmp = `${this.#file}.${randomBytes(6).toString('hex')}.tmp`;
     await writeFile(tmp, JSON.stringify(all), { mode: 0o600 });
@@ -151,24 +210,26 @@ export class LocalFileSecretStore implements SecretStore {
     await rename(tmp, this.#file);
   }
 
-  async put(purpose: string, value: string): Promise<SecretRef> {
+  async put(tenantId: string, purpose: string, value: string): Promise<SecretRef> {
+    checkTenant(tenantId);
     checkValue(value);
     const ref = newSecretRef(purpose);
     return this.#exclusive(async () => {
       const all = await this.#load();
-      all[ref] = value;
+      all[ref] = { tenant: tenantId, value };
       await this.#save(all);
       return ref;
     });
   }
 
-  async putAt(ref: SecretRef, value: string): Promise<void> {
+  async putAt(tenantId: string, ref: SecretRef, value: string): Promise<void> {
+    checkTenant(tenantId);
     checkRef(ref);
     checkValue(value);
     return this.#exclusive(async () => {
       const all = await this.#load();
       if (all[ref] !== undefined) throw new SecretError('invalid');
-      all[ref] = value;
+      all[ref] = { tenant: tenantId, value };
       await this.#save(all);
     });
   }
@@ -178,7 +239,7 @@ export class LocalFileSecretStore implements SecretStore {
     return this.#exclusive(async () => {
       const v = (await this.#load())[ref];
       if (v === undefined) throw new SecretError('not_found');
-      return v;
+      return entryValue(v);
     });
   }
 
@@ -187,8 +248,10 @@ export class LocalFileSecretStore implements SecretStore {
     checkValue(value);
     return this.#exclusive(async () => {
       const all = await this.#load();
-      if (all[ref] === undefined) throw new SecretError('not_found');
-      all[ref] = value;
+      const old = all[ref];
+      if (old === undefined) throw new SecretError('not_found');
+      const tenant = entryTenant(old);
+      all[ref] = tenant === undefined ? value : { tenant, value };
       await this.#save(all);
     });
   }
@@ -200,6 +263,17 @@ export class LocalFileSecretStore implements SecretStore {
       if (all[ref] === undefined) throw new SecretError('not_found');
       delete all[ref];
       await this.#save(all);
+    });
+  }
+
+  async removeAllOf(tenantId: string): Promise<number> {
+    checkTenant(tenantId);
+    return this.#exclusive(async () => {
+      const all = await this.#load();
+      const kept = Object.entries(all).filter(([, v]) => entryTenant(v) !== tenantId);
+      const gone = Object.keys(all).length - kept.length;
+      if (gone > 0) await this.#save(Object.fromEntries(kept));
+      return gone;
     });
   }
 }

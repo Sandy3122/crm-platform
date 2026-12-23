@@ -2,6 +2,9 @@
 // a real person out, so most tests here are about who is KEPT. Real PostgreSQL 18, the real roles, synthetic data only.
 // The deletion of the clinic itself is proven in test/offboarding.test.ts; here `bury` makes the same tombstone directly.
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import {
@@ -405,17 +408,8 @@ describe('ops:offboard-tenant identities', () => {
     const email = mailOf('command');
     const id = await ensureIdentity(t.db, keys, { tenantId: A.id, email });
     await bury(A.id);
-    const tool = (tenantId: string, ...more: string[]) => {
-      const args = [
-        'identities',
-        '--tenant',
-        tenantId,
-        '--operator',
-        OPS.operator,
-        '--ticket',
-        OPS.ticket,
-        ...more,
-      ];
+    const command = (name: string, env: Record<string, string>, tenantId: string, ...more: string[]) => {
+      const args = [name, '--tenant', tenantId, '--operator', OPS.operator, '--ticket', OPS.ticket, ...more];
       const r = spawnSync(process.execPath, ['tools/ops/offboard-tenant.ts', ...args], {
         cwd: process.cwd(),
         encoding: 'utf8',
@@ -427,10 +421,12 @@ describe('ops:offboard-tenant identities', () => {
           CRM_DB_PORT: String(t.config.port),
           CRM_DB_NAME: t.name,
           CRM_DB_PASSWORD: DB_PASSWORD,
+          ...env,
         },
       });
       return { code: r.status, out: `${r.stdout}\n${r.stderr}` };
     };
+    const tool = (tenantId: string, ...more: string[]) => command('identities', {}, tenantId, ...more);
     const dry = tool(A.id);
     expect(dry).toMatchObject({ code: 0, out: expect.stringContaining('to remove, at most, 1') });
     expect((await rowsOf(id)).identity).toBe(1);
@@ -443,5 +439,18 @@ describe('ops:offboard-tenant identities', () => {
       code: 2,
       out: expect.stringContaining('out_of_order'),
     });
+    // M12-06c: `delete` again on this deleted clinic while the secret store cannot be read says that the clinic is gone
+    const dir = mkdtempSync(join(tmpdir(), 'crm-unused-identities-'));
+    try {
+      writeFileSync(join(dir, 'secrets.local.json'), 'not json');
+      const again = command('delete', { CRM_DEV_SECRETS_DIR: dir }, A.id, '--confirm');
+      expect(again).toMatchObject({ code: 2, out: expect.stringContaining('Refused (late_secrets_left)') });
+      expect(again.out).toContain(
+        'The clinic is deleted already, but the secret store could not be cleared.',
+      );
+      expect(again.out).not.toContain('not finished');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 120_000);
 });

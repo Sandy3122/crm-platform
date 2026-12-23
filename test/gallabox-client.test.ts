@@ -25,6 +25,7 @@ import {
   PLANTED,
 } from './support/gallabox-fake.ts';
 import { messagingContract } from './support/messaging-contract.ts';
+import { SOME_TENANT } from './support/secrets.ts';
 
 const clock = new TestClock('2026-11-21T08:00:00Z');
 let fake: GallaboxFake;
@@ -444,6 +445,7 @@ describe('a client for a stored connection', () => {
   it('reads the key pair from the secret store on each call and works; a damaged secret is a refused call', async () => {
     const store = new InMemorySecretStore();
     const ref = await store.put(
+      SOME_TENANT,
       'gallabox_keys',
       JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }),
     );
@@ -454,7 +456,7 @@ describe('a client for a stored connection', () => {
       { clock, baseUrl: fake.baseUrl },
     );
     expect((await ok.health()).ok).toBe(true);
-    const badRef = await store.put('gallabox_keys', 'not json');
+    const badRef = await store.put(SOME_TENANT, 'gallabox_keys', 'not json');
     const bad = gallaboxChannelFromSecret(
       store,
       badRef,

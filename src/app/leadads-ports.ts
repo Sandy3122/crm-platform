@@ -52,6 +52,7 @@ const noSecrets: SecretStore = {
   reveal: noStore,
   rotate: noStore,
   remove: async () => undefined,
+  removeAllOf: noStore,
 };
 
 export interface LeadAdsPagePorts {

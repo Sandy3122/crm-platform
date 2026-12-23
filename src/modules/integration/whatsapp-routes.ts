@@ -399,6 +399,7 @@ export function registerWhatsAppSettingsRoutes(
         const b = req.body;
         // the pair (and the number to display) as one secret, in the shape the Gallabox client reads
         const ref = await secrets.put(
+          p.tx.tenantId,
           GALLABOX_SECRET_PURPOSE,
           JSON.stringify({ apiKey: b.api_key, apiSecret: b.api_secret, displayPhone: b.display_phone }),
         );

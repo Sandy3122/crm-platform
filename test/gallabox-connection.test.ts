@@ -19,9 +19,9 @@ import {
   webhookTokenDigest,
 } from '../src/platform/messaging/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
-import { InMemorySecretStore, type SecretRef, type SecretStore } from '../src/platform/secrets/index.ts';
 import { type ApiHarness, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { WatchedSecrets } from './support/secrets.ts';
 
 const BASE = 'https://crm.example.test';
 const API_KEY = 'gb-api-key-synthetic-1111';
@@ -38,31 +38,6 @@ registerMessagingKinds(connectRegistry, {
   clock,
   alert: { silent: () => undefined, recovered: () => undefined },
 });
-
-/** A secret store that remembers which references are alive, so the tests can see what is kept and what is removed. */
-class WatchedSecrets implements SecretStore {
-  readonly live = new Set<string>();
-  readonly #inner = new InMemorySecretStore();
-  async put(purpose: string, value: string): Promise<SecretRef> {
-    const ref = await this.#inner.put(purpose, value);
-    this.live.add(ref);
-    return ref;
-  }
-  async putAt(ref: SecretRef, value: string): Promise<void> {
-    await this.#inner.putAt(ref, value);
-    this.live.add(ref);
-  }
-  reveal(ref: SecretRef): Promise<string> {
-    return this.#inner.reveal(ref);
-  }
-  rotate(ref: SecretRef, value: string): Promise<void> {
-    return this.#inner.rotate(ref, value);
-  }
-  async remove(ref: SecretRef): Promise<void> {
-    this.live.delete(ref);
-    await this.#inner.remove(ref);
-  }
-}
 
 interface Rig {
   deps: ConnectDeps;

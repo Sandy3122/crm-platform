@@ -140,6 +140,7 @@ export async function connectGallabox(
 
   // 2. the key pair goes into the secret store as one secret; only its reference is kept
   const secretRef = await deps.secrets.put(
+    tenantId,
     'gallabox_keys',
     JSON.stringify({ apiKey: req.apiKey, apiSecret: req.apiSecret }),
   );

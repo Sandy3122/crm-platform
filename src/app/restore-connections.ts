@@ -256,7 +256,7 @@ async function connectAll(d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> {
         });
         if (!made) throw new ConnectionMoveRefused('service_missing', [w.id]);
       }
-      await (kept ? secrets.rotate(ref, value) : secrets.putAt(ref, value));
+      await (kept ? secrets.rotate(ref, value) : secrets.putAt(i.to, ref, value));
       one.connection = 'connected';
     }
     if (one.connection !== 'connected') continue;

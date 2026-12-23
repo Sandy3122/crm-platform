@@ -50,11 +50,12 @@ import {
 } from '../src/platform/messaging/index.ts';
 import { createSendPath, type SendDeps, type SendPath, sendKind } from '../src/platform/messaging/send.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
-import { InMemorySecretStore, SecretError, type SecretRef } from '../src/platform/secrets/index.ts';
+import { InMemorySecretStore, SecretError } from '../src/platform/secrets/index.ts';
 import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { WatchedSecrets } from './support/secrets.ts';
 import { recordLog, recordMetrics } from './support/telemetry-capture.ts';
 
 const MIN = 60_000;
@@ -686,18 +687,6 @@ describe('item 1: a disabled or deleted webhook of ours is repaired by an asynch
 });
 
 // ---- the real rotateWebhookToken through the simulator and the real HTTP server ------------------------------------
-class WatchedSecrets extends InMemorySecretStore {
-  readonly live = new Set<string>();
-  override async put(purpose: string, value: string): Promise<SecretRef> {
-    const ref = await super.put(purpose, value);
-    this.live.add(ref);
-    return ref;
-  }
-  override async remove(ref: SecretRef): Promise<void> {
-    this.live.delete(ref);
-    await super.remove(ref);
-  }
-}
 interface Rig {
   deps: ConnectDeps;
   urls: string[];
@@ -1548,6 +1537,7 @@ describe('item 7: the real ports of src/app/template-ports.ts', () => {
     const other = await newWorld('Real Channel Other');
     const secrets = new InMemorySecretStore();
     const ref = await secrets.put(
+      w.tenantId,
       'gallabox_keys',
       JSON.stringify({ apiKey: 'k-synthetic', apiSecret: 's-synthetic' }),
     );

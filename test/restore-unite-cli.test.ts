@@ -80,6 +80,7 @@ beforeAll(async () => {
 
   ({ tenantId } = await makeTenant(t.db, 'Unite command', 'AE'));
   const ref = await new LocalFileSecretStore(dir, { NODE_ENV: 'test' }).put(
+    tenantId,
     'unite_connection',
     JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
   );

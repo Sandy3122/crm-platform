@@ -38,7 +38,7 @@ import {
   registerConnectionRequestKind,
   registerMessagingKinds,
 } from '../src/platform/messaging/index.ts';
-import { InMemorySecretStore, type SecretRef, type SecretStore } from '../src/platform/secrets/index.ts';
+import { type SecretStore } from '../src/platform/secrets/index.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import {
   type ApiHarness,
@@ -52,6 +52,7 @@ import {
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { FAKE_ACCOUNT, FAKE_CHANNEL, FAKE_KEY, FAKE_SECRET, GallaboxFake } from './support/gallabox-fake.ts';
 import { testKeys } from './support/identity.ts';
+import { WatchedSecrets } from './support/secrets.ts';
 
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 // biome-ignore lint/suspicious/noExplicitAny: loose JSON
@@ -60,31 +61,6 @@ type Json = any;
 const BASE = '/v1/integrations/whatsapp';
 const CALLBACK_BASE = 'https://crm.example.test';
 const DISPLAY = '+971 4 555 0100';
-
-/** A secret store that remembers which references are alive. */
-class WatchedSecrets implements SecretStore {
-  readonly live = new Set<string>();
-  readonly #inner = new InMemorySecretStore();
-  async put(purpose: string, value: string): Promise<SecretRef> {
-    const ref = await this.#inner.put(purpose, value);
-    this.live.add(ref);
-    return ref;
-  }
-  async putAt(ref: SecretRef, value: string): Promise<void> {
-    await this.#inner.putAt(ref, value);
-    this.live.add(ref);
-  }
-  reveal(ref: SecretRef): Promise<string> {
-    return this.#inner.reveal(ref);
-  }
-  rotate(ref: SecretRef, value: string): Promise<void> {
-    return this.#inner.rotate(ref, value);
-  }
-  async remove(ref: SecretRef): Promise<void> {
-    this.live.delete(ref);
-    await this.#inner.remove(ref);
-  }
-}
 
 let t: TestDb;
 let api: ApiHarness;
@@ -337,6 +313,7 @@ describe('connect (asynchronous)', () => {
       expect(responses).not.toContain(n);
     // exactly one live secret: the connection's
     expect(secrets.live.size).toBe(1);
+    expect(secrets.refs(A.tenantId)).toHaveLength(1); // M12-06c: stored for this tenant
     // the request row no longer holds the reference once it ended
     const rows = await t.db.withTenant(A.tenantId, (tx) =>
       tx.db.selectFrom('inbound.connection_request').select(['secret_ref', 'status']).execute(),
