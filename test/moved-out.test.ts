@@ -76,6 +76,7 @@ import { LEASE_MARGIN_MS, WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
+import { nothingToRelease } from './support/move.ts';
 import { recordLog } from './support/telemetry-capture.ts';
 
 const fpKeys = fingerprintKeys(randomBytes(32));
@@ -562,6 +563,7 @@ describe('the mark (the database rule, as the provisioning role)', () => {
     ).toBe('ok'); // the cancel's write
     // once its offboarding has begun the mark is never cleared
     await loaded(other);
+    await nothingToRelease(t.db, clock, other);
     await reopen(other);
     await requestOffboarding(t.db, { tenantId, ...OPS, clock });
     expect(
@@ -861,20 +863,35 @@ describe('cancelling a move', () => {
     const exportId = await exported(w);
     const to = await target();
     await move(w, exportId, to);
-    expect(await cancel(w.tenantId, to, false)).toEqual({ dryRun: true, repeated: false, bookings: [b] });
+    expect(await cancel(w.tenantId, to, false)).toEqual({
+      dryRun: true,
+      repeated: false,
+      releaseStarted: false,
+      bookings: [b],
+    });
     expect((await moveMarkOf(t.db, w.tenantId))?.movedTo).toBe(to); // the dry run wrote nothing
     expect((await moveMarkOf(t.db, to))?.movedTo).toBeNull();
 
     // the two tenants given the wrong way round, on a live move: not "already cancelled", and nothing changes
     expect(await codeOf(cancel(to, w.tenantId))).toBe('wrong_way_round');
     expect((await moveMarkOf(t.db, w.tenantId))?.movedTo).toBe(to);
-    expect(await cancel(w.tenantId, to)).toEqual({ dryRun: false, repeated: false, bookings: [b] });
+    expect(await cancel(w.tenantId, to)).toEqual({
+      dryRun: false,
+      repeated: false,
+      releaseStarted: false,
+      bookings: [b],
+    });
     expect(await codeOf(cancel(to, w.tenantId))).toBe('wrong_way_round');
     expect(await moveMarkOf(t.db, w.tenantId)).toMatchObject({ movedTo: null, mode: 'maintenance' });
     expect((await moveMarkOf(t.db, to))?.movedTo).toBe(w.tenantId);
     expect(await codeOf(reopen(to))).toBe('moved_out');
     expect(await codeOf(move(w, exportId, to))).toBe('moved_out');
-    expect(await cancel(w.tenantId, to)).toEqual({ dryRun: false, repeated: true, bookings: [b] });
+    expect(await cancel(w.tenantId, to)).toEqual({
+      dryRun: false,
+      repeated: true,
+      releaseStarted: false,
+      bookings: [b],
+    });
     expect(await audits(w.tenantId, 'tenant.move_cancelled')).toBe(1);
     expect(await codeOf(reopen(w.tenantId))).toBe('ok');
     // the clinic may move again, to a new tenant
@@ -892,6 +909,7 @@ describe('cancelling a move', () => {
     expect(await codeOf(cancel(w.tenantId, stranger))).toBe('not_moved');
     expect((await moveMarkOf(t.db, stranger))?.movedTo).toBeNull();
     clock.advance(60_000);
+    await nothingToRelease(t.db, clock, to);
     await reopen(to);
     expect(await codeOf(cancel(w.tenantId, to))).toBe('target_opened');
     clock.advance(60_000);
@@ -912,6 +930,7 @@ describe('cancelling a move', () => {
         expect(await mark(w.tenantId, to)).toBe(true);
         await loaded(to);
       }
+      await nothingToRelease(t.db, clock, to);
       const pair = [() => codeOf(cancel(w.tenantId, to)), () => codeOf(reopen(to))];
       const [a, b] = await Promise.all(
         i % 2 === 0 ? pair.map((f) => f()) : [...pair].reverse().map((f) => f()),
@@ -1008,6 +1027,7 @@ describe('cancelling a move', () => {
     const second = await target();
     await move(w, exportId, second);
     // opened, and back in maintenance "three hours before" the move began
+    await nothingToRelease(t.db, clock, second);
     await endMaintenance(t.db, { ...command(second), clock: host(-3) });
     await startMaintenance(t.db, { ...command(second), clock: host(-3) });
     expect(await codeOf(cancel(w.tenantId, second))).toBe('target_opened');
@@ -1087,6 +1107,7 @@ describe('the old clinic is given up only when the new one holds everything and 
     expect(await count('platform.booking_attendee', to)).toBe(1);
     expect(await steps(w.tenantId)).toEqual(REFUSED);
 
+    await nothingToRelease(t.db, clock, to);
     await reopen(to);
     await suspend(t.db, command(to));
     expect(await codeOf(requestOffboarding(t.db, { tenantId: w.tenantId, ...OPS, clock }))).toBe('ok');
@@ -1443,6 +1464,7 @@ describe('a moved clinic that is being offboarded (state offboarding, mode norma
       expect(sent(w)).toBe(0);
     };
     await clearing();
+    await nothingToRelease(t.db, clock, to);
     await reopen(to);
     await requestOffboarding(t.db, { tenantId: w.tenantId, ...OPS, clock });
     await freezeTenant(t.db, { tenantId: w.tenantId, ...OPS, clock });

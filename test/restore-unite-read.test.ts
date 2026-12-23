@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createMessageErasure } from '../src/app/message-erasure.ts';
+import { connectUnite as connectMovedUnite } from '../src/app/restore-connections.ts';
 import { uniteReadDeps } from '../src/app/restore-unite.ts';
 import { createSendDeps } from '../src/app/send-ports.ts';
 import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
@@ -65,6 +66,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { fakeUnite } from './support/fake-unite.ts';
 import { testKeys } from './support/identity.ts';
+import { nothingToRelease } from './support/move.ts';
 import { recordLog } from './support/telemetry-capture.ts';
 
 const HOUR = 3_600_000;
@@ -1473,6 +1475,7 @@ describe('an erased person does not come back', () => {
     expect(await picture(other.tenantId)).toBe(bystander); // a third clinic is as it was
 
     const calls = fake.count('/gateway/getallappointments');
+    await nothingToRelease(t.db, clock, to);
     await reopen(to);
     // the read made the row of the widest window itself (nothing had): no window of the target calls its first poll a first load
     const window = await t.db.withTenant(to, (tx) =>
@@ -1504,6 +1507,54 @@ describe('an erased person does not come back', () => {
     ).toEqual([{ type: 'booking.cancelled', entity_id: (await visit(to, kept)).id }]);
     expect(await visit(to, back)).toBeUndefined();
     expect(await count('contact.contact', to)).toBe(contacts);
+  }, 120_000);
+
+  it('M12-02e, the real order after a move: the Unite connection is made but a Location whose visits have no links is not bound; after the same move again it is bound, and the read finds every visit once', async () => {
+    const w = await world('real order');
+    const { id: locationId, clinic } = w.locations[0] as Place;
+    const kept = appoint(clinic, 61);
+    const off = appoint(clinic, 62);
+    await arrive(w, kept, off);
+    const exportId = await takeExport(w);
+    await enter(w.tenantId);
+    cancelInUnite(off);
+    const { tenantId: to } = await makeTenant(t.db, `Unite read target ${++seq}`, 'AE');
+    await enter(to);
+    const move = () =>
+      moveTenant(
+        { db: t.db, clock, registry, files },
+        { fromTenantId: w.tenantId, exportId, toTenantId: to, confirm: true, ...OPS },
+      );
+    const connect = () =>
+      connectMovedUnite(
+        { db: t.db, clock, registry, secrets },
+        {
+          from: w.tenantId,
+          to,
+          confirm: true,
+          ...OPS,
+          keys: [{ id: w.connectionId, app_id: 'test-app', app_key: 'test-key' }],
+          newKeys: false,
+        },
+      );
+    await move();
+    const calls = fake.calls.length;
+    expect(await connect()).toEqual([
+      {
+        id: w.connectionId,
+        connection: 'connected',
+        locations: [{ id: locationId, outcome: 'live_bookings_exist' }],
+      },
+    ]);
+    clock.advance(1000);
+    await move();
+    expect(await connect()).toMatchObject([{ locations: [{ id: locationId, outcome: 'bound' }] }]);
+    expect(fake.calls.length).toBe(calls); // Unite was not asked for any of it
+    const bookings = await count('platform.booking', to);
+    expect((await read(to)).locations).toMatchObject([{ locationId, outcome: 'complete', appointments: 2 }]);
+    expect(await count('platform.booking', to)).toBe(bookings);
+    expect((await visit(to, off)).status).toBe('cancelled');
+    expect((await visit(to, kept)).status).toBe('booked');
   }, 120_000);
 
   it('the target of a move that has not finished is not read', async () => {

@@ -379,7 +379,7 @@ Choices made while building:
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02e Release the source's WhatsApp number and Meta Page during a move
-Status: todo · Depends on: M12-02b · Migration: no · Decisions: PADR-021, 031, 041, 045, 048, 081
+Status: done 2026-12-23 (Claude Code; branch `m12-02e-release-connections`; no migration; isolation audit and independent review passed) · Depends on: M12-02b · Migration: no · Decisions: PADR-021, 031, 041, 045, 048, 081
 Built after 02b and before 02c: 02c needs an active sending connection in the target.
 Why: one number or Page has one active route in the whole platform (`route_active_unique`, 000010 56). A marked source keeps it until
 offboarding step 5, so the target answers `channel_unavailable` or `page_unavailable` and the clinic has no WhatsApp.
@@ -398,27 +398,67 @@ Findings, checked in the code on 2026-12-22:
   target is connected and out of maintenance within 48 hours of the release.
 - `removeConnection` changes nothing when the provider fails (`provider_failed`). `removeMetaPage` releases the Page also when Meta
   refuses (`unsubscribe_unconfirmed`, with an alert). After a crash a secret can stay behind a connection already `removed`.
-Steps: two operator commands of the restore tool, each with a dry run, handle, ticket and one audit row (ids and counts only).
-`release-connections`: explicit, never a side effect of the move; uses `removeConnection` and `removeMetaPage`. It prints first
-that after a cancelled move the source must connect its number and Page again. `connect-target`: as above; keys and tokens are
-never arguments and never printed. Runbook order: connect Unite in the target, read Unite (02b), check that the target's keys and
-token work, release, connect the target at once, then the reminders (02c). Do it outside clinic hours. The clinic then looks in
-Gallabox for messages of that time and handles each STOP and cancellation by hand; the tool prints the start and end time.
-- [ ] The purpose the clinic gave each template (`platform_category`) is read from the export of the move, never from the live source, and is set
-  on the templates of the new connection. Meta's status and category come only from the provider's list.
-- [ ] The release is refused unless the tenant is a marked source whose runs and sends have been ended (S2), and while a send
-  is still in progress. The move itself never releases anything.
-- [ ] A crash after each step, a provider failure and a second run all end the same: routes released once, no secret left, no second
-  provider call for a connection already removed. When Gallabox fails the source keeps its number and the command says so.
-- [ ] Messages the source received before the release stay stored, unprocessed, and are counted by 02c.
-- [ ] A target in maintenance gets WhatsApp, a Page and Unite through the operator command; the API routes still answer 503, nothing
-  is sent, and after it 02c finds an active sending connection for each assigned Location.
-- [ ] The command refuses the release when the target's keys or token do not pass their check, so the gap never starts without need.
-  It prints the start and end of the gap; the target cannot be opened before the operator has confirmed that the gap was checked.
-- [ ] A lead made during the gap is in the target after it opens, when that is within 48 hours; later, the command warns.
-- [ ] After a release and a cancelled move the source has no connection and can connect the same number and Page again.
-- [ ] Only the named source's connections are released and only the named target's are made; another tenant's route, connection and
-  secret never change, and a number held by a third tenant is refused as unavailable.
+Steps: one operator tool, `tools/ops/move-connections.ts` (`npm run ops:move-connections`), five steps, each with a dry run, handle, ticket and
+audit rows (ids, counts and times only): `connect-unite`, `prepare-keys`, `release-connections`, `connect-target`, `confirm-gap`. Runbook:
+`docs/runbooks/restore-tenant.md` section 2c.
+Tests: C = `test/move-connections.test.ts` (real export, move, Gallabox and Graph clients against local fakes), L = `test/move-connections-cli.test.ts`
+(the tool as a process), U = `test/restore-unite-read.test.ts`.
+- [x] The purpose the clinic gave each template (`platform_category`) is read from the export of the move, never from the live source, and is set
+  on the templates of the new connection. Meta's status and category come only from the provider's list. (C "number, Page, Locations, template purposes and leads arrive")
+- [x] The release is refused unless the tenant is a marked source whose runs and sends have been ended (S2), and while a send
+  is still in progress. The move itself never releases anything. (C "not a finished move, a sandbox, keys that do not work, work in flight"; the move alone releases nothing: C "number, Page, Locations, template purposes and leads arrive")
+- [x] A crash after each step, a provider failure and a second run all end the same: routes released once, no secret left, no second
+  provider call for a connection already removed. When Gallabox fails the number is not released here, and the command says so and that
+  the number may have lost its webhook already. (C "stopped, failed or run twice", five tests on this; not every single line is stopped, see the limits)
+- [x] Messages the source received before the release stay stored, unprocessed, and are counted by 02c. (C "number, Page, Locations, template purposes and leads arrive": the old clinic's inbox is the same after the release. The counting is 02c's)
+- [x] A target in maintenance gets WhatsApp, a Page and Unite through the operator command; the API routes still answer 503, nothing
+  is sent, and after it 02c finds an active sending connection for each assigned Location. (C "number, Page, Locations, template purposes and leads arrive" and "is made under the same id"; U "the real order after a move"; the 503 of every write route: `test/maintenance.test.ts`)
+- [x] The command refuses the release when the target's keys or token do not pass their check, so the gap never starts without need.
+  It prints the start and end of the gap; the target opens only on a recorded fact: the gap was confirmed, everything was given up by name, or there was nothing to release. What was given up and is still connected in the old clinic must be named once more at the opening. Only the first opening after a move is concerned. (C "the new tenant opens only on a recorded fact", five tests; the printed times: L "prints the gap with its start and end"; C the refusals and C "number, Page, Locations, template purposes and leads arrive", `connection_gap_open`)
+- [x] A lead made during the gap is in the target after it opens, when that is within 48 hours; later, the command warns. (C "number, Page, Locations, template purposes and leads arrive"; the warning after 48 hours: C "a number another tenant took meanwhile" (the time and the leads nothing brings), printed by the tool)
+- [x] After a release and a cancelled move the source has no connection and can connect the same number and Page again. (C "the new tenant gives back what it holds")
+- [x] Only the named source's connections are released and only the named target's are made; another tenant's route, connection and
+  secret never change, and a number held by a third tenant is refused as unavailable. (C "number, Page, Locations, template purposes and leads arrive" (a third clinic is unchanged) and "a number another tenant took meanwhile")
+Decided by the coordinator under the owner's no-stops instruction, not by the owner:
+- Five steps instead of two. `release-connections --side target` frees what the target of a cancelled move holds.
+- A lead is entered as processed in the target only when the Inquiry made from that very lead is there (the source's pair of lead id and Inquiry id,
+  read live). Never decided by time. A lead that cannot be tied is left to the sweep and counted: a visible double is better than a lost patient.
+- The clinic confirms the settings checklist again; it is not copied. The gap confirmation is a check in the code, not in the database.
+Limits:
+- Open case for **M12-02f**: a lead whose person was erased in the source has no pair or no Inquiry any more, so the first sweep can make that person
+  again. The command counts and prints such leads (`maybe a person who was erased`); it cannot tell them from other leads without an Inquiry.
+- The Unite credential is stored, not checked. A number on Meta Cloud is named and not touched (no adapter).
+- The opening looks at the gap twice: early, for the message, and under the exclusive lifecycle lock. It cannot look in the transaction that writes the tenant
+  row: that role may not read the audit log, and a grant for it is refused by the catalog check. So the look leaves a row, and a release that finds it stops.
+- A connection that a move brings only for its history (M12-04: `removed`, no key, under the old id) is never released, connected or counted. (C "number, Page,
+  Locations, template purposes and leads arrive" and "the new tenant gives back what it holds")
+- One audit row per command in the target (`tenant.connection_step`), also for a refused or incomplete one. A process that is killed leaves none.
+- Leads parked while nobody has the Page: only ids are kept, and nothing reads them back into a tenant. But a third tenant that claims the Page got the
+  leads of the 48 hours before from Meta by its first sweep. Fixed: when another clinic had the Page, the sweep starts at the end of that clinic's last
+  connection. While that clinic is itself in a move, or released the Page for one in the last 48 hours, it starts at the own connect: its leads of the gap
+  are still its own. All tenants linked by moves, cancelled ones too, are one clinic. The tool counts with this same function. The target of a move whose Page
+- **An ordinary clinic can miss leads too:** when it connects a Page that was last held by a clinic in a move (or one that released it for a move in the last
+  48 hours), its first sweep starts at its own connect. Leads made while nobody had the Page are left out, and nobody is told: they may be the other clinic's.
+- The opening reads what the old clinic still has just before the leads made before that ended; the tool says until when. (C "one clinic over several moves", three tests, and
+  "a Page another tenant claims after the release")
+- The opening reads what the old clinic still has just before the lock of the new one. It can only get less: a moved clinic cannot connect anything.
+- A send whose worker died is waited for only until its lease ends (about 20 minutes).
+- **Incident, 2026-12-23, while the tests of this task were written.** The first runs of `test/move-connections.test.ts` very probably sent
+  template requests to the live Gallabox address (`server.gallabox.com`), which was not allowed. The test's worker used the address built
+  into the program instead of the local fake; the failure was handled as an ordinary provider failure. The keys and ids in them were
+  synthetic; no real key and no patient data. The traffic was not captured, so this is concluded from the code and from the
+  runs, which took 47 seconds before the address was blocked and 8 after. Prevented now for every test: `test/support/network-guard.ts`, loaded by
+  `vitest.config.ts`, refuses each connection and name lookup that is not to this machine or the test PostgreSQL, also in the Node
+  processes a test starts (`test/network-guard.test.ts`). Not covered: programs that are not Node, worker threads, the browser suite.
+  **An older case, found by the first full run with the guard.** Since commit `d0804d5a` (2026-11-23) the test `test/m4-composition.test.ts` very
+  probably sent a WhatsApp send request to the live address of the provider on every full run with a network, on developer machines and in GitHub,
+  up to about four times in a run. The keys and the recipient in it were made up. Nobody saw the answers. The cause: one worker in the test was
+  built without the local fake and took a reply that an earlier test had queued. It uses the fake now, and the guard blocks such a call.
+  **A run now fails at its end** when a test was refused by the guard and did not announce it (`expectRefused`), also when the program swallowed the error.
+- Not verified with the providers: whether Gallabox shows or sends later the messages of the gap, whether a Page token survives the disconnect.
+Follow-up **M12-02e-F1, three more tests without a local fake** (not built; needs nothing from the owner): `test/m5-composition.test.ts` 46,
+`test/m6-notice-wiring.test.ts` 42 and `test/unite-erasure-composition.test.ts` 99 build a worker with a secret store and no fake address for WhatsApp. None makes
+a call today, and the guard would block it and fail the run. Give each the fake. The composed worker also has no setting for a fake Meta address.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02h A load that stopped is finished by the next run
@@ -578,17 +618,19 @@ Two cases, kept apart:
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
-Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; two criteria stay open: templates in a move with M12-02e, reminder once with M12-02c) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
+Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; one criterion stays open: reminder once with M12-02c; templates in a move: M12-02e, in narrower words) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
 The coordinator started it on 2026-12-23 beside the other tasks of lane A: M12-02d is lane order, nothing here needs its code.
 Steps: export sources and restore sinks for the group `workflows` in `not-exported.ts`; take the group out of that list.
 History comes back as history: a run that was waiting is stored as ended and never wakes up. Workflows of a moved clinic
 keep their state, so M12-02c can set up its reminders. The action log is loaded before the re-arm step. Export format 2.
 Tests: W = `test/restore-workflows.test.ts` (real export, move, engine, queue and send path; simulated WhatsApp); the two operator commands
 as processes: `test/export-move-cli.test.ts`.
-- [ ] Export, then move: definitions, versions, settings and templates are equal in the target; row counts and checksums match.
+- [x] Export, then move: definitions, versions and settings are equal in the target, row counts and checksums match, and each template of the
+  connected number has the purpose from the export and the provider's status and category.
   Proven for definitions, versions, settings, steps and action log, row by row, without the staff ids of the old clinic (W "definitions,
-  versions, settings and history are equal"). **Not for templates, on purpose:** see the first choice below. **Open, closed by M12-02e**, which
-  connects the number in the new clinic and sets each template's purpose from the export.
+  versions, settings and history are equal"). **Not for templates, on purpose:** see the first choice below. **In a move** the number is connected by M12-02e and, for the
+  templates the provider lists: the purpose comes from the export, status and category from the provider. Not proven, and not claimed: that the
+  templates are equal row by row (C "number, Page, Locations, template purposes and leads arrive").
 - [x] After a move no old run wakes up and no message is sent by the load itself. (W the same test: an ordinary clinic sends in the same hours)
 - [ ] A moved clinic's future bookings get their reminder once; one the source already sent is not sent again. **Open, closed by M12-02c.** Here:
   nothing already sent is sent again, and a new visit in the target starts the moved workflows (W the same test).
@@ -711,6 +753,8 @@ these tables that turns out to be an old copy or pure working state, move it to 
 - [ ] Export, then move: the groups are equal in the target; no bulk job, form or stage change starts again.
 - [ ] Answers of an erased person are not exported and not loaded back. `first_touch_identifier` (advert and lead ids, no number) is
   checked through its Inquiry.
+- `first_touch_identifier` and M12-02e: `connect-target` reads the pairs of the source live and enters those leads as processed in the target's inbox. This
+  task may load the same pairs; it must not write inbox entries of its own for them, and the sweep must still make each lead once.
 - [ ] A row whose parent is missing in the target is counted and skipped, never invented.
 **Required here: a finished export stays whole, and no clinic is deleted on a broken one** (medium; found in the M12-22 audit, older than
 that branch, not built). A worker that lost its claim can still finish the file it is writing and overwrite one file of an export another

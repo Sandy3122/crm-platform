@@ -24,8 +24,9 @@
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import type { MetaPageRequestTable } from '../db/schema.ts';
-import { isUuid } from '../ids.ts';
+import { isUuid, uuidv7 } from '../ids.ts';
 import type { Logger } from '../log/index.ts';
+import { MOVE_REQUEST_KEY, MOVE_REQUEST_LEASE_MS, type MoveRequest } from '../messaging/settings.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
 import { outsideKind } from '../tenancy/outside.ts';
 import { enqueue, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
@@ -656,6 +657,81 @@ export async function pageRequestSecrets(
 /** Ends such a request once its token is gone, so the row says so: failed, no token named. */
 export const endPageRequestWithoutSecret = (tx: TenantTx, clock: Clock, id: string): Promise<void> =>
   endRequest(tx, clock, id, failed('provider_failed'));
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The move of a clinic (M12-02e): as src/platform/messaging/settings.ts does for WhatsApp
+
+/** The pending `move:` Page requests of this tenant, and the done ones whose connection is still live. */
+export async function movePageRequestsIn(tx: TenantTx): Promise<MoveRequest[]> {
+  const rows = await tx.db
+    .selectFrom('inbound.meta_page_request as r')
+    .leftJoin('inbound.meta_page_connection as c', (j) =>
+      j.onRef('c.id', '=', 'r.connection_id').on('c.status', 'in', ['active', 'paused']),
+    )
+    .select(['r.id', 'r.idempotency_key', 'r.secret_ref', 'r.status', 'c.id as live_id'])
+    .where('r.kind', '=', 'connect')
+    .where('r.idempotency_key', 'like', 'move:%')
+    .where('r.status', '<>', 'failed')
+    .orderBy('r.id')
+    .execute();
+  return rows.flatMap((r) => {
+    const sourceId = MOVE_REQUEST_KEY.exec(r.idempotency_key)?.[1];
+    if (!sourceId || (r.status === 'done' && r.live_id === null)) return [];
+    return [{ id: r.id, sourceId, secretRef: r.secret_ref, connectionId: r.live_id }];
+  });
+}
+
+/** Writes the pending request that names a Page token about to be stored; the caller commits it before it stores the token. */
+export async function openMovePageRequest(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  i: { sourceId: string; secretRef: string; pageId: string; pageName: string; correlationId: string },
+): Promise<string> {
+  const now = clock.now();
+  const r = await tx.db
+    .insertInto('inbound.meta_page_request')
+    .values({
+      kind: 'connect',
+      idempotency_key: `move:${i.sourceId}:${uuidv7()}`,
+      secret_ref: i.secretRef,
+      page_id: i.pageId,
+      page_name: i.pageName,
+      created_at: now,
+      updated_at: now,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await schedulePageRequestSweep(tx, registry, clock, i.correlationId);
+  return r.id;
+}
+
+/**
+ * Takes a pending request for one run of the operator command. False: another run has it now. Without this, a second run would
+ * fail to claim the same number or Page, and delete the secret the first run's connection lives on.
+ */
+export async function takeMovePageRequest(tx: TenantTx, clock: Clock, id: string): Promise<boolean> {
+  const now = clock.now();
+  const r = await tx.db
+    .updateTable('inbound.meta_page_request')
+    // later than created_at, which means "never taken", also when both happen at one clock time
+    .set({ updated_at: new Date(now.getTime() + 1) })
+    .where('id', '=', id)
+    .where('status', '=', 'pending')
+    .where((eb) =>
+      eb.or([
+        eb('updated_at', '=', eb.ref('created_at')),
+        eb('updated_at', '<', new Date(now.getTime() - MOVE_REQUEST_LEASE_MS)),
+      ]),
+    )
+    .returning('id')
+    .executeTakeFirst();
+  return r !== undefined;
+}
+
+/** The request led to this connection, which now owns the token. */
+export const endMovePageRequestDone = (tx: TenantTx, clock: Clock, id: string, connectionId: string) =>
+  endRequest(tx, clock, id, { status: 'done', connectionId });
 
 /** Registers the request kind and its sweep (the composition root: the API enqueues them, the worker runs them). */
 export function registerPageRequestKinds(registry: WorkRegistry, deps: PageRequestDeps): void {

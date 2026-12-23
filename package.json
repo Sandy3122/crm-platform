@@ -30,6 +30,7 @@
     "ops:decision-due": "node tools/ops/decision-due.ts",
     "ops:tenant-lifecycle": "node tools/ops/tenant-lifecycle.ts",
     "ops:restore-tenant": "node tools/ops/restore-tenant.ts",
+    "ops:move-connections": "node tools/ops/move-connections.ts",
     "ops:offboard-tenant": "node tools/ops/offboard-tenant.ts",
     "ops:create-operator-identity": "node tools/ops/create-operator-identity.ts",
     "ops:create-tenant": "node tools/ops/create-tenant.ts",
