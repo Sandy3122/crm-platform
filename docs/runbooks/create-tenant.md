@@ -1,7 +1,7 @@
 # Runbook: create a new tenant (clinic) with its first admin (M10-13a, PADR-021, PADR-071, PADR-095)
 
 A new clinic gets its tenant from one operator command, `npm run ops:create-tenant`. It makes the tenant and its
-Locations, adds the first admin by e-mail address, gives that admin "Tenant admin", creates the six role templates and
+Locations, adds the first admin by e-mail address, gives that admin "Tenant admin", creates the role templates and
 the starter workflows, and writes one audit row in the new tenant. The admin then signs in with an e-mailed code and
 invites the rest of the staff from the Team screen. Nothing here needs hand-written SQL.
 
