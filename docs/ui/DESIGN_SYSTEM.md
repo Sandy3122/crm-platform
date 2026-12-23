@@ -122,7 +122,7 @@ motion. No entrance animations, parallax or decorative motion.
   - delete a webhook (nothing more is sent, what waits is not sent and its history can no longer be read; the red button), make a new webhook
     key (for 24 hours every message carries two signatures, then the old key stops; for a shared secret the new secret is
     shown once), and stop the old key early (a receiver that has not changed yet starts to refuse messages at once; the red
-    button) (M12-15);
+    button) (M12-15), stop a service client's old key now (the old key and the tokens it made stop at once; the red button), and disable a service client (final: no way back, its webhooks stop and their keys are removed; the red button) (M12-25b);
   - the actions that start real messages to patients: "Switch on from this time" and "Cover these {bookings} too" in
     Settings > Standard messages (owner decision 2026-12-07), and "Publish and turn on" for an automation (it acts by
     itself from then on). The dialog says in plain words that the CRM will send messages, and from when or to how many

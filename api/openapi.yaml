@@ -11107,7 +11107,7 @@ components:
         description: { type: string }
     Role:
       type: object
-      required: [id, name, permissions, member_count, is_system]
+      required: [id, name, permissions, member_count, is_system, for_programs, client_allowed]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -11122,6 +11122,17 @@ components:
         is_system:
           type: boolean
           description: The Tenant admin system role. Nobody can change what it holds.
+        for_programs:
+          type: boolean
+          description: >
+            The role is made for partner programs (service clients), so it is not given to a person (403). It is known by its
+            name, as the API refuses it.
+        client_allowed:
+          type: boolean
+          description: >
+            Nothing in the role stops it from being given to a service client: it is not the Tenant admin role and holds no
+            admin-tier, `members.manage`, `security.manage` or field-visibility permission. It does not say that the caller may
+            give it: the rule that nobody gives more than they hold still decides.
     RoleFieldVisibilityChange:
       type: object
       required: [permission, granted]
