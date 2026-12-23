@@ -3,7 +3,8 @@
 //
 //   npm run ops:move-connections -- connect-unite --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--keys] [--new-keys] [--confirm]
 //       makes the old clinic's Unite connections in the new tenant and binds the same Locations. Unite is never called: the
-//       keys are stored, NOT checked. --new-keys replaces keys stored before
+//       keys are stored, NOT checked. --new-keys replaces keys stored before. With the SAME clinic as --from and --to: after a
+//       restore in place that lost a Unite connection, makes it again under its old id, from the export that was restored
 //   npm run ops:move-connections -- prepare-keys --from ... --to ... [--keys] [--confirm]
 //       stores the new tenant's WhatsApp keys and Page tokens and checks them. The old clinic keeps its number and its Page
 //   npm run ops:move-connections -- release-connections --from ... --to ... [--give-up <id> ...] [--side target] [--confirm]
@@ -214,7 +215,9 @@ const HINTS: Readonly<Record<string, string>> = {
   nothing_released: 'Nothing was released for this tenant, so there is nothing to connect or to confirm.',
   gap_not_ended: 'Not every released connection is connected yet. Run connect-target until it says Done.',
   service_missing:
-    'The fallback service of this Unite connection is not in the new tenant. Run the same move again.',
+    'The fallback service of this Unite connection is not here. Run the same move or restore again.',
+  not_restored:
+    'Nothing was restored into this clinic in this maintenance. For a move, --from is the old clinic and --to the new tenant.',
   work_in_flight:
     'A worker still holds work of the clinic (a message may be on its way). Run the command again in a few minutes (after a worker died: about 20).',
 };
@@ -247,9 +250,10 @@ const OUTCOMES: Readonly<Record<string, string>> = {
   check_failed: 'the keys did NOT pass their check (or the provider did not answer) and were removed again',
   bound: 'bound',
   already_bound: 'was bound already',
+  clinic_taken: 'NOT bound: another Location here has this Unite clinic',
   location_missing: 'NOT bound: this Location is not in the new tenant',
   live_bookings_exist:
-    'NOT bound: its visits are here without their links to Unite. Run the same move again (it loads the links), then this step again',
+    'NOT bound: its visits are here without their links to Unite. Run the same move or restore again (it loads the links), then this step again',
 };
 const say = (what: string, id: string, outcome: string) =>
   console.log(`${what} ${id}: ${OUTCOMES[outcome] ?? `NOT done (${outcome})`}`);
@@ -270,6 +274,7 @@ try {
     ticket: args.ticket,
     confirm: args.confirm === true,
   };
+  const files = filesFromConfig(config);
   const deps = moveConnectionDeps({
     db,
     clock: systemClock,
@@ -278,12 +283,20 @@ try {
     secrets: config.devSecrets
       ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
       : undefined,
-    files: filesFromConfig(config),
+    files,
   });
 
   if (step === 'connect-unite') {
-    const r = await connectUnite(deps, { ...actor, keys: uniteKeys, newKeys: args['new-keys'] === true });
-    if (r.length === 0) console.log('The old clinic has no Unite connection. Nothing to do.');
+    const r = await connectUnite(
+      { ...deps, files },
+      { ...actor, keys: uniteKeys, newKeys: args['new-keys'] === true },
+    );
+    if (r.length === 0)
+      console.log(
+        actor.from === actor.to
+          ? 'No Unite connection of the export is lost here. Nothing to do.'
+          : 'The old clinic has no Unite connection. Nothing to do.',
+      );
     for (const c of r) {
       console.log(
         `unite ${c.id}: ${c.connection === 'keys_needed' ? 'keys are needed (--keys)' : c.connection === 'ready' ? 'can be connected' : 'connected'}`,

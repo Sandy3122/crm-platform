@@ -323,9 +323,10 @@ export function tableSink(
     selfRef?: string;
     feed?: FeedEntityType;
     /**
-     * Configuration with a natural unique key besides the id (a role's name, the one system role): a row that collides
-     * with a live one under ANY unique key is left out (and counted so) instead of refusing the run; the
-     * rows that reference it are then left out as missing references. Never for records.
+     * A row that collides with a live one under ANY unique key, not only its id, is left out (and counted in `leftOut`) instead
+     * of refusing the run; the rows that reference it are then left out as missing references. For set-up with a natural key (a
+     * role's name), and for records where the live row says the same thing or something newer: each use says which. Never where
+     * the collision would lose something nobody hears of: list it then.
      */
     skipAnyConflict?: boolean;
     /** M12-04: the columns of its other unique key, when a collision refuses the load: see RestoreSink.taken */
