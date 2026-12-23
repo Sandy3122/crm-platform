@@ -32,7 +32,7 @@ npm run ops:create-sandbox -- --operator <your handle> --ticket <OPS-1234> --par
 
 Type the partner's address on standard input. This is a dry run. Run it again with `--yes` to make the sandbox. It prints the
 tenant id. The partner signs in with an e-mailed code and sees the notice "This is a sandbox" on every page. The partner's administrator
-registers the service client on the screen Settings, Developers, API clients (section 5).
+registers the service client with our program (section 5); the screen lists it and can disable it.
 
 | Exit | Meaning | What to do |
 |---|---|---|
@@ -58,16 +58,15 @@ A sandbox is not emptied. The partner gets a new one, and the old one is offboar
 read-only and cannot register a client. Never ask an administrator for a sign-in code, an authenticator code or a session cookie, and
 never tell them to copy a cookie out of a browser. Whoever asks for that, also in our name, is an attacker.
 
-**The normal way is the screen.** The administrator opens Settings, Developers, API clients, presses "Register client", pastes the partner's
-public key (a private key is refused before it is sent), picks the role (the ready role "Partner program" is the first) and where it applies, and
-presses the button. A second factor verified in the last 10 minutes is needed (Settings, Account, Second factor). The page then shows the client id: send
-it to the partner. If the role could not be given, the page says "No role yet" and offers "Give role": the client can do nothing until then. On the client's
-page the administrator can stop an old key at once ("Stop the old key now") and disable the client ("Disable": final, its webhooks stop too).
-A new key and a change of role are not on the screen yet: the administrator does them with our program (section 5), and the client keeps its id and its webhooks.
-Never register a client again for this: its webhooks belong to the first one for good.
+There is one safe way today: the administrator runs our small program on their own computer. It signs in as them, holds the session in memory
+only, and signs out at the end. It does three jobs: it registers a client with one role, it gives an existing client a new key, and it
+gives it another role (also a client that has none, for example after a failed second call). It needs somebody who can use a command line.
+**For a clinic that has nobody like that there is no safe way today: wait for the form on the screen (M12-25c).** Do not register a client
+at a real clinic before that, or before such a person is there.
 
-**The program below is the fallback** for a case the screen cannot do (it is the only way before the screen is deployed): the administrator runs our small
-program on their own computer. It signs in as them, holds the session in memory only, and signs out at the end. It needs somebody who can use a command line.
+On the screen (Settings, Developers, API clients) the administrator sees each client with its state, its roles ("No role yet" when it has none:
+it can do nothing then) and, on the client's page, **"Stop the old key now"** and **"Disable"** (final: its webhooks stop too). These two are
+there because they are urgent when a key leaks; neither needs a second factor.
 
 What you do:
 
