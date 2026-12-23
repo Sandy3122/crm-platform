@@ -365,6 +365,52 @@ export async function erasedValueAt(
   return latest;
 }
 
+/**
+ * `erasedValueAt` for many values at once (M12-04: a restore asks it per batch): value -> when it was last erased. A value
+ * never erased is absent.
+ */
+export async function erasedValuesAt(
+  tx: TenantTx,
+  keys: FingerprintKeys,
+  kind: FingerprintKind,
+  normalized: readonly string[],
+): Promise<Map<string, Date>> {
+  const latest = new Map<string, Date>();
+  for (const v of keys.versions) {
+    const key = keys.forTenant(tx.tenantId, v);
+    let open = [...new Set(normalized)];
+    for (let n = 1; open.length > 0; n++) {
+      const byPrint = new Map(open.map((x) => [fingerprint(key, kind, nth(x, n)).toString('hex'), x]));
+      const r = await sql<{ print: string; erased_at: Date }>`
+        select encode(f.fingerprint, 'hex') as print, l.erased_at
+          from platform.erasure_fingerprint f
+          join platform.erasure_ledger l on l.id = f.ledger_id
+         where f.kind = ${kind} and f.key_version = ${v}
+           and f.fingerprint in (select decode(x, 'hex') from unnest(${[...byPrint.keys()]}::text[]) x)`.execute(
+        tx.db,
+      );
+      open = [];
+      for (const row of r.rows) {
+        const value = byPrint.get(row.print) as string;
+        const so = latest.get(value);
+        if (so === undefined || row.erased_at > so) latest.set(value, row.erased_at);
+        open.push(value);
+      }
+    }
+  }
+  return latest;
+}
+
+/** Whether the caller's tenant holds any fingerprint (never how many: one row is not one person). */
+export async function hasErasedValues(tx: TenantTx): Promise<boolean> {
+  const r = await tx.db
+    .selectFrom('platform.erasure_fingerprint')
+    .select('ledger_id')
+    .limit(1)
+    .executeTakeFirst();
+  return r !== undefined;
+}
+
 async function addFingerprints(
   tx: TenantTx,
   keys: FingerprintKeys,
