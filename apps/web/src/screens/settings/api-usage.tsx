@@ -38,6 +38,7 @@ import {
   type UsageDay,
   WINDOWS,
 } from './api-usage-rules';
+import { ClientPanel } from './clients-panel';
 import { SettingsPage } from './frame';
 import { useServiceClients } from './webhooks-data';
 import { Fact, Note, QUIET } from './webhooks-parts';
@@ -106,10 +107,10 @@ function ClientList() {
   );
   return (
     <SettingsPage
-      title={t('settings.apiUsage.title', 'API usage')}
+      title={t('settings.apiUsage.title', 'API clients')}
       description={t(
         'settings.apiUsage.description',
-        'How each service client used the API: how many calls, which ones failed and why, and whether it still uses parts that are being retired.',
+        'How each service client used the API: how many calls, which ones failed and why, and whether it still uses parts that are being retired. Your platform operator registers a client and gives it a key or a role, together with your administrator.',
       )}
       {...(query.status === 'success' ? { count: rows.length } : {})}
     >
@@ -130,7 +131,7 @@ function ClientList() {
         }
       >
         <DataTable
-          aria-label={t('settings.apiUsage.title', 'API usage')}
+          aria-label={t('settings.apiUsage.title', 'API clients')}
           columns={columns}
           data={rows}
           getRowId={(r) => r.id}
@@ -272,6 +273,7 @@ function ClientUsage({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadi
         </>
       }
     >
+      {client ? <ClientPanel client={client} headingRef={headingRef} /> : null}
       {client?.status === 'disabled' ? (
         <Note
           tone="info"

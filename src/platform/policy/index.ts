@@ -69,6 +69,7 @@ export {
   type RoleDecision,
   removePermissionFromRole,
   replaceAssignments,
+  roleMarks,
   takeAwayDecision,
   wouldRemoveLastAdmin,
 } from './roles.ts';
