@@ -18,7 +18,12 @@ import { createFiles } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
-import { connectMetaPage, createPageResolver, type PageDeps } from '../src/platform/leadads/connection.ts';
+import {
+  connectMetaPage,
+  createPageResolver,
+  type PageDeps,
+  removeMetaPage,
+} from '../src/platform/leadads/connection.ts';
 import { GRAPH_BASE_URL } from '../src/platform/leadads/graph.ts';
 import { createLogger } from '../src/platform/log/index.ts';
 import { GALLABOX_BASE_URL } from '../src/platform/messaging/gallabox.ts';
@@ -26,6 +31,7 @@ import {
   type ConnectDeps,
   connectGallaboxStored,
   listSettingsTemplates,
+  removeConnection,
   setConnectionPaused,
   setLocationConnection,
   setTemplatePlatformCategory,
@@ -33,8 +39,9 @@ import {
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import { confirmGap, connectTarget } from '../src/platform/restore/connect-target.ts';
 import { cancelMove, moveTenant } from '../src/platform/restore/index.ts';
-import { prepareKeys, releaseConnections } from '../src/platform/restore/release-connections.ts';
+import { holdTarget, prepareKeys, releaseConnections } from '../src/platform/restore/release-connections.ts';
 import type { SecretRef } from '../src/platform/secrets/index.ts';
+import { GAP_STARTED, recordGap } from '../src/platform/tenancy/connection-gap.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
@@ -47,7 +54,16 @@ import { FAKE_APP_ID, FAKE_TOKEN, FAKE_VERSION, MetaGraphFake } from './support/
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
 const clock = new TestClock('2026-12-23T06:00:00Z');
-const logger = createLogger({ clock, destination: { write: () => true } as never });
+const logged: string[] = [];
+const logger = createLogger({
+  clock,
+  destination: {
+    write: (line: string) => {
+      logged.push(line);
+      return true;
+    },
+  } as never,
+});
 const catalogue = platformPermissions();
 
 /** A secret store a test can stop at one call. */
@@ -212,8 +228,8 @@ async function clinic(): Promise<Clinic> {
   await drain();
   return { tenantId, memberId: m.membershipId, wa, channelId, page, pageId, formId, ...ids };
 }
-/** a lead as Meta holds it and as the old clinic stored it; `made` = with its Inquiry */
-async function lead(c: Clinic, o: { made: boolean; processed?: boolean }): Promise<string> {
+/** a lead as Meta holds it, made now */
+async function seeded(c: Clinic): Promise<string> {
   const leadId = `9${String(++seq).padStart(9, '0')}`;
   meta.harness(undefined as never).seedLead({
     leadId,
@@ -229,6 +245,11 @@ async function lead(c: Clinic, o: { made: boolean; processed?: boolean }): Promi
     ],
     consents: [],
   });
+  return leadId;
+}
+/** a lead as Meta holds it and as the old clinic stored it; `made` = with its Inquiry */
+async function lead(c: Clinic, o: { made: boolean; processed?: boolean }): Promise<string> {
+  const leadId = await seeded(c);
   await t.db.withTenant(c.tenantId, async (tx) => {
     const r = await tx.db
       .selectFrom('inbound.route')
@@ -320,8 +341,8 @@ const prepare = (c: Clinic, to: string, keys = keysOf(c), confirm = true) =>
 const release = (
   c: Clinic,
   to: string,
-  o: { side?: 'source' | 'target'; leave?: string[]; dry?: boolean } = {},
-) => releaseConnections(deps, { ...step(c, to, !o.dry), side: o.side ?? 'source', leave: o.leave ?? [] });
+  o: { side?: 'source' | 'target'; giveUp?: string[]; dry?: boolean } = {},
+) => releaseConnections(deps, { ...step(c, to, !o.dry), side: o.side ?? 'source', giveUp: o.giveUp ?? [] });
 const connect = (c: Clinic, to: string, o: { leave?: string[]; dry?: boolean } = {}) =>
   connectTarget(deps, { ...step(c, to, !o.dry), leave: o.leave ?? [] });
 const confirm = (c: Clinic, to: string) => confirmGap(deps, step(c, to));
@@ -463,10 +484,18 @@ describe('the way through', () => {
         },
       ],
       pages: [
-        { id: c.page, outcome: 'connected', leads: { marked: 1, leftToSweep: 1, maybeErased: 1, lost: [] } },
+        { id: c.page, outcome: 'connected', leads: { marked: 1, toSweep: 2, maybeErased: 1, notComing: [] } },
       ],
     });
     expect(await activeRoutes(to)).toEqual([c.pageId, c.channelId].sort());
+    // what M12-02c looks for: an active sending connection for each Location the old number sent for
+    expect(
+      await rows(
+        `select l.location_id as location, c.id, c.status from inbound.connection_location l
+           join inbound.whatsapp_connection c on c.id = l.connection_id and c.tenant_id = l.tenant_id where l.tenant_id = $1`,
+        [to],
+      ),
+    ).toEqual([{ location: c.locationId, id: r.whatsapp[0]?.connectionId, status: 'active' }]);
     expect(await strays(to)).toEqual([]);
     expect(
       await rows(
@@ -496,7 +525,34 @@ describe('the way through', () => {
 
     expect(await codeOf(open(to))).toBe('connection_gap_open');
     await confirm(c, to);
+    // one row per command in the new tenant, with who and how it ended, also for a refused one; none in the third clinic
+    const steps = await rows(
+      "select data from platform.audit_log where action = 'tenant.connection_step' and tenant_id = $1 order by id",
+      [to],
+    );
+    expect(steps.map((x) => `${x.data.step} ${x.data.result}`)).toEqual([
+      'prepare-keys done',
+      'connect-target refused',
+      'release-connections done',
+      'confirm-gap refused',
+      'connect-target done',
+      'connect-target done',
+      'release-connections done',
+      'confirm-gap done',
+    ]);
+    expect(steps[1]?.data).toMatchObject({ code: 'nothing_released', ...OPS });
+    expect(steps[2]?.data).toMatchObject({ ids: [c.wa, c.page], outcomes: ['released', 'released'] });
+    expect(steps[4]?.data).toMatchObject({ n_lead_marks: 1, n_leads_to_sweep: 2, n_leads_not_coming: 0 });
     expect(await outside(other.tenantId)).toBe(third);
+    // no key and no token in a log line, an audit row or a request row
+    const written = [
+      ...logged,
+      ...(await rows('select data::text as x from platform.audit_log')).map((x) => x.x),
+      ...(await rows('select r::text as x from inbound.connection_request r')).map((x) => x.x),
+      ...(await rows('select r::text as x from inbound.meta_page_request r')).map((x) => x.x),
+    ].join('\n');
+    expect(written).toContain(OPS.ticket);
+    for (const key of [FAKE_KEY, FAKE_SECRET, FAKE_TOKEN]) expect(written).not.toContain(key);
     await open(to);
     for (let h = 0; h < 3; h++) {
       await drain();
@@ -521,8 +577,8 @@ describe('the way through', () => {
     const to = await moved(c);
     serve(c);
     await prepare(c, to, { ...keysOf(c), pages: [] });
-    expect(await codeOf(release(c, to, { leave: [uuidv7()] }))).toBe('unknown_connection');
-    await release(c, to, { leave: [c.page] });
+    expect(await codeOf(release(c, to, { giveUp: [uuidv7()] }))).toBe('unknown_connection');
+    await release(c, to, { giveUp: [c.page] });
     const r = await connect(c, to);
     expect(r).toMatchObject({ complete: true, left: [c.page], pages: [] });
     expect(await activeRoutes(to)).toEqual([c.channelId]);
@@ -556,6 +612,8 @@ describe('refused before anything is released', () => {
     serve(c);
     const before = await outside(c.tenantId);
     const gone = deletes();
+    // nobody ran the release: opened now, the new tenant could never get the number
+    expect(await codeOf(open(to))).toBe('connections_not_released');
 
     // the load is not finished: the old clinic's runs and messages may not have been ended
     await root.query('set session_replication_role = replica');
@@ -596,6 +654,88 @@ describe('refused before anything is released', () => {
     expect(await codeOf(release(c, to))).toBe('move_cancelled');
     expect(await outside(c.tenantId)).toBe(before);
     expect(deletes()).toBe(gone);
+  }, 60_000);
+});
+
+describe('the new tenant opens only on a recorded fact', () => {
+  /** the real database, with something that happens right before the n-th transaction of one kind */
+  const rightBefore = (kind: 'withTenant' | 'withProvisioner', n: number, act: () => Promise<unknown>) => {
+    let left = n;
+    return new Proxy(t.db, {
+      get: (db, key) => {
+        const real = Reflect.get(db, key) as unknown;
+        if (typeof real !== 'function') return real;
+        if (key !== kind) return real.bind(db);
+        return async (...args: unknown[]) => {
+          if (--left === 0) await act();
+          return real.apply(db, args);
+        };
+      },
+    });
+  };
+
+  it('an old clinic without a number and a Page: the release records that, and only then it opens', async () => {
+    const c = await clinic();
+    await removeConnection(deps.whatsapp as ConnectDeps, c.tenantId, c.wa);
+    await removeMetaPage(deps.pages as PageDeps, c.tenantId, c.page);
+    const to = await moved(c);
+    expect(await release(c, to, { dry: true })).toMatchObject({ connections: [], gapStartedAt: null });
+    expect(await codeOf(open(to))).toBe('connections_not_released');
+    expect(await release(c, to)).toMatchObject({ complete: true, connections: [], gapStartedAt: null });
+    expect(await codeOf(open(to))).toBe('ok');
+  }, 60_000);
+
+  it('everything given up by name: it opens without a confirmation; a release that starts while it opens is refused, and nothing is taken', async () => {
+    const c = await clinic();
+    const to = await moved(c);
+    serve(c);
+    const real = (deps.whatsapp as ConnectDeps).openChannel;
+    (deps.whatsapp as ConnectDeps).openChannel = (ref, at) => ({
+      ...real(ref, at),
+      removeWebhook: async () => {
+        throw new Error('provider down (injected)');
+      },
+    });
+    try {
+      expect(await release(c, to, { giveUp: [c.wa] }).catch((e) => e.code)).toBe('keys_missing'); // the Page is not given up
+      expect(await release(c, to, { giveUp: [c.wa, c.page] })).toMatchObject({ complete: false });
+    } finally {
+      (deps.whatsapp as ConnectDeps).openChannel = real;
+    }
+    const held = await outside(c.tenantId);
+    const gone = deletes();
+    let raced: string | undefined;
+    // between the look at the gap and the write of the tenant row
+    const db = rightBefore('withProvisioner', 1, async () => {
+      raced = await codeOf(release(c, to, { giveUp: [c.wa, c.page] }));
+    });
+    expect(await codeOf(endMaintenance(db, command(to)))).toBe('ok');
+    expect(raced).toBe('opening_begun');
+    expect(await outside(c.tenantId)).toBe(held);
+    expect(deletes()).toBe(gone);
+  }, 60_000);
+
+  it('a release that starts after the first look and before the lock: the opening is refused', async () => {
+    const c = await clinic();
+    await removeConnection(deps.whatsapp as ConnectDeps, c.tenantId, c.wa);
+    await removeMetaPage(deps.pages as PageDeps, c.tenantId, c.page);
+    const to = await moved(c);
+    await release(c, to); // recorded: nothing to release
+    serve(c);
+    // the start row as a release writes it, in its own transaction. (No way of the platform gives the closed clinic a number again.)
+    const db = rightBefore('withTenant', 4, () =>
+      t.db.withTenant(to, async (tx) => {
+        await holdTarget(tx, c.tenantId);
+        await recordGap(
+          tx,
+          GAP_STARTED,
+          { ...OPS, source: c.tenantId, at: clock.now(), correlationId: uuidv7() },
+          { whatsapp: [uuidv7()], pages: [], paused: [], left: [] },
+        );
+      }),
+    );
+    expect(await codeOf(endMaintenance(db, command(to)))).toBe('connection_gap_open');
+    expect(await codeOf(open(to))).toBe('connection_gap_open');
   }, 60_000);
 });
 
@@ -699,6 +839,77 @@ describe('stopped, failed or run twice', () => {
     expect(gallabox.webhooks.size).toBe(hooks + 1);
   }, 60_000);
 
+  it('connect-target: stopped after the number was connected and before the request was ended, and after the Page was claimed and before Meta was told: both are finished, once', async () => {
+    const c = await clinic();
+    const to = await moved(c);
+    serve(c);
+    await prepare(c, to);
+    await release(c, to);
+    const refIn = async (table: string) =>
+      (
+        await rows(`select secret_ref as r from ${table} where tenant_id = $1 and status = 'pending'`, [to])
+      )[0]?.r;
+    const wa = await connectGallaboxStored(deps.whatsapp as ConnectDeps, to, {
+      secretRef: await refIn('inbound.connection_request'),
+      accountId: FAKE_ACCOUNT,
+      channelId: c.channelId,
+      displayPhone: '+971 4 000 1205',
+    });
+    const token = await refIn('inbound.meta_page_request');
+    const page = await t.db.withConnector(to, async (tx) => {
+      const routeId = await connectRoute(tx, 'meta_leadgen', c.pageId);
+      const row = await tx.db
+        .insertInto('inbound.meta_page_connection')
+        .values({
+          route_id: routeId,
+          page_id: c.pageId,
+          page_name: 'Synthetic Page',
+          secret_ref: token,
+          connected_at: clock.now(),
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return row.id;
+    });
+    const channel = (deps.pages as PageDeps).openChannel(token);
+    expect(await channel.pageSubscribed(c.pageId)).toBe(false);
+    const hooks = gallabox.webhooks.size;
+    expect(await connect(c, to)).toMatchObject({
+      complete: true,
+      whatsapp: [{ outcome: 'connected', connectionId: wa.id, locations: 1 }],
+      pages: [{ outcome: 'connected', connectionId: page }],
+    });
+    expect(gallabox.webhooks.size).toBe(hooks);
+    expect(await channel.pageSubscribed(c.pageId)).toBe(true);
+    expect(await strays(to)).toEqual([]);
+    expect(
+      await rows(
+        "select count(*)::int as n from platform.work_item where tenant_id = $1 and kind = 'inbound.sweep_leads' and state = 'ready'",
+        [to],
+      ),
+    ).toEqual([{ n: 1 }]);
+    for (const table of ['inbound.connection_request', 'inbound.meta_page_request'])
+      expect(await refIn(table), table).toBeUndefined();
+  }, 60_000);
+
+  it('a Page another tenant claims after the release: leads made before its own connect never reach it', async () => {
+    const c = await clinic();
+    const old = await lead(c, { made: true });
+    const to = await moved(c);
+    serve(c);
+    await release(c, to, { giveUp: [c.wa, c.page] });
+    clock.advance(HOUR);
+    const inGap = await seeded(c);
+    const { tenantId: taker } = await makeTenant(t.db, `Page taker ${++seq}`, 'AE');
+    clock.advance(HOUR);
+    await connectPage(taker, c.pageId);
+    clock.advance(HOUR);
+    const theirs = await seeded(c);
+    await drain();
+    expect((await inbox(taker)).map((x) => x.id)).toEqual([theirs]);
+    expect([old, inGap]).not.toContain(theirs);
+  }, 60_000);
+
   it('a number another tenant took meanwhile is refused as unavailable and that tenant keeps it; after 48 hours leads that nothing brings are listed', async () => {
     const c = await clinic();
     await lead(c, { made: false, processed: false });
@@ -712,7 +923,7 @@ describe('stopped, failed or run twice', () => {
     clock.advance(50 * HOUR);
     const r = await connect(c, to);
     expect(r).toMatchObject({ complete: false, whatsapp: [{ outcome: 'channel_unavailable' }] });
-    expect(r.pages[0]?.leads?.lost).toHaveLength(1);
+    expect(r.pages[0]?.leads?.notComing).toHaveLength(1);
     expect(r.openBefore.getTime()).toBeLessThan(clock.now().getTime());
     expect(await outside(taker)).toBe(theirs);
     expect(await strays(to)).toEqual([]);
@@ -727,10 +938,14 @@ describe('after a cancelled move', () => {
     await prepare(c, to);
     await release(c, to);
     await connect(c, to);
-    await cancelMove(
-      { db: t.db, clock },
-      { fromTenantId: c.tenantId, toTenantId: to, confirm: true, ...OPS },
-    );
+    clock.advance(HOUR);
+    const inGap = await seeded(c);
+    expect(
+      await cancelMove(
+        { db: t.db, clock },
+        { fromTenantId: c.tenantId, toTenantId: to, confirm: true, ...OPS },
+      ),
+    ).toMatchObject({ releaseStarted: true });
     expect(await codeOf(connect(c, to))).toBe('move_cancelled');
     expect(await release(c, to, { side: 'target' })).toMatchObject({ complete: true });
     expect(await activeRoutes(to)).toEqual([]);
@@ -739,6 +954,8 @@ describe('after a cancelled move', () => {
     await connectPage(c.tenantId, c.pageId);
     expect(await activeRoutes(c.tenantId)).toEqual([c.pageId, c.channelId].sort());
     expect(await codeOf(open(c.tenantId))).toBe('ok');
+    await drain();
+    expect((await inbox(c.tenantId)).map((x) => x.id)).toContain(inGap); // one clinic: its sweep looks back over the move
   }, 60_000);
 });
 
@@ -770,7 +987,10 @@ describe('the Unite connection', () => {
     secrets.stopPut = true; // between the row and the value
     await expect(run([key])).rejects.toThrow('stopped');
     const done = [{ id, connection: 'connected', locations: [{ id: c.locationId, outcome: 'bound' }] }];
-    expect(await run([key], true)).toEqual(done);
+    // the row is there and names nothing: not "connected", and the next keys are stored without --new-keys
+    expect(await run([], false, false)).toMatchObject([{ connection: 'keys_needed' }]);
+    expect(await run([])).toMatchObject([{ connection: 'keys_needed' }]);
+    expect(await run([key])).toEqual(done);
     expect(await refOf()).not.toBe(oldRef);
     expect(JSON.parse(await secrets.reveal(await refOf()))).toEqual({ app_id: 'a', app_key: 'new' });
     expect(await run([])).toMatchObject([

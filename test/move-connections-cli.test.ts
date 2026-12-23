@@ -10,7 +10,9 @@ import { createConnection } from '../src/modules/integration/connections.ts';
 import { registerUniteKinds } from '../src/modules/integration/index.ts';
 import { systemClock as clock } from '../src/platform/clock/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { connectRoute, disconnectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { GAP_ENDED, GAP_STARTED, recordGap } from '../src/platform/tenancy/connection-gap.ts';
 import { startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { claimMoveTarget, markMovedOut, moveMarkOf } from '../src/platform/tenancy/moved-out.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
@@ -24,9 +26,9 @@ let from: string;
 let to: string;
 let connectionId: string;
 
-const run = (args: string[], input?: string) =>
+const run = (args: string[], input?: string, tool = 'move-connections') =>
   new Promise<{ code: number; out: string }>((done) => {
-    const p = spawn(process.execPath, ['tools/ops/move-connections.ts', ...args], {
+    const p = spawn(process.execPath, [`tools/ops/${tool}.ts`, ...args], {
       env: {
         PATH: process.env.PATH ?? '',
         NODE_ENV: 'test',
@@ -129,5 +131,83 @@ describe('move-connections, as an operator runs it', () => {
     const again = await run(['connect-unite', ...who(), '--confirm']);
     expect(again.code, again.out).toBe(0);
     for (const r of [...refused, dry, missing, done, again]) expect(r.out).not.toContain(KEY);
+  }, 120_000);
+
+  it('prints the gap with its start and end; the opening names the leads that do not come, by its own 48 hours, and is refused until the gap is confirmed', async () => {
+    const now = clock.now().getTime();
+    const at = (hours: number) => new Date(now + hours * 3_600_000);
+    const pageId = '1770099';
+    const page = async (tenantId: string, status: 'active' | 'removed') =>
+      t.db.withConnector(tenantId, async (tx) => {
+        const routeId = await connectRoute(tx, 'meta_leadgen', pageId);
+        const c = await tx.db
+          .insertInto('inbound.meta_page_connection')
+          .values({
+            route_id: routeId,
+            page_id: pageId,
+            page_name: 'Synthetic Page',
+            secret_ref: `synthetic-${status}`,
+            connected_at: at(-90),
+          })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+        if (status === 'removed') {
+          await disconnectRoute(tx, routeId, clock);
+          await tx.db
+            .updateTable('inbound.meta_page_connection')
+            .set({ status, removed_at: clock.now() })
+            .where('id', '=', c.id)
+            .execute();
+        }
+        return { id: c.id, routeId };
+      });
+    const old = await page(from, 'removed');
+    await page(to, 'active');
+    // received by the old clinic, never processed: one is young, one was made 50 hours ago and arrived late, one is a week old
+    const lead = (madeAt: Date, receivedAt: Date) =>
+      t.db.withTenant(from, (tx) =>
+        storeInboxEntry(tx, {
+          routeId: old.routeId,
+          system: 'meta_leadgen',
+          vendorEventId: uuidv7(),
+          eventType: 'leadgen',
+          payload: { created_time: Math.floor(madeAt.getTime() / 1000) },
+          receivedAt,
+        }),
+      );
+    const young = await lead(at(-5), at(-5));
+    const late = await lead(at(-50), at(-40));
+    const week = await lead(at(-170), at(-170));
+    const opening = ['end-maintenance', '--tenant', to, '--reason', 'move', '--operator', OPS.operator];
+    const open = (...more: string[]) =>
+      run([...opening, '--ticket', OPS.ticket, ...more], undefined, 'tenant-lifecycle');
+
+    const early = await open('--confirm');
+    expect(early.code, early.out).toBe(2);
+    expect(early.out).toContain('Refused (connections_not_released)');
+    const fact = (
+      action: Parameters<typeof recordGap>[1],
+      when: Date,
+      data: Parameters<typeof recordGap>[3],
+    ) =>
+      t.db.withTenant(to, (tx) =>
+        recordGap(tx, action, { ...OPS, source: from, at: when, correlationId: uuidv7() }, data),
+      );
+    await fact(GAP_STARTED, at(-3), { whatsapp: [], pages: [old.id], paused: [], left: [] });
+    expect((await open()).out).toContain('Refused (connection_gap_open)');
+    await fact(GAP_ENDED, at(-2), { n_released: 1 });
+    const confirmed = await run(['confirm-gap', ...who(), '--confirm']);
+    expect(confirmed.code, confirmed.out).toBe(0);
+    expect(confirmed.out).toContain(`gap: ${at(-3).toISOString()} to ${at(-2).toISOString()}`);
+    expect(confirmed.out).toContain(`Open the new tenant before ${at(45).toISOString()}`);
+
+    for (const r of [await open(), await open('--confirm')]) {
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).toContain('leads not in the new tenant yet: 1.');
+      expect(r.out).toContain('WARNING: 2 lead(s) of the old clinic are NOT in the new tenant');
+      expect(r.out).toContain(late.id);
+      expect(r.out).toContain(week.id);
+      expect(r.out).not.toContain(young.id);
+    }
   }, 120_000);
 });
