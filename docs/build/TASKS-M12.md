@@ -787,7 +787,7 @@ How it works:
   (1) no export (of a move, an ordinary one, an offboarding) holds what the job still has to delete in these two tables: rows from before the erasure whose number was the person's alone and is used by nobody
   since. Like every row an export source leaves out, they are not counted.
   The numbers are worked out once for each page. With 5,000 erasures and 20,000 numbers a page took up to 22 s before (a database without statistics) and 0.1 s now.
-  Known limit, from before this task: WhatsApp still writes some Mexican mobiles with an extra 1 (`521...`), which is not the number a Contact holds. Neither the job nor this filter finds such a row. (E "no export holds the number any more".) (2) `export-for-move` and `move`, dry run too, refuse `erasure_unfinished` until the job is done: open the old clinic, wait, close it,
+  Known limit, from before this task: WhatsApp still writes some Mexican mobiles with an extra 1 (`521...`), which is not the number a Contact holds. Neither the job nor this filter finds such a row. Follow-up M12-02f-F2. (E "no export holds the number any more".) (2) `export-for-move` and `move`, dry run too, refuse `erasure_unfinished` until the job is done: open the old clinic, wait, close it,
   export again. The move asks before the old clinic is marked, never after. (E "a move is refused before the old clinic is closed", and the route test above, which lets the real job run.) A job that failed for good refuses too.
   **What is left:** in a clinic that is offboarded without a move the held job never runs, so the number stays in its database, not in its export, until the clinic is deleted. No other job finishes an erasure: search
   rows, raw and queued messages, notes and links are cleared in the request itself. Whether the job may run in maintenance is owner item 20.
@@ -798,6 +798,13 @@ How it works:
   Not added to the refusal of rule (2): a partner whose endpoint is down would hold up the clinic's move for days, it would need a way to accept, and it would miss programs that only read the feed.
 - **Follow-up M12-02f-F1, open, due before the first real move of a clinic with partners' programs:** the move's report lists the programs of the old clinic with their undelivered erasures (ids and counts only), and the
   offboarding of a moved clinic asks the operator to confirm that each was told. To decide there: also write `erased` entries into the new clinic's feed for the copied erasures.
+- **Follow-up M12-02f-F2, open, due before the first clinic in Mexico, Brazil or Argentina (or another country where WhatsApp's id is not the dialled number):** one person, two spellings of the number.
+  - Criterion: the deletion job, the export filter and the match of an incoming message (also of a person who was erased) find the same person, whichever of the two spellings WhatsApp sends and the Contact holds; one test per country.
+  - What Meta says (read 2026-12-23, `developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages`): for Brazil and Mexico the Cloud API may change "the extra added prefix" of a number,
+    which is "not considered a bug", and the `wa_id` of an answer may differ from the number that was sent. The page does not say which digits, and does not name Argentina.
+  - The digits, from providers' help pages and not from Meta: Mexico, a 1 after 52; Brazil, the ninth digit (a 9 after the area code) missing in some ids. Argentina (a 9 after 54) is named by one provider only as a country to check: not confirmed.
+  - What our own number check does (measured): `+521...` is refused as not valid. The Brazilian number with and without the ninth digit, and the Argentine one with and without the 9, are valid and stay two different numbers.
+  - To decide there: the pairs per country belong in the locale component, once. A Brazilian or Argentine number without the extra digit can also be a landline of somebody else, so a pair may not join two people without a further look.
 - **`read-unite` looks at the old clinic before its write, not after it.** A look after the write would find an erasure but not undo it: the person made from Unite has a new id,
   which no ledger entry names. It is not needed: the list stands still (the point above).
 - **No erasure key configured** (found in the review): the Unite sync and the lead intake skipped the check without a word. Now a clinic that erased somebody holds: a lead, a website form
