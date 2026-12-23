@@ -282,12 +282,27 @@ describe('a write that is open when maintenance begins', () => {
 
 // ====================================================================================================================
 describe('a command that waited too long', () => {
+  it('a write that ends between the two tries costs the operator nothing: the second try succeeds', async () => {
+    const a = await world('second-try');
+    const holder = await t.raw('postgres');
+    await holder.query('begin');
+    await holder.query(LOCK, [lifecycleKey(a.tenantId)]);
+    const start = startMaintenance(t.db, input(a.tenantId));
+    await someoneWaits('advisory');
+    await new Promise((resolve) => setTimeout(resolve, 2500)); // the first try has given up after 2 s, the second begins after 3 s
+    await holder.query('rollback');
+    await start;
+    expect((await tenantRow(a.tenantId)).mode).toBe('maintenance');
+  });
+
   it('end-maintenance, second half: it says that the opening has begun, and the same command finishes it', async () => {
     const a = await world('half');
     await startMaintenance(t.db, input(a.tenantId));
     const holder = await t.raw('postgres');
     const db = around('withProvisioner', {
       before: async () => {
+        // the provisioning role also reads before the first half: hold the lock only once that half is written
+        if ((await auditsOf(a.tenantId, 'tenant.reopening')) === 0) return;
         await holder.query('rollback');
         await holder.query('begin');
         await holder.query(LOCK, [lifecycleKey(a.tenantId)]);
