@@ -8,6 +8,7 @@ import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { platformExportSources } from '../export/sources.ts';
 import { isUuid } from '../ids.ts';
+import { findPack, getLocationLocale, insertSeededLocale } from '../locale/index.ts';
 import { PROGRAM_ROLE_NAMES } from '../policy/index.ts';
 import { bookingDetailSinks, listingLostTypes, listingWithoutSlot } from './booking-sinks.ts';
 import {
@@ -23,6 +24,35 @@ import { settingsSinks } from './settings-sinks.ts';
 const src = (entity: string) => sourceOf(platformExportSources, entity);
 const LOCATION = 'platform.location';
 const MEMBERSHIP = 'iam.membership';
+
+/**
+ * M12-02c: without a settings row (language, holidays, business hours) no message about a visit can be sent. An export of format 1 to 4 does not hold
+ * it, so a Location this load brings starts with the pack of its country, as a new one does (src/platform/tenancy/locations.ts). When the export
+ * holds the clinic's own row, nothing is written here: `location_locales` loads it, and what the clinic chose wins (M12-06a).
+ */
+function locationSink(): RestoreSink {
+  const base = tableSink(src('locations'), { stage: 0, uniqueBy: ['name'] });
+  const among = async (tx: TenantTx, ids: string[]) =>
+    ids.length === 0
+      ? []
+      : tx.db.selectFrom(LOCATION).select(['id', 'country_code']).where('id', 'in', ids).execute();
+  return {
+    ...base,
+    async load(tx, rows, ctx) {
+      const ids = rows.map((r) => String(r.id));
+      const before = new Set((await among(tx, ids)).map((l) => l.id));
+      const result = await base.load(tx, rows, ctx);
+      const own = new Set((ctx.exportRows.get('location_locales') ?? []).map((l) => String(l.location_id)));
+      for (const l of await among(tx, ids)) {
+        const pack = before.has(l.id) || own.has(l.id) ? undefined : findPack(l.country_code);
+        // settings that outlived their Location stay as they are
+        if (pack && !(await getLocationLocale(tx.db, l.id)))
+          await insertSeededLocale(tx.db, l.id, pack, { now: () => ctx.now });
+      }
+      return result;
+    },
+  };
+}
 
 /**
  * The audit history (PADR-030; M11-13): append-only. Rows are only ever inserted by this path, never updated or deleted.
@@ -311,7 +341,7 @@ const bookingExternalLinkSink = tableSink(src('booking_external_links'), {
 });
 
 export const platformRestoreSinks: readonly RestoreSink[] = [
-  tableSink(src('locations'), { stage: 0, uniqueBy: ['name'] }),
+  locationSink(),
   tableSink(src('custom_field_definitions'), { stage: 0, uniqueBy: ['entity_type', 'key'] }),
   // a role whose name (or the one system role, "Tenant admin") already exists in the target stays the target's own; the
   // source role's permissions then have no role and are counted as missing references, never attached to another role

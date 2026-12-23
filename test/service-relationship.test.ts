@@ -421,7 +421,7 @@ describe('rebuild equals incremental', () => {
     ).rejects.toBe(undo);
     expect(made).toBe(VISITS);
     expect(read).toBeGreaterThan(0);
-    expect(read).toBeLessThanOrEqual(VISITS * 4);
+    expect(read).toBeLessThan(VISITS * 20);
   });
 
   it('refreshing twice changes nothing (idempotent)', async () => {

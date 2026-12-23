@@ -59,7 +59,7 @@ import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { goodBody } from './support/hosted-form-rig.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease } from './support/move.ts';
+import { nothingToRelease, remindersDone } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
@@ -572,6 +572,7 @@ describe('a move', () => {
     const before = await everything(to);
     const changes = await count('inquiry.stage_change', to);
     await nothingToRelease(t.db, clock, to);
+    await remindersDone(t.db, clock, to);
     await endMaintenance(t.db, command(to));
     await drain();
     clock.advance(2 * HOUR);
@@ -652,6 +653,7 @@ describe('a move', () => {
       intake: createLeadIntake({ clock, keys: KEYS }),
     };
     await nothingToRelease(t.db, clock, to);
+    await remindersDone(t.db, clock, to);
     await endMaintenance(t.db, command(to));
     const sweep = (leadId: string) =>
       t.db.withTenant(to, async (tx) => {
@@ -745,6 +747,7 @@ describe('a move', () => {
       // the old clinic's number and Page are asked about first, then the entries
       expect(await code(endMaintenance(t.db, command(to)))).toBe('connections_not_released');
       await nothingToRelease(t.db, clock, to);
+      await remindersDone(t.db, clock, to);
       expect(await code(endMaintenance(t.db, command(to)))).toBe('entries_left_behind');
       expect(await moveMarkOf(t.db, to)).toMatchObject({ mode: 'maintenance' });
       await endMaintenance(t.db, { ...command(to), acceptEntriesLeft: true });
@@ -826,7 +829,10 @@ describe('a move', () => {
     const accepted = { status: 202, readable: true };
     const entries = (tenantId: string) =>
       count('inbound.inbox', tenantId, "system = 'hosted_form' and not processed");
-    const open = (tenantId: string) => endMaintenance(t.db, command(tenantId));
+    const open = async (tenantId: string) => {
+      await remindersDone(t.db, clock, tenantId);
+      return endMaintenance(t.db, command(tenantId));
+    };
 
     it('ordinary maintenance: accepted and held. During the move: refused like an unknown key and nothing is stored in either clinic. Cancelled: the old clinic takes entries again, the sealed one never', async () => {
       const c = await clinic('form-cancel');
@@ -864,6 +870,7 @@ describe('a move', () => {
       await move(c, exportId, to);
       expect(await post(c.formKey)).toMatchObject(refused);
       await nothingToRelease(t.db, clock, to);
+      await remindersDone(t.db, clock, to);
       await open(to);
       expect(await post(c.formKey)).toMatchObject(accepted);
       await enter(to);

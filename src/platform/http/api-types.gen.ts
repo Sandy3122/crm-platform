@@ -6849,7 +6849,7 @@ export interface components {
             opted_out?: boolean;
             /** @description The thread is open and its last message (by arrival, not by the person's send time) is from the person, or is a staff reply whose send failed or expired. */
             needs_reply?: boolean;
-            /** @description The Contact's name, in lists only; omitted without `contacts.view` in the Contact's Location, when the thread has no Contact, and on the read of one conversation (follow `contact_id`). */
+            /** @description The Contact's name, in lists only; omitted without `contacts.view` in the Contact's Location, when the thread has no Contact, and on the read of one conversation (follow `contact_id`). It can change with the Contact: a rename gives the conversation no entry in the change feed. Do not save it; take the name from the Contact. */
             contact_display_name?: string;
             /** @description The click-to-WhatsApp ad's headline, on the read of one conversation only; omitted without `conversations.manage` in the thread's Location or when there is none. */
             referral_headline?: string;

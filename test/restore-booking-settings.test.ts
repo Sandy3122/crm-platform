@@ -160,6 +160,15 @@ async function moved(s: World, e: Taken, label: string) {
   await normal(to);
   return { to, report, own };
 }
+async function asFormat4(s: World): Promise<Taken> {
+  const e = await takeExport(s);
+  await resignManifest(s.tenantId, e.id, (m) => ({
+    ...m,
+    format_version: 4,
+    files: m.files.filter((f) => !NEW.includes(f.entity)),
+  }));
+  return e;
+}
 const rows = async (table: string, tenantId: string, without: string[] = []) =>
   (
     await root.query(
@@ -907,6 +916,47 @@ describe('settings: what is live wins, and nothing gets looser', () => {
     expect(live.attention.sign_in_policy_differs?.count).toBe(1);
   }, 60_000);
 
+  it("a Location's own language, holidays and hours win over those of its country, in place and in a move; an export without them gets those of the country", async () => {
+    const LOCALE = 'platform.location_locale';
+    const s = await world('locale');
+    await everyEntity(s);
+    const loc = await idOf('platform.location', s.tenantId);
+    // what the clinic chose; the country has another value
+    await root.query(
+      `update ${LOCALE} set settings = settings || '{"synthetic_choice": "own"}'::jsonb, pack_version = 77 where tenant_id = $1 and location_id = $2`,
+      [s.tenantId, loc],
+    );
+    const own = await rows(LOCALE, s.tenantId);
+    const e = await takeExport(s);
+    const older = await asFormat4(s);
+    await maintenance(s.tenantId);
+    const versions = async (tenantId: string) =>
+      (await rows(LOCALE, tenantId)).filter((r) => r.location_id === loc).map((r) => r.pack_version);
+
+    // lost with its Location, as in a disaster
+    for (const table of [LOCALE, 'platform.location']) await lose(s.tenantId, table);
+    for (const run of [1, 2]) {
+      await restore(s, e);
+      expect(await rows(LOCALE, s.tenantId), `in place, run ${run}`).toEqual(own);
+    }
+    // an export that does not hold them
+    for (const table of [LOCALE, 'platform.location']) await lose(s.tenantId, table);
+    await restore(s, older);
+    expect(await rows(LOCALE, s.tenantId)).toHaveLength(own.length);
+    expect(await versions(s.tenantId)).not.toEqual(['77']);
+
+    const to = (await emptyTarget('locale')).tenantId;
+    await maintenance(to);
+    const before = await rows(LOCALE, to);
+    for (const run of [1, 2]) {
+      await move(s, e, to);
+      const there = (await rows(LOCALE, to)).filter(
+        (r) => !before.some((b) => b.location_id === r.location_id),
+      );
+      expect(there, `move, run ${run}`).toEqual(own);
+    }
+  }, 60_000);
+
   it('a parameter value outside the limits of today is listed and not loaded; one inside them is', async () => {
     const s = await world('limits');
     await everyEntity(s);
@@ -1009,16 +1059,6 @@ describe('settings: what is live wins, and nothing gets looser', () => {
 // ==========================================================================================================================
 describe('an export of format 4', () => {
   /** a new export without what format 5 added */
-  async function asFormat4(s: World): Promise<Taken> {
-    const e = await takeExport(s);
-    await resignManifest(s.tenantId, e.id, (m) => ({
-      ...m,
-      format_version: 4,
-      files: m.files.filter((f) => !NEW.includes(f.entity)),
-    }));
-    return e;
-  }
-
   it('still loads and names what it does not hold; a doctor with a type stays behind, as the runbook says', async () => {
     const s = await world('older');
     await everyEntity(s);

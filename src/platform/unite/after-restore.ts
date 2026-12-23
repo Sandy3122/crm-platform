@@ -19,9 +19,9 @@ import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import { loadsBegun } from '../tenancy/restore-marker.ts';
+import { UNITE_RESTORE_READ } from '../tenancy/unite-locations.ts';
 import type { WindowKind } from './windows.ts';
 
-export const UNITE_RESTORE_READ = 'unite.restore_read';
 export const UNITE_RESTORE_POLL = 'unite.restore_poll';
 const UNITE_RESTORE_LOADED = 'unite.restore_loaded';
 const UNITE_RESTORE_QUIET = 'unite.restore_quiet';

@@ -14,7 +14,7 @@
 //       then only be offboarded, and its reminders and unsent messages for coming visits are ended (M12-02a)
 //   npm run ops:restore-tenant -- cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]
 //       the clinic goes back to S: only while N has never left maintenance. N can then only be offboarded. S stays in
-//       maintenance; the reminders the move ended do not come back by themselves
+//       maintenance; set-up-reminders on S brings back the reminders the move ended
 //
 //   npm run ops:restore-tenant -- read-unite --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]
 //       M12-02b: before a restored clinic, or the target of a move, is reopened: reads Unite once for every Location connected to
@@ -23,6 +23,13 @@
 //       and said (exit code 3): run it again. `unite-changes --tenant <uuid>` prints the list again at any time, also what the
 //       first sync of a Location that was not read changed after the reopening. `abandon-restore --run <uuid>` gives up a restore that stopped and
 //       cannot be finished (never the first load of a move). Needs the API's Unite host, secret store and erasure key settings too
+//
+//   npm run ops:restore-tenant -- set-up-reminders --tenant <uuid> --operator <handle> --ticket <ref>
+//       [--leave-out <booking id> ...] [--accept-unprocessed-messages <n>] [--confirm]
+//       M12-02c, the last step before the opening: sets every reminder up again that is certain and still ahead, and prints a call list
+//       with a reason for the rest. A clinic that was restored, moved, or whose move was cancelled does not open without it, and a later
+//       load or read of Unite asks for it again. Running it twice sets nothing up twice. After a move it also takes over the opt-outs the
+//       old clinic got after the export. --leave-out: visits a person tells the patient about; remembered
 //
 // Without --confirm it is a dry run: it checks the tenants, the export's manifest and every file's row count and SHA-256,
 // and prints per entity type how many rows it would load and how many erased people it skips. Nothing is written.
@@ -33,15 +40,14 @@
 // queued, run by the worker once maintenance ends) and lists what it never restores (people are invited again,
 // connections connected again). Role assignments it did not give back (the member was removed, has roles now or had an
 // access change since the export) are listed by assignment id for an administrator to review.
-// M11-18 (PADR-058 D 4, the call list only): it sets up no reminder again. It prints a call list instead: EVERY booking of
-// the clinic still to come, by booking id and start time, the ones this run put back marked; the rest may have working
-// reminders, the tool cannot tell. Give it to the clinic before you end the maintenance. If the list is lost, run the
-// same command again while the tenant is in maintenance: the list is whole again, but the marks are gone.
+// M11-18 (PADR-058 D 4): a load sets up no reminder. It prints EVERY booking of the clinic still to come, by booking id and
+// start time, the ones this run put back marked. The list for the clinic is that of set-up-reminders.
 // Runbook: docs/runbooks/restore-tenant.md. End the maintenance afterwards with ops:tenant-lifecycle.
 // Prints counts, codes, those assignment ids and booking ids with start times only, never a name, a number or an id of a person.
 // Exit codes: 0 done (or dry run); 3 read-unite: not every Location was read; 2 refused (code only; a batch already loaded stays, a re-run is safe); 1 failed.
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/restore-tenant.ts ...
 import { parseArgs } from 'node:util';
+import { setUpRemindersDeps } from '../../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../../src/app/restore-unite.ts';
 import { registerRestoreRebuildKinds, registerTenantRestore } from '../../src/app/tenant-export.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
@@ -62,8 +68,10 @@ import {
   RestoreRefused,
   type RestoreReport,
   readUniteBeforeReopen,
+  reminderLines,
   restoreTenant,
   screenOnlyLines,
+  setUpReminders,
   type UniteReadChange,
   unfinishedRestores,
   uniteChangesSinceRestore,
@@ -80,6 +88,7 @@ const USAGE =
   '       (restore and move: [--max-rows <n>] [--max-mb <n>], with more memory for Node)\n' +
   '       node tools/ops/restore-tenant.ts cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--accept-waiting-left-behind] [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts read-unite --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
+  '       node tools/ops/restore-tenant.ts set-up-reminders --tenant <uuid> --operator <handle> --ticket <ref> [--leave-out <booking id> ...] [--accept-unprocessed-messages <n>] [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts unite-changes --tenant <uuid> --operator <handle> --ticket <ref>\n' +
   '       node tools/ops/restore-tenant.ts abandon-restore --tenant <uuid> --run <uuid> --operator <handle> --ticket <ref> [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -103,6 +112,8 @@ let args: {
   'max-rows'?: string;
   'max-mb'?: string;
   'accept-waiting-left-behind'?: boolean;
+  'leave-out'?: string[];
+  'accept-unprocessed-messages'?: string;
 };
 try {
   ({ values: args, positionals } = parseArgs({
@@ -118,6 +129,8 @@ try {
       'max-rows': { type: 'string' },
       'max-mb': { type: 'string' },
       'accept-waiting-left-behind': { type: 'boolean', default: false },
+      'leave-out': { type: 'string', multiple: true },
+      'accept-unprocessed-messages': { type: 'string' },
     },
     strict: true,
     allowPositionals: true,
@@ -128,15 +141,33 @@ try {
 const command = positionals[0] ?? '';
 if (
   positionals.length !== 1 ||
-  !['restore', 'move', 'cancel-move', 'read-unite', 'unite-changes', 'abandon-restore'].includes(command)
+  ![
+    'restore',
+    'move',
+    'cancel-move',
+    'read-unite',
+    'set-up-reminders',
+    'unite-changes',
+    'abandon-restore',
+  ].includes(command)
 )
-  fail('give exactly one command: restore, move, cancel-move, read-unite, unite-changes or abandon-restore');
+  fail(
+    'give exactly one command: restore, move, cancel-move, read-unite, set-up-reminders, unite-changes or abandon-restore',
+  );
+const leaveOut = args['leave-out'] ?? [];
+const acceptMessages =
+  args['accept-unprocessed-messages'] === undefined ? undefined : Number(args['accept-unprocessed-messages']);
+if (command !== 'set-up-reminders' && (leaveOut.length > 0 || acceptMessages !== undefined))
+  fail('--leave-out and --accept-unprocessed-messages belong to set-up-reminders');
+if (!leaveOut.every(isUuid)) fail('--leave-out takes booking ids (uuids)');
+if (acceptMessages !== undefined && (!Number.isSafeInteger(acceptMessages) || acceptMessages < 0))
+  fail('--accept-unprocessed-messages is the number of messages the command printed');
 if (['restore', 'move'].includes(command) && (!args.export || !isUuid(args.export)))
   fail('--export is required (the export id, a uuid)');
 if (command === 'abandon-restore' && (!args.run || !isUuid(args.run)))
   fail('abandon-restore: --run is required (a uuid; read-unite prints it when it refuses)');
 if (
-  ['restore', 'read-unite', 'unite-changes', 'abandon-restore'].includes(command) &&
+  ['restore', 'read-unite', 'set-up-reminders', 'unite-changes', 'abandon-restore'].includes(command) &&
   (!args.tenant || !isUuid(args.tenant))
 )
   fail(`${command}: --tenant is required (a uuid)`);
@@ -200,7 +231,16 @@ const HINTS: Readonly<Record<string, string>> = {
   not_the_source:
     'The tenant this one was moved from does not name it as its new place. Nothing was read. Ask before you go on.',
   changed_meanwhile:
-    'The clinic was reopened, or something was restored into it, while Unite was being read. Check the clinic, then run the command again.',
+    'The clinic was reopened, or something was restored into it, while the command was running. Check the clinic, then run the command again.',
+  opening_begun:
+    'Somebody began to open this clinic (end-maintenance) in this maintenance. Nothing more is loaded, read or set up behind it. Finish the opening: run end-maintenance again. To load again, open it, start maintenance, and begin anew.',
+  unite_not_read:
+    'Run read-unite first (it was never run, stopped, or something was loaded after it). A visit cancelled or moved in Unite would get a wrong reminder. A clinic without Unite runs it too: it says so and is done at once.',
+  nothing_to_set_up:
+    'Nothing was loaded into this clinic in this maintenance and no move of it was cancelled: its reminders are as they were.',
+  unknown_booking: 'These are no bookings of this clinic. Nothing was written. Check each --leave-out id.',
+  messages_not_accepted:
+    'The number above is how many WhatsApp messages wait unread in the old clinic and belong to nobody on the call list. Run the command without --confirm to see their ids, look at them (one may be a STOP or a cancelled visit), and add --accept-unprocessed-messages with exactly that number.',
 };
 
 /** The visits whose reminder or message the move ended: booking ids only, the same ids in both tenants. */
@@ -210,7 +250,9 @@ function printEnded(bookings: readonly string[]): void {
   );
   for (const id of bookings) console.log(`  ${id}`);
   if (bookings.length > 0)
-    console.log('No reminder goes out for these by itself: staff must check each one.');
+    console.log(
+      'No reminder goes out for these until set-up-reminders was run, and none for those on its call list.',
+    );
 }
 
 /** Where both tenants of a move stand (ids and codes only). */
@@ -269,7 +311,7 @@ async function runCancel(): Promise<void> {
   else console.log('Done: the move is cancelled. The new tenant can now only be offboarded.');
   if (!r.dryRun)
     console.log(
-      'WARNING: the reminders and unsent messages the move ended do NOT come back. Before you reopen the old clinic, it must check these bookings by hand (runbook, "Cancel a move").',
+      'Next: set-up-reminders on the old clinic. It does not open before. The unsent messages the move ended do NOT come back (runbook, "Cancel a move").',
     );
   if (r.releaseStarted)
     console.log(
@@ -319,7 +361,7 @@ function printUniteChanges(changes: readonly UniteReadChange[]): void {
     );
   if (changes.length > 0)
     console.log(
-      'No message goes out about any of these, and a new visit gets no reminder. Give the list to the clinic together with the call list (its times may be older): staff must check each one.',
+      'No message goes out about any of these, and a new visit gets a reminder only through set-up-reminders. Give the list to the clinic together with the call list (its times may be older): staff must check each one.',
     );
 }
 
@@ -356,6 +398,21 @@ const NOT_RESTORED: Readonly<Record<NotRestoredReason, string>> = {
   reconnect: 'connect it again',
   history_only: 'history, kept in the export and never loaded',
 };
+
+async function runSetUpReminders(): Promise<void> {
+  const r = await setUpReminders(setUpRemindersDeps(deps), {
+    ...actor,
+    tenantId: args.tenant as string,
+    leaveOut,
+    ...(acceptMessages !== undefined ? { acceptUnprocessedMessages: acceptMessages } : {}),
+  });
+  for (const line of reminderLines(r, clock.now())) console.log(line);
+  console.log(
+    r.dryRun
+      ? 'Dry run: nothing was set up and nothing changed. Run again with --confirm.'
+      : 'Done: the reminders are set up. Give the call list to the clinic, then open it with end-maintenance (ops:tenant-lifecycle). It prints reminders whose time passed since.',
+  );
+}
 
 function print(r: RestoreReport): void {
   if (r.sourceEnded) {
@@ -423,6 +480,7 @@ const actor = {
 try {
   if (command === 'cancel-move') await runCancel();
   else if (command === 'read-unite') await runReadUnite();
+  else if (command === 'set-up-reminders') await runSetUpReminders();
   else if (command === 'unite-changes')
     printUniteChanges(await uniteChangesSinceRestore(db, args.tenant as string));
   else if (command === 'abandon-restore') {
@@ -456,7 +514,7 @@ try {
     else {
       console.log('Done. Restore marker set; audit row: action tenant.restored.');
       console.log(
-        'Next, before the clinic reopens: read-unite. Visits cancelled or moved in Unite since the export are in their old state until then.',
+        'Next, before the clinic reopens: read-unite. Visits cancelled or moved in Unite since the export are in their old state until then. Last of all: set-up-reminders.',
       );
     }
     for (const line of screenOnlyLines(report.attention)) console.log(line);
@@ -493,7 +551,7 @@ try {
   }
   if (actor.confirm && ['restore', 'move'].includes(command))
     console.error(
-      'Rows may already be loaded, and restored bookings get no reminders. Fix the cause and run it again to get the call list.',
+      'Rows may already be loaded, and restored bookings get no reminders until set-up-reminders was run. Fix the cause and run it again.',
     );
 } finally {
   await db.close();

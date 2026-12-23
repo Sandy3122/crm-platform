@@ -94,6 +94,16 @@ export type RestoreRefusal =
   | 'messages_waiting'
   /** M12-05: website entries or Meta leads the other tenant of the move received stay behind there, and nobody accepted that */
   | 'entries_left_behind'
+  /** M12-02c: somebody began to open the clinic in this maintenance: nothing may be loaded, read or set up behind it */
+  | 'opening_begun'
+  /** M12-02c, the reminders step: read Unite first (never run, or something was loaded since) */
+  | 'unite_not_read'
+  /** M12-02c: nothing was loaded and no move cancelled in this maintenance: every reminder is as it was */
+  | 'nothing_to_set_up'
+  /** M12-02c: a booking to leave out is not one of this clinic (the ids stand where the entity code stands) */
+  | 'unknown_booking'
+  /** M12-02c: messages wait unread in the old clinic of the move; the operator must name how many (the number stands there) */
+  | 'messages_not_accepted'
   /** the database refused a batch (another unique key, a reference, a check): the SQLSTATE and the entity code only */
   | 'load_failed';
 

@@ -30,9 +30,8 @@
 //      the typed field index and reporting rollups by queueing the owning module's existing work kind, which holds
 //      while the tenant is in maintenance and runs when it ends). No Unite poll is queued: the bookings' Unite links
 //      are restored with them, so the next scheduled poll finds every restored appointment already linked;
-//   7. M11-18: the call list. PADR-058 D 4 asks to set a skipped reminder up again (at most once, while its time is still
-//      ahead) and to list the rest. ONLY THE LIST IS BUILT: nothing sets a reminder up again, so every booking of the
-//      target still to come is reported by id and start time for the clinic to check, the ones this run put back marked;
+//   7. M11-18: every booking of the target still to come, by id and start time, the ones this run put back marked. The reminders
+//      are set up again by a step of their own, after the read of Unite and before the opening (reminders.ts, M12-02c);
 //   8. the restore marker on the target tenant and one audit row (`tenant.restored`, ids and counts only).
 // A dry run (confirm false) does 1-3 and counts the rows each entity would load (less the erased ones); it writes nothing.
 // Entity types a restore never loads are named in the report with the reason (NotRestoredReason): people are invited
@@ -57,6 +56,7 @@ import { FEED_SEQUENCE_KIND, recordChanges } from '../feed/index.ts';
 import { type Files, FilesError } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
+import { openingBegun } from '../tenancy/connection-gap.ts';
 import { type EntryLeft, entriesSinceExport } from '../tenancy/entries-left.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { type MoveMark, moveMarkOf, NEW_IN_MAINTENANCE } from '../tenancy/moved-out.ts';
@@ -349,6 +349,8 @@ async function holdMaintenance(tx: TenantTx, tenantId: string): Promise<void> {
   if (!now || now.state === 'deleted') throw new RestoreRefused('tenant_deleted');
   if (now.state !== 'active' || now.mode !== 'maintenance') throw new RestoreRefused('not_in_maintenance');
   if (now.moved_to) throw new RestoreRefused('move_cancelled'); // sealed since the first check
+  // M12-02c: the opening has checked what was here; the row that ends the maintenance is written a moment after it
+  if (await openingBegun(tx)) throw new RestoreRefused('opening_begun');
 }
 
 async function loadLocks(tx: TenantTx, tenantId: string): Promise<void> {

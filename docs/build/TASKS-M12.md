@@ -123,6 +123,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
 | 7 | Jobs of one clinic start faster: a pool asks again as soon as a job finishes; the limit of 2 jobs at a time for one clinic stays, so no clinic can push out another | M12-24, **open**, blocks no task. Recommended: yes | After an empty round a pool waits 1 second, so one clinic gets about 2 job starts a second in a pool, however short the jobs are. Measured once with production settings on an idle Mac: 5 jobs had started after 2.5 s, 20 after 9.6 s. It changes how often the database is asked |
 | 8 | The 560 kB limit in `apps/web/package.json` (or room found elsewhere), so that the register form of M12-25c can come back (4.68 kB; it measured 562.39 kB) | M12-25c, **open**, blocks only M12-25c | Until then registering, a new key and a role are given with `tools/ops/register-client.mjs`, which needs somebody who can use a command line. The coordinator's choice of 2026-12-23 was the smaller cut; this is the owner's call, not decided |
+| 9 | The Contact's name in a list of conversations (`contact_display_name`) for partners: (a) leave it, with the warning in the contract and the guide; (b) a feed entry for each conversation of a Contact that gets another name; (c) no name for service clients | M12-20, first part, **open**, blocks no task. Recommended: (a), until a partner needs the name in conversations | A rename gives the conversation no entry, so a partner that saves the name keeps an old one. The coordinator chose (a) for now on 2026-12-23. (b) makes more entries and webhooks for every rename; (c) takes a field away from the API |
 | 10 | The note a person types when they open an emergency access is not in the export, so a deletion loses it. Recommended: leave it so | M12-06a, **open** | PADR-077 says the platform never returns the note. The export holds who, whom, when and the reason code, and the deletion names the notes and asks |
 | 11 | A restore can put two visits at one time without the permission `scheduling.overbook`. Recommended: accept | M12-06a, **open** | An exception to proof A8, criterion 3. Only when a lost visit comes back and its time was given away meanwhile: both visits are real, so it is kept, marked and listed |
 | 12 | Two acceptance criteria of M12-06a have other words than planned. Recommended: accept | M12-06a, **open** | The task entry shows the old and the new words and why |
@@ -515,7 +516,7 @@ so the next run never has to guess what an earlier one did.
 Reviewers: isolation-auditor (safe to merge), independent-reviewer (ready), 2026-12-23; their low findings are worked in.
 
 ## M12-02c Reminders set up again after a restore or move
-Status: todo · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
+Status: in progress 2026-12-23 (Claude Code; branch `m12-02c-reminders-again`; pull request 1 of 2) · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
 Steps: an engine-owned function that starts the reminder run of a future booking directly, with no business event. It holds the
 tenant's lifecycle lock exclusively. A fixed trigger id is made from booking and workflow. The database key also contains the
 workflow version, so the function itself checks: any run with that id, in any version or state, counts as done. A separate
@@ -528,29 +529,43 @@ A booking and its reminder go to exactly one of three groups:
 - **nothing to do:** already sent (`message_attempt` for that booking and workflow accepted, sent, delivered or read),
   or a run still waiting. In a move this is read from the live source, not from the export: the source may have
   sent after the export was made.
-- [ ] A restored booking whose reminder time is ahead gets one reminder, at the right time, through the normal send gates
+Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.ts` (the whole real way of a move by the commands alone).
+- [x] A restored booking whose reminder time is ahead gets one reminder, at the right time, through the normal send gates
   (consent, opt-out, contact time). One whose time has passed gets none and is on the call list.
-- [ ] Two reminders on one booking, one passed and one ahead: only the later one is sent and the booking is on the list.
-- [ ] A second run, two runs at once, a crash in the middle, and a workflow published again in between never give a second send.
-- [ ] A suspended source: the move's re-arm is refused. After the source is reactivated and put in maintenance, sending one
+  (K; R "each patient is reminded once", "every case of the table")
+- [x] Two reminders on one booking, one passed and one ahead: only the later one is sent and the booking is on the list.
+  (R "two reminders")
+- [x] A second run, two runs at once, a crash in the middle, and a workflow published again in between never give a second send.
+  (R "each patient is reminded once", "a paused, an archived and a changed automation")
+- [x] A suspended source: the move's re-arm is refused. After the source is reactivated and put in maintenance, sending one
   reminder on the way, move and re-arm give exactly one send in total.
-- [ ] No active sending connection: every booking is on the call list and no run is made.
-- [ ] Cancelled bookings are never set up. A booking with an open "missing", "needs attention" or "unknown outcome" item (Unite) is
+  (R "suspended is refused")
+- [x] No active sending connection: every booking is on the call list and no run is made.
+  (R "every case of the table": a Location without a number)
+- [x] Cancelled bookings are never set up. A booking with an open "missing", "needs attention" or "unknown outcome" item (Unite) is
   never set up and is on the call list.
-- [ ] A time that passes between this step and the reopening is not sent late; the reopen command prints those bookings.
-- [ ] No business event is written; only reminder workflows start (no confirmation, no review request).
-- [ ] Reopening a move's target, or a restored tenant, is refused until this step has finished; a stopped run prints "reminders of
+  (R "every case of the table"; one kind of open item is tested, the step asks for any)
+- [x] A time that passes between this step and the reopening is not sent late; the reopen command prints those bookings.
+  (R "two reminders"; K: the command prints `CALL NOW`)
+- [x] No business event is written; only reminder workflows start (no confirmation, no review request).
+  (R "each patient is reminded once")
+- [x] Reopening a move's target, or a restored tenant, is refused until this step has finished; a stopped run prints "reminders of
   N bookings are held: run again or cancel the move".
-- [ ] The step refuses outside maintenance and before M12-02b has run. Another tenant's bookings and workflows are never read
+  (K, R "each patient is reminded once". Printed: the held visits by id and the command to run)
+- [x] The step refuses outside maintenance and before M12-02b has run. Another tenant's bookings and workflows are never read
   (in a move: only the named source).
-- [ ] In a move the consent and opt-out state is read from the live source, not only from the export (`inbound.whatsapp_consent` is
+  (K; R "an ordinary maintenance", "every case of the table")
+- [x] In a move the consent and opt-out state is read from the live source, not only from the export (`inbound.whatsapp_consent` is
   not in the export before M12-04). A contact who refused reminders there (a WhatsApp opt-out for transactional messages) gets
   none and is on the call list. A STOP refuses marketing only (PADR-048): the reminder still goes, and the STOP is in the target
   before it may open, so no marketing message is sent.
-- [ ] In a move, a contact with a message the source received but did not process (`inbound.inbox`, not processed) is never set up
+  (R "what happened in the old clinic after the export", "a STOP after the export")
+- [x] In a move, a contact with a message the source received but did not process (`inbound.inbox`, not processed) is never set up
   and is on the call list: the message may be a STOP or a cancellation. One that cannot be tied to a contact is counted. The tool
   prints the number of such messages, and the target cannot be opened before that was printed and accepted by the operator.
-- [ ] After a cancelled move the source's reminders, ended by the move (`tenant_moved`), are set up again before it reopens.
+  (the same test)
+- [x] After a cancelled move the source's reminders, ended by the move (`tenant_moved`), are set up again before it reopens.
+  (R "a cancelled move")
 - [ ] From the last review of M12-02b: a Location whose connection is disabled or missing after the reopening gives no alert (the
   watch does not run for it); only the runbook covers it. It is alerted or named here as well.
 - [ ] From the same review: when the one `unite.restore_loaded` row of a Location is lost, that Location polls in the ordinary way. Fix: loads
@@ -558,14 +573,43 @@ A booking and its reminder go to exactly one of three groups:
 - [ ] A visit first seen by a quiet poll after the reopening (M12-02b) started no run: that poll calls the same set-up function for it, and
   its reminder is sent once. The attention item then no longer says that a reminder is missing (`after_restore: new`). A visit the
   read before the reopening found is set up by this step like any other.
-- [ ] From M12-03: a run ended by a load (reason `restored`) is not "done". Such runs keep their trigger id, and two unique keys then block a new
+- [x] From M12-03: a run ended by a load (reason `restored`) is not "done". Such runs keep their trigger id, and two unique keys then block a new
   run: the fixed id of this step, and the booking's own id that "arm existing bookings" uses (`armBackfill`: workflow, version, trigger
   id, `on conflict do nothing`). A move clears `backfill_armed_at`, so the button works again, but it arms nothing for a booking whose
   ended run came from the old backfill, and gives no error. Both ids need one more part, and a test arms such a booking again.
-- [ ] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
+  (R "a message type switched on with a backfill after the restore")
+- [x] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
+  (R "a paused, an archived and a changed automation": no active one)
 - [ ] After the opening, from the last review of M12-05: the first lead sweep of a moved clinic asks for the leads since 48 hours before the **opening**, not before its own run
   (`src/platform/inbound/sweep.ts`, `since`). Today a first good run more than about 15 minutes after the opening can miss a lead that the list of the opening called
   "comes by itself"; until this is built the runbook has the operator check each one. A test: the first good sweep runs hours late and the lead still arrives, once.
+- [x] A clinic does not open while a Location that Unite ran is not connected to Unite, unless the operator names it.
+  (R "Locations Unite ran in the old clinic")
+
+The points still open are pull request 2.
+Found while building:
+- **After a move no reminder would have been sent.** A Location's settings row (`platform.location_locale`: language, currency, holidays, business hours) is not in the export (its time zone is), and the
+  send action stops without them (`no_location_locale`), at the time of the reminder. Only the whole real way (K) showed it. A Location a load
+  brings now starts with the pack of its country, like a new Location; settings that are there stay. Nothing in the product changes these settings today, so nothing is
+  lost. The step also asks the send action's own question: a Location without settings puts its visits on the call list (`no_location_settings`).
+  Since M12-06a the export holds these settings, and the clinic's own win over the pack.
+- **A gap in the opening, made by this task and closed in it.** The opening looks in one transaction and writes in a second. In a clinic where nothing was
+  loaded the first left no row, so a waiting load or read of Unite could run in between. Every opening now leaves one (`tenant.reopening`,
+  or `tenant.move_target_opening`), so an ordinary end of maintenance has two audit rows.
+- **From the isolation audit and the independent review of part 1** (each with a test, in R unless named):
+  - The people of a visit are compared with the old clinic: erased, merged, on hold, another number (also another main number, or none), another person,
+    another Location, or a Location with another name or time zone. No automatic reminder; the call list says whom not to contact and which number not to use ("people changed in the old clinic").
+    A reminder switched off there after the export is not sent by itself either ("switched off").
+  - A waiting run that counts from an old visit time is ended and judged anew; one whose visit goes on the call list ends ("a reminder that waits").
+    Through the real Unite read the run follows the visit by itself: `test/restore-unite-read.test.ts`, "changed in Unite after the reminders were set up".
+  - The done row names the messages of the old clinic by id. A message that arrives there later refuses the opening (`messages_since_reminders`).
+  - What the opening's write can refuse is asked before its mark ("a move cancelled while its target is being opened").
+  - Belongs to M12-02f, not built here: a person erased in the old clinic after the export is still a record in the new one. Here they get no automatic reminder and
+    the call list says so; M12-02f checks for late erasures before the opening.
+  - Not compared, on purpose: the doctor and the service (no message names them), a corrected first name, the template and times of a workflow edited there.
+  - What K does not run as a command: `prepare-keys`, `release-connections` and `connect-target` call the provider; they run as functions against the local fake.
+- The row of a finished step is written by one function (`recordRemindersSetUp`), also for tests about something else.
+- Measured: 3,001 coming visits, 4.4 seconds; a second run 0.8 seconds.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02d A move uses an export made after the source was frozen for the move
@@ -640,7 +684,7 @@ as processes: `test/export-move-cli.test.ts`.
   templates the provider lists: the purpose comes from the export, status and category from the provider. Not proven, and not claimed: that the
   templates are equal row by row (C "number, Page, Locations, template purposes and leads arrive").
 - [x] After a move no old run wakes up and no message is sent by the load itself. (W the same test: an ordinary clinic sends in the same hours)
-- [ ] A moved clinic's future bookings get their reminder once; one the source already sent is not sent again. **Open, closed by M12-02c.** Here:
+- [x] A moved clinic's future bookings get their reminder once; one the source already sent is not sent again. (M12-02c: `reminders-set-up.test.ts`, `reminders-set-up-cli.test.ts`.) Here:
   nothing already sent is sent again, and a new visit in the target starts the moved workflows (W the same test).
 - [x] An export of format 1 still loads and the report names what it does not hold. (W "still loads, and the report names")
 - [x] The load changes no row of the source tenant; another tenant's export id is refused. The move itself ends the source's waiting
@@ -877,6 +921,8 @@ How it works:
   clinic's audit log says after the export; for an export of format 1 to 4 it reads the export's own audit entries. (isolation audit and independent review; B "a list made after an
   export that held none", "made after an export that held none: no line while", "a sign-in rule chosen after the export", "an export with an older sign-in rule",
   "a move: the sign-in rule and the lists it does not hold")
+- A Location's own language, holidays and business hours win over the pack of its country that a load gives a Location without settings (M12-02c): the pack is written only when the
+  export does not hold the clinic's own row, so for exports of format 1 to 4. (B "a Location's own language, holidays and hours")
 - A business parameter: a version above the live highest is written only when no person chose the live one after the export, and only
   when its value is inside the limits of today (`assertInBounds`); what is outside, or has a key no code knows, is listed. (B "a parameter value outside the limits")
 - New text fields: a new clinic starts with "health data". A move keeps that and says when the old clinic had chosen otherwise. (B "a move into a clinic whose new text fields")
@@ -1579,7 +1625,7 @@ Found on `main` twice on 2026-12-23 (GitHub runs 51277635728 and 51296721241): t
 Reviewers: none required by the changed files (`tools/orchestrate/run.ts reviewers`); the coordinator session read the code and the test.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25, M12-25b · Migration: no
+Status: in progress 2026-12-23 (Claude Code; the first part, the end-to-end partner test, on branch `m12-20a-partner-end-to-end`; the rest is to do) · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25, M12-25b · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
@@ -1596,6 +1642,13 @@ still missing: they move to M13 by name.
 Note from M12-18: leave `shared` of phones and e-mails out of the comparison "the same data as the API": it can change through
 another Contact, and the feed has no entry for that.
 Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
+Built so far (2026-12-23, Claude Code, branch `m12-20a-partner-end-to-end`): **only the end-to-end partner test**, `test/m12-exit-partner.test.ts`,
+the first four boxes in one story; its header says what is moved by hand and what is proven elsewhere. The published example values are checked in
+`test/api-samples.test.ts`. It found that a copy could keep a
+patient's old name in a conversation: `sync.mjs` no longer saves `contact_display_name` and `referral_headline`, and the guide and the contract say why.
+**The coordinator chose this repair of the texts and the sample, not the owner.** Changing the product instead has two ways: a feed entry for
+the conversations of a Contact that gets another name, or no name for service clients. Both are open, item 9 of "Needs the owner's yes".
+The boxes stay open until the review of the milestone. Everything else of this task is still to do.
 Reviewers: independent-reviewer, proof-runner.
 
 ## M12-25 A ready role for partner programs

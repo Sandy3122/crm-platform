@@ -17,6 +17,7 @@ import { startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { claimMoveTarget, markMovedOut, moveMarkOf } from '../src/platform/tenancy/moved-out.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
+import { remindersDone } from './support/move.ts';
 
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
 const KEY = 'SYNTHETIC-KEY-that-must-not-show';
@@ -201,6 +202,10 @@ describe('move-connections, as an operator runs it', () => {
     expect(confirmed.code, confirmed.out).toBe(0);
     expect(confirmed.out).toContain(`gap: ${at(-3).toISOString()} to ${at(-2).toISOString()}`);
     expect(confirmed.out).toContain(`Open the new tenant before ${at(45).toISOString()}`);
+
+    // the reminders come after the gap and before the entries (M12-02c)
+    expect((await open()).out).toContain('Refused (reminders_not_set_up)');
+    await remindersDone(t.db, clock, to);
 
     const wrong = uuidv7();
     const mistyped = await open('--accept-left-behind', wrong);
