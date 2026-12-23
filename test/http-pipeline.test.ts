@@ -1,10 +1,11 @@
 // S17-07: the /v1 request pipeline, problem details and the OpenAPI contract.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsModule from 'ajv-formats';
 import yaml from 'js-yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Database } from '../src/platform/db/index.ts';
+import { isCredentialParam } from '../src/platform/http/auth.ts';
 import { buildServer } from '../src/platform/http/index.ts';
 import { PROBLEMS } from '../src/platform/http/problems.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -70,6 +71,33 @@ describe('contract', () => {
       spec.components.schemas.Problem as { properties: { code: { 'x-extensible-enum': string[] } } }
     ).properties.code['x-extensible-enum'];
     expect([...enumCodes].sort()).toEqual(Object.keys(PROBLEMS).sort());
+  });
+
+  // a reminder, not a proof: it sees that a test expects the code, not that the test reaches it over HTTP
+  it('every problem code is expected by some test', () => {
+    const tests = (readdirSync('test', { recursive: true }) as string[]).filter((f) =>
+      f.endsWith('.test.ts'),
+    );
+    const text = tests
+      .map((f) => readFileSync(`test/${f}`, 'utf8').replace(/^\s*(\/\/|\*).*$/gm, ''))
+      .join('\n');
+    // `code: 'x'`, `toBe('x')`, `problem(res, 'x')`, `[409, 'x']`, or alone on the line of a longer call
+    const expected = (code: string) =>
+      new RegExp(`(code['"]?: |toBe\\(|toEqual\\(|toContain\\(|, |\\[|^\\s*)['"]${code}['"]`, 'm').test(text);
+    expect(Object.keys(PROBLEMS).filter((code) => !expected(code))).toEqual([]);
+  });
+
+  it('no parameter of the contract has the name of a credential', () => {
+    const names = new Set<string>();
+    const walk = (n: unknown): void => {
+      if (typeof n !== 'object' || n === null) return;
+      const p = n as Record<string, unknown>;
+      if (p.in === 'query' && typeof p.name === 'string') names.add(p.name);
+      for (const v of Object.values(n)) walk(v);
+    };
+    walk(spec);
+    expect(names.size).toBeGreaterThan(30);
+    expect([...names].filter(isCredentialParam)).toEqual([]);
   });
 });
 
@@ -216,6 +244,7 @@ describe('logging', () => {
     });
     expect(res.status).toBe(500);
     const body = await res.text();
+    expect(JSON.parse(body)).toMatchObject({ code: 'internal_error' });
     expect(body).not.toContain('secret-detail');
     const out = lines.join('');
     expect(out).toContain('http.unhandled_error');
@@ -232,6 +261,55 @@ describe('request rules', () => {
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ code: 'credentials_in_query' });
     }
+  });
+
+  it('a token or key in the query string is a 400 under each known name, and its value is in no answer and no log line', async () => {
+    const lines: string[] = [];
+    const destination = { write: (l: string) => lines.push(l) > 0 } as never;
+    const log = createLogger({ level: 'debug', destination }).with({
+      tenantId: 'platform',
+      correlationId: 'test',
+    });
+    const server = buildServer({ db: new Database(t.config), config: httpConfig, log });
+    server.app.get('/v1/here', async () => ({ ok: true }));
+    server.app.post('/v1/here', async () => ({ ok: true }));
+    const base = `http://127.0.0.1:${await server.listen()}`;
+    const value = 'synthetic-credential-value-0001';
+    const names = [
+      ...[
+        'access_token',
+        'accessToken',
+        'refresh_token',
+        'token',
+        'key',
+        'api_key',
+        'X-API-Key',
+        'client.secret',
+      ],
+      ...['auth', 'sig', 'signature', 'client_assertion', 'jwt', 'password'],
+    ];
+    const calls = names.flatMap((n) => [
+      { method: 'GET', url: `/v1/here?${n}=${value}` },
+      { method: 'POST', url: `/v1/here?a=1&${n}=${value}` },
+      { method: 'GET', url: `/v1/no-such-route?${n}=${value}` },
+      { method: 'GET', url: `/%761/here?${n}=${value}` },
+      {
+        method: 'GET',
+        url: `/v1/here?${n.replace(/[ae]/, (c) => `%${c.charCodeAt(0).toString(16)}`)}=${value}`,
+      },
+    ]);
+    for (const { method, url } of calls) {
+      const res = await fetch(`${base}${url}`, { method });
+      const body = await res.text();
+      expect(res.status, `${method} ${url}`).toBe(400);
+      expect(JSON.parse(body)).toMatchObject({ code: 'credentials_in_query' });
+      expect(body).not.toContain(value);
+    }
+    for (const fine of ['a', 'monkey', 'token_count', 'author'])
+      expect((await fetch(`${base}/v1/here?${fine}=1`)).status, fine).toBe(200);
+    await server.shutdown();
+    expect(lines.join('')).toContain('http.shutdown_started'); // the log is the one the server writes to
+    expect(lines.join('')).not.toContain(value);
   });
 
   it('a tenant header that disagrees with the credential is a 400; one that agrees is ignored', async () => {
