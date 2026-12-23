@@ -116,3 +116,32 @@ export async function readableAmong(
       .map((r) => r.id),
   );
 }
+
+/**
+ * Which of these phones and e-mails does ANOTHER active Contact use that this caller may read (`readableAmong`)? The answer
+ * is a test per Contact and point. A Contact on hold or outside the caller's reach never counts, so `shared` in an answer
+ * does not tell that somebody they may not see has this number (M12-27).
+ */
+export async function pointsSharedInSight(
+  tx: TenantTx,
+  clock: Clock,
+  grants: Grants,
+  principal: Principal,
+  pointIds: readonly string[],
+): Promise<(contactId: string, pointId: string) => boolean> {
+  if (pointIds.length === 0) return () => false;
+  const users = await tx.db
+    .selectFrom('contact.contact_point_link as l')
+    .innerJoin('contact.contact as c', (j) =>
+      j.onRef('c.id', '=', 'l.contact_id').onRef('c.tenant_id', '=', 'l.tenant_id'),
+    )
+    .select(['l.contact_point_id as pointId', 'c.id', 'c.location_id as locationId'])
+    .where('l.contact_point_id', 'in', [...new Set(pointIds)])
+    .where('c.status', '=', 'active')
+    .execute();
+  const readable = await readableAmong(tx, clock, grants, principal, users);
+  const seen = new Map<string, Set<string>>();
+  for (const u of users)
+    if (readable.has(u.id)) seen.set(u.pointId, (seen.get(u.pointId) ?? new Set()).add(u.id));
+  return (contactId, pointId) => [...(seen.get(pointId) ?? [])].some((id) => id !== contactId);
+}

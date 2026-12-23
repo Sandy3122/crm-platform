@@ -35,7 +35,7 @@ import {
   addContactPoint,
   type ContactChangeHook,
   type ContactCtx,
-  type ContactPointView,
+  type ContactPointRow,
   type ContactRecord,
   createContact,
   getContact,
@@ -47,7 +47,7 @@ import {
   erasedProblem as sharedErasedProblem,
   updateContact,
 } from './commands.ts';
-import { contactReadable } from './reach.ts';
+import { contactReadable, pointsSharedInSight } from './reach.ts';
 import { minorStatus } from './relationships.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -178,11 +178,13 @@ export function registerContactRoutes(
     const grants = await p.access.grants();
     const catalogue = await catalogueFor(p.tx, permissions, 'contact');
     const points = await listContactPointsFor(p.tx, records);
+    const pointIds = [...points.values()].flatMap((list) => list.map((x) => x.id));
+    const shared = await pointsSharedInSight(p.tx, clock, grants, p.principal, pointIds);
     const minors = await minorStatus(p.tx, clock, records);
     return records.map((r) =>
       one(
         r,
-        points.get(r.id) ?? [],
+        (points.get(r.id) ?? []).map((x) => ({ ...x, shared: shared(r.id, x.id) })),
         minors.get(r.id) ?? null,
         defs,
         projectCustomValues(defs, { grants: viewOf ? viewOf(r) : grants, catalogue }, r.customValues),
@@ -192,7 +194,7 @@ export function registerContactRoutes(
 
   function one(
     r: ContactRecord,
-    points: ContactPointView[],
+    points: (ContactPointRow & { shared: boolean })[],
     isMinor: boolean | null,
     defs: FieldDefinition[],
     custom: Record<string, unknown>,

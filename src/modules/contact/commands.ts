@@ -81,9 +81,15 @@ export interface ContactPointView {
   /** a phone in the form people write it in the display country; the value itself for an e-mail */
   display: string;
   isPrimary: boolean;
-  /** more than one active Contact uses this point (derived) */
+  /**
+   * More than one active Contact uses this point (derived), counted over the whole tenant: for the platform's own rules,
+   * never for an answer to a caller. Answers use `pointsSharedInSight` (reach.ts).
+   */
   shared: boolean;
 }
+
+/** A point as the page reads give it: without `shared`, which depends on who asks. */
+export type ContactPointRow = Omit<ContactPointView, 'shared'>;
 
 export interface CustomFieldWrite {
   /** definition id -> value; null clears */
@@ -843,8 +849,8 @@ export async function listContacts(
 export async function listContactPointsFor(
   tx: TenantTx,
   contacts: ContactRecord[],
-): Promise<Map<string, ContactPointView[]>> {
-  const out = new Map<string, ContactPointView[]>(contacts.map((c) => [c.id, []]));
+): Promise<Map<string, ContactPointRow[]>> {
+  const out = new Map<string, ContactPointRow[]>(contacts.map((c) => [c.id, []]));
   if (contacts.length === 0) return out;
   const ids = contacts.map((c) => c.id);
   const countries = new Map(
@@ -858,16 +864,7 @@ export async function listContactPointsFor(
     .innerJoin('contact.contact_point as p', (j) =>
       j.onRef('p.id', '=', 'l.contact_point_id').onRef('p.tenant_id', '=', 'l.tenant_id'),
     )
-    .select([
-      'l.contact_id',
-      'p.id',
-      'p.kind',
-      'p.value',
-      'l.is_primary',
-      sql<number>`(select count(*) from contact.contact_point_link o
-                    join contact.contact oc on oc.tenant_id = o.tenant_id and oc.id = o.contact_id
-                   where o.contact_point_id = p.id and oc.status = 'active')::int`.as('users'),
-    ])
+    .select(['l.contact_id', 'p.id', 'p.kind', 'p.value', 'l.is_primary'])
     .where('l.contact_id', 'in', ids)
     .orderBy('p.id')
     .execute();
@@ -881,7 +878,6 @@ export async function listContactPointsFor(
       value: r.value,
       display: r.kind === 'phone' && country ? formatPhone(r.value, country) : r.value,
       isPrimary: r.is_primary,
-      shared: r.users > 1,
     });
   }
   return out;
