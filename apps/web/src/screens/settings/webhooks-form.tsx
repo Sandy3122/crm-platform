@@ -463,7 +463,7 @@ export function WebhookForm({
               <p>
                 {t(
                   'settings.webhooks.form.noClient.body',
-                  'A webhook belongs to a service client, and its access decides what is sent. Register a service client first.',
+                  'A webhook belongs to a service client, and its access decides what is sent. Register one on the API clients page first.',
                 )}
               </p>
             </Note>

@@ -9,6 +9,7 @@ import { NONE, SelectField, type SelectOption } from '@/records/form-fields';
 import { useLocationsQuery } from '@/records/lookups';
 import { useRoles } from '@/records/roles';
 import { t } from '@/records/t';
+import { personRoles } from './clients-rules';
 import { type AssignmentRow, newRow, TENANT, TREATING } from './team-rules';
 
 /** "Patients they treat" with the tenant's own word for Contacts (DESIGN_SYSTEM §6: record words from nav/labels). */
@@ -22,7 +23,8 @@ export function treatingLabel(): string {
 export function useRoleChoices() {
   const roles = useRoles();
   const locations = useLocationsQuery();
-  const roleOptions: SelectOption[] = (roles.data?.data ?? []).map((r) => ({ id: r.id, label: r.name }));
+  // the role made for programs is for a service client, never for a person (the API refuses it too)
+  const roleOptions: SelectOption[] = personRoles(roles.data?.data ?? []).map((r) => ({ id: r.id, label: r.name }));
   const whereOptions: SelectOption[] = [
     { id: TENANT, label: t('settings.team.where.all', 'Whole workspace') },
     { id: TREATING, label: treatingLabel() },

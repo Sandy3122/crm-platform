@@ -322,7 +322,7 @@ export const NAV: NavItem[] = [
             inPlace: 'endpoint',
           },
           {
-            ...page('api-usage', 'api-usage', m('nav.apiUsage', 'API usage'), 'service_clients.manage'),
+            ...page('api-usage', 'api-usage', m('nav.apiUsage', 'API clients'), 'service_clients.manage'),
             inPlace: 'client',
           },
         ],
