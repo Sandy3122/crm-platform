@@ -26,7 +26,8 @@ export interface DataMigrationStep {
   feed: FeedEntityType;
   /**
    * Upgrades the given rows in the caller's tenant transaction and returns the id and NEW version of every row it
-   * changed (a row it leaves alone is not returned, so it gets no feed entry).
+   * changed (a row it leaves alone is not returned, so it gets no feed entry). It runs in the transaction that inserted
+   * the rows (M12-02h): it sees these rows and what loaded before them, never rows of a later stage.
    */
   apply(tx: TenantTx, ids: readonly string[]): Promise<{ id: string; version: number }[]>;
 }
@@ -67,49 +68,51 @@ export interface DataMigrationDeps {
 }
 
 /**
- * Runs one data step over the given rows of tenant `tenantId`, in batches of 500, each in its own tenant transaction.
- * `guard` runs first in every batch (the restore passes its maintenance check, so maintenance cannot end mid-step).
- * Every changed row gets one feed entry with origin `migration`. Returns how many rows the step changed.
+ * Runs one data step over at most 500 rows in the caller's tenant transaction (the restore: the one that inserted them, so
+ * a load that stops never leaves a row without its steps, M12-02h). Every changed row gets one feed entry with origin
+ * `migration`. Returns how many rows the step changed.
  */
-export async function applyDataMigration(
-  deps: DataMigrationDeps,
-  input: {
-    tenantId: string;
-    step: DataMigrationStep;
-    ids: readonly string[];
-    correlationId: string;
-    guard?: (tx: TenantTx) => Promise<void>;
-  },
+export async function applyStep(
+  tx: TenantTx,
+  deps: Omit<DataMigrationDeps, 'db'>,
+  input: { step: DataMigrationStep; ids: readonly string[]; correlationId: string },
 ): Promise<number> {
   const { step } = input;
+  if (input.ids.length === 0) return 0;
+  const rows = await step.apply(tx, input.ids);
+  const asked = new Set(input.ids);
+  // a step may only report rows it was given: anything else would put a stranger's id in the feed
+  for (const r of rows)
+    if (!asked.has(r.id)) throw new Error(`data migration step ${step.name}: unknown row`);
+  await recordChanges(
+    tx,
+    deps.registry,
+    deps.clock,
+    rows.map((r) => ({
+      entityType: step.feed,
+      entityId: r.id,
+      entityVersion: r.version,
+      op: 'updated' as const,
+      origin: 'migration' as const,
+    })),
+    input.correlationId,
+  );
+  return rows.length;
+}
+
+/** Runs one data step over the given rows of tenant `tenantId`, in batches of 500, each in its own tenant transaction. */
+export async function applyDataMigration(
+  deps: DataMigrationDeps,
+  input: { tenantId: string; step: DataMigrationStep; ids: readonly string[]; correlationId: string },
+): Promise<number> {
+  const { step, correlationId } = input;
   check([step]);
   if (!isUuid(input.tenantId)) throw new Error('data migration: tenant id must be a uuid');
   const ids = input.ids.filter((id) => isUuid(id));
   let changed = 0;
-  for (let i = 0; i < ids.length; i += BATCH) {
-    const batch = ids.slice(i, i + BATCH);
-    changed += await deps.db.withTenant(input.tenantId, async (tx) => {
-      await input.guard?.(tx);
-      const rows = await step.apply(tx, batch);
-      const asked = new Set(batch);
-      // a step may only report rows it was given: anything else would put a stranger's id in the feed
-      for (const r of rows)
-        if (!asked.has(r.id)) throw new Error(`data migration step ${step.name}: unknown row`);
-      await recordChanges(
-        tx,
-        deps.registry,
-        deps.clock,
-        rows.map((r) => ({
-          entityType: step.feed,
-          entityId: r.id,
-          entityVersion: r.version,
-          op: 'updated' as const,
-          origin: 'migration' as const,
-        })),
-        input.correlationId,
-      );
-      return rows.length;
-    });
-  }
+  for (let i = 0; i < ids.length; i += BATCH)
+    changed += await deps.db.withTenant(input.tenantId, (tx) =>
+      applyStep(tx, deps, { step, ids: ids.slice(i, i + BATCH), correlationId }),
+    );
   return changed;
 }
