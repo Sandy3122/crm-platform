@@ -92,3 +92,13 @@ export async function makeTenant(db: Database, name: string, country: 'AE' | 'IN
   });
   return tenant;
 }
+
+/** A partner's sandbox tenant (M12-19), made the way ops:create-sandbox makes it: the kind is chosen by the insert. */
+export const makeSandbox = (db: Database, name: string) =>
+  provisionTenant(db, {
+    name,
+    countryCode: 'AE',
+    locations: [{ name: `${name} main`, ...UAE_LOCATION }],
+    firstAdmin: { issuer: 'https://id.test.invalid/realms/crm', subject: `admin-of-${name}` },
+    kind: 'sandbox',
+  });

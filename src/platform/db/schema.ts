@@ -15,6 +15,8 @@ export interface TenantTable {
   mode: Generated<'normal' | 'maintenance'>;
   created_at: Generated<Date>;
   state_changed_at: Generated<Date>;
+  /** M12-19: a clinic, or a partner's sandbox with made-up data; set by the insert and never changed (tenant_kind_frozen) */
+  kind: ColumnType<'standard' | 'sandbox', 'standard' | 'sandbox' | undefined, never>;
   /** M11-07: when the current suspension began; null when not suspended (written by the lifecycle command) */
   suspended_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** M11-07: the clinic's own phone (E.164) the holding reply names; null = no holding reply */

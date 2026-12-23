@@ -11778,6 +11778,10 @@ components:
           type: string
           enum: [normal, maintenance]
           description: The session's own tenant is in maintenance (reads work, changes answer 503 tenant_maintenance).
+        tenant_kind:
+          type: string
+          enum: [standard, sandbox]
+          description: The session's own tenant is a clinic (standard) or a partner's sandbox, which holds made-up records and reaches no outside system.
     Problem:
       type: object
       required: [type, title, status, code]

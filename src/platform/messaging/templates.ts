@@ -32,6 +32,7 @@ import {
 } from '../inbound/index.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
 import { runnableTenantIds } from '../tenancy/index.ts';
+import { outsideKind } from '../tenancy/outside.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { MESSAGING_SILENCE_KIND, scheduleSilenceCheck } from './silence.ts';
@@ -1065,8 +1066,7 @@ export function rotateKind(deps: MessagingCheckDeps): WorkKind {
  * sync, health, reconcile and the webhook rotation.
  */
 export function registerMessagingChecks(registry: WorkRegistry, deps: MessagingCheckDeps): void {
-  registry.register(templateSyncKind(deps));
-  registry.register(healthKind(deps));
-  registry.register(reconcileKind(deps));
-  registry.register(rotateKind(deps));
+  // M12-19: each calls the provider, so in a partner's sandbox its item is dropped (`sandbox_tenant`), never retried
+  for (const kind of [templateSyncKind(deps), healthKind(deps), reconcileKind(deps), rotateKind(deps)])
+    registry.register(outsideKind(kind));
 }

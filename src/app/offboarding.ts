@@ -83,6 +83,8 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
             .execute(),
         );
         if (rows.length === 0) return 0;
+        // M12-19: a sandbox can have no connection row (the database refuses it: refuse_in_sandbox), so this and the Pages below
+        // find nothing there and call nobody. No check of the kind here: it could only stop a deletion.
         // Gallabox: webhook deleted at the provider, routes released, secret removed (the adapter's own removal)
         const live = rows.filter((r) => r.provider === 'gallabox' && r.status !== 'removed');
         if (live.length > 0) {
