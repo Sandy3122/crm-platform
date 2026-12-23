@@ -16,6 +16,21 @@ import { keepPageRoutesAsHistory } from '../leadads/connection.ts';
 import { type RestoreSink, sourceOf, tableSink } from '../restore/core.ts';
 
 export const formExportSources: readonly ExportSource[] = [
+  // M12-06b: which Page is connected, without its token. Never loaded: the clinic connects the Page again
+  tableSource({
+    entity: 'meta_page_connections',
+    table: 'inbound.meta_page_connection',
+    columns: [
+      'id',
+      'page_id',
+      'page_name',
+      'default_location_id',
+      'status',
+      'connected_at',
+      'removed_at',
+      'created_at',
+    ],
+  }),
   tableSource({
     entity: 'lead_form_pages',
     table: 'inbound.route',
