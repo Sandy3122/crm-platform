@@ -82,7 +82,14 @@ import {
 } from './core.ts';
 import { applyStep, checkStepOrder, type DataMigrationStep, dataMigrationsFor } from './migrate.ts';
 import { closeMoveSource, type DiscardOutbox, refuseWorkInFlight, type SourceEnded } from './moved-source.ts';
-import { refuseUnfitSenderKey, rowsOfErasedSenders, sendersErasedIn } from './owners.ts';
+import {
+  erasedSinceLoaded,
+  type LoadedSenders,
+  noteLoadedSenders,
+  refuseUnfitSenderKey,
+  rowsOfErasedSenders,
+  sendersErasedIn,
+} from './owners.ts';
 import { loading, namingWaits } from './waited.ts';
 
 export const RESTORE_BATCH_SIZE = 500;
@@ -622,6 +629,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const erasedRecords = new Set<string>();
   /** every id a loaded row names in an erasure-checked column (a move re-checks them against the source at the end) */
   const loadedRefs = new Set<string>();
+  const loadedSenders: LoadedSenders = new Map();
   const perEntity: Record<string, number> = {};
   const alreadyPresent: Record<string, number> = {};
   const leftOut: Record<string, number> = {};
@@ -708,6 +716,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         for (const [id, root] of sourceErased) if (!erased.has(id)) erased.set(id, root);
         const ofErasedSender = await rowsOfErasedSenders(tx, owned, sendersInSource);
         const keep: Record<string, unknown>[] = [];
+        const outErased: Record<string, unknown>[] = [];
         for (const [at, row] of batch.entries()) {
           const own = owned[at];
           let hit = own !== undefined && ofErasedSender.has(own);
@@ -737,9 +746,12 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
               for (const root of roots) erasedRecords.add(root);
             }
           }
-          if (!hit) keep.push(row);
+          (hit ? outErased : keep).push(row);
         }
-        erasedRows += batch.length - keep.length;
+        erasedRows += outErased.length;
+        // M12-02f: loaded by an earlier run, and erased in the old clinic since. This run cannot take it out again
+        if (move && outErased.length > 0 && (await sink.holds?.(tx, outErased)))
+          throw new RestoreRefused('source_erased_during_move');
         if (!r.confirm) {
           written += keep.length;
           return;
@@ -754,8 +766,16 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         };
         // a refusal of the database: the SQLSTATE and the entity code only, never its message, detail or row
         const loaded = await loading(sink.entity, () => sink.load(tx, keep, ctx));
-        if (move)
-          for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)]) loadedRefs.add(id);
+        if (move) {
+          const owners = ownersOf ? keep.map(ownersOf) : [];
+          for (const id of [
+            ...idsIn(keep, sink.erasedRefs),
+            ...keep.flatMap(peopleOf),
+            ...owners.flatMap((o) => o.people),
+          ])
+            loadedRefs.add(id);
+          noteLoadedSenders(loadedSenders, owners, sendersInSource);
+        }
         written += loaded.inserted;
         if (loaded.inserted > 0 && runMark) {
           runMark = await stillThisRun(tx, runMark);
@@ -840,6 +860,8 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         const late = await db.withTenant(r.source, (tx) => erasedRootsAmong(tx, chunk));
         if (late.size > 0) throw new RestoreRefused('source_erased_during_move');
       }
+      if (await db.withTenant(r.source, (tx) => erasedSinceLoaded(tx, loadedSenders)))
+        throw new RestoreRefused('source_erased_during_move');
     }
     // the derived data, once, after the last batch: in one target transaction under the maintenance check
     if (rebuilds.length > 0)

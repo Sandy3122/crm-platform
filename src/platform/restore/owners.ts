@@ -59,6 +59,31 @@ export async function sendersErasedIn(tx: TenantTx, owned: readonly RowOwners[])
   return senders.length === 0 ? new Map() : checker().erasedAt(tx, senders);
 }
 
+/** M12-02f: the senders of the rows a move loaded, each with when the source had erased it, as the batch saw it. */
+export type LoadedSenders = Map<string, { sender: Sender; erasedAt: number | undefined }>;
+
+export function noteLoadedSenders(
+  loaded: LoadedSenders,
+  owned: readonly RowOwners[],
+  inSource: ReadonlyMap<string, Date>,
+): void {
+  for (const sender of sendersOf(owned))
+    loaded.set(senderId(sender), { sender, erasedAt: inSource.get(senderId(sender))?.getTime() });
+}
+
+/** In the source, after the last batch: whether one of these senders was erased after the batch that loaded its rows. */
+export async function erasedSinceLoaded(tx: TenantTx, loaded: LoadedSenders): Promise<boolean> {
+  const all = [...loaded.values()];
+  for (let i = 0; i < all.length; i += 5000) {
+    const now = await checker().erasedAt(
+      tx,
+      all.slice(i, i + 5000).map((x) => x.sender),
+    );
+    for (const [id, at] of now) if (loaded.get(id)?.erasedAt !== at.getTime()) return true;
+  }
+  return false;
+}
+
 /** The rows to leave out because of their sender. `inSource`: what `sendersErasedIn` said in the source of a move. */
 export async function rowsOfErasedSenders(
   tx: TenantTx,
