@@ -1171,9 +1171,9 @@ Owner decisions recorded:
     its test named in the task entry: 7 were covered, 10 are new, 3 wait for M12-13, M12-20 and M15, 1 is left out. Fixed on the way: after the
     35 days an erased Contact could still be told from an unknown id (410 or 403 instead of 404) on its tags, holds, changes and
     merges, and a percent-encoded path skipped the check for credentials in the query string.
-107. **M12-13 built 2026-12-23, in review (branch `m12-13-webhook-delivery`, no migration).** Webhooks are sent now: ids, types and times
+107. **M12-13 built 2026-12-23, in review (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
     only, checked against the client's rights at the moment of sending, signed, tried 10 times over about 3 days. A receiver that
     keeps failing is marked `failing`, then `paused`, and the administrators get a Task and an e-mail. A3's open part "outbound
     webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner records
-    the result. Three choices are proposed to the owner in PADR-099, points 6 to 8. Not proven here: a real receiver on
+    the result. Three choices are proposed in PADR-099, points 6 to 8; the owner has not answered them. Not proven here: a real receiver on
     the internet, and the load of many clinics (no task plans that yet).

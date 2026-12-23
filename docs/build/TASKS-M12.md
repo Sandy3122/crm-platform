@@ -821,7 +821,7 @@ again: whoever lost the first answer rotates the key.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-13 Webhook delivery: send, retry, mark failing (closes A3)
-Status: in review (Claude Code; branch `m12-13-webhook-delivery`; no migration) · Depends on: M12-12b · Migration: no · Decisions: PADR-050, 043, 049
+Status: in review (Claude Code; branch `m12-13-webhook-delivery`; no migration; 9 of 10 criteria, the A3 re-run is open) · Depends on: M12-12b · Migration: no · Decisions: PADR-050, 043, 049
 Steps: when an entry is numbered, one delivery per endpoint subscribed to it (small, bounded work, so the feed is not slowed); a
 work kind in pool (c) that sends through M12-12a; at most 2 at once and a rate limit per endpoint, and a cap per tenant;
 retries with jitter over about 3 days, then `dead`; states healthy, failing (5 failures in a row), paused (failing for the whole
@@ -970,8 +970,8 @@ Status: done 2026-12-23 with criterion 1 open (Claude Code; branch `m12-17-stage
 Steps: a table in this task's entry with every item of `05d:683-685` and the test that proves it; write only the missing ones.
 Expected to need work: credentials in a query string refused, 410 then 404 after erasure, every error code in the contract
 raised by some test, unreadable fields left out and a filter on them refused.
-- [ ] Every item has a named green test, or is "Left out" with its reason. (open: row 15 closes with
-  M12-13, row 16 with M12-20, row 21 with M15; every other row is done)
+- [ ] Every item has a named green test, or is "Left out" with its reason. (open: row 16 closes
+  with M12-20, row 21 with M15; every other row is done)
 - [x] A token or key in the query string answers 400 and the value is in no log. (P "a token or key in the query string")
 - [x] A token of tenant A reads nothing of tenant B on every list and detail route of the contract. (A1, 133 cases. A detail route: the same
   404 as an unknown id, or the 403 that A1's table of statuses names. An answer with ids: none of the other clinic, at any depth.
