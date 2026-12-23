@@ -22,10 +22,13 @@
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/tenant-lifecycle.ts ...
 import { parseArgs } from 'node:util';
 import { lifecycleImpactPorts, registerLifecycleNotices } from '../../src/app/lifecycle-notices.ts';
+import { existingInquiries, inquiriesOfLeads } from '../../src/modules/inquiry/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
+import { openBefore } from '../../src/platform/restore/connect-target.ts';
+import { leadsAtOpening } from '../../src/platform/restore/leads-left.ts';
 import {
   checkTransition,
   endMaintenance,
@@ -40,6 +43,7 @@ import {
   TransitionRefused,
 } from '../../src/platform/tenancy/lifecycle.ts';
 import { WorkRegistry } from '../../src/platform/work/index.ts';
+import { leadLines, openBeforeLine } from './lead-lines.ts';
 
 const USAGE =
   'usage: node tools/ops/tenant-lifecycle.ts (suspend | reactivate | extend --days <n> | start-maintenance | end-maintenance) --tenant <uuid> --reason <code> --operator <handle> --ticket <ref> [--confirm]\n' +
@@ -136,6 +140,21 @@ try {
     console.log(
       `impact: ${impact.remindersDueNext7Days} reminder(s) due in the next 7 days, ${impact.openConversations} open conversation(s), ${impact.queuedSends} queued send(s)`,
     );
+    // the target of a move, opened for the first time: what its first lead sweep will not bring (M12-02e). Said in the dry run,
+    // when there is still time, and again with the change; it never stops the opening
+    if (cmd === 'end_maintenance') {
+      const left = await leadsAtOpening(
+        { db, leads: { inquiriesOfLeads, existingInquiries } },
+        tenantId,
+        clock.now(),
+      );
+      for (const p of left?.pages ?? []) {
+        console.log(`page ${p.id} of the old clinic:`);
+        for (const line of leadLines(p.leads)) console.log(`  ${line}`);
+      }
+      if (left?.gap && left.gap.pages.length > 0)
+        console.log(openBeforeLine(openBefore(left.gap), clock.now()));
+    }
     if (args.confirm !== true) {
       console.log('Dry run: nothing changed. Run again with --confirm to make the change.');
     } else {
@@ -183,6 +202,10 @@ try {
     if (e.code === 'connection_gap_open')
       console.error(
         'The WhatsApp number or Meta Page of the old clinic was released for this tenant. Finish connect-target, look for the messages of that time, then run confirm-gap (npm run ops:move-connections).',
+      );
+    if (e.code === 'connections_not_released')
+      console.error(
+        'This tenant is the target of a move, and nobody has run release-connections (npm run ops:move-connections; runbook restore-tenant.md, 2c). Opened now, it could never get the number and the Page of the old clinic. Run it also when the old clinic has none: it records that.',
       );
     process.exitCode = 2;
   } else throw e;

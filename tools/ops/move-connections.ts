@@ -6,15 +6,17 @@
 //       keys are stored, NOT checked. --new-keys replaces keys stored before
 //   npm run ops:move-connections -- prepare-keys --from ... --to ... [--keys] [--confirm]
 //       stores the new tenant's WhatsApp keys and Page tokens and checks them. The old clinic keeps its number and its Page
-//   npm run ops:move-connections -- release-connections --from ... --to ... [--leave <id> ...] [--side target] [--confirm]
+//   npm run ops:move-connections -- release-connections --from ... --to ... [--give-up <id> ...] [--side target] [--confirm]
 //       takes the numbers and Pages from the old clinic. THE GAP STARTS: nobody receives what patients write until the next
-//       step is done. Refused while the new tenant's keys do not work. --leave <id>: give this one up. --side target: after a
-//       CANCELLED move only, frees what the new tenant holds, so the old clinic can connect it again
+//       step is done. Refused while the new tenant's keys do not work. --give-up <id>: take this one from the old clinic and
+//       connect it NOWHERE; no keys are needed for it. --side target: after a CANCELLED move only, frees what the new tenant
+//       holds, so the old clinic can connect it again. Run this step also when the old clinic has no number and no Page: it
+//       records that, and without a record the new tenant cannot be opened
 //   npm run ops:move-connections -- connect-target --from ... --to ... [--leave <id> ...] [--confirm]
-//       connects them in the new tenant, sets the purposes of the WhatsApp templates from the export of the move, and marks the
+//       --leave <id>: this released one is not connected here. Connects the others in the new tenant, sets the purposes of the WhatsApp templates from the export of the move, and marks the
 //       Meta leads that are already there
 //   npm run ops:move-connections -- confirm-gap --from ... --to ... [--confirm]
-//       says that somebody looked for the messages of the gap. The new tenant cannot be opened before
+//       says that somebody looked for the messages of the gap. The new tenant cannot be opened before, unless everything was given up
 //
 // Without --confirm every step is a dry run: it checks and prints, and writes nothing.
 // --keys reads ONE JSON document from standard input (a file or a pipe; a terminal is refused, it would show the keys):
@@ -31,7 +33,7 @@ import { Database } from '../../src/platform/db/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
-import { confirmGap, connectTarget, type LeadMarks } from '../../src/platform/restore/connect-target.ts';
+import { confirmGap, connectTarget } from '../../src/platform/restore/connect-target.ts';
 import { RestoreRefused } from '../../src/platform/restore/index.ts';
 import {
   ConnectionMoveRefused,
@@ -42,12 +44,13 @@ import {
 } from '../../src/platform/restore/release-connections.ts';
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
 import { OutsideRefused } from '../../src/platform/tenancy/outside.ts';
+import { leadLines, openBeforeLine } from './lead-lines.ts';
 
 const STEPS = ['connect-unite', 'prepare-keys', 'release-connections', 'connect-target', 'confirm-gap'];
 const USAGE = STEPS.map(
   (s, n) =>
     `${n === 0 ? 'usage:' : '      '} npm run ops:move-connections -- ${s} --from <uuid> --to <uuid> --operator <handle> --ticket <ref>` +
-    `${n === 0 ? ' [--keys] [--new-keys]' : n === 1 ? ' [--keys]' : n === 2 ? ' [--leave <id> ...] [--side target]' : n === 3 ? ' [--leave <id> ...]' : ''} [--confirm]`,
+    `${n === 0 ? ' [--keys] [--new-keys]' : n === 1 ? ' [--keys]' : n === 2 ? ' [--give-up <id> ...] [--side target]' : n === 3 ? ' [--leave <id> ...]' : ''} [--confirm]`,
 ).join('\n');
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
@@ -65,6 +68,7 @@ let args: {
   ticket?: string;
   side?: string;
   leave?: string[];
+  'give-up'?: string[];
   keys?: boolean;
   'new-keys'?: boolean;
   confirm?: boolean;
@@ -78,6 +82,7 @@ try {
       ticket: { type: 'string' },
       side: { type: 'string' },
       leave: { type: 'string', multiple: true },
+      'give-up': { type: 'string', multiple: true },
       keys: { type: 'boolean', default: false },
       'new-keys': { type: 'boolean', default: false },
       confirm: { type: 'boolean', default: false },
@@ -101,9 +106,12 @@ if (args['new-keys'] && (step !== 'connect-unite' || !args.keys))
   fail('--new-keys: connect-unite with --keys');
 if (args.side !== undefined && (step !== 'release-connections' || !['source', 'target'].includes(args.side)))
   fail('--side is source or target, for release-connections only');
-if (args.leave && (!['release-connections', 'connect-target'].includes(step) || args.side === 'target'))
-  fail('--leave belongs to release-connections (old clinic) and connect-target');
+if (args.leave && step !== 'connect-target')
+  fail('--leave belongs to connect-target; for release-connections it is --give-up');
+if (args['give-up'] && (step !== 'release-connections' || args.side === 'target'))
+  fail('--give-up belongs to release-connections (old clinic)');
 const leave = connectionIds(args.leave ?? []) ?? fail('--leave takes connection ids (uuids)');
+const giveUp = connectionIds(args['give-up'] ?? []) ?? fail('--give-up takes connection ids (uuids)');
 
 // ---- keys -------------------------------------------------------------------------------------------------------------------
 
@@ -193,9 +201,13 @@ const HINTS: Readonly<Record<string, string>> = {
   unknown_connection:
     'These ids are no connections of the old clinic in this move. The dry run prints the right ones.',
   keys_missing:
-    'The new tenant has no keys for these connections. Run prepare-keys, or give one up with --leave <id>.',
+    'The new tenant has no keys for these connections. Run prepare-keys. Or --give-up <id>: it is then taken from the old clinic too and connected nowhere.',
+  meta_cloud_number:
+    'These WhatsApp numbers are on Meta Cloud: this tool cannot release them. With --give-up <id> the move goes on without them: they stay with the old clinic, which is closed, until its offboarding, and nobody reads what arrives there.',
+  opening_begun:
+    'Somebody began to open the new tenant (ops:tenant-lifecycle end-maintenance), so nothing is released any more. Finish the opening.',
   keys_check_failed:
-    'The keys of the new tenant did not pass their check for these connections, or the provider did not answer. Nothing was released. Run prepare-keys with new keys.',
+    'The keys of the new tenant did not pass their check for these connections, or the provider did not answer. Nothing was released. Try once more after ten minutes. If the keys are refused again, run prepare-keys with new keys (runbook 2c, "When it goes wrong in the gap").',
   busy: 'Another run of these steps is using the keys right now, or stopped a moment ago. Wait two minutes, then run it again.',
   already_connected:
     'These are connected in the new tenant already, so they cannot be given up here. The clinic can disconnect them in its settings later.',
@@ -221,10 +233,14 @@ const OUTCOMES: Readonly<Record<string, string>> = {
   no_lead_access:
     'NOT connected: the token may not read the leads of this Page. Run prepare-keys with a new token',
   channel_unavailable:
-    'NOT connected: another tenant of this platform holds this number. Ask before you go on',
-  page_unavailable: 'NOT connected: another tenant of this platform holds this Page. Ask before you go on',
-  provider_failed:
-    'the provider did not answer or refused: nothing changed for this one, run the command again',
+    'NOT connected: another tenant of this platform holds this number. Go on without it: runbook 2c, "When it goes wrong in the gap"',
+  page_unavailable:
+    'NOT connected: another tenant of this platform holds this Page. Go on without it: runbook 2c, "When it goes wrong in the gap"',
+  release_failed:
+    "NOT released: the provider did not confirm. It is still the old clinic's here, but it may have lost its webhook already, and then nobody receives its messages. Run it again until it says released",
+  given_up_failed:
+    'given up, but the provider did not confirm the release. Run it again; if it never succeeds, it stays with the old clinic until its offboarding',
+  provider_failed: 'NOT connected: the provider did not answer or refused. Run the command again',
   checked: 'keys stored and checked',
   stored: 'keys are stored',
   missing: 'keys are missing',
@@ -242,32 +258,6 @@ const incomplete = (message: string) => {
   console.log(message);
   process.exitCode = 3;
 };
-const hours = (ms: number) => Math.max(0, Math.floor(ms / 3_600_000));
-
-function printLeads(l: LeadMarks): void {
-  console.log(
-    `  leads already in the new tenant: ${l.marked}; not there yet, the first sweep after the opening brings them: ${l.leftToSweep}`,
-  );
-  if (l.maybeErased > 0)
-    console.log(
-      `  WARNING: ${l.maybeErased} lead(s) have no Inquiry in the old clinic any more: maybe a person who was erased. The first sweep may bring them back: check the new leads after the opening.`,
-    );
-  if (l.lost.length > 0) {
-    console.log(
-      `  WARNING: ${l.lost.length} lead(s) of the old clinic were never processed and are too old for the sweep. Nothing brings them: get them from Meta by hand. Inbox ids in the old clinic:`,
-    );
-    for (const id of l.lost) console.log(`    ${id}`);
-  }
-}
-function printOpenBefore(at: Date): void {
-  const left = at.getTime() - systemClock.now().getTime();
-  console.log(
-    left > 0
-      ? `Open the new tenant before ${at.toISOString()} (${hours(left)} hours left): Meta leads made in the gap are only found for 48 hours.`
-      : `WARNING: the gap began more than 48 hours ago (${at.toISOString()} was the last moment). Meta leads made in the gap are NOT found by themselves any more: get them from Meta by hand.`,
-  );
-}
-
 // ---- the steps ------------------------------------------------------------------------------------------------------------------
 
 const config = loadConfig();
@@ -328,12 +318,19 @@ try {
 
   if (step === 'release-connections') {
     const side = args.side === 'target' ? 'target' : 'source';
-    const r = await releaseConnections(deps, { ...actor, side, leave });
+    const r = await releaseConnections(deps, { ...actor, side, giveUp });
     if (r.connections.length === 0) console.log('Nothing left to release.');
-    for (const c of r.connections) say(c.what, c.id, c.outcome === 'ready' ? 'ready' : c.outcome);
+    for (const c of r.connections) {
+      const failed = giveUp.includes(c.id) ? 'given_up_failed' : 'release_failed';
+      say(c.what, c.id, c.outcome === 'provider_failed' ? failed : c.outcome);
+      if (giveUp.includes(c.id))
+        console.log('  given up: it is taken from the old clinic and connected NOWHERE. Tell the clinic.');
+    }
     for (const id of r.byHand)
       console.log(
-        `whatsapp ${id}: NOT touched. This number is on Meta Cloud: this tool cannot release it. Ask before you go on.`,
+        side === 'source'
+          ? `whatsapp ${id}: given up, NOT touched (Meta Cloud). It stays with the closed old clinic until its offboarding.`
+          : `whatsapp ${id}: NOT touched. This number is on Meta Cloud: this tool cannot release it.`,
       );
     if (r.gapStartedAt && !r.dryRun)
       console.log(
@@ -342,9 +339,10 @@ try {
     if (r.dryRun) console.log(DRY);
     else if (!r.complete)
       incomplete(
-        'NOT complete. What says "released" is gone from this clinic, the rest stays. Run it again.',
+        'NOT complete. What says "released" is gone from this clinic. What failed may be without messages already: run it again until it says Done. If you cancel the move instead, the clinic must connect its number and Page again.',
       );
-    else if (r.byHand.length > 0) incomplete('NOT complete: see the numbers that were not touched.');
+    else if (side === 'target' && r.byHand.length > 0)
+      incomplete('NOT complete: see the numbers that were not touched.');
     else console.log('Done.');
   }
 
@@ -365,11 +363,13 @@ try {
     }
     for (const c of r.pages) {
       say('page', c.id, c.outcome);
-      if (c.leads) printLeads(c.leads);
+      if (!c.leads) continue;
+      console.log(`  leads already in the new tenant: ${c.leads.marked}`);
+      for (const line of leadLines(c.leads)) console.log(`  ${line}`);
     }
     for (const id of r.left) console.log(`given up, not connected: ${id}`);
     console.log(`gap: ${r.gapStartedAt.toISOString()} to ${r.gapEndedAt?.toISOString() ?? 'now, NOT ended'}`);
-    printOpenBefore(r.openBefore);
+    console.log(openBeforeLine(r.openBefore, systemClock.now()));
     if (r.dryRun) console.log(DRY);
     else if (!r.complete)
       incomplete('NOT complete: the gap goes on. Do what each line says, then run it again.');
@@ -382,7 +382,7 @@ try {
   if (step === 'confirm-gap') {
     const r = await confirmGap(deps, actor);
     console.log(`gap: ${r.startedAt.toISOString()} to ${r.endedAt.toISOString()}`);
-    printOpenBefore(r.openBefore);
+    console.log(openBeforeLine(r.openBefore, systemClock.now()));
     console.log(
       r.dryRun
         ? `${DRY} Only when somebody has looked for the messages of the gap.`
