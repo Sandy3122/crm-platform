@@ -23,12 +23,15 @@ import { sql } from '../src/platform/db/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { ProblemError } from '../src/platform/http/problems.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { addErasureCopies, erasuresMissing, erasuresOf } from '../src/platform/retention/copied.ts';
 import {
   activeHold,
   ERASURE_LAG_DAYS,
   erasedAmong,
+  erasedValuesAt,
   fingerprint,
   fingerprintKeys,
+  fingerprintKeysFit,
   isErasedValue,
   ledgerEntry,
   placeHold,
@@ -78,6 +81,8 @@ const code = async (p: Promise<unknown>) => {
     throw e;
   }
 };
+const fp = (tenantId: string, phone: string) =>
+  fingerprint(keys.forTenant(tenantId), 'phone', phone).toString('hex');
 const hold = (tenant: T, id: string) =>
   run(tenant, (c) => placeContactHold(c, id, { reason: 'dispute', reviewOn: '2027-05-01' }));
 
@@ -403,6 +408,50 @@ describe('fingerprints', () => {
     );
     // the phone, and the row that proves the key (M12-04)
     expect(rows).toEqual([{ key_version: 1 }, { key_version: 1 }]);
+  });
+});
+
+describe('fingerprints a moved clinic brought along (M12-02f)', () => {
+  it('match only under the key of the clinic that made them, are proven with that key, and stay inside their tenant and append-only', async () => {
+    const C = await makeTenant(t.db, 'Retention moved', 'AE');
+    const phone = '+971500000701';
+    await t.db.withTenant(A.tenantId, (tx) =>
+      recordErasure(rctx(tx), keys, { entityType: 'contact', recordId: uuidv7(), phones: [phone] }),
+    );
+    const all = await t.db.withTenant(A.tenantId, erasuresOf);
+    expect(await t.db.withTenant(C.tenantId, (tx) => erasuresMissing(tx, all))).toHaveLength(all.length);
+    // rows from more than one key are in A by now (the rotation test): only those of `keys` are copied here
+    const mine = all.filter((e) => e.prints.some((p) => p.print === fp(A.tenantId, phone)));
+    expect(mine).toHaveLength(1);
+    await t.db.withTenant(C.tenantId, (tx) => addErasureCopies(tx, keys, mine));
+    const asked = (tenantId: string, k = keys) =>
+      t.db.withTenant(tenantId, async (tx) => [
+        await isErasedValue(tx, k, 'phone', phone),
+        (await erasedValuesAt(tx, k, 'phone', [phone, '+971500000702'])).size,
+        await fingerprintKeysFit(tx, k),
+      ]);
+    expect(await asked(C.tenantId)).toEqual([true, 1, 'fit']);
+    expect(await asked(C.tenantId, fingerprintKeys(randomBytes(32)))).toEqual([false, 0, 'wrong']);
+    expect(await asked(C.tenantId, fingerprintKeys(randomBytes(32), 2))).toEqual([false, 0, 'missing']);
+    // a third clinic sees no copied row
+    const D = await makeTenant(t.db, 'Retention third', 'AE');
+    expect(await asked(D.tenantId)).toEqual([false, 0, 'none']);
+    expect(
+      await t.db.withTenant(D.tenantId, (tx) =>
+        tx.db.selectFrom('platform.erasure_fingerprint').selectAll().execute(),
+      ),
+    ).toEqual([]);
+    for (const change of [sql`set key_owner = null`, sql`set key_owner = ${D.tenantId}::uuid`])
+      await expect(
+        t.db.withTenant(C.tenantId, (tx) =>
+          sql`update platform.erasure_fingerprint ${change}`.execute(tx.db),
+        ),
+      ).rejects.toThrow(/permission denied/);
+    await expect(
+      t.db.withTenant(C.tenantId, (tx) =>
+        sql`delete from platform.erasure_fingerprint where key_owner is not null`.execute(tx.db),
+      ),
+    ).rejects.toThrow(/permission denied/);
   });
 });
 

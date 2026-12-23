@@ -2,13 +2,15 @@
 // (docs/build/TASKS-M12.md, M12-02f). Real PostgreSQL 18, the real export, move, erasure and worker pools. Synthetic data only
 // (phone range 971500055xxx, .invalid); time from the TestClock.
 
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { contactTimeErasureHook } from '../src/app/compose.ts';
-import { createMessageErasure } from '../src/app/message-erasure.ts';
+import { createLeadIntake } from '../src/app/lead-intake.ts';
+import { createMessageErasure, senderErasedAt } from '../src/app/message-erasure.ts';
 import {
   RESTORE_SINKS,
   registerRestoreRebuildKinds,
@@ -20,6 +22,8 @@ import {
   contactErasureKind,
   createContact,
   eraseContact,
+  registerContactRoutes,
+  registerErasureRoutes,
 } from '../src/modules/contact/index.ts';
 import {
   conversationErasureHook,
@@ -33,18 +37,27 @@ import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute, createWhatsAppConnection } from '../src/platform/inbound/index.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
-import { moveTenant, type RestoreSink } from '../src/platform/restore/index.ts';
-import { type FingerprintKeys, fingerprintKeys } from '../src/platform/retention/index.ts';
+import { cancelMove, moveTenant, type RestoreSink } from '../src/platform/restore/index.ts';
+import {
+  type FingerprintKeys,
+  fingerprintKeys,
+  isErasedValue,
+  recordErasure,
+} from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
-import { startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { checkTransition, endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
-import { grantPermissions } from './support/api.ts';
+import { grantPermissions, makeSession, startApi, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { DB_PASSWORD } from './support/env.ts';
 import { testKeys } from './support/identity.ts';
+import { nothingToRelease, remindersDone } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1206' };
-const KEYS = fingerprintKeys(Buffer.alloc(32, 6));
+const ROOT_KEY = Buffer.alloc(32, 6);
+const FILE_KEY = randomBytes(32);
+const KEYS = fingerprintKeys(ROOT_KEY);
 const clock = new TestClock('2026-12-23T06:00:00Z');
 const runtime = buildRuntime(clock);
 const { registry } = runtime;
@@ -64,7 +77,7 @@ beforeAll(async () => {
   wipe = await t.raw('postgres');
   await wipe.query('set session_replication_role = replica');
   dir = mkdtempSync(join(tmpdir(), 'crm-move-erasures-test-'));
-  files = createFiles({ dir, encryptionKey: randomBytes(32) });
+  files = createFiles({ dir, encryptionKey: FILE_KEY });
   registerTenantExport(registry, { db: t.db, clock, files, fingerprintKeys: KEYS });
   registerRestoreRebuildKinds(registry);
   registry.register(contactErasureKind(t.db));
@@ -312,4 +325,354 @@ describe('somebody erased in the old clinic while the move runs, after their rec
       { id: stays },
     ]);
   }, 60_000);
+});
+
+// ---- the erasures in the new clinic --------------------------------------------------------------------------------------
+const known = (tenantId: string, kind: 'phone' | 'email', value: string) =>
+  t.db.withTenant(tenantId, (tx) => isErasedValue(tx, KEYS, kind, value));
+const copiedRows = async (tenantId: string): Promise<{ entries: number; prints: number }> => ({
+  entries: await n('platform.erasure_ledger', tenantId),
+  prints: await n('platform.erasure_fingerprint', tenantId),
+});
+const loadedAudit = async (tenantId: string) =>
+  (
+    await root.query(
+      `select data from platform.audit_log where tenant_id = $1 and action = 'tenant.restored' order by id`,
+      [tenantId],
+    )
+  ).rows.map((x) => [x.data.erasure_entries_copied, x.data.erasure_fingerprint_rows_copied]);
+/** a form or a Meta lead with this phone, as the inbox processor hands it on */
+const leadWith = (tenantId: string, phone: string) =>
+  t.db.withTenant(tenantId, (tx) =>
+    createLeadIntake({ clock, keys: KEYS }).createLead({
+      tx,
+      registry,
+      correlationId: uuidv7(),
+      intake: {
+        contact: { fullName: 'Synthetic Lead', firstName: null, lastName: null, phone, email: null },
+        identified: true,
+        inquiryFields: [],
+        locationId: null,
+        locationFrom: 'none',
+        consents: [],
+        unmapped: [],
+      },
+      sourceCategory: 'website',
+      attribution: { formId: null, adId: null, adsetId: null, campaignId: null, organic: false },
+      leadRef: uuidv7(),
+      consentSource: 'website_form',
+      submittedAt: clock.now(),
+    }),
+  );
+const run = (tool: string, ...args: string[]) =>
+  new Promise<{ code: number; out: string }>((done) =>
+    execFile(
+      process.execPath,
+      [`tools/ops/${tool}.ts`, ...args, '--operator', OPS.operator, '--ticket', OPS.ticket],
+      {
+        timeout: 90_000,
+        env: {
+          PATH: process.env.PATH ?? '',
+          NODE_ENV: 'test',
+          CRM_DB_HOST: t.config.host,
+          CRM_DB_PORT: String(t.config.port),
+          CRM_DB_NAME: t.name,
+          CRM_DB_PASSWORD: DB_PASSWORD,
+          CRM_DEV_SECRETS_DIR: dir,
+          CRM_ERASURE_FINGERPRINT_KEY: ROOT_KEY.toString('base64'),
+          FILES_ROOT: dir,
+          FILES_ENCRYPTION_KEY: FILE_KEY.toString('base64'),
+        },
+      },
+      (e, stdout, stderr) => done({ code: e ? Number(e.code) : 0, out: `${stdout}\n${stderr}` }),
+    ),
+  );
+const open = (tenantId: string) =>
+  endMaintenance(t.db, { tenantId, reason: 'move', ...OPS, clock, registry });
+const readyToOpen = async (tenantId: string) => {
+  await nothingToRelease(t.db, clock, tenantId);
+  await remindersDone(t.db, clock, tenantId);
+};
+
+describe('the new clinic knows who was erased in the old one', () => {
+  it('a lead, a message and an address of theirs are recognised; twice the same move adds nothing; a third clinic is not concerned; also after a second move and without the old clinic', async () => {
+    const c = await clinic('known');
+    const phone = `+${digits()}`;
+    const email = `gone-${seq}@example.invalid`;
+    const gone = await person(c, { phone: phone.slice(1), email });
+    await person(c, { phone: digits() });
+    const other = await clinic('third');
+    await erase(c.tenantId, gone);
+    const at = clock.now();
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    const before = await copiedRows(c.tenantId);
+    expect(before.entries).toBe(1);
+    for (let i = 0; i < 2; i++) {
+      await move(c.tenantId, exportId, to);
+      expect(await copiedRows(to)).toEqual(before);
+    }
+    expect(await loadedAudit(to)).toEqual([
+      [before.entries, before.prints],
+      [0, 0],
+    ]);
+    const entry =
+      'select id, record_id, related_ids, erased_at, keep_until from platform.erasure_ledger where tenant_id = $1';
+    expect((await root.query(entry, [to])).rows).toEqual((await root.query(entry, [c.tenantId])).rows);
+    // a person of the other clinic is not named
+    expect(await n('platform.erasure_ledger', to, 'erased_by is not null')).toBe(0);
+
+    const recognised = async (tenantId: string) => {
+      expect(await known(tenantId, 'phone', phone)).toBe(true);
+      expect(await known(tenantId, 'email', email)).toBe(true);
+      expect(await known(tenantId, 'phone', `+${digits()}`)).toBe(false);
+      const people = await n('contact.contact', tenantId);
+      expect(await leadWith(tenantId, phone)).toEqual({ outcome: 'erased' });
+      expect(await n('contact.contact', tenantId)).toBe(people);
+      // what the inbox asks for a message: one sent before this moment is blanked, a later one is a new person
+      const asked = await t.db.withTenant(tenantId, (tx) =>
+        senderErasedAt(KEYS)(tx, { kind: 'phone', key: phone.slice(1) }),
+      );
+      expect(asked).toEqual(at);
+    };
+    await recognised(to);
+    expect(await known(other.tenantId, 'phone', phone)).toBe(false);
+    expect((await leadWith(other.tenantId, phone)).outcome).toBe('created');
+
+    // moved on: the fingerprints still name the clinic that made them
+    await readyToOpen(to);
+    await open(to);
+    const m = await addStaffMember(t.db, testKeys(), { tenantId: to, email: `era-${++seq}@example.invalid` });
+    await grantPermissions(t.db, to, { kind: 'membership', id: m.membershipId }, EXPORTER);
+    const second = await takeExport({ tenantId: to, memberId: m.membershipId });
+    const manifest = await root.query(
+      'select manifest::text as m from platform.tenant_export where id = $1',
+      [second],
+    );
+    expect(manifest.rows[0].m).not.toContain('erasure_fingerprint');
+    await enter(to);
+    const third = await target();
+    await move(to, second, third);
+    expect(await n('platform.erasure_fingerprint', third, `key_owner = '${c.tenantId}'`)).toBe(before.prints);
+    for (const table of ['platform.erasure_fingerprint', 'platform.erasure_ledger'])
+      await wipe.query(`delete from ${table} where tenant_id = any($1)`, [[c.tenantId, to]]);
+    await recognised(third);
+  }, 180_000);
+
+  it('the same number erased in both clinics: the later date counts, and both keys must fit', async () => {
+    const c = await clinic('both');
+    const phone = digits();
+    await erase(c.tenantId, await person(c, { phone }));
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    // the new clinic erased somebody with this number itself, later
+    const own = clock.now();
+    await t.db.withTenant(to, (tx) =>
+      recordErasure({ tx, clock, actor: ctxOf(tx).actor }, KEYS, {
+        entityType: 'contact',
+        recordId: uuidv7(),
+        phones: [`+${phone}`],
+      }),
+    );
+    await move(c.tenantId, exportId, to);
+    expect((await copiedRows(to)).entries).toBe(2);
+    expect(
+      await t.db.withTenant(to, (tx) => senderErasedAt(KEYS)(tx, { kind: 'phone', key: phone })),
+    ).toEqual(own);
+  }, 60_000);
+
+  it('with a key that is not the one of the erasures the move is refused before the old clinic closes, also in a dry run', async () => {
+    const c = await clinic('key');
+    await erase(c.tenantId, await person(c, { phone: digits() }));
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    await wipe.query(
+      `update platform.erasure_fingerprint set fingerprint = sha256(fingerprint) where tenant_id = $1`,
+      [c.tenantId],
+    );
+    for (const confirm of [false, true])
+      await expect(move(c.tenantId, exportId, to, { confirm })).rejects.toMatchObject({
+        code: 'fingerprint_key_wrong',
+      });
+    const mark = await root.query('select moved_to from platform.tenant where id = $1', [c.tenantId]);
+    expect(mark.rows[0].moved_to).toBeNull();
+  }, 60_000);
+
+  it('stopped in the middle of the copy: no marker; the same move again finishes it', async () => {
+    const c = await clinic('stopped');
+    const phone = digits();
+    await erase(c.tenantId, await person(c, { phone }));
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    await root.query(`
+      create function platform.synthetic_stop() returns trigger language plpgsql as
+        $$ begin raise exception 'synthetic stop'; end $$;
+      create trigger synthetic_stop before insert on platform.erasure_fingerprint
+        for each row when (new.tenant_id = '${to}') execute function platform.synthetic_stop()`);
+    try {
+      await expect(move(c.tenantId, exportId, to)).rejects.toThrow();
+    } finally {
+      await root.query('drop function platform.synthetic_stop() cascade');
+    }
+    expect([await marked(to), await copiedRows(to)]).toEqual([false, { entries: 0, prints: 0 }]);
+    await move(c.tenantId, exportId, to);
+    expect([await marked(to), await known(to, 'phone', `+${phone}`)]).toEqual([true, true]);
+  }, 60_000);
+
+  it('their id answers 410 to who may see every Contact, then 404; 404 for one Location and for another clinic', async () => {
+    const c = await clinic('answer');
+    const gone = await person(c);
+    const exportId = await takeExport(c);
+    await erase(c.tenantId, gone);
+    await enter(c.tenantId);
+    const { tenantId: to, adminMembershipId, locationIds } = await makeTenant(t.db, `Answer ${++seq}`, 'AE');
+    await enter(to);
+    await move(c.tenantId, exportId, to);
+    await readyToOpen(to);
+    await open(to);
+    const apiClock = new TestClock(clock.now().toISOString());
+    const api = await startApi(t.db, apiClock, {
+      registry,
+      permissions: catalogue,
+      configure: (server) => {
+        registerContactRoutes(server.app, server.pipeline, {
+          clock: apiClock,
+          registry,
+          permissions: catalogue,
+        });
+        registerErasureRoutes(server.app, server.pipeline, { clock: apiClock, registry, keys: KEYS });
+      },
+    });
+    try {
+      const rights = ['contacts.view', 'retention.manage', 'retention_hold.view'];
+      const get = async (cookie: string) =>
+        (await fetch(`${api.base}/v1/contacts/${gone}`, withSession(cookie))).status;
+      const post = async (cookie: string) =>
+        (
+          await fetch(`${api.base}/v1/contacts/${gone}/erasure`, {
+            method: 'POST',
+            ...withSession(cookie, { 'idempotency-key': uuidv7() }),
+          })
+        ).status;
+      const session = (tenantId: string, id: string) =>
+        makeSession(t.db, tenantId, id, apiClock.now(), rights);
+      const admin = await session(to, adminMembershipId as string);
+      expect([await get(admin), await post(admin)]).toEqual([410, 410]);
+
+      const m = await addStaffMember(t.db, testKeys(), {
+        tenantId: to,
+        email: `era-${++seq}@example.invalid`,
+      });
+      const local = await makeSession(t.db, to, m.membershipId, apiClock.now(), []);
+      await grantPermissions(
+        t.db,
+        to,
+        { kind: 'membership', id: m.membershipId },
+        rights,
+        locationIds[0] as string,
+      );
+      expect([await get(local), await post(local)]).toEqual([404, 404]);
+
+      const other = await makeTenant(t.db, `Answer other ${++seq}`, 'AE');
+      expect(await get(await session(other.tenantId, other.adminMembershipId as string))).toBe(404);
+
+      apiClock.set(new Date(apiClock.now().getTime() + 36 * 24 * HOUR));
+      expect(await get(await session(to, adminMembershipId as string))).toBe(404);
+    } finally {
+      await api.stop();
+    }
+  }, 60_000);
+});
+
+describe('the first opening asks the old clinic once more', () => {
+  it('somebody who was not loaded was erased after the move: refused, with the next command; after it the clinic opens', async () => {
+    const c = await clinic('unloaded');
+    await person(c, { phone: digits() });
+    const exportId = await takeExport(c);
+    const phone = digits();
+    const gone = await person(c, { phone }); // after the export
+    await enter(c.tenantId);
+    const to = await target();
+    await move(c.tenantId, exportId, to);
+    await erase(c.tenantId, gone);
+    await readyToOpen(to);
+    const refusedWith = { code: 'erasures_not_copied', ids: [gone] };
+    await expect(open(to)).rejects.toMatchObject(refusedWith);
+    await expect(checkTransition(t.db, 'end_maintenance', to)).rejects.toMatchObject(refusedWith);
+
+    const told = await run('tenant-lifecycle', 'end-maintenance', '--tenant', to, '--reason', 'move');
+    expect(told.out).toContain('Refused (erasures_not_copied)');
+    const next = `move --from ${c.tenantId} --export ${exportId} --to ${to} --operator ${OPS.operator} --ticket ${OPS.ticket} --confirm`;
+    expect(told.out).toContain(`npm run ops:restore-tenant -- ${next}`);
+    expect(told.out).not.toContain(phone);
+
+    clock.advance(HOUR);
+    await move(c.tenantId, exportId, to);
+    await readyToOpen(to);
+    await open(to);
+    expect(await known(to, 'phone', `+${phone}`)).toBe(true);
+    // open once: the old clinic is not asked again, whatever happens to it
+    await erase(c.tenantId, await person(c, { phone: digits() }));
+    await enter(to);
+    await remindersDone(t.db, clock, to);
+    await open(to);
+  }, 120_000);
+
+  it('the whole way out for somebody who was loaded: opening refused, the move again refused, cancelled, a new clinic, and they are nowhere in it', async () => {
+    const c = await clinic('way out');
+    const phone = digits();
+    const gone = await person(c, { phone });
+    const stays = await person(c, { phone: digits() });
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const first = await target();
+    await move(c.tenantId, exportId, first);
+    await erase(c.tenantId, gone);
+    await readyToOpen(first);
+    await expect(open(first)).rejects.toMatchObject({ code: 'erasures_not_copied', ids: [gone] });
+
+    const again = await run(
+      'restore-tenant',
+      ...['move', '--from', c.tenantId, '--export', exportId, '--to', first, '--confirm'],
+    );
+    expect(again.code).not.toBe(0);
+    expect(again.out).toContain('source_erased_during_move');
+    expect(again.out).toContain(`cancel-move --from ${c.tenantId} --to ${first}`);
+    expect(again.out).not.toContain('run it again');
+    // nobody can open it, before or after the refused run
+    await expect(open(first)).rejects.toMatchObject({ code: expect.stringMatching(/./) });
+
+    await cancelMove(
+      { db: t.db, clock },
+      { fromTenantId: c.tenantId, toTenantId: first, confirm: true, ...OPS },
+    );
+    const second = await target();
+    expect(await move(c.tenantId, exportId, second)).toMatchObject({ marked: true, skippedErasedIds: 1 });
+    await readyToOpen(second);
+    await open(second);
+    expect((await root.query('select id from contact.contact where tenant_id = $1', [second])).rows).toEqual([
+      { id: stays },
+    ]);
+    // no table of the new clinic holds the number, and only the ledger holds the id
+    const tables = await root.query(
+      `select quote_ident(n.nspname) || '.' || quote_ident(c.relname) as name
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace
+         join pg_attribute a on a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped
+        where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema')`,
+    );
+    const holding: string[] = [];
+    for (const { name } of tables.rows) {
+      const hits = await root.query(
+        `select 1 from ${name} x where tenant_id = $1 and (x::text like '%' || $2 || '%' or x::text like '%' || $3 || '%') limit 1`,
+        [second, gone, phone],
+      );
+      if (hits.rows.length > 0) holding.push(name);
+    }
+    expect(holding).toEqual(['platform.erasure_ledger']);
+    expect(await known(second, 'phone', `+${phone}`)).toBe(true);
+  }, 180_000);
 });
