@@ -4,7 +4,8 @@
 // listed for staff. No operator has to remember this, and nothing marks a Location as "quiet": it is quiet until it is proven
 // compared, so a crash, a failed read or a paused connection leaves it quiet.
 //
-// It holds for a Location a load wrote Unite visits into (`unite.restore_loaded`), not for one connected later.
+// It holds for a Location a load wrote Unite visits into (`unite.restore_loaded`), not for one connected later. When that one row
+// is lost, the change feed still says which visits a load wrote, for the 30 days it keeps (M12-02c).
 //
 // Proof is an audit row written in the transaction that applied the answer. It must be from the last load into the Location
 // or later: by the count of loads begun, by the stay in maintenance, and by the time Unite was asked.
@@ -18,7 +19,8 @@
 import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
-import { loadsBegun } from '../tenancy/restore-marker.ts';
+import { OPENING, REOPENING } from '../tenancy/connection-gap.ts';
+import { lastRestoreStay, loadsBegun } from '../tenancy/restore-marker.ts';
 import { UNITE_RESTORE_READ } from '../tenancy/unite-locations.ts';
 import type { WindowKind } from './windows.ts';
 
@@ -40,6 +42,20 @@ interface Proof {
   to: string | null;
 }
 
+/**
+ * Whether visits from Unite are at this Location exactly as a load wrote them. One that changed since may have come from another
+ * Location, so it says nothing about this one.
+ */
+async function holdsLoadedVisits(tx: TenantTx, locationId: string): Promise<boolean> {
+  const r = await sql`
+    select 1 from platform.change_entry c
+      join platform.booking b on b.id = c.entity_id and b.version = c.entity_version
+     where c.entity_type = 'booking' and c.origin in ('restore', 'migration') and b.location_id = ${locationId}
+       and exists (select 1 from platform.booking_external_link l where l.booking_id = b.id)
+     limit 1`.execute(tx.db);
+  return r.rows.length > 0;
+}
+
 /** What proves that a Location was compared since the last load into it; null: nothing has to be proven. */
 async function proofsOf(
   tx: TenantTx,
@@ -55,11 +71,13 @@ async function proofsOf(
        and data ->> 'tenant' = ${tx.tenantId}
      order by 1 desc, 2 desc limit 1`.execute(tx.db);
   const loaded = last.rows[0];
-  if (s.agree && !loaded) return null;
-  const since =
-    s.agree && loaded
+  if (s.agree && !loaded && !(await holdsLoadedVisits(tx, locationId))) return null;
+  let since = { restores: s.loads, stay: s.modeChanges, at: s.lastRestoreAt };
+  if (s.agree)
+    since = loaded
       ? { restores: loaded.restores, stay: loaded.mode_changes, at: new Date(loaded.loaded_at) }
-      : { restores: s.loads, stay: s.modeChanges, at: s.lastRestoreAt };
+      : // the row is lost, the rows about the loads are not: a proof since the last of them counts
+        { ...since, stay: (await lastRestoreStay(tx)) ?? s.modeChanges };
   const r = await sql<Proof>`
     select action, data ->> 'window' as window, data ->> 'from' as from, data ->> 'to' as to
       from platform.audit_log
@@ -91,8 +109,8 @@ const WIDE_GRACE_MS = 24 * 60 * 60_000;
 export const QUIET_ALERT_AFTER_MS = 24 * 60 * 60_000;
 
 /**
- * For the watch of a connection, which stands still in maintenance: the Locations that are still quiet a day after the
- * reopening, each once per load and reopening. The first look after the reopening is remembered as an audit row, so the
+ * For the watch of a connection, which stands still in maintenance, and for `quietWithoutWatch`: the Locations that are still quiet
+ * a day after the reopening, each once per load and reopening. The first look after the reopening is remembered as an audit row, so the
  * day is measured with one clock.
  */
 export async function quietTooLong(
@@ -139,6 +157,37 @@ export async function quietTooLong(
     late.push({ locationId, hours: Math.floor(quietMs / 3_600_000) });
   }
   return late;
+}
+
+/**
+ * The worker's hourly call for each runnable tenant (M12-02c, criterion 14): the same for Locations no watch looks at, because their
+ * Unite connection is switched off or gone. Only those with a visit from Unite still to come, and not one the operator opened as
+ * a calendar of our own (`not_on_unite` in the row of the opening).
+ */
+export async function quietWithoutWatch(
+  tx: TenantTx,
+  now: Date,
+): Promise<{ locationId: string; hours: number }[]> {
+  const stay = await lastRestoreStay(tx);
+  if (stay === null) return [];
+  const r = await sql<{ id: string }>`
+    select l.id from platform.location l join platform.tenant t on t.id = l.tenant_id
+     where t.mode = 'normal'
+       and not exists (select 1 from platform.location_booking_connection b
+                         join platform.unite_connection c on c.id = b.unite_connection_id
+                        where b.location_id = l.id and b.state = 'active' and c.state = 'active')
+       and exists (select 1 from platform.booking k join platform.booking_external_link x on x.booking_id = k.id
+                    where k.location_id = l.id and k.status = 'booked' and k.ends_at > ${now})
+       and not exists (select 1 from platform.audit_log a
+                        where a.entity_type = 'tenant' and a.entity_id = ${tx.tenantId}
+                          and a.action in (${OPENING}, ${REOPENING}) and (a.data ->> 'mode_changes')::int >= ${stay}
+                          and a.data -> 'not_on_unite' ? l.id::text)
+     order by l.id`.execute(tx.db);
+  return quietTooLong(
+    tx,
+    r.rows.map((l) => l.id),
+    now,
+  );
 }
 
 /**

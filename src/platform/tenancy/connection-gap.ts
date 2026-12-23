@@ -25,7 +25,7 @@ export const GAP_NONE = 'tenant.connection_gap_none';
 /** somebody began to open this tenant: no release may start any more (see `startOpening`) */
 export const OPENING = 'tenant.move_target_opening';
 /** the same for any other clinic whose reminders were set up in this maintenance (reminders-gate.ts) */
-const REOPENING = 'tenant.reopening';
+export const REOPENING = 'tenant.reopening';
 type GapAction =
   | typeof GAP_STARTED
   | typeof GAP_LEFT
