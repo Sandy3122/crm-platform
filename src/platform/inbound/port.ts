@@ -171,7 +171,9 @@ export type LeadIntakeResult =
   /** no usable phone or e-mail: nothing is created (a name alone could never be matched again) */
   | { readonly outcome: 'not_identified' }
   /** the phone or e-mail belongs to an erased person (fingerprint): nothing is created */
-  | { readonly outcome: 'erased' };
+  | { readonly outcome: 'erased' }
+  /** a Lead of this tenant already holds this Meta lead id (M12-05: the inbox was lost, the Lead was not): nothing is created */
+  | { readonly outcome: 'already_here' };
 
 export interface LeadIntakePort {
   createLead(req: LeadIntakeRequest): Promise<LeadIntakeResult>;

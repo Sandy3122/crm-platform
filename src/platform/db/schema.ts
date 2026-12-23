@@ -602,7 +602,7 @@ export interface TenantBundlePaymentTable {
 }
 
 /**
- * M11-11 (PADR-030): an export a Membership asked for. The files are in the files helper under `exports/<id>/`; the
+ * M11-11 (PADR-030): an export a Membership asked for. The files are in the files helper under `exports/<id>/<run>/`; the
  * manifest holds file names, row counts, SHA-256 and the schema version only. crm_app: SELECT, INSERT, UPDATE of the
  * state columns.
  */

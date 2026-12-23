@@ -29,6 +29,7 @@ export {
   ensureInquirySetup,
   type FirstTouch,
   getInquiry,
+  hasLeadOfMetaLead,
   InquiryAlreadyInStage,
   type InquiryCtx,
   type InquiryCustomWrite,

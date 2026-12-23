@@ -51,6 +51,7 @@ export async function acceptHostedSubmission(
     // the inbox keeps the submission id only (it is never rewritten); the answers go in their own row
     payload: { submission_id: s.submissionId },
     source: 'hosted_form',
+    receivedAt: deps.clock.now(),
   });
   if (!stored.duplicate) {
     await storeHostedAnswers(

@@ -63,7 +63,9 @@
 // which schema 77 does not have, so they would fail (42703) on 77.
 // M12-09: only latest moves to 79. The API and the workers use nothing new; on 78 only the operator's removal of unused
 // sign-ins fails (its role has no rights there).
-export const SUPPORTED_SCHEMA = { min: 78, latest: 79 } as const;
+// M12-05: only latest moves to 80. On 79 only one operator command is refused as before: a new export in place of a damaged one
+// the clinic had already confirmed.
+export const SUPPORTED_SCHEMA = { min: 78, latest: 80 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

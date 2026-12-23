@@ -8,8 +8,10 @@
 //       <command>: suspend | reactivate | extend --days <1-365> | start-maintenance | end-maintenance
 //       a dry run: checks the transition and prints the impact (counts only: reminders due in the next 7 days, open
 //       conversations, queued sends); changes nothing
-//       end-maintenance of the new tenant of a move also prints the Meta leads that will not come by themselves. It is refused while a
-//       number or Page that was given up is still connected in the old clinic, until you name it: --accept-left-behind <id>
+//       end-maintenance of the new tenant of a move, the first time, asks two things of you, in this order:
+//         a number or Page that was given up and is still connected in the old clinic: --accept-left-behind <connection id>, for each
+//         website entries and Meta leads of the old clinic that nothing brings here:   --accept-entries-left-behind
+//       It prints those entries, and the Meta leads that come by themselves, in one list
 //   ... --confirm
 //       makes the change, writes one audit row and tells the tenant's administrators
 //
@@ -29,7 +31,8 @@ import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
-import { leadsAtOpening } from '../../src/platform/restore/leads-left.ts';
+import { leadFates, openUntilAtOpening } from '../../src/platform/restore/leads-left.ts';
+import { entriesLeftAtOpening, openingLines } from '../../src/platform/tenancy/entries-left.ts';
 import {
   acceptedLeftBehind,
   checkTransition,
@@ -45,10 +48,10 @@ import {
   TransitionRefused,
 } from '../../src/platform/tenancy/lifecycle.ts';
 import { WorkRegistry } from '../../src/platform/work/index.ts';
-import { leadLines, openBeforeLine } from './lead-lines.ts';
+import { openBeforeLine } from './lead-lines.ts';
 
 const USAGE =
-  'usage: node tools/ops/tenant-lifecycle.ts (suspend | reactivate | extend --days <n> | start-maintenance | end-maintenance [--accept-left-behind <id> ...]) --tenant <uuid> --reason <code> --operator <handle> --ticket <ref> [--confirm]\n' +
+  'usage: node tools/ops/tenant-lifecycle.ts (suspend | reactivate | extend --days <n> | start-maintenance | end-maintenance [--accept-left-behind <connection id> ...] [--accept-entries-left-behind]) --tenant <uuid> --reason <code> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/tenant-lifecycle.ts clinic-phone --tenant <uuid> (--phone <E.164> | --clear) --operator <handle> --ticket <ref> [--confirm]';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const COMMANDS: Record<string, LifecycleCommand> = {
@@ -76,6 +79,7 @@ let args: {
   clear?: boolean;
   'accept-left-behind'?: string[];
   confirm?: boolean;
+  'accept-entries-left-behind'?: boolean;
 };
 try {
   ({ values: args, positionals } = parseArgs({
@@ -89,6 +93,7 @@ try {
       clear: { type: 'boolean', default: false },
       'accept-left-behind': { type: 'string', multiple: true },
       confirm: { type: 'boolean', default: false },
+      'accept-entries-left-behind': { type: 'boolean', default: false },
     },
     strict: true,
     allowPositionals: true,
@@ -105,6 +110,9 @@ const acceptLeftBehind = args['accept-left-behind'] ?? [];
 if (acceptLeftBehind.length > 0 && command !== 'end_maintenance')
   fail('--accept-left-behind belongs to end-maintenance');
 if (!acceptLeftBehind.every(isUuid)) fail('--accept-left-behind takes connection ids (uuids)');
+const acceptEntries = args['accept-entries-left-behind'] === true;
+if (acceptEntries && command !== 'end_maintenance')
+  fail('--accept-entries-left-behind belongs to end-maintenance');
 if (!args.tenant || !isUuid(args.tenant)) fail('--tenant is required (the tenant id, a uuid)');
 if (!args.operator) fail('--operator is required (your operator handle, not your name)');
 if (!args.ticket) fail('--ticket is required (the support ticket that asked for this)');
@@ -124,6 +132,7 @@ if (phoneCommand) {
 const db = new Database(loadConfig().db);
 const clock = systemClock;
 const tenantId = args.tenant as string;
+const fates = leadFates({ db, leads: { inquiriesOfLeads, existingInquiries } });
 try {
   if (phoneCommand) {
     const r = await setClinicPhone(db, {
@@ -158,19 +167,17 @@ try {
     console.log(
       `impact: ${impact.remindersDueNext7Days} reminder(s) due in the next 7 days, ${impact.openConversations} open conversation(s), ${impact.queuedSends} queued send(s)`,
     );
-    // the target of a move, opened for the first time: what its first lead sweep will not bring (M12-02e). Said in the dry run,
-    // when there is still time, and again with the change; it never stops the opening
+    // the target of a move, opened for the first time: what its old clinic has and it does not, each entry once, with what happens to
+    // it. Said in the dry run, when there is still time, and again with the change
     if (cmd === 'end_maintenance') {
-      const left = await leadsAtOpening(
-        { db, leads: { inquiriesOfLeads, existingInquiries } },
-        tenantId,
-        clock.now(),
-      );
-      for (const p of left?.pages ?? []) {
-        console.log(`page ${p.id} of the old clinic:`);
-        for (const line of leadLines(p.leads)) console.log(`  ${line}`);
-      }
-      if (left?.until) console.log(openBeforeLine(left.until, clock.now()));
+      const left = await entriesLeftAtOpening(db, tenantId, clock.now(), fates);
+      for (const line of left ? openingLines(left) : []) console.log(line);
+      const until = await openUntilAtOpening(db, tenantId);
+      if (until) console.log(openBeforeLine(until, clock.now()));
+      if (args.confirm !== true && !acceptEntries && left?.some((e) => e.next === 'by_hand'))
+        console.log(
+          'The opening is refused (entries_left_behind) until you add --accept-entries-left-behind.',
+        );
     }
     if (args.confirm !== true) {
       console.log('Dry run: nothing changed. Run again with --confirm to make the change.');
@@ -185,6 +192,8 @@ try {
         ticket: args.ticket as string,
         clock,
         registry,
+        acceptEntriesLeft: acceptEntries,
+        leadFates: fates,
         acceptLeftBehind,
       };
       const r =
@@ -216,6 +225,10 @@ try {
     if (e.code === 'move_unfinished')
       console.error(
         'This tenant is the target of a move whose load has not finished: it holds only a part of the clinic. Run the move again until it says Done, or cancel it.',
+      );
+    if (e.code === 'entries_left_behind')
+      console.error(
+        'Nothing brings the entries marked BY HAND above. Copy the list into the ticket and run the same command with --accept-entries-left-behind; they are entered after the opening (runbook restore-tenant.md, "Entries left behind"). This is about website entries and Meta leads. A number or Page the old clinic still has is --accept-left-behind <id>.',
       );
     if (e.code === 'connection_gap_open')
       console.error(

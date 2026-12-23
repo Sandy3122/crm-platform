@@ -7,10 +7,12 @@
 // instead of decrypting. The key id names which configured key sealed the object: today there is one (id 1); a key
 // rotation adds a key ring looked up by this byte, so old objects stay readable while new ones use the new key.
 // Decryption never releases plaintext before the tag has been verified: `open` decrypts into memory chunks and only
-// returns them after `final()` succeeded (on failure the chunks are zero-filled and dropped). Holding one object's
+// returns them after `final()` succeeded (on failure the chunks are zero-filled and dropped). `digest` (M12-05) reads an
+// object of any size without keeping it: it answers the size and checksum of the plaintext, also only after the tag
+// verified, and never the plaintext itself. Holding one object's
 // plaintext in memory is the chosen trade-off (plan option "buffer"); a verified-temp-file path is the later step if a
 // measured export ever outgrows it.
-import { createCipheriv, createDecipheriv, type DecipherGCM, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, type DecipherGCM, randomBytes } from 'node:crypto';
 import { asFilesError, FilesError } from './errors.ts';
 
 const VERSION = 0x01;
@@ -55,24 +57,19 @@ export async function* seal(
   yield cipher.getAuthTag();
 }
 
-function integrityFailure(chunks: Buffer[]): FilesError {
-  for (const c of chunks) c.fill(0);
-  chunks.length = 0;
-  return new FilesError('integrity');
-}
-
 /**
- * Decrypts a stored object. Returns the plaintext only after the tag verified; a wrong version, a short file, a changed
- * byte, a different tenant or a different key all end in FilesError('integrity') with no plaintext released.
+ * Decrypts a stored object piece by piece into `take` and answers once the tag verified. What `take` got before that is not
+ * verified: the callers below release nothing of it. A wrong version, a short file, a changed byte, a different tenant or a
+ * different key all end in FilesError('integrity').
  */
-export async function open(
+async function decrypt(
   encryptionKey: Buffer,
   tenantId: string,
   key: string,
   stored: AsyncIterable<Buffer>,
-): Promise<Buffer> {
+  take: (plain: Buffer) => void,
+): Promise<void> {
   checkKey(encryptionKey);
-  const plain: Buffer[] = [];
   let decipher: DecipherGCM | undefined;
   // the last TAG_BYTES seen so far are held back: they may be the tag
   let pending: Buffer = Buffer.alloc(0);
@@ -86,7 +83,7 @@ export async function open(
           pending = buf;
           continue;
         }
-        if (buf[0] !== VERSION || buf[1] !== CURRENT_KEY_ID) throw integrityFailure(plain);
+        if (buf[0] !== VERSION || buf[1] !== CURRENT_KEY_ID) throw new FilesError('integrity');
         decrypting = true;
         decipher = createDecipheriv(ALGORITHM, encryptionKey, buf.subarray(2, HEAD_BYTES), {
           authTagLength: TAG_BYTES,
@@ -97,23 +94,54 @@ export async function open(
       }
       if (buf.length > TAG_BYTES) {
         decrypting = true;
-        plain.push(decipher.update(buf.subarray(0, buf.length - TAG_BYTES)));
+        take(decipher.update(buf.subarray(0, buf.length - TAG_BYTES)));
         decrypting = false;
         pending = Buffer.from(buf.subarray(buf.length - TAG_BYTES));
       } else {
         pending = buf;
       }
     }
-    if (!decipher || pending.length !== TAG_BYTES) throw integrityFailure(plain);
+    if (!decipher || pending.length !== TAG_BYTES) throw new FilesError('integrity');
     decrypting = true;
     decipher.setAuthTag(pending);
-    plain.push(decipher.final());
+    take(decipher.final());
   } catch (e) {
     // a failed tag check or malformed input becomes 'integrity'; a read failure stays a FilesError (not_found, or
-    // 'storage' with only its error code). Never the cause. Either way the plaintext decrypted so far is wiped.
-    const failure = decrypting && !(e instanceof FilesError) ? new FilesError('integrity') : asFilesError(e);
-    integrityFailure(plain);
-    throw failure;
+    // 'storage' with only its error code). Never the cause.
+    throw decrypting && !(e instanceof FilesError) ? new FilesError('integrity') : asFilesError(e);
+  }
+}
+
+/** Returns the plaintext only after the tag verified; on any failure what was decrypted so far is wiped. */
+export async function open(
+  encryptionKey: Buffer,
+  tenantId: string,
+  key: string,
+  stored: AsyncIterable<Buffer>,
+): Promise<Buffer> {
+  const plain: Buffer[] = [];
+  try {
+    await decrypt(encryptionKey, tenantId, key, stored, (chunk) => void plain.push(chunk));
+  } catch (e) {
+    for (const c of plain) c.fill(0);
+    throw e;
   }
   return Buffer.concat(plain);
+}
+
+/** The size and SHA-256 (hex) of the plaintext, after the tag verified; each piece is wiped once it is counted. */
+export async function digest(
+  encryptionKey: Buffer,
+  tenantId: string,
+  key: string,
+  stored: AsyncIterable<Buffer>,
+): Promise<{ bytes: number; sha256: string }> {
+  const hash = createHash('sha256');
+  let bytes = 0;
+  await decrypt(encryptionKey, tenantId, key, stored, (chunk) => {
+    hash.update(chunk);
+    bytes += chunk.length;
+    chunk.fill(0);
+  });
+  return { bytes, sha256: hash.digest('hex') };
 }

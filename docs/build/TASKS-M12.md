@@ -558,6 +558,9 @@ A booking and its reminder go to exactly one of three groups:
   id, `on conflict do nothing`). A move clears `backfill_armed_at`, so the button works again, but it arms nothing for a booking whose
   ended run came from the old backfill, and gives no error. Both ids need one more part, and a test arms such a booking again.
 - [ ] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
+- [ ] After the opening, from the last review of M12-05: the first lead sweep of a moved clinic asks for the leads since 48 hours before the **opening**, not before its own run
+  (`src/platform/inbound/sweep.ts`, `since`). Today a first good run more than about 15 minutes after the opening can miss a lead that the list of the opening called
+  "comes by itself"; until this is built the runbook has the operator check each one. A test: the first good sweep runs hours late and the lead still arrives, once.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02d A move uses an export made after the source was frozen for the move
@@ -587,7 +590,7 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
-Status: todo · Depends on: M12-02d · Migration: yes · Decisions: PADR-042, 031, 021
+Status: todo · Depends on: M12-02d · Migration: 000081 (M12-05 takes 000080) · Decisions: PADR-042, 031, 021
 Why: a move leaves the erasure ledger and the fingerprints of erased numbers and addresses in the old tenant. The export skips the
 erased person, but the new tenant does not know them: a later Unite poll, a lead sweep or an import can make
 them a patient again. M12-02b carries over only the mobiles its one read of Unite sees. Found in the review of M12-02b.
@@ -747,27 +750,78 @@ For M12-05: a lead or form still waiting in `inbound.inbox` at the export is not
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-05 Export and restore 3: forms, lead history, record links
-Status: todo · Depends on: M12-04 · Migration: no · Decisions: PADR-030, 029
+Status: done 2026-12-23 (Claude Code; branch `m12-05-export-forms-history-links`; migration 000080 committed) · Depends on: M12-04 · Migration: yes (000080: step 4 -> 3 for a damaged export) · Decisions: PADR-030, 029
 Steps: sources and sinks for `forms`, `lead_history`, `record_links`. Preview and bulk-job rows are history only. For any of
 these tables that turns out to be an old copy or pure working state, move it to `NOT_CLINIC_RECORDS` with the reason.
-- [ ] Export, then move: the groups are equal in the target; no bulk job, form or stage change starts again.
-- [ ] Answers of an erased person are not exported and not loaded back. `first_touch_identifier` (advert and lead ids, no number) is
-  checked through its Inquiry.
-- `first_touch_identifier` and M12-02e: `connect-target` reads the pairs of the source live and enters those leads as processed in the target's inbox. This
-  task may load the same pairs; it must not write inbox entries of its own for them, and the sweep must still make each lead once.
-- [ ] A row whose parent is missing in the target is counted and skipped, never invented.
+Tests: F = `test/restore-forms-history.test.ts` (real export, move, erasure and queue; no provider), O = `test/offboarding.test.ts`, E = `test/export.test.ts`.
+- [x] Export, then move: the groups are equal in the target; no bulk job, form or stage change starts again. (F "every group is equal, also when the
+  load stopped before each of them")
+- [x] Answers of an erased person are not exported and not loaded back. `first_touch_identifier` (advert and lead ids, no number) is
+  checked through its Inquiry. (F "is not in the export, and is not loaded back" and "in place too")
+- [x] A row whose parent is missing in the target is counted and skipped, never invented. (F "a row whose parent is missing")
 **Required here: a finished export stays whole, and no clinic is deleted on a broken one** (medium; found in the M12-22 audit, older than
-that branch, not built). A worker that lost its claim can still finish the file it is writing and overwrite one file of an export another
-worker has completed. The download and the restore refuse that file. Offboarding does not notice: step 4 and the start of the deletion
-(`src/platform/tenancy/offboarding.ts`, `manifestDigest`) compare only the checksum of the manifest, so a clinic could be deleted while its
-only export cannot be used.
-- [ ] Offboarding step 4 and the deletion itself (before anything is removed) read every file the manifest lists back on the server and
-  compare its size and checksum. A missing or different file is refused with a clear code of its own; nothing is changed or deleted.
-- [ ] Each attempt of an export writes under its own folder (or an equal protection), so a finished export is never changed: a test lets
-  a stale run finish its file after another worker completed the export, and every file still matches the manifest.
-- [ ] (low) A file left behind by a worker that crashed between writing it and checking whether its export had ended goes with the
-  cleanup of that export.
-Reviewers: isolation-auditor.
+that branch). A worker that lost its claim could finish the file it was writing and overwrite one file of an export another
+worker had completed; step 4 and the start of the deletion compared only the checksum of the manifest.
+- [x] Offboarding step 4 and the deletion itself (before anything is removed) read every file the manifest lists back on the server and
+  compare its size and checksum. A missing or different file is refused with `export_damaged`; nothing is changed or deleted. (O "a file
+  missing, shortened, exchanged or altered on disk")
+- [x] Each attempt of an export writes under its own folder, so a finished export is never changed. (E "a stale run that finishes its file")
+- [x] (low) A file left behind by a worker that crashed between writing it and checking whether its export had ended goes with the
+  cleanup of that export. (E "a file finished by a worker that died before it could look")
+**From the re-check of M12-02h (low; built here after M12-02h is taken in, because it is the same code):**
+- [x] Ids in an export file are compared with exact case, so an id in capitals makes every second run fail (`23505`) after the old clinic is
+  closed (`src/platform/messaging/export-messages.ts`, `known` in `keepConnectionsAsHistory`). `checkExport` puts every uuid column in lower
+  case once, lists of ids (`inquiry_bulk_jobs.ids`) too; the one-off comparisons of M12-02h then go. The groups of this task follow the same rule. (`test/restore-stopped.test.ts`
+  "an export file with its ids in capitals")
+- [x] A test of `mergeRoles` (`src/platform/restore/core.ts`) for a role whose permissions fall into two batches: 3 permissions with batch size 2,
+  listed once with all 3. (`test/restore-stopped.test.ts`)
+**From the two reviews of 2026-12-23:**
+- [x] No entry is lost silently around a move. A website form is unknown from the start of the move until the new clinic was opened. Entries accepted between the
+  export and the start of the move are not in the new clinic: they are listed by id, and the operator must accept that before the move goes on. Ordinary
+  maintenance accepts and holds, as before. (F "the website form around a move")
+- [x] A Meta lead whose id is already on a Lead of the clinic makes no second Lead. (`test/lead-processing.test.ts` "the inbox was lost, the Lead was not")
+- [x] `first_touch_identifier` and M12-02e: the load writes no inbox entries of its own for moved leads; `connect-target`, which is refused until the load has
+  finished, enters them as processed; the sweep makes each moved lead once. (F "the Page keeps its field maps"; `test/move-connections.test.ts` "number, Page,
+  Locations, template purposes and leads arrive")
+- [x] Website entries and Meta leads that only the other tenant has are named by id and must be accepted: at the move, at the first opening and at a cancel.
+  (F "entries the other clinic of the move received"; the commands: `test/export-move-cli.test.ts`)
+- [x] The first opening has one list for M12-02e and this task: each entry once, with what happens to it. A Meta lead the first sweep brings is told, not asked about, and
+  nobody is told to type it in. (`test/move-connections.test.ts`, the same test; the command: `test/move-connections-cli.test.ts` "prints the gap")
+- [x] A confirmed export that was damaged during the wait is replaced by a new one: back to step 3, receipt and wait cleared, the full wait again. Never while it is
+  whole, never once the deletion began. (O "a file missing, shortened, exchanged or altered on disk", "the database itself: step 4 goes back to 3")
+- [x] Damage includes the run's own `manifest.json`; a storage error is thrown and not called damage. (O, the same test)
+Reviewers: isolation-auditor, migration-reviewer (000080: ready to commit, no high or medium finding).
+
+Where this text did not fit the code, and what was done:
+- **A Meta lead form belongs to a Page connection, and that is never restored.** A question, field map or answer whose route is not in the target gets a
+  route that only holds the history: disconnected (the database never lets that change), with the real Page id. When the clinic connects the
+  Page again, the existing connect copies the field maps from it. The Pages are in the export as `lead_form_pages`, never loaded (`reconnect`).
+- **An unmapped answer needs an inbox entry, and those are not exported.** An answer that is loaded gets an empty, processed entry named `history:<id>`.
+  It makes no lead and takes no name a real lead can have.
+- **`hosted_submission` is not a record:** the raw answers go when the entry is processed. It is now named with the messages and leads not processed yet.
+- **`platform.inquiry`, `inquiry_link` and `referrer`** are stand-ins of migration 000009 that no code writes: `NOT_CLINIC_RECORDS`.
+- **After a move the website form exists twice, with one key.** The public lookup answered "unknown" for a key in two tenants, so the clinic's website
+  form would have stopped. For copies of one form it now takes the one whose clinic is open after the move. Anything else in two tenants
+  stays unknown.
+
+Choices made while building:
+- Export format 4. An older export still loads; its Leads get a first touch "unknown" (without one a Lead is shown nowhere) and are listed.
+- A bulk or inactivity change that was running is stored as cancelled and listed. Only previews that a change used are exported.
+- In a move no id of the old clinic's staff is kept; a bulk job, which must name somebody, names nobody (the zero id).
+- A first touch whose named source is not in the target keeps its category and is listed. A stage change never waits for the inactivity change that made it.
+- Merge requests: a live open proposal wins. A row about the same Contact that cannot go in beside it is listed for review.
+- An export that turns out damaged at step 3 or 4 is replaced by running `export` again; the damaged one ends `failed` and its files are removed.
+- The list of entries left behind can name one too many (processed while the export was being written), never one too few. WhatsApp entries are not in it.
+- A cancelled bulk or inactivity change has no field for a reason: staff see "cancelled", the operator's list says why. Its counts stay as they were, so they
+  can be higher than its list of Leads.
+- Existing exports have no run folder in their manifest and are read as before.
+
+Taken in with M12-02e (both changed `lifecycle.ts`, `cancel-move.ts` and the two tools):
+- The opening asks in one order (`run` in `src/platform/tenancy/lifecycle.ts`): the matrix and the old clinic's number and Page, then its entries, then the number and the Page
+  once more under the lock. `--accept-left-behind <connection id>` is about connections, `--accept-entries-left-behind` about entries.
+- `connect-target` prints counts only; the ids are in the list of the opening. The template purposes are read from the folder of the run that finished.
+Known limit: a file that an export run is still writing when the clean-up looks for the last time (twice the longest run after the export ended) stays until the
+clinic is deleted. No list names it, and nobody can download it.
 
 ## M12-06a Export and restore 4: booking details, settings, access history
 Status: todo · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023

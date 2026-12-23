@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
-import { exportPrefix, readExport } from '../export/index.ts';
+import { exportFolder, readExport } from '../export/index.ts';
 import { type Files, FilesError } from '../files/index.ts';
 import { uuidv7 } from '../ids.ts';
 import { storeInboxEntry } from '../inbound/index.ts';
@@ -453,10 +453,10 @@ async function exportedPurposes(
   if (!exportId || !files) return null;
   const record = await db.withTenant(i.from, (tx) => readExport(tx, exportId));
   const entry = record?.manifest?.files.find((f) => f.entity === TEMPLATES);
-  if (record?.state !== 'done' || entry?.name !== `${TEMPLATES}.jsonl`) return null;
+  if (record?.state !== 'done' || !record.manifest || entry?.name !== `${TEMPLATES}.jsonl`) return null;
   let body: Buffer;
   try {
-    body = await files.get(i.from, `${exportPrefix(exportId)}${entry.name}`);
+    body = await files.get(i.from, `${exportFolder(exportId, record.manifest)}${entry.name}`);
   } catch (e) {
     if (e instanceof FilesError) return null;
     throw e;

@@ -1,4 +1,5 @@
-// The Deal module's entity types in the tenant export (M11-11, PADR-030): products, Deals and their parties.
+// The Deal module's entity types in the tenant export (M11-11, PADR-030): products, Deals, their parties and
+// (M12-05) the subjects a vertical linked to them.
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
 import { type RestoreSink, sourceOf, tableSink } from '../../platform/restore/index.ts';
 
@@ -45,6 +46,11 @@ export const dealExportSources: readonly ExportSource[] = [
     table: 'deal.deal_party',
     columns: ['id', 'deal_id', 'contact_id', 'company_id', 'role', 'visibility', 'created_at'],
   }),
+  tableSource({
+    entity: 'deal_subject_links',
+    table: 'deal.subject_link',
+    columns: ['id', 'deal_id', 'subject_type', 'subject_id', 'role', 'created_at'],
+  }),
 ];
 
 const src = (entity: string) => sourceOf(dealExportSources, entity);
@@ -76,5 +82,19 @@ export const dealRestoreSinks: readonly RestoreSink[] = [
       { column: 'contact_id', table: 'contact.contact' },
       { column: 'company_id', table: 'company.company' },
     ],
+  }),
+  // the core does not know what a subject is: its id goes across as it is, and is still asked of the erasure ledger
+  tableSink(src('deal_subject_links'), {
+    stage: 6,
+    erasedRefs: ['subject_id'],
+    erasedVia: {
+      column: 'deal_id',
+      entity: 'deals',
+      parentColumn: 'id',
+      personColumn: 'primary_contact_id',
+      when: 'any',
+    },
+    requires: [{ column: 'deal_id', table: 'deal.deal' }],
+    skipAnyConflict: true,
   }),
 ];

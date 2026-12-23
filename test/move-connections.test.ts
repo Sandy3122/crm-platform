@@ -40,7 +40,7 @@ import {
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import { confirmGap, connectTarget } from '../src/platform/restore/connect-target.ts';
 import { cancelMove, moveTenant } from '../src/platform/restore/index.ts';
-import { openUntil } from '../src/platform/restore/leads-left.ts';
+import { leadFates, openUntil } from '../src/platform/restore/leads-left.ts';
 import { holdTarget, prepareKeys, releaseConnections } from '../src/platform/restore/release-connections.ts';
 import type { SecretRef } from '../src/platform/secrets/index.ts';
 import {
@@ -49,6 +49,7 @@ import {
   GAP_STARTED,
   recordGap,
 } from '../src/platform/tenancy/connection-gap.ts';
+import { entriesLeftAtOpening } from '../src/platform/tenancy/entries-left.ts';
 import { acceptedLeftBehind, endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { claimMoveTarget, markMovedOut, moveMarkOf } from '../src/platform/tenancy/moved-out.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
@@ -326,8 +327,23 @@ async function drain(): Promise<void> {
   throw new Error('queue did not drain');
 }
 const command = (tenantId: string) => ({ tenantId, reason: 'move', ...OPS, clock, registry: deps.registry });
-const open = (tenantId: string, acceptLeftBehind: string[] = []) =>
-  endMaintenance(t.db, { ...command(tenantId), acceptLeftBehind });
+const open = (tenantId: string, acceptLeftBehind: string[] = [], acceptEntriesLeft = false) =>
+  endMaintenance(t.db, {
+    ...command(tenantId),
+    acceptLeftBehind,
+    acceptEntriesLeft,
+    leadFates: leadFates({ db: t.db, leads: deps.leads }),
+  });
+/** the one list of the opening: vendor id (or `form`) -> what happens with it */
+async function listed(from: string, to: string): Promise<[string, string][]> {
+  const list = await entriesLeftAtOpening(t.db, to, clock.now(), leadFates({ db: t.db, leads: deps.leads }));
+  const name = new Map(
+    (
+      await rows('select id, system, vendor_event_id as v from inbound.inbox where tenant_id = $1', [from])
+    ).map((r) => [r.id, r.system === 'hosted_form' ? 'form' : r.v]),
+  );
+  return (list ?? []).map((e): [string, string] => [name.get(e.id), e.next]).sort();
+}
 async function takeExport(c: Clinic): Promise<string> {
   const { id } = await t.db.withTenant(c.tenantId, (tx) =>
     requestExport(
@@ -437,11 +453,20 @@ describe('the way through', () => {
   it('number, Page, Locations, template purposes and leads arrive in the new tenant; nobody else is touched; the clinic opens only after the gap is confirmed, sends nothing by it, and a lead of the gap arrives once', async () => {
     const other = await clinic();
     const c = await clinic();
+    const old = await lead(c, { made: false, processed: false }); // never processed, too old for the first sweep
+    clock.advance(60 * HOUR);
     const known = await lead(c, { made: true });
     const erased = await lead(c, { made: false });
     const exportId = await takeExport(c);
     const late = await lead(c, { made: true }); // processed in the old clinic after the export
     const waiting = await lead(c, { made: false, processed: false }); // came, was never processed
+    await root.query('set session_replication_role = replica');
+    await root.query(
+      `insert into inbound.inbox (tenant_id, system, hosted_form_id, vendor_event_id, event_type, source, payload, received_at)
+       values ($1, 'hosted_form', $2, $3, 'submission', 'hosted_form', '{}', $4)`,
+      [c.tenantId, uuidv7(), uuidv7(), clock.now()],
+    );
+    await root.query('set session_replication_role = origin');
     await startMaintenance(t.db, command(c.tenantId));
     const to = await target();
     await move(c.tenantId, exportId, to);
@@ -523,7 +548,11 @@ describe('the way through', () => {
         },
       ],
       pages: [
-        { id: c.page, outcome: 'connected', leads: { marked: 1, toSweep: 2, maybeErased: 1, notComing: [] } },
+        {
+          id: c.page,
+          outcome: 'connected',
+          leads: { marked: 1, toSweep: 2, maybeErased: 1, notComing: [expect.any(String)] },
+        },
       ],
     });
     expect(await activeRoutes(to)).toEqual([c.pageId, c.channelId].sort());
@@ -583,7 +612,7 @@ describe('the way through', () => {
     ]);
     expect(steps[1]?.data).toMatchObject({ code: 'nothing_released', ...OPS });
     expect(steps[2]?.data).toMatchObject({ ids: [c.wa, c.page], outcomes: ['released', 'released'] });
-    expect(steps[4]?.data).toMatchObject({ n_lead_marks: 1, n_leads_to_sweep: 2, n_leads_not_coming: 0 });
+    expect(steps[4]?.data).toMatchObject({ n_lead_marks: 1, n_leads_to_sweep: 2, n_leads_not_coming: 1 });
     expect(await outside(other.tenantId)).toBe(third);
     // no key and no token in a log line, an audit row or a request row
     const written = [
@@ -594,7 +623,25 @@ describe('the way through', () => {
     ].join('\n');
     expect(written).toContain(OPS.ticket);
     for (const key of [FAKE_KEY, FAKE_SECRET, FAKE_TOKEN]) expect(written).not.toContain(key);
-    await open(to);
+    // the one list: each entry once, with what happens to it. The lead the export brought is not in it; the first sweep's are only told
+    expect(await listed(c.tenantId, to)).toEqual(
+      [
+        [old, 'by_hand'],
+        ['form', 'by_hand'],
+        [late, 'sweep'],
+        [waiting, 'sweep'],
+        [erased, 'maybe_erased'],
+      ].sort(),
+    );
+    // the number and the Page are asked about first, then the entries; a refusal keeps no release away
+    expect(await codeOf(open(to))).toBe('entries_left_behind');
+    const begun =
+      "select 1 from platform.audit_log where action = 'tenant.move_target_opening' and tenant_id = $1";
+    expect(await rows(begun, [to])).toEqual([]);
+    await open(to, [], true);
+    const ended =
+      "select data from platform.audit_log where action = 'tenant.maintenance_ended' and tenant_id = $1";
+    expect(await rows(ended, [to])).toMatchObject([{ data: { entries_left_accepted: 2 } }]);
     for (let h = 0; h < 3; h++) {
       await drain();
       clock.advance(HOUR);
@@ -604,10 +651,10 @@ describe('the way through', () => {
       'select meta_lead_id as id, count(*)::int as n from inquiry.first_touch_identifier where tenant_id = $1 group by 1',
       [to],
     );
-    // the late, the waiting and the gap lead came by the sweep, once; the marked one was not made again. The lead without an
-    // Inquiry comes back too: the open case of M12-02f
+    // the late, the waiting and the gap lead came by the sweep, once; the one the export brought was not made again, and the old one
+    // did not come. The lead without an Inquiry comes back too: the open case of M12-02f
     expect(new Map(made.map((x) => [x.id, x.n]))).toEqual(
-      new Map([late, waiting, inGap, erased].map((id) => [id, 1])),
+      new Map([known, late, waiting, inGap, erased].map((id) => [id, 1])),
     );
     expect(gallabox.messages.size).toBe(messages);
   }, 120_000);
@@ -660,6 +707,7 @@ describe('refused before anything is released', () => {
     await root.query('set session_replication_role = replica');
     await root.query('update platform.tenant set move_loaded_at = null where id = $1', [to]);
     expect(await codeOf(release(c, to))).toBe('move_unfinished');
+    expect(await codeOf(connect(c, to))).toBe('move_unfinished');
     await root.query('update platform.tenant set move_loaded_at = $1 where id = $2', [clock.now(), to]);
 
     // wrong keys: refused, removed again, and the row that named them is ended
@@ -753,7 +801,7 @@ describe('the new tenant opens only on a recorded fact', () => {
     expect(await acceptedLeftBehind(t.db, to, [c.wa, uuidv7()])).toEqual([c.wa]);
     let raced: string | undefined;
     // between the look at the gap and the write of the tenant row
-    const db = rightBefore('withProvisioner', 5, async () => {
+    const db = rightBefore('withProvisioner', 7, async () => {
       raced = await codeOf(release(c, to, { giveUp: [c.wa, c.page] }));
     });
     expect(await codeOf(endMaintenance(db, { ...command(to), acceptLeftBehind: [c.wa, c.page] }))).toBe('ok');
@@ -813,7 +861,7 @@ describe('the new tenant opens only on a recorded fact', () => {
     await release(c, to); // recorded: nothing to release
     serve(c);
     // the start row as a release writes it, in its own transaction. (No way of the platform gives the closed clinic a number again.)
-    const db = rightBefore('withTenant', 5, () =>
+    const db = rightBefore('withTenant', 7, () =>
       t.db.withTenant(to, async (tx) => {
         await holdTarget(tx, c.tenantId);
         await recordGap(
@@ -1032,7 +1080,8 @@ describe('stopped, failed or run twice', () => {
     expect(await connect(c, to, { leave: [c.wa] })).toMatchObject({ complete: true });
     expect(await codeOf(open(to))).toBe('connection_gap_open');
     expect(await codeOf(confirm(c, to))).toBe('ok');
-    expect(await codeOf(open(to))).toBe('ok');
+    expect(await codeOf(open(to))).toBe('entries_left_behind');
+    expect(await codeOf(open(to, [], true))).toBe('ok');
     expect(await activeRoutes(to)).toEqual([c.pageId]);
     expect(await outside(taker)).toBe(theirs);
   }, 60_000);
@@ -1167,7 +1216,8 @@ describe('one clinic over several moves', () => {
     expect(r).toMatchObject({ complete: true, open: { leadsFrom: end } });
     expect(r.pages[0]?.leads).toMatchObject({ toSweep: 0, notComing: [expect.any(String)] });
     await confirm(c, to);
-    await open(to);
+    expect(await listed(c.tenantId, to)).toEqual([[old, 'by_hand']]);
+    await open(to, [], true);
     await arrivedOnce(to, [late]);
     const got = (await inbox(to)).map((x) => x.id);
     for (const id of [old, early, foreign]) expect(got).not.toContain(id);

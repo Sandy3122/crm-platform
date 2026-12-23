@@ -70,13 +70,14 @@ import {
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
+import { entriesHeld, entriesSinceExport, entryLines } from '../../src/platform/tenancy/entries-left.ts';
 import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
 
 const USAGE =
   'usage: node tools/ops/restore-tenant.ts restore --tenant <uuid> --export <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref> [--accept-waiting-left-behind] [--confirm]\n' +
   '       (restore and move: [--max-rows <n>] [--max-mb <n>], with more memory for Node)\n' +
-  '       node tools/ops/restore-tenant.ts cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
+  '       node tools/ops/restore-tenant.ts cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--accept-waiting-left-behind] [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts read-unite --tenant <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts unite-changes --tenant <uuid> --operator <handle> --ticket <ref>\n' +
   '       node tools/ops/restore-tenant.ts abandon-restore --tenant <uuid> --run <uuid> --operator <handle> --ticket <ref> [--confirm]';
@@ -183,6 +184,8 @@ const HINTS: Readonly<Record<string, string>> = {
   export_too_large: `This export has more than ${maxRows ?? RESTORE_MAX_ROWS} rows, or its files more than ${maxMb ?? RESTORE_MAX_BYTES / 1_000_000} MB. The command holds all of it in memory. Nothing was read or changed. Use a host with enough memory (about 3 GB per million rows, and 5 GB per 1,000 MB), give it to Node and raise the limit: NODE_OPTIONS=--max-old-space-size=<MB> ... --max-rows <n> --max-mb <n>. A single file above about 530 MB cannot be loaded at all: ask a developer.`,
   messages_waiting:
     'The clinic had messages or leads that were not processed yet when the export was made (or this export did not count them). They are not in it, and one may be a STOP. Run the command without --confirm to see how many. Better: let the old clinic process them and make a new export. Or add --accept-waiting-left-behind. If this move already began and stopped, the old clinic is closed: run the same command again with --accept-waiting-left-behind.',
+  entries_left_behind:
+    'The entries listed below are only in the other tenant of this move and do not come over by themselves. Before a move: better reopen the old clinic, let it process them, and make a new export. If the move already began, or for a cancel: write them down first (runbook, "Entries left behind"). Then run the same command with --accept-waiting-left-behind.',
   load_failed:
     'The database refused rows of the type named above. 23505 for locations, tag_definitions or custom_field_definitions: this tenant already has one with the same name or code under another id. For a move, make another new tenant whose Locations have other names, and move into that one. Anything else: ask a developer.',
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
@@ -252,7 +255,12 @@ async function printClosed(): Promise<void> {
 async function runCancel(): Promise<void> {
   const r = await cancelMove(
     { db, clock },
-    { ...actor, fromTenantId: args.from as string, toTenantId: args.to as string },
+    {
+      ...actor,
+      fromTenantId: args.from as string,
+      toTenantId: args.to as string,
+      acceptWaiting: args['accept-waiting-left-behind'] === true,
+    },
   );
   if (r.repeated) console.log('This move was already cancelled. Nothing changed.');
   else if (r.dryRun)
@@ -267,6 +275,7 @@ async function runCancel(): Promise<void> {
       'WARNING: the release of the WhatsApp number or the Page was started for this move. The old clinic may have none any more, or one that receives nothing. Run ops:move-connections release-connections --side target, and when the old clinic is open its administrator removes what is still shown there and connects the number and the Page again (runbook, "Cancel a move").',
     );
   printEnded(r.bookings);
+  for (const line of entryLines(r.entriesLeft, 'the new tenant')) console.log(line);
 }
 
 /** Why a Location was not read, in plain words; any other code is Unite's own answer. */
@@ -359,6 +368,7 @@ function print(r: RestoreReport): void {
     );
   }
   console.log(waitingLine(r.waiting));
+  if (r.entriesLeft) for (const line of entryLines(r.entriesLeft, 'the old clinic')) console.log(line);
   console.log(`erased people skipped: ${r.skippedErasedIds}`);
   for (const [entity, why] of Object.entries(r.notRestored))
     console.log(
@@ -460,6 +470,14 @@ try {
   }
   // a second failure (the database is gone) must not hide the first
   try {
+    if (e instanceof RestoreRefused && e.code === 'entries_left_behind')
+      for (const line of command === 'move'
+        ? entryLines(
+            await db.withTenant(args.from as string, (tx) => entriesSinceExport(tx, args.export as string)),
+            'the old clinic',
+          )
+        : entryLines(await db.withTenant(args.to as string, entriesHeld), 'the new tenant'))
+        console.error(line);
     if (command === 'move') await printClosed();
     if (command === 'cancel-move') await printMarks();
     if (e instanceof RestoreRefused && ['restore_unfinished', 'run_not_found'].includes(e.code))

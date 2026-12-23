@@ -714,6 +714,49 @@ export function createPageResolver(deps: {
   };
 }
 
+/**
+ * M12-05: the lead-form questions, field maps and unmapped answers of a loaded export each name a route, and a Page
+ * connection is never restored. So each route that is not here gets one that only holds the history: disconnected (the
+ * database never lets that change), with the real Page id, by which a later connect of the Page finds the field maps.
+ * Under the locks of the load, as keepConnectionsAsHistory (messaging/connection.ts) explains.
+ */
+export async function keepPageRoutesAsHistory(
+  db: Database,
+  clock: Clock,
+  tenantId: string,
+  /** `id` as in the export, `historyId` for the row made here */
+  routes: readonly {
+    id: string;
+    historyId: string;
+    pageId: string;
+    connectedAt: Date;
+    endedAt: Date | null;
+  }[],
+  load: { stillAllowed(): Promise<void>; lock(tx: TenantTx): Promise<void> },
+): Promise<void> {
+  if (routes.length === 0) return;
+  await load.stillAllowed();
+  await db.withConnector(tenantId, async (tx) => {
+    await load.lock(tx);
+    const rows = await tx.db.selectFrom('inbound.route').select('id').execute();
+    const here = new Set(rows.map((r) => r.id as string));
+    for (const r of routes) {
+      if (here.has(r.id) || here.has(r.historyId)) continue;
+      await tx.db
+        .insertInto('inbound.route')
+        .values({
+          id: r.historyId,
+          system: 'meta_leadgen',
+          external_id: r.pageId,
+          status: 'disconnected',
+          connected_at: r.connectedAt,
+          disconnected_at: r.endedAt ?? clock.now(),
+        })
+        .execute();
+    }
+  });
+}
+
 /** Whether the transaction's tenant has an ACTIVE Page connection (M7-15: part of the attribution report's ETag). */
 export async function tenantHasActivePage(tx: TenantTx): Promise<boolean> {
   const row = await tx.db
