@@ -49,6 +49,7 @@ import {
   type RestoreReport,
   restoreTenant,
 } from '../../src/platform/restore/index.ts';
+import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
 
@@ -122,6 +123,8 @@ const HINTS: Readonly<Record<string, string>> = {
   target_not_new:
     'A clinic moves only into a new, empty tenant that was never opened since it was put in maintenance. Check --to: it may be another clinic. Make a new tenant and use that one.',
   wrong_way_round: '--from is the old clinic and --to the new tenant. Here they are the other way round.',
+  fingerprint_key_missing:
+    'This clinic erased people, and the key that recognises their numbers is not set here. Run the command with the settings of the API.',
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
 };
 
@@ -230,7 +233,9 @@ const clock = systemClock;
 const runtime = buildRuntime(clock);
 const registry = runtime.registry;
 registerRestoreRebuildKinds(registry);
-registerTenantRestore();
+registerTenantRestore(
+  config.retention.fingerprintRootKey ? fingerprintKeys(config.retention.fingerprintRootKey) : undefined,
+);
 const deps = { db, clock, registry, files: filesFromConfig(config) };
 const actor = {
   confirm: args.confirm === true,
