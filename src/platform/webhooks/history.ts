@@ -15,9 +15,10 @@ import { wakeSenders } from './fan-out.ts';
 import { WEBHOOK_PING_TYPE } from './prepare.ts';
 import { nextTurnAt } from './turn.ts';
 
-/** The response times of so many of the newest deliveries make the 95th percentile. */
-const LATENCY_SAMPLE = 200;
 const DAY_MS = 86_400_000;
+/** The answers of so many of the newest deliveries, tried in the last 7 days, make the 95th percentile. */
+const LATENCY_SAMPLE = 200;
+const LATENCY_WINDOW_MS = 7 * DAY_MS;
 
 export const WEBHOOK_DELIVERY_STATES = ['waiting', 'sending', 'delivered', 'dead', 'dropped'] as const;
 export type WebhookDeliveryState = (typeof WEBHOOK_DELIVERY_STATES)[number];
@@ -79,7 +80,8 @@ export async function webhookEndpointHealth(
   const times = await sql<{ p95: number | null; n: number }>`
     select percentile_disc(0.95) within group (order by ms) as p95, count(*)::int as n
       from (select last_duration_ms as ms from platform.webhook_delivery
-             where endpoint_id = ${endpointId} and last_duration_ms is not null
+             where endpoint_id = ${endpointId} and kind = 'change' and last_status is not null
+               and last_attempt_at >= ${new Date(now.getTime() - LATENCY_WINDOW_MS)}
              order by id desc limit ${LATENCY_SAMPLE}) recent`.execute(tx.db);
   const slowUntil = e.slow_until === null ? null : new Date(e.slow_until);
   return {

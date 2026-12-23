@@ -119,13 +119,16 @@ export function registerWebhookDeliveryRoutes(
   /** Asks for a delivery, once per Idempotency-Key. */
   const ask = async (
     req: FastifyRequest<OnEndpoint>,
-    what: 'ping' | 'replay',
+    /** of a replay; without it a ping */
+    deliveryId: string | undefined,
     fn: (p: PipelineContext, actor: WebhookActor, cur: WebhookEndpointView) => Promise<SendAnswer | null>,
   ) =>
     pipeline.runWrite<WebhookDeliveryView>(req, async (p) => {
       const actor = await caller(p, req);
       const cur = found(await lockEndpoint(p.tx, actor, req.params.id.toLowerCase(), clock.now()));
-      limiter.webhookAsked(what, p.tx.tenantId, cur.id);
+      // only what exists takes from the tenant's limit; an unknown id costs the caller's own request limit, as everywhere
+      if (deliveryId !== undefined) found(await getWebhookDelivery(p.tx, cur.id, deliveryId));
+      limiter.webhookAsked(deliveryId === undefined ? 'ping' : 'replay', p.tx.tenantId, cur.id);
       const r = found(await fn(p, actor, cur));
       if (!r.ok) throw bad(REFUSED_FIELD[r.code], r.code);
       return { status: 202, body: r.delivery };
@@ -183,9 +186,8 @@ export function registerWebhookDeliveryRoutes(
     `${ONE}/deliveries/:delivery_id/replay`,
     { schema: { response: { 202: deliverySchema } } },
     async (req, reply) => {
-      const r = await ask(req, 'replay', (p, actor, cur) =>
-        replayWebhookDelivery(p.tx, deps, actor, cur, req.params.delivery_id.toLowerCase()),
-      );
+      const id = req.params.delivery_id.toLowerCase();
+      const r = await ask(req, id, (p, actor, cur) => replayWebhookDelivery(p.tx, deps, actor, cur, id));
       if (r.replayed) reply.header('idempotent-replayed', 'true');
       return reply.header('cache-control', 'no-store').code(r.status).send(r.body);
     },
@@ -195,7 +197,7 @@ export function registerWebhookDeliveryRoutes(
     `${ONE}/ping`,
     { schema: { response: { 202: deliverySchema } } },
     async (req, reply) => {
-      const r = await ask(req, 'ping', (p, actor, cur) => pingWebhookEndpoint(p.tx, deps, actor, cur));
+      const r = await ask(req, undefined, (p, actor, cur) => pingWebhookEndpoint(p.tx, deps, actor, cur));
       if (r.replayed) reply.header('idempotent-replayed', 'true');
       return reply.header('cache-control', 'no-store').code(r.status).send(r.body);
     },
