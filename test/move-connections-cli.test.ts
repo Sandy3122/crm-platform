@@ -246,5 +246,15 @@ describe('move-connections, as an operator runs it', () => {
     expect(after.out).toContain(`  ${young.id}  received`);
     expect(after.out).not.toContain(late.id);
     expect((await check(from)).out).toContain('never opened as the new tenant of a move');
+    // its record of the opening names a clinic that was never moved here: that clinic is not read
+    const stranger = (await makeTenant(t.db, 'Command stranger', 'AE')).tenantId;
+    await (await t.raw('postgres')).query(
+      `insert into platform.audit_log (tenant_id, actor_type, action, entity_type, entity_id, correlation_id, data)
+       values ($1, 'operator', 'tenant.move_target_opening', 'tenant', $1, $2, $3)`,
+      [to, uuidv7(), { at: new Date(Date.now() + 60_000).toISOString(), other_tenant: stranger }],
+    );
+    const other = await check(to);
+    expect(other.code, other.out).toBe(2);
+    expect(other.out).toContain('Refused (not_the_source)');
   }, 120_000);
 });
