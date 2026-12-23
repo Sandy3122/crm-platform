@@ -185,6 +185,8 @@ interface OldVisit {
   locationId: string;
   startsAt: Date;
   fromUnite: boolean;
+  /** an open item that holds a reminder, or a change on its way to Unite */
+  itemOpen: boolean;
   contactIds: string[];
 }
 interface OldClinicFacts {
@@ -290,7 +292,13 @@ async function readOldClinic(
       const visits = await sql<Omit<OldVisit, 'contactIds'>>`
       select b.id, b.location_id as "locationId", b.starts_at as "startsAt",
              b.status = 'booked' and b.rebooked_booking_id is null as live,
-             exists (select 1 from platform.booking_external_link x where x.booking_id = b.id) as "fromUnite"
+             exists (select 1 from platform.booking_external_link x where x.booking_id = b.id) as "fromUnite",
+             exists (select 1 from platform.sync_attention_item i
+                      where i.booking_id = b.id and i.state = 'open'
+                        and i.kind = any(${[...ATTENTION_HOLD_KINDS]}::text[]))
+             or exists (select 1 from platform.external_operation o
+                         where o.booking_id = b.id
+                           and o.state in ('pending', 'submitting', 'outcome_unknown')) as "itemOpen"
         from platform.booking b
        where b.id = any(${[...known.visits]}::uuid[]) or (b.status = 'booked' and b.starts_at > ${now})`.execute(
         tx.db,
@@ -607,8 +615,12 @@ async function judgeVisits(
         (p) => waitingOf.get(p) ?? [],
       ),
     );
+    // the item can be in the old clinic only: it is not loaded without a Unite connection. Unite itself knows better
+    const itemOpen =
+      v.itemOpen ||
+      (was?.itemOpen === true && !(v.fromUnite && read?.get(v.locationId)?.outcome === 'complete'));
     /** what keeps every reminder of the visit back, once it is known that it was not sent */
-    const kept: CallReason | null = v.itemOpen
+    const kept: CallReason | null = itemOpen
       ? 'unite_item_open'
       : read?.get(v.locationId)?.outcome === 'not_done' && (v.fromUnite || bound.has(v.locationId))
         ? 'unite_not_read'
