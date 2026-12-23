@@ -6,7 +6,7 @@ import { type Database, sql, type TenantTx, type Updateable } from '../db/index.
 import type { WorkItemTable } from '../db/schema.ts';
 import { isMembershipActive } from '../identity/index.ts';
 import { LEASE_MARGIN_MS } from './beside-export.ts';
-import { CLAIM, type ClaimOptions } from './claim-query.ts';
+import { CLAIM, type ClaimOptions, letsRun } from './claim-query.ts';
 import {
   type ClaimedItem,
   FencedOut,
@@ -195,6 +195,21 @@ export async function workInProgress(tx: TenantTx, kind: string, now: Date): Pro
     .limit(1)
     .executeTakeFirst();
   return r !== undefined;
+}
+
+/**
+ * Whether the claim would hold this item back now (M12-28). A claim is not taken back when the tenant is frozen, put in maintenance or
+ * suspended, and a worker can stand still for longer than its lease. A handler that is about to do something nobody can undo asks here,
+ * in the transaction before it, after the shared lifecycle lock (the answer then holds until that transaction ends). When held it answers
+ * `reschedule` for now: the item waits like one that was never taken, and no failure is counted.
+ */
+export async function heldNow(tx: TenantTx, itemId: string): Promise<boolean> {
+  const r = await sql<{ held: boolean }>`
+    select not ${letsRun('w', 'tn.state', 'tn.mode')} as held
+      from platform.work_item w join platform.tenant tn on tn.id = w.tenant_id where w.id = ${itemId}`.execute(
+    tx.db,
+  );
+  return r.rows[0]?.held === true;
 }
 
 export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[]> {
