@@ -173,7 +173,10 @@ export function ClientForm({ onClose, onDone }: { onClose: () => void; onDone: (
     roles: true,
   });
   const write = made ? roleWrite : registerWrite;
-  const lockedHint = t('settings.clients.locked', 'Locked: we got no clear answer yet, so this cannot change.');
+  const lockedHint = t(
+    'settings.clients.locked',
+    'Locked: we got no clear answer yet, so this cannot change.',
+  );
   // only "you may not read roles" means the client is made without one; any other failure waits for a retry
   const noRolesRight = roles.status === 'error' && rolesProblem(roles.error) === 'forbidden';
   const rolesBroken = roles.status === 'error' && !noRolesRight;

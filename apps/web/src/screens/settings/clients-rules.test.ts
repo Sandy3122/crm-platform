@@ -33,7 +33,9 @@ const pemPrivate = (label: string) => `${begin(label)}\n${body}\n`;
 describe('the pasted key', () => {
   it('accepts one public key and sends only its required public members: no kid, alg, use or anything else', () => {
     expect(checkKey(JSON.stringify(ec))).toEqual({ ok: true, jwk: ec });
-    expect(checkKey(JSON.stringify({ ...ec, kid: 'k1', alg: 'ES256', use: 'sig', note: 'dropped', ext: true }))).toEqual({
+    expect(
+      checkKey(JSON.stringify({ ...ec, kid: 'k1', alg: 'ES256', use: 'sig', note: 'dropped', ext: true })),
+    ).toEqual({
       ok: true,
       jwk: ec,
     });
@@ -49,12 +51,21 @@ describe('the pasted key', () => {
     expect(bad({ x: `${b64('a', 42)}=` })).toEqual({ ok: false, why: 'json' });
     expect(bad({ x: 'a secret sentence of the right length, 43 chars' })).toEqual({ ok: false, why: 'json' });
     expect(bad({ crv: 'P-384' })).toEqual({ ok: false, why: 'type' });
-    expect(checkKey(JSON.stringify({ kty: 'RSA', n: b64('a', 100), e: 'AQAB' }))).toEqual({ ok: false, why: 'json' });
-    expect(checkKey(JSON.stringify({ kty: 'OKP', crv: 'Ed448', x: b64('a', 76) }))).toEqual({ ok: false, why: 'type' });
+    expect(checkKey(JSON.stringify({ kty: 'RSA', n: b64('a', 100), e: 'AQAB' }))).toEqual({
+      ok: false,
+      why: 'json',
+    });
+    expect(checkKey(JSON.stringify({ kty: 'OKP', crv: 'Ed448', x: b64('a', 76) }))).toEqual({
+      ok: false,
+      why: 'type',
+    });
   });
-  it.each(['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k', 'r', 't'])('refuses a key with the private member %s', (m) => {
-    expect(checkKey(JSON.stringify({ ...ec, [m]: 'x' }))).toEqual({ ok: false, why: 'private' });
-  });
+  it.each(['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k', 'r', 't'])(
+    'refuses a key with the private member %s',
+    (m) => {
+      expect(checkKey(JSON.stringify({ ...ec, [m]: 'x' }))).toEqual({ ok: false, why: 'private' });
+    },
+  );
   it.each(['RSA', 'EC', 'OPENSSH', 'ENCRYPTED', '', 'DSA', 'PGP'])(
     'refuses a private key block labelled "%s" and one hidden next to a public key',
     (label) => {

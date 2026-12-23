@@ -21,7 +21,10 @@ const PUBLIC_KINDS = {
   EC: { fixed: { crv: 'P-256' }, sized: { x: [43, 43], y: [43, 43] } }, // a P-256 coordinate: 32 bytes
   OKP: { fixed: { crv: 'Ed25519' }, sized: { x: [43, 43] } }, // an Ed25519 key: 32 bytes
   RSA: { fixed: {}, sized: { n: [342, 1366], e: [2, 8] } }, // 2048 to 8192 bits; the exponent is short
-} as const satisfies Record<string, { fixed: Record<string, string>; sized: Record<string, readonly [number, number]> }>;
+} as const satisfies Record<
+  string,
+  { fixed: Record<string, string>; sized: Record<string, readonly [number, number]> }
+>;
 /** Any private-key block of any label, spacing or dash count (RSA, EC, OpenSSH, SSH2, encrypted, PGP, plain), also an END line alone, and the PuTTY file header. */
 const PRIVATE_TEXT = /BEGIN[^\n]*PRIVATE\s+KEY|PRIVATE\s+KEY[^\n]*-{3,}|PuTTY-User-Key-File/i;
 /** A member name of a private key written as JSON text, wherever it stands (also in text that is not valid JSON). */
