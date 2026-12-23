@@ -31,6 +31,7 @@ import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { leadsAtOpening } from '../../src/platform/restore/leads-left.ts';
 import {
+  acceptedLeftBehind,
   checkTransition,
   endMaintenance,
   extendSuspension,
@@ -140,6 +141,16 @@ try {
       );
   } else {
     const cmd = command as LifecycleCommand;
+    // before the check, so that a mistyped id is named also when the opening is refused because of it
+    if (acceptLeftBehind.length > 0) {
+      const stays = await acceptedLeftBehind(db, tenantId, acceptLeftBehind);
+      for (const id of acceptLeftBehind)
+        console.log(
+          stays.includes(id)
+            ? `accepted: ${id} stays with the old clinic until the offboarding of that clinic, and nobody reads what arrives there.`
+            : `WARNING: ${id} matches nothing: it is no connection that was given up in this move and that the old clinic still has.`,
+        );
+    }
     const { from, to } = await checkTransition(db, cmd, tenantId, acceptLeftBehind);
     console.log(`transition: ${from} -> ${to}`);
     // the impact before confirming (PADR-031 recorded change): counts only
@@ -160,10 +171,6 @@ try {
         for (const line of leadLines(p.leads)) console.log(`  ${line}`);
       }
       if (left?.until) console.log(openBeforeLine(left.until, clock.now()));
-      for (const id of acceptLeftBehind)
-        console.log(
-          `accepted: if ${id} is still connected in the old clinic, it stays there until the offboarding of that clinic, and nobody reads what arrives there.`,
-        );
     }
     if (args.confirm !== true) {
       console.log('Dry run: nothing changed. Run again with --confirm to make the change.');

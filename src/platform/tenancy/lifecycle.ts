@@ -32,6 +32,7 @@ import {
   type OpeningRefusal,
   openingRefusal,
   startOpening,
+  stayingBehind,
 } from './connection-gap.ts';
 import { lifecycleLock } from './lifecycle-lock.ts';
 import { moveBeingOpened } from './moved-out.ts';
@@ -199,6 +200,16 @@ async function firstOpening(
   const move = await moveBeingOpened(db, tenantId);
   if (move === null) return null;
   return { move, old: { live: await db.withTenant(move.source, liveConnectionsIn), accepted } };
+}
+
+/** For the operator: which of the accepted ids stay with the old clinic when `tenantId` opens now. The others match nothing. */
+export async function acceptedLeftBehind(
+  db: Database,
+  tenantId: string,
+  accepted: readonly string[],
+): Promise<string[]> {
+  const first = await firstOpening(db, tenantId, accepted);
+  return first ? db.withTenant(tenantId, (tx) => stayingBehind(tx, first.old)) : [];
 }
 
 /**

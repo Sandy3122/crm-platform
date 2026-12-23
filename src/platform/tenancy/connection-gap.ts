@@ -127,6 +127,12 @@ export async function openingRefusal(
   return behind.length > 0 ? { code: 'given_up_still_connected', ids: behind } : null;
 }
 
+/** The accepted connections that really stay behind: given up in this move and still connected in the old clinic. */
+export async function stayingBehind(tx: TenantTx, old: OldClinic): Promise<string[]> {
+  const left = (await connectionGapIn(tx))?.left ?? [];
+  return old.accepted.filter((id) => old.live.has(id) && left.includes(id));
+}
+
 /** Whether a release looked and found that the old clinic had no number and no Page. */
 export const nothingToRelease = async (tx: TenantTx): Promise<boolean> =>
   (await rowsOf(tx, GAP_NONE)).length > 0;
@@ -165,7 +171,7 @@ export async function startOpening(
       tx,
       OPENING,
       { ...i, source: move.source },
-      { mode_changes: move.modeChanges, left_behind: old.accepted.filter((id) => old.live.has(id)) },
+      { mode_changes: move.modeChanges, left_behind: await stayingBehind(tx, old) },
     );
   return refused;
 }
