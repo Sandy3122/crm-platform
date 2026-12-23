@@ -1811,8 +1811,20 @@ The two searches never answered `shared`, so they no longer work it out. Sending
 Contract: only descriptions changed. The meaning changed, so the partner changelog has a point.
 Price: staff of one Location lose the hint "Another contact uses this phone" when that Contact is at another Location or on hold.
 
-**Open, not repaired here: the id of a phone or e-mail.** A new Contact with a known number gets the id the number already has (`addContactPoint`,
-`src/modules/contact/commands.ts`), and an id holds the time it was made. So a caller with `contacts.manage` who adds a number and reads it back can still see
-from an old id that the clinic knew this number. The role "Partner program" cannot write, so it cannot do this.
+**Isolation audit (2026-12-23), two medium findings, both repaired here:**
+1. `pointsSharedInSight` read every user of every number on the page into the program. With 70,000 Contacts on one placeholder number `GET /v1/contacts`
+   gave 500 for a treating doctor (more than 65,535 parameters in `treatedAmong`). Now one statement with an EXISTS per (Contact, point) that stops at its
+   first match (`pointsUsedByOthersInReach`, `commands.ts`), built from the same parts as the list (`inReach`: Location, treating, active, not on hold; the
+   rule is written once). `treatedAmong` had the same limit for every caller; it now sends one array (`= any($1::uuid[])`, as `heldAmong`). Test: a doctor's page
+   whose number 66,000 other Contacts share answers 200.
+2. **The id of a phone or e-mail.** A new Contact with a known number gets the id the number already has (`addContactPoint`), and the id is a uuidv7 that holds the time
+   it was made. So any reader, also "Partner program", could see from an older id that somebody else had the number first. Answers now carry one id per Contact
+   and point (`pointAnswerId`, `src/modules/contact/point-id.ts`): a uuid version 8 from sha256 over the Contact's id and the point's id; the same for the same pair,
+   different for every Contact, no time in it, no secret needed (the point id has random bits). Checked first: the id leaves only in `contact_points[].id` of
+   `GET /v1/contacts` and `GET /v1/contacts/{id}` (the web client uses it only as a React list key); no route, search, webhook, feed entry or sample takes it or carries it.
+   The full export keeps the real ids. Tests: the id has version 8, is not the clinic's id, is stable between single read and list, differs between the two Contacts of one
+   number; a hidden earlier Contact changes nothing in the answer compared with a fresh number.
+3. Also: a test that a merged-away Contact does not count; the contract wording of `shared` (a Contact on hold never counts, also for callers who may see held
+   Contacts); the clinic-wide flag on the platform's own point view is now `sharedInClinic`, so nobody passes it on to a caller by mistake.
 
 Reviewer: isolation-auditor.

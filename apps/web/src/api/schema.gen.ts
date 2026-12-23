@@ -6427,7 +6427,10 @@ export interface components {
             }[];
         };
         ContactPoint: {
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The id of this phone or e-mail for this Contact. Another Contact with the same number reads another id, and the id holds no time. Nothing takes it as input.
+             */
             id: string;
             /** @enum {string} */
             kind: "phone" | "email";
@@ -6436,7 +6439,7 @@ export interface components {
             /** @description A phone written the way people write it in the Contact's Location country. */
             display: string;
             primary: boolean;
-            /** @description Another active Contact that you may see uses this point (worked out, never stored). A Contact on hold or outside your Locations never counts. It can change through another Contact, and then this Contact gets no entry in the change feed. */
+            /** @description Another active Contact that you may see (by Location, or as their treating doctor) uses this point (worked out, never stored). A Contact on hold never counts, also for callers who may see held Contacts. It can change through another Contact, and then this Contact gets no entry in the change feed. */
             shared: boolean;
         };
         Contact: {
