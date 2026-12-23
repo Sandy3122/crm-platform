@@ -70,7 +70,13 @@ export {
   takeMovePageRequest,
 } from './requests.ts';
 export { createSimulatedLeadAds, type SimulatorControls, type SimulatorOptions } from './simulator.ts';
-export { createLeadLister, type LeadAdsResolver, notConnectedResolver, registerLeadSweep } from './sweep.ts';
+export {
+  createLeadLister,
+  createSweepStart,
+  type LeadAdsResolver,
+  notConnectedResolver,
+  registerLeadSweep,
+} from './sweep.ts';
 export type {
   FormQuestion,
   FormStatus,
