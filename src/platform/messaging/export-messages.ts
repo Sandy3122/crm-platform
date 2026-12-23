@@ -121,7 +121,7 @@ const conversationSink: RestoreSink = {
     return (row) => ({
       people: row.opted_out === true ? [] : thread(row.conversation_id).people,
       senders: [senderOfRow(row)],
-      at: row.created_at,
+      at: row.opted_out === true ? row.opted_out_at : row.created_at,
       refusal: row.opted_out === true,
     });
   },

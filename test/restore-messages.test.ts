@@ -714,6 +714,27 @@ describe('people erased after the export', () => {
     expect(await count('conversation.conversation', to2)).toBe(0);
   });
 
+  it('a STOP said after the erasure is kept, although nobody in the clinic has the number', async () => {
+    const c = await clinic('stop after erasure');
+    const key = digits();
+    await erase(c.tenantId, (await person(c.tenantId, c.loc, key)).id);
+    await drain();
+    clock.advance(2 * HOUR);
+    const th = await thread(c, key, { optedOut: true, hours: 1 });
+    await message(c, th, 'Quorvelle stop', 1);
+    const no = await consent(c, key, false, 1);
+    await consent(c, key, true, 1);
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    await move(c, exportId, to);
+    expect(await rows('inbound.whatsapp_conversation', to, 'id, opted_out')).toEqual([
+      { id: th.waId, opted_out: true },
+    ]);
+    expect(await rows('inbound.whatsapp_consent', to, 'id')).toEqual([{ id: no }]);
+    expect(await scan(to, ['Quorvelle'])).toEqual([]);
+  });
+
   it('without the key that recognises erased numbers the load is refused, never guessed', async () => {
     const w = await erased('no key');
     await enter(w.c.tenantId);

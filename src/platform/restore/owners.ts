@@ -2,9 +2,11 @@
 // the sender's number, which no ledger entry names, so each sender is also looked up among the erasure fingerprints, in the
 // target and, for a move, in the source (each tenant has its own key).
 //
-// A row of a sender that was erased is left out, unless the number belongs to an active Contact of the target now AND the row
-// was written after the last erasure, or it says "no": an opt-out is never lost. A sender without a phone has no Contact
-// point, so only the date decides. These rows are never counted as people: one fingerprint is not one person.
+// A row of a sender that was erased is left out, except:
+//  - a "no" said after the last erasure: always kept, whoever uses the number now (somebody said it, nobody may forget it);
+//  - a number an active Contact of the target uses now: kept when written after the last erasure, or when it is a "no".
+// A sender without a phone has no Contact point, so only the date decides. These rows are never counted as people: one
+// fingerprint is not one person.
 import type { TenantTx } from '../db/index.ts';
 
 export interface Sender {
@@ -17,7 +19,7 @@ export interface RowOwners {
   /** Contacts: the row is left out when one of them is in the erasure ledger */
   people: readonly string[];
   senders: readonly Sender[];
-  /** when the row was written, as exported */
+  /** when the row was written (a "no": when it was said), as exported */
   at: unknown;
   /** the row says "no" (an opt-out, a consent refused) */
   refusal?: boolean;
@@ -73,10 +75,10 @@ export async function rowsOfErasedSenders(
   const gone = (o: RowOwners, s: Sender): boolean => {
     const at = erased.get(senderId(s));
     if (at === undefined) return false;
-    if (s.kind === 'phone' && !inUse.has(senderId(s))) return true;
     // an unreadable date is not "after"
     const later = new Date(String(o.at)).getTime() > at.getTime();
-    return !later && !(s.kind === 'phone' && o.refusal === true);
+    if (later && (o.refusal === true || s.kind !== 'phone')) return false;
+    return !inUse.has(senderId(s)) || !(later || o.refusal === true);
   };
   return new Set(owned.filter((o) => o.senders.some((s) => gone(o, s))));
 }
