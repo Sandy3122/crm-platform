@@ -568,6 +568,11 @@ Follow-up **M12-12b-F1, a webhook secret that no row names** (from M12-12b, not 
 secret store that answered after its row was gone and the request's own removal leaves one secret in the store. It signs nothing. Fix: one
 prefix per tenant in the store, so the offboarding clears everything under it.
 - [ ] After an offboarding the store holds nothing under the tenant's prefix, also when a secret had no row.
+Follow-up **M12-22-F1, a worker that lost its claim can still delete a result** (found in the M12-22 audit, older than that branch, not
+built): `#save` in `src/platform/work/index.ts` calls `deleteWithheldResult` before the update that checks the attempt. When the claim was
+lost, that update changes nothing, but the deletion is committed, so a late worker can remove the result of the attempt that took over (the
+tenant export is the one kind of today that declares it). Fix: check the claim first, with the item's row `FOR UPDATE`, in the same transaction.
+- [ ] A worker that lost its claim and ends its item `dead`, `dropped` or `withheld` deletes nothing; the attempt that holds the claim keeps its result.
 Reviewers: isolation-auditor, independent-reviewer (closes the export gap).
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
@@ -1133,8 +1138,10 @@ Choices made while building:
   kinds (billing, usage, clinic state) read what to send from their own key; and one sweep would become two for good.
 - The merge runs under the lock of the item's own claim, so a worker that lost its claim never ends the waiting item.
 - `runOnce` (tests only) still rejects, so a test sees the error. There is no global handler for unknown errors.
-- Two items are merged only when they stand for the same work: same reference, person, Location and answer to suspension, and a kind
-  without `deleteWithheldResult`. Otherwise the item that goes back ends `dead` with `key_clash` and the waiting one is not touched. (W "not
+- Two items are merged only when they stand for the same work: same reference, person and Location, for a kind with
+  `suspendedByItem` the same answer to suspension, and no `deleteWithheldResult`. (For other kinds the kind's answer of today holds, so a
+  release that changes it does not end a running chain: W "a release that changes". The rights of a moved-out clinic's item add up:
+  `test/raw-message-purge.test.ts` "a run that began before the move".) Otherwise the item that goes back ends `dead` with `key_clash` and the waiting one is not touched. (W "not
   the same work", "a merge never touches another tenant's") No kind of today can meet this: their keys name the record, and the export has none.
 - The alert needs no count: the claim shows that the attempt before was never saved. What to do: `docs/runbooks/work-queue.md`, with the
   log alarm to add on AWS (nothing in `infra/` was changed).
