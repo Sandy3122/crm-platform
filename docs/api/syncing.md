@@ -60,6 +60,12 @@ be deleted; the sample does that too.
 - **A role that gets bigger**: older entries are not sent again. Do the first load again.
 - **Values that are worked out from other records.** Example: `shared` on a phone number says that another Contact has the same
   number. When that other Contact changes, this one gets no entry. If you need such values, read the record when you need them.
+- **The name in a conversation.** `contact_display_name` is only in lists of conversations, and when a Contact gets another name, its
+  conversations get no entry. Do not save it, or you keep an old name: take the name from the Contact, through `contact_id`.
+  `referral_headline` is only on the read of one conversation. The sample saves neither, so the copy is the same however a record came.
+- **Values that change with time.** `window_open` of a conversation and `is_minor` of a Contact can change although nobody changed the
+  record. `needs_reply` of a conversation can also change without an entry, when a reply that was sent fails later. Read the record when
+  you need them.
 
 A full read once in a while, for example every month at night, repairs whatever went wrong on your side.
 
