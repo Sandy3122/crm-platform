@@ -427,11 +427,8 @@ export function tableSink(
   const writerFor =
     (column: string): NonNullable<RestoreSink['loadInto']> =>
     async (tx, parentIds, ctx) => {
-      // `inserted` ids come from the database (lower case); the file may write the same uuid in another case
-      const ours = new Set(parentIds.map((id) => id.toLowerCase()));
-      const rows = (ctx.exportRows.get(source.entity) ?? []).filter((row) =>
-        ours.has(String(row[column]).toLowerCase()),
-      );
+      const ours = new Set<unknown>(parentIds);
+      const rows = (ctx.exportRows.get(source.entity) ?? []).filter((row) => ours.has(row[column]));
       for (let i = 0; i < rows.length; i += INTO_ROWS) await write(tx, rows.slice(i, i + INTO_ROWS), ctx);
     };
 

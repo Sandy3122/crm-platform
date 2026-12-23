@@ -222,8 +222,7 @@ function rolePermissionSink(): RestoreSink {
     requires: [{ column: 'role_id', table: 'iam.role' }],
     onlyInto: { column: 'role_id', entity: 'roles' },
   });
-  // one case for the uuid: the database writes lower case, the export file may not
-  const keyOf = (row: Record<string, unknown>) => `${String(row.role_id).toLowerCase()} ${row.permission}`;
+  const keyOf = (row: Record<string, unknown>) => `${row.role_id} ${row.permission}`;
   return {
     ...base,
     async loadInto(tx, roleIds, ctx) {
