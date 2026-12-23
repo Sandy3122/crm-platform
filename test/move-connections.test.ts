@@ -740,6 +740,24 @@ describe('the new tenant opens only on a recorded fact', () => {
     expect(deletes()).toBe(gone);
   }, 60_000);
 
+  it('a number on Meta Cloud, which the tool cannot release: refused with its id until it is given up by name, and it stays where it is', async () => {
+    const c = await clinic();
+    await removeMetaPage(deps.pages as PageDeps, c.tenantId, c.page);
+    const to = await moved(c);
+    await root.query('set session_replication_role = replica'); // no way of the platform makes one today
+    await root.query(
+      "update inbound.whatsapp_connection set provider = 'meta_cloud', phone_number_id = '1770001', waba_id = '1770002' where id = $1 and tenant_id = $2",
+      [c.wa, c.tenantId],
+    );
+    await root.query('set session_replication_role = origin');
+    const held = await outside(c.tenantId);
+    expect(await release(c, to).catch((e) => [e.code, e.ids])).toEqual(['meta_cloud_number', [c.wa]]);
+    expect(await codeOf(open(to))).toBe('connections_not_released');
+    expect(await release(c, to, { giveUp: [c.wa] })).toMatchObject({ byHand: [c.wa] });
+    expect(await outside(c.tenantId)).toBe(held);
+    expect(await codeOf(open(to))).toBe('ok');
+  }, 60_000);
+
   it('a release that starts after the first look and before the lock: the opening is refused', async () => {
     const c = await clinic();
     await removeConnection(deps.whatsapp as ConnectDeps, c.tenantId, c.wa);
@@ -952,6 +970,14 @@ describe('stopped, failed or run twice', () => {
     expect(r.openBefore.getTime()).toBeLessThan(clock.now().getTime());
     expect(await outside(taker)).toBe(theirs);
     expect(await strays(to)).toEqual([]);
+    // the way out that the runbook names: go on without this one, confirm, open
+    expect(await codeOf(confirm(c, to))).not.toBe('ok');
+    expect(await connect(c, to, { leave: [c.wa] })).toMatchObject({ complete: true });
+    expect(await codeOf(open(to))).toBe('connection_gap_open');
+    expect(await codeOf(confirm(c, to))).toBe('ok');
+    expect(await codeOf(open(to))).toBe('ok');
+    expect(await activeRoutes(to)).toEqual([c.pageId]);
+    expect(await outside(taker)).toBe(theirs);
   }, 60_000);
 });
 

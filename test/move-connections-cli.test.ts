@@ -105,6 +105,7 @@ describe('move-connections, as an operator runs it', () => {
       await run([]),
       await run(['connect-unite', '--from', from, '--to', to]),
       await run(['confirm-gap', ...who(), '--keys'], good),
+      await run(['release-connections', ...who(), '--leave', connectionId]), // there it is --give-up
       await run(['prepare-keys', ...who(), KEY]),
       await run(['prepare-keys', ...who(), `--${KEY}`]),
       await run(['connect-unite', ...who(), '--keys', '--confirm'], `{"unite": [${KEY}`),
