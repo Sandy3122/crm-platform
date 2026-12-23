@@ -38,6 +38,7 @@ export const UNITE_POLL_KIND = 'unite.poll';
 const PACER_GAP_MS = 500; // 2 calls a second per connection (PADR-022)
 const LEASE_MS = 35_000; // one call at a time; a crashed worker's lease ends after the 30 s call timeout
 const HOLD_RETRY_MS = 5 * 60_000; // a connection that is not healthy: look again later
+const KEY_WAIT_MS = 60 * 60_000; // no erasure key: each try reads the whole window from Unite (M12-02f)
 const BUSY_RETRY_MS = 1_000;
 const WRITE_YIELD_MS = 2_000;
 const BACKOFF_CAP_MS = 60 * 60_000;
@@ -680,9 +681,16 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
                    where id = ${conn.id}`.execute(tx.db);
         return { status: 'reschedule', notBefore: next };
       });
-      return applied.catch((e: unknown) => {
+      return applied.catch(async (e: unknown) => {
         // no key for a first load or a quiet poll (M12-02f): nothing was written; it waits, never a dead letter
         if (!(e instanceof ErasureKeyMissing)) throw e;
+        const when = clock.now();
+        await ctx.inTenant(async (tx) => {
+          if (!(await ctx.stillClaimedIn(tx))) throw new FencedOut(ctx.item.id, ctx.item.attempt);
+          await sql`update platform.unite_window_state
+                       set last_attempt_at = ${when}, consecutive_failures = consecutive_failures + 1
+                     where id = ${windowId}`.execute(tx.db);
+        });
         deps.alerts?.windowFailed({
           tenantId: ctx.item.tenantId,
           connectionId: conn.id,
@@ -691,7 +699,7 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
           code: e.code,
           failures: c.window.failures + 1,
         });
-        return { status: 'reschedule', notBefore: new Date(clock.now().getTime() + HOLD_RETRY_MS) };
+        return { status: 'reschedule', notBefore: new Date(when.getTime() + KEY_WAIT_MS) };
       });
     },
   };
