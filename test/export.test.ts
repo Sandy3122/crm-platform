@@ -48,6 +48,7 @@ import { setTenantPlan } from '../src/platform/limits/admin.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import {
   type ApiHarness,
@@ -571,6 +572,21 @@ describe('permission export.run, at the route and again when the job runs (PADR-
     const holder = await addMember(w.tenantId, 'holder', FULL); // control: the permission is the only difference
     expect((await postExport(await holder.cookie())).status).toBe(202);
     expect(await rowsOf(w.tenantId)).toBe(1);
+  });
+
+  it('in maintenance nobody can ask for an ordinary export: 503, and nothing is queued (M12-02d)', async () => {
+    const w = await world('closed');
+    const cookie = await (await addMember(w.tenantId, 'closed', FULL)).cookie();
+    await startMaintenance(t.db, {
+      tenantId: w.tenantId,
+      reason: 'move',
+      operator: 'ops.handle',
+      ticket: 'OPS-1207',
+      clock,
+      registry,
+    });
+    expect((await postExport(cookie)).status).toBe(503);
+    expect([await rowsOf(w.tenantId), await queuedOf(w.tenantId)]).toEqual([0, 0]);
   });
 
   it('a requester who loses export.run before the job runs: the job fails with permission_revoked and delivers no file; another requester keeps theirs', async () => {

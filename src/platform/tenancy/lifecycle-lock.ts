@@ -57,11 +57,11 @@ export async function loadLock(tx: TenantTx, tenantId: string): Promise<void> {
   await sql`select pg_advisory_xact_lock(${loadKey(tenantId)})`.execute(tx.db);
 }
 
-/** The same without waiting; false: a load holds it. */
+/** For the start of an export: shared, so two exports of a clinic never wait for each other, and without waiting; false: a load holds it. */
 export async function tryLoadLock(tx: TenantTx, tenantId: string): Promise<boolean> {
   const r = await sql<{
     got: boolean;
-  }>`select pg_try_advisory_xact_lock(${loadKey(tenantId)}) as got`.execute(tx.db);
+  }>`select pg_try_advisory_xact_lock_shared(${loadKey(tenantId)}) as got`.execute(tx.db);
   return r.rows[0]?.got === true;
 }
 
