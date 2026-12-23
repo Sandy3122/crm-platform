@@ -377,6 +377,39 @@ describe('rotate', () => {
     });
   });
 
+  it('an active client with no key at all gets its first key from the API: no previous key, no overlap, it mints at once, and key_rotated is audited once', async () => {
+    const tenant = await newTenant();
+    const legacy = await registerLegacyClient(t.db, tenant);
+    const cookie = await fresh(tenant);
+    expect((await rowOf(legacy.id)).public_key_thumbprint).toBeNull();
+    const res = await rotate(cookie, legacy.id, legacy.key);
+    expect(res.status, await res.clone().text()).toBe(200);
+    const body = await json(res);
+    expect(body.public_key_thumbprint).toBe(legacy.key.thumbprint);
+    expect(body.previous_key_thumbprint).toBeNull();
+    expect(body.previous_key_expires_at).toBeNull();
+    const row = await rowOf(legacy.id);
+    expect(row.public_jwk).toEqual(legacy.key.publicJwk);
+    expect(row.previous_public_jwk).toBeNull();
+    expect((await mintWith(legacy, legacy.key)).status).toBe(200);
+    expect((await auditRows(tenant)).map((r) => r.action)).toEqual(['service_client.key_rotated']);
+  });
+
+  it('a caller without service_clients.manage cannot give an active client its first key: 403 forbidden, and the row and the audit rows stay as they were', async () => {
+    const tenant = await newTenant();
+    const legacy = await registerLegacyClient(t.db, tenant);
+    // a session that never held the permission (a session of the same Membership that did would add it)
+    const cookie = await fresh(tenant, ['locations.view']);
+    const rowBefore = await rowOf(legacy.id);
+    const auditBefore = await auditRows(tenant, '');
+    const denied = await rotate(cookie, legacy.id, legacy.key, '"x"');
+    expect(denied.status, await denied.clone().text()).toBe(403);
+    expect((await json(denied)).code).toBe('forbidden');
+    expect(await rowOf(legacy.id)).toEqual(rowBefore);
+    expect((await rowOf(legacy.id)).public_key_thumbprint).toBeNull();
+    expect(await auditRows(tenant, '')).toEqual(auditBefore);
+  });
+
   it('needs If-Match: without it a 428', async () => {
     const tenant = await newTenant();
     const c = await registerClient(t.db, tenant);
