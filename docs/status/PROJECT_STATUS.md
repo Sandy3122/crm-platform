@@ -123,6 +123,7 @@ owner's settings.
 | Indexes after the first deployment | Until now an index is made inside an ordinary migration, because nothing is live. Once a release is live, an index on a growing table gets its own no-transaction migration with `create index concurrently` (rule in migration 000043) | Build, from the first deployment on |
 | AWS proofs B1 to B13 | All NOT RUN: they need the AWS accounts (planned in M15) | Owner, then build |
 | Live Unite proofs (Q-046 B) | Unite sync is proven only on the simulator; required before go-live | Owner |
+| Writing to Unite stays switched off (`writesEnabled`) until M12-28-F1 is done | A change a worker already holds could still reach Unite after a clinic is closed or put in maintenance. Do not switch it on for any clinic before that, and not before the live write test agreed with Unite | Build, then owner |
 | Live Meta lead ads and a real WhatsApp number | Built and tested on simulators only | Owner |
 | Revenue reports (Q-018) | Built but hidden until the Unite finance link is verified | Owner |
 | No move of a real clinic before M12-02f is merged | A person erased in the old clinic could come back in the new one | Build, then operator |

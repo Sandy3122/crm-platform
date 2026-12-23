@@ -2111,20 +2111,30 @@ Maintenance and suspension had the same gap.
 - [ ] The export waits for a call under way and holds how it ended; a killed worker does not block it for ever.
 - [ ] Work that is taken up again while the export is written makes it end `changed_meanwhile`; the next one is whole.
 
-**What stays:** a call to WhatsApp already under way at the freeze may still finish; the export waits for it. A worker that stands still between saving "being sent" and the call itself, for longer
-than its lease and 15 minutes, can still send after the export.
+**What stays:**
+- A call to WhatsApp already under way at the freeze may still finish (it has 15 seconds); the export waits for it.
+- **Named limit, the stalled worker.** A worker saves "being sent" (`pending`), then calls. If the whole process stands still exactly between the two, nothing asks again. The export waits for it
+  until 18 minutes after it took the message (lease 3 minutes, margin 15). A process that wakes up later than that still sends one message, and the export says `pending` for it. The same limit holds for a move.
 **Other work that reaches outside, looked at and not changed:** see the table below. None of it sends a message to a customer from this platform.
 
 | Work | Can it still act after the freeze? | Why |
 |---|---|---|
 | Webhook deliveries | Hardly | asks for the clinic's state right before the request, without the lock: a moment is left |
 | Connecting WhatsApp or a Meta Page | No | asks under the lock and undoes what it did (M12-07) |
-| Changes sent to Unite | Yes, once writing is switched on (`writesEnabled`, off today) | reads the operation, not the clinic's state |
-| Consent mirror to WhatsApp | Yes | no question after the claim; sets a flag at the provider, sends nothing |
-| Turning a disabled WhatsApp webhook on again | Yes | same; the deletion removes the webhook later |
-| New WhatsApp webhook address (rotation) | Yes | same |
+| Changes sent to Unite | Yes, once writing is switched on (`writesEnabled`, off today) | reads the operation, not the clinic's state: follow-up M12-28-F1 below |
+| Consent mirror to WhatsApp | Yes | no question after the claim. A late one sets the opt-in flags of one phone number at Gallabox to what this clinic knew; it sends nothing, and our own check before a message does not read those flags. It undoes no step |
+| Turning a disabled WhatsApp webhook on again | No, as the product is built today | the check gets no address of ours (`ownCallbackUrls` is empty in `src/app/template-ports.ts`), so it only asks for a rotation. Even with an address it changes a webhook by its id, and one that was deleted does not come back |
+| New WhatsApp webhook address (rotation) | Yes, and in a narrow case it can undo a step | see below |
 | E-mails to the clinic's administrators (webhook stopped, lifecycle, plan use, renewal) | Yes | the addresses are read once, then mailed |
 | Reading from Unite, Meta, WhatsApp templates and health | Reads only | nothing is changed outside; the Unite read asks for the mode, not the state, before it writes here |
+
+**The rotation can undo the removal of a webhook (open, found by reading, not shown by a test).** When Gallabox says it does not know the webhook, `rotateWebhookToken` (`src/platform/messaging/connection.ts`) registers a new one.
+If a stalled rotation goes on just after the deletion of a clinic, or the release of a moved clinic's connections, removed the webhook, it makes a new one that no row names. It needs the keys for that, and the same step
+deletes them a moment later, so the gap is short. The step also starts only when the rotation's lease is over (3 minutes, 4 when staff asked for it; a release waits 15 more, a deletion does not).
+What would stay: a webhook at Gallabox that nobody knows of; its calls to us are refused. Proposed repair: ask `connectStandingIn` before the new webhook is registered and again after it, and remove it on a "no", as a connect does.
+
+**M12-28-F1 Unite changes ask for the clinic's state before the call.** Status: to do. **Due before `writesEnabled` is switched on for any clinic.** A worker that holds a change across a freeze, a maintenance or a suspension would
+still make, move or cancel an appointment in Unite. Repair: the shared lifecycle lock and `heldNow` in the transaction that saves `submitting`, before each of the calls in `src/platform/unite/write.ts`, with a test like the ones above.
 
 Reviewers: isolation-auditor, independent-reviewer.
 
