@@ -710,7 +710,10 @@ How it works:
   and a WhatsApp message written before its last erasure wait and are asked again every hour (`inbound.held_without_erasure_key`); a new patient from Unite is left out and met again by
   every poll (`unite.held_without_erasure_key`), while known visits go on, so that a cancelled visit is not reminded; a first load waits as a whole. `read-unite` already refused
   (`erasure_key_missing`). A clinic that erased nobody works as before. (`unite-sync` "no erasure key", `lead-processing` "no erasure key", `erasure-raw-messages` 6, `unite-poll`
-  "no erasure key for a first load".) This reverses a tested choice of the hotfix before M9 (the sync went on without a key); its test was rewritten.
+  "no erasure key for a first load".) Nothing of this ends in the dead letters: a wait is not counted as a failure, so it has no limit of tries, and it ends by itself when the key is set.
+  Every line carries `reason_code` = `fingerprint_key_missing`, with ids and counts only: one alarm for all. A website gets its 202 as always, and the answers of a waiting entry are not
+  deleted after 30 days; nor is an unprocessed WhatsApp message. Waiting leads stand in the list of leads that need attention. (`form-submissions-api` "no erasure key", 39 days;
+  `lead-processing`, 13 tries.) Limit: Meta keeps a lead for 90 days; one that waits longer cannot be read there any more. A WRONG key is not noticed by a look-up, only by a move. This reverses a tested choice of the hotfix before M9 (the sync went on without a key); its test was rewritten.
 - The old clinic is read in transactions that can only read.
 - The first opening and `read-unite` ask the old clinic too. Something is missing: `erasures_not_copied`, and the refusal prints the move to run again.
 - Somebody erased after they were loaded: every later run is refused, `source_erased_during_move`. Until now a second run went through, with the person inside
