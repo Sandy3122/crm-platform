@@ -49,15 +49,45 @@ export async function changedSince(
   return new Set(r.rows.map((x) => x.id));
 }
 
-/** Whether any change whose action starts so was made since (a list of the whole tenant). */
-export async function anyChangeSince(tx: TenantTx, ctx: LoadCtx, prefix: string): Promise<boolean> {
+export interface ListChanges {
+  /** the newest change left the list without an entry: it is empty on purpose */
+  emptied: boolean;
+  /** entries added since and not taken off again */
+  added: string[];
+  /** entries taken off since: these, or every entry the export holds */
+  removed: { ids: string[]; all: boolean };
+}
+
+/**
+ * What happened since to a list of the whole tenant whose changes are audited one entry at a time: `<prefix>added` and
+ * `<prefix>removed` with `entries_after`, and `<prefix>cleared_by_operator`. An addition alone never says that a list is
+ * empty on purpose (isolation audit of M12-06a).
+ */
+export async function listChangesSince(tx: TenantTx, ctx: LoadCtx, prefix: string): Promise<ListChanges> {
   const known = exportedIds(
     ctx,
     `${prefix}*`,
     (a) => typeof a.action === 'string' && a.action.startsWith(prefix),
   );
-  const r = await sql`
-    select 1 from platform.audit_log l
-     where starts_with(l.action, ${prefix}) and ${notExported(ctx, known)} limit 1`.execute(tx.db);
-  return r.rows.length > 0;
+  const r = await sql<{ what: string; id: string | null; after: string | null }>`
+    select substr(l.action, ${prefix.length + 1}::int) as what, l.entity_id::text as id, l.data ->> 'entries_after' as after
+      from platform.audit_log l
+     where starts_with(l.action, ${prefix}) and ${notExported(ctx, known)}
+     order by l.at, l.id`.execute(tx.db);
+  const added = new Set<string>();
+  const removed = new Set<string>();
+  let all = false;
+  let emptied = false;
+  for (const c of r.rows) {
+    if (c.what === 'cleared_by_operator') {
+      added.clear();
+      all = true;
+    } else if (c.id !== null && c.what === 'added') added.add(c.id);
+    else if (c.id !== null && c.what === 'removed') {
+      added.delete(c.id);
+      removed.add(c.id);
+    }
+    emptied = c.what === 'cleared_by_operator' || (c.what === 'removed' && c.after === '0');
+  }
+  return { emptied, added: [...added], removed: { ids: [...removed], all } };
 }
