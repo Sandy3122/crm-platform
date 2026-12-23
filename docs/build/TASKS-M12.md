@@ -627,7 +627,7 @@ Found while building:
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02d A move uses an export made after the source was frozen for the move
-Status: in progress 2026-12-23 (Claude Code; branch `m12-02d-freeze-lock`; part 1 of 2, a complete freeze, done 2026-12-23: isolation audit and independent review passed; branch `m12-02d-export-after-freeze`: part 2, the export for a move) · Depends on: M12-02c · Migration: no · Decisions: PADR-021, 030, 074, 100
+Status: in progress 2026-12-23 (Claude Code; branch `m12-02d-freeze-lock`; part 1 of 2, a complete freeze, done 2026-12-23: isolation audit and independent review passed; branch `m12-02d-export-after-freeze`: part 2, the export for a move, built: isolation audit "safe to merge" and independent review "ready, given green runs", both on cafeb1d0) · Depends on: M12-02c · Migration: no · Decisions: PADR-021, 030, 074, 100
 Why: today an export can only run before maintenance starts, so every change between the export and the start of maintenance is
 lost in a move, in silence. Found while preparing M12-02a.
 Finding, checked in the code on 2026-12-22: `tenant.export` and its cleanup declare `maintenance: 'hold'` (`export/kind.ts` 105,
