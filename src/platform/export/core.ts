@@ -36,12 +36,14 @@ export const EXPORT_PERMISSIONS: readonly string[] = [
   'health_data.view',
   'sensitive_data.view',
   'revenue.view',
+  // M12-04: the message texts
+  'conversations.view',
 ];
 export const EXPORT_FORMAT = 'crm-tenant-export';
-/** 2 (M12-03): more entity types than 1. The files themselves did not change. */
-export const EXPORT_FORMAT_VERSION = 2;
+/** 2 (M12-03) and 3 (M12-04): more entity types than the one before. The files themselves did not change. */
+export const EXPORT_FORMAT_VERSION = 3;
 /** what a restore reads; it reports the entity types an older export does not hold */
-export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2];
+export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3];
 export const MANIFEST_NAME = 'manifest.json';
 /** the files helper prefix of one export (the tenant is the helper's own argument) */
 export const exportPrefix = (exportId: string): string => `exports/${exportId}/`;
@@ -160,6 +162,31 @@ export interface ExportManifest {
   export_id: string;
   generated_at: string;
   files: ManifestFile[];
+  /**
+   * M12-04: what the clinic received and had not processed when the export was made, so it is in no file. Counts only. One of
+   * them may be a STOP. Absent in an export made before this was counted.
+   */
+  waiting?: WaitingMessages;
+}
+
+export const WAITING_CHANNELS = ['whatsapp', 'meta_leads', 'website_forms'] as const;
+export type WaitingMessages = Record<(typeof WAITING_CHANNELS)[number], number>;
+
+/** What waits in the caller's tenant now. */
+export async function countWaiting(tx: TenantTx): Promise<WaitingMessages> {
+  const r = await sql<WaitingMessages>`
+    select count(*) filter (where system in ('whatsapp', 'gallabox'))::int as whatsapp,
+           count(*) filter (where system = 'meta_leadgen')::int as meta_leads,
+           count(*) filter (where system = 'hosted_form')::int as website_forms
+      from inbound.inbox where not processed`.execute(tx.db);
+  return r.rows[0] ?? { whatsapp: 0, meta_leads: 0, website_forms: 0 };
+}
+
+/** For the operator's screen: the counts, or that nobody counted them. */
+export function waitingLine(waiting: WaitingMessages | null): string {
+  const what = 'received but not yet processed when the export was made (NOT in it; one may be a STOP)';
+  if (!waiting) return `${what}: not known, this export did not count them`;
+  return `${what}: ${WAITING_CHANNELS.map((c) => `${c} ${waiting[c]}`).join(', ')}`;
 }
 
 export interface ExportRecord {

@@ -41,6 +41,7 @@ import {
   eraseContact,
   recordConsent,
 } from '../src/modules/contact/index.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
 import { type ExportManifest, requestExport } from '../src/platform/export/index.ts';
@@ -65,7 +66,7 @@ import { testKeys } from './support/identity.ts';
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
 // a whole-tenant export needs export.run AND every field-read right, tenant-wide (M11-11)
-const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view'];
+const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view', 'conversations.view'];
 
 /** The part-1 entity types, their tables and the SQL that names one row (the key columns of the export). */
 const PART1 = {
@@ -99,7 +100,7 @@ const clock = new TestClock('2026-12-22T09:00:00Z');
 const keys: IdentityKeys = testKeys();
 const runtime = buildRuntime(clock);
 const registry = runtime.registry;
-const catalogue = platformPermissions();
+const catalogue = registerConversationPermissions(platformPermissions());
 let seq = 0;
 const deps = () => ({ db: t.db, clock, registry, files });
 

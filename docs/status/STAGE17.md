@@ -1203,3 +1203,12 @@ Owner decisions recorded:
     a webhook address is doing and its deliveries of the last 30 days, send a dead one again, send a signed test message, and turn a
     paused or disabled address on again. Old deliveries and rows of deleted addresses are removed every day. An address is now paused after at most 91 hours without a success,
     whatever the receiver answers (PADR-099 points 9 to 11, proposed). Administrators are also told about an address that answers well but slowly. The screen for it is M12-15.
+112. **M12-04 done 2026-12-23 (branch `m12-04-export-messages`, no migration; isolation audit and independent review passed).** The export (format 3) now holds
+    WhatsApp threads, message texts, send attempts, consents and contact times, and a restore or move loads them as history: nothing is
+    sent, and what was not sent is listed. A STOP now also holds when the clinic connects its number again. Rows of an erased person are
+    recognised by the fingerprint of their number and stay out. An old connection is kept only as a removed row that holds the history.
+    After the first reviews: what was written after an erasure is kept, a wrong fingerprint key is refused, messages not processed at the
+    export are counted and must be accepted in a move and a deletion, an export needs `conversations.view`, and one with more than 500,000
+    rows or 400 MB is refused before anything is read (loading in a stream is a later task). A later poll or lead can still bring
+    back a person the old clinic erased: M12-02f, before any real move. What is sure to refuse a move (the erasure key, a Location name in
+    use) is now asked before the old clinic is closed.

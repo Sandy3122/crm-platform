@@ -21,8 +21,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { offboardingOutsideSteps, webhookRemovedByHand } from '../src/app/offboarding.ts';
 import { connectionDeps } from '../src/app/template-ports.ts';
 import { registerTenantExport } from '../src/app/tenant-export.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { createWebhookEgress } from '../src/platform/egress/index.ts';
+import { EXPORT_FORMAT_VERSION, notExportedIn } from '../src/platform/export/index.ts';
 import { createFiles } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { connectRoute, createWhatsAppConnection } from '../src/platform/inbound/index.ts';
@@ -63,7 +65,14 @@ import { registerClient } from './support/service-client.ts';
 const BASE = 'https://crm.example.test';
 const APP_SECRET = 'offboarding-outside-app-secret-synthetic';
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1414' };
-const ADMIN = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view', 'roles.manage'];
+const ADMIN = [
+  'export.run',
+  'health_data.view',
+  'sensitive_data.view',
+  'revenue.view',
+  'conversations.view',
+  'roles.manage',
+];
 const DAY = 86_400_000;
 const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
 
@@ -187,7 +196,7 @@ beforeAll(async () => {
   registerTenantExport(registry, { db: t.db, clock, files });
   api = await startApi(t.db, clock, {
     registry,
-    permissions: platformPermissions(),
+    permissions: registerConversationPermissions(platformPermissions()),
     files,
     webhooks: { appSecret: APP_SECRET },
     gallabox: { parkKey: APP_SECRET },
@@ -322,7 +331,7 @@ const metaUnsubscribes = () =>
 
 // ---- the full path to step 5 -------------------------------------------------------------------------------------------
 async function drain(): Promise<void> {
-  const catalogue = platformPermissions();
+  const catalogue = registerConversationPermissions(platformPermissions());
   for (let i = 0; i < 50; i++) {
     const rounds = await Promise.all(
       POOLS.map((pool) =>
@@ -353,6 +362,7 @@ async function toStepFive(tenantId: string): Promise<void> {
   const { exportId } = await exportForOffboarding(t.db, {
     ...actor,
     adminMembershipId: m.membershipId,
+    permissions: registerConversationPermissions(platformPermissions()),
     registry,
   });
   await drain();
@@ -402,7 +412,7 @@ describe('step 5 removes the tenant at the outside messaging systems and nothing
       clock,
       files: filesHelper,
       outside: steps(),
-      acceptNotExported: true,
+      acceptNotExported: notExportedIn(EXPORT_FORMAT_VERSION).map((c) => c.code),
     });
     expect(report.alreadyDeleted).toBe(false);
     // the report counts what each outside system removed: two WhatsApp connections, one Page, no Unite credential
@@ -633,7 +643,7 @@ const del = (tenantId: string, outside: OutsideSystemStep[] = steps(), more: obj
     clock,
     files: filesHelper,
     outside,
-    acceptNotExported: true,
+    acceptNotExported: notExportedIn(EXPORT_FORMAT_VERSION).map((c) => c.code),
     ...more,
   });
 const SETUP = { code: 'outside_failed', system: 'setup_requests' };

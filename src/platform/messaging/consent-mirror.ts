@@ -11,6 +11,7 @@
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
+import { saidStop } from '../inbound/index.ts';
 import type { Logger } from '../log/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
@@ -70,12 +71,13 @@ export function consentMirrorKind(deps: ConsentMirrorDeps): WorkKind {
       const found = await ctx.inTenant(async (tx) => {
         const r = await tx.db
           .selectFrom('inbound.whatsapp_conversation')
-          .select(['connection_id', 'contact_wa_id', 'sender_kind', 'opted_out'])
+          .select(['connection_id', 'contact_wa_id', 'sender_kind'])
           .where('id', '=', rowId)
           .executeTakeFirst();
         if (!r || r.sender_kind !== 'phone') return undefined;
+        const stopped = await saidStop(tx, r.connection_id, r.contact_wa_id);
         try {
-          return { row: r, channel: await deps.channelFor(r.connection_id, tx) };
+          return { row: r, stopped, channel: await deps.channelFor(r.connection_id, tx) };
         } catch {
           return 'no_channel' as const;
         }
@@ -86,7 +88,7 @@ export function consentMirrorKind(deps: ConsentMirrorDeps): WorkKind {
         try {
           await found.channel.mirrorConsent(
             { kind: 'phone', digits: found.row.contact_wa_id },
-            { message: true, marketing: !found.row.opted_out },
+            { message: true, marketing: !found.stopped },
           );
         } catch (e) {
           code = isMessagingError(e) ? `failed_${e.code}` : 'failed_unexpected';
