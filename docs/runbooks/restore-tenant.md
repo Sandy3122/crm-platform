@@ -50,7 +50,8 @@ give up: `waited_too_long`, nothing changed. Run it again. It is safe to repeat,
 11. After the opening: wait one hour for the first lead sweep, then run `check-leads` (2, "Entries left behind"). It names the leads marked `COMES BY ITSELF`
    that did not come. Enter those and the ones marked `BY HAND`. Run
    `unite-changes` (2b). The clinic confirms its WhatsApp settings checklist again.
-12. When the clinic has confirmed its records: the offboarding of the old clinic (4).
+12. Tell the partners' programs (4, "Partners' programs after a move").
+13. When the clinic has confirmed its records: the offboarding of the old clinic (4).
 
 ## 1a. The export for a move
 
@@ -483,6 +484,29 @@ If the opening stopped half way, or says `waited_too_long` with "The opening has
 stop it: they are printed as `CHECK NOW`. **Known limit:** a message that arrives in the very moment of the opening can miss that list. Look at the old clinic's messages once more after it.
 
 Search, custom field filters and reports are rebuilt by the worker after maintenance ends.
+
+**Partners' programs after a move.** Nothing tells a partner about the move, and **the last erasures may not have reached them**: webhooks wait while the old clinic is in
+maintenance, and once it is marked as moved they are never sent (after a cancel and a reopening they are). The new clinic does not send them either: programs and webhook addresses do not come over, and its feed holds no entry of
+an earlier erasure. A partner who is not told keeps the data of a person who was erased. So, for every clinic with programs, before the offboarding of the old one:
+
+1. List the programs, as the database administrator. This only reads and shows ids and counts, no person:
+
+   ```
+   select sc.id as program, e.id as endpoint,
+            count(c.id) filter (where d.state <> 'delivered') as erasures_not_delivered
+       from iam.service_client sc
+       left join platform.webhook_endpoint e on e.tenant_id = sc.tenant_id and e.service_client_id = sc.id and e.deleted_at is null
+       left join platform.webhook_delivery d on d.tenant_id = e.tenant_id and d.endpoint_id = e.id and d.kind = 'change'
+       left join platform.change_entry c on c.tenant_id = d.tenant_id and c.id = d.change_entry_id and c.op = 'erased'
+      where sc.tenant_id = '<old id>' and sc.status = 'active'
+      group by sc.id, e.id;
+   ```
+
+   A number above 0 is an erasure that partner's webhook did not get. A program without an endpoint, or with 0, can be behind too, when it reads the feed only now and then. So every program on the list is told.
+2. The clinic asks each partner to read the feed of the **old** clinic to its end (`GET /v1/changes`, with the program's old client; reading works until the offboarding freezes the old clinic) and to delete what it calls
+   `erased`, `merged` or `removed_from_scope`. Do not send ids of people by e-mail.
+3. The clinic registers the program again in the new clinic. The partner does the first load again and deletes every record that is in no list any more (`docs/api/syncing.md`). Ids are the same in both clinics.
+4. Write in the ticket, per program id, that the partner confirmed both. Do not begin the offboarding of the old clinic before that, or the clinic decides otherwise in writing: afterwards the old feed cannot be read any more.
 
 After a move, start the offboarding of the old clinic (`docs/runbooks/offboard-tenant.md`) only when the new one is open
 and the clinic has confirmed its records. It starts from maintenance; do not try to reopen the old clinic first.

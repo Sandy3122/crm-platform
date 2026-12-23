@@ -789,6 +789,13 @@ How it works:
   export again. The move asks before the old clinic is marked, never after. (E "a move is refused before the old clinic is closed", and the route test above, which lets the real job run.) A job that failed for good refuses too.
   **What is left:** in a clinic that is offboarded without a move the held job never runs, so the number stays in its database, not in its export, until the clinic is deleted. No other job finishes an erasure: search
   rows, raw and queued messages, notes and links are cleared in the request itself. Whether the job may run in maintenance is owner item 20.
+- **Known limit: a partner's program may not hear of the last erasures** (reading only, 2026-12-23; not caused by this task). `webhook.deliver` is held in maintenance. After a cancel and a reopening the
+  deliveries go out; after the mark as moved never. The new clinic does not know the program (`service_clients`, `webhook_endpoints`, `webhook_subscriptions`: `reconnect` in `sinks.ts`), and its feed gets no entry for a copied erasure. A read of the
+  person's id answers 410 there (404 for a program without `contacts.view` for the whole clinic, and for all after 35 days), but nothing makes the partner ask. What does work: the old clinic's feed can be read in maintenance and
+  after the mark, until its offboarding freezes it, and holds the `erased` entry; and a new first load, after which the partner deletes what is in no list. The runbook (section 4) has the operator step.
+  Not added to the refusal of rule (2): a partner whose endpoint is down would hold up the clinic's move for days, it would need a way to accept, and it would miss programs that only read the feed.
+- **Follow-up M12-02f-F1, open, due before the first real move of a clinic with partners' programs:** the move's report lists the programs of the old clinic with their undelivered erasures (ids and counts only), and the
+  offboarding of a moved clinic asks the operator to confirm that each was told. To decide there: also write `erased` entries into the new clinic's feed for the copied erasures.
 - **`read-unite` looks at the old clinic before its write, not after it.** A look after the write would find an erasure but not undo it: the person made from Unite has a new id,
   which no ledger entry names. It is not needed: the list stands still (the point above).
 - **No erasure key configured** (found in the review): the Unite sync and the lead intake skipped the check without a word. Now a clinic that erased somebody holds: a lead, a website form
