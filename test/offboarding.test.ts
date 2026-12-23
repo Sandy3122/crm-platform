@@ -40,6 +40,7 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute } from '../src/platform/inbound/index.ts';
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import { moveTenant, restoreTenant } from '../src/platform/restore/index.ts';
+import { addErasureCopies } from '../src/platform/retention/copied.ts';
 import { placeHold, releaseHold } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
@@ -492,6 +493,27 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
       ).rows[0];
     // the steps keep their order for it too: no freeze before the request
     expect(await refusal(freezeTenant(t.db, { tenantId, ...OPS, clock }))).toBe('out_of_order');
+    // M12-02f: this clinic was itself moved here once, so it holds an erasure of an earlier clinic; it goes with the tenant
+    const at = clock.now().toISOString();
+    await t.db.withTenant(tenantId, (tx) =>
+      addErasureCopies(tx, undefined, [
+        {
+          id: uuidv7(),
+          entity_type: 'contact',
+          record_id: uuidv7(),
+          related_ids: [],
+          erased_at: at,
+          keep_until: at,
+          prints: [
+            { kind: 'phone', print: '5e'.repeat(32), key_version: 1, key_owner: uuidv7(), created_at: at },
+          ],
+        },
+      ]),
+    );
+    expect(await rowsByTable(tenantId)).toMatchObject({
+      'platform.erasure_ledger': 1,
+      'platform.erasure_fingerprint': 1,
+    });
     const { waitUntil } = await toStepFour(tenantId, admin); // steps 1 to 4, the export written by the worker
     expect(await row()).toMatchObject({ state: 'offboarding', mode: 'normal', offboarding_step: 4 });
     const del = {
