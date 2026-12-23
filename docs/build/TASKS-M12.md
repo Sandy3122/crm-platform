@@ -720,9 +720,7 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
 - Row 18 of the owner list (shall the move refuse, instead of only warn?) was withdrawn on the day it was written. The new clinic must read Unite itself before it opens, over the same range, and finds what `read-unite` corrected in the old one; a refusal would only keep the clinic closed longer. PADR-100 stays as accepted.
   Not repaired, named limits: a **past** visit that was 30 days old at the read in the old clinic and is older at the read in the new one (a midnight between the two) keeps its older state; a Location the new clinic cannot read, or that opens off Unite, is compared by hand (runbook 2b).
 - **Follow-up, open, due before the first real move:** measure how long the old clinic is closed with a clinic of real size (`tools/dev/measure-restore.ts`), and write it in the runbook. First number (5,000 threads and visits, about 110,000 rows, made-up data, Apple M4 Pro with 24 GB, on battery at 22 %): export 1.7 seconds, move 17.5 seconds, 0.6 GB at the peak.
-- **Follow-up, open, own task M12-06a-F1: no real move before it is merged (found by that measurement, not caused by this task):** the same move run a second time stopped both times it was tried with `waited_too_long` (57014) after 19 seconds. The rebuild of "who treats whom" (`src/platform/relationship/index.ts`, `rebuildServiceRelationships`, M12-06a) ran into the limit of one statement: 10 seconds here,
-  5 by default (`CRM_DB_STATEMENT_TIMEOUT_MS`). The database had no statistics of the rows just loaded, so it chose a slow way. With `analyze` before the second run it took 4.5 seconds. Nothing is lost and the refusal has a name, but the old clinic is closed by then. In the first run the same rebuild needed about 3.7 seconds for one statement, near the default limit. For a clinic on Unite the second run is an ordinary step of every move since M12-06b (runbook, step 5), so this must be repaired before a real move.
-  Criterion for M12-06a-F1: a test makes the second `move` of step 5 in the real order, with an export from `export-for-move`, on rows the database has no statistics of, and it ends.
+- **Found by that measurement, repaired by M12-06a-F1:** the same move run a second time stopped with `waited_too_long` (57014). Its entry stands after M12-06a.
 - **Follow-up, open, due before the first real move (PADR-100, risk 2):** the check of every held item runs twice for each export and has no index of its own. Measure it with a large queue. First number: 100,000 held items, 0.07 seconds at the start and 0.56 at the end.
 - Reminders and opt-outs of the old clinic are still read live after a move (M12-02c). They should find nothing new now; they stay as the second guard.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -1131,6 +1129,44 @@ that was stopped, and after every stop no visit is without its slot. `bookable_r
 Known limits: what happened to a list or a sign-in rule after the export is known from the audit log only; when that was lost too, no line can come (the runbook says so). The calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
 visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list
 (`test/reminders-set-up.test.ts`, "every case of the table": the real load writes the mark, the step reads it).
+
+## M12-06a-F1 The second run of a move ends within the time limit
+Status: done 2026-12-23 (Claude Code; branch `m12-06a-f1-relationship-rebuild`; isolation audit of `6495db48`: safe to merge, no finding; independent review of `6495db48`: code ready, three wordings corrected after it; the full run follows, and if it is red this goes back to in progress) · Depends on: M12-06a, M12-02d · Migration: no · Decisions: PADR-033, 021, 100
+Due: before the first real move and before the milestone closes.
+Found by the measurement of M12-02d: the same move run a second time stopped with `waited_too_long`, when the old clinic is already closed. For a clinic on Unite that second run is step 5 of every move.
+
+**Cause.** The rows were loaded a moment ago, so the database has no statistics of them. It expected one row, got 5,000, and compared every relationship with every visit (nested loops). The check for erased people compared every visit with every erased person, whatever the plan.
+
+**Repair** (`src/platform/relationship/index.ts`). Turning nested loops off for these statements is the repair; batches keep each statement short. The rebuild goes through the people in id order, 5,000 per batch, in the one transaction under the maintenance check, reads the erased people as one list, and changes only rows that differ. Nobody sees a part of it.
+Not chosen: `ANALYZE` after the load (the app role may not, it needs a migration, and one sample covers all clinics) and a longer limit (the work grew with the square).
+
+- [x] The second `move` of step 5, in the real order, with an export from `export-for-move`, on rows the database has no statistics of, ends within the product's 5 seconds per statement (`test/move-export.test.ts` "the same move a second time ends").
+- [x] Each statement reads each visit a fixed number of times; the total grows with batches times visits. A second rebuild changes no row (`test/service-relationship.test.ts` "a second full rebuild of a clinic just loaded").
+- [x] The same answer as the statement before it, with batches of 1, 2, 3 and 5,000: people erased as the entry and in its list, merged, several on one visit, another tenant's erased person, lost, wrong and stray rows, `staff_assigned` untouched ("the batches give the same answer"). The refresh after one visit is compared in the same test.
+- [x] The setting is put back after success, after an error in a savepoint and after an error that is not the database's; a caller's own value is kept ("nested loops are off for the rebuild only"). A batch below one person is refused.
+
+On the code before the repair (`20c8b7c1`) these fail: "the same move a second time ends", "a second full rebuild of a clinic just loaded" (39,021,000 rows read, 140,000 allowed; 3,000 rows changed, 0 allowed), "nested loops are off" and "a batch of no people" (both only because the old function had no batch). "The batches give the same answer" passes there, as it must: it compares with the old statement.
+Broken on purpose: 24 changes of the code in two rounds. 23 were caught at once; for the one that was not, a batch that reads the people before it again, a bound was added.
+
+**Measured** (made-up data on a developer's Mac, up to 500,000 rows; production not measured (the rebuild alone: up to 250,000 visits); Apple M4 Pro, 2026-12-23). One second rebuild, the two statements, no statistics:
+
+| Visits | Before | Now |
+|---|---|---|
+| 5,000 | 15.8 and 5.7 seconds | 0.015 and 0.024 seconds |
+| 50,000 | stopped at 5 seconds | 0.9 seconds in all, slowest statement 0.05 |
+| 250,000 | not run | 6.4 seconds in all, slowest statement 0.11 |
+
+One pass without batches is faster in all (2.0 seconds at 250,000), but writes a first load in one statement of 5.6 seconds, over the limit.
+The whole move with `tools/dev/measure-restore.ts` (limit 5 seconds, no statistics of the booking rows, all visits still to come, mains power): 5,000 threads and visits (110,000 rows): export 1.8 seconds, move 9.5, again 7.4, 0.55 GB. 22,700 (499,400 rows): export 7.0, move 108.5, again 52.9, 1.2 GB. The bookings to call alone: 0.1 seconds at 22,700, so left as it is. The slowest statement of a move: 1.7 seconds (first follow-up).
+The refresh after ONE visit (22,700 visits, median, old check against the new list): no erased people 4.0 and 4.1 ms, 5,000 erased 7.4 and 18.8 ms, 20,000 erased 19.1 and 65.2 ms. So that path keeps the old check: there are two texts, and a test compares their answers.
+
+Named limits and follow-ups, open:
+- **Before a clinic with more than a million visits is moved:** every batch reads all visits of the clinic, because a visit has no person column, so the total grows with batches times visits. Measure again and raise the batch or restructure if it takes minutes. Today's limit of 500,000 rows stops far below that.
+- **Before `RESTORE_MAX_ROWS` is raised:** the check of a doctor's slots for each 500 rows (`src/platform/restore/booking-sinks.ts`, `other_time`) took up to 1.7 seconds a statement at 22,700 visits; the 22 that passed 0.7 seconds took 31 seconds together, of 161 for both moves. It is below the limit of 5 seconds today.
+- **Search rebuild of contacts** (`src/modules/contact/search-rebuild.ts`, `staleContactIds`) still compares every contact with every erased person, and does not filter on entries of contacts. To do: 20,000 entries with long lists end within 5 seconds a statement. It runs in the queue after the opening and fails loudly there; it cannot stop a move.
+- **Reports rebuild:** one work item reads the whole clinic, with 30 seconds a statement and 120 in all. Never measured on a large clinic. To do: measure it at 500,000 rows before the first move of that size.
+- The rebuild says that it may only run in maintenance; it does not check. No shared check exists, and its one caller holds the maintenance itself (`src/platform/restore/run.ts`).
+Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-06b Export and restore 5: connected systems and money
 Status: done 2026-12-23 (Claude Code; branch `m12-06b-export-connected-systems`; isolation audit of `feaeeb47` and `684e4ae3`: safe to merge; independent review of both: ready) · Depends on: M12-06a, M12-02c · Migration: no · Decisions: PADR-030, 031, 046, 047, 049

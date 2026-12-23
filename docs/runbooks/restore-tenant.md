@@ -30,7 +30,8 @@ npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> 
 `start-maintenance` lets the requests that are open finish first, so whatever staff saved before it is really there. A request that stays open for more than a few seconds makes it
 give up: `waited_too_long`, nothing changed. Run it again. It is safe to repeat, and staff can go on working meanwhile.
 
-**Move no real clinic yet.** One repair must be merged first: M12-06a-F1 (the second `move` of step 5 can stop at its end with `waited_too_long`, when the old clinic is already closed).
+**Move no real clinic yet.** The two repairs it waited for are done: M12-06a-F1 (the second `move` of step 5 ends within the time limit) and M12-02f (erased people stay erased). Before the first real move: measure it in production (1a, the last points),
+and for a clinic with partners' programs M12-02f-F1 must be merged first (until then section 4 has a step by hand).
 
 **A move, in this order.** Each step names its section. Every command is first run without `--confirm`.
 
@@ -94,7 +95,14 @@ changed after it would be lost without a word, for example a visit that was move
   One limit: a **past** visit about 30 days old can keep its older state in the new clinic, because the read looks back 30 days only. Run both reads on the same day and it does not happen.
 - **When the dry run of `move` prints a `CHECK` line without a note in brackets, stop there** and make a new export before you add `--confirm`: open the old clinic, close it again and run `export-for-move` (while it stays closed the command gives back the same export).
   After a confirmed move it costs more: cancel it (5), run `set-up-reminders` on the old clinic, because it does not open without that, open it, close it, export again, and use **another new tenant** for the next move.
-- **How long a large clinic stays closed is not known yet.** First number, with made-up data (110,000 rows, Apple M4 Pro, on battery): export 1.7 seconds, load 17.5 seconds. A real move has the steps between them too, and a clinic of real size was never measured. Measure it before the first real move, and tell the clinic a time only after that.
+- **How long a large clinic stays closed is not known for production yet.** First numbers, with made-up data on a developer's Mac (Apple M4 Pro, 2026-12-23), only for these commands:
+
+  | Size | Export | `move` | The same `move` again |
+  |---|---|---|---|
+  | 110,000 rows (5,000 visits) | 2 seconds | 10 seconds | 7 seconds |
+  | 499,400 rows (22,700 visits), near the limit of 500,000 | 7 seconds | about 2 minutes | about 1 minute |
+
+  A real move has the steps between them too, and production was not measured. Measure it there before the first real move, and tell the clinic a time only after that.
 - `work_in_flight`: a worker still held a message or a reminder when the clinic was closed. The export waits for it and looks again every minute; after a worker died, for about 20 minutes.
   When it was an ordinary export of the clinic, up to 45 minutes.
 - `changed_meanwhile`, `restored_meanwhile`: the clinic changed, or something was restored into it, while the export was waiting or being written. It is not used. Run the command again.
@@ -124,7 +132,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `work_in_flight`: a worker still held a message or reminder of the old clinic. Run the same command again after a few
   minutes; when a worker died, after about 20 minutes. The clock of the machine you work on must be right.
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
-- `waited_too_long`: another command was working on this clinic, or the database was slow. When a `move` that is run again says it at the end of its load, **stop and ask a developer** (M12-06a-F1): running it again can stop at the same place. The only way back is to cancel the move, under the conditions of section 5. Nothing of the step that waited was
+- `waited_too_long`: another command was working on this clinic, or the database was slow. Nothing of the step that waited was
   written; earlier steps may already be done (for a move: the old clinic may already be closed). Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.
 - `export_before_maintenance`: the export was not made with `export-for-move` in this maintenance of the old clinic (1a), or something was loaded into it since. Nothing was loaded into the new one. If the old clinic was already marked as moved, cancel the move first.
 - `export_running`: a worker still writes an export of the clinic you load into. A load beside it would put half of the loaded records into that export. Wait until the export has ended
