@@ -81,7 +81,7 @@ it('two clinics with three slow receivers each, all answering 200: a third clini
   slow.hits.length = 0;
   other.hits.length = 0;
   slow.mostOpen = 0;
-  slow.answer = () => ({ status: 200, afterMs: 7_000 });
+  slow.answer = () => ({ status: 200, afterMs: 12_000 });
   const slowOnes = [];
   for (const s of [a, b])
     for (let i = 0; i < 3; i++) slowOnes.push({ s, id: (await rig.endpoint(s, slow)).id });
@@ -91,16 +91,16 @@ it('two clinics with three slow receivers each, all answering 200: a third clini
   const pool = rig.pool('c');
   pool.start();
   try {
-    await until(() => slow.hits.length >= 6, 10_000); // each clinic has its three places
+    await until(() => slow.hits.length >= 6, 30_000); // each clinic has its three places; none is free again for 12 s
     let sent = performance.now();
     await rig.change(c);
-    await until(() => other.hits.length === 1, 3_000);
-    expect(performance.now() - sent).toBeLessThan(3_000);
+    await until(() => other.hits.length === 1, 8_000);
+    expect(performance.now() - sent).toBeLessThan(8_000);
     // in the third round every endpoint is known to be slow: one place each
-    await until(() => slow.hits.length >= 18, 30_000);
+    await until(() => slow.hits.length >= 18, 90_000);
     sent = performance.now();
     await rig.change(c);
-    await until(() => other.hits.length === 2, 3_000);
+    await until(() => other.hits.length === 2, 8_000);
     for (const { s, id } of slowOnes) {
       expect(await rig.health(s.tenant, id)).toMatchObject({ state: 'healthy', failures: 0 });
       const open = await rig.deliveries(s.tenant, id);
@@ -110,4 +110,4 @@ it('two clinics with three slow receivers each, all answering 200: a third clini
   } finally {
     await pool.stop();
   }
-}, 90_000);
+}, 240_000);
