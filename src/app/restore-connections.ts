@@ -20,6 +20,7 @@ import {
   type ConnectionMoveActor,
   ConnectionMoveRefused,
   holdTarget,
+  recorded,
   requireMove,
 } from '../platform/restore/release-connections.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
@@ -122,15 +123,41 @@ const PURPOSE = 'unite_connection';
 
 /**
  * The Unite connections of the old clinic, made in the target under the same ids, and their Locations bound. Never calls Unite.
- * `newKeys`: replaces a stored credential (wrong keys, or a run that stopped before it had stored them).
+ * `newKeys`: replaces a stored credential. A connection whose credential is not in the store asks for its keys again.
  */
-export async function connectUnite(
-  d: Pick<ConnectTargetDeps, 'db' | 'clock' | 'registry' | 'secrets'>,
-  i: ConnectionMoveActor & { keys: readonly UniteKeys[]; newKeys: boolean },
-): Promise<UniteMoved[]> {
+export const connectUnite = (d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> =>
+  recorded(
+    d,
+    i,
+    'connect-unite',
+    () => connectAll(d, i),
+    (r) => ({
+      complete: r.every(
+        (c) =>
+          c.connection === 'connected' &&
+          c.locations.every((l) => l.outcome === 'bound' || l.outcome === 'already_bound'),
+      ),
+      connections: r.flatMap((c) => [{ id: c.id, outcome: c.connection }, ...c.locations]),
+    }),
+  );
+
+type UniteDeps = Pick<ConnectTargetDeps, 'db' | 'clock' | 'registry' | 'secrets'>;
+type UniteInput = ConnectionMoveActor & { keys: readonly UniteKeys[]; newKeys: boolean };
+async function connectAll(d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> {
   const { db, clock, registry, secrets } = d;
   await requireMove(db, i);
   await db.withTenant(i.to, requireOutside);
+  /** a run that stopped between the row and the value leaves a row that names nothing */
+  const inStore = async (ref: string): Promise<boolean> => {
+    if (!secrets) throw new ConnectionMoveRefused('not_configured');
+    try {
+      await secrets.reveal(ref as ReturnType<typeof newSecretRef>);
+      return true;
+    } catch (e) {
+      if (e instanceof SecretError && e.code === 'not_found') return false;
+      throw e;
+    }
+  };
   const wanted = await db.withTenant(i.from, uniteConnectionsToMove);
   const unknown = i.keys.filter((k) => !wanted.some((w) => w.id === k.id)).map((k) => k.id);
   if (unknown.length > 0) throw new ConnectionMoveRefused('unknown_connection', unknown);
@@ -160,14 +187,15 @@ export async function connectUnite(
   for (const w of wanted) {
     const key = i.keys.find((k) => k.id === w.id);
     const stored = await refOf(w.id);
+    const kept = stored !== undefined && (await inStore(stored));
     const one: UniteMoved = {
       id: w.id,
-      connection: stored ? 'connected' : key ? 'ready' : 'keys_needed',
+      connection: kept ? 'connected' : key ? 'ready' : 'keys_needed',
       locations: w.bindings.map((b) => ({ id: b.locationId, outcome: 'not_tried' })),
     };
     out.push(one);
     if (!i.confirm) continue;
-    if (key && (!stored || i.newKeys)) {
+    if (key && (!kept || i.newKeys)) {
       if (!secrets) throw new ConnectionMoveRefused('not_configured');
       const value = JSON.stringify({
         app_id: key.app_id,
@@ -181,13 +209,8 @@ export async function connectUnite(
           return createMovedConnection(ctx(tx), w, ref);
         });
         if (!made) throw new ConnectionMoveRefused('service_missing', [w.id]);
-        await secrets.putAt(ref, value);
-      } else
-        await secrets.rotate(ref, value).catch((e: unknown) => {
-          // the row was written and the run stopped before the value was
-          if (e instanceof SecretError && e.code === 'not_found') return secrets.putAt(ref, value);
-          throw e;
-        });
+      }
+      await (kept ? secrets.rotate(ref, value) : secrets.putAt(ref, value));
       one.connection = 'connected';
     }
     if (one.connection !== 'connected') continue;
