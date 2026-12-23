@@ -120,6 +120,7 @@ export {
   CONTRACT_CHECK_EVERY_MS,
   createUniteAlerts,
   enqueueWatch,
+  ensureUniteWatches,
   UNITE_WATCH_KIND,
   uniteWatchKind,
   WATCH_EVERY_MS,

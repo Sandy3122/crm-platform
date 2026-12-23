@@ -51,6 +51,8 @@ export function workMetrics(
   log?: BoundLogger,
 ) {
   const outcomes = metrics.counter('work_outcome_total', ['pool', 'kind', 'outcome']);
+  const leftToLease = metrics.counter('work_outcome_not_saved_total', ['pool', 'kind', 'result']);
+  const merged = metrics.counter('work_merged_total', ['pool', 'kind']);
   const claimLatency = metrics.histogram(
     'work_claim_latency_ms',
     [10, 100, 1_000, 5_000, 30_000, 300_000],
@@ -69,6 +71,28 @@ export function workMetrics(
     onOutcome(item: ClaimedItem, outcome: Outcome | { status: 'fenced' }): void {
       const pool = poolOf(item.kind);
       outcomes.inc({ pool, kind: item.kind, outcome: outcome.status });
+    },
+    /** Two waiting items with one dedupe key became one. */
+    onMerged(item: ClaimedItem): void {
+      merged.inc({ pool: poolOf(item.kind), kind: item.kind });
+    },
+    /**
+     * An outcome the database did not take: the item waits for its lease to end. Kind and code only. When the attempt before
+     * was not saved either (the claim says so, whichever worker made that attempt), it will not get better by itself: an
+     * alert names the item by its id, once per try, because it would go round for ever.
+     */
+    onLeftToLease(item: ClaimedItem, errorCode: string): void {
+      const pool = poolOf(item.kind);
+      leftToLease.inc({ pool, kind: item.kind, result: errorCode });
+      log?.error('work.outcome_not_saved', { pool, work_kind: item.kind, error_code: errorCode });
+      if (item.reclaimed)
+        log?.error('work.item_never_saved', {
+          pool,
+          work_kind: item.kind,
+          work_item_id: item.id,
+          error_code: errorCode,
+          attempt: item.attempt,
+        });
     },
     /** called when an item is claimed; first attempts only, so retries do not skew latency */
     onClaim(item: ClaimedItem): void {
