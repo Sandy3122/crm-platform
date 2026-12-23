@@ -3330,7 +3330,7 @@ PADR-043 (05c:220-250); PADR-044 (05c:252-277) with PADR-092 (§26); PADR-050 (0
 `m12-11-feed-visibility`, `src/platform/feed/visibility.ts`; for points 6 to 8 PADR-049 (05d:9-41), `src/platform/webhooks/turn.ts`,
 `test/webhook-slow-receiver.test.ts`; for points 9 to 11 `src/platform/webhooks/outcome.ts`, `history.ts`, `test/webhook-clock-purge.test.ts`.
 
-## 36. Amendment 2 to PADR-042: a moved clinic holds the erasure records of its old tenant, each fingerprint with whose key made it (AMENDMENT)
+## 37. Amendment 2 to PADR-042: a moved clinic holds the erasure records of its old tenant, each fingerprint with whose key made it (AMENDMENT)
 
 Status: **PROPOSED**, drafted 2026-12-23 in M12-02f. The owner has not answered. On the owner-decision list (`docs/status/STAGE17.md`, entry 127).
 The rest of PADR-042 and amendment 1 stand.
