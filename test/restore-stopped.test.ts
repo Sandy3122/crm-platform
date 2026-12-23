@@ -55,6 +55,7 @@ import { createTestDb, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
+import { registerClient } from './support/service-client.ts';
 
 const clock = new TestClock('2026-12-22T09:00:00Z');
 const runtime = buildRuntime(clock);
@@ -943,6 +944,80 @@ describe('the connections that only hold history (M12-04)', () => {
       root.query("update inbound.whatsapp_connection set status = 'active' where id = $1", [connectionId]),
     ).rejects.toThrow();
   });
+
+  it('M12-06b, the whole way of a clinic with every group filled: export, move, the new clinic opens, and the old one is deleted with nothing left', async () => {
+    const s = await world('whole-way');
+    await everyEntity(s);
+    // what no load writes, so everyEntity has none of it
+    const client = await registerClient(t.db, s.tenant, { permissions: ['webhooks.manage'] });
+    const endpoint = uuidv7();
+    await root.query(
+      `insert into platform.webhook_endpoint
+         (tenant_id, id, service_client_id, name, url, host, signature_scheme, state_changed_at, created_at, updated_at)
+       values ($1, $2, $3, 'n', 'https://hooks.example.com/', 'hooks.example.com', 'v2a', $4, $4, $4)`,
+      [s.tenantId, endpoint, client.id, clock.now()],
+    );
+    await root.query(
+      `insert into platform.webhook_subscription (tenant_id, endpoint_id, resource_type, change_type) values ($1, $2, 'contact', 'updated')`,
+      [s.tenantId, endpoint],
+    );
+    const { id, manifest } = await takeExport(s);
+    const filled = [...new Set(EXPORT_SOURCES.flatMap((x) => (x.table ? [x.table] : [])))];
+    const counts = async (tenantId: string) => {
+      const out: Record<string, number> = {};
+      for (const table of filled)
+        out[table] = Number(
+          (await root.query(`select count(*) as n from ${table} where tenant_id = $1`, [tenantId])).rows[0].n,
+        );
+      return out;
+    };
+    await rowsOfExport(s.tenantId, id, manifest);
+    const before = await counts(s.tenantId);
+    expect(Object.keys(before).filter((k) => before[k] === 0)).toEqual([]);
+    const { tenantId: to } = await emptyTarget('whole-way');
+    await maintenance(s.tenantId);
+    await maintenance(to);
+    const report = await moveTenant(deps(), {
+      fromTenantId: s.tenantId,
+      exportId: id,
+      toTenantId: to,
+      confirm: true,
+      ...OPS,
+    });
+    expect(report.marked).toBe(true);
+    await normal(to);
+    const moved = await counts(to);
+
+    const actor = { tenantId: s.tenantId, ...OPS, clock };
+    await requestOffboarding(t.db, actor);
+    await freezeTenant(t.db, actor);
+    const { exportId } = await exportForOffboarding(t.db, {
+      ...actor,
+      adminMembershipId: s.membershipId,
+      permissions: catalogue,
+      registry,
+    });
+    await drain();
+    const written = await t.db.withTenant(s.tenantId, (tx) => readExport(tx, exportId));
+    const { waitUntil } = await confirmReceipt(t.db, {
+      ...actor,
+      sha256: manifestDigest(written?.manifest as ExportManifest),
+      files: rig.files,
+    });
+    // an export of today leaves out two things only, and the clinic is asked about nothing else
+    const asked = (await notInConfirmedExport(t.db, s.tenantId)).map((c) => c.code);
+    expect(asked).toEqual(['message_contents', 'emergency_access_notes']);
+    await deleteTenant(t.db, {
+      ...actor,
+      clock: new TestClock(new Date(waitUntil.getTime() + 1000).toISOString()),
+      files: rig.files,
+      outside: [],
+      acceptNotExported: asked,
+    });
+    const after = await counts(s.tenantId);
+    expect(Object.keys(after).filter((k) => after[k] !== 0)).toEqual([]);
+    expect(await counts(to), 'the new clinic').toEqual(moved);
+  }, 120_000);
 
   it('a cancelled move: the target can only be offboarded, and its deletion removes them', async () => {
     const s = await world('history-cancelled');

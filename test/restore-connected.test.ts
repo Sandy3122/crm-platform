@@ -295,8 +295,13 @@ async function changeOnItsWay(c: Clinic, v: Visit): Promise<string> {
   ]);
   return operationId;
 }
-const gone = (c: Clinic, v: Visit) =>
-  t.db.withTenant(c.tenantId, (tx) =>
+/** the poll no longer finds the appointment in Unite: what it leaves behind */
+async function gone(c: Clinic, v: Visit) {
+  await root.query(
+    "update platform.booking_external_link set sync_state = 'missing_in_external' where booking_id = $1",
+    [v.id],
+  );
+  return t.db.withTenant(c.tenantId, (tx) =>
     openAttention(
       tx,
       { clock, registry },
@@ -309,6 +314,7 @@ const gone = (c: Clinic, v: Visit) =>
       },
     ),
   );
+}
 
 // ====================================================================================================================
 describe('changes that were on their way to Unite at the export', () => {
@@ -385,6 +391,37 @@ describe('changes that were on their way to Unite at the export', () => {
   }, 120_000);
 });
 
+describe('a change on its way to Unite, of a patient erased after the export', () => {
+  it('still open here: it is settled as well, a person sees it, and Unite can be read before the reopening', async () => {
+    const c = await clinicOnUnite('erased-write');
+    const [visit] = (await visits(c, 40)) as [Visit];
+    const writeId = await changeOnItsWay(c, visit);
+    const { id: exportId } = await takeExport(c);
+    const [seat] = await rowsOf('platform.booking_attendee', c.tenantId, `booking_id = '${visit.id}'`);
+    await t.db.withTenant(c.tenantId, (tx) =>
+      eraseContact(ctxOf(tx), seat?.contact_id as string, { keys: fpKeys, grants: ALL }),
+    );
+    await drain();
+    expect(await rowsOf(WRITES, c.tenantId)).toMatchObject([{ id: writeId, state: 'pending' }]);
+    await enter(c.tenantId);
+    clock.advance(60_000);
+    for (const run of [1, 2]) {
+      const report = await restore(c.tenantId, exportId);
+      expect(told(report, 'unite_writes_open'), `run ${run}`).toEqual([visit.id]);
+      expect(report.leftOutErased.unite_writes).toBe(1);
+      expect(await rowsOf(WRITES, c.tenantId)).toMatchObject([
+        { id: writeId, state: 'needs_attention', error_code: 'restored_open', version: 2 },
+      ]);
+      expect(await rowsOf(ITEMS, c.tenantId, "state = 'open'")).toMatchObject([
+        { booking_id: visit.id, kind: 'operation_unknown' },
+      ]);
+    }
+    clock.advance(60_000);
+    expect((await read(c.tenantId)).locations).toMatchObject([{ outcome: 'complete' }]);
+    expect(sim.writes).toEqual([]);
+  }, 120_000);
+});
+
 // ====================================================================================================================
 describe('the open items of a clinic on Unite', () => {
   it('in place: a lost item of a visit that is gone in Unite is open again and holds its reminder; one that staff closed since stays closed', async () => {
@@ -423,7 +460,7 @@ describe('the open items of a clinic on Unite', () => {
       [c.tenantId, wa, page, `pn-connected-${seq}`, `17799${seq}`],
     );
     await root.query(
-      `insert into inbound.whatsapp_connection (tenant_id, route_id, provider, phone_number_id, waba_id, display_phone) values ($1, $2, 'gallabox', $3, $3, '+971500000000')`,
+      `insert into inbound.whatsapp_connection (tenant_id, route_id, provider, phone_number_id, waba_id, display_phone, provider_account_id, provider_channel_id, webhook_token_digest, secret_ref) values ($1, $2, 'gallabox', $3, $3, '+971500000000', 'account', $3, repeat('d', 64), 'secret-of-the-number')`,
       [c.tenantId, wa, `pn-connected-${seq}`],
     );
     await root.query(
@@ -549,8 +586,15 @@ describe('the open items of a clinic on Unite', () => {
     // the change in the old clinic is as it was: the move writes nothing about it there
     expect(await rowsOf(WRITES, c.tenantId)).toMatchObject([{ id: writeId, state: 'pending' }]);
     // an open change would refuse this read
+    clock.advance(60_000);
     expect((await read(to)).locations).toMatchObject([{ locationId: c.loc, outcome: 'complete' }]);
     expect(sim.writes).toEqual([]);
+    // Unite still has the visit that was missing, so its item is closed here, whatever the old clinic says; the change waits for a person
+    expect(await rowsOf(ITEMS, to, `booking_id = '${missing.id}' and state = 'open'`)).toEqual([]);
+    await nothingToRelease(t.db, clock, to);
+    const lines = (await setUp(to)).lines;
+    expect(reasons(lines, missing.id)).not.toContain('unite_item_open');
+    expect(reasons(lines, changed.id)).toEqual(['unite_item_open']);
   }, 120_000);
 });
 
@@ -566,6 +610,12 @@ describe('what a load does not make, and what no file holds', () => {
     await maintenance(s.tenantId);
     const whole = await restore(s.tenantId, exportId);
     expect(Object.keys(whole.attention).filter((k) => /^unite_(conn|loc|items)/.test(k))).toEqual([]);
+    // bound again since, under a new id: nothing is missing
+    await wipe.query('update platform.location_booking_connection set id = $2 where id = $1', [
+      bound[0]?.id,
+      uuidv7(),
+    ]);
+    expect((await restore(s.tenantId, exportId)).attention).not.toHaveProperty('unite_location_missing');
     for (const table of [ITEMS, WRITES, 'platform.location_booking_connection', 'platform.unite_connection'])
       await lose(s.tenantId, table);
     for (const run of [1, 2]) {
