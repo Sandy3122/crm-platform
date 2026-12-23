@@ -986,10 +986,10 @@ describe('a moved clinic', () => {
         ids,
         c.tenantId,
       ]);
-      await wipe.query('delete from contact.contact_point_link where contact_id = any($1) and tenant_id = $2', [
-        ids,
-        c.tenantId,
-      ]);
+      await wipe.query(
+        'delete from contact.contact_point_link where contact_id = any($1) and tenant_id = $2',
+        [ids, c.tenantId],
+      );
     };
     await erase(who.erased.id, who.cancelledErased.id, gone.id);
     const renumber = (p: Patient, value: string) =>

@@ -753,8 +753,7 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
       const { id } = await visit(w.tenantId, a);
       return r.lines.filter((l) => l.bookingId === id).map((l) => l.group);
     };
-    for (const a of [early, later, same])
-      expect(['set_up', 'nothing']).toContain((await saidOf(a)).join());
+    for (const a of [early, later, same]) expect(['set_up', 'nothing']).toContain((await saidOf(a)).join());
     expect(await saidOf(off)).toEqual([]);
     const waits = await rows<{ entity_id: string; anchor_value: Date }>(
       "select entity_id, anchor_value from platform.workflow_run where tenant_id = $1 and state = 'waiting'",

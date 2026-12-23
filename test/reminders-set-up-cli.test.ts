@@ -23,12 +23,12 @@ import { registerConversationPermissions } from '../src/modules/conversation/ind
 import { publishWorkflow } from '../src/platform/automation/engine.ts';
 import { createBooking } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
-import { localDateTime } from '../src/platform/locale/index.ts';
 import { requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { registerTemplate } from '../src/platform/inbound/index.ts';
+import { localDateTime } from '../src/platform/locale/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import {
   type ConnectDeps,
@@ -303,7 +303,9 @@ describe('a move by the commands alone', () => {
     );
     expect((await life('end-maintenance', to)).out).toContain('Refused (connections_not_released)');
     const pair = ['--from', from, '--to', to] as const;
-    expect(await ok('move-connections', 'connect-unite', ...pair, '--confirm')).toContain('no Unite connection');
+    expect(await ok('move-connections', 'connect-unite', ...pair, '--confirm')).toContain(
+      'no Unite connection',
+    );
     const setUpFirst = await run('restore-tenant', 'set-up-reminders', '--tenant', to, '--confirm');
     expect(setUpFirst.out).toContain('Refused (unite_not_read)');
     expect(await ok('restore-tenant', 'read-unite', '--tenant', to, '--confirm')).toContain('Skipped');
@@ -323,7 +325,9 @@ describe('a move by the commands alone', () => {
       complete: true,
       whatsapp: [{ outcome: 'connected', locations: 1, purposesRead: true, withoutPurpose: [] }],
     });
-    expect(await ok('move-connections', 'confirm-gap', ...pair, '--confirm')).toContain('the gap is confirmed');
+    expect(await ok('move-connections', 'confirm-gap', ...pair, '--confirm')).toContain(
+      'the gap is confirmed',
+    );
     sim.controls.setTemplate({
       providerTemplateId: 'tp_reminder',
       name: 'appointment_reminder',
