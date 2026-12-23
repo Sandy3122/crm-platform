@@ -11,8 +11,9 @@
 // disabled (a note on the webhook and a badge in the list), and a sandbox (a line saying messages carry made-up records).
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, Webhook } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type Ref, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { ApiError } from '@/api/errors';
 import { useSandbox } from '@/api/standing';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
 import { Button } from '@/components/ui/button';
@@ -38,16 +39,19 @@ function useFocusHeading(active: boolean) {
   return ref;
 }
 
-function WebhookList() {
+function WebhookList({ headingRef }: { headingRef: Ref<HTMLHeadingElement> }) {
   const query = useEndpoints();
   const usage = useUsage();
   const clients = useServiceClients();
   const sandbox = useSandbox();
   const queryClient = useQueryClient();
   const [adding, setAdding] = useState(false);
+  const [keyShown, setKeyShown] = useState(false);
   const rows = query.data ?? [];
   const cap = usage.data ? capOf(usage.data.limits) : null;
   const full = capReached(cap);
+  // adding needs the right to read service clients, to choose one: without it the button says why instead of failing later
+  const noRight = clients.error instanceof ApiError && clients.error.status === 403;
   const names = useMemo(() => new Map((clients.data ?? []).map((c) => [c.id, c.name])), [clients.data]);
 
   const columns = useMemo<ColumnDef<Endpoint>[]>(
@@ -65,7 +69,7 @@ function WebhookList() {
             >
               {row.original.name}
             </Link>
-            <span dir="ltr" className={`${QUIET} break-all text-start`}>
+            <span dir="ltr" className={`${QUIET} w-fit break-all`}>
               {row.original.url}
             </span>
           </div>
@@ -78,7 +82,7 @@ function WebhookList() {
         meta: { hideBelowSm: true },
         cell: ({ row }) =>
           names.get(row.original.service_client_id) ??
-          t('settings.webhooks.col.clientUnknown', 'Not shown to you'),
+          (clients.status === 'pending' ? '' : t('settings.webhooks.col.clientUnknown', 'Not shown to you')),
       },
       {
         id: 'sends',
@@ -94,12 +98,12 @@ function WebhookList() {
         cell: ({ row }) => <StateBadge shown={shownState(row.original)} />,
       },
     ],
-    [names],
+    [names, clients.status],
   );
 
   const addLabel = t('settings.webhooks.add', 'Add webhook');
   const add = (
-    <Button onPress={() => setAdding(true)} isDisabled={full}>
+    <Button onPress={() => setAdding(true)} isDisabled={full || noRight}>
       <Icon icon={Plus} name="Plus" className="size-4" />
       {addLabel}
     </Button>
@@ -107,6 +111,7 @@ function WebhookList() {
 
   return (
     <SettingsPage
+      headingRef={headingRef}
       title={t('settings.webhooks.title', 'Webhooks')}
       description={t(
         'settings.webhooks.description',
@@ -119,6 +124,14 @@ function WebhookList() {
           {t(
             'settings.webhooks.sandbox',
             'This is a sandbox: messages carry made-up records only. Point them at a test receiver.',
+          )}
+        </p>
+      ) : null}
+      {noRight && query.status === 'success' ? (
+        <p className={QUIET} data-hint="no-client-right">
+          {t(
+            'settings.webhooks.noClientRight',
+            'You cannot add a webhook: it needs the right to manage service clients, and you do not have it. Ask an administrator.',
           )}
         </p>
       ) : null}
@@ -187,6 +200,7 @@ function WebhookList() {
           'Choose the service client, the address of your receiver and what to send.',
         )}
         fields={4}
+        escapeDisabled={keyShown}
       >
         <WebhookForm
           onClose={() => {
@@ -194,6 +208,7 @@ function WebhookList() {
             void queryClient.invalidateQueries({ queryKey: ['webhook-endpoints'] });
           }}
           onSaved={() => setAdding(false)}
+          onKeyShown={setKeyShown}
         />
       </FormSheet>
     </SettingsPage>
@@ -215,10 +230,11 @@ export function Component() {
     const last = lastOpened.current;
     if (!last) return;
     lastOpened.current = null;
+    // the link of the webhook that was open; when it is gone (deleted), the page heading
     const frame = requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(`[data-manage="${last}"]`)?.focus(),
+      (document.querySelector<HTMLElement>(`[data-manage="${last}"]`) ?? headingRef.current)?.focus(),
     );
     return () => cancelAnimationFrame(frame);
-  }, [id]);
-  return id ? <EndpointView id={id} headingRef={headingRef} /> : <WebhookList />;
+  }, [id, headingRef]);
+  return id ? <EndpointView id={id} headingRef={headingRef} /> : <WebhookList headingRef={headingRef} />;
 }

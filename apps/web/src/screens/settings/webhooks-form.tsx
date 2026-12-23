@@ -8,16 +8,15 @@
 //   When the server says so, the message offers the Second factor page in a new tab, so what was typed is kept.
 // - The signing secret of a shared-secret webhook is in the one answer that made it. It lives in this component's
 //   state, and goes with the sheet when it closes: no query, no store, no URL, no log holds it.
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Radio, RadioGroup } from '@/components/ui/radio-group';
-import { toast } from '@/components/ui/toast';
 import { NONE, SelectField } from '@/records/form-fields';
 import { SheetForm } from '@/records/form-sheet';
-import { textLink } from '@/records/link-style';
 import { t } from '@/records/t';
 import {
   change,
@@ -27,7 +26,7 @@ import {
   useEndpointWrite,
   useServiceClients,
 } from './webhooks-data';
-import { CopyValue, Note, QUIET } from './webhooks-parts';
+import { CopyValue, Note, QUIET, SecondFactorLink } from './webhooks-parts';
 import {
   activeClients,
   addressChanged,
@@ -40,15 +39,12 @@ import {
   NAME_MAX,
   type Picked,
   pickedFrom,
-  RESOURCE_TYPES,
   sameSubscriptions,
   toSubscriptions,
   withChange,
   withType,
 } from './webhooks-rules';
-import { changeWord, resourceWord, when } from './webhooks-words';
-
-const SECOND_FACTOR_PAGE = '/settings/account/second-factor';
+import { changeWord, RESOURCE_TYPES, resourceWord, when } from './webhooks-words';
 
 /* ---- the key, shown once ---- */
 
@@ -75,8 +71,20 @@ export function KeyPanel({ result, rotated }: { result: KeyResult; rotated: bool
               <p>
                 {t(
                   'settings.webhooks.secret.onceBody',
-                  'This is the only time it is shown. We keep it to sign messages, but nobody can read it again. If you lose it, make a new key.',
+                  'This is the only time it is shown. Nobody can read it again.',
                 )}
+              </p>
+              <p>
+                {rotated && old?.expires_at
+                  ? t(
+                      'settings.webhooks.secret.lostRotated',
+                      'If you lose it, you cannot make another new key until {time}. If you stop the old key first, your receiver refuses every message until it has the new secret.',
+                      { time: when(old.expires_at) },
+                    )
+                  : t(
+                      'settings.webhooks.secret.lost',
+                      'If you lose it, make a new key on the webhook page and give your receiver that one.',
+                    )}
               </p>
             </Note>
             <CopyValue
@@ -157,7 +165,7 @@ function SendChoices({
   onChange: (next: Picked) => void;
   error: string | undefined;
 }) {
-  const known = RESOURCE_TYPES as readonly string[];
+  const known = RESOURCE_TYPES;
   const extra = Object.keys(picked).filter((r) => !known.includes(r));
   return (
     <fieldset
@@ -229,18 +237,24 @@ function SendChoices({
 
 type Scheme = 'v2a' | 'v1';
 
+/** A radio with a help line under its title: the dot sits beside the title, not between the two lines. */
+const RADIO_TOP = 'items-start [&>span:first-child]:mt-1.5';
+
 /** The sheet's body: add (no `endpoint`) or change one. After an add it turns into the key panel. */
 export function WebhookForm({
   endpoint,
   clientName,
   onClose,
   onSaved,
+  onKeyShown,
 }: {
   endpoint?: Endpoint;
   /** the name of the endpoint's client, when the reader may see the clients */
   clientName?: string | null;
   onClose: () => void;
   onSaved: (done: 'added' | 'changed') => void;
+  /** a key that cannot be shown again is on screen: the sheet must not close by Escape until Done */
+  onKeyShown?: (shown: boolean) => void;
 }) {
   const edit = endpoint !== undefined;
   const clients = useServiceClients();
@@ -328,18 +342,22 @@ export function WebhookForm({
       subscriptions: toSubscriptions(picked),
     });
     if (result) {
+      onKeyShown?.(result.signing_secret !== null);
       setMade(result);
-      toast(t('settings.webhooks.added', 'Webhook added'));
     }
   };
 
   if (made) {
     return (
       <div className="flex flex-1 flex-col gap-4 p-6">
+        <p role="status" className="font-medium text-[var(--color-ink)]">
+          {t('settings.webhooks.added', 'Webhook added')}
+        </p>
         <KeyPanel result={made} rotated={false} />
         <div className="mt-auto flex justify-end">
           <Button
             onPress={() => {
+              onKeyShown?.(false);
               setMade(null);
               onSaved('added');
             }}
@@ -351,12 +369,6 @@ export function WebhookForm({
     );
   }
 
-  const stepUpLink: ReactNode = stepUp ? (
-    <a href={SECOND_FACTOR_PAGE} target="_blank" rel="noopener noreferrer" className={textLink}>
-      {t('settings.webhooks.verify', 'Open the second factor page in a new tab')}
-    </a>
-  ) : undefined;
-
   return (
     <SheetForm
       write={{
@@ -365,7 +377,7 @@ export function WebhookForm({
           write.message ??
           (nothing ? t('form.nothingChanged', 'Nothing has changed yet. Change a field first.') : null),
       }}
-      {...(stepUpLink ? { action: stepUpLink } : {})}
+      {...(stepUp ? { action: <SecondFactorLink /> } : {})}
       submitLabel={
         edit
           ? newAddress
@@ -467,7 +479,7 @@ export function WebhookForm({
               <p>
                 {t(
                   'settings.webhooks.form.clientsRefused.body',
-                  'Choosing a client needs the permission to manage service clients. Ask an administrator, or try again.',
+                  'Choosing a client needs the right to manage service clients. Ask an administrator who has it, or try again.',
                 )}
               </p>
             </Note>
@@ -491,15 +503,9 @@ export function WebhookForm({
               {...(local.service_client_id ? { error: local.service_client_id } : {})}
             />
           )}
-          <RadioGroup
-            aria-label={t('settings.webhooks.form.scheme', 'How messages are signed')}
-            value={scheme}
-            onChange={(v) => setScheme(v as Scheme)}
-          >
-            <span className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
-              {t('settings.webhooks.form.scheme', 'How messages are signed')}
-            </span>
-            <Radio value="v2a">
+          <RadioGroup value={scheme} onChange={(v) => setScheme(v as Scheme)}>
+            <Label>{t('settings.webhooks.form.scheme', 'How messages are signed')}</Label>
+            <Radio value="v2a" className={RADIO_TOP}>
               <span className="flex flex-col">
                 <span>{t('settings.webhooks.scheme.v2a', 'Public key (recommended)')}</span>
                 <span className={QUIET}>
@@ -510,7 +516,7 @@ export function WebhookForm({
                 </span>
               </span>
             </Radio>
-            <Radio value="v1">
+            <Radio value="v1" className={RADIO_TOP}>
               <span className="flex flex-col">
                 <span>{t('settings.webhooks.scheme.v1', 'Shared secret')}</span>
                 <span className={QUIET}>
