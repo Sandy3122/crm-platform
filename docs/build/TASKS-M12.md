@@ -678,7 +678,8 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
   export as before. (F "a load and an export of the same clinic")
 - Found: a clinic whose offboarding was requested cannot be put in maintenance at all (the database refuses it). So "put it in maintenance first" was no way out for it.
 - Lock order where one transaction takes several: load lock, lifecycle lock, other advisory locks, rows. The freeze of an offboarding and a request that renews its session: tested in both orders, no deadlock.
-- **It also closes the known limit of M12-02f** (an erasure request already running when maintenance begins): every write request takes the lock before it reads the mode.
+- **It also closes a part of the known limit of M12-02f** (an erasure already running when maintenance begins; the limit is written in the entry of M12-02f, on its branch, not in `main` yet).
+  Closed for the request itself: every write request takes the lock before it reads the mode. Not closed here: an erasure work item claimed before the freeze. That is pull request 2.
 - [ ] **Follow-up, open** (found by the isolation audit, 2026-12-23): WhatsApp can report a failure of the old clinic's message only after `release-connections`. The old clinic does not get it any more, and the
   new one cannot match it, because an export does not hold `provider_message_id`. So nobody is told. Choose: export that id, or match the notices of moved messages. Until then the runbook says it.
 Reviewers: isolation-auditor, independent-reviewer.
