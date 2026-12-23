@@ -47,6 +47,24 @@ export async function lifecycleLock(
   await limit(before.rows[0]?.v ?? '0');
 }
 
+const loadKey = (tenantId: string) => sql`hashtextextended(${`tenant-load:${tenantId}`}, 0)`;
+
+/**
+ * The load lock of a tenant (M12-02g): the batches of two loads into it take turns, and (M12-02d) an export of it starts between
+ * two batches or not at all. Always the first lock of a transaction, so whoever waits for it holds nothing another could want.
+ */
+export async function loadLock(tx: TenantTx, tenantId: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(${loadKey(tenantId)})`.execute(tx.db);
+}
+
+/** For the start of an export: shared, so two exports of a clinic never wait for each other, and without waiting; false: a load holds it. */
+export async function tryLoadLock(tx: TenantTx, tenantId: string): Promise<boolean> {
+  const r = await sql<{
+    got: boolean;
+  }>`select pg_try_advisory_xact_lock_shared(${loadKey(tenantId)}) as got`.execute(tx.db);
+  return r.rows[0]?.got === true;
+}
+
 /**
  * Around one whole transaction that takes the lock exclusive: when its wait ran out, once more after a pause, in a new transaction.
  * The second `LifecycleLockBusy` goes to the caller, which gives it its own name (`waited_too_long`).

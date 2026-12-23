@@ -19,7 +19,6 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute, disconnectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
 import { firstSweep } from '../src/platform/leadads/first-sweep.ts';
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
-import { moveTenant } from '../src/platform/restore/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { GAP_ENDED, GAP_STARTED, recordGap } from '../src/platform/tenancy/connection-gap.ts';
 import { startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
@@ -29,7 +28,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
 import { testKeys } from './support/identity.ts';
-import { remindersDone } from './support/move.ts';
+import { moveEarlierExport as moveTenant, remindersDone } from './support/move.ts';
 
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
 const KEY = 'SYNTHETIC-KEY-that-must-not-show';

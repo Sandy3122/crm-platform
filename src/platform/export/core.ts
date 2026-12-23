@@ -16,13 +16,9 @@
 // The platform never reads a module's table here: each module hands its sources to the composition root
 // (src/app/tenant-export.ts), the same way the field-index backfill gets its sources.
 import { createHash } from 'node:crypto';
-import type { Clock } from '../clock/index.ts';
 import { type RawBuilder, sql, type TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
 import { DELIVERY_NOTICE } from '../inbound/event-types.ts';
-import { checkCap, enforce } from '../limits/index.ts';
-import { limitsIn } from '../limits/resolver.ts';
-import { enqueue, type WorkRegistry } from '../work/index.ts';
 
 export const TENANT_EXPORT_KIND = 'tenant.export';
 /** removes the files of an export that ended without being handed over (queued in that same transaction) */
@@ -223,37 +219,6 @@ export async function countExportsToday(tx: TenantTx, now: Date): Promise<number
     select count(*)::text as n from platform.tenant_export
      where requested_at >= ${from} and requested_at < ${to}`.execute(tx.db);
   return Number(r.rows[0]?.n ?? 0);
-}
-
-/**
- * Queues an export for `membershipId`, inside the request's transaction. The plan's `exports_per_day` is checked first,
- * under a per-tenant lock held to the end of the transaction, so two requests at once cannot both take the last one
- * (the later waits, then counts the earlier). Refused: 403 plan_limit_reached (field exports_per_day), nothing written.
- */
-export async function requestExport(
-  tx: TenantTx,
-  deps: { registry: WorkRegistry; clock: Clock },
-  input: { membershipId: string; correlationId: string },
-): Promise<{ id: string; requestedAt: Date }> {
-  const now = deps.clock.now();
-  await sql`select pg_advisory_xact_lock(hashtextextended('tenant-export:' || platform.current_tenant_id()::text, 0))`.execute(
-    tx.db,
-  );
-  enforce(checkCap(await limitsIn(tx), 'exports_per_day', await countExportsToday(tx, now), 1));
-  const row = await tx.db
-    .insertInto('platform.tenant_export')
-    .values({ requested_by: input.membershipId, requested_at: now })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  await enqueue(tx, deps.registry, deps.clock, {
-    kind: TENANT_EXPORT_KIND,
-    correlationId: input.correlationId,
-    refType: 'tenant_export',
-    refId: row.id,
-    // the delivery fence re-checks this person's Membership and export.run when the result is handed over
-    membershipId: input.membershipId,
-  });
-  return { id: row.id, requestedAt: now };
 }
 
 /**

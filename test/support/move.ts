@@ -1,10 +1,13 @@
 // What a clinic needs before it opens after a move or a restore, for tests that are about something else.
 
 import type { Clock } from '../../src/platform/clock/index.ts';
-import type { Database } from '../../src/platform/db/index.ts';
+import { type Database, sql } from '../../src/platform/db/index.ts';
+import { readExport } from '../../src/platform/export/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { waitingMessages } from '../../src/platform/inbound/old-clinic.ts';
+import { moveTenant } from '../../src/platform/restore/index.ts';
 import { GAP_NONE, recordGap } from '../../src/platform/tenancy/connection-gap.ts';
+import { madeForThisStay, recordMoveExport } from '../../src/platform/tenancy/move-export-mark.ts';
 import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
 import { recordRemindersSetUp, reminderBasis } from '../../src/platform/tenancy/reminders-gate.ts';
 
@@ -31,5 +34,33 @@ export async function remindersDone(db: Database, clock: Clock, tenantId: string
       by_hand: [],
       messages_accepted: waiting.map((m) => m.id),
     }),
+  );
+}
+
+/**
+ * M12-02d: `moveTenant` for tests about what a move does with an export, which take the export first and close the clinic after it. The
+ * move accepts only an export made in this maintenance (PADR-100), so this writes a proof that only the command `export-for-move` may write, with
+ * the maintenance begun at the request of the export. Nothing else differs, and every other check of the move is the real one. The real
+ * order is tested in move-export.test.ts, export-move-cli.test.ts and reminders-set-up-cli.test.ts. That a move refuses an export without the
+ * proof, in the dry run too, is in move-export.test.ts.
+ */
+export const moveEarlierExport: typeof moveTenant = async (deps, input) => {
+  await proofOfEarlierExport(deps.db, input.fromTenantId, input.exportId);
+  return moveTenant(deps, input);
+};
+
+/** That proof alone, for a test that compares the old clinic before and after a refused move: call it before the first look. */
+export async function proofOfEarlierExport(db: Database, from: string, exportId: string): Promise<void> {
+  if ((await moveMarkOf(db, from))?.mode !== 'maintenance') return;
+  const at = await db.withTenant(from, async (tx) => {
+    const x = await readExport(tx, exportId);
+    if (!x || (await madeForThisStay(tx, exportId))) return null;
+    const id = uuidv7();
+    await recordMoveExport(tx, { ...OPS, exportId, membershipId: id, correlationId: id });
+    return x.requested_at;
+  });
+  if (at === null) return;
+  await db.withProvisioner(from, (tx) =>
+    sql`update platform.tenant set maintenance_since = ${new Date(at)} where id = ${from}`.execute(tx.db),
   );
 }

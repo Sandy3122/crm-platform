@@ -26,26 +26,25 @@ import { type Clock, systemClock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import {
   EXPORT_FORMAT_VERSION,
-  EXPORT_PERMISSIONS,
   type ExportManifest,
   manifestDigest,
   readExport,
-  requestExport,
   type WaitingMessages,
 } from '../export/core.ts';
 import { retireExport } from '../export/kind.ts';
 import { type NotExportedCategory, notExportedIn } from '../export/not-exported.ts';
+import { requestExport } from '../export/request.ts';
 import { exportIsWhole } from '../export/verify.ts';
 import type { Files } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import {
   ADMIN_TIER_PERMISSIONS,
-  createAccess,
   type PermissionCatalogue,
   platformPermissions,
   tenantWideHolders,
 } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import { mayReceiveExport } from './export-admin.ts';
 import { LifecycleLockBusy, lifecycleLock, withSecondTry } from './lifecycle-lock.ts';
 import { moveFinished, moveMarkOf } from './moved-out.ts';
 
@@ -421,22 +420,10 @@ export async function exportForOffboarding(
     if (damaged) damagedId = id;
   }
   const exportId = await db.withTenant(a.tenantId, async (tx) => {
-    const access = createAccess({
-      tx,
-      catalogue: a.permissions,
-      actor: { kind: 'membership', id: a.adminMembershipId },
-      clock,
-    });
-    const member = await tx.db
-      .selectFrom('iam.membership')
-      .select('id')
-      .where('id', '=', a.adminMembershipId)
-      .where('kind', '=', 'staff')
-      .where('status', '=', 'active')
-      .executeTakeFirst();
-    if (!member) throw new OffboardingRefused('not_export_admin');
-    for (const p of EXPORT_PERMISSIONS)
-      if (!(await access.can(p))) throw new OffboardingRefused('not_export_admin');
+    if (
+      !(await mayReceiveExport(tx, { membershipId: a.adminMembershipId, permissions: a.permissions, clock }))
+    )
+      throw new OffboardingRefused('not_export_admin');
     const { id } = await requestExport(
       tx,
       { registry: a.registry, clock },

@@ -235,7 +235,7 @@ export function feedSequencerKind(
     priority: 1,
     orderingKey: 'required',
     expiry: { kind: 'never', reason: 'numbering must eventually happen; a dropped run would stall the feed' },
-    pause: { maintenance: 'run', suspended: 'run' },
+    pause: { maintenance: 'run', suspended: 'run', besideExport: 'harmless' },
     retry: { maxAttempts: 20, baseDelayMs: 500, maxDelayMs: 30_000 },
     leaseMs: 30_000,
     timeoutMs: 10_000,

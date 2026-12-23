@@ -55,13 +55,7 @@ import {
   switchNotificationOn,
 } from '../src/platform/notifications/index.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
-import {
-  checkLines,
-  type LoadCtx,
-  moveTenant,
-  type RestoreSink,
-  restoreTenant,
-} from '../src/platform/restore/index.ts';
+import { checkLines, type LoadCtx, type RestoreSink, restoreTenant } from '../src/platform/restore/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
@@ -70,7 +64,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease, remindersDone } from './support/move.ts';
+import { moveEarlierExport as moveTenant, nothingToRelease, remindersDone } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;

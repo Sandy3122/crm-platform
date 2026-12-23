@@ -1,4 +1,4 @@
-# Runbook: restore or move a tenant (clinic) from its export (M11-12, M11-13, M11-18, M12-02a, M12-02b, M12-02c; PADR-021, PADR-058 D)
+# Runbook: restore or move a tenant (clinic) from its export (M11-12, M11-13, M11-18, M12-02a, M12-02b, M12-02c, M12-02d; PADR-021, PADR-058 D, PADR-100)
 
 A restore puts lost records of a clinic back from its own export. A move loads the export into a new, empty tenant.
 Both are operator commands (`npm run ops:restore-tenant`), need a ticket, and only add records: a live record is never
@@ -10,14 +10,14 @@ step of their own, `set-up-reminders` (3), and why the clinic does not open befo
 - **People the old clinic erased stay erased in the new one** (M12-02f). The move copies the record of them; the first opening checks it once more
   (`erasures_not_copied`, step 2). **Somebody asks to be erased while the move is under way:** neither clinic can
   do it, because both are in maintenance and the API refuses. Note the request in the ticket and erase the person in the **new** clinic right after its opening. Are they
-  not there (added after the export)? Then the clinic's person who decides about erasures
+  not there (known only in Unite)? Then the clinic's person who decides about erasures
   (`retention.manage`) keeps the request open and looks for the number once a day in the first week: Unite can bring them as a new patient, and that person erases them then.
 - **A move, `read-unite` after it and the first opening: only when every running copy of the API and the workers has the build that needs database schema 81.** An
   older copy looks for erased people under the clinic's own key only, and misses the ones a move brought, without any error.
   Clinics moved and opened before schema 81 are not filled in later. There are none but test clinics in development.
 - **Once a move was opened on that build, never roll the code back below it.** Old code does not see the copied rows, and erased people could come back without a word. If you
   must: first put every clinic that was moved in maintenance, and leave it there until the new build runs again.
-- A finished export of the clinic (its id), the tenant id, your operator handle and the ticket (`OPS-1234`). Run on an
+- For a restore: a finished export of the clinic (its id). For a move the export is made in step 3 of the list below, not before. The tenant id, your operator handle and the ticket (`OPS-1234`). Run on an
   operations host with the API's `CRM_DB_*` and file storage settings.
 - Stop what caused the damage first. Then put the clinic in maintenance (for a move: both the old and the new tenant). A
   suspended old clinic is refused (`source_suspended`), because it still sends reminders: reactivate it, then start
@@ -30,23 +30,57 @@ npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> 
 `start-maintenance` lets the requests that are open finish first, so whatever staff saved before it is really there. A request that stays open for more than a few seconds makes it
 give up: `waited_too_long`, nothing changed. Run it again. It is safe to repeat, and staff can go on working meanwhile.
 
+**Move no real clinic yet.** One repair must be merged first: M12-06a-F1 (the second `move` of step 5 can stop at its end with `waited_too_long`, when the old clinic is already closed).
+
 **A move, in this order.** Each step names its section. Every command is first run without `--confirm`.
 
-1. Get the new keys (WhatsApp, Page token, Unite) from the clinic, so that nobody waits for them later. Make the export as late as you can.
+1. Get the new keys (WhatsApp, Page token, Unite) from the clinic, so that nobody waits for them later. Let the old clinic finish what it received:
+   the dry run of `export-for-move` counts it once the clinic is closed, and what is not processed then is not in the export.
 2. Maintenance for both clinics (above).
-3. `move` (2). From here the old clinic is closed for good and its website form takes nothing.
-4. Only for a clinic on Unite: `move-connections connect-unite`, the **same `move` again**, `connect-unite` again (2c, step 1). The second `move` brings the links of the visits, the
+3. `export-for-move` (1a) for the old clinic, and wait until it says `Ready`. The clinic is closed meanwhile.
+4. `move` (2) with that export. From here the old clinic is closed for good and its website form takes nothing.
+5. Only for a clinic on Unite: `move-connections connect-unite`, the **same `move` again**, `connect-unite` again (2c, step 1). The second `move` brings the links of the visits, the
    doctor and visit type maps, the open Unite items and the changes that were on their way. Then, for every clinic, `read-unite` (2b).
-5. `prepare-keys`, then outside clinic hours `release-connections` and at once `connect-target` (2c, steps 2 to 4). From the release on there are **48 hours** to open.
-6. Somebody looks for the messages of the gap; `confirm-gap` (2c, step 5).
-7. `end-maintenance` of the new clinic (4) as an early look, **without `--confirm`**. It is refused (`reminders_not_set_up`), and before that it names the website entries
-   and Meta leads that do not come by themselves. Before step 6 is done it does not print them: every lead would look as if it had to be typed in.
-8. `set-up-reminders` (3), last of all before the opening. The clinic goes through its call list and the `CHECK` lists (2).
-9. `end-maintenance` with `--confirm`, at once.
-10. After the opening: wait one hour for the first lead sweep, then run `check-leads` (2, "Entries left behind"). It names the leads marked `COMES BY ITSELF`
+6. `prepare-keys`, then outside clinic hours `release-connections` and at once `connect-target` (2c, steps 2 to 4). From the release on there are **48 hours** to open.
+7. Somebody looks for the messages of the gap; `confirm-gap` (2c, step 5).
+8. `end-maintenance` of the new clinic (4) as an early look, **without `--confirm`**. It is refused (`reminders_not_set_up`), and before that it names the website entries
+   and Meta leads that do not come by themselves. Before step 7 is done it does not print them: every lead would look as if it had to be typed in.
+9. `set-up-reminders` (3), last of all before the opening. The clinic goes through its call list and the `CHECK` lists (2).
+10. `end-maintenance` with `--confirm`, at once.
+11. After the opening: wait one hour for the first lead sweep, then run `check-leads` (2, "Entries left behind"). It names the leads marked `COMES BY ITSELF`
    that did not come. Enter those and the ones marked `BY HAND`. Run
    `unite-changes` (2b). The clinic confirms its WhatsApp settings checklist again.
-11. When the clinic has confirmed its records: the offboarding of the old clinic (4).
+12. When the clinic has confirmed its records: the offboarding of the old clinic (4).
+
+## 1a. The export for a move
+
+```
+npm run ops:restore-tenant -- export-for-move --tenant <old id> --admin <membership id> --operator <you> --ticket <OPS-1234>
+```
+
+A move takes only an export that was asked for with this command **after** the old clinic was put in maintenance. Any other export is refused (`export_before_maintenance`): what staff
+changed after it would be lost without a word, for example a visit that was moved or a STOP.
+
+- `--admin` is a staff member of the old clinic who holds export, every field-read right and the right to see conversations, as for an offboarding. The export is made in that person's name.
+  Where to find the id: `ops:create-tenant` printed it for the first administrator (`admin membership ...`, in the ticket of that day). For anybody else, an administrator reads it from the list of staff (`GET /v1/members`, field `id`)
+  before the clinic is closed.
+  Another person is refused (`not_export_admin`). When a right is taken away while the export is written, nothing is handed over (`permission_revoked`): run it again with another person.
+- Without `--confirm` nothing is asked for: it prints what waits unprocessed and whether a worker still holds work. With `--confirm` the worker writes the export.
+- **Run the same command again to see how far it is.** It never makes a second export while the first one is good. It asks for another one, with `--confirm`, only when the last one failed or a file of it is damaged.
+- `Ready` prints the id for `--export`. Do not open the old clinic before the move: an export of an earlier maintenance is refused.
+- **From `export-for-move` until the move says "Done", run no other operator command on the old clinic.** The move is not refused when `read-unite`, `set-up-reminders`, `clear-ip-allowlist`, `request-operator-access`,
+  `clear-erased-messages`, `reset-second-factor`, `set-plan`, `record-bundle`, `renew-feed` or `tenant-lifecycle clinic-phone` wrote there, and leaves it behind. Its dry run and the move itself print a `CHECK` line with the command and its time. The line says when a new export is not needed. The plan, a bundle and the
+  clinic phone are in no export: set them in the new clinic. What `read-unite` corrected, the new clinic's own `read-unite` (step 5) finds again.
+  One exception: `set-up-reminders` after a cancelled move (5). The new clinic sets its own reminders up again; give it the same `--leave-out` ids.
+  One limit: a **past** visit about 30 days old can keep its older state in the new clinic, because the read looks back 30 days only. Run both reads on the same day and it does not happen.
+- **When the dry run of `move` prints a `CHECK` line without a note in brackets, stop there** and make a new export before you add `--confirm`: open the old clinic, close it again and run `export-for-move` (while it stays closed the command gives back the same export).
+  After a confirmed move it costs more: cancel it (5), run `set-up-reminders` on the old clinic, because it does not open without that, open it, close it, export again, and use **another new tenant** for the next move.
+- **How long a large clinic stays closed is not known yet.** First number, with made-up data (110,000 rows, Apple M4 Pro, on battery): export 1.7 seconds, load 17.5 seconds. A real move has the steps between them too, and a clinic of real size was never measured. Measure it before the first real move, and tell the clinic a time only after that.
+- `work_in_flight`: a worker still held a message or a reminder when the clinic was closed. The export waits for it and looks again every minute; after a worker died, for about 20 minutes.
+  When it was an ordinary export of the clinic, up to 45 minutes.
+- `changed_meanwhile`, `restored_meanwhile`: the clinic changed, or something was restored into it, while the export was waiting or being written. It is not used. Run the command again.
+- The plan's daily number of exports counts this one, but never stops it.
+- An export that has not started within 24 hours fails. Is the worker running? It must be of the same release as this command: update the worker first.
 
 ## 2. Load the export
 
@@ -71,8 +105,9 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `work_in_flight`: a worker still held a message or reminder of the old clinic. Run the same command again after a few
   minutes; when a worker died, after about 20 minutes. The clock of the machine you work on must be right.
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
-- `waited_too_long`: another command was working on this clinic, or the database was slow. Nothing of the step that waited was
+- `waited_too_long`: another command was working on this clinic, or the database was slow. When a `move` that is run again says it at the end of its load, **stop and ask a developer** (M12-06a-F1): running it again can stop at the same place. The only way back is to cancel the move, under the conditions of section 5. Nothing of the step that waited was
   written; earlier steps may already be done (for a move: the old clinic may already be closed). Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.
+- `export_before_maintenance`: the export was not made with `export-for-move` in this maintenance of the old clinic (1a), or something was loaded into it since. Nothing was loaded into the new one. If the old clinic was already marked as moved, cancel the move first.
 - `export_running`: a worker still writes an export of the clinic you load into. A load beside it would put half of the loaded records into that export. Wait until the export has ended
   and run the same command again. If its worker died, that takes up to 45 minutes.
 - `offboarding_started`, for a move: the offboarding of the old clinic was requested. It can only be offboarded now, not moved. The new tenant was not taken, unless the request
@@ -178,10 +213,11 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - After a move the Facebook Page is connected again in section 2c (`connect-target`); the field maps of its lead forms are copied by that. Check them once.
 - After a restore in place that lost the store of incoming entries, the lead sweep brings the Meta leads of the last 48 hours a second time. One whose
   Lead came back is recognised by its Meta id and makes no second Lead. A lead that came after the export is a new Lead again: that is right, its first one is lost.
+  It also starts the active "new lead" automations again, so staff can get a second task or notice for a person the old system already handled after the export. A Meta lead whose Lead came across with the export starts nothing.
 - **Entries left behind** (`entries_left_behind`): website form entries and Meta leads that the other tenant of a move received and this one does not have.
   Each one is printed with its id, its time and whether it was processed there. Copy the list into the ticket. You are asked at three moments:
   1. `move`: what the old clinic received or processed after its export, or still holds. Best: do not accept. Reopen the old clinic, let it process them, start the
-     maintenance again, make a new export and move with that. Otherwise add `--accept-waiting-left-behind`. Type nothing in yet; the list of point 2 decides.
+     maintenance again, run `export-for-move` again and move with that export. Otherwise add `--accept-waiting-left-behind`. Type nothing in yet; the list of point 2 decides.
   2. The first `end-maintenance` of the new clinic (`ops:tenant-lifecycle`; the dry run prints it too). **This is the one list**: each entry once, with what happens to it:
      - `COMES BY ITSELF`: a Meta lead that the first sweep after the opening brings. **Do not type it in before that sweep has run**: that makes a second Lead, and
        nothing can recognise it. The first sweep looks back 48 hours from the opening, also when it runs late or has to try again. An hour after the opening, check:
@@ -203,9 +239,10 @@ Without `--confirm` it checks everything and prints how many records it would lo
   WhatsApp messages are not in this list: those not processed at the export are in "Received but not yet processed" below, those of the gap are in section 2c, step 5.
 - **Received but not yet processed.** Every run prints how many messages and leads the clinic had received and not processed when the export was
   made. They are not in it, and one may be a STOP. A move refuses to load (`messages_waiting`) until you add `--accept-waiting-left-behind`.
-  Better: let the old clinic process them first and make a new export. "Not known" means an older export that did not count them.
+  Better: open the old clinic, let it process them, start the maintenance again and run `export-for-move` again. "Not known" means an older export that did not count them.
 - **Erased people:** the run prints how many records it left out because their sender was erased. Together with the loaded ones they fit the export.
-- `export_too_large`: more than 500,000 rows, or more than 400 MB of files. Do the dry run **before** you start the maintenance: it says this first. Use a host with about 3 GB of
+- `export_too_large`: more than 500,000 rows, or more than 400 MB of files. For a move, try it **before** you start the maintenance: the dry run of `move` with any export of that week says this first. If the size is fine, that dry run
+  still ends in another refusal (`not_in_maintenance`, `source_live` or `export_before_maintenance`): that is expected. Use a host with about 3 GB of
   memory per million rows and 5 GB per 1,000 MB of files, and run
   `NODE_OPTIONS=--max-old-space-size=<MB> npm run ops:restore-tenant -- ... --max-rows <n> --max-mb <n>`. One file above about 530 MB cannot be
   loaded at all: ask a developer.
@@ -313,7 +350,8 @@ connections; the dry run prints them.
      list to the clinic.
 
    It reads the export that was loaded, so it works only after a move that said "Done" (`move_unfinished` before). `move_export_unknown`: run the same move again.
-   `export_mismatch`: the files of that export are damaged; get them back, or go on without Unite as under "Still NOT bound".
+   `export_mismatch`: the files of that export are damaged; get them back, or go on without Unite as under "Still NOT bound". Without the files no visit can be tied to Unite. So a connection
+   made in Settings brings **all** visits of the last 30 days a second time, without a message to a patient, and coming visits hold the binding back until they are over.
 
    Then run `read-unite` (2b). If that says the credential was refused, run this step again with `--keys --new-keys`.
 2. `prepare-keys --keys --confirm`: stores and checks the WhatsApp keys and the Page token of the new tenant. The old clinic keeps everything.
@@ -457,6 +495,7 @@ npm run ops:restore-tenant -- cancel-move --from <old id> --to <new id> --operat
 ```
 
 - The new tenant can then only be offboarded. To move the clinic later, make another new tenant.
+- **The same export can be used again while the old clinic stays closed:** `export-for-move` prints it again. Once the old clinic was open, a new one is needed.
 - The old clinic stays in maintenance. Run `set-up-reminders` on it (step 3): it does not open before.
   Unite need not be read when nothing was loaded into it. **The unsent messages the move ended do not come back.**
 - The command prints the ids of those visits. A dry run, and running it again, print the same list.

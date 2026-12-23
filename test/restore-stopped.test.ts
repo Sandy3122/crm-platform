@@ -37,7 +37,6 @@ import {
   checkLines,
   checkSinks,
   type DataMigrationStep,
-  moveTenant,
   type RestoreReport,
   type RestoreSink,
   readUniteBeforeReopen,
@@ -59,7 +58,7 @@ import {
 import { createTestDb, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease } from './support/move.ts';
+import { moveEarlierExport as moveTenant, nothingToRelease, proofOfEarlierExport } from './support/move.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
 import { registerClient } from './support/service-client.ts';
 
@@ -808,6 +807,7 @@ describe('a data step reads only what is loaded before it', () => {
     const to = (await emptyTarget('step-order')).tenantId;
     await maintenance(s.tenantId);
     await maintenance(to);
+    await proofOfEarlierExport(t.db, s.tenantId, id);
     const before = [await everything(s.tenantId), await everything(to)];
     const stage = (entity: string) => SINKS.find((x) => x.entity === entity)?.stage ?? -1;
     expect(stage('consents')).toBeGreaterThan(stage('contacts'));
@@ -875,6 +875,7 @@ describe('the connections that only hold history (M12-04)', () => {
         acceptWaiting,
         ...OPS,
       });
+    await proofOfEarlierExport(t.db, s.tenantId, id);
     const untouched = [await everything(s.tenantId), await everything(to)];
     await expect(move(false)).rejects.toMatchObject({ code: 'messages_waiting' });
     expect([await everything(s.tenantId), await everything(to)]).toEqual(untouched);
@@ -1066,12 +1067,13 @@ describe('the connections that only hold history (M12-04)', () => {
     );
     // no group arrived in part: every row of the old clinic is looked for by its key, without an exception for what the new one had.
     // An audit row cannot keep its id in a move: the id alone is the key, across all tenants. So the load derives a new one from the new
-    // clinic and the old id (auditSink), and each old row is looked for by that. Only `tenant.moved_out` is left out: the move itself
-    // writes it in the old clinic, after the export
+    // clinic and the old id (auditSink), and each old row is looked for by that. Two are left out, written in the old clinic after the
+    // export: `tenant.moved_out` by the move itself, and the proof of the export by the helper of this test (support/move.ts; the real
+    // command writes it before the export begins)
     const auditRows = (
       await root.query<Row>(
         `select jsonb_build_object('id', md5($2::uuid::text || ':' || id::text)::uuid)::text as key, action as name
-           from platform.audit_log where tenant_id = $1 and action <> 'tenant.moved_out'`,
+           from platform.audit_log where tenant_id = $1 and action not in ('tenant.moved_out', 'tenant.move_export_requested')`,
         [s.tenantId, to],
       )
     ).rows;

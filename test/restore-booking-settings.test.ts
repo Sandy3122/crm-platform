@@ -40,7 +40,6 @@ import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { breakGlassAlert, createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
   checkLines,
-  moveTenant,
   type RestoreReport,
   type RestoreSink,
   restoreTenant,
@@ -58,6 +57,7 @@ import { createTestDb, type TestDb } from './support/db.ts';
 import { testEvents } from './support/events.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
+import { moveEarlierExport as moveTenant } from './support/move.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
 import { makeCookieSecondFactorFresh } from './support/second-factor.ts';
 

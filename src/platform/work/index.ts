@@ -5,6 +5,7 @@ import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx, type Updateable } from '../db/index.ts';
 import type { WorkItemTable } from '../db/schema.ts';
 import { isMembershipActive } from '../identity/index.ts';
+import { LEASE_MARGIN_MS } from './beside-export.ts';
 import { CLAIM, type ClaimOptions } from './claim-query.ts';
 import {
   type ClaimedItem,
@@ -18,6 +19,7 @@ import {
   type WorkRegistry,
 } from './registry.ts';
 
+export { type FirstLook, firstLook, heldWorkInHands, LEASE_MARGIN_MS, sameSince } from './beside-export.ts';
 export type { ClaimOptions } from './claim-query.ts';
 export * from './registry.ts';
 export {
@@ -60,6 +62,10 @@ export interface EnqueueInput {
    * not declare `pause.movedOutByItem`.
    */
   runsWhenMovedOut?: boolean;
+  /**
+   * M12-02d (PADR-100): this one item runs in maintenance. Refused for a kind that does not declare `pause.maintenanceByItem`.
+   */
+  runsInMaintenance?: boolean;
 }
 
 /** Insert a work item in the caller's (business) transaction. Returns null when coalesced. */
@@ -78,6 +84,8 @@ export async function enqueue(
     throw new Error(`${k.name} decides suspension per kind`);
   if (input.runsWhenMovedOut && !k.pause.movedOutByItem)
     throw new Error(`${k.name} does not run in a tenant that was moved out`);
+  if (input.runsInMaintenance && !k.pause.maintenanceByItem)
+    throw new Error(`${k.name} has no items that run in maintenance`);
   const movedOut = input.runsWhenMovedOut === true;
   const runsWhenSuspended = input.runsWhenSuspended ?? k.pause.suspended === 'run';
   const notBefore = input.notBefore ?? clock.now();
@@ -90,7 +98,7 @@ export async function enqueue(
        runs_when_offboarding, not_before, drop_after, ref_type, ref_id, membership_id, deliver_location_id,
        correlation_id)
     values (${k.name}, ${k.pool}, ${k.priority}, ${input.orderingKey ?? null}, ${input.dedupeKey ?? null},
-            ${k.pause.maintenance === 'run' || movedOut}, ${runsWhenSuspended},
+            ${k.pause.maintenance === 'run' || movedOut || input.runsInMaintenance === true}, ${runsWhenSuspended},
             ${k.pause.offboarding === 'run' || movedOut},
             ${notBefore}, ${dropAfter},
             ${input.refType ?? null}, ${input.refId ?? null}, ${input.membershipId ?? null},
@@ -155,9 +163,6 @@ export async function dropWaiting(
     .executeTakeFirst();
   return Number(r.numUpdatedRows);
 }
-
-/** How long after its lease ended an item still counts as held: a move runs on an operator's host, whose clock may be wrong. */
-export const LEASE_MARGIN_MS = 15 * 60_000;
 
 /**
  * Whether a worker may hold an item of this tenant that maintenance pauses (M12-02a). Entering maintenance stops new claims
@@ -648,8 +653,8 @@ export class WorkerPool {
    * the result of the one from that of the other). Otherwise the kind's dedupe key is wrong, a code defect: `item` ends
    * `dead` with `key_clash`, for its dead-letter owner, and the waiting item is not touched. Never dropped in silence,
    * and nobody is handed work another person asked for. The rights to run in maintenance and while offboarding add up:
-   * only a clinic that was moved out gives them to a single item, and without them the merged item would be held for
-   * ever. Where the kind answers for suspension, its answer of today holds: two items differ there only because a
+   * only a clinic that was moved out gives them to an item that can be merged (the export of a move has them too, and is
+   * never merged: its kind has a deleter), and without them the merged item would be held for ever. Where the kind answers for suspension, its answer of today holds: two items differ there only because a
    * release changed that answer in between, which is no defect of the key.
    */
   async #mergeWaiting(

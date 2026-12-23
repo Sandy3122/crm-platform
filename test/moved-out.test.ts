@@ -57,7 +57,6 @@ import { createAccess, Grants, platformPermissions } from '../src/platform/polic
 import {
   cancelMove,
   closeMoveSource,
-  moveTenant,
   type RestoreSink,
   restoreTenant,
   useOutboxDiscard,
@@ -76,7 +75,7 @@ import { LEASE_MARGIN_MS, WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease, remindersDone } from './support/move.ts';
+import { moveEarlierExport as moveTenant, nothingToRelease, remindersDone } from './support/move.ts';
 import { recordLog } from './support/telemetry-capture.ts';
 
 const fpKeys = fingerprintKeys(randomBytes(32));

@@ -40,13 +40,7 @@ import { enqueueInboxProcessing } from '../src/platform/inbound/process.ts';
 import { createSimulatedLeadAds } from '../src/platform/leadads/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
-import {
-  cancelMove,
-  checkLines,
-  moveTenant,
-  type RestoreSink,
-  restoreTenant,
-} from '../src/platform/restore/index.ts';
+import { cancelMove, checkLines, type RestoreSink, restoreTenant } from '../src/platform/restore/index.ts';
 import { leadsOfPage } from '../src/platform/restore/leads-left.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
@@ -59,7 +53,7 @@ import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { goodBody } from './support/hosted-form-rig.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease, remindersDone } from './support/move.ts';
+import { moveEarlierExport as moveTenant, nothingToRelease, remindersDone } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };

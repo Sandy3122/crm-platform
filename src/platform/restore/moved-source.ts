@@ -16,6 +16,7 @@ import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { bookingsOfEndedSends, endSendsOfComingBookings } from '../messaging/moved-out.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
+import { madeForThisStay } from '../tenancy/move-export-mark.ts';
 import {
   claimMoveTarget,
   clearMovedOut,
@@ -65,10 +66,13 @@ export async function closeMoveSource(
     target: string;
     /** the target's count of maintenance changes, as checked */
     targetChanges: number;
+    /** M12-02d: the source's own count, as checked, and the export that is loaded */
+    sourceChanges?: number;
+    exportId?: string;
     discardOutbox: DiscardOutbox;
   },
 ): Promise<SourceEnded> {
-  const { source, target, targetChanges, discardOutbox, ...actor } = i;
+  const { source, target, targetChanges, sourceChanges, exportId, discardOutbox, ...actor } = i;
   // the claim; it stays when S1 is refused below: that target can then only go on with this move or be cancelled
   if (!(await claimMoveTarget(db, { ...actor, tenantId: target, otherTenantId: source }))) {
     const now = await moveMarkOf(db, target);
@@ -77,10 +81,19 @@ export async function closeMoveSource(
     if (now.modeChanges !== targetChanges) throw new RestoreRefused('target_opened');
   }
   // S1
-  if (!(await markMovedOut(db, { ...actor, tenantId: source, otherTenantId: target, targetChanges }))) {
+  const marked = { ...actor, tenantId: source, otherTenantId: target, targetChanges, sourceChanges };
+  if (!(await markMovedOut(db, marked))) {
     const now = await moveMarkOf(db, source);
     if (now?.movedTo && now.movedTo !== target) throw new RestoreRefused('source_moved');
-    // reopened since the first check, or (M12-02d) its offboarding was requested
+    // reopened since the first check, or (M12-02d) its offboarding was requested, or it was opened and closed again: the export
+    // is then older than this maintenance
+    if (
+      !now?.movedTo &&
+      now?.offboardingStep === null &&
+      now.state === 'active' &&
+      now.mode === 'maintenance'
+    )
+      throw new RestoreRefused('export_before_maintenance');
     if (!now?.movedTo)
       throw new RestoreRefused(now && now.offboardingStep !== null ? 'offboarding_started' : 'source_live');
   }
@@ -94,6 +107,9 @@ export async function closeMoveSource(
     await lifecycleLock(tx, source, 'shared');
     const mark = await tx.db.selectFrom('platform.tenant').select('moved_to').executeTakeFirst();
     if (mark?.moved_to !== target) throw new RestoreRefused('move_cancelled');
+    // something was loaded into the old clinic between the check and the mark: nothing has ended yet, the move can be cancelled
+    if (exportId !== undefined && !(await madeForThisStay(tx, exportId)))
+      throw new RestoreRefused('export_before_maintenance');
     const runs = await endRunsOfComingBookings(tx, i.clock);
     // after the runs are locked: a timer that was in progress has committed, and what it handed over is seen here
     await refuseWorkInFlight(tx, i.clock);

@@ -18,7 +18,7 @@ import { SESSION_COOKIE } from '../src/platform/http/auth.ts';
 import { createInviteService } from '../src/platform/identity/invite.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
-import { moveTenant, restoreTenant } from '../src/platform/restore/index.ts';
+import { restoreTenant } from '../src/platform/restore/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
@@ -26,6 +26,7 @@ import { LEASE_MARGIN_MS } from '../src/platform/work/index.ts';
 import { type ApiHarness, makeSession, startApi } from './support/api.ts';
 import { createTestDb, type TestDb } from './support/db.ts';
 import { OutboxMailer, post, testKeys } from './support/identity.ts';
+import { moveEarlierExport as moveTenant } from './support/move.ts';
 import { type RestoreRig, restoreWorlds } from './support/restore-world.ts';
 
 const clock = new TestClock('2026-12-23T09:00:00Z');

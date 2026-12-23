@@ -23,7 +23,6 @@ import { registerConversationPermissions } from '../src/modules/conversation/ind
 import { publishWorkflow } from '../src/platform/automation/engine.ts';
 import { createBooking } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
-import { requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -39,6 +38,7 @@ import {
 import { createSendPath, type SendDeps, sendKind } from '../src/platform/messaging/send.ts';
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import { connectTarget } from '../src/platform/restore/connect-target.ts';
+import { exportForMove } from '../src/platform/restore/index.ts';
 import { prepareKeys, releaseConnections } from '../src/platform/restore/release-connections.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../src/platform/secrets/index.ts';
@@ -274,9 +274,22 @@ describe('a move by the commands alone', () => {
       };
     });
     await drain();
-    const { id: exportId } = await t.db.withTenant(from, (tx) =>
-      requestExport(tx, { registry, clock }, { membershipId: m.membershipId, correlationId: uuidv7() }),
+    const { tenantId: to } = await makeTenant(t.db, 'Whole way target', 'AE');
+    const life = (command: string, tenant: string, ...more: string[]) =>
+      run('tenant-lifecycle', command, '--tenant', tenant, '--reason', 'move', '--confirm', ...more);
+    for (const id of [from, to]) expect((await life('start-maintenance', id)).code).toBe(0);
+    // the export of the move, made after both clinics were closed (M12-02d)
+    const { exportId } = await exportForMove(
+      { db: t.db, clock, registry, files, permissions: catalogue },
+      {
+        tenantId: from,
+        membershipId: m.membershipId,
+        confirm: true,
+        operator: 'ops.handle',
+        ticket: 'OPS-1224',
+      },
     );
+    if (exportId === null) throw new Error('no export was asked for');
     await drain();
     // a website entry that comes after the export
     const late = uuidv7();
@@ -285,10 +298,6 @@ describe('a move by the commands alone', () => {
        values ($1::uuid, $1::uuid, $2, 'hosted_form', 'late', 'entry', '{}', 'hosted_form', $3, false)`,
       [late, from, new Date()],
     );
-    const { tenantId: to } = await makeTenant(t.db, 'Whole way target', 'AE');
-    const life = (command: string, tenant: string, ...more: string[]) =>
-      run('tenant-lifecycle', command, '--tenant', tenant, '--reason', 'move', '--confirm', ...more);
-    for (const id of [from, to]) expect((await life('start-maintenance', id)).code).toBe(0);
     await ok(
       'restore-tenant',
       'move',

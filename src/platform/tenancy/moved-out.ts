@@ -153,11 +153,20 @@ export const claimMoveTarget = (db: Database, i: MarkInput): Promise<boolean> =>
     action: 'tenant.move_target_claimed',
   });
 
-/** Marks the source of a move. False when it is already marked, or no longer active in maintenance (read it again). */
-export const markMovedOut = (db: Database, i: MarkInput & { targetChanges: number }): Promise<boolean> =>
+/**
+ * Marks the source of a move. False when it is already marked, no longer active in maintenance, or (M12-02d) in another stay in
+ * maintenance than `sourceChanges`: opened and closed again since it was checked (read it again).
+ */
+export const markMovedOut = (
+  db: Database,
+  i: MarkInput & { targetChanges: number; sourceChanges?: number | undefined },
+): Promise<boolean> =>
   write(db, i, {
     set: sql`moved_out_at = ${i.clock.now()}, moved_to = ${i.otherTenantId}::uuid, moved_target_changes = ${i.targetChanges}`,
-    where: sql`moved_out_at is null`,
+    where:
+      i.sourceChanges === undefined
+        ? sql`moved_out_at is null`
+        : sql`moved_out_at is null and mode_changes = ${i.sourceChanges}`,
     action: 'tenant.moved_out',
   });
 

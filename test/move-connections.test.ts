@@ -39,7 +39,7 @@ import {
 } from '../src/platform/messaging/index.ts';
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import { confirmGap, connectTarget } from '../src/platform/restore/connect-target.ts';
-import { cancelMove, moveTenant } from '../src/platform/restore/index.ts';
+import { cancelMove } from '../src/platform/restore/index.ts';
 import { leadFates, leadsNotHere, openUntil } from '../src/platform/restore/leads-left.ts';
 import { holdTarget, prepareKeys, releaseConnections } from '../src/platform/restore/release-connections.ts';
 import type { SecretRef } from '../src/platform/secrets/index.ts';
@@ -60,7 +60,7 @@ import { FAKE_ACCOUNT, FAKE_KEY, FAKE_SECRET, GallaboxFake } from './support/gal
 import { testKeys } from './support/identity.ts';
 import { WatchedSecrets } from './support/leadads-page-rig.ts';
 import { FAKE_APP_ID, FAKE_TOKEN, FAKE_VERSION, MetaGraphFake } from './support/meta-graph-fake.ts';
-import { remindersDone } from './support/move.ts';
+import { moveEarlierExport as moveTenant, remindersDone } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };

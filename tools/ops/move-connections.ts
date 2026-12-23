@@ -227,7 +227,7 @@ const HINTS: Readonly<Record<string, string>> = {
   move_export_unknown:
     'The move is loaded, but the export it was loaded from is not known, so nobody can say which visits belong to Unite. Nothing was changed. Run the same move again until it says Done, then this step.',
   export_mismatch:
-    'The files of the export that was loaded are missing or were changed since, so nobody can say which visits belong to Unite. Nothing was changed. Get the files back and run this again, or go on without Unite: runbook 2c, "Still NOT bound".',
+    'The files of the export that was loaded are missing or were changed since, so nobody can say which visits belong to Unite. Nothing was changed. Get the files back and run this again, or go on without Unite: runbook 2c, step 1. Make no connection in Settings before you read it: the visits of the last 30 days would come twice.',
   work_in_flight:
     'A worker still holds work of the clinic (a message may be on its way). Run the command again in a few minutes (after a worker died: about 20).',
 };

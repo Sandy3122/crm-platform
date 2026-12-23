@@ -17,6 +17,7 @@ export {
   dataMigrationsFor,
   useDataMigrations,
 } from './migrate.ts';
+export { type ExportForMoveReport, exportForMove } from './move-export.ts';
 export { closeMoveSource, type DiscardOutbox, type SourceEnded } from './moved-source.ts';
 export { type ErasedSenders, type OwnersOf, type Sender, senderId, useErasedSenders } from './owners.ts';
 export { reminderLines } from './reminder-lines.ts';

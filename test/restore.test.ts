@@ -51,7 +51,6 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
   cancelMove,
-  moveTenant,
   RestoreRefused,
   type RestoreSink,
   restoreTenant,
@@ -63,6 +62,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
+import { moveEarlierExport as moveTenant } from './support/move.ts';
 
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
