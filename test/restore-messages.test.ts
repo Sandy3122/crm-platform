@@ -706,14 +706,18 @@ describe('a restore in place', () => {
       const report = await restore(c, exportId);
       expect([report.perEntity.messages, report.perEntity.message_attempts]).toEqual([loaded, loaded]);
       expect(lists(report)).toEqual({ messages_not_sent: [`message ${lost}  conversation ${th.threadId}`] });
-      expect(await rows('inbound.message_attempt', c.tenantId, 'id, status')).toEqual([
-        { id: waiting, status: 'delivered' },
-        { id: lost, status: 'failed' },
-      ]);
-      expect(await rows('conversation.message_stub', c.tenantId, 'id, body')).toEqual([
-        { id: mine, body: null },
-        { id: gone, body: 'a lost text' },
-      ]);
+      expect(await rows('inbound.message_attempt', c.tenantId, 'id, status')).toEqual(
+        [
+          { id: waiting, status: 'delivered' },
+          { id: lost, status: 'failed' },
+        ].sort((a, b) => (a.id < b.id ? -1 : 1)),
+      );
+      expect(await rows('conversation.message_stub', c.tenantId, 'id, body')).toEqual(
+        [
+          { id: mine, body: null },
+          { id: gone, body: 'a lost text' },
+        ].sort((a, b) => (a.id < b.id ? -1 : 1)),
+      );
       expect(await rows('inbound.contact_time_preference', c.tenantId, 'time_window', '1')).toEqual([
         { time_window: 'morning' },
       ]);
@@ -907,7 +911,43 @@ describe('people erased after the export', () => {
     expect(await count('inbound.whatsapp_consent', to, `id = '${old}'`)).toBe(0);
   });
 
-  it('without the key that recognises erased numbers, or with another one, the load is refused, never guessed', async () => {
+  /** the old clinic can still be opened, no load began, and nothing of the export is in the new one */
+  const untouched = async (c: Clinic, to: string) => {
+    const marks = await root.query(
+      'select id, moved_to, move_source from platform.tenant where id = any($1)',
+      [[c.tenantId, to]],
+    );
+    expect(marks.rows.map((m) => [m.moved_to, m.move_source])).toEqual([
+      [null, null],
+      [null, null],
+    ]);
+    expect(await count('platform.audit_log', to, "action = 'tenant.restore_started'")).toBe(0);
+    for (const table of ['contact.contact', 'inbound.whatsapp_conversation', 'inbound.whatsapp_connection'])
+      expect(await count(table, to), table).toBe(0);
+    expect(await count('platform.location', to)).toBe(1); // its own
+  };
+
+  it('a new clinic whose Location has a name of the old one: refused before the old clinic is closed; renamed, the move goes through', async () => {
+    const c = await clinic('same name');
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    const name = 'update platform.location set name = $2 where tenant_id = $1';
+    const old = (await rows('platform.location', c.tenantId, 'name')) as { name: string }[];
+    await root.query(name, [to, old[0]?.name]);
+    await expect(move(c, exportId, to)).rejects.toMatchObject({
+      code: 'load_failed',
+      entity: 'locations',
+      sqlstate: '23505',
+    });
+    await untouched(c, to);
+    await root.query(name, [to, 'Quorvelle new']);
+    expect((await move(c, exportId, to)).marked).toBe(true);
+    // the same command again: its own rows are here, and that is no collision
+    expect((await move(c, exportId, to)).marked).toBe(true);
+  });
+
+  it('without the key that recognises erased numbers, or with another one, the load is refused, never guessed, and the old clinic is not closed', async () => {
     const w = await erased('no key');
     await enter(w.c.tenantId);
     const to = await target();
@@ -919,12 +959,14 @@ describe('people erased after the export', () => {
       ] as const) {
         registerTenantRestore(keys);
         await expect(move(w.c, w.exportId, to)).rejects.toMatchObject({ code });
+        await untouched(w.c, to);
       }
       // one erasure among good ones that was written with another key is found too
       const last = await person(w.c.tenantId, w.c.loc, digits());
       await erase(w.c.tenantId, last.id, fingerprintKeys(Buffer.alloc(32, 5)));
       registerTenantRestore(KEYS);
       await expect(move(w.c, w.exportId, to)).rejects.toMatchObject({ code: 'fingerprint_key_wrong' });
+      await untouched(w.c, to);
     } finally {
       registerTenantRestore(KEYS);
     }
