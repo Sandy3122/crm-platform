@@ -160,6 +160,8 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     // endpoints (PADR-043: "a client with the subscription permission"; PADR-099 point 3: its own only). At one Location
     // `webhooks.manage` opens nothing (it counts tenant-wide only), so staff add the endpoint of such a client.
     // `conversations.view` shows that a thread exists, never a message text: that needs a health permission.
+    // No Deals and no tasks (the coordinator's choice, not the owner's; on the owner's list): a Deal shows its amount and its
+    // lost reason, and a task its title and note, to every holder of the view right.
     name: PARTNER_PROGRAM_ROLE,
     permissions: [
       'changes.view',
@@ -167,8 +169,6 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'contacts.view',
       'companies.view',
       'inquiries.view',
-      'deals.view',
-      'tasks.view',
       'conversations.view',
     ],
   },

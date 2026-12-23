@@ -17,13 +17,16 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import { Grants } from '../src/platform/policy/grants.ts';
 import {
   addPermissionToRole,
+  CLIENT_FORBIDDEN_PERMISSIONS,
   ensureTenantAdminRole,
+  ROLE_SWITCH_PERMISSIONS,
   removePermissionFromRole,
   TENANT_ADMIN_ROLE,
 } from '../src/platform/policy/index.ts';
 import {
   backfillRoleTemplates,
   ensureRoleTemplates,
+  PARTNER_PROGRAM_ROLE,
   ROLE_TEMPLATES,
 } from '../src/platform/policy/role-templates.ts';
 import { runnableTenantIds } from '../src/platform/tenancy/index.ts';
@@ -134,8 +137,6 @@ const MATRIX: Record<string, string[]> = {
     'contacts.view',
     'companies.view',
     'inquiries.view',
-    'deals.view',
-    'tasks.view',
     'conversations.view',
   ],
 };
@@ -244,6 +245,27 @@ describe('ROLE_TEMPLATES (the matrix itself)', () => {
   // Owner decision 2026-12-21 (M10-13a): `X.manage` does not include `X.view` in this system, so a role that may change
   // a record must also be able to list and open it. Found by the onboarding walkthrough (Front desk could book but not
   // list bookings).
+  // M12-25: the program of another company holds this role, so its limits are said apart from the matrix
+  it('"Partner program" holds nothing a client may never have, no protected field, money, export, Deal or task, and changes nothing but its webhooks', () => {
+    const never = new Set<string>([
+      ...CLIENT_FORBIDDEN_PERMISSIONS,
+      ...ROLE_SWITCH_PERMISSIONS,
+      'revenue.view',
+      'export.run',
+      'reports.view',
+      'deals.view',
+      'tasks.view',
+    ]);
+    const tooMuch = (permissions: readonly string[]) =>
+      permissions.filter((p) => never.has(p) || (/\.(manage|bulk)$/.test(p) && p !== 'webhooks.manage'));
+    const role = ROLE_TEMPLATES.find((r) => r.name === PARTNER_PROGRAM_ROLE)?.permissions ?? [];
+    expect(role).toContain('changes.view');
+    expect(tooMuch(role)).toEqual([]);
+    // the check itself: each of these added to the role is caught
+    for (const more of [...never, 'contacts.manage', 'inquiries.bulk'])
+      expect(tooMuch([...role, more]), more).toEqual([more]);
+  });
+
   it('every template that holds X.manage also holds X.view, wherever X.view exists in the catalogue', () => {
     const live = new Set(catalogue.list().map((p) => p.key));
     const missing = (templates: readonly { name: string; permissions: string[] }[]) =>
