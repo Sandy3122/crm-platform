@@ -32,6 +32,7 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { type ExportManifest, requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
+import { readUsage } from '../src/platform/http/routes/usage.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import {
@@ -39,6 +40,7 @@ import {
   connectRoute,
   createWhatsAppConnection,
   registerTemplate,
+  threadChannelsOf,
 } from '../src/platform/inbound/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { createSimulatedChannel, type SimulatedChannel } from '../src/platform/messaging/index.ts';
@@ -436,7 +438,8 @@ describe('a move', () => {
     const key = digits();
     const p = await person(c.tenantId, c.loc, key);
     const th = await thread(c, key, { contactId: p.id });
-    const done = await attempt(c, th, 'delivered', { category: 'transactional' });
+    // its workflow is not there: the id is cleared in the target, so it points nowhere
+    const done = await attempt(c, th, 'delivered', { category: 'transactional', workflow_id: uuidv7() });
     const waiting = await attempt(c, th, 'queued');
     const calling = await attempt(c, th, 'pending');
     await message(c, th, 'first question of the patient', 5);
@@ -504,6 +507,14 @@ describe('a move', () => {
       expect(text).not.toContain('of the clinic');
     }
 
+    expect(
+      await count('inbound.message_attempt', to, 'workflow_id is not null or booking_id is not null'),
+    ).toBe(0);
+    // the old clinic counted these sends; the new one does not count them again
+    const volume = async (id: string) =>
+      (await t.db.withTenant(id, (tx) => readUsage(tx, clock.now()))).whatsapp.by_category.transactional;
+    expect([await volume(c.tenantId), await volume(to)]).toEqual([1, 0]);
+
     // nothing waits to be sent, the window is closed, and the old number is history that cannot be switched on
     expect(await count('inbound.message_outbox', to)).toBe(0);
     expect(await count('platform.work_item', to, "kind = 'messaging.send'")).toBe(0);
@@ -539,7 +550,14 @@ describe('a move', () => {
     const connectionId = await connect(to, c.loc);
     expect(await marketing(to, c.loc, refused, no)).toBe('opted_out');
     expect(await marketing(to, c.loc, agreed, yes)).toBe('accepted');
+    // staff see it on the person's new thread as well
+    const again = await thread({ ...c, tenantId: to, connectionId }, no, { contactId: refused.id });
+    const shown = async () =>
+      (await t.db.withTenant(to, (tx) => threadChannelsOf(tx, [again.threadId]))).get(again.threadId)
+        ?.optedOut;
+    expect(await shown()).toBe(true);
     await t.db.withTenant(to, (tx) => clearOptOut(tx, connectionId, no, clock));
+    expect(await shown()).toBe(false);
     expect(await marketing(to, c.loc, refused, no)).toBe('accepted');
   });
 });
@@ -596,6 +614,71 @@ describe('a restore in place', () => {
     await reopen(c.tenantId);
     expect(await marketing(c.tenantId, c.loc, p, later)).toBe('opted_out');
     expect(await count('conversation.message_stub', c.tenantId)).toBe(0);
+  });
+
+  it('what changed after the export is not overwritten, in a first and a second run', async () => {
+    const c = await clinic('changed later');
+    const key = digits();
+    const p = await person(c.tenantId, c.loc, key);
+    const th = await thread(c, key, { contactId: p.id });
+    const waiting = await attempt(c, th, 'queued');
+    const lost = await attempt(c, th, 'queued');
+    const mine = await message(c, th, 'a text', 2, waiting);
+    const gone = await message(c, th, 'a lost text', 1);
+    await wipe.query(
+      `insert into inbound.contact_time_preference (tenant_id, contact_id, time_window, updated_at) values ($1, $2, 'evening', $3)`,
+      [c.tenantId, p.id, ago(2)],
+    );
+    const exportId = await takeExport(c);
+    clock.advance(HOUR);
+    await wipe.query(`update inbound.message_attempt set status = 'delivered' where id = $1`, [waiting]);
+    await wipe.query(`update conversation.message_stub set body = null where id = $1`, [mine]);
+    await wipe.query(
+      `update inbound.contact_time_preference set time_window = 'morning' where tenant_id = $1`,
+      [c.tenantId],
+    );
+    await wipe.query('delete from conversation.message_stub where id = $1', [gone]);
+    await wipe.query('delete from inbound.message_attempt where id = $1', [lost]);
+    await enter(c.tenantId);
+    for (const loaded of [1, 0]) {
+      const report = await restore(c, exportId);
+      expect([report.perEntity.messages, report.perEntity.message_attempts]).toEqual([loaded, loaded]);
+      expect(lists(report)).toEqual({ messages_not_sent: [`message ${lost}  conversation ${th.threadId}`] });
+      expect(await rows('inbound.message_attempt', c.tenantId, 'id, status')).toEqual([
+        { id: waiting, status: 'delivered' },
+        { id: lost, status: 'failed' },
+      ]);
+      expect(await rows('conversation.message_stub', c.tenantId, 'id, body')).toEqual([
+        { id: mine, body: null },
+        { id: gone, body: 'a lost text' },
+      ]);
+      expect(await rows('inbound.contact_time_preference', c.tenantId, 'time_window', '1')).toEqual([
+        { time_window: 'morning' },
+      ]);
+    }
+  });
+
+  it('a clinic that is open again gets no history connection', async () => {
+    const c = await clinic('opened');
+    await thread(c, digits());
+    const exportId = await takeExport(c);
+    await lose(c.tenantId, 'inbound.whatsapp_conversation', 'inbound.whatsapp_connection');
+    await enter(c.tenantId);
+    const opened = RESTORE_SINKS.map((s) =>
+      s.entity === 'whatsapp_conversations'
+        ? {
+            ...s,
+            before: async (...a: Parameters<NonNullable<RestoreSink['before']>>) => {
+              await reopen(c.tenantId);
+              await s.before?.(...a);
+            },
+          }
+        : s,
+    );
+    await expect(
+      restoreTenant(deps(opened), { tenantId: c.tenantId, exportId, confirm: true, ...OPS }),
+    ).rejects.toMatchObject({ code: 'not_in_maintenance' });
+    expect(await count('inbound.whatsapp_connection', c.tenantId)).toBe(0);
   });
 
   it('after a full loss, the connection row included, the history is back and nothing can be sent from it', async () => {
