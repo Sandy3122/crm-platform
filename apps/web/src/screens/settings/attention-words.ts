@@ -137,7 +137,7 @@ export function itemSays(item: Titled): string {
   if (item.after_restore === 'new')
     return t(
       'attention.says.afterRestoreNew',
-      'This {booking} was found in Unite after the clinic was restored. No message was sent and no reminder is set up. Call the person.',
+      'This {booking} was found in Unite after the clinic was restored. No message was sent, and at least one reminder could not be set up. Call the person.',
       { booking },
     );
   if (item.after_restore === 'changed')

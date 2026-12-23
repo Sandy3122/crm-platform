@@ -98,6 +98,13 @@ export interface UniteSyncDeps {
    * the old time of a visit moved earlier would come too late.
    */
   followBooking?: ((tx: TenantTx, bookingId: string, correlationId: string) => Promise<void>) | undefined;
+  /**
+   * Sets up the reminders of visits that a quiet poll after a reopening has just made (M12-02c; `remindNew` in
+   * src/app/restore-reminders.ts), and answers for which of them every reminder now waits. Left out, staff are told of every one.
+   */
+  remindNew?:
+    | ((tx: TenantTx, bookingIds: readonly string[], correlationId: string) => Promise<ReadonlySet<string>>)
+    | undefined;
 }
 
 const mapStatus = (
@@ -261,12 +268,17 @@ class Applier {
     if (!follow) throw new Error('unite applier: followBooking is needed for an apply with origin restore');
     for (const w of this.#written.filter((x) => x.what === 'changed').sort((a, b) => (a.id < b.id ? -1 : 1)))
       await follow(this.#tx, w.id, this.#correlationId);
-    if (this.#in.restore?.tellStaff) for (const w of this.#written) await this.#tellStaff(w);
+    if (this.#in.restore?.tellStaff) {
+      const made = this.#written.filter((x) => x.what === 'new').map((x) => x.id);
+      const reminded = made.length > 0 && (await this.#deps.remindNew?.(this.#tx, made, this.#correlationId));
+      for (const w of this.#written)
+        if (w.what === 'changed' || !reminded || !reminded.has(w.id)) await this.#tellStaff(w);
+    }
     await enqueueRollupRebuild(this.#tx, this.#deps.registry, this.#deps.clock, 'all', this.#correlationId);
   }
 
   /**
-   * A quiet poll after a reopening: nobody was told of this change, and no reminder was set up for a new visit. The kind is the
+   * A quiet poll after a reopening: nobody was told of this change, or a reminder of this new visit cannot be set up. The kind is the
    * existing one for "here and in Unite are not the same, look at it" (it holds no reminder back and cancels nothing);
    * `after_restore` in its audit row is what the queue shows staff.
    */

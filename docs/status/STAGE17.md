@@ -773,6 +773,13 @@ Owner decisions recorded:
 - Config-driven 4-level navigation spec provided (Module > Group > Page > Tabs)
 - Industry-neutral SaaS (not healthcare-specific branding)
 
+## M16 (ads): plan approved 2026-12-23
+
+**M16 planned and approved by the owner 2026-12-23 (branch `m16-ads-plan`, documents only).** Plan `docs/build/TASKS-M16.md` with its 12 answered decisions; **PADR-101 accepted**: it amends PADR-052, 05e section 2.8 and
+PADR-051 (results of single leads to Meta and Google, off until the business switches them on). New standing rule in `AGENTS.md`: think like a principal product manager, one general product, no added restrictions. Built right after M12.
+**Defect found while planning (read in the code, not yet repaired):** leads from Meta, website forms and the form API publish no `inquiry.created`, so "new lead" automations never start for them
+(`src/app/lead-intake.ts`). Planned as M16-01a; it can be built before the rest.
+
 ## Environment notes
 
 - The Stage 17 workspace could not reach Docker Hub, Quay, Maven Central or nodejs.org; it ran PostgreSQL 18.4 from
@@ -1166,7 +1173,7 @@ Owner decisions recorded:
     workflows, their history and the standard-message settings, and a restore or move loads them. Runs that were waiting come back as ended,
     each one listed for the clinic. A deletion now asks by the export the clinic confirmed, not by what the release exports.
     WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Two
-    criteria stay open: templates in a move (M12-02e) and "a moved clinic's reminder goes out once" (M12-02c).
+    criteria were open then: templates in a move (M12-02e) and "a moved clinic's reminder goes out once" (M12-02c, done since).
 106. **M12-17 done 2026-12-23 (branch `m12-17-stage-06-tests`, no migration).** Every point of the Stage 06 test list has
     its test named in the task entry: 7 were covered, 10 are new, 3 wait for M12-13, M12-20 and M15, 1 is left out. Fixed on the way: after the
     35 days an erased Contact could still be told from an unknown id (410 or 403 instead of 404) on its tags, holds, changes and
@@ -1258,7 +1265,7 @@ Owner decisions recorded:
     30-day wait, which starts again (needs 000080). After the two reviews: a website form takes nothing while its clinic is being moved (the visitor sees
     "not sent"), entries only the other clinic of a move has are named and must be accepted, and a Meta lead that is here makes no second Lead. Taken in with M12-02e: the first opening asks about the
     number and the Page first and then about the entries, with one list that says which leads come by themselves.
-    Open, in M12-02c: the first lead sweep after an opening must look back from the opening, not from its own run; until then the operator checks each lead of the list.
+    The first lead sweep after an opening looks back from the opening, not from its own run: M12-02c, part 2, done 2026-12-23 (isolation audit: safe to merge; independent review and ui review: ready).
 118. **M12-15 done 2026-12-23 (branch `m12-15-webhook-settings-screen-2`, no migration; ui-reviewer review passed).** Settings > Developers has two new screens: Webhooks (add and edit,
     the key shown once, health, 30 days of deliveries, test message, replay of one dead delivery, new key, enable again, delete) and API usage (per client and day, errors in plain words, deprecation notice).
     All JavaScript is 557.8 kB of the 560 kB limit (entry 91.4 kB); the limit and the measuring were not changed. To fit, `vite.config.ts` has one chunk group for small shared modules. **The price:** the start page's real first
@@ -1279,11 +1286,12 @@ Owner decisions recorded:
 121. **M12-25b done 2026-12-23 in a smaller cut (branch `m12-25b-api-clients-screen`, no migration; ui-reviewer: ready; isolation-auditor: safe to merge).** Settings > Developers > API clients (the old API usage page) lists the partners' clients with their state, and a client's page
     shows its id, key and roles ("No role yet" when it has none) and has "Stop the old key now" and "Disable", each with its question. Team and the invite form never offer the program role. `GET /v1/roles` marks each role `for_programs` and `client_allowed`.
     **The registering form is not on the screen:** the full form measured 562.39 kB of the 560 kB (+4.68 kB), so it waits on the local branch `m12-25b-full-form` as the new task M12-25c. Registering, a new key and a role are given with `tools/ops/register-client.mjs` (`ACTION=new-key`, `ACTION=change-role`; also to a client that has no role); the client keeps its id and webhooks. All JavaScript is 559.51 kB of 560 kB; the limit and the measuring were not changed. M12-25c waits for the owner's answer on the 560 kB limit (the coordinator chose the smaller cut; the owner has not decided).
-122. **M12-02c in progress (branch `m12-02c-reminders-again`, no migration): pull request 1 of 2 is done 2026-12-23 (isolation audit: safe to merge; independent review: ready); part 2 is to do.** `npm run ops:restore-tenant -- set-up-reminders`
+122. **M12-02c done 2026-12-23 (isolation audit: safe to merge; independent review and ui review: ready; branches `m12-02c-reminders-again` and `m12-02c-part-2`; no migration).** `npm run ops:restore-tenant -- set-up-reminders`
     sets each certain reminder up again before a restored or moved clinic opens, and prints a call list with a reason for the rest. The clinic does not
     open before it. Never sent again: what was sent here or in the old clinic, or may have been. Found by the test that goes the whole real way: after a move no reminder
     would have been sent, because a Location's settings row (language, holidays, business hours; not its time zone) does not come with it; a load now gives it that of its country.
-    Pull request 2: the watch after the opening, visits the quiet polls find, and the first lead sweep counted from the opening.
+    Part 2: a visit first found by the quiet syncs after the reopening gets its reminder; a Location without a working Unite connection
+    gives one alert after a day; a lost row about a load no longer makes a Location message early; the first lead sweep counts from the opening, and `check-leads` names what did not come.
 123. **M12-26 done 2026-12-23 (branch `m12-26-sandbox-two-at-once`; no migration).** Repairs the chance failure on `main` of the test "two runs at once for two addresses" (runs 51277635728 and 51296721241, codes `[0, 0]`). Cause: a sandbox run compared its address with the admin early, but after
     taking its lock it used an admin that had appeared in between without comparing again, so the second address was told "Done" for a sandbox it never joined (one admin, the first address). Now the second run is refused with `other_address`. The same address twice is unchanged; no new lock, limit or retry. A test holds the window open with the run's own lock and fails every time without the repair.
 124. **M12-27 done 2026-12-23 (isolation audit: safe to merge; branch `m12-27-shared-only-what-you-see`, no migration).** `shared` on a phone or e-mail counts only the other Contacts the caller may see, by the same Location and treating parts as the list
@@ -1298,7 +1306,3 @@ Owner decisions recorded:
     each visit, hours and rules, the settings, and who had emergency or operator access. A load brings a visit back together with its slot, never makes
     the sign-in rule or the IP list looser, and never loads an old access. A visit whose time was given away meanwhile is kept, marked and listed.
     Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 10 to 12 in the task file).
-131. **M16 planned and approved by the owner 2026-12-23 (branch `m16-ads-plan`, documents only).** Plan `docs/build/TASKS-M16.md` with its 12 answered decisions; **PADR-101 accepted**: it amends PADR-052, 05e section 2.8 and
-    PADR-051 (results of single leads to Meta and Google, off until the business switches them on). New standing rule in `AGENTS.md`: think like a principal product manager, one general product, no added restrictions. Built right after M12.
-    **Defect found while planning (read in the code, not yet repaired):** leads from Meta, website forms and the form API publish no `inquiry.created`, so "new lead" automations never start for them
-    (`src/app/lead-intake.ts`). Planned as M16-01a; it can be built before the rest.

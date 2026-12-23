@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-23 (M11 released; M12 in progress, 30 of 35 build tasks done).
+Last updated: 2026-12-23 (M11 released; M12 in progress, 31 of 35 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -10,8 +10,8 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 
 ## Summary
 
-**11 of 16 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 30 of 35 build tasks done (M12-06a, M12-27, M12-26, M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started. M16 (ads) is planned and approved; it is built right after M12.
+**11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
+M12 is in progress: 31 of 35 build tasks done (M12-02c, M12-06a, M12-27, M12-26, M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -19,7 +19,7 @@ milestone or need AWS or live vendor access.
 
 ## Milestones
 
-The plan has 16 milestones, built one after another (M16 was added by the owner on 2026-12-23). When every task of a milestone is merged and its independent
+The plan has 16 milestones, built one after another (M16, ads, was added and its plan approved by the owner on 2026-12-23, to be built right after M12; the summary above still counts the first 15). When every task of a milestone is merged and its independent
 review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 
 | Milestone | What it does | Status | Released on |
@@ -59,7 +59,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-02b | Read Unite once before a restored clinic reopens | A | Done 2026-12-23 |
 | M12-02e | Free the old clinic's WhatsApp number and Meta Page in a move, and connect them in the new one | A | Done 2026-12-23 |
 | M12-02h | A restore or move that stopped is fully finished by the next run, and roles that lack a permission are listed by name | A | Done 2026-12-23 |
-| M12-02c | Set reminders up again after a restore or move (patient safety) | A | In progress: part 1 of 2 done 2026-12-23 |
+| M12-02c | Set reminders up again after a restore or move (patient safety) | A | Done 2026-12-23 |
 | M12-02d | A move uses an export made after the old clinic was frozen, so no late change is lost | A | To do |
 | M12-02f | People erased in the old clinic stay erased in the new one (privacy) | A | To do |
 | M12-03 | Export and restore: workflows, notification settings, templates (templates of a moved clinic come with M12-02e, its reminders with M12-02c) | A | Done 2026-12-23 |
@@ -101,7 +101,6 @@ owner's settings.
 | Pending item | Why it matters | Who acts |
 |---|---|---|
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
-| Reminders after a restore or a tenant move (patient safety) | The system prints a call list, but a person must check every booking until the automatic step is built (M12-02b to 02e) | Build |
 | Complete the clinic export (booking details, settings and more; workflows, messages, forms and lead history are done) | Deleting a clinic would lose this data; do not delete a real clinic before it is done (M12-06b) | Build |
 | Erasing a person leaves their raw WhatsApp messages in the incoming store | Built (M12-21, done). After the deployment, when no old copy of the app runs, run `npm run ops:clear-erased-messages` once for people erased earlier | Operator, after the deployment |
 | A restore can put two visits at one time, without the overbooking permission (M12-06a; exception to proof A8) | It happens only when a lost visit comes back and its time was given away. Both visits are real, so it is kept, marked and listed. Recommended: accept | Owner |
@@ -134,7 +133,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 ## What comes next
 
-1. Build M12, going on with M12-02c to 02f (safe restore and move, with reminders) and the complete clinic export.
+1. Build M12, going on with M12-02d and M12-02f (a safe move: no late change lost, erased people stay erased) and the rest of the clinic export (M12-06b).
 2. Owner: no M12 task waits for an answer (the four questions were answered on 2026-12-22, `docs/build/TASKS-M12.md`). Still open:
    how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
