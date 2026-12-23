@@ -654,7 +654,7 @@ describe('the call list: restored bookings get no reminder (M11-18, PADR-058 D 4
 
     // what the operator sees: the warning, the totals, and per booking an id and a time, nothing about a person
     const lines = callListLines(report.callList);
-    expect(lines[0]).toContain('REMINDERS WERE NOT SET UP AGAIN');
+    expect(lines[0]).toContain('REMINDERS ARE NOT SET UP YET');
     expect(lines[1]).toContain('5 booking(s) still to come. This run put back 4 of them');
     expect(lines[2]).toContain('bookings whose reminders are fine');
     expect(lines.slice(4, -1)).toEqual(

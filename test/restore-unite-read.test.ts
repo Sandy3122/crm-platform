@@ -66,7 +66,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { fakeUnite } from './support/fake-unite.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease } from './support/move.ts';
+import { nothingToRelease, remindersDone } from './support/move.ts';
 import { recordLog } from './support/telemetry-capture.ts';
 
 const HOUR = 3_600_000;
@@ -492,7 +492,11 @@ async function picture(tenantId: string, locationId?: string): Promise<string> {
 }
 const command = (tenantId: string) => ({ tenantId, reason: 'restore', ...OPS, clock, registry });
 const enter = (tenantId: string) => startMaintenance(t.db, command(tenantId));
-const reopen = (tenantId: string) => endMaintenance(t.db, command(tenantId));
+/** the reminders step is not what these tests are about: its record is written first */
+const reopen = async (tenantId: string) => {
+  await remindersDone(t.db, clock, tenantId);
+  return endMaintenance(t.db, command(tenantId));
+};
 async function takeExport(w: World): Promise<string> {
   const { id } = await t.db.withTenant(w.tenantId, (tx) =>
     requestExport(tx, { registry, clock }, { membershipId: w.member.id, correlationId: uuidv7() }),
@@ -1258,7 +1262,8 @@ describe('stopped, repeated, or crossed by another command', () => {
     await opening;
     expect(openedDuringApply).toBe(false);
     expect(opened).toBe(true);
-    expect(r).toBe('not_in_maintenance'); // the run could not be closed as finished
+    // the run could not be closed as finished: it comes after the first half of the opening, or after both
+    expect(['opening_begun', 'not_in_maintenance']).toContain(r);
     expect((await visit(w.tenantId, a)).status).toBe('cancelled');
   }, 60_000);
 
