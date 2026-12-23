@@ -264,15 +264,21 @@ Steps: one multiple-choice question to the owner, scored; read again every outsi
 Reviewers: none.
 
 ## M16-01a Repair: a lead from outside starts automations and counts in reports
-Status: todo · Depends on: nothing · Migration: no · Decisions: PADR-005, 051, 052
-Can be built before the rest of M16. Steps: the intake passes the event bus to the lead as well; a note for businesses that have active "new lead" automations.
-- [ ] A website lead, a form-API lead and a Meta lead each publish `inquiry.created` once, and start a "new lead" automation once.
-- [ ] A field set by the form's map is readable at the automation's first condition; without the value the run stops as "false".
-- [ ] The same lead arriving twice starts nothing twice.
-- [ ] Restore and import publish nothing.
-- [ ] The reports of that month count the lead without a rebuild.
+Status: done 2026-12-23 (branch `m16-01a-new-lead-events`) · Depends on: nothing · Migration: no · Decisions: PADR-005, 051, 052
+Can be built before the rest of M16. Steps: the intake passes the event bus to the lead as well; a note for businesses that have active "new lead" automations (`docs/runbooks/note-new-lead-automations.md`; the owner sends it before the release).
+Tests: `test/lead-starts-automations.test.ts`, with the worker composed as in production and Meta played by the simulator.
+- [x] A website lead, a form-API lead and a Meta lead each publish `inquiry.created` once, and start a "new lead" automation once. (The public form and the form API accept a submission through one function, `acceptHostedSubmission`; the test calls it for both, not over HTTP.)
+- [x] A field set by the form's map is readable at the automation's first condition; without the value the run stops as "false". (Tested for a website lead.)
+- [x] The same lead arriving twice starts nothing twice. (The same submission twice; a Meta lead by webhook and sweep; a Meta lead whose inbox entry was lost in a restore in place.)
+- [x] Restore and import publish nothing. (A Lead written with origin restore, migration, import or parameter_change.)
+- [x] The reports of that month count the lead without a rebuild.
 Isolation cases: the run belongs to the lead's tenant only.
-Reviewers: isolation-auditor, independent-reviewer (it can start messages to customers).
+Reviewers: isolation-auditor (safe to merge), independent-reviewer (code correct; its findings on notes and tests are closed here).
+Known and accepted:
+- "New lead" automations cannot message a customer today: `send_message` is for bookings only, until M16-08.
+- **A lead that is new here starts the automation, also an old one** (told to the owner 2026-12-23). After a restore from an older export, a lead that came after the export is made again and starts it again. After a move the same can happen until pull request 2 of M12-02d is in `main`.
+- A website form sent again with the same submission id after a restore that lost the inbox makes a second Lead: only a Meta lead has an id of its own on the Lead. Very unlikely.
+- An erased person can come back as a lead after a move until M12-02f is done; no real business is moved before that.
 
 ## M16-02 Store the visit of a lead
 Status: todo · Depends on: M16-01, M12 has released the migration file · Migration: **yes** · Decisions: PADR-018, 029, 052, 101
