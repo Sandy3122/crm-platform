@@ -21,42 +21,9 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     code: 'message_contents',
     what:
       'pictures and voice notes (their messages are exported without content), the text of a pressed reply button, ' +
-      'and messages and leads that were not processed yet when the export was made',
-    tables: ['inbound.inbox'],
-  },
-  {
-    code: 'forms',
-    what: 'website forms, lead form mappings and the answers people gave',
-    tables: [
-      'inbound.hosted_form',
-      'inbound.hosted_submission',
-      'inbound.form_question',
-      'inbound.form_field_map',
-      'inbound.unmapped_answer',
-    ],
-  },
-  {
-    code: 'lead_history',
-    what: 'first contact source of each lead, links from leads to visits, referrer changes, bulk and inactivity changes',
-    tables: [
-      'inquiry.first_touch',
-      'inquiry.first_touch_identifier',
-      'inquiry.attendee_link',
-      'inquiry.referrer_change',
-      'inquiry.bulk_job',
-      'inquiry.bulk_job_item',
-      'inquiry.inactivity_change',
-      'inquiry.inactivity_preview',
-      'inquiry.inactivity_preview_item',
-      'platform.inquiry',
-      'platform.inquiry_link',
-      'platform.referrer',
-    ],
-  },
-  {
-    code: 'record_links',
-    what: 'contact merge history and the people a deal is about',
-    tables: ['contact.merge_request', 'deal.subject_link'],
+      'and messages, leads and website form entries that were not processed yet when the export was made',
+    // M12-05: the raw answers of a website entry go when it is processed, or 30 days after they came
+    tables: ['inbound.inbox', 'inbound.hosted_submission'],
   },
   {
     code: 'booking_details',
@@ -169,6 +136,42 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     what: 'WhatsApp consent records and the contact times patients prefer',
     tables: ['inbound.whatsapp_consent', 'inbound.contact_time_preference', 'inbound.contact_time_window'],
   },
+  {
+    since: 4,
+    code: 'forms',
+    what: 'website forms, lead form mappings and the answers people gave',
+    // of inbound.route only the Pages of the lead forms: the other routes are webhook routing inside this platform
+    tables: [
+      'inbound.hosted_form',
+      'inbound.form_question',
+      'inbound.form_field_map',
+      'inbound.unmapped_answer',
+      'inbound.route',
+    ],
+  },
+  {
+    since: 4,
+    code: 'lead_history',
+    what: 'first contact source of each lead, links from leads to visits, referrer changes, bulk and inactivity changes',
+    tables: [
+      'inquiry.first_touch',
+      'inquiry.first_touch_identifier',
+      'inquiry.attendee_link',
+      'inquiry.referrer_change',
+      'inquiry.bulk_job',
+      'inquiry.bulk_job_item',
+      'inquiry.inactivity_change',
+      'inquiry.inactivity_preview',
+      'inquiry.inactivity_preview_item',
+    ],
+    columns: ['inquiry.stage_change.inactivity_change_id'],
+  },
+  {
+    since: 4,
+    code: 'record_links',
+    what: 'contact merge history and the people a deal is about',
+    tables: ['contact.merge_request', 'deal.subject_link'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -205,7 +208,10 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'inbound.whatsapp_connection.secret_ref': 'a reference to a secret',
   'inquiry.inquiry.outcome_workflow_id': 'never filled: no workflow closes a Lead today',
   'inquiry.inquiry.outcome_workflow_version': 'the version of that workflow; never filled',
-  'inquiry.stage_change.inactivity_change_id': 'an id of an inactivity change (listed above)',
+  'inquiry.bulk_job.cursor': 'how far a running change has come; a load never goes on with one',
+  'inquiry.inactivity_change.cursor': 'how far a running change has come; a load never goes on with one',
+  'inbound.route.system': 'only the routes of Meta lead forms are exported',
+  'inbound.route.status': 'whether the route receives; the connection itself is made again',
   'platform.workflow.soft_warned_at': 'when the busy warning was last given, so it is given once an hour',
   'inbound.whatsapp_template.provider_template_id':
     "the provider's id of the template; the next template sync fills it in",
@@ -231,7 +237,6 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'inbound.connection_location',
   'inbound.connection_request',
   'inbound.meta_page_request',
-  'inbound.route',
   // M12-04: the text of a message until it is sent; the thread holds the same text
   'inbound.message_outbox',
   'platform.billing_notice',
@@ -257,6 +262,10 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'platform.rollup_dirty',
   'platform.rollup_served',
   'platform.search_entry',
+  // M12-05: stand-ins from before the Lead tables existed. Reports read them together with the real Leads; no code writes them
+  'platform.inquiry',
+  'platform.inquiry_link',
+  'platform.referrer',
   // erasure bookkeeping and the platform's own plan data
   'platform.erasure_fingerprint',
   'platform.erasure_ledger',

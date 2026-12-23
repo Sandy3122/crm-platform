@@ -39,6 +39,7 @@ import {
 } from '../platform/export/index.ts';
 import { FIELD_INDEX_BACKFILL_KIND, requestFieldIndexRebuild } from '../platform/fields/index.ts';
 import type { Files } from '../platform/files/index.ts';
+import { formExportSources, formRestoreSinks } from '../platform/inbound/export-sources.ts';
 import { messagingExportSources, messagingRestoreSinks } from '../platform/messaging/export-sources.ts';
 import {
   notificationExportSources,
@@ -74,6 +75,7 @@ export const EXPORT_SOURCES: readonly ExportSource[] = [
   ...automationExportSources,
   ...notificationExportSources,
   ...messagingExportSources,
+  ...formExportSources,
   ...contactExportSources,
   ...companyExportSources,
   ...inquiryExportSources,
@@ -91,6 +93,7 @@ export const RESTORE_SINKS: readonly RestoreSink[] = [
   ...automationRestoreSinks,
   ...notificationRestoreSinks,
   ...messagingRestoreSinks,
+  ...formRestoreSinks,
   ...contactRestoreSinks,
   ...companyRestoreSinks,
   ...inquiryRestoreSinks,
