@@ -27,6 +27,7 @@ import { createLogger } from '../log/index.ts';
 import type { LifecycleNoticeKind, Mailer } from '../mail/index.ts';
 import { SEND_KIND } from '../messaging/send.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
+import { type ErasureCopy, erasuresMissing, erasuresOf } from '../retention/copied.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import {
   liveConnectionsIn,
@@ -133,6 +134,9 @@ export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
  * M12-02c, after a restore, a move or a cancelled move (reminders-gate.ts): `reminders_not_set_up`, the reminders of the coming visits
  * are held until the reminders step ran; `messages_since_reminders`, the old clinic received messages after it;
  * `location_not_on_unite`, Unite ran a Location that is not connected to it (`acceptNotOnUnite`).
+ * M12-02f `erasures_not_copied`, only the first opening of the target of a move: the old clinic erased somebody this tenant does not know
+ * (the ids are the erased records). Opened so, a Unite poll or a lead would make them a patient again. Nobody can accept it: the
+ * move is run again.
  */
 export type TransitionRefusal =
   | 'illegal_transition'
@@ -142,7 +146,8 @@ export type TransitionRefusal =
   | 'move_unfinished'
   | OpeningRefusal
   | RemindersRefusal
-  | 'entries_left_behind';
+  | 'entries_left_behind'
+  | 'erasures_not_copied';
 
 export class TransitionRefused extends Error {
   readonly code: TransitionRefusal;
@@ -232,15 +237,25 @@ async function firstOpening(
   old: OldClinic;
   onUnite: string[];
   waiting: string[];
+  erasures: ErasureCopy[];
 } | null> {
   const move = await moveBeingOpened(db, tenantId);
   if (move === null) return null;
-  const { live, onUnite, waiting } = await db.withTenant(move.source, async (tx) => ({
+  const { live, onUnite, waiting, erasures } = await db.withTenant(move.source, async (tx) => ({
     live: await liveConnectionsIn(tx),
     onUnite: await boundToUnite(tx),
     waiting: await waitingIds(tx),
+    erasures: await erasuresOf(tx),
   }));
-  return { move, old: { live, accepted }, onUnite, waiting };
+  return { move, old: { live, accepted }, onUnite, waiting, erasures };
+}
+/** First of all: the way out is to run the move again, and the reminders step has to be done again after it. */
+async function erasuresRefusal(
+  tx: TenantTx,
+  first: Awaited<ReturnType<typeof firstOpening>>,
+): Promise<{ code: 'erasures_not_copied'; ids: string[] } | null> {
+  const ids = first ? await erasuresMissing(tx, first.erasures) : [];
+  return ids.length > 0 ? { code: 'erasures_not_copied', ids } : null;
 }
 const openingOf = (
   first: Awaited<ReturnType<typeof firstOpening>>,
@@ -301,6 +316,7 @@ export async function checkTransition(
     const refused = await db.withTenant(
       tenantId,
       async (tx) =>
+        (await erasuresRefusal(tx, first)) ??
         (first && (await openingRefusal(tx, first.old))) ??
         (await remindersRefusal(tx, now, openingOf(first, reminders.acceptNotOnUnite))),
     );
@@ -318,10 +334,10 @@ export async function checkTransition(
 /**
  * One command, in this order. Only `end_maintenance` has the steps marked *, and they ask something only of the target of a move
  * that opens for the first time; the reminders (reminders-gate.ts) also of a clinic that was restored, or whose move was cancelled:
- *   1 the matrix, the move itself (`moved_out`, `move_unfinished`), * the old clinic's number and Page (connection-gap.ts), and the
+ *   1 the matrix, the move itself (`moved_out`, `move_unfinished`), * the old clinic's erasures, its number and Page (connection-gap.ts), and the
  *     reminders;
  *   2 * the entries of the old clinic that nothing brings here (`extra`): after 1, because a lead comes by itself only through a Page;
- *   3 * the number, the Page and the reminders once more, under the lock, with the row that keeps a release, a load and a read of
+ *   3 * the erasures, the number, the Page and the reminders once more (the old clinic is read before, never under this lock), under the lock, with the row that keeps a release, a load and a read of
  *     Unite away. Reminders whose time passed since they were set up end here;
  *   4 the write and its audit row.
  */
@@ -362,7 +378,9 @@ async function run(
       if (byMove) throw new TransitionRefused(byMove);
       if (t.offboarding_step !== null) throw new TransitionRefused('illegal_transition');
       const held =
-        (first && (await openingRefusal(tx, first.old))) ?? (await remindersRefusal(tx, now, opening));
+        (await erasuresRefusal(tx, first)) ??
+        (first && (await openingRefusal(tx, first.old))) ??
+        (await remindersRefusal(tx, now, opening));
       if (held) return held;
       const actor = { operator: input.operator, ticket: input.ticket, at: now, correlationId };
       const data = { not_on_unite: await openingWithoutUnite(tx, now, opening) };

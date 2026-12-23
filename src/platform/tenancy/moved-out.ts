@@ -177,6 +177,21 @@ export const clearMovedOut = (db: Database, i: MarkInput): Promise<boolean> =>
     data: { side: 'source' },
   });
 
+/** The move that filled this tenant, for the command that runs it again; null when it is not the target of a finished one. */
+export const lastMoveInto = (
+  db: Database,
+  tenantId: string,
+): Promise<{ source: string; exportId: string } | null> =>
+  db.withTenant(tenantId, async (tx) => {
+    const t = await tx.db
+      .selectFrom('platform.tenant')
+      .select(['move_source', 'last_restore_export'])
+      .executeTakeFirst();
+    return t?.move_source && t.last_restore_export
+      ? { source: t.move_source, exportId: t.last_restore_export }
+      : null;
+  });
+
 const MAX_MOVES = 100;
 /**
  * The tenant a clinic began in: the chain of moves followed back. `move_source` is written once and never cleared, also when the
