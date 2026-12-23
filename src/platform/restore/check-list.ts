@@ -31,6 +31,20 @@ const WHAT: Readonly<Record<string, string>> = {
     'bulk stage changes that were still running at the export and are now cancelled. The Leads they had not reached keep their stage: start a new one if it still matters',
   inactivity_changes_ended:
     'inactivity changes that were still closing Leads at the export and are now cancelled. The other Leads stay open',
+  booking_slot_taken:
+    'restored visits whose time was given to another visit meanwhile: the doctor, room or chair now has two at that time, and the calendar does not show it. The visit cannot be given another time: call the patient, then cancel it and book it again at a free time (booking ids)',
+  booking_slot_not_restored:
+    'coming visits whose doctor, room or time slot did not come back, because the visit was changed after the export or the doctor or room is not here. Their time looks free: check each one in the calendar (booking ids)',
+  schedule_changed_since:
+    'opening hours, working hours, breaks, days off, closures, booking rules or service choices left out, because the clinic changed them after the export. Compare them with the clinic (ids of the Location, doctor, room or service)',
+  parameter_differs: 'business settings with another value here than in the export. The value here was kept',
+  field_default_differs:
+    'new text fields are NOT treated as health data here, but were in the export. Nothing was changed: decide with the clinic',
+  sign_in_policy_differs: 'the sign-in rule here is not the one of the export. The rule here was kept',
+  ip_list_differs:
+    'entries of the IP list that are only here or only in the export. The list here was kept, so nobody can sign in from more places (ids of the entries)',
+  operator_locations_differ:
+    'places the operator may ask from that are only here or only in the export. The list here was kept (ids of the entries)',
 };
 
 export function checkLines(attention: Readonly<Record<string, RestoreAttention>>): string[] {
