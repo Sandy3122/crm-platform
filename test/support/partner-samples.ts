@@ -90,14 +90,16 @@ export async function truth(api: ApiClient, resources = RESOURCES): Promise<Map<
       all.set(`${type}/${r.id}`, r);
   return all;
 }
+const LEFT_OUT = new Set(['shared', 'contact_display_name', 'referral_headline']);
 /**
  * The one rule for "the copy is equal". `shared` of a phone says that another Contact has it too: it changes with the OTHER Contact,
- * without an entry (syncing.md), so it is left out.
+ * without an entry (syncing.md), so it is left out. So are the two fields of a conversation that only a list or only a single read gives:
+ * sync.mjs does not save them.
  */
 export const sorted = (m: Map<string, Json>): [key: string, record: Json][] =>
   JSON.parse(
     JSON.stringify(
       [...m].sort(([a], [b]) => (a < b ? -1 : 1)),
-      (key, value) => (key === 'shared' ? undefined : value),
+      (key, value) => (LEFT_OUT.has(key) ? undefined : value),
     ),
   );

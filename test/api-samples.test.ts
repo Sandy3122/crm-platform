@@ -17,6 +17,7 @@ import { startWorld, type World } from './support/contract-world.ts';
 import { makeSandbox } from './support/db.ts';
 import {
   createReceiver,
+  type Json,
   MemoryStore,
   makeKeyPair,
   PartnerClient,
@@ -280,6 +281,32 @@ describe('sync.mjs', () => {
     await catchUp();
     expect(store.has('contact', 'left-over')).toBe(false);
     expect(store.cursor).not.toBe(firstCursor);
+  });
+});
+
+describe('sync.mjs, a conversation', () => {
+  it('is saved the same way from a list and from its own read: without the name and without the headline', async () => {
+    const row = { id: 'c-1', contact_id: null, version: 1 };
+    const pages: Json[] = [[], [{ resource_type: 'conversation', id: 'c-1', change_type: 'updated' }]];
+    const api = {
+      request: async (_method: string, path: string) => ({
+        status: 200,
+        etag: null,
+        body: path.startsWith('/v1/changes')
+          ? { data: pages.shift(), next_cursor: null, resume_cursor: 'place' }
+          : { ...row, referral_headline: 'Sample offer' },
+      }),
+      async *list() {
+        yield { ...row, contact_display_name: 'Sample Person One' };
+      },
+    };
+    const store = new MemoryStore();
+    const sync = new PartnerSync(api, store, { conversation: '/v1/conversations' });
+    for (const _way of ['first load', 'change']) {
+      await sync.run();
+      expect([...store.records.values()]).toEqual([row]);
+    }
+    expect(pages).toEqual([]);
   });
 });
 
