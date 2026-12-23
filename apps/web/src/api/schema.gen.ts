@@ -5520,6 +5520,10 @@ export interface components {
             member_count: number;
             /** @description The Tenant admin system role. Nobody can change what it holds. */
             is_system: boolean;
+            /** @description The role is made for partner programs (service clients), so it is not given to a person (403). It is known by its name, as the API refuses it. */
+            for_programs: boolean;
+            /** @description Nothing in the role stops it from being given to a service client: it is not the Tenant admin role and holds no admin-tier, `members.manage`, `security.manage` or field-visibility permission. It does not say that the caller may give it: the rule that nobody gives more than they hold still decides. */
+            client_allowed: boolean;
         };
         RoleFieldVisibilityChange: {
             /**
