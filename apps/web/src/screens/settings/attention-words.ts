@@ -121,12 +121,12 @@ export function afterRestoreSays(what: 'new' | 'changed'): string {
   return what === 'new'
     ? t(
         'attention.says.afterRestoreNew',
-        'This {booking} was found in Unite after the clinic was restored. No message was sent and no reminder is set up. Contact the person.',
+        'This {booking} was found in Unite after the clinic was restored. No message was sent and no reminder is set up. Call the person.',
         { booking },
       )
     : t(
         'attention.says.afterRestoreChanged',
-        'This {booking} was changed in Unite, found after the clinic was restored. No message was sent. Check it, and contact the person if they may not know.',
+        'This {booking} was changed in Unite, found after the clinic was restored. No message was sent. Check it, and call the person if they may not know.',
         { booking },
       );
 }
