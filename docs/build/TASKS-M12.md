@@ -718,7 +718,7 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
   Not repaired, named limits: a **past** visit that was 30 days old at the read in the old clinic and is older at the read in the new one (a midnight between the two) keeps its older state; a Location the new clinic cannot read, or that opens off Unite, is compared by hand (runbook 2b).
 - [ ] **Follow-up, open, due before the first real move:** measure how long the old clinic is closed with a clinic of real size (`tools/dev/measure-restore.ts`), and write it in the runbook. First number (5,000 threads and visits, about 110,000 rows, made-up data, Apple M4 Pro with 24 GB, on battery at 22 %): export 1.7 seconds, move 17.5 seconds, 0.6 GB at the peak.
 - [ ] **Follow-up, open, due before the first real move (found by that measurement, not caused by this task):** the same move run a second time stopped both times it was tried with `waited_too_long` (57014) after 19 seconds. The rebuild of "who treats whom" (`src/platform/relationship/index.ts`, `rebuildServiceRelationships`, M12-06a) ran into the limit of one statement: 10 seconds here,
-  5 by default (`CRM_DB_STATEMENT_TIMEOUT_MS`). The database had no statistics of the rows just loaded, so it chose a slow way. With `analyze` before the second run it took 4.5 seconds. Nothing is lost and the refusal has a name, but the old clinic is closed by then. In the first run the same rebuild needed about 3.7 seconds for one statement, near the default limit.
+  5 by default (`CRM_DB_STATEMENT_TIMEOUT_MS`). The database had no statistics of the rows just loaded, so it chose a slow way. With `analyze` before the second run it took 4.5 seconds. Nothing is lost and the refusal has a name, but the old clinic is closed by then. In the first run the same rebuild needed about 3.7 seconds for one statement, near the default limit. For a clinic on Unite the second run is an ordinary step of every move since M12-06b (runbook, step 5), so this must be repaired before a real move.
 - [ ] **Follow-up, open, due before the first real move (PADR-100, risk 2):** the check of every held item runs twice for each export and has no index of its own. Measure it with a large queue. First number: 100,000 held items, 0.07 seconds at the start and 0.56 at the end.
 - Reminders and opt-outs of the old clinic are still read live after a move (M12-02c). They should find nothing new now; they stay as the second guard.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -1030,7 +1030,7 @@ visit is cancelled, the time is offered again. Such a visit cannot be moved, onl
 (`test/reminders-set-up.test.ts`, "every case of the table": the real load writes the mark, the step reads it).
 
 ## M12-06b Export and restore 5: connected systems and money
-Status: done 2026-12-23 (Claude Code; branch `m12-06b-export-connected-systems`; isolation audit of `feaeeb47`: safe to merge, no finding; independent review of `feaeeb47`: ready) · Depends on: M12-06a, M12-02c · Migration: no · Decisions: PADR-030, 031, 046, 047, 049
+Status: done 2026-12-23 (Claude Code; branch `m12-06b-export-connected-systems`; isolation audit of `feaeeb47` and `684e4ae3`: safe to merge; independent review of both: ready) · Depends on: M12-06a, M12-02c · Migration: no · Decisions: PADR-030, 031, 046, 047, 049
 Steps: sources and sinks for `connected_system_setup` (with `visit_type_raw`) and `money_and_referrals`; export format 6. Built so:
 - **A load never makes a connection**: its key is in no file. In place a lost Unite connection or Location binding is listed. In a move
   `connect-unite` makes it, and the same move, run a second time, then brings the doctor and visit type maps, the items and the changes.
@@ -1081,7 +1081,7 @@ Different from the plan:
    the second run; only `sink.holds` closes that.
 8. `connect-unite` reads the loaded export in a move too. It could never run before the load had ended (`move_unfinished`), and the load writes its end and the name of its
    export in one statement. When that export is not known (`move_export_unknown`) or its files are damaged (`export_mismatch`), the step refuses in words that fit a move
-   (`test/move-connections-cli.test.ts`, which now runs a real move). Before this task a move did not need the export here.
+   (`test/move-connections-cli.test.ts`, which now runs a real move, tests `move_export_unknown` only; no command test makes `export_mismatch`). Before this task a move did not need the export here.
 
 Open follow-ups (found by the audit, not built here):
 - **The visit type text from Unite stays after an erasure.** `unite_visit_type_map.raw_value` is free text that Unite sends. If somebody at the clinic typed a
@@ -1093,7 +1093,7 @@ Open follow-ups (found by the audit, not built here):
 Known limits: a connection made by hand after the last coming visit is over brings the visits of the last 30 days a second time. No patient gets a message by that: the
 first load of a connection starts no automation, and a later change in Unite is said once, about the visit that is tied to Unite (C: "a new connection made
 after the last coming visit"). The visits are then twice in the calendar and in the reports; the runbook says what to tell the clinic. No code asks for a write to Unite today, and sending is off unless it is switched on.
-Reviewers: isolation-auditor (`feaeeb47`: safe to merge, no finding), independent-reviewer (`feaeeb47`: ready). This closes the export gap.
+Reviewers: isolation-auditor (`feaeeb47`: safe to merge, no finding; `684e4ae3`: safe to merge), independent-reviewer (`feaeeb47` and `684e4ae3`: ready). This closes the export gap.
 
 ## M12-06c Late secrets: two small gaps when a clinic is deleted
 Status: todo (split off M12-06b) · Depends on: M12-06b · Migration: yes, 000082 · Decisions: PADR-031, 041
