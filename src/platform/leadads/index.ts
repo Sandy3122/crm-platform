@@ -45,11 +45,14 @@ export {
 } from './questions.ts';
 export {
   createPageRequest,
+  endMovePageRequestDone,
   endPageRequestWithoutSecret,
   endRequestOfDeadItem,
   getPageRequest,
   META_PAGE_TOKEN_PURPOSE,
+  movePageRequestsIn,
   type NewPageRequest,
+  openMovePageRequest,
   PAGE_REQUEST_KIND,
   PAGE_REQUEST_KINDS,
   PAGE_REQUEST_STALE_MS,
@@ -64,6 +67,7 @@ export {
   pageRequestSweepKind,
   registerPageRequestKinds,
   schedulePageRequestSweep,
+  takeMovePageRequest,
 } from './requests.ts';
 export { createSimulatedLeadAds, type SimulatorControls, type SimulatorOptions } from './simulator.ts';
 export { createLeadLister, type LeadAdsResolver, notConnectedResolver, registerLeadSweep } from './sweep.ts';
