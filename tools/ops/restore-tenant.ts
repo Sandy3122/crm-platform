@@ -219,7 +219,12 @@ const HINTS: Readonly<Record<string, string>> = {
     'The entries listed below are only in the other tenant of this move and do not come over by themselves. Before a move: better reopen the old clinic, let it process them, and make a new export. If the move already began, or for a cancel: write them down first (runbook, "Entries left behind"). Then run the same command with --accept-waiting-left-behind.',
   load_failed:
     'The database refused rows of the type named above. 23505 for locations, tag_definitions or custom_field_definitions: this tenant already has one with the same name or code under another id. For a move, make another new tenant whose Locations have other names, and move into that one. Anything else: ask a developer.',
-  offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
+  offboarding_started:
+    command === 'move'
+      ? 'The offboarding of the old clinic was requested, so it cannot be moved any more. Nothing was loaded. An offboarding cannot be taken back with a command: ask a developer before you go on.'
+      : 'The offboarding of the clinic has begun. Nothing was changed. After a move, the move stays.',
+  export_running:
+    'A worker is still writing an export of the clinic you load into, so nothing is loaded beside it. Wait until the export has ended, then run the same command again. If its worker died, that takes up to 45 minutes.',
   move_unfinished:
     'The move into this tenant has not finished, so it stays closed. It cannot be abandoned: run it again, or cancel it (cancel-move). To read Unite, finish the move first.',
   erasure_key_missing:
