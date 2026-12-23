@@ -545,7 +545,8 @@ describe('refused before anything is released', () => {
     expect(await codeOf(prepare(c, to))).toBe('not_moved');
     expect(await codeOf(release(c, to))).toBe('not_moved');
     const box = await makeSandbox(t.db, 'Connections sandbox');
-    expect(await codeOf(release(c, box.tenantId))).toBe('sandbox_tenant');
+    for (const run of [prepare, release, connect, confirm])
+      expect(await codeOf(run(c, box.tenantId)), run.name).toBe('sandbox_tenant');
     expect(await codeOf(connectUnite(deps, { ...step(c, box.tenantId), keys: [], newKeys: false }))).toBe(
       'sandbox_tenant',
     );
