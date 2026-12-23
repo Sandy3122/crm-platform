@@ -3,6 +3,12 @@
 import type { CallReason, SetUpRemindersReport } from './reminders.ts';
 
 const WHY: Readonly<Record<CallReason, string>> = {
+  person_erased_in_old_clinic:
+    'a person of this visit was erased in the old clinic after the export: do NOT contact that person, and have them erased here too',
+  number_changed_in_old_clinic:
+    'the patient has another number in the old clinic, and the one here may belong to somebody else: do not use it, look it up in the old clinic',
+  person_changed_in_old_clinic:
+    'the patient was merged with another record or put on hold in the old clinic after the export, or a hold ended there: look there before you call',
   left_out: 'you left it out',
   changed_in_old_clinic:
     'it was cancelled, moved or changed in the old clinic after the export: ask the clinic which is right',
@@ -17,6 +23,8 @@ const WHY: Readonly<Record<CallReason, string>> = {
   contact_not_usable:
     'no message may or can go to the patient (opted out, no mobile number, on hold, or merged)',
   message_waiting: 'the patient wrote to the old clinic after the export, and nobody read it there',
+  switched_off_in_old_clinic:
+    'the old clinic switched this reminder off after the export: ask the clinic whether it is still wanted',
   time_passed: 'the time of the reminder is over; it is not sent late',
   run_ended_before: 'its automation ended for another reason, so it is not started a second time',
   cannot_be_set_up: 'the automation cannot be started in the middle',
@@ -24,7 +32,7 @@ const WHY: Readonly<Record<CallReason, string>> = {
   no_connection: 'its Location has no WhatsApp number',
   template: 'the message template is missing or not approved',
   no_location_settings:
-    'its Location has no time zone and language settings: ask a developer before you open',
+    'its Location has no settings row (language, holidays, business hours): ask a developer before you open',
   some_contacts_not_usable: 'some of the group cannot get a message; the others are reminded',
   only_in_old_clinic: 'it exists only in the old clinic: made there after the export. Enter it by hand',
 };

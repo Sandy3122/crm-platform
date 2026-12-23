@@ -91,6 +91,8 @@ export interface BookingRun {
   state: string;
   reason: string | null;
   stepIndex: number;
+  /** the time its present wait counts from; null: it has not reached that wait yet */
+  anchor: Date | null;
   triggerId: string;
   /** a waiting run only: the steps of its own version; null when nothing says any more what they were */
   steps: Step[] | null;
@@ -110,7 +112,7 @@ export async function runsOfBookings(
        order by id for update`.execute(tx.db);
   const r = await sql<BookingRun>`
     select r.id, r.workflow_id as "workflowId", r.workflow_version as version, r.entity_id as "bookingId", r.state, r.reason,
-           r.step_index as "stepIndex", r.trigger_event_id as "triggerId",
+           r.step_index as "stepIndex", r.anchor_value as anchor, r.trigger_event_id as "triggerId",
            case when r.state = 'waiting' then
              coalesce(v.definition, case when w.version = r.workflow_version then w.definition end) -> 'steps' end as steps
       from platform.workflow_run r
@@ -118,7 +120,18 @@ export async function runsOfBookings(
       left join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version
      where r.entity_type = 'booking' and r.entity_id = any(${[...bookingIds]}::uuid[])
      order by r.id`.execute(tx.db);
-  return r.rows;
+  return r.rows.map((x) => ({ ...x, anchor: x.anchor && new Date(x.anchor) }));
+}
+
+/** It sleeps until a time counted from another start than the visit has now: it would wake at the wrong time. */
+export function waitsForOldTime(r: BookingRun, startsAt: Date): boolean {
+  const step = r.steps?.[r.stepIndex];
+  return (
+    step?.type === 'wait_anchor' &&
+    step.anchor === 'booking.starts_at' &&
+    r.anchor !== null &&
+    r.anchor.getTime() !== startsAt.getTime()
+  );
 }
 
 /** The trigger id of a run started without an event (see the top of this file). `runs`: those of this booking and workflow. */

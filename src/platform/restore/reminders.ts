@@ -39,6 +39,7 @@ import {
   sendEvidence,
   slotTakenAmong,
   startReminderRun,
+  waitsForOldTime,
 } from '../automation/reminders.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
@@ -68,12 +69,19 @@ import { refuseWorkInFlight } from './moved-source.ts';
 import { holdStay, refuseOtherSource, uniteReadState } from './unite-read.ts';
 import { namingWaits } from './waited.ts';
 
+/** A person, as the send action would take them now. */
+interface Person {
+  usable: boolean;
+  phones: readonly string[];
+  /** the one a message goes to */
+  number: string | null;
+  status: 'active' | 'merged' | 'erased';
+  held: boolean;
+}
+
 /** What the step needs from modules the platform cannot import; the composition root wires it (src/app/restore-reminders.ts). */
 export interface ReminderPorts<OptOut extends { id: string; recordedAt: Date } = never> {
-  contacts(
-    tx: TenantTx,
-    contactIds: readonly string[],
-  ): Promise<ReadonlyMap<string, { usable: boolean; phones: readonly string[] }>>;
+  contacts(tx: TenantTx, contactIds: readonly string[]): Promise<ReadonlyMap<string, Person>>;
   /** the opt-outs in force in the transaction's tenant */
   optOuts(tx: TenantTx): Promise<OptOut[]>;
   takeOverOptOuts(
@@ -98,6 +106,10 @@ export interface SetUpRemindersDeps {
 
 /** Why a reminder is on the call list. The first one that holds, in this order (`no_reminder_workflow` last but the message itself). */
 export type CallReason =
+  /** these three come first: they say whom not to call, or not at the number that is here */
+  | 'person_erased_in_old_clinic'
+  | 'number_changed_in_old_clinic'
+  | 'person_changed_in_old_clinic'
   | 'left_out'
   | 'changed_in_old_clinic'
   /** another patient has the time by now: cancel the visit and book it again, it cannot be moved */
@@ -107,13 +119,15 @@ export type CallReason =
   | 'unite_not_read'
   | 'contact_not_usable'
   | 'message_waiting'
+  /** the old clinic paused the automation, or switched the message type off, after the export */
+  | 'switched_off_in_old_clinic'
   | 'time_passed'
   | 'run_ended_before'
   | 'cannot_be_set_up'
   | 'no_reminder_workflow'
   | 'no_connection'
   | 'template'
-  /** its Location has no settings row, so the send action cannot tell the visit's time */
+  /** its Location has no settings row (language, holidays, business hours), and the send action stops without one */
   | 'no_location_settings'
   /** a group visit: the others are reminded */
   | 'some_contacts_not_usable'
@@ -166,12 +180,18 @@ interface Visit {
 interface OldVisit {
   id: string;
   live: boolean;
+  locationId: string;
   startsAt: Date;
   fromUnite: boolean;
-  contacts: string;
+  contactIds: string[];
 }
 interface OldClinicFacts {
   visits: Map<string, OldVisit>;
+  /** everybody on those visits, there or here */
+  people: ReadonlyMap<string, Person>;
+  /** the workflows by id, and what each message type covers */
+  active: ReadonlyMap<string, boolean>;
+  covers: Covers;
   evidence: EvidenceOf;
   optOuts: { id: string; recordedAt: Date }[];
   stops: StoppedThread[];
@@ -179,12 +199,17 @@ interface OldClinicFacts {
   exportRequestedAt: Date | null;
 }
 
+type Covers = Awaited<ReturnType<typeof notificationCoverage>>;
+
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 /** Reading and judging a big clinic is a few large statements; the default limit is for a request of the API. */
 const STEP_TIMEOUT = { statementTimeoutMs: 60_000 };
 /** Nothing else may remind these later either, for example a type that is switched on with a backfill. */
 const GIVEN_TO_A_PERSON: readonly string[] = [
+  'person_erased_in_old_clinic',
+  'number_changed_in_old_clinic',
+  'person_changed_in_old_clinic',
   'left_out',
   'changed_in_old_clinic',
   'slot_taken',
@@ -225,12 +250,18 @@ const comingVisits = async (tx: TenantTx, now: Date): Promise<Visit[]> =>
        order by b.starts_at, b.id`.execute(tx.db)
   ).rows.map((v) => ({ ...v, startsAt: new Date(v.startsAt) }));
 
+async function comingIds(tx: TenantTx, now: Date): Promise<{ visits: string[]; people: string[] }> {
+  const visits = (await comingVisits(tx, now)).map((v) => v.id);
+  const attendees = await comingAttendees(tx, visits);
+  return { visits, people: [...attendees.values()].flatMap((a) => a.map((x) => x.contactId)) };
+}
+
 /** Everything the step wants to know from the old clinic. It is closed for good, so this cannot go stale. */
 async function readOldClinic(
   deps: SetUpRemindersDeps,
   source: string,
   target: string,
-  known: readonly string[],
+  known: { visits: readonly string[]; people: readonly string[] },
   exportId: string | null,
 ): Promise<OldClinicFacts> {
   return deps.db.withTenant(
@@ -238,22 +269,28 @@ async function readOldClinic(
     async (tx) => {
       await refuseOtherSource(tx, target);
       const now = deps.clock.now();
-      const visits = await sql<Omit<OldVisit, 'contacts'>>`
-      select b.id, b.status = 'booked' and b.rebooked_booking_id is null as live, b.starts_at as "startsAt",
+      const visits = await sql<Omit<OldVisit, 'contactIds'>>`
+      select b.id, b.location_id as "locationId", b.starts_at as "startsAt",
+             b.status = 'booked' and b.rebooked_booking_id is null as live,
              exists (select 1 from platform.booking_external_link x where x.booking_id = b.id) as "fromUnite"
         from platform.booking b
-       where b.id = any(${[...known]}::uuid[]) or (b.status = 'booked' and b.starts_at > ${now})`.execute(
+       where b.id = any(${[...known.visits]}::uuid[]) or (b.status = 'booked' and b.starts_at > ${now})`.execute(
         tx.db,
       );
       const ids = visits.rows.map((v) => v.id);
       const attendees = await comingAttendees(tx, ids);
+      const there = [...attendees.values()].flatMap((a) => a.map((x) => x.contactId));
+      const workflows = await tx.db.selectFrom('platform.workflow').select(['id', 'status']).execute();
       return {
         visits: new Map(
           visits.rows.map((v) => [
             v.id,
-            { ...v, startsAt: new Date(v.startsAt), contacts: contactsOf(attendees.get(v.id)) },
+            { ...v, startsAt: new Date(v.startsAt), contactIds: contactsOf(attendees.get(v.id)) },
           ]),
         ),
+        people: await deps.ports.contacts(tx, [...there, ...known.people]),
+        active: new Map(workflows.map((w) => [w.id, w.status === 'active'])),
+        covers: await notificationCoverage(tx),
         evidence: await sendEvidence(tx, ids),
         optOuts: await deps.ports.optOuts(tx),
         stops: await stoppedThreads(tx),
@@ -384,11 +421,28 @@ async function noteSentThere(
     });
 }
 
-const contactsOf = (attendees: readonly { contactId: string }[] = []): string =>
-  attendees
-    .map((a) => a.contactId)
-    .sort()
-    .join();
+const contactsOf = (attendees: readonly { contactId: string }[] = []): string[] =>
+  attendees.map((a) => a.contactId).sort();
+
+/**
+ * What happened to the people of a visit in the old clinic after the export. The erased one goes first: nobody may be contacted.
+ * A number that is another one there may belong to somebody else by now. Opt-outs are not asked: they were taken over.
+ */
+function changedPerson(
+  old: OldClinicFacts,
+  was: OldVisit | undefined,
+  hereIds: readonly string[],
+  here: ReadonlyMap<string, Person>,
+): CallReason | null {
+  const there = [...new Set([...hereIds, ...(was?.contactIds ?? [])])].map((id) => old.people.get(id));
+  if (there.some((p) => p?.status === 'erased')) return 'person_erased_in_old_clinic';
+  const both = hereIds.flatMap((id) => {
+    const [a, b] = [old.people.get(id), here.get(id)];
+    return a && b ? [[a, b] as const] : [];
+  });
+  if (both.some(([a, b]) => a.status !== b.status || a.held !== b.held)) return 'person_changed_in_old_clinic';
+  return both.some(([a, b]) => a.number !== b.number) ? 'number_changed_in_old_clinic' : null;
+}
 
 export function setUpReminders(
   deps: SetUpRemindersDeps,
@@ -408,12 +462,12 @@ export function setUpReminders(
       return {
         stay,
         exportId: t.last_restore_export,
-        ids: (await comingVisits(tx, clock.now())).map((v) => v.id),
+        ...(await comingIds(tx, clock.now())),
       };
     });
     // a tenant that was moved into keeps the name of its source for good: only one that was never opened since is still that target
     const source = (await moveBeingOpened(db, i.tenantId))?.source ?? null;
-    const old = source ? await readOldClinic(deps, source, i.tenantId, first.ids, first.exportId) : null;
+    const old = source ? await readOldClinic(deps, source, i.tenantId, first, first.exportId) : null;
     try {
       return await db.withTenant(
         i.tenantId,
@@ -523,7 +577,13 @@ async function decide(
     const changed =
       old !== null &&
       !(v.fromUnite && read?.get(v.locationId)?.outcome === 'complete') &&
-      (!was?.live || was.startsAt.getTime() !== v.startsAt.getTime() || was.contacts !== contactsOf(people));
+      (!was?.live ||
+        was.startsAt.getTime() !== v.startsAt.getTime() ||
+        was.locationId !== v.locationId ||
+        was.contactIds.join() !== contactsOf(people).join());
+    // also for a visit Unite was read for: Unite does not know who was erased or changed in the CRM
+    const person = old && changedPerson(old, was, contactsOf(people), contacts);
+    if (person) say('call', person);
     const whole = leftOut.has(v.id)
       ? 'left_out'
       : changed
@@ -531,15 +591,17 @@ async function decide(
         : taken.has(v.id)
           ? 'slot_taken'
           : null;
-    if (whole) {
-      say('call', whole);
+    if (whole && person !== 'person_erased_in_old_clinic') say('call', whole);
+    if (whole || person) {
       endAll();
       continue;
     }
 
     const usable = people.filter((a) => contacts.get(a.contactId)?.usable);
-    const wrote = people.flatMap((a) =>
-      (contacts.get(a.contactId)?.phones ?? []).flatMap((p) => waitingOf.get(p) ?? []),
+    const wrote = people.flatMap(({ contactId: id }) =>
+      [...new Set([...(contacts.get(id)?.phones ?? []), ...(old?.people.get(id)?.phones ?? [])])].flatMap(
+        (p) => waitingOf.get(p) ?? [],
+      ),
     );
     /** what keeps every reminder of the visit back, once it is known that it was not sent */
     const kept: CallReason | null = v.itemOpen
@@ -573,8 +635,8 @@ async function decide(
     ) => mine.push({ bookingId: v.id, startsAt: v.startsAt, workflowId, stepId, group, reason });
 
     for (const w of workflows) {
-      const covered = (s: ReminderStep) => {
-        const c = w.systemType === null ? null : (covers.get(w.systemType) ?? 'off');
+      const coveredBy = (by: Covers, s: ReminderStep) => {
+        const c = w.systemType === null ? null : (by.get(w.systemType) ?? 'off');
         if (c === null) return true;
         return (
           c !== 'off' &&
@@ -582,6 +644,13 @@ async function decide(
           (c.locationIds.length === 0 || c.locationIds.includes(v.locationId))
         );
       };
+      const covered = (s: ReminderStep) => coveredBy(covers, s);
+      /** why this reminder is kept back; a workflow the old clinic does not have was made here */
+      const keptBack = (s: ReminderStep | null): CallReason | null =>
+        kept ??
+        (old?.active.get(w.id) === false || (s && old?.active.has(w.id) && !coveredBy(old.covers, s))
+          ? 'switched_off_in_old_clinic'
+          : null);
       const own = myRuns.filter((r) => r.workflowId === w.id);
       const waiting = own.find((r) => r.state === 'waiting' && !toEnd.has(r.id));
       const starts: NewReminderRun[] = [];
@@ -596,11 +665,12 @@ async function decide(
         for (const s of shape.steps.filter(covered)) {
           const ahead = r !== undefined && r.stepIndex <= s.waitIndex + 1;
           const sent = told(w.id, s, w.steps);
-          if (sent || kept) {
-            // a run waiting for something that went out already, or for a visit somebody must look at first
-            if (ahead && (sent || kept === 'unite_not_read' || kept === 'message_waiting')) return 'end_run';
+          const back = keptBack(s);
+          if (sent || back) {
+            // a run waiting for something that went out already, or that a person takes over: the patient is not told twice
+            if (ahead) return 'end_run';
             if (sent === 'already_sent') line('nothing', sent, s.stepId);
-            else line('call', (sent ?? kept) as CallReason, s.stepId);
+            else line('call', (sent ?? back) as CallReason, s.stepId);
             continue;
           }
           if (dueOf(v.startsAt, s.offsetMs) <= now) line('call', 'time_passed', s.stepId);
@@ -616,7 +686,9 @@ async function decide(
         }
         // it sends before the visit in a shape of its own: only a run that is still waiting can go on
         if (shape.steps.length === 0) {
-          if (kept) line('call', kept, null);
+          const back = keptBack(null);
+          if (back && r) return 'end_run';
+          if (back) line('call', back, null);
           else if (r && shape.other) line('nothing', 'already_waiting', null);
           else line('call', 'cannot_be_set_up', null);
         }
@@ -646,7 +718,7 @@ async function decide(
           });
         return out;
       };
-      let judged = await judgeWith(waiting);
+      let judged = waiting && waitsForOldTime(waiting, v.startsAt) ? 'end_run' : await judgeWith(waiting);
       if (judged === 'end_run') {
         toEnd.add((waiting as BookingRun).id);
         judged = await judgeWith(undefined);
@@ -669,9 +741,12 @@ async function decide(
       const gone = all.filter((w) => !workflows.includes(w));
       if (gone.some((w) => w.shape.steps.some((s) => told(w.id, s, w.steps) === 'already_sent')))
         add('nothing', 'already_sent', null, null);
-      else add('call', kept ?? 'no_reminder_workflow', null, null);
+      else {
+        add('call', kept ?? 'no_reminder_workflow', null, null);
+        endAll();
+      }
     }
-    if (kept === 'unite_not_read' || kept === 'message_waiting') endAll();
+    if (kept) endAll();
     if (mine.some((l) => l.reason === 'message_waiting')) for (const m of wrote) tied.add(m.id);
     if (usable.length < people.length && mine.some((l) => ['set_up', 'already_waiting'].includes(l.reason)))
       add('call', 'some_contacts_not_usable', null, null);
@@ -697,7 +772,7 @@ async function decide(
           workflowId: null,
           stepId: null,
           group: 'call',
-          reason: 'only_in_old_clinic',
+          reason: changedPerson(old, o, [], contacts) ?? 'only_in_old_clinic',
         });
     lines.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || (a.bookingId < b.bookingId ? -1 : 1));
   }
@@ -716,7 +791,12 @@ async function decide(
     tx,
     { at: now, operator: i.operator, ticket: i.ticket, correlationId },
     basis,
-    { left_out: [...leftOut].filter((id) => ids.includes(id)), by_hand: [...byHand] },
+    {
+      left_out: [...leftOut].filter((id) => ids.includes(id)),
+      by_hand: [...byHand],
+      messages_on_list: [...tied].sort(),
+      messages_accepted: untied,
+    },
     {
       n_set_up: count('set_up'),
       n_call: count('call'),
