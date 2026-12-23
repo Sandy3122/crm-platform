@@ -1,16 +1,20 @@
-// What one service client is and what can be done with it, at the top of its page (M12-25b): its id, its key, its roles,
-// and the two actions that remove access: end the old key now, and disable the client. Neither asks for a second factor
-// (removing access must be quick).
-import { Ban, KeyRound } from 'lucide-react';
+// What one service client is and what can be done with it, at the top of its page (M12-25b, M12-25c): its id, its key, its roles;
+// "New key" and "Change roles" (each in a sheet that says first what it does, and each needs a second factor verified in the
+// last 10 minutes); and the two actions that remove access: end the old key now, and disable the client. Those two ask for no
+// second factor (removing access must be quick).
+import { Ban, KeyRound, Replace, ShieldCheck } from 'lucide-react';
 import { type Ref, useState } from 'react';
 import { RecordSection } from '@/components/patterns/record-page';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { ConfirmDialog } from '@/records/confirm-dialog';
+import { FormSheet } from '@/records/form-sheet';
 import { useLocationsQuery } from '@/records/lookups';
 import { t } from '@/records/t';
 import { disable, endOverlap, useClientWrite, useGrants } from './clients-data';
-import { type Client, keyState } from './clients-rules';
+import { NewKeyForm } from './clients-key';
+import { RolesForm } from './clients-roles';
+import { type Client, isolate, keyState } from './clients-rules';
 import { CopyValue, Fact, Note, QUIET } from './webhooks-parts';
 import { when } from './webhooks-words';
 
@@ -18,6 +22,7 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
   const grants = useGrants(client.id);
   const locations = useLocationsQuery();
   const [asking, setAsking] = useState<'overlap' | 'disable' | null>(null);
+  const [sheet, setSheet] = useState<'key' | 'roles' | null>(null);
   const overlapWrite = useClientWrite<object, Client>({ client, send: (_b, h) => endOverlap(client, h) });
   const disableWrite = useClientWrite<object, Client>({ client, send: (_b, h) => disable(client, h) });
   const heading = () => (headingRef && 'current' in headingRef ? headingRef.current : null);
@@ -33,6 +38,20 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
   return (
     <RecordSection title={t('settings.clients.section', 'Client')} stacked>
       <div className="flex flex-wrap gap-2">
+        {keys === 'one' ? (
+          <Button variant="outline" onPress={() => setSheet('key')}>
+            <Icon icon={Replace} name="Replace" className="size-4" />
+            {t('settings.clients.newKey.open', 'New key')}
+          </Button>
+        ) : null}
+        {active && grants.status === 'success' ? (
+          <Button variant="outline" onPress={() => setSheet('roles')}>
+            <Icon icon={ShieldCheck} name="ShieldCheck" className="size-4" />
+            {grants.data.length === 0
+              ? t('settings.clients.role.give', 'Give role')
+              : t('settings.clients.roles.open', 'Change roles')}
+          </Button>
+        ) : null}
         {keys === 'overlap' ? (
           <Button variant="outline" onPress={() => setAsking('overlap')}>
             <Icon icon={KeyRound} name="KeyRound" className="size-4" />
@@ -90,12 +109,12 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
           {keys === 'overlap'
             ? t(
                 'settings.clients.key.overlap',
-                'The old key still works until {time}, then never again. Stop it now if it may have been shared.',
-                { time: when(client.previous_key_expires_at) },
+                'The old key still works until {time}, then never again. Stop it now if it may have been shared. To register another new key, stop the old one first.',
+                { time: isolate(when(client.previous_key_expires_at)) },
               )
             : t(
                 'settings.clients.key.one',
-                'This client has one key. It works until you disable the client. For a new key or another role, ask your platform operator: it is done together with your administrator, and the client keeps its id and its webhooks.',
+                'This client has one key. It works until you disable the client, or until you register a new key and the old key’s 24 hours are over. The client keeps its id and its webhooks.',
               )}
         </p>
       )}
@@ -104,11 +123,35 @@ export function ClientPanel({ client, headingRef }: { client: Client; headingRef
           <p>
             {t(
               'settings.clients.noRole.body',
-              'This client has no access until it has a role: whatever it asks, the answer is no. Ask your platform operator to give it one, together with your administrator.',
+              'This client has no access until it has a role: whatever it asks, the answer is no. Press “Give role” to choose one.',
             )}
           </p>
         </Note>
       ) : null}
+      <FormSheet
+        open={sheet === 'key'}
+        onClose={() => setSheet(null)}
+        title={t('settings.clients.newKey.title', 'New key for {name}', { name: client.name })}
+        description={t(
+          'settings.clients.newKey.description',
+          'Register the partner’s new public key. Nothing secret is sent or kept here.',
+        )}
+        fields={2}
+      >
+        <NewKeyForm client={client} onClose={() => setSheet(null)} />
+      </FormSheet>
+      <FormSheet
+        open={sheet === 'roles'}
+        onClose={() => setSheet(null)}
+        title={t('settings.clients.roles.title', 'Roles of {name}', { name: client.name })}
+        description={t(
+          'settings.clients.roles.description',
+          'What this client may do, and where. The change takes effect at its next request.',
+        )}
+        fields={4}
+      >
+        <RolesForm client={client} onClose={() => setSheet(null)} />
+      </FormSheet>
       <ConfirmDialog
         open={asking === 'overlap'}
         onClose={close}
