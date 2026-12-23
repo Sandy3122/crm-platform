@@ -12,7 +12,8 @@ import {
   widens,
 } from './clients-rules';
 
-const ec = { kty: 'EC', crv: 'P-256', x: 'aaaa', y: 'bbbb' };
+const b64 = (c: string, n: number) => c.repeat(n);
+const ec = { kty: 'EC', crv: 'P-256', x: b64('a', 43), y: b64('b', 43) };
 const role = (name: string, over: Partial<Role> = {}): Role => ({
   id: name,
   name,
@@ -30,21 +31,28 @@ const body = 'c3ludGhldGljLW1hcmtlcg==';
 const pemPrivate = (label: string) => `${begin(label)}\n${body}\n`;
 
 describe('the pasted key', () => {
-  it('accepts one public key and sends only its public members', () => {
+  it('accepts one public key and sends only its required public members: no kid, alg, use or anything else', () => {
     expect(checkKey(JSON.stringify(ec))).toEqual({ ok: true, jwk: ec });
-    expect(
-      checkKey(JSON.stringify({ ...ec, kid: 'k1', alg: 'ES256', use: 'sig', note: 'dropped', ext: true })),
-    ).toEqual({
+    expect(checkKey(JSON.stringify({ ...ec, kid: 'k1', alg: 'ES256', use: 'sig', note: 'dropped', ext: true }))).toEqual({
       ok: true,
-      jwk: { ...ec, kid: 'k1', alg: 'ES256', use: 'sig' },
+      jwk: ec,
     });
-    expect(checkKey(JSON.stringify({ kty: 'OKP', crv: 'Ed25519', x: 'aaaa' }))).toEqual({
-      ok: true,
-      jwk: { kty: 'OKP', crv: 'Ed25519', x: 'aaaa' },
-    });
-    expect(checkKey(JSON.stringify({ kty: 'RSA', n: 'aaaa', e: 'AQAB' })).ok).toBe(true);
+    const okp = { kty: 'OKP', crv: 'Ed25519', x: b64('a', 43) };
+    expect(checkKey(JSON.stringify(okp))).toEqual({ ok: true, jwk: okp });
+    const rsa = { kty: 'RSA', n: b64('a', 342), e: 'AQAB' };
+    expect(checkKey(JSON.stringify({ ...rsa, kid: 'x' }))).toEqual({ ok: true, jwk: rsa });
   });
-  it.each(['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k'])('refuses a key with the private member %s', (m) => {
+  it('refuses a member of the wrong size or alphabet, so that nothing else can leave the page in it', () => {
+    const bad = (over: object) => checkKey(JSON.stringify({ ...ec, ...over }));
+    expect(bad({ x: b64('a', 42) })).toEqual({ ok: false, why: 'json' });
+    expect(bad({ y: b64('a', 200) })).toEqual({ ok: false, why: 'json' });
+    expect(bad({ x: `${b64('a', 42)}=` })).toEqual({ ok: false, why: 'json' });
+    expect(bad({ x: 'a secret sentence of the right length, 43 chars' })).toEqual({ ok: false, why: 'json' });
+    expect(bad({ crv: 'P-384' })).toEqual({ ok: false, why: 'type' });
+    expect(checkKey(JSON.stringify({ kty: 'RSA', n: b64('a', 100), e: 'AQAB' }))).toEqual({ ok: false, why: 'json' });
+    expect(checkKey(JSON.stringify({ kty: 'OKP', crv: 'Ed448', x: b64('a', 76) }))).toEqual({ ok: false, why: 'type' });
+  });
+  it.each(['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k', 'r', 't'])('refuses a key with the private member %s', (m) => {
     expect(checkKey(JSON.stringify({ ...ec, [m]: 'x' }))).toEqual({ ok: false, why: 'private' });
   });
   it.each(['RSA', 'EC', 'OPENSSH', 'ENCRYPTED', '', 'DSA', 'PGP'])(
@@ -54,6 +62,24 @@ describe('the pasted key', () => {
       expect(checkKey(`${JSON.stringify(ec)}\n${pemPrivate(label)}`)).toEqual({ ok: false, why: 'private' });
     },
   );
+  it('refuses odd spacing, SSH2, a lone END line and a partial paste', () => {
+    const dashes = (n: number) => '-'.repeat(n);
+    const forms = [
+      `${dashes(5)}BEGIN  RSA  PRIVATE  KEY${dashes(5)}`,
+      `${dashes(5)} BEGIN PRIVATE KEY ${dashes(5)}`,
+      `${dashes(4)} BEGIN SSH2 ENCRYPTED PRIVATE KEY ${dashes(4)}\n${body}`,
+      `${body}\n${dashes(5)}END RSA PRIVATE KEY${dashes(5)}`,
+      `${dashes(5)}END OPENSSH PRIVATE KEY${dashes(5)}`,
+      `${dashes(5)}BEGIN\tEC\tPRIVATE\tKEY${dashes(5)}`,
+    ];
+    for (const text of forms) expect(checkKey(text), text).toEqual({ ok: false, why: 'private' });
+  });
+  it('does not crash on absurd nesting: a private member at the bottom is found, anything else is not a key', () => {
+    const deep = (inner: string) => '['.repeat(20000) + inner + ']'.repeat(20000);
+    expect(checkKey(deep('{"x":1}')).ok).toBe(false);
+    expect(checkKey(deep(`{"${'d'}":1}`))).toEqual({ ok: false, why: 'private' });
+    expect(checkKey('['.repeat(2_000_000)).ok).toBe(false);
+  });
   it('refuses a PuTTY private key file', () => {
     expect(checkKey(`PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\n`)).toEqual({
       ok: false,
