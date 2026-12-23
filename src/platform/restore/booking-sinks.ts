@@ -40,6 +40,26 @@ const LINKS = 'visit_resources';
 const SLOTS = 'visit_slots';
 
 const exported = (ctx: LoadCtx, entity: string): readonly Row[] => ctx.exportRows.get(entity) ?? [];
+
+/** The rows of an exported entity by the value of a column. Made once per file: every batch asks, and a clinic has many visits. */
+const indexes = new WeakMap<readonly Row[], Map<string, Map<string, Row[]>>>();
+function exportedWith(ctx: LoadCtx, entity: string, column: string, values: ReadonlySet<string>): Row[] {
+  const rows = exported(ctx, entity);
+  const known = indexes.get(rows) ?? new Map<string, Map<string, Row[]>>();
+  indexes.set(rows, known);
+  let index = known.get(column);
+  if (!index) {
+    index = new Map();
+    for (const row of rows) {
+      const value = String(row[column]);
+      const same = index.get(value);
+      if (same) same.push(row);
+      else index.set(value, [row]);
+    }
+    known.set(column, index);
+  }
+  return [...values].flatMap((v) => index.get(v) ?? []);
+}
 const NOTHING: LoadResult = { eligible: 0, inserted: 0, present: 0, changed: [] };
 const listed = (code: string, ids: string[]): Record<string, RestoreAttention> =>
   ids.length > 0 ? { [code]: { count: ids.length, ids: [...new Set(ids)] } } : {};
@@ -88,17 +108,14 @@ async function withoutErasedText(
   ctx: LoadCtx,
 ): Promise<ExportedSlot[]> {
   const bookings = new Set(
-    slots.filter((s) => s.overbook_reason !== null).map((s) => bookingOf.get(s.booking_resource_id)),
+    slots.filter((s) => s.overbook_reason !== null).map((s) => String(bookingOf.get(s.booking_resource_id))),
   );
   if (bookings.size === 0) return [...slots];
   const live = await sql<{ booking_id: string; contact_id: string }>`
     select booking_id, contact_id from platform.booking_attendee
      where booking_id = any(${[...bookings]}::uuid[])`.execute(tx.db);
   const people = new Map<unknown, string[]>();
-  for (const a of [
-    ...live.rows,
-    ...exported(ctx, 'booking_attendees').filter((x) => bookings.has(String(x.booking_id))),
-  ])
+  for (const a of [...live.rows, ...exportedWith(ctx, 'booking_attendees', 'booking_id', bookings)])
     people.set(a.booking_id, [...(people.get(a.booking_id) ?? []), String(a.contact_id)]);
   const erased = await erasedRootsAmong(tx, [...new Set([...people.values()].flat())]);
   return slots.map((s) => {
@@ -110,7 +127,7 @@ async function withoutErasedText(
 
 /** Writes the exported slots of these links, where the link is in the target and has none. */
 async function writeSlots(tx: TenantTx, linkIds: ReadonlySet<string>, ctx: LoadCtx): Promise<void> {
-  const wanted = exported(ctx, SLOTS).filter((s) => linkIds.has(String(s.booking_resource_id)));
+  const wanted = exportedWith(ctx, SLOTS, 'booking_resource_id', linkIds);
   if (wanted.length === 0) return;
   const links = await sql<{ id: string; resource_id: string; booking_id: string }>`
     select id, resource_id, booking_id from platform.booking_resource
@@ -134,9 +151,7 @@ async function writeSlots(tx: TenantTx, linkIds: ReadonlySet<string>, ctx: LoadC
 /** The version each of these bookings had in the export. */
 function exportedVersions(ctx: LoadCtx, bookingIds: ReadonlySet<string>): Map<string, number> {
   return new Map(
-    exported(ctx, 'bookings')
-      .filter((b) => bookingIds.has(String(b.id)))
-      .map((b) => [String(b.id), Number(b.version)]),
+    exportedWith(ctx, 'bookings', 'id', bookingIds).map((b) => [String(b.id), Number(b.version)]),
   );
 }
 
@@ -168,12 +183,7 @@ const visitResourceSink: RestoreSink = {
   columns: linkWriter.columns as readonly string[],
   into: { column: 'booking_id', entity: 'bookings' },
   async loadInto(tx, bookingIds, ctx) {
-    const ours = new Set(bookingIds);
-    await linkWriter.load(
-      tx,
-      exported(ctx, LINKS).filter((l) => ours.has(String(l.booking_id))),
-      ctx,
-    );
+    await linkWriter.load(tx, exportedWith(ctx, LINKS, 'booking_id', new Set(bookingIds)), ctx);
   },
   async load(tx, rows, ctx) {
     if (rows.length === 0) return NOTHING;
@@ -237,8 +247,7 @@ const visitSlotSink: RestoreSink = {
   // the slot names its booking through the link; the links of the same bookings are written just before (order of the names)
   into: { column: 'booking_resource_id', entity: 'bookings' },
   async loadInto(tx, bookingIds, ctx) {
-    const ours = new Set(bookingIds);
-    const links = exported(ctx, LINKS).filter((l) => ours.has(String(l.booking_id)));
+    const links = exportedWith(ctx, LINKS, 'booking_id', new Set(bookingIds));
     await writeSlots(tx, new Set(links.map((l) => String(l.id))), ctx);
   },
   async load(tx, rows, ctx) {
@@ -270,6 +279,58 @@ const visitSlotSink: RestoreSink = {
     };
   },
 };
+
+/**
+ * The doctors, rooms and chairs. One whose type is not here stays out: an export of format 1 to 4 holds no types. The files are
+ * read one after the other (this one first), so a type that is gone by then would do the same. Listed, never in silence.
+ */
+export const listingLostTypes = (base: RestoreSink): RestoreSink => ({
+  ...base,
+  async load(tx, rows, ctx) {
+    const loaded = await base.load(tx, rows, ctx);
+    const typed = rows.filter((r) => typeof r.resource_type_id === 'string');
+    if (typed.length === 0) return loaded;
+    const r = await sql<{ id: string }>`
+      select r.id from jsonb_populate_recordset(null::platform.bookable_resource, ${JSON.stringify(typed)}::jsonb) r
+       where not exists (select 1 from platform.resource_type p where p.id = r.resource_type_id)
+         and not exists (select 1 from platform.bookable_resource h where h.id = r.id)
+       order by 1`.execute(tx.db);
+    const lost = listed(
+      'resource_type_missing',
+      r.rows.map((x) => x.id),
+    );
+    return { ...loaded, attention: { ...loaded.attention, ...lost } };
+  },
+});
+
+/**
+ * The visits. An export of format 1 to 4 holds no slots, so a visit it brings back has none and its time looks free: listed. Not
+ * a visit that Unite runs and that still has its doctor: those never have a slot here.
+ */
+export const listingWithoutSlot = (base: RestoreSink): RestoreSink => ({
+  ...base,
+  async load(tx, rows, ctx) {
+    const loaded = await base.load(tx, rows, ctx);
+    if (rows.length === 0 || ctx.exportRows.has(SLOTS)) return loaded;
+    const ids = new Set(rows.map((r) => String(r.id)));
+    const unite = exportedWith(ctx, 'booking_external_links', 'booking_id', ids).map((l) => l.booking_id);
+    const r = await sql<{ id: string }>`
+      select b.id from platform.booking b
+       where b.id = any(${[...ids]}::uuid[]) and b.status = 'booked' and b.ends_at > ${ctx.now}
+         and not exists (select 1 from platform.booking_resource l
+                           join platform.resource_occupancy o on o.booking_resource_id = l.id and o.active
+                          where l.booking_id = b.id)
+         and not (exists (select 1 from platform.booking_resource l where l.booking_id = b.id)
+                  and (b.id = any(${unite}::uuid[])
+                       or exists (select 1 from platform.booking_external_link x where x.booking_id = b.id)))
+       order by 1`.execute(tx.db);
+    const without = listed(
+      'visit_without_slot',
+      r.rows.map((x) => x.id),
+    );
+    return { ...loaded, attention: { ...loaded.attention, ...without } };
+  },
+});
 
 export const bookingDetailSinks: readonly RestoreSink[] = [
   // before the doctors, rooms and chairs (stage 1), which name their type

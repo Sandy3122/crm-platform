@@ -8,7 +8,7 @@ import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { platformExportSources } from '../export/sources.ts';
 import { isUuid } from '../ids.ts';
-import { bookingDetailSinks } from './booking-sinks.ts';
+import { bookingDetailSinks, listingLostTypes, listingWithoutSlot } from './booking-sinks.ts';
 import {
   type LoadCtx,
   type NotRestoredReason,
@@ -318,36 +318,40 @@ export const platformRestoreSinks: readonly RestoreSink[] = [
   // booking setup: configuration with a natural key (a service's name; a Resource's name in its Location), so a clash
   // with the target's own is left out like a role's
   tableSink(src('booking_services'), { stage: 0, skipAnyConflict: true, feed: 'booking_service' }),
-  tableSink(src('bookable_resources'), {
-    stage: 1,
-    skipAnyConflict: true,
-    requires: [
-      { column: 'location_id', table: LOCATION },
-      { column: 'resource_type_id', table: 'platform.resource_type' },
-      { column: 'membership_id', table: MEMBERSHIP },
-    ],
-    // the doctor's Membership of the source tenant means nothing in the new one: linked again there
-    clearOnMove: ['membership_id'],
-    feed: 'bookable_resource',
-  }),
-  tableSink(src('bookings'), {
-    stage: 2,
-    requires: [
-      { column: 'location_id', table: LOCATION },
-      { column: 'service_id', table: 'platform.booking_service' },
-    ],
-    selfRef: 'rebooked_booking_id',
-    feed: 'booking',
-    // re-audit of M11-13: a booking whose exported attendees are ALL erased people has nothing left to restore (its
-    // attendee rows stay out): it stays out too and the people are counted (a group booking with others comes back)
-    erasedVia: {
-      column: 'id',
-      entity: 'booking_attendees',
-      parentColumn: 'booking_id',
-      personColumn: 'contact_id',
-      when: 'all',
-    },
-  }),
+  listingLostTypes(
+    tableSink(src('bookable_resources'), {
+      stage: 1,
+      skipAnyConflict: true,
+      requires: [
+        { column: 'location_id', table: LOCATION },
+        { column: 'resource_type_id', table: 'platform.resource_type' },
+        { column: 'membership_id', table: MEMBERSHIP },
+      ],
+      // the doctor's Membership of the source tenant means nothing in the new one: linked again there
+      clearOnMove: ['membership_id'],
+      feed: 'bookable_resource',
+    }),
+  ),
+  listingWithoutSlot(
+    tableSink(src('bookings'), {
+      stage: 2,
+      requires: [
+        { column: 'location_id', table: LOCATION },
+        { column: 'service_id', table: 'platform.booking_service' },
+      ],
+      selfRef: 'rebooked_booking_id',
+      feed: 'booking',
+      // re-audit of M11-13: a booking whose exported attendees are ALL erased people has nothing left to restore (its
+      // attendee rows stay out): it stays out too and the people are counted (a group booking with others comes back)
+      erasedVia: {
+        column: 'id',
+        entity: 'booking_attendees',
+        parentColumn: 'booking_id',
+        personColumn: 'contact_id',
+        when: 'all',
+      },
+    }),
+  ),
   tableSink(src('booking_attendees'), {
     stage: 3,
     erasedRefs: ['contact_id'],

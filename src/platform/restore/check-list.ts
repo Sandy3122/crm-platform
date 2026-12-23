@@ -35,6 +35,10 @@ const WHAT: Readonly<Record<string, string>> = {
     'restored visits whose time had been given to another visit when they were put back: the doctor, room or chair can have two at that time, and the calendar does not show it. The visit cannot be given another time: call the patient, then cancel it and book it again at a free time (booking ids)',
   booking_slot_not_restored:
     'coming visits whose doctor, room or time slot is missing or does not fit the time of the visit, for example because the visit was changed after the export, or the doctor or room is not here. Somebody else can be booked at that time: check each one in the calendar (booking ids)',
+  resource_type_missing:
+    'doctors, rooms or chairs that are NOT here, because the export does not hold their type (an export of format 1 to 4 holds no types). Add each one again (ids of the doctors, rooms or chairs)',
+  visit_without_slot:
+    'coming visits without a time slot, because this export is older than format 5 and holds none. Somebody else can be booked at that time: work through them before the clinic takes bookings. Call the patient, then cancel the visit and book it again with its doctor (booking ids)',
   schedule_changed_since:
     'opening hours, working hours, breaks, days off, closures, booking rules or service choices of the export that are NOT here: something about that Location, doctor, room or service was changed after the export, or they do not fit what is here now. Compare them with the clinic (ids of the Location, doctor, room or service)',
   parameter_differs:
