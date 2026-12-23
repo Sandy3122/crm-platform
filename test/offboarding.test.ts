@@ -779,7 +779,7 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
     expect(ids.rows.length).toBe(2);
     // M12-09: the next command removes the sign-ins nobody else uses; now no row at all names the clinic but the kept ones
     const signIns = await removeUnusedIdentities(t.db, { tenantId: A, ...OPS, clock });
-    expect(signIns).toMatchObject({ inUse: 0, notEmail: 0 });
+    expect(signIns).toMatchObject({ memberElsewhere: 0, busy: 0, notEmail: 0 });
     const left = await root.query('select id from iam.identity where id = any($1)', [
       [onlyA.identityId, shared.identityId],
     ]);

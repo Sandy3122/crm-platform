@@ -123,7 +123,7 @@ describe('who is removed and who is kept', () => {
     expect((await rowsOf(only)).identity).toBe(1); // the dry run changed nothing
     expect(await events(A.id)).toEqual([]);
 
-    const counts = { removed: 2, otherClinic: 1, inUse: 0, notEmail: 0 };
+    const counts = { removed: 2, otherClinic: 1, memberElsewhere: 0, busy: 0, notEmail: 0 };
     expect(await run(A.id)).toEqual({ candidates: 3, ...counts });
     expect(await rowsOf(only)).toEqual({});
     expect(await rowsOf(orphan)).toEqual({});
@@ -141,13 +141,13 @@ describe('who is removed and who is kept', () => {
       { action: 'offboarding.identity_removal_started', data: { candidates: 3 } },
       {
         action: 'offboarding.identities_removed',
-        data: { removed: 2, other_clinic: 1, in_use: 0, not_email: 0 },
+        data: { removed: 2, other_clinic: 1, member_elsewhere: 0, busy: 0, not_email: 0 },
       },
     ]);
     // the last clinic goes too: now nobody uses the sign-in
     await bury(B.id);
     clock.advance(11 * 60_000);
-    expect(await run(B.id)).toMatchObject({ removed: 1, inUse: 0 });
+    expect(await run(B.id)).toMatchObject({ removed: 1, busy: 0 });
     expect(await rowsOf(both)).toEqual({});
   });
 
@@ -190,11 +190,11 @@ describe('who is removed and who is kept', () => {
     const before = Object.fromEntries(
       await Promise.all(Object.entries(people).map(async ([k, id]) => [k, await rowsOf(id)])),
     );
-    expect(await run(A.id)).toMatchObject({ candidates: 5, removed: 0, inUse: 5 });
+    expect(await run(A.id)).toMatchObject({ candidates: 5, removed: 0, memberElsewhere: 4, busy: 1 });
     for (const [k, id] of Object.entries(people)) expect(await rowsOf(id), k).toEqual(before[k]);
     // once the code is past its end, that one person goes; the four others never do
     clock.advance(11 * 60_000);
-    expect(await run(A.id)).toMatchObject({ candidates: 5, removed: 1, inUse: 4 });
+    expect(await run(A.id)).toMatchObject({ candidates: 5, removed: 1, memberElsewhere: 4, busy: 0 });
     expect(await rowsOf(people.code)).toEqual({});
   });
 
@@ -280,7 +280,7 @@ describe('invited at the same moment', () => {
     const pid = (await invite.query('select pg_backend_pid() as pid')).rows[0].pid;
     expect(await blockedBy(pid)).toBe(true);
     await invite.query('commit');
-    expect(await removal).toMatchObject({ removed: 0, inUse: 1 });
+    expect(await removal).toMatchObject({ removed: 0, busy: 1 });
     // between the invite's two transactions there is no Membership yet: the link alone keeps the person
     expect(await run(A.id)).toMatchObject({ removed: 0, otherClinic: 1 });
     await t.db.withTenant(B.id, (tx) => joinTenant(tx, id));
@@ -358,6 +358,23 @@ describe('the role crm_identity_remover, by direct SQL', () => {
     expect(await as(A.id, 'select email_hash from iam.identity_email')).toBe('42501');
     expect(await as(A.id, `update iam.identity set issuer = 'crm-local' where id = $1`, [op])).toBe('42501');
     expect(await as(A.id, 'select id from platform.tenant')).toBe(1); // only the clinic in its context
+  });
+
+  it('only the address, second factors and passkey challenges go with the identity; the other foreign keys stop the delete', async () => {
+    const r = await root.query(
+      `select conrelid::regclass::text as t, confdeltype as on_delete from pg_constraint
+        where contype = 'f' and confrelid = 'iam.identity'::regclass order by 1`,
+    );
+    // c = cascade, a = no action. A new table that names an identity must be put on one side here
+    expect(Object.fromEntries(r.rows.map((x) => [x.t, x.on_delete]))).toEqual({
+      'iam.identity_credential': 'c',
+      'iam.identity_email': 'c',
+      'iam.webauthn_challenge': 'c',
+      'iam.identity_tenant': 'a',
+      'iam.login_challenge': 'a',
+      'iam.membership': 'a',
+      'iam.operator_access_request': 'a',
+    });
   });
 
   it('the release gate passes, and reports every right more and every right less', async () => {
