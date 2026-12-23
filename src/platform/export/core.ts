@@ -38,10 +38,10 @@ export const EXPORT_PERMISSIONS: readonly string[] = [
   'revenue.view',
 ];
 export const EXPORT_FORMAT = 'crm-tenant-export';
-/** 2 (M12-03): more entity types than 1. The files themselves did not change. */
-export const EXPORT_FORMAT_VERSION = 2;
+/** 2 (M12-03) and 3 (M12-04): more entity types than the one before. The files themselves did not change. */
+export const EXPORT_FORMAT_VERSION = 3;
 /** what a restore reads; it reports the entity types an older export does not hold */
-export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2];
+export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3];
 export const MANIFEST_NAME = 'manifest.json';
 /** the files helper prefix of one export (the tenant is the helper's own argument) */
 export const exportPrefix = (exportId: string): string => `exports/${exportId}/`;
