@@ -25,7 +25,7 @@ import { wakeSenders } from './fan-out.ts';
 import { WEBHOOK_KEY_OVERLAP_MS, type WebhookScheme } from './keys.ts';
 import type { WebhookSubscription } from './subscriptions.ts';
 import { WEBHOOK_KEY_SWEEP_KIND } from './sweep.ts';
-import { nextTurnAt } from './turn.ts';
+import { nextTurnAt, startAgain } from './turn.ts';
 
 /** How long a key that was made may wait for its endpoint to be saved. */
 export const WEBHOOK_KEY_RESERVED_MS = 3_600_000;
@@ -361,7 +361,10 @@ async function written(
 
 // ---------- change, rotate, end the overlap, delete ----------
 
-/** Locks the row for this change (a second writer waits, then sees the first one's version). */
+/**
+ * Locks the row for this change (a second writer waits, then sees the first one's version). As `lockSending`: no key changes, so
+ * the numbering of the feed can still add deliveries that name the endpoint.
+ */
 export async function lockEndpoint(
   tx: TenantTx,
   actor: WebhookActor,
@@ -369,7 +372,7 @@ export async function lockEndpoint(
   now: Date,
 ): Promise<WebhookEndpointView | null> {
   if (!isUuid(id)) return null;
-  const row = await live(tx, actor).select('e.id').where('e.id', '=', id).forUpdate().executeTakeFirst();
+  const row = await live(tx, actor).select('e.id').where('e.id', '=', id).forNoKeyUpdate().executeTakeFirst();
   return row ? getWebhookEndpoint(tx, actor, id, now) : null;
 }
 
@@ -393,6 +396,13 @@ const touch = (
     .set((eb) => ({ ...set, updated_at: now, row_version: eb('row_version', '+', 1) }))
     .where('id', '=', id)
     .execute();
+
+const FRESH = { consecutive_failures: 0, failing_since: null, slow_until: null } as const;
+
+async function wakeWaiting(tx: TenantTx, deps: WebhookDeps, actor: WebhookActor, id: string, now: Date) {
+  const at = await nextTurnAt(tx, id, now, false);
+  if (at) await wakeSenders(tx, deps.registry, deps.clock, id, at, actor.correlationId);
+}
 
 export interface EndpointChange {
   name?: string | undefined;
@@ -422,9 +432,14 @@ export async function changeEndpoint(
   }
   await touch(tx, cur.id, now, {
     ...(name === undefined ? {} : { name }),
-    // a wait that the old address asked for does not bind the new one, and its days of failures are not the new one's
-    ...(address ? { ...address, slow_until: null, failing_since: null } : {}),
+    ...(address ? { ...address, ...FRESH } : {}),
+    ...(address && cur.state === 'failing' ? { state: 'healthy', state_changed_at: now } : {}),
   });
+  // nothing the old address did, answered or asked for counts for the new one; `paused` and `disabled` stay until enabled
+  if (address) {
+    await startAgain(tx, cur.id, now);
+    await wakeWaiting(tx, deps, actor, cur.id, now);
+  }
   await auditAs(tx, actor, 'changed', cur.id, {
     changed: [
       ...(name === undefined ? [] : ['name']),
@@ -432,6 +447,7 @@ export async function changeEndpoint(
       ...(subscriptions ? ['subscriptions'] : []),
     ],
     ...(address ? { host: auditedHost(address.host) } : {}),
+    ...(address && cur.state === 'failing' ? { was: cur.state } : {}),
     ...(subscriptions ? { subscriptions: asCodes(subscriptions) } : {}),
   });
   return written(tx, actor, cur.id, now);
@@ -500,16 +516,10 @@ export async function enableEndpoint(
 ): Promise<WebhookEndpointView> {
   if (cur.state !== 'paused' && cur.state !== 'disabled') return cur;
   const now = deps.clock.now();
-  await touch(tx, cur.id, now, {
-    state: 'healthy',
-    state_changed_at: now,
-    consecutive_failures: 0,
-    failing_since: null,
-    slow_until: null,
-  });
-  // a delivery that no sender has closed yet goes now
-  const at = await nextTurnAt(tx, cur.id, now, false);
-  if (at) await wakeSenders(tx, deps.registry, deps.clock, cur.id, at, actor.correlationId);
+  await touch(tx, cur.id, now, { state: 'healthy', state_changed_at: now, ...FRESH });
+  // a delivery that no sender has closed yet goes now, with all its attempts
+  await startAgain(tx, cur.id, now);
+  await wakeWaiting(tx, deps, actor, cur.id, now);
   await auditAs(tx, actor, 'enabled', cur.id, { was: cur.state });
   return written(tx, actor, cur.id, now);
 }
