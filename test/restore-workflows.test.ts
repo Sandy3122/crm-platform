@@ -531,6 +531,7 @@ describe('a move', () => {
             stepId: 'wait',
             dueAt: at(28 * HOUR),
             alreadyDue: false,
+            recordMissing: false,
           },
         ],
       },
@@ -599,6 +600,9 @@ describe('a move', () => {
       'update platform.workflow_run set step_index = 1, updated_at = $2 where entity_id = $1',
       [b30, at(-HOUR)],
     );
+    // a run about a record the export does not hold: not written back, but its next step will not happen either
+    const nowhere = uuidv7();
+    await root.query('update platform.workflow_run set entity_id = $2 where entity_id = $1', [b50, nowhere]);
     const later = uuidv7();
     await root.query(
       `insert into task.task (tenant_id, id, location_id, due_at, state, type_code, title, origin, created_at, updated_at)
@@ -619,11 +623,14 @@ describe('a move', () => {
       [b30, 'send', due(-1), true],
       [b5, 'wait', due(3), true],
       [b20, 'wait', due(18), false],
-      [b50, 'wait', due(48), false],
+      [nowhere, 'wait', due(48), false],
     ]);
+    expect(ended?.runs?.filter((r) => r.recordMissing).map((r) => r.recordId)).toEqual([nowhere]);
+    expect(await count('platform.workflow_run', to, `entity_id = '${nowhere}'`)).toBe(0);
     const lines = checkLines(report.attention);
     expect(lines.filter((l) => l.includes(`workflow ${w.reminder}`)).length).toBe(5);
     expect(lines.filter((l) => l.endsWith('ALREADY DUE')).length).toBe(2);
+    expect(lines.filter((l) => l.endsWith('  record not restored')).length).toBe(1);
     expect(lines).toContain('  end of this list: 5');
     expect(report.attention.task_overdue_not_raised).toBeUndefined();
     clock.advance(3 * HOUR); // the Task falls due while the new clinic is still closed
