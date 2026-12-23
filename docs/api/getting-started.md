@@ -64,7 +64,8 @@ asks us. It is made for programs that keep a copy of records:
 
 A client gets roles the clinic has; there is no way yet to make a role of one's own. A program that must change records needs one of the
 roles made for people, for example `Front desk`, which holds more than most programs need. A client can never hold the rights to manage
-roles, staff, sign-in, security or other clients, and never a role that opens sensitive, health or clinical fields.
+roles, staff, sign-in, security or other clients. The clinic can also not give it a role that opens sensitive, health or clinical fields.
+A client that got such a role earlier keeps it until the clinic takes it away.
 
 ## 4. Get a token and make the first call
 

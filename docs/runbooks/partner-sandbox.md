@@ -134,4 +134,11 @@ node tools/ops/backfill-role-templates.ts --operator <your handle> --ticket <OPS
 
 The first is a dry run: read the list for each clinic before the second. The command also adds every other ready role or later right that an
 older clinic lacks. It can be repeated. A role with the same name that a clinic made itself is not changed: it is reported as one that
-differs. Look at it by hand before a partner gets it, and do not rename it in the database: the system knows this role by its name.
+differs, with the number of people who hold it. Look at it by hand before a partner gets it, and do not rename it in the database: the
+system knows this role by its name.
+
+**A plain "403 forbidden" when an administrator changes the roles of a staff member** can mean this role. "Partner program" is for programs, so it is
+refused for a person, also when it is the clinic's own role of that name, and also when the person already holds it and the change keeps it. Take
+that role away from the person first (this works), then make the other change. If the clinic needs a role of its own with those rights for its staff,
+tell engineering: there is no screen that makes or renames one. The same 403 also means that the administrator does not hold every right of
+the role they give or take away. Every refusal is in the clinic's audit log as `access.escalation_denied`.

@@ -91,7 +91,7 @@ a little earlier or later.
 
 **What was missed comes from the feed.** After a pause nothing is sent for the time in between. Run your sync from its last cursor:
 that is complete, and faster than messages one by one. For a single message, `GET /v1/webhook-endpoints/{id}/deliveries` lists the last 30
-days (without messages that were never sent about record types you may not view) and `POST /v1/webhook-endpoints/{id}/deliveries/{delivery_id}/replay` sends a `dead` one again, with the same `webhook-id`.
+days (without the messages that were not sent because you may not read the record) and `POST /v1/webhook-endpoints/{id}/deliveries/{delivery_id}/replay` sends a `dead` one again, with the same `webhook-id`.
 
 While the clinic is suspended or in maintenance nothing is sent. It follows afterwards.
 
