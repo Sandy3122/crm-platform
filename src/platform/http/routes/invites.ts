@@ -6,6 +6,7 @@ import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
 import { InvalidEmail, NotStaffMembership } from '../../identity/index.ts';
 import { type InviteService, inviteTenant, redeemInvite } from '../../identity/invite.ts';
+import { lifecycleLock } from '../../tenancy/lifecycle-lock.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 import type { RateLimiter } from '../rate-limit.ts';
@@ -79,6 +80,7 @@ export function registerInviteRoutes(
       const now = clock.now();
       // One transaction: if no session can be made (tenant suspended or in maintenance), the link is not spent either.
       const result = await db.withTenant(tenantId, async (tx) => {
+        await lifecycleLock(tx, tenantId, 'shared'); // M12-02d: before anything else, as every write request
         const r = await redeemInvite(tx, { token: req.body.token, now, correlationId: req.id });
         if (!r) return null;
         // M11-09: a valid link of a tenant in maintenance waits (503 with Retry-After); throwing rolls the redemption
