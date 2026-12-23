@@ -68,7 +68,8 @@ Without `--confirm` it checks everything and prints how many records it would lo
   export is not on the list when the role was still there. The `CHECK` list holds role ids and
   permission codes. The names of these roles come at the very end, under `ON YOUR SCREEN ONLY, NOT FOR THE TICKET`: do not copy that part.
 - The output also names what is never restored (people are invited again, connections connected again) and role
-  assignments an administrator must review.
+  assignments an administrator must review. A person who held the role "Partner program" is left without it and is on that list:
+  the role is for programs, so do not give it to the person. Everything else is loaded as usual.
 - **Workflows** come back with the state they had. Runs that were waiting do not go on. Each list that begins with `CHECK` needs a person.
   Copy the `CHECK` lists into the ticket: they hold ids, codes and times, never a name. Leave out the last part of the
   output, `ON YOUR SCREEN ONLY, NOT FOR THE TICKET`. The same command run again prints them again.

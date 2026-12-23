@@ -7,6 +7,8 @@
 //  * A row keeps the number of attempts and the LAST attempt only (PADR-099), so every time, code and duration here is of that one.
 //  * No answer, audit row or log holds a record's id, the body, the address or what the receiver said. The type of the change is
 //    shown only when a request went out: before that nobody has asked whether the client may know of it.
+//  * A service client is not even told how many there are (M12-25): a delivery that never went out is shown to it, and counted, only
+//    when it holds the view right of the changed record's type (`viewTypes`), and never one dropped as `not_visible`. Staff see them all.
 import { sql, type TenantTx } from '../db/index.ts';
 import { FEED_RETENTION_DAYS } from '../feed/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
@@ -53,6 +55,22 @@ export interface WebhookEndpointHealth {
   response_time_sample: number;
 }
 
+/** The types whose unsent deliveries the caller may know of; null for staff: all. */
+export type ViewTypes = readonly string[] | null;
+
+/** The whole view, for a delivery the caller was already shown or has just made. */
+const ASKED: ViewTypes = null;
+
+/**
+ * Over `platform.webhook_delivery as d` and its entry `c`. An entry that is gone has no type any more, so it is not shown. A client
+ * is not shown one that was dropped because it may not read the record (`not_visible`): that would tell it how many there were, and when.
+ */
+const knownTo = (viewTypes: ViewTypes) =>
+  viewTypes === null
+    ? sql<boolean>`true`
+    : sql<boolean>`not (d.state = 'dropped' and coalesce(d.last_error, '') = 'not_visible')
+        and (d.kind = 'ping' or d.last_duration_ms is not null or coalesce(c.entity_type = any(${[...viewTypes]}::text[]), false))`;
+
 const iso = (d: Date | string) => new Date(d).toISOString();
 const isoOrNull = (d: Date | string | null) => (d === null ? null : iso(d));
 
@@ -61,6 +79,7 @@ export async function webhookEndpointHealth(
   tx: TenantTx,
   endpointId: string,
   now: Date,
+  viewTypes: ViewTypes,
 ): Promise<WebhookEndpointHealth> {
   const e = await tx.db
     .selectFrom('platform.webhook_endpoint')
@@ -75,8 +94,10 @@ export async function webhookEndpointHealth(
     .where('id', '=', endpointId)
     .executeTakeFirstOrThrow();
   const waiting = await sql<{ n: number; oldest: Date | null }>`
-    select count(*)::int as n, min(created_at) as oldest from platform.webhook_delivery
-     where endpoint_id = ${endpointId} and state = 'waiting'`.execute(tx.db);
+    select count(*)::int as n, min(d.created_at) as oldest
+      from platform.webhook_delivery d
+      left join platform.change_entry c on c.tenant_id = d.tenant_id and c.id = d.change_entry_id
+     where d.endpoint_id = ${endpointId} and d.state = 'waiting' and ${knownTo(viewTypes)}`.execute(tx.db);
   const times = await sql<{ p95: number | null; n: number }>`
     select percentile_disc(0.95) within group (order by ms) as p95, count(*)::int as n
       from (select last_duration_ms as ms from platform.webhook_delivery
@@ -102,9 +123,15 @@ export async function webhookEndpointHealth(
 export async function listWebhookDeliveries(
   tx: TenantTx,
   endpointId: string,
-  q: { state?: WebhookDeliveryState | undefined; before?: string | undefined; limit: number },
+  q: {
+    state?: WebhookDeliveryState | undefined;
+    before?: string | undefined;
+    limit: number;
+    viewTypes: ViewTypes;
+  },
 ): Promise<{ deliveries: WebhookDeliveryView[]; more: boolean }> {
   const rows = await deliveries(tx, endpointId)
+    .where(knownTo(q.viewTypes))
     .$if(q.state !== undefined, (b) => b.where('d.state', '=', q.state as WebhookDeliveryState))
     .$if(q.before !== undefined, (b) => b.where('d.id', '<', q.before as string))
     .orderBy('d.id', 'desc')
@@ -113,14 +140,18 @@ export async function listWebhookDeliveries(
   return { deliveries: rows.slice(0, q.limit).map(view), more: rows.length > q.limit };
 }
 
-/** Null for an unknown or malformed id, and for a delivery of another endpoint. */
+/** Null for an unknown or malformed id, a delivery of another endpoint, and one the caller may not know of. */
 export async function getWebhookDelivery(
   tx: TenantTx,
   endpointId: string,
   id: string,
+  viewTypes: ViewTypes,
 ): Promise<WebhookDeliveryView | null> {
   if (!isUuid(id)) return null;
-  const row = await deliveries(tx, endpointId).where('d.id', '=', id).executeTakeFirst();
+  const row = await deliveries(tx, endpointId)
+    .where('d.id', '=', id)
+    .where(knownTo(viewTypes))
+    .executeTakeFirst();
   return row ? view(row) : null;
 }
 
@@ -203,7 +234,7 @@ async function wake(tx: TenantTx, deps: WebhookDeps, endpointId: string, correla
 /**
  * Sends a dead delivery once more, with ten new attempts and the same `webhook-id`. `cur` from `lockEndpoint`, whose lock the senders
  * take too. One that is already on its way is answered as it is, so asking twice sends once. It goes behind everything that is due.
- * Null: no such delivery.
+ * Null: no such delivery. The route has asked first, with the caller's own view, whether the caller may know of this one.
  */
 export async function replayWebhookDelivery(
   tx: TenantTx,
@@ -212,7 +243,7 @@ export async function replayWebhookDelivery(
   cur: WebhookEndpointView,
   id: string,
 ): Promise<SendAnswer | null> {
-  const found = await getWebhookDelivery(tx, cur.id, id);
+  const found = await getWebhookDelivery(tx, cur.id, id, ASKED);
   if (!found) return null;
   const no = stopped(cur);
   if (no) return { ok: false, code: no };
@@ -232,7 +263,10 @@ export async function replayWebhookDelivery(
   if (again.numAffectedRows !== 1n) return { ok: false, code: 'delivery_too_old' };
   await wake(tx, deps, cur.id, actor.correlationId);
   await auditAs(tx, actor, 'delivery_replayed', cur.id, { delivery_id: found.id });
-  return { ok: true, delivery: (await getWebhookDelivery(tx, cur.id, found.id)) as WebhookDeliveryView };
+  return {
+    ok: true,
+    delivery: (await getWebhookDelivery(tx, cur.id, found.id, ASKED)) as WebhookDeliveryView,
+  };
 }
 
 /** Queues a test message. While one is on its way that one is the answer, so pings never pile up. `cur` from `lockEndpoint`. */
@@ -258,5 +292,5 @@ export async function pingWebhookEndpoint(
     .execute();
   await wake(tx, deps, cur.id, actor.correlationId);
   await auditAs(tx, actor, 'pinged', cur.id, { delivery_id: id });
-  return { ok: true, delivery: (await getWebhookDelivery(tx, cur.id, id)) as WebhookDeliveryView };
+  return { ok: true, delivery: (await getWebhookDelivery(tx, cur.id, id, ASKED)) as WebhookDeliveryView };
 }

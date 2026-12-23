@@ -58,5 +58,17 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: 'hidden', // maps for our own debugging, not linked from the served files
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Small modules (under 1.55 kB before compression: our own helpers and the icons) used by two or more screens
+          // each had a file of their own, and every file costs its import and export lines. Together they are one file.
+          // Measured (M12-15, gzip, size-limit): all JavaScript 577.8 -> 557.8 kB, entry file 137.9 -> 91.4 kB. The price:
+          // the start page's real first load grows by about 7 kB (242.4 -> 249.8), the team page by about 10 kB. A higher
+          // number lowers the total more and makes every first load bigger; a lower one does the reverse. Table: docs/build/TASKS-M12.md (M12-15).
+          groups: [{ name: 'small', test: /apps\/web\/src\/|lucide-react/, minShareCount: 2, maxModuleSize: 1550 }],
+        },
+      },
+    },
   },
 });

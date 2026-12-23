@@ -10,8 +10,9 @@ copy: they are answers, not failures. What to do for each is in [Syncing](syncin
 
 `POST /v1/webhook-endpoints` with a name, your address and what you want to hear about. A client with the right `webhooks.manage`
 can do this for itself; a staff member of the clinic can do it for a client. The endpoint needs `changes.view` and the view rights of
-its client: what the client may not read at the moment of sending is not sent. Today no ready role of a clinic holds `webhooks.manage` or
-`changes.view`, see [Getting started](getting-started.md).
+its client: what the client may not read at the moment of sending is not sent. The ready role "Partner program" holds `webhooks.manage` and
+`changes.view`, and opens Contacts, Companies, Inquiries and conversations, but no Deals or tasks: see
+[Getting started](getting-started.md). A client that has the role for single Locations cannot add an endpoint: ask the clinic's staff to.
 
 - The address must be `https`, on port 443, with a host name that leads to a public address. Example:
   `https://hooks.example.com/crm`.
@@ -90,7 +91,7 @@ a little earlier or later.
 
 **What was missed comes from the feed.** After a pause nothing is sent for the time in between. Run your sync from its last cursor:
 that is complete, and faster than messages one by one. For a single message, `GET /v1/webhook-endpoints/{id}/deliveries` lists the last 30
-days and `POST /v1/webhook-endpoints/{id}/deliveries/{delivery_id}/replay` sends a `dead` one again, with the same `webhook-id`.
+days (without the messages that were not sent because you may not read the record) and `POST /v1/webhook-endpoints/{id}/deliveries/{delivery_id}/replay` sends a `dead` one again, with the same `webhook-id`.
 
 While the clinic is suspended or in maintenance nothing is sent. It follows afterwards.
 

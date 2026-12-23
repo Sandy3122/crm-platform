@@ -5,7 +5,7 @@
 // The contract these tests assume (a name that must change is changed here with a reason in the builder's note):
 //   provisionTenantForEmailAdmin(db, keys, { tenant: { name, countryCode, locations }, adminEmail }, clock)
 //     from src/app/provision.ts -> { tenantId, locationIds, adminMembershipId }. The tenant is made with no first-admin
-//     issuer/subject; the admin is added by e-mail (addStaffMember) and holds "Tenant admin" plus the six role templates exist.
+//     issuer/subject; the admin is added by e-mail (addStaffMember) and holds "Tenant admin" plus the role templates exist.
 //   composeApi({ db, config, log, logger, clock, identity, mailer }) with config.identity (CRM_IDENTITY_*) and a mailer mounts
 //     POST /v1/memberships/invites and POST /v1/auth/invite (today both answer 404). The invite link's origin is the configured
 //     CRM_WEBAUTHN_ORIGIN (one resolver, `passkeySite`), so the mailed link is `${origin}/invite#i1.<tenant>.<secret>`.
@@ -194,11 +194,10 @@ let requestId: string;
 let adminTotp: Buffer;
 
 describe('M10-13a walkthrough on the real composition', () => {
-  it('step 10: the tool-made tenant has Tenant admin and the six role templates, and its admin signs in with the e-mailed code', async () => {
+  it('step 10: the tool-made tenant has Tenant admin and the role templates, and its admin signs in with the e-mailed code', async () => {
     ownerA = await signIn(EMAIL.ownerA);
     roles = await roleIds(ownerA);
     expect(Object.keys(roles).sort()).toEqual(['Tenant admin', ...ROLE_TEMPLATES.map((r) => r.name)].sort());
-    expect(ROLE_TEMPLATES).toHaveLength(6);
     // the sign-in mail went to the address, once, and the session belongs to tenant A
     const me = await call(ownerA, 'GET', '/v1/auth/session');
     expect(((await me.json()) as Json).tenant_id).toBe(A.tenantId);

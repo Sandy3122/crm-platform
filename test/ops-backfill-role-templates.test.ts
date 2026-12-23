@@ -98,7 +98,15 @@ describe('tools/ops/backfill-role-templates.ts', () => {
     expect(real.code, real.out).toBe(0);
     for (const tn of [active, suspended]) {
       expect(await roleNames(tn.tenantId)).toEqual(
-        ['Call centre', 'Clinic admin', 'Doctor', 'Front desk', 'Manager', 'Marketing'].sort(),
+        [
+          'Call centre',
+          'Clinic admin',
+          'Doctor',
+          'Front desk',
+          'Manager',
+          'Marketing',
+          'Partner program',
+        ].sort(),
       );
       const rows = await audits(tn.tenantId);
       expect(rows).toHaveLength(1);
@@ -110,7 +118,7 @@ describe('tools/ops/backfill-role-templates.ts', () => {
     const again = runTool([...base, '--yes']);
     expect(again.code, again.out).toBe(0);
     for (const tn of [active, suspended]) {
-      expect(await roleNames(tn.tenantId)).toHaveLength(6);
+      expect(await roleNames(tn.tenantId)).toHaveLength(7);
       expect(await audits(tn.tenantId)).toHaveLength(1);
     }
   });

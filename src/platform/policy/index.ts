@@ -54,6 +54,7 @@ export {
   type BackfillResult,
   backfillRoleTemplates,
   ensureRoleTemplates,
+  PROGRAM_ROLE_NAMES,
   ROLE_TEMPLATES,
   type RoleTemplate,
   type RoleTemplatesResult,

@@ -91,6 +91,15 @@ const active = () =>
 const openSessions = () =>
   count(`select count(*) n from iam.session where tenant_id = $1 and ended_at is null`);
 
+/** The partner's side: a token for the client id the program printed, and reads with it. */
+async function signedIn(out: string) {
+  const clientId = /partner: (sc1\.\S+)$/m.exec(out)?.[1] as string;
+  const key = { alg: 'ES256' as const, privateKey: createPrivateKey(privateKeyPem) };
+  const granted = await postToken(w, tokenForm({ clientId, key }, w.clock.now()));
+  const { access_token } = (await granted.json()) as { access_token: string };
+  return (path: string) => fetch(w.base + path, { headers: { authorization: `Bearer ${access_token}` } });
+}
+
 describe('register-client.mjs', () => {
   it('registers a client with the steps of the runbook, signs out, and the partner can call the API', async () => {
     const before = await openSessions();
@@ -98,21 +107,20 @@ describe('register-client.mjs', () => {
     expect({ status, err }).toEqual({ status: 0, err: '' });
     expect(out).toContain(`You will sign in at: ${new URL(w.base).host}`);
     expect(await openSessions()).toBe(before);
-    const clientId = /partner: (sc1\.\S+)$/m.exec(out)?.[1] as string;
-    const key = { alg: 'ES256' as const, privateKey: createPrivateKey(privateKeyPem) };
-    const granted = await postToken(w, tokenForm({ clientId, key }, w.clock.now()));
-    const { access_token } = (await granted.json()) as { access_token: string };
-    const get = (path: string) =>
-      fetch(w.base + path, { headers: { authorization: `Bearer ${access_token}` } });
+    const get = await signedIn(out);
     expect(((await (await get('/v1/contacts')).json()) as { data: unknown[] }).data).toHaveLength(6);
-    // what the guides and the runbook say of today (M12-25 changes it, and then those texts)
+    // as the guides and the runbook say: a role made for people opens no feed, the one made for programs does
     expect((await get('/v1/changes')).status).toBe(403);
+    const program = await signedIn((await run({ role: 'Partner program' })).out);
+    for (const path of ['/v1/changes', '/v1/webhook-endpoints', '/v1/contacts'])
+      expect((await program(path)).status, path).toBe(200);
+    for (const path of ['/v1/deals', '/v1/tasks']) expect((await program(path)).status, path).toBe(403);
     const roles = await w.root.query(
       `select distinct r.name from iam.role r join iam.role_permission p on p.role_id = r.id and p.tenant_id = r.tenant_id
-        where r.tenant_id = $1 and p.permission in ('changes.view', 'webhooks.manage')`,
+        where r.tenant_id = $1 and p.permission in ('changes.view', 'webhooks.manage') order by r.name`,
       [tenantId],
     );
-    expect(roles.rows).toEqual([{ name: 'Tenant admin' }]);
+    expect(roles.rows).toEqual([{ name: 'Partner program' }, { name: 'Tenant admin' }]);
   });
 
   it.each([

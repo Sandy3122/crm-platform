@@ -118,9 +118,10 @@ of a real person who wrote on WhatsApp is not complete.
 | 1 | `tools/checks/db-catalog.ts`: `provisioner_create` on `platform.tenant`, `check` from `'true'` to `(state = 'provisioning'::text)` | M12-08 (yes, 2026-12-22) | The release gate holds the exact policy text; the tighter policy fails it |
 | 2 | `tools/checks/db-catalog.ts`: the entries for removing identities that no tenant and no operator uses (a narrow role or policy on `iam.identity`, `identity_email`, `identity_tenant`, `identity_credential`, `login_challenge`, `webauthn_challenge`). The exact lines are proposed in the task's pull request | M12-09 (yes, 2026-12-22) | These tables are shared and have no tenant_id; no role may delete from them today |
 | 3 | Send `erased`, `merged` and `removed_from_scope` (id only) also to clients limited to a Location | M12-11, last step (yes, 2026-12-22) | PADR-043 says entries a client cannot see are skipped; this is an exception to it. Without it such a partner is never told to delete its copy. Everything else in M12-11 goes on |
-| 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | 556.6 kB is used. The task first makes room |
+| 4 | Only if M12-15 cannot make room: the 560 kB limit in `apps/web/package.json` | M12-15 | Not needed: M12-15 made room (557.8 of 560 kB), and the limit is unchanged. Only 2 kB is left, so M12-25b needs room; the owner may want the check to look at the real first load of the start page (a proposal, not built) |
 | 5 | PADR-099 (draft, status proposed): the sandbox mark, `v2a`, the endpoint tied to a service client, HTTPS on port 443 only, and yes 3 | M12-12b | Records these choices in one place |
 | 6 | `api/oasdiff-ignore.txt`: the seven lines below, and with them `minItems: 0` for `WebhookEndpoint.keys` in `api/openapi.yaml` and a point in the partner changelog | M12-18 review, **open**, before the first partner. Recommended: yes | The contract promises at least one key, but the answer for a disabled client's endpoint has none. The field text and the webhook guide already say so. The breaking-change check calls the correction a break; no partner uses the API yet, so now it costs nothing |
+| 7 | Jobs of one clinic start faster: a pool asks again as soon as a job finishes; the limit of 2 jobs at a time for one clinic stays, so no clinic can push out another | M12-24, **open**, blocks no task. Recommended: yes | After an empty round a pool waits 1 second, so one clinic gets about 2 job starts a second in a pool, however short the jobs are. Measured once with production settings on an idle Mac: 5 jobs had started after 2.5 s, 20 after 9.6 s. It changes how often the database is asked |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -196,7 +197,7 @@ Four lanes. Inside a lane: strictly in order. Different lanes may run at the sam
 | Lane | Tasks in order | Owns |
 |---|---|---|
 | A | M12-02a, 02g, 03, 02b, 04, 02e, 02h, 02c, 02d, 02f, 05, 06a, 06b | `restore`, `export`, `automation` |
-| B | M12-10, 11, 12b, 13, 14, 15, 25; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
+| B | M12-10, 11, 12b, 13, 14, 25, 15, 25b; 12a at any time beside them, before 13 | `feed`, the new `webhooks` part, the settings screen |
 | C | M12-21, 08, 07, 19, then 09 (08 moved forward by the coordinator, 2026-12-23) | contact erasure, `tenancy`, offboarding, provisioning |
 | D | M12-16, 17, 18 | `http`, contract tests, API docs |
 
@@ -1314,14 +1315,58 @@ PADR-050's slow-endpoint **notice** is built: at the second slow success in a ro
 slow receiver that answers 200"). It looks at the 200 deliveries around the last one, so among old retries it can come one answer late.
 
 ## M12-15 Settings screen: webhooks and service-client usage
-Status: todo · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
+Status: done 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen-2`; ui-reviewer review passed); all JavaScript is 557.8 kB of 560 kB by `size-limit`, but the start page's real first load is about 7 kB bigger (see Bundle) · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
 Steps: run `modern-web-guidance` first. Settings, then Developers: endpoints with their state, add and edit, the key shown once,
 recent deliveries, replay, ping, and usage per client. Reuse the existing settings list, sheet and table. Make room in the
-bundle first (owner's yes 4 only if that fails).
-- [ ] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed.
-- [ ] The secret is only in component memory and gone after closing; no address in page titles or browser storage.
-- [ ] All JS stays within 560 kB. Unit tests for the rules; at most 4 browser tests, run at the milestone close.
+bundle first.
+- [ ] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed. (Browser tests `settings-webhooks`, four: failing, paused, second factor, secret once; empty, no permission, error, cap reached, loading, sandbox, turned off and client disabled were looked at in screenshots only)
+- [x] The secret is only in component memory and gone after closing; no address in page titles or browser storage. (`settings-webhooks` "a shared-secret webhook shows its secret once; after Done it is nowhere"; written and run once on its own, the milestone close runs it again)
+- [x] All JS stays within 560 kB. Unit tests for the rules; at most 4 browser tests, run at the milestone close. (Unit tests: `webhooks-rules.test.ts`, `api-usage-rules.test.ts`. Size: 557.8 kB by `size-limit`, entry 91.4 kB; the price is in Bundle below.)
 Reviewers: ui-reviewer.
+
+Built: Settings > Developers > Webhooks (list with state, plan count and sandbox line; add and edit in a sheet; the secret of a `v1` webhook or the
+public key of a `v2a` one shown once and gone after Done; detail with health, connection and keys, what is sent and 30 days of deliveries with the
+last attempt only; test message, replay of one dead delivery, make a new key, stop the old key early, enable again, delete) and Developers > API usage
+(clients, usage per day for 7, 30 or 90 days, errors by code in plain words, and the deprecation notice). Nothing on the server changed.
+
+Choices made while building:
+- The 95th percentile is worded as the contract has it: "95 of 100 answers took X or less", from the last N answers of the past 7 days; with fewer than 20 answers
+  it says it is the slowest of them; with none it says nothing was answered.
+- A change of address, a new key and a new webhook need a second factor verified in the last 10 minutes. A 403 `second_factor_required` is shown in the sheet with a link
+  that opens the Second factor page in a new tab, so what was typed is kept.
+- The plan limit is read from `GET /v1/usage` (limit `webhook_endpoints`); Add is disabled at the cap, and a server 403 `plan_limit_reached` is shown in words too.
+- There is no screen to register service clients, so the add form says "register a service client first" when there is none.
+- The secret lives only in the state of the sheet. Pressing Escape on the key panel closes it and the secret is gone; the panel says to make a new key if it was lost.
+- New confirm dialogs (listed in the design system, owner decision to confirm): delete a webhook, make a new key, stop the old key early.
+
+Bundle (gzip, sum of all JS files, `npx size-limit` after `npx vite build`): 557.04 kB before the feature, 577.79 kB with it (limit 560, so 17.8 kB over; the feature
+itself is 19.9 kB, so trimming it cannot close the gap). The limit and the measuring were NOT changed. What was tried and left: terser (579.3 kB, worse), the `react-router`
+production build (same size), one group for everything small (532 kB in total, but the start page loaded 71 kB more), one chunk for the icons only (the start page 5 kB more and the
+total only 2 kB less). The chunks were already split by exact load set (159 of 166 files are loaded by a different set of screens), so merging helps only when some screens load a little more.
+What is in `apps/web/vite.config.ts` now: one `codeSplitting` group, `small`, for our own modules and the icons that are under 1.55 kB before compression and are used by two or more screens.
+Tuning (my gzip numbers, which are about 0.9 kB above `size-limit`'s; all JavaScript / start page / webhook page; with icons in the group, except the lines marked "no icons"):
+
+| Under (bytes) | all JS | entry | start page | webhook page |
+|---|---|---|---|---|
+| none (before) | 578.7 | 138.2 | 242.4 | 290.4 |
+| 1000 | 571.7 | 98.2 | 247.6 | 292.3 |
+| 1000, no icons | 576.2 | 98.8 | 245.6 | 292.2 |
+| 1200 | 571.3 | 98.1 | 247.8 | 292.5 |
+| 1500 | 559.1 | 91.6 | 248.6 | 290.4 |
+| 1500, no icons | 564.3 | 92.2 | 247.3 | 290.7 |
+| **1550 (built)** | **558.3** | **91.6** | **249.8** | **291.5** |
+| 1600 | 556.8 | 91.5 | 251.3 | 290.3 |
+| 1800 | 555.3 | 91.5 | 253.5 | 289.8 |
+| 2000 | 554.7 | 90.7 | 253.5 | 289.8 |
+
+The smallest start page that keeps all JavaScript at 558 kB or less (by `size-limit`) is 1550. Result with `size-limit`: all JavaScript 557.81 kB, entry 91.36 kB, CSS 13.94 kB.
+Checked on the built files: start page, today, inbox, contacts, calendar, reports, locations, team, usage and plan, the two developer pages and sign-in open with the same page errors as before the change
+(three screens throw on the crude test answer in both builds); every JS and CSS file is in the service worker's precache list, and its only route is the navigation fallback.
+
+What it costs, openly: the start page's real first load (all JavaScript it fetches, gzip) grows by about 7.4 kB (242.4 to 249.8), the team page by about 10 kB (224.5 to 234.4), the API usage page by 3 kB and the webhook page by 1.4 kB.
+Only 2.2 kB of the 560 kB is left, so M12-25b (a new screen) needs room, and the next screen will not fit without a new way to make room.
+A proposal for the owner, not built: check the real first load of the start page (and of the biggest screens) instead of the entry file and the sum of all files. That check would show what a person waits for; the sum of all files
+mostly shows how many small files there are. It needs a change to the measuring, which this task does not make.
 
 ## M12-16 Usage per client, and deprecation notices
 Status: done 2026-12-23 (Claude Code; branch `m12-16-usage-deprecation`; migration 000075; migration review and isolation audit passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013
@@ -1460,7 +1505,7 @@ the texts say that `WebhookEndpoint.keys` is empty for a disabled client (its sc
 The comparison of the changelog with `origin/main` is skipped until this task is merged, because main has no snapshot yet; it works from
 the next branch on. The snapshot holds the operations, the schemas, the server addresses and the ways to sign in.
 **Found, open:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, and no route or screen makes a role. So
-a partner at a real clinic or sandbox cannot use the change feed or webhooks today: M12-25 must solve it.
+a partner at a real clinic or sandbox could not use the change feed or webhooks: solved by the ready role of M12-25.
 **Found, open, older than this task (for the isolation-auditor):** `shared` of a phone or e-mail also counts held Contacts and Contacts
 outside the caller's Locations (`listContactPoints` in `src/modules/contact/commands.ts`, and the list version of it).
 Reviewers: independent-reviewer.
@@ -1502,7 +1547,7 @@ Screens touched: the shell of every signed-in page (`app-shell.tsx`), one notice
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25 · Migration: no
+Status: todo · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25, M12-25b · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
@@ -1521,33 +1566,62 @@ another Contact, and the feed has no entry for that.
 Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
 Reviewers: independent-reviewer, proof-runner.
 
-## M12-25 Register a service client in the settings, with a ready role for partner programs
-Status: todo · Depends on: M12-15 and its bundle result · Migration: no (expected) · Decisions: PADR-044, 092, 096, 070
-Added by the coordinator on 2026-12-23, after the review of M12-18. This is the coordinator's choice, not an owner's answer.
-**Needed before the first real partner.** Today only our own `tools/ops/register-client.mjs` can register a client, and it needs a command line.
+## M12-25 A ready role for partner programs
+Status: done 2026-12-23 (Claude Code; branch `m12-25-partner-role-and-client-screen-2`; no migration; isolation audit and its re-check passed) · Depends on: M12-11, M12-13, M12-18 · Migration: no · Decisions: PADR-040, 043, 044, 092, 096, 099
+Added by the coordinator on 2026-12-23, after the review of M12-18, and split the same day: this task is the backend, the screen is M12-25b.
+**Every choice below marked (C) is the coordinator's, not an owner's answer.**
+What it is: the role template "Partner program" with `changes.view`, `webhooks.manage`, `contacts.view`, `companies.view`, `inquiries.view` and
+`conversations.view`. `webhooks.manage` is allowed for a client by PADR-043 ("a client with the subscription permission") and PADR-044, and the owner's
+list of 2026-12-21 (`CLIENT_FORBIDDEN_PERMISSIONS`) does not name it; a client reaches its own endpoints only.
+Tests: P = `test/partner-role.test.ts` (real API and worker, no direct database write for the client), G = `test/service-client-grants.test.ts`,
+T = `test/role-templates.test.ts`, A = `test/clinic-admin-roles.test.ts`, R = `test/restore-full.test.ts`.
+- [x] A client registered the ordinary way with this role reads the feed and the records, makes its own webhook endpoint and gets a signed
+  delivery. It cannot change a record, and another clinic's records answer like unknown ones. (P "for the whole clinic")
+- [x] For one Location it sees that Location's records and all Companies, in the feed and in webhooks. It cannot add an endpoint: staff do. (P "for one Location")
+- [x] (C) It opens no Deals and no tasks, because a Deal shows its amount and lost reason and a task its title and note to everybody with the view
+  right: 403, no feed entry, no webhook, not even a count. (P "nothing of Deals and tasks")
+- [x] It holds no right a client may never have, no protected field, money, export or report, and no right to change anything but its own
+  webhooks. (T '"Partner program" holds nothing a client may never have')
+- [x] (C) A service client is not given a field-visibility permission (sensitive, health, clinical): such a role is refused for a client, and the
+  switch is refused for a role a client holds, also at the same moment. 403, audited; taking the role away always works. (G, three tests)
+- [x] (C) The role is not given to a person: 403, audited. Taking it away works. (A "a Tenant admin cannot give a person")
+- [x] A new clinic and a new sandbox have it; the operator backfill gives it to older ones once and leaves a role of the same name alone, reported as
+  different. A move keeps the target's own role; a restore leaves a person without it and lists the assignment for review. (T, R,
+  `test/ops-create-sandbox.test.ts`, `test/ops-backfill-role-templates.test.ts`)
+- [x] The partner guides and the runbook name the role and its limits. (`test/ops-register-client.test.ts` registers a client with it)
+**Found and closed on the way:** a client could see in its webhook history, and in the number that waits, how many changes there were of record types it may
+not view. It now sees a delivery that was never sent only when it may view that type, and none that was dropped because it may not read the
+record. Staff see all. (P "nothing of Deals and tasks"; `test/webhook-history.test.ts` "a client is not shown a delivery dropped")
+**Known limits:**
+- The role is known by its NAME (`forPrograms` on the template in code). Renamed in the database by hand, it is not known any more; a clinic's own
+  role of that name counts as one. No route creates or renames a role today. **Whoever builds such a route needs a sure mark first: a column on
+  `iam.role`, so a migration.**
+- A role that is refused for a person is refused also when the person already holds it and is given another role in the same change: take it away first.
+- A client that got a role with a field-visibility permission before this task keeps it until somebody takes the role away.
+- The numbers and empty pages of the feed let a client estimate how many changes the clinic has in all, without type or record.
+After the release: one operator run for older clinics (`docs/runbooks/partner-sandbox.md` section 6).
+For the owner (recommended, NOT answered): (1) Deals and tasks for partners later: first give the amount, currency, product and lost reason of a Deal, and
+the title and note of a task, rights of their own, then add the two view rights to the role. (2) Put the three field-visibility permissions on the list of what a
+client may never hold (`CLIENT_FORBIDDEN_PERMISSIONS`); today roles.ts refuses them without that list. Recommended: yes.
+Proposal, not built: leave the three field-visibility permissions out of a service client's rights when they are read (`loadGrants` in
+`src/platform/policy/grants.ts`), so that a client with an older role loses them too, whatever way it got them.
+Follow-up, not built: a share per client of the plan's number of webhook endpoints, because one client can use them all.
+Reviewers: isolation-auditor.
+
+## M12-25b Register a service client in the settings
+Status: todo · Depends on: M12-15 and its bundle result (room in the bundle first), M12-25 · Migration: no · Decisions: PADR-044, 092, 096, 070
+Split from M12-25 by the coordinator on 2026-12-23. **Needed before the first real partner.** Today only our own `tools/ops/register-client.mjs` can
+register a client, and it needs a command line.
 Steps: run `modern-web-guidance` first. Settings, then Developers: the list of clients; register one with its public key; its rights and
 Locations; change the key; end the old key; disable. The routes are there (`/v1/service-clients`). A second factor is asked for where
-the routes want one.
-**Required part: a ready role for partner programs**, before M12-20. Today no role a clinic can give to a client holds `changes.view` or
-`webhooks.manage`, and no route makes a role (found in M12-18), so no partner can use the feed or webhooks.
-- One more entry in `src/platform/policy/role-templates.ts`, with least rights: `changes.view` and the view rights of the feed's record types
-  (`contacts.view`, `companies.view`, `inquiries.view`, `deals.view`, `tasks.view`, `conversations.view`). No right to change records, and
-  no `health_data.view`, `sensitive_data.view`, `clinical_record.view` or `revenue.view`.
-- `webhooks.manage` only if the owner's limits for a client allow it. The list of 2026-12-21 (`CLIENT_FORBIDDEN_PERMISSIONS`) does not forbid it
-  today; check that and PADR-092 and PADR-099 first. If it may not be in the role, a staff member adds the endpoint for the client.
-- Clinics that exist get the role through the operator backfill (dry run first, operator and ticket, audited). A role a clinic
-  made with the same name is not touched, only reported.
+the routes want one. The Team screen must not offer "Partner program" for a person, and the client screen must not offer a role that the API refuses.
 - [ ] An administrator registers a client with a public key and sees the client id; a private key is refused before it is sent.
-- [ ] A client registered the ordinary way (the screen's calls, the ready role, no direct database write) reads the feed and gets a webhook
-  endpoint: it makes one itself, or staff make it if the role may not hold `webhooks.manage`. It cannot change a record. (test)
-  This test belongs here: the sync test of M12-18 (`test/api-samples.test.ts`) gives its client the rights directly in the database.
-- [ ] A new clinic and a new sandbox have the role; the backfill gives it to existing ones once, and leaves a role of the same name alone. (test)
 - [ ] The role can be given for the whole clinic or for single Locations; what it allows is shown before it is saved.
 - [ ] Changing the key, ending the old one and disabling work, each with its warning; an old second factor asks for a new code.
 - [ ] Without `service_clients.manage` the page shows no data and no button works; another clinic's client answers 404.
 - [ ] No key material in page titles, addresses, browser storage or logs. All JS stays within the bundle limit.
-- [ ] The guide (`docs/api/getting-started.md` section 3, and the notes in `syncing.md` and `webhooks.md`) and
-  `docs/runbooks/partner-sandbox.md` section 5 name the screen instead of the program.
+- [ ] The guide (`docs/api/getting-started.md` sections 3 and 5) and `docs/runbooks/partner-sandbox.md` sections 3 to 5 name the screen instead of the
+  program.
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## M12-21 Erasing a person also clears raw and queued WhatsApp messages
@@ -1658,4 +1732,84 @@ Other loops and timers without a wait, read one by one: the hourly arming in `sr
 `runtime/index.ts`, the usage counts, the mails after a commit and the dead-letter hooks of `leadads/requests.ts` and
 `inbound/hosted-purge.ts` all catch their errors; none can end the process. Two are silent: a claim round that fails and the sampling timer log nothing (follow-up).
 Later: M12-13 clears its own key when it starts (`webhooks/deliver.ts`, `#take`); that line is no longer needed for the clash.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-24 Work starts on time after a backlog, and a failed claim is told
+Status: done 2026-12-23 (Claude Code; branch `m12-24-queue-late-start-2`; isolation audit and independent review passed) · Depends on: M12-22 · Migration: no · Decisions: PADR-005, 049, 053
+Why: in proof A3 an item sometimes started seconds late although the queue was free. **A cause** was found, not proven to be the only one: when
+PostgreSQL takes its statistics during a backlog, it estimates the claim query as very expensive, also after the backlog is gone, and compiles
+it (JIT) on every run. In production the limit is 5 s: past it the pool takes nothing, and nothing said so.
+The A3 failures first reported left no plan behind, so none of them is traced to this. **Second likely cause:** at most 2 jobs at a time for one clinic,
+and the wait after an empty round ("Needs the owner's yes", item 7).
+
+- [x] The dispatcher's connections have `jit` off, and the plan of the real claim statement has no JIT part after 10,000 waiting items
+  were analyzed and deleted; with the `jit` of an app session the
+  same plan has one (P "jit is off in every session", "the plan of the real statement"). No time is measured. On a server without JIT the second test is
+  shown as skipped with the reason; the first still checks the setting
+- [x] A claim that passes the statement time limit is told with its pool and code, through the production `startWorkers`; the loop goes on and
+  takes the next item (P "a claim that passes the statement timeout")
+- [x] Every failure is counted (`work_poll_failed_total`); the log gets one line a minute for each pool and code, with no SQL and no data
+  (P "every failure is counted")
+- [x] What the operator sees and does: `docs/runbooks/work-queue.md`
+
+P = `test/work-claim-plan.test.ts`.
+
+**How it was measured** (2026-12-23, PostgreSQL 18 in Docker on a shared Mac, throwaway scripts that are not in the repository; the values show the size, not a limit):
+
+| What | How | Result |
+|---|---|---|
+| Time of one claim | idle, 21 clinics, 10,000 to 50,000 waiting items, statistics taken then | JIT 500 to 761 ms; without 5 to 23 ms. After the items were deleted: still about 500 ms, without 5 to 18 ms |
+| Time of one claim, loaded | one A3 run on a Mac loaded on purpose, statistics not touched | one claim 8.5 s at plan cost 1,850,000; that run failed |
+| A3 with JIT off | 6 runs with bad statistics made on purpose, some under load | 5 passed, 1 failed (start after 1,348 ms, loaded) |
+| Plan cost of the claim | statistics from 20,000 rows for each test clinic, then deleted | up to 15,900,000 |
+| the same | 40,000 rows over 40 clinics, then deleted | up to 35,800,000 |
+
+**Other queries that run in a loop.** JIT starts at a plan cost of 100,000. Measured with `auto_explain` while the feed, webhook and reporting tests ran, with
+20,000 rows for each clinic in **`work_item`, `change_entry` and `webhook_delivery`**, analyzed and then deleted. No other table had a backlog. All stay
+below 100,000, so only the dispatcher's setting changes:
+- dispatcher: gauge of the oldest due item 7,600; reporting health 3,000. They have the setting too, as every query of that role.
+- feed: count of entries without a number 21,500; purge 17,300; numbering 11,700; merging of waiting numbering items 8,800.
+- webhooks: "is there something to purge" 18,400; sweep for endpoints with work 8,800; purge of deliveries 6,900; the pick and the closing of
+  a delivery round 1,900 or less; fan-out 110.
+- reporting rebuilds: 60 or less, but that says little: they read tables that had no backlog.
+These read one clinic, so their cost grows with that clinic's rows only; by calculation, not measured, the largest reaches 100,000 at about 90,000 stale
+rows of one clinic. Not measured with a backlog of their own: the hourly clean-ups of idempotency keys and reservations, and the sweeps of the modules.
+
+Is JIT on by default? Looked up on 2026-12-23. PostgreSQL 18: yes (`jit` on, from a cost of 100,000; postgresql.org, "Query Planning"). AWS RDS:
+its documentation does not say so for version 18; the parameter page does not list `jit` and tells to look in `pg_settings`. So run `show jit` on the
+RDS database before the first deployment; for the dispatcher the answer no longer matters.
+
+Choices made while building:
+- Off for the dispatcher only, not for the whole database: long reports may gain from JIT, and a database setting is easily lost in a new environment.
+- The setting travels in the connection's `options`. **Check it when PgBouncer comes:** it refuses unknown `options`, or drops them silently
+  when told to ignore them; then `jit=off` must be set on the role instead.
+- The claim statement has its own file, `src/platform/work/claim-query.ts`, which the module's public interface does not export. The test asks for
+  the plan of this statement, never of a copy.
+Known limit: A3 can still fail, above all on an overloaded Mac (table above). Its limits and tests are unchanged.
+
+**Follow-ups, not built:**
+- The sampling timer in `runtime/index.ts` logs nothing when it fails, and the gauge of the oldest due item then keeps its last value. So in the same outage
+  that stops the claims, the gauge looks healthy.
+- The database pools have no time limit for connecting (`src/platform/db/index.ts`): a host that does not answer leaves a claim round waiting, without a line.
+- RDS Proxy and the connection's `options`: AWS's list of limits for PostgreSQL (RDS User Guide, "Quotas and limitations for RDS Proxy", read 2026-12-23) does not
+  mention them. Test it with `show jit` before a proxy is put in between.
+- Older than this task (found in its isolation audit): when a claim meets a duplicate key (`23505`, two dispatchers on one ordering key) five times in a row,
+  `claim` in `src/platform/work/index.ts` answers "nothing to do", without a line or a count. The next round asks again, so nothing is lost.
+
+**Proposal, needs the owner's yes (a change in `tools/checks/`): the isolation gate asks the database in fewer round trips.** Found on 2026-12-23 while
+looking for why proof A1 takes 404 s of a 410 s test run, and why some of its cases pass the 30 s limit when the Mac is busy (never with a
+wrong result). Nothing is built.
+- Cause: `checkCatalog` (`tools/checks/db-catalog.ts`) sends 9,933 small queries one after another for 149 tables. One check takes 8 to 13.5 s; the same
+  queries sent in one message take 0.32 s. About 97% is waiting for answers, 1.35 ms each through Docker's port. The copy of the database that each case
+  makes takes 0.14 to 0.57 s and its removal 0.04 to 0.55 s, so a faster copy saves almost nothing. A1 runs the check for 44 broken copies.
+- **Option 1, recommended:** the same checks with the same messages, asked in a few queries for all tables at once. Every case is still found in the full schema.
+  It also saves about 10 s in the setup of every test run, which makes the same check. How fast the changed check is has not been measured; 0.32 s is
+  the time of the queries alone. To prove before the merge: all A1 cases pass unchanged, and the old and the new check give the same complete list of
+  problems for each case and for the unbroken database.
+- Option 2, only the test file changes: the cases run on a copy with only the 17 tables they name, 4 at a time. Measured: 22 s for the 44 cases, at most
+  3.4 s each, and the same complete lists of problems as in the full schema, 44 of 44. **Not taken** (coordinator, 2026-12-23): this is the gate for
+  tenant isolation, so each break must go on being found in the full schema, among all real tables, not in a small one made for the test.
+- Also measured: full copies, 8 cases at a time: 56 s, but one case took 22 s, too near the limit of 30 s.
+Measured once or a few times on a shared Mac with other work running, with throwaway scripts that are not in the repository.
+
 Reviewers: isolation-auditor, independent-reviewer.
