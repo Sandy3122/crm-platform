@@ -1155,6 +1155,69 @@ export interface ServiceClientUsageTable {
   updated_at: Timestamp;
 }
 
+/** M12-12b (PADR-043, 050): written by src/platform/webhooks; the health columns are M12-13's */
+export interface WebhookEndpointTable {
+  tenant_id: TenantId;
+  id: string;
+  service_client_id: ColumnType<string, string, never>;
+  name: string;
+  /** null once deleted, like `host` */
+  url: string | null;
+  host: string | null;
+  signature_scheme: ColumnType<'v2a' | 'v1', 'v2a' | 'v1', never>;
+  state: Generated<'healthy' | 'failing' | 'paused' | 'disabled'>;
+  state_changed_at: Timestamp;
+  consecutive_failures: Generated<number>;
+  failing_since: Timestamp | null;
+  last_success_at: Timestamp | null;
+  slow_until: Timestamp | null;
+  next_send_at: Timestamp | null;
+  row_version: Generated<number>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  deleted_at: Timestamp | null;
+}
+
+export interface WebhookSubscriptionTable {
+  tenant_id: TenantId;
+  endpoint_id: string;
+  resource_type: string;
+  change_type: string;
+}
+
+/** The only place that names a webhook secret: committed before the secret is stored, deleted after it is removed. */
+export interface WebhookKeyTable {
+  tenant_id: TenantId;
+  id: string;
+  /** null: reserved, its endpoint is not saved yet */
+  endpoint_id: string | null;
+  signature_scheme: ColumnType<'v2a' | 'v1', 'v2a' | 'v1', never>;
+  secret_ref: ColumnType<string, string, never>;
+  public_key: ColumnType<string | null, string | null, never>;
+  created_at: Timestamp;
+  /** null: the current key. Else: it signs until then, and its secret goes */
+  retire_at: Timestamp | null;
+}
+
+export interface WebhookDeliveryTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  endpoint_id: string;
+  kind: 'change' | 'ping';
+  change_entry_id: string | null;
+  state: Generated<'waiting' | 'sending' | 'delivered' | 'dead' | 'dropped'>;
+  attempts: Generated<number>;
+  next_attempt_at: Timestamp;
+  lease_until: Timestamp | null;
+  last_attempt_at: Timestamp | null;
+  last_status: number | null;
+  last_error: string | null;
+  last_duration_ms: number | null;
+  replays: Generated<number>;
+  created_at: Timestamp;
+  finished_at: Timestamp | null;
+}
+
 export interface UsageCounterTable {
   tenant_id: TenantId;
   name: string;
@@ -2166,6 +2229,10 @@ export interface DB {
   'platform.workflow_run_step': WorkflowRunStepTable;
   'platform.usage_counter': UsageCounterTable;
   'platform.service_client_usage': ServiceClientUsageTable;
+  'platform.webhook_endpoint': WebhookEndpointTable;
+  'platform.webhook_subscription': WebhookSubscriptionTable;
+  'platform.webhook_key': WebhookKeyTable;
+  'platform.webhook_delivery': WebhookDeliveryTable;
   'platform.workflow_action_log': WorkflowActionLogTable;
   'platform.notification_type': NotificationTypeTable;
   'platform.notification_type_location': NotificationTypeLocationTable;

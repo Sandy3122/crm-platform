@@ -257,4 +257,7 @@ export const platformNotRestored: Readonly<Record<string, NotRestoredReason>> = 
   memberships: 'invite_again',
   service_clients: 'reconnect',
   whatsapp_connections: 'reconnect',
+  // their keys and full addresses never leave: added again under a client of the target
+  webhook_endpoints: 'reconnect',
+  webhook_subscriptions: 'reconnect',
 };

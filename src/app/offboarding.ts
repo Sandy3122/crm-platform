@@ -5,6 +5,8 @@
 //   meta_pages every live Meta Page through leadads' removeMetaPage: the platform's app is unsubscribed from the Page,
 //             the route disconnected and the Page token deleted
 //   unite     every Unite connection's credential deleted from the secret store, so no poll can sign in again
+//   webhook_keys (M12-12b) the signing key of every webhook endpoint, and of one that was never saved: secret first, then the
+//             row that names it
 //   setup_requests (M12-07, always last) the key pair or Page token of a WhatsApp or Meta setup that never finished: only
 //             the request names it. Secret first, then the request is ended and names none; a stopped run goes on there.
 //             Last, because a half-made connection may hold the same secret and needs it to be removed at its provider
@@ -36,7 +38,9 @@ import {
   recordWebhookRemovedByHand,
   refuseUnlessDeleting,
   SETUP_REQUESTS,
+  WEBHOOK_KEYS,
 } from '../platform/tenancy/offboarding.ts';
+import { removeWebhookKey } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { connectionDeps } from './template-ports.ts';
 
@@ -151,6 +155,18 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         if (!secrets) throw new Unreachable('unite');
         for (const { credential_ref } of refs) await removeSecret(secrets, credential_ref);
         return refs.length;
+      },
+    },
+    {
+      system: WEBHOOK_KEYS,
+      async run(tenantId) {
+        const keys = await db.withTenant(tenantId, (tx) =>
+          tx.db.selectFrom('platform.webhook_key').select(['id', 'secret_ref']).orderBy('id').execute(),
+        );
+        if (keys.length > 0 && !secrets) throw new Unreachable(WEBHOOK_KEYS);
+        for (const key of keys)
+          await removeWebhookKey(secrets as SecretStore, key, (fn) => db.withTenant(tenantId, fn));
+        return keys.length;
       },
     },
     {

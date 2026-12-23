@@ -48,6 +48,7 @@ const noStore = async (): Promise<never> => {
 /** A secret store for a process without one: nothing can be stored or read; removing is a no-op. */
 const noSecrets: SecretStore = {
   put: noStore,
+  putAt: noStore,
   reveal: noStore,
   rotate: noStore,
   remove: async () => undefined,
