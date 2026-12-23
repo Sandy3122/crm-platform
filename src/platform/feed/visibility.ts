@@ -35,6 +35,14 @@ export interface FeedRule {
 /** Every type has a rule: a new `FeedEntityType` without one does not compile. */
 export type FeedRules = { readonly [T in FeedEntityType]: FeedRule };
 
+/** The record types this caller holds the view right of, at one Location at least. A type without a rule is not one of them. */
+export const typesWithViewRight = (rules: Partial<FeedRules>, grants: Grants): string[] =>
+  Object.entries(rules)
+    .filter(([, rule]) =>
+      rule.permissions.some((p) => (rule.tenantWideOnly ? grants.has(p) : grants.hasAny(p))),
+    )
+    .map(([type]) => type);
+
 type Item = Pick<FeedEntry, 'entity_type' | 'entity_id' | 'op' | 'merged_into'>;
 
 const GONE: ReadonlySet<string> = new Set(['erased', 'merged', 'removed_from_scope']);
