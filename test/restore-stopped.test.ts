@@ -1,0 +1,451 @@
+// M12-02h (PADR-021): a load that stops leaves no role without its permissions and no row without its data steps, the next
+// run finishes it, and nobody gets a right back that the clinic took away. Written from the task's criteria
+// (docs/build/TASKS-M12.md). Real PostgreSQL 18, the real export, restore and move; synthetic data only.
+//
+// The acceptance tests go through EVERY registered sink, never through a list of names: a new entity type is stopped at and
+// compared by itself, and the test fails with its name while the clinic of test/support/restore-world.ts has no row of it.
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  EXPORT_SOURCES,
+  RESTORE_REBUILDS,
+  RESTORE_SINKS,
+  registerRestoreRebuildKinds,
+  registerTenantExport,
+} from '../src/app/tenant-export.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import { Database, sql } from '../src/platform/db/index.ts';
+import type { ExportManifest } from '../src/platform/export/index.ts';
+import { createFiles } from '../src/platform/files/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
+import { addPermissionToRole, removePermissionFromRole } from '../src/platform/policy/roles.ts';
+import {
+  cancelMove,
+  checkLines,
+  checkSinks,
+  type DataMigrationStep,
+  moveTenant,
+  type RestoreReport,
+  type RestoreSink,
+  restoreTenant,
+} from '../src/platform/restore/index.ts';
+import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { createTestDb, type TestDb } from './support/db.ts';
+import { testKeys } from './support/identity.ts';
+import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
+
+const clock = new TestClock('2026-12-22T09:00:00Z');
+const runtime = buildRuntime(clock);
+const registry = runtime.registry;
+const catalogue = platformPermissions();
+const rig = {} as RestoreRig;
+const { world, everyEntity, emptyTarget, maintenance, normal, takeExport, resignManifest } = restoreWorlds(
+  rig,
+  {
+    clock,
+    registry,
+    catalogue,
+    keys: testKeys(),
+    permissions: ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view'],
+  },
+);
+const SINKS = checkSinks(RESTORE_SINKS);
+const OPS = { operator: 'ops.handle', ticket: 'OPS-1202' };
+
+let t: TestDb;
+let root: Awaited<ReturnType<TestDb['raw']>>;
+/** a superuser session with triggers and foreign keys off: it plays the disaster that deletes rows */
+let wipe: Awaited<ReturnType<TestDb['raw']>>;
+let dir: string;
+beforeAll(async () => {
+  t = await createTestDb({ appPoolSize: 8 });
+  root = await t.raw('postgres');
+  wipe = await t.raw('postgres');
+  await wipe.query('set session_replication_role = replica');
+  dir = mkdtempSync(join(tmpdir(), 'crm-restore-stopped-test-'));
+  Object.assign(rig, { t, root, files: createFiles({ dir, encryptionKey: randomBytes(32) }) });
+  registerTenantExport(registry, { db: t.db, clock, files: rig.files });
+  registerRestoreRebuildKinds(registry);
+}, 90_000);
+afterAll(async () => {
+  await t?.dispose();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** batches of two rows, so an entity type is more than one transaction */
+const deps = (sinks?: readonly RestoreSink[]) => ({
+  db: t.db,
+  clock,
+  registry,
+  files: rig.files,
+  batchSize: 2,
+  ...(sinks ? { sinks } : {}),
+});
+/** the registered rebuilds, after a look at what the last batch left: a rebuild writes in the loaded rows too */
+const lookFirst = (look: () => Promise<void>) => ({
+  rebuilds: [{ name: 'look', kinds: [], run: look }, ...RESTORE_REBUILDS],
+});
+/** the registered sinks, but the process dies when the load reaches `entity` */
+const dyingAt = (entity: string): RestoreSink[] =>
+  SINKS.map((s) =>
+    s.entity === entity ? { ...s, load: () => Promise.reject(new Error(`stopped at ${entity}`)) } : s,
+  );
+
+// ---- what a tenant holds, by the export's own tables and columns -------------------------------------------------------
+type Held = Record<string, string[]>;
+const sourceFor = (entity: string) => {
+  const s = EXPORT_SOURCES.find((x) => x.entity === entity);
+  if (!s?.table || !s.columns) throw new Error(`no table of ${entity}`);
+  return { table: s.table, columns: s.columns };
+};
+async function held(tenantId: string): Promise<Held> {
+  const out: Held = {};
+  for (const { entity } of SINKS) {
+    const { table, columns } = sourceFor(entity);
+    // an audit row has another id in every target of a move
+    const names = columns.filter((c) => !(entity === 'audit_entries' && c === 'id'));
+    const where =
+      entity === 'audit_entries' ? 'and x.correlation_id = any($2::uuid[])' : 'and $2::uuid[] is not null';
+    const r = await root.query<{ r: string }>(
+      `select jsonb_build_array(${names.map((c) => `x.${c}`).join(', ')})::text as r from ${table} x where tenant_id = $1 ${where} order by 1`,
+      [tenantId, historyOf],
+    );
+    out[entity] = r.rows.map((x) => x.r);
+  }
+  out.feed = (
+    await root.query<{ r: string }>(
+      `select concat_ws(' ', entity_type, entity_id, entity_version, op, origin) as r from platform.change_entry where tenant_id = $1 order by 1`,
+      [tenantId],
+    )
+  ).rows.map((x) => x.r);
+  return out;
+}
+/** the correlation ids of the exported audit rows: only those rows are compared, the loads write their own */
+let historyOf: string[] = [];
+const minus = (a: Held, before: Held): Held =>
+  Object.fromEntries(Object.entries(a).map(([e, rows]) => [e, rows.filter((r) => !before[e]?.includes(r))]));
+
+/** the rows of each file of the export; every entity type a restore loads must have some */
+async function rowsOfExport(tenantId: string, id: string, m: ExportManifest) {
+  const without = SINKS.map((s) => s.entity).filter(
+    (e) => !m.files.some((f) => f.entity === e && f.rows > 0),
+  );
+  expect(
+    without,
+    'entity types without a row: add one to everyEntity in test/support/restore-world.ts',
+  ).toEqual([]);
+  const audit = (await rig.files.get(tenantId, `exports/${id}/audit_entries.jsonl`)).toString('utf8');
+  historyOf = audit
+    .trim()
+    .split('\n')
+    .map((l) => (JSON.parse(l) as { correlation_id: string }).correlation_id);
+  return Object.fromEntries(m.files.map((f) => [f.entity, f.rows]));
+}
+/** every row of the export is in exactly one count of the report */
+function expectSum(report: RestoreReport, rows: Record<string, number>, loaded: readonly RestoreSink[]) {
+  for (const { entity: e } of loaded)
+    expect(
+      (report.perEntity[e] ?? 0) +
+        (report.alreadyPresent[e] ?? 0) +
+        (report.leftOut[e] ?? 0) +
+        (report.missingReferences[e] ?? 0) +
+        (report.heldForReview[e]?.length ?? 0),
+      `rows of ${e} in the report`,
+    ).toBe(rows[e]);
+}
+const outside = async (tenantId: string) =>
+  (
+    await root.query(
+      `select (select count(*)::int from platform.business_event where tenant_id = $1) as events,
+              (select count(*)::int from inbound.message_outbox where tenant_id = $1) as outbox`,
+      [tenantId],
+    )
+  ).rows[0];
+
+/** Stops `run` at each entity type in turn, one further every time, then lets it finish. */
+async function stopEverywhere(
+  loaded: readonly RestoreSink[],
+  tenantId: string,
+  before: Held,
+  /** what an undisturbed load holds after its last batch */
+  loadedWhole: Held,
+  run: (sinks: readonly RestoreSink[]) => Promise<RestoreReport>,
+): Promise<RestoreReport> {
+  for (const [i, sink] of loaded.entries()) {
+    await expect(run(dyingAt(sink.entity))).rejects.toThrow(`stopped at ${sink.entity}`);
+    const now = minus(await held(tenantId), before);
+    // everything before the stop is whole, data steps and permissions included
+    for (const done of loaded.slice(0, i))
+      expect(now[done.entity], `${done.entity}, stopped at ${sink.entity}`).toEqual(loadedWhole[done.entity]);
+    const roles = await root.query(
+      `select count(*)::int as n from iam.role r where r.tenant_id = $1 and not exists
+         (select 1 from iam.role_permission p where p.tenant_id = r.tenant_id and p.role_id = r.id)`,
+      [tenantId],
+    );
+    expect(roles.rows[0].n, `roles without permissions, stopped at ${sink.entity}`).toBe(0);
+  }
+  return run(SINKS);
+}
+
+// ====================================================================================================================
+describe('stopped at every entity type in turn, then run again: the same as an undisturbed load', () => {
+  it('a move, with an export of an older version whose data step must run exactly once per row', async () => {
+    const s = await world('stop-move');
+    await everyEntity(s);
+    const { id, manifest } = await takeExport(s);
+    const rows = await rowsOfExport(s.tenantId, id, manifest);
+    const schema = Number((await root.query('select platform.schema_version() as v')).rows[0].v);
+    await resignManifest(s.tenantId, id, (m) => ({ ...m, schema_version: schema - 1 }));
+    // not safe to repeat: a second time would give another version
+    const step: DataMigrationStep = {
+      name: 'test.touch',
+      since: schema,
+      entity: 'contacts',
+      feed: 'contact',
+      async apply(tx, ids) {
+        const r = await sql<{ id: string; version: number }>`
+          update contact.contact set version = version + 1 where id = any(${[...ids]}::uuid[]) returning id, version::int as version`.execute(
+          tx.db,
+        );
+        return r.rows;
+      },
+    };
+    const to = async (tenantId: string, sinks: readonly RestoreSink[], more = {}) =>
+      moveTenant(
+        { ...deps(sinks), dataMigrations: [step], ...more },
+        { fromTenantId: s.tenantId, exportId: id, toTenantId: tenantId, confirm: true, ...OPS },
+      );
+    const loaded = SINKS.filter((x) => !x.inPlaceOnly);
+    await maintenance(s.tenantId);
+
+    const one = (await emptyTarget('undisturbed')).tenantId;
+    await maintenance(one);
+    const beforeOne = await held(one);
+    let loadedWhole: Held = {};
+    const look = lookFirst(async () => {
+      loadedWhole = minus(await held(one), beforeOne);
+    });
+    const first = await to(one, SINKS, look);
+    expectSum(first, rows, loaded);
+    const undisturbed = minus(await held(one), beforeOne);
+    expect(first.migrated).toEqual({ 'test.touch': rows.contacts });
+    expect(undisturbed.feed?.filter((f) => f.endsWith('updated migration'))).toHaveLength(
+      rows.contacts as number,
+    );
+    await cancelMove(
+      { db: t.db, clock },
+      { fromTenantId: s.tenantId, toTenantId: one, confirm: true, ...OPS },
+    );
+
+    const two = (await emptyTarget('stopped')).tenantId;
+    await maintenance(two);
+    const beforeTwo = await held(two);
+    const quiet = await outside(two);
+    const last = await stopEverywhere(loaded, two, beforeTwo, loadedWhole, (sinks) => to(two, sinks));
+    expect(minus(await held(two), beforeTwo)).toEqual(undisturbed);
+    expectSum(last, rows, loaded);
+    expect(last.leftOut).toEqual(first.leftOut);
+    expect(last.missingReferences).toEqual(first.missingReferences);
+    expect(last.attention).toEqual(first.attention);
+    expect(last.marked).toBe(true);
+    expect(await outside(two)).toEqual(quiet);
+  }, 180_000);
+
+  it('a restore in place after everything was lost', async () => {
+    const s = await world('stop-place');
+    await everyEntity(s);
+    const { id, manifest } = await takeExport(s);
+    const rows = await rowsOfExport(s.tenantId, id, manifest);
+    await maintenance(s.tenantId);
+    const lose = async () => {
+      for (const { entity } of SINKS)
+        await wipe.query(`delete from ${sourceFor(entity).table} where tenant_id = $1`, [s.tenantId]);
+      await wipe.query('delete from platform.change_entry where tenant_id = $1', [s.tenantId]);
+    };
+    const run = (sinks: readonly RestoreSink[], more = {}) =>
+      restoreTenant(
+        { ...deps(sinks), ...more },
+        { tenantId: s.tenantId, exportId: id, confirm: true, ...OPS },
+      );
+    await lose();
+    const nothing = await held(s.tenantId);
+    let loadedWhole: Held = {};
+    const look = lookFirst(async () => {
+      loadedWhole = await held(s.tenantId);
+    });
+    const first = await run(SINKS, look);
+    expectSum(first, rows, SINKS);
+    const undisturbed = await held(s.tenantId);
+    for (const { entity } of SINKS) expect(undisturbed[entity]?.length, entity).toBeGreaterThan(0);
+    await lose();
+    const last = await stopEverywhere(SINKS, s.tenantId, nothing, loadedWhole, run);
+    expect(await held(s.tenantId)).toEqual(undisturbed);
+    expectSum(last, rows, SINKS);
+    expect(last.leftOut).toEqual(first.leftOut);
+    expect(last.attention).toEqual(first.attention);
+  }, 180_000);
+});
+
+// ====================================================================================================================
+describe('the permissions of a role', () => {
+  const permissionsOf = async (roleId: string): Promise<string[]> =>
+    (
+      await root.query('select permission as p from iam.role_permission where role_id = $1 order by 1', [
+        roleId,
+      ])
+    ).rows.map((r: { p: string }) => r.p);
+  const roleThere = async (roleId: string) =>
+    (await root.query('select 1 from iam.role where id = $1', [roleId])).rows.length === 1;
+  const restore = (s: World, id: string, sinks?: readonly RestoreSink[]) =>
+    restoreTenant(deps(sinks), { tenantId: s.tenantId, exportId: id, confirm: true, ...OPS });
+  /** an administrator changes a role with the real functions (and their audit rows) */
+  const admin = (s: World, change: typeof addPermissionToRole, roleId: string, permission: string) =>
+    t.db.withTenant(s.tenantId, async (tx) => {
+      const decision = await change(
+        {
+          tx,
+          catalogue,
+          actor: { kind: 'membership', id: s.membershipId },
+          actorGrants: new Grants(
+            ['roles.manage', 'export.run', 'revenue.view'].map((p) => ({
+              permission: p,
+              scope: { type: 'tenant' },
+            })),
+          ),
+          correlationId: uuidv7(),
+        },
+        roleId,
+        permission,
+      );
+      expect(decision).toEqual({ ok: true });
+    });
+  const loseRole = async (roleId: string) => {
+    await wipe.query('delete from iam.role_permission where role_id = $1', [roleId]);
+    await wipe.query('delete from iam.role where id = $1', [roleId]);
+  };
+  async function clinic(label: string) {
+    const s = await world(label);
+    const { roleId } = await everyEntity(s);
+    const { id } = await takeExport(s);
+    return { s, id, roleId, name: `Billing desk ${s.tag}` };
+  }
+
+  it('stopped between a role and its permissions: neither is there, and the next run writes both', async () => {
+    const { s, id, roleId } = await clinic('half');
+    await loseRole(roleId);
+    await maintenance(s.tenantId);
+    const dies = SINKS.map((x) =>
+      x.loadInto ? { ...x, loadInto: () => Promise.reject(new Error('stopped')) } : x,
+    );
+    await expect(restore(s, id, dies)).rejects.toThrow('stopped');
+    expect(await roleThere(roleId)).toBe(false);
+    const report = await restore(s, id);
+    expect(await permissionsOf(roleId)).toEqual(['export.run', 'revenue.view']);
+    expect([
+      report.perEntity.roles,
+      report.perEntity.role_permissions,
+      report.leftOut.role_permissions,
+    ]).toEqual([1, 2, 0]);
+  });
+
+  it('a load stops, the clinic opens, an administrator takes a permission away: the next run does not give it back, counts it as left out, and says nothing is wrong', async () => {
+    const { s, id, roleId } = await clinic('on-purpose');
+    await loseRole(roleId);
+    await maintenance(s.tenantId);
+    await expect(restore(s, id, dyingAt('bookings'))).rejects.toThrow('stopped');
+    await normal(s.tenantId);
+    await admin(s, removePermissionFromRole, roleId, 'revenue.view');
+    await maintenance(s.tenantId);
+    const report = await restore(s, id);
+    expect(await permissionsOf(roleId)).toEqual(['export.run']);
+    expect(report.leftOut.role_permissions).toBe(1);
+    expect(report.perEntity.role_permissions).toBe(0);
+    expect(report.attention.role_permissions_left_out).toBeUndefined();
+  });
+
+  it('a role that stands without its permissions and nobody knows why: nothing is added, and the role is listed by name; the name is in no audit row', async () => {
+    const { s, id, roleId, name } = await clinic('old-half');
+    await wipe.query('delete from iam.role_permission where role_id = $1', [roleId]);
+    await maintenance(s.tenantId);
+    for (let i = 0; i < 2; i++) {
+      const report = await restore(s, id);
+      expect(await permissionsOf(roleId)).toEqual([]);
+      expect(report.leftOut.role_permissions).toBe(2);
+      expect(report.attention.role_permissions_left_out).toEqual({
+        count: 2,
+        ids: [roleId],
+        roles: [{ roleId, name, permissions: ['export.run', 'revenue.view'] }],
+      });
+      expect(checkLines(report.attention).join('\n')).toContain(
+        `role "${name}" ${roleId}: export.run, revenue.view`,
+      );
+    }
+    const audits = await root.query(
+      'select count(*)::int as n from platform.audit_log where tenant_id = $1 and data::text like $2',
+      [s.tenantId, `%${name}%`],
+    );
+    expect(audits.rows[0].n).toBe(0);
+  });
+
+  it('a permission taken away after the export stays away when the role itself is lost later, also when it was given again in between; the role is listed', async () => {
+    const { s, id, roleId, name } = await clinic('lost-later');
+    await admin(s, removePermissionFromRole, roleId, 'revenue.view');
+    await admin(s, removePermissionFromRole, roleId, 'export.run');
+    clock.advance(1000);
+    await admin(s, addPermissionToRole, roleId, 'export.run');
+    await loseRole(roleId);
+    await maintenance(s.tenantId);
+    const report = await restore(s, id);
+    expect(await permissionsOf(roleId)).toEqual([]);
+    expect(report.perEntity.roles).toBe(1);
+    expect(report.leftOut.role_permissions).toBe(2);
+    expect(report.attention.role_permissions_left_out?.roles).toEqual([
+      { roleId, name, permissions: ['export.run', 'revenue.view'] },
+    ]);
+    // the next run finds the role there: what was given again and is missing is still listed, what stayed away is not
+    const again = await restore(s, id);
+    expect(again.attention.role_permissions_left_out?.roles).toEqual([
+      { roleId, name, permissions: ['export.run'] },
+    ]);
+  });
+});
+
+// ====================================================================================================================
+describe('a wait that runs out', () => {
+  it('another command holds the clinic: refused by name, nothing of that step is written, and the same command finishes later; a cancel says the same', async () => {
+    const s = await world('wait');
+    await everyEntity(s);
+    const { id } = await takeExport(s);
+    const to = (await emptyTarget('wait')).tenantId;
+    await maintenance(s.tenantId);
+    await maintenance(to);
+    const before = await held(to);
+    const impatient = new Database({ ...t.config, statementTimeoutMs: 300 });
+    const input = { fromTenantId: s.tenantId, toTenantId: to, confirm: true, ...OPS };
+    const other = await t.raw('postgres');
+    try {
+      await other.query('begin');
+      await other.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`tenant-load:${to}`]);
+      await expect(
+        moveTenant({ ...deps(), db: impatient }, { ...input, exportId: id }),
+      ).rejects.toMatchObject({ code: 'waited_too_long', sqlstate: '57014' });
+      expect(await held(to)).toEqual(before);
+      await other.query('rollback');
+      // the row a cancel must change is held by somebody else
+      await other.query('begin');
+      await other.query('select 1 from platform.tenant where id = $1 for update', [to]);
+      await expect(cancelMove({ db: impatient, clock }, input)).rejects.toMatchObject({
+        code: 'waited_too_long',
+      });
+      await other.query('rollback');
+    } finally {
+      await other.query('rollback');
+      await impatient.close();
+    }
+    expect((await moveTenant(deps(), { ...input, exportId: id })).marked).toBe(true);
+  });
+});
