@@ -50,7 +50,6 @@ import {
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import {
   cancelMove,
-  moveTenant,
   type ReminderLine,
   readUniteBeforeReopen,
   reminderLines,
@@ -65,7 +64,7 @@ import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease } from './support/move.ts';
+import { moveEarlierExport as moveTenant, nothingToRelease } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
