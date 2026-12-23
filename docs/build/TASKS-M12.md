@@ -774,7 +774,7 @@ lock is what makes the old clinic's list of erasures stand still.
 Reviews of 8b738ad2 (2026-12-23): migration COMMIT; isolation SAFE TO MERGE; independent READY AFTER FIXES (no defect in the code; the points are worked in above).
 Runs, one suite at a time. Head 8100d974: 27 suites, green but one test each in `restore` and `restore-workflows`, which gave the move no erasure key; tests corrected in 1f5de45f, then green with
 proof A5. On 1f5de45f 13 of 13 deliberate breaks of the code were caught; one of them is the old order (copy first, look after), with which the ordering test fails. The next
-round: 28 files green on 4753f32f and 150577fb (`retention`, `unite-sync`, `unite-poll`, `lead-processing`, `form-submissions-api`, `erasure-raw-messages`, `move-erasures`, every `restore-*` file named above, the inbox and
+round: 30 files green on 4753f32f and 150577fb (`retention`, `unite-sync`, `unite-poll`, `lead-processing`, `form-submissions-api`, `erasure-raw-messages`, `move-erasures`, eight `restore*` files, the inbox and
 move commands), and 22 of 22 breaks caught. The new no-key tests and the test of a visit of two people failed on the code before them. With M12-02d (a trial merge, same code): `move-erasures` 15, `freeze-lock` 13.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
