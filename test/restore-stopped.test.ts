@@ -19,7 +19,12 @@ import {
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { Database, sql } from '../src/platform/db/index.ts';
-import { type ExportManifest, manifestDigest, readExport } from '../src/platform/export/index.ts';
+import {
+  EXPORTED_SINCE,
+  type ExportManifest,
+  manifestDigest,
+  readExport,
+} from '../src/platform/export/index.ts';
 import { createFiles } from '../src/platform/files/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
@@ -209,6 +214,9 @@ let historyOf: string[] = [];
 const minus = (a: Held, before: Held): Held =>
   Object.fromEntries(Object.entries(a).map(([e, rows]) => [e, rows.filter((r) => !before[e]?.includes(r))]));
 
+/** of the types M12-06a added: one row for each clinic, so there is no second batch to stop in. Many older types have one batch too */
+const ONE_BATCH = ['field_settings', 'sign_in_policy'];
+const ADDED = EXPORTED_SINCE.filter((c) => c.since === 5).flatMap((c) => c.tables);
 /** the rows of each file of the export; every entity type a restore loads must have some */
 async function rowsOfExport(tenantId: string, id: string, m: ExportManifest) {
   const without = SINKS.map((s) => s.entity).filter(
@@ -218,6 +226,10 @@ async function rowsOfExport(tenantId: string, id: string, m: ExportManifest) {
     without,
     'entity types without a row: add one to everyEntity in test/support/restore-world.ts',
   ).toEqual([]);
+  const small = SINKS.map((s) => s.entity).filter(
+    (e) => ADDED.includes(sourceFor(e).table) && m.files.some((f) => f.entity === e && f.rows <= 2),
+  );
+  expect(small.sort(), 'types that are not stopped inside a second batch').toEqual(ONE_BATCH);
   const audit = (
     await rig.files.get(tenantId, await exportFileKey(rig.files, tenantId, id, 'audit_entries.jsonl'))
   ).toString('utf8');
@@ -253,9 +265,9 @@ const outside = async (tenantId: string) =>
  * Stops `run` at each entity type in turn, one further every time, also inside each type that has a second batch, then in a
  * rebuild; then lets it finish.
  *
- * The run after a stop goes on from there: it finishes the type that was stopped and leaves out those already found whole,
- * or the time grows with the square of the number of types. Every type is still loaded again over its own rows: in the run at
- * the start of each later stage, which begins at the first type as the real command does, and in the last two, which take all.
+ * The run after a stop loads the types of the same stage again, over their own rows and while the later types of that stage are
+ * missing, as the real command does. It leaves out the types of the stages before, or the time grows with the square of the
+ * number of types. The first run of each stage and the last two take every type.
  */
 async function stopEverywhere(
   loaded: readonly RestoreSink[],
@@ -265,24 +277,35 @@ async function stopEverywhere(
   loadedWhole: Held,
   rows: Record<string, number>,
   run: (sinks: readonly RestoreSink[], more?: object) => Promise<RestoreReport>,
+  /** types an undisturbed load writes no row of: comparing them proves nothing */
+  nothingLoaded: readonly string[] = [],
 ): Promise<RestoreReport> {
+  expect(
+    loaded.map((s) => s.entity).filter((e) => !loadedWhole[e]?.length),
+    'types without a row to compare',
+  ).toEqual(nothingLoaded);
   for (const [i, sink] of loaded.entries()) {
-    const open = loaded.slice(Math.max(i - 1, 0));
+    // SINKS is in the order of the stages, so `again` begins with the first type of this stage
+    const again = SINKS.filter((s) => s.stage >= sink.stage);
     const sinks =
       sink.stage !== loaded[i - 1]?.stage
         ? SINKS
         : SINKS.filter(
             (s) =>
-              open.includes(s) ||
+              again.includes(s) ||
               // the test's data step belongs to it; a type written with its parent needs the parent
               s.entity === 'contacts' ||
-              open.some((o) => o.into?.entity === s.entity),
+              again.some((o) => o.into?.entity === s.entity),
           );
     await expect(run(dyingAt(sink.entity, sinks))).rejects.toThrow(`stopped at ${sink.entity}`);
-    const now = minus(await held(tenantId), before);
     // everything before the stop is whole, data steps and permissions included
-    for (const done of loaded.slice(0, i))
-      expect(now[done.entity], `${done.entity}, stopped at ${sink.entity}`).toEqual(loadedWhole[done.entity]);
+    const wholeBefore = (now: Held, where: string) => {
+      for (const done of loaded.slice(0, i))
+        expect(now[done.entity], `${done.entity}, stopped ${where} ${sink.entity}`).toEqual(
+          loadedWhole[done.entity],
+        );
+    };
+    wholeBefore(minus(await held(tenantId), before), 'at');
     const roles = await root.query(
       `select count(*)::int as n from iam.role r where r.tenant_id = $1 and not exists
          (select 1 from iam.role_permission p where p.tenant_id = r.tenant_id and p.role_id = r.id)`,
@@ -294,11 +317,14 @@ async function stopEverywhere(
       `stopped inside ${sink.entity}`,
     );
     // the first batch is there, each of its rows as an undisturbed load leaves it
-    const half = minus(await held(tenantId), before)[sink.entity] ?? [];
+    const then = minus(await held(tenantId), before);
+    wholeBefore(then, 'inside');
+    const half = then[sink.entity] ?? [];
     expect(
       half.filter((row) => !loadedWhole[sink.entity]?.includes(row)),
       `half of ${sink.entity}`,
     ).toEqual([]);
+    expect(half.length, `half of ${sink.entity} has rows`).toBeGreaterThan(0);
     if (sink.entity === 'contacts') expect(half).toHaveLength(2);
   }
   await expect(run(SINKS, dyingInRebuild)).rejects.toThrow('stopped in a rebuild');
@@ -368,8 +394,15 @@ describe('stopped at every entity type in turn, then run again: the same as an u
     await maintenance(two);
     const beforeTwo = await held(two);
     const quiet = await outside(two);
-    const last = await stopEverywhere(loaded, two, beforeTwo, loadedWhole, rows, (sinks, more) =>
-      to(two, sinks, more),
+    const last = await stopEverywhere(
+      loaded,
+      two,
+      beforeTwo,
+      loadedWhole,
+      rows,
+      (sinks, more) => to(two, sinks, more),
+      // the new clinic keeps its own row; the others belong to the Unite connection, which is made again
+      ['field_settings', 'external_references', 'booking_external_links'],
     );
     expect(await everything(stranger.tenantId), 'another clinic').toEqual(strangerBefore);
     expect(minus(await held(two), beforeTwo)).toEqual(undisturbed);
