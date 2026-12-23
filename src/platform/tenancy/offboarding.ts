@@ -46,7 +46,7 @@ import {
   tenantWideHolders,
 } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import { lifecycleLock } from './lifecycle.ts';
+import { LifecycleLockBusy, lifecycleLock, withSecondTry } from './lifecycle-lock.ts';
 import { moveFinished, moveMarkOf } from './moved-out.ts';
 
 /** PADR-031 step 4: the waiting period after the admin confirms the export (owner default, 2026-12-22) */
@@ -107,7 +107,9 @@ export type OffboardingRefusal =
   /** M12-02a: a cancelled move is half done (both tenants marked): finish the cancel first */
   | 'move_cancelled'
   /** M12-02a: this clinic was moved, but its new tenant does not hold everything yet or was never opened */
-  | 'move_unfinished';
+  | 'move_unfinished'
+  /** M12-02d: other work of the clinic (a write request) stayed open longer than two short waits: this step was not written */
+  | 'waited_too_long';
 
 export class OffboardingRefused extends Error {
   readonly code: OffboardingRefusal;
@@ -246,6 +248,7 @@ const touched = (r: { rows: unknown[] }) => r.rows.length === 1;
 
 /** A write the database refused as an illegal transition (guard trigger or policy) is the same answer as ours. */
 function asRefusal(e: unknown): never {
+  if (e instanceof LifecycleLockBusy) throw new OffboardingRefused('waited_too_long');
   if ((e as { code?: unknown }).code === '23514' || (e as { code?: unknown }).code === '42501')
     throw new OffboardingRefused('out_of_order');
   throw e;
@@ -273,8 +276,8 @@ export async function requestOffboarding(
   await refuseMoveUnfinished(db, a.tenantId);
   if (await hasOpenHold(db, a.tenantId)) throw new OffboardingRefused('retention_hold');
   const now = clock.now();
-  await db
-    .withProvisioner(a.tenantId, async (tx) => {
+  await withSecondTry(() =>
+    db.withProvisioner(a.tenantId, async (tx) => {
       await lifecycleLock(tx, a.tenantId, 'exclusive');
       const r = await sql`
         update platform.tenant
@@ -290,8 +293,8 @@ export async function requestOffboarding(
         operator: a.operator,
         ticket: a.ticket,
       });
-    })
-    .catch(asRefusal);
+    }),
+  ).catch(asRefusal);
   return { step: 1, repeated: false };
 }
 
@@ -315,8 +318,8 @@ export async function freezeTenant(
     if (!mayLeave(s)) throw new OffboardingRefused('out_of_order');
     await refuseMoveUnfinished(db, a.tenantId);
     if (await hasOpenHold(db, a.tenantId)) throw new OffboardingRefused('retention_hold');
-    await db
-      .withProvisioner(a.tenantId, async (tx) => {
+    await withSecondTry(() =>
+      db.withProvisioner(a.tenantId, async (tx) => {
         await lifecycleLock(tx, a.tenantId, 'exclusive');
         const r = await sql`
           update platform.tenant
@@ -326,8 +329,8 @@ export async function freezeTenant(
              and (mode = 'normal' or moved_out_at is not null)
           returning id`.execute(tx.db);
         if (!touched(r)) throw new OffboardingRefused('out_of_order');
-      })
-      .catch(asRefusal);
+      }),
+    ).catch(asRefusal);
   } else if (!(s.step === 2 && s.state === 'offboarding')) {
     throw new OffboardingRefused('out_of_order');
   }
@@ -442,8 +445,8 @@ export async function exportForOffboarding(
     return id;
   });
   const now = clock.now();
-  await db
-    .withProvisioner(a.tenantId, async (tx) => {
+  await withSecondTry(() =>
+    db.withProvisioner(a.tenantId, async (tx) => {
       await lifecycleLock(tx, a.tenantId, 'exclusive');
       const r = await sql`
         update platform.tenant
@@ -466,13 +469,13 @@ export async function exportForOffboarding(
           ...(s.step === 4 ? { receipt_cleared: true } : {}),
         },
       });
-    })
-    .catch(async (e: unknown) => {
-      // a lost race, or a schema before 80 at step 4: the export just queued belongs to no step, so it ends here. When that fails
-      // too, the first error is the one to show
-      await retire(exportId, 'not_recorded').catch(() => undefined);
-      return asRefusal(e);
-    });
+    }),
+  ).catch(async (e: unknown) => {
+    // a lost race, or a schema before 80 at step 4: the export just queued belongs to no step, so it ends here. When that fails
+    // too, the first error is the one to show
+    await retire(exportId, 'not_recorded').catch(() => undefined);
+    return asRefusal(e);
+  });
   // only now: until the line above the damaged export was the one this offboarding stands on
   if (damagedId) await retire(damagedId, 'export_damaged');
   return { step: 3, exportId, repeated: false };
@@ -539,8 +542,8 @@ export async function confirmReceipt(
   if (!(await exportIsWhole(a.files, a.tenantId, exportId, record.manifest)))
     throw new OffboardingRefused('export_damaged');
   const waitUntil = new Date(now.getTime() + OFFBOARDING_WAIT_DAYS * DAY_MS);
-  await db
-    .withProvisioner(a.tenantId, async (tx) => {
+  await withSecondTry(() =>
+    db.withProvisioner(a.tenantId, async (tx) => {
       await lifecycleLock(tx, a.tenantId, 'exclusive');
       const r = await sql`
         update platform.tenant
@@ -557,8 +560,8 @@ export async function confirmReceipt(
         ticket: a.ticket,
         data: { export_id: exportId, wait_until: waitUntil.toISOString().slice(0, 10) },
       });
-    })
-    .catch(asRefusal);
+    }),
+  ).catch(asRefusal);
   return { step: 4, waitUntil, repeated: false };
 }
 
@@ -922,8 +925,8 @@ export async function deleteTenant(
       throw new OffboardingRefused('export_damaged');
     const waiting = exported.manifest.waiting ?? null;
     const identities = await identityCandidates(db, a.tenantId);
-    await db
-      .withProvisioner(a.tenantId, async (tx) => {
+    await withSecondTry(() =>
+      db.withProvisioner(a.tenantId, async (tx) => {
         await lifecycleLock(tx, a.tenantId, 'exclusive');
         // exactly what was checked above: step 4 can have begun again meanwhile, with another export and a new wait (M12-05)
         const r = await sql`
@@ -946,8 +949,8 @@ export async function deleteTenant(
             waiting,
           },
         });
-      })
-      .catch(asRefusal);
+      }),
+    ).catch(asRefusal);
   }
   const event = (action: string, data: object) =>
     db.withProvisioner(a.tenantId, (tx) =>
@@ -1015,8 +1018,8 @@ export async function deleteTenant(
 
   // (5) caches: no shared cache store exists (src/platform/cache is the key helper only)
   // (6) the tombstone: state deleted, the id never used again, every request 404 / unknown
-  await db
-    .withProvisioner(a.tenantId, async (tx) => {
+  await withSecondTry(() =>
+    db.withProvisioner(a.tenantId, async (tx) => {
       await lifecycleLock(tx, a.tenantId, 'exclusive');
       const at = clock.now();
       const r = await sql`
@@ -1032,7 +1035,7 @@ export async function deleteTenant(
         ticket: a.ticket,
         data: { tables: report.tables, files: report.files, caches: 'none' },
       });
-    })
-    .catch(asRefusal);
+    }),
+  ).catch(asRefusal);
   return report;
 }
