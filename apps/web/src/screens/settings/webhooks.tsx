@@ -236,5 +236,9 @@ export function Component() {
     );
     return () => cancelAnimationFrame(frame);
   }, [id, headingRef]);
-  return id ? <EndpointView id={id} headingRef={headingRef} /> : <WebhookList headingRef={headingRef} />;
+  return id ? (
+    <EndpointView key={id} id={id} headingRef={headingRef} />
+  ) : (
+    <WebhookList headingRef={headingRef} />
+  );
 }
