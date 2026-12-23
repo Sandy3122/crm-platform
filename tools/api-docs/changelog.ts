@@ -11,6 +11,8 @@ import { type Json, lookUp, operationsOf, publishedContract, refsIn } from './su
 export interface Snapshot {
   operations: Record<string, string>;
   schemas: Record<string, string>;
+  /** `servers` and `securitySchemes`: where the API is, and how a program signs in */
+  access: Record<string, string>;
   /** the changelog points already used for an earlier change */
   points: string[];
 }
@@ -54,6 +56,10 @@ export function snapshotOf(contract: Json, changelog: string): Snapshot {
       operationsOf(doc).map((o) => [o.name, line({ ...o.op, shared: o.item.parameters ?? [] })]),
     ),
     schemas: sorted(Object.entries(doc.components.schemas as Json).map(([name, s]) => [name, line(s)])),
+    access: {
+      securitySchemes: hash(JSON.stringify(shape(doc, doc.components.securitySchemes, true))),
+      servers: line(doc.servers),
+    },
     points: pointsOf(changelog).map(hash).sort(),
   };
 }
@@ -73,9 +79,10 @@ export function missingFromChangelog(contract: Json, changelog: string, before: 
     operationsOf(doc).filter((o) => refsIn(doc, [o.op, o.item.parameters]).has(SCHEMA + schema));
   const operations = changed(before.operations, now.operations);
   const schemas = changed(before.schemas, now.schemas);
-  if (!operations.length && !schemas.length) return [];
+  const access = changed(before.access, now.access);
+  if (!operations.length && !schemas.length && !access.length) return [];
   return [
-    ...operations.filter((name) => !named(name)),
+    ...[...operations, ...access].filter((name) => !named(name)),
     ...schemas.filter((s) => !named(s) && !users(s).some((o) => named(o.name))),
     ...(before.points.every((point) => now.points.includes(point)) ? [] : [OLD_POINT_CHANGED]),
   ];

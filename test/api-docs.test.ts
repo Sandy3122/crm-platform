@@ -217,6 +217,22 @@ describe('the changelog rule', () => {
       '`GET /v1/tasks` is deprecated.',
     ],
     [
+      'another server address',
+      (d) => {
+        d.servers = [{ url: '/api' }];
+      },
+      ['servers'],
+      'The addresses (`servers`) have changed.',
+    ],
+    [
+      'another way to sign in',
+      (d) => {
+        d.components.securitySchemes.bearerToken.scheme = 'dpop';
+      },
+      ['securitySchemes'],
+      'Sign-in (`securitySchemes`) has changed.',
+    ],
+    [
       'a removed route',
       (d) => {
         d.paths['/v1/locations/{id}'].get = undefined;
@@ -337,6 +353,18 @@ describe('the texts', () => {
       expect(g.text, g.file).toMatch(/delete (your\s+copy|the record)/i);
       expect(g.text, g.file).toMatch(/answers( here)?,\s+not\s+failures/);
     }
+  });
+
+  it('no partner text or sample asks for a sign-in code, a cookie or a second factor', () => {
+    // the one place that names them: the warning to administrators
+    const warning = /\*\*For administrators: never type your sign-in codes[\s\S]*?\n\n/;
+    expect(guides.filter((g) => warning.test(g.text)).map((g) => g.file)).toEqual(['getting-started.md']);
+    for (const [file, text] of texts.filter(([f]) => f !== 'the published contract'))
+      expect(text.replace(warning, ''), file).not.toMatch(
+        /sign-in codes?|codes? (from|by|that comes by) (the |an )?e-?mail|one-time|authenticator|second.factor|2fa|cookie|\/v1\/(auth|me)\//i,
+      );
+    expect(Object.keys(published.paths).filter((p) => /^\/v1\/(auth|me|signup)\//.test(p))).toEqual([]);
+    expect(page).not.toContain('register-client');
   });
 
   it('every route, right and error code a guide names exists', () => {

@@ -373,6 +373,10 @@
     "WorkflowRunReport": "01678e9e9b10ec73",
     "WorkflowRunRow": "7f59f39bba8a4794"
   },
+  "access": {
+    "securitySchemes": "bb4fc91ed725563d",
+    "servers": "4b5475f014d6dc80"
+  },
   "points": [
     "ef8fca2d598ceb18"
   ]
