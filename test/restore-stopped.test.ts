@@ -214,9 +214,11 @@ let historyOf: string[] = [];
 const minus = (a: Held, before: Held): Held =>
   Object.fromEntries(Object.entries(a).map(([e, rows]) => [e, rows.filter((r) => !before[e]?.includes(r))]));
 
-/** of the types M12-06a added: one row for each clinic, so there is no second batch to stop in. Many older types have one batch too */
-const ONE_BATCH = ['field_settings', 'sign_in_policy'];
-const ADDED = EXPORTED_SINCE.filter((c) => c.since === 5).flatMap((c) => c.tables);
+/** of the types M12-06a and M12-06b added: one row for each clinic, so there is no second batch to stop in. Many older types have one batch too */
+const ONE_BATCH = ['field_settings', 'sign_in_policy', 'unite_connections'];
+/** in no load: they are only compared, because a load cannot make a connection (M12-06b). The disaster leaves them */
+const COMPARED = ['unite_connections', 'unite_locations'];
+const ADDED = EXPORTED_SINCE.filter((c) => c.since >= 5).flatMap((c) => c.tables);
 /** the rows of each file of the export; every entity type a restore loads must have some */
 async function rowsOfExport(tenantId: string, id: string, m: ExportManifest) {
   const without = SINKS.map((s) => s.entity).filter(
@@ -339,7 +341,8 @@ async function stopEverywhere(
       half.filter((row) => !loadedWhole[sink.entity]?.includes(row)),
       `half of ${sink.entity}`,
     ).toEqual([]);
-    expect(half.length, `half of ${sink.entity} has rows`).toBeGreaterThan(0);
+    if (nothingLoaded.includes(sink.entity)) expect(half).toEqual([]);
+    else expect(half.length, `half of ${sink.entity} has rows`).toBeGreaterThan(0);
     if (sink.entity === 'contacts') expect(half).toHaveLength(2);
   }
   await expect(run(SINKS, dyingInRebuild)).rejects.toThrow('stopped in a rebuild');
@@ -417,7 +420,15 @@ describe('stopped at every entity type in turn, then run again: the same as an u
       rows,
       (sinks, more) => to(two, sinks, more),
       // the new clinic keeps its own row; the others belong to the Unite connection, which is made again
-      ['field_settings', 'external_references', 'booking_external_links'],
+      [
+        'field_settings',
+        'unite_doctor_maps',
+        'unite_visit_type_maps',
+        'external_references',
+        'booking_external_links',
+        'unite_attention_items',
+        'unite_writes',
+      ],
     );
     expect(await everything(stranger.tenantId), 'another clinic').toEqual(strangerBefore);
     expect(minus(await held(two), beforeTwo)).toEqual(undisturbed);
@@ -439,7 +450,7 @@ describe('stopped at every entity type in turn, then run again: the same as an u
     await everyEntity(stranger);
     const strangerBefore = await everything(stranger.tenantId);
     const lose = async () => {
-      for (const { entity } of SINKS)
+      for (const { entity } of SINKS.filter((x) => !COMPARED.includes(x.entity)))
         await wipe.query(`delete from ${sourceFor(entity).table} where tenant_id = $1`, [s.tenantId]);
       await wipe.query('delete from platform.change_entry where tenant_id = $1', [s.tenantId]);
     };
@@ -459,7 +470,7 @@ describe('stopped at every entity type in turn, then run again: the same as an u
     const undisturbed = await held(s.tenantId);
     for (const { entity } of SINKS) expect(undisturbed[entity]?.length, entity).toBeGreaterThan(0);
     await lose();
-    const last = await stopEverywhere(SINKS, s.tenantId, nothing, loadedWhole, rows, run);
+    const last = await stopEverywhere(SINKS, s.tenantId, nothing, loadedWhole, rows, run, COMPARED);
     expect(await everything(stranger.tenantId), 'another clinic').toEqual(strangerBefore);
     expect(await held(s.tenantId)).toEqual(undisturbed);
     expectSum(last, rows, SINKS);

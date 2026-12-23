@@ -1,0 +1,693 @@
+// M12-06b (PADR-030, 046, 047, 049): the Unite connection with its open items and unsent changes, the invoices and the closed months
+// in the export, a restore and a move. Written from the task's criteria (docs/build/TASKS-M12.md). Real PostgreSQL 18, the real
+// export, restore, move, worker pools and operator steps; Unite is the local fake. Every other outside address is refused and
+// counted. Synthetic data only. The stops at every type and a second clinic with the same ids: test/restore-stopped.test.ts.
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { connectUnite, moveConnectionDeps } from '../src/app/restore-connections.ts';
+import { setUpRemindersDeps } from '../src/app/restore-reminders.ts';
+import { uniteReadDeps } from '../src/app/restore-unite.ts';
+import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
+import { contactErasureKind, eraseContact } from '../src/modules/contact/index.ts';
+import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
+import { openAttention } from '../src/modules/integration/attention.ts';
+import { bindLocation, createConnection } from '../src/modules/integration/connections.ts';
+import { registerUniteKinds } from '../src/modules/integration/index.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import { createFiles } from '../src/platform/files/index.ts';
+import { addStaffMember } from '../src/platform/identity/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { createLogger } from '../src/platform/log/index.ts';
+import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
+import { closeReferralMonth } from '../src/platform/reporting/read.ts';
+import {
+  checkLines,
+  moveTenant,
+  type RestoreReport,
+  readUniteBeforeReopen,
+  restoreTenant,
+  setUpReminders,
+} from '../src/platform/restore/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
+import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { requestExternalWrite, type UniteAppointment, UniteSimulator } from '../src/platform/unite/index.ts';
+import { WorkerPool } from '../src/platform/work/index.ts';
+import { grantPermissions } from './support/api.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { exportFileKey } from './support/export-files.ts';
+import { fakeUnite } from './support/fake-unite.ts';
+import { testKeys } from './support/identity.ts';
+import { nothingToRelease } from './support/move.ts';
+import { type RestoreRig, restoreWorlds } from './support/restore-world.ts';
+
+const HOUR = 3_600_000;
+const OPS = { operator: 'ops.handle', ticket: 'OPS-1206' };
+const PERMISSIONS = [
+  'export.run',
+  'health_data.view',
+  'sensitive_data.view',
+  'revenue.view',
+  'conversations.view',
+];
+const ALL = new Grants(
+  [
+    'contacts.erase',
+    'retention_hold.view',
+    'retention.manage',
+    'health_data.view',
+    'sensitive_data.view',
+  ].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
+);
+const ROOT_KEY = randomBytes(32);
+const fpKeys = fingerprintKeys(ROOT_KEY);
+const clock = new TestClock('2026-12-22T05:00:00Z'); // 09:00 in Dubai
+const catalogue = registerConversationPermissions(platformPermissions());
+const sim = new UniteSimulator();
+const fake = fakeUnite(sim);
+const secrets = new InMemorySecretStore();
+const hosts = { sandboxUrl: 'https://unite.invalid', productionUrl: undefined };
+const quietly = () => undefined;
+
+// the worker of a deployment that SENDS changes to Unite: what stays unsent below is unsent because of the load
+const runtime = buildRuntime(clock);
+const { registry } = runtime;
+registerUniteKinds(registry, {
+  clock,
+  bus: runtime.bus,
+  secrets,
+  hosts,
+  keys: fpKeys,
+  pacerGapMs: 0,
+  writesEnabled: true,
+  fetch: fake.fetch,
+  alerts: {
+    massAbsence: quietly,
+    windowFailed: quietly,
+    absenceOfSuccess: quietly,
+    absenceCleared: quietly,
+    contractCheck: quietly,
+    quietTooLong: quietly,
+  },
+});
+const toolRuntime = buildRuntime(clock);
+registerRestoreRebuildKinds(toolRuntime.registry);
+
+const rig = {} as RestoreRig;
+const { world, everyEntity, ctxOf, maintenance, normal, drain, takeExport } = restoreWorlds(rig, {
+  clock,
+  registry,
+  catalogue,
+  keys: testKeys(),
+  permissions: PERMISSIONS,
+});
+
+let t: TestDb;
+let root: RestoreRig['root'];
+/** triggers and foreign keys off: it plays the disaster */
+let wipe: RestoreRig['root'];
+let dir: string;
+let realFetch: typeof fetch;
+/** every request that would have left the machine */
+const outside: string[] = [];
+let seq = 0;
+
+beforeAll(async () => {
+  t = await createTestDb({ appPoolSize: 8 });
+  root = await t.raw('postgres');
+  wipe = await t.raw('postgres');
+  await wipe.query('set session_replication_role = replica');
+  dir = mkdtempSync(join(tmpdir(), 'crm-restore-connected-'));
+  Object.assign(rig, { t, root, files: createFiles({ dir, encryptionKey: randomBytes(32) }) });
+  registerTenantExport(registry, { db: t.db, clock, files: rig.files, fingerprintKeys: fpKeys });
+  registerRestoreRebuildKinds(registry);
+  registry.register(contactErasureKind(t.db));
+  realFetch = globalThis.fetch;
+  globalThis.fetch = ((input: Parameters<typeof fetch>[0]) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    outside.push(new URL(url).host);
+    return Promise.reject(new Error('blocked outside request'));
+  }) as typeof fetch;
+}, 90_000);
+afterAll(async () => {
+  globalThis.fetch = realFetch;
+  await t?.dispose();
+  rmSync(dir, { recursive: true, force: true });
+});
+beforeEach(() => {
+  outside.length = 0;
+});
+afterEach(async () => {
+  await root.query("update platform.work_item set state = 'dropped' where state in ('ready', 'claimed')");
+});
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------------------
+type Row = Record<string, unknown>;
+const rowsOf = async (table: string, tenantId: string, where = 'true'): Promise<Row[]> =>
+  (
+    await root.query<{ j: Row }>(
+      `select to_jsonb(x) - 'tenant_id' as j from ${table} x where tenant_id = $1 and ${where} order by to_jsonb(x)::text`,
+      [tenantId],
+    )
+  ).rows.map((r) => r.j);
+const lose = (tenantId: string, table: string, where = 'true') =>
+  wipe.query(`delete from ${table} where tenant_id = $1 and ${where}`, [tenantId]);
+const ITEMS = 'platform.sync_attention_item';
+const WRITES = 'platform.external_operation';
+const restore = (tenantId: string, exportId: string) =>
+  restoreTenant(
+    { db: t.db, clock, registry, files: rig.files },
+    { tenantId, exportId, confirm: true, ...OPS },
+  );
+const move = (from: string, exportId: string, to: string) =>
+  moveTenant(
+    { db: t.db, clock, registry, files: rig.files },
+    { fromTenantId: from, exportId, toTenantId: to, confirm: true, ...OPS },
+  );
+const command = (tenantId: string) => ({ tenantId, reason: 'restore', ...OPS, clock, registry });
+const enter = (tenantId: string) => startMaintenance(t.db, command(tenantId));
+const read = (tenantId: string) =>
+  readUniteBeforeReopen(
+    uniteReadDeps({
+      db: t.db,
+      clock,
+      runtime: toolRuntime,
+      config: { unite: hosts, retention: { fingerprintRootKey: ROOT_KEY } } as never,
+      secrets,
+      fetch: fake.fetch,
+      pacerGapMs: 0,
+    }),
+    { tenantId, confirm: true, ...OPS },
+  );
+const setUp = (tenantId: string) =>
+  setUpReminders(setUpRemindersDeps({ db: t.db, clock, registry: toolRuntime.registry }), {
+    tenantId,
+    confirm: true,
+    ...OPS,
+  });
+const reasons = (lines: readonly { bookingId: string; reason: string }[], bookingId: string) =>
+  lines.filter((l) => l.bookingId === bookingId).map((l) => l.reason);
+/** ids of one group of the CHECK list; the group must have its sentence */
+function told(report: RestoreReport, code: string): string[] {
+  const group = report.attention[code];
+  if (!group) return [];
+  expect(group.count, code).toBe(group.ids.length);
+  expect(checkLines({ [code]: group }).join('\n')).not.toBe('');
+  return [...group.ids].sort();
+}
+
+// ---- a clinic on Unite ------------------------------------------------------------------------------------------------------------
+interface Clinic {
+  tenantId: string;
+  membershipId: string;
+  loc: string;
+  clinic: string;
+  connectionId: string;
+}
+const local = (inHours: number): string =>
+  new Date(clock.now().getTime() + (4 + inHours) * HOUR).toISOString().slice(0, 16).replace('T', ' ');
+let apptNo = 800_000;
+async function clinicOnUnite(label: string): Promise<Clinic> {
+  const tenant = await makeTenant(t.db, `Connected ${label} ${++seq}`, 'AE');
+  const { tenantId } = tenant;
+  const loc = tenant.locationIds[0] as string;
+  const m = await addStaffMember(t.db, testKeys(), { tenantId, email: `connected-${seq}@example.invalid` });
+  await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, PERMISSIONS);
+  const credentialRef = await secrets.put(
+    'unite_connection',
+    JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
+  );
+  const clinic = String(300 + ++seq);
+  sim.seedClinics([{ ClinicId: clinic, Name: 'Clinic U' }]);
+  sim.seedDoctors([{ DoctorId: '11', ClinicId: clinic, Name: 'Dr U' }]);
+  const connectionId = await t.db.withTenant(tenantId, async (tx) => {
+    const conn = await createConnection(ctxOf(tx), {
+      name: `Unite ${seq}`,
+      environment: 'sandbox',
+      credentialRef,
+    });
+    await bindLocation(ctxOf(tx), conn.id, { locationId: loc, externalClinicId: clinic });
+    return conn.id;
+  });
+  return { tenantId, membershipId: m.membershipId, loc, clinic, connectionId };
+}
+const linkOf = async (tenantId: string, a: UniteAppointment) =>
+  (
+    await root.query<{ booking_id: string }>(
+      'select booking_id from platform.booking_external_link where tenant_id = $1 and appointment_id = $2',
+      [tenantId, a.AppointmentId],
+    )
+  ).rows[0]?.booking_id;
+/** twenty minutes of the clock */
+async function poll(): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    clock.advance(5 * 60_000);
+    await drain();
+  }
+}
+interface Visit {
+  appointment: UniteAppointment;
+  id: string;
+}
+/** coming appointments of Unite that the real poll has made visits of */
+async function visits(c: Clinic, ...inHours: number[]): Promise<Visit[]> {
+  const made = inHours.map((h): UniteAppointment => {
+    const id = String(++apptNo);
+    return {
+      AppointmentId: id,
+      ClinicId: c.clinic,
+      DoctorId: '11',
+      PatientPIN: `9${id}`,
+      PatientName: `Synthetic ${id}`,
+      PatientMobile: `+97150${id}1`,
+      StartTime: local(h),
+      EndTime: local(h + 0.5),
+      StatusCode: 'AAC',
+      VisitType: 'Check-up',
+    };
+  });
+  sim.seed(c.clinic, made);
+  for (let i = 0; i < 20; i++) {
+    await poll();
+    const ids = await Promise.all(made.map((a) => linkOf(c.tenantId, a)));
+    if (ids.every((x) => x !== undefined))
+      return made.map((appointment, n) => ({ appointment, id: ids[n] as string }));
+  }
+  throw new Error('an appointment did not arrive');
+}
+/** staff changed the visit here; its work item waits, so the export finds the change on its way */
+async function changeOnItsWay(c: Clinic, v: Visit): Promise<string> {
+  const { operationId } = await t.db.withTenant(c.tenantId, (tx) =>
+    requestExternalWrite(tx, registry, clock, {
+      connectionId: c.connectionId,
+      bookingId: v.id,
+      appointmentKey: v.appointment.AppointmentId,
+      kind: 'status_update',
+      change: { status_code: 'ACF' },
+    }),
+  );
+  await root.query("update platform.work_item set not_before = '2027-12-31' where ref_id = $1", [
+    operationId,
+  ]);
+  return operationId;
+}
+const gone = (c: Clinic, v: Visit) =>
+  t.db.withTenant(c.tenantId, (tx) =>
+    openAttention(
+      tx,
+      { clock, registry },
+      {
+        connectionId: c.connectionId,
+        locationId: c.loc,
+        kind: 'missing',
+        appointmentId: v.appointment.AppointmentId,
+        bookingId: v.id,
+      },
+    ),
+  );
+
+// ====================================================================================================================
+describe('changes that were on their way to Unite at the export', () => {
+  it('in place: none is sent, whether the row was lost or is still open; each has one item and is on the CHECK list until a person closed it; one that finished since is left alone, and the poll goes on', async () => {
+    const c = await clinicOnUnite('writes');
+    const [open, lost, done] = (await visits(c, 40, 41, 42)) as [Visit, Visit, Visit];
+    const [openId, lostId, doneId] = [
+      await changeOnItsWay(c, open),
+      await changeOnItsWay(c, lost),
+      await changeOnItsWay(c, done),
+    ];
+    const { id: exportId } = await takeExport(c);
+    await root.query(`update ${WRITES} set state = 'applied_in_external', version = 5 where id = $1`, [
+      doneId,
+    ]);
+    const finished = await rowsOf(WRITES, c.tenantId, `id = '${doneId}'`);
+    await lose(c.tenantId, WRITES, `id = '${lostId}'`);
+    await enter(c.tenantId);
+    clock.advance(60_000);
+
+    const now = clock.now();
+    const first = await restore(c.tenantId, exportId);
+    expect(told(first, 'unite_writes_open')).toEqual([open.id, lost.id].sort());
+    const settled = async () => rowsOf(WRITES, c.tenantId, `id in ('${openId}', '${lostId}')`);
+    const after = await settled();
+    expect(after).toHaveLength(2);
+    for (const w of after) {
+      expect(w).toMatchObject({ state: 'needs_attention', error_code: 'restored_open', version: 2 });
+      expect(new Date(w.updated_at as string)).toEqual(now);
+    }
+    expect(await rowsOf(WRITES, c.tenantId, `id = '${doneId}'`)).toEqual(finished);
+    const items = await rowsOf(ITEMS, c.tenantId);
+    expect(items.map((i) => [i.booking_id, i.kind, i.state]).sort()).toEqual(
+      [open.id, lost.id].sort().map((b) => [b, 'operation_unknown', 'open']),
+    );
+
+    clock.advance(60_000);
+    const second = await restore(c.tenantId, exportId);
+    expect(second.attention.unite_writes_open).toEqual(first.attention.unite_writes_open);
+    expect(await settled()).toEqual(after);
+    expect(await rowsOf(ITEMS, c.tenantId)).toEqual(items);
+
+    // the clinic opens and everything that waited runs
+    expect((await read(c.tenantId)).locations).toMatchObject([{ outcome: 'complete' }]);
+    const lines = (await setUp(c.tenantId)).lines;
+    expect(reasons(lines, open.id)).toEqual(['unite_item_open']);
+    expect(reasons(lines, lost.id)).toEqual(['unite_item_open']);
+    expect(reasons(lines, done.id)).not.toContain('unite_item_open');
+    await endMaintenance(t.db, command(c.tenantId));
+    await root.query(
+      "update platform.work_item set not_before = $2 where tenant_id = $1 and ref_type = 'external_operation' and state = 'ready'",
+      [c.tenantId, clock.now()],
+    );
+    const complete = async () =>
+      (
+        await root.query<{ at: Date }>(
+          'select max(last_complete_at) as at from platform.unite_window_state where tenant_id = $1',
+          [c.tenantId],
+        )
+      ).rows[0]?.at as Date;
+    const before = await complete();
+    await poll();
+    expect(sim.writes).toEqual([]);
+    expect((await complete()).getTime()).toBeGreaterThan(before.getTime());
+    expect(await settled()).toEqual(after);
+    // not vacuous: this worker does send a change that staff make now
+    await root.query('update platform.work_item set not_before = $2 where ref_id = $1', [
+      await changeOnItsWay(c, open),
+      clock.now(),
+    ]);
+    await drain();
+    expect(sim.writes).toHaveLength(1);
+    sim.writes.length = 0;
+  }, 120_000);
+});
+
+// ====================================================================================================================
+describe('the open items of a clinic on Unite', () => {
+  it('in place: a lost item of a visit that is gone in Unite is open again and holds its reminder; one that staff closed since stays closed', async () => {
+    const c = await clinicOnUnite('items');
+    const [missing, closed] = (await visits(c, 40, 41)) as [Visit, Visit];
+    const [missingId, closedId] = [await gone(c, missing), await gone(c, closed)];
+    const { id: exportId } = await takeExport(c);
+    const was = await rowsOf(ITEMS, c.tenantId, `id = '${missingId}'`);
+    expect(was).toMatchObject([{ kind: 'missing', state: 'open' }]);
+    await root.query(
+      `update ${ITEMS} set state = 'resolved', resolution = 'dismissed', resolved_at = $2, version = 2 where id = $1`,
+      [closedId, clock.now()],
+    );
+    const decided = await rowsOf(ITEMS, c.tenantId, `id = '${closedId}'`);
+    await lose(c.tenantId, ITEMS, `id = '${missingId}'`);
+    sim.deleteAppointment(missing.appointment.AppointmentId);
+    await enter(c.tenantId);
+    await restore(c.tenantId, exportId);
+    expect(await rowsOf(ITEMS, c.tenantId, `id = '${missingId}'`)).toEqual(was);
+    expect(await rowsOf(ITEMS, c.tenantId, `id = '${closedId}'`)).toEqual(decided);
+    await read(c.tenantId);
+    const lines = (await setUp(c.tenantId)).lines;
+    expect(reasons(lines, missing.id)).toEqual(['unite_item_open']);
+    expect(reasons(lines, closed.id)).not.toContain('unite_item_open');
+  }, 120_000);
+
+  it('a move to a clinic that is not on Unite: nothing goes out to Unite, WhatsApp or Meta, the opening is refused until a person says so, and both visits are on the CHECK list and on the call list', async () => {
+    const c = await clinicOnUnite('silent');
+    const [missing, changed] = (await visits(c, 60, 61)) as [Visit, Visit];
+    await gone(c, missing);
+    await changeOnItsWay(c, changed);
+    // a number and a Page: neither is in the new clinic
+    const [wa, page] = [uuidv7(), uuidv7()];
+    await root.query(
+      `insert into inbound.route (id, tenant_id, system, external_id) values ($2, $1, 'whatsapp', $4), ($3, $1, 'meta_leadgen', $5)`,
+      [c.tenantId, wa, page, `pn-connected-${seq}`, `17799${seq}`],
+    );
+    await root.query(
+      `insert into inbound.whatsapp_connection (tenant_id, route_id, provider, phone_number_id, waba_id, display_phone) values ($1, $2, 'gallabox', $3, $3, '+971500000000')`,
+      [c.tenantId, wa, `pn-connected-${seq}`],
+    );
+    await root.query(
+      `insert into inbound.meta_page_connection (tenant_id, route_id, page_id, page_name, secret_ref) values ($1, $2, $3, 'Synthetic Page', 'secret-of-the-page')`,
+      [c.tenantId, page, `17799${seq}`],
+    );
+    const { id: exportId } = await takeExport(c);
+    await enter(c.tenantId);
+    const { tenantId: to } = await makeTenant(t.db, `Connected target ${++seq}`, 'AE');
+    await enter(to);
+    const report = await move(c.tenantId, exportId, to);
+    expect(told(report, 'unite_items_not_loaded')).toEqual([missing.id, changed.id].sort());
+    expect(report.notRestored).toMatchObject({
+      unite_connections: 'reconnect',
+      unite_locations: 'reconnect',
+      meta_page_connections: 'reconnect',
+    });
+    for (const table of [
+      ITEMS,
+      WRITES,
+      'platform.unite_connection',
+      'platform.location_booking_connection',
+      'inbound.meta_page_connection',
+    ])
+      expect(await rowsOf(table, to), table).toEqual([]);
+
+    await nothingToRelease(t.db, clock, to);
+    await read(to);
+    const lines = (await setUp(to)).lines;
+    expect(reasons(lines, missing.id)).toEqual(['unite_item_open']);
+    expect(reasons(lines, changed.id)).toEqual(['unite_item_open']);
+    await expect(endMaintenance(t.db, command(to))).rejects.toMatchObject({
+      code: 'location_not_on_unite',
+      ids: [c.loc],
+    });
+    await endMaintenance(t.db, { ...command(to), acceptNotOnUnite: [c.loc] });
+
+    // two days of the whole worker, with the real clients: only a request to another machine could be sent
+    const whole = moveConnectionDeps({
+      db: t.db,
+      clock,
+      logger: createLogger({ clock, destination: { write: () => true } as never }),
+      config: {
+        http: { publicBaseUrl: 'https://crm.example.test' },
+        meta: { appId: '1', graphVersion: 'v24.0' },
+        unite: hosts,
+      } as never,
+      secrets,
+      files: rig.files,
+    }).registry;
+    registerTenantExport(whole, { db: t.db, clock, files: rig.files, fingerprintKeys: fpKeys });
+    registerRestoreRebuildKinds(whole);
+    const calls = fake.calls.length;
+    let ran = 0;
+    for (let i = 0; i < 24; i++) {
+      for (const pool of ['a', 'b', 'c', 'd', 'e'] as const)
+        for (let n = 1; n > 0; ran += n)
+          n = (
+            await new WorkerPool(t.db, whole, clock, {
+              pool,
+              workerId: `connected-${pool}`,
+              concurrency: 4,
+            }).runOnce()
+          ).length;
+      clock.advance(2 * HOUR);
+    }
+    expect(ran).toBeGreaterThan(0);
+    expect(outside).toEqual([]);
+    expect(fake.calls.length).toBe(calls);
+    expect(sim.writes).toEqual([]);
+  }, 180_000);
+
+  it('a move with Unite connected again: the same move a second time brings the maps, the items and the settled change, and only then Unite can be read', async () => {
+    const c = await clinicOnUnite('moved');
+    const [missing, changed, old] = (await visits(c, 60, 61, 62)) as [Visit, Visit, Visit];
+    await gone(c, missing);
+    const oldId = await gone(c, old);
+    await root.query(
+      `update ${ITEMS} set state = 'resolved', resolution = 'confirmed_gone', resolved_at = $2, resolved_by = $3, version = 2 where id = $1`,
+      [oldId, clock.now(), c.membershipId],
+    );
+    const writeId = await changeOnItsWay(c, changed);
+    const { id: exportId } = await takeExport(c);
+    await enter(c.tenantId);
+    const { tenantId: to } = await makeTenant(t.db, `Connected target ${++seq}`, 'AE');
+    await enter(to);
+    const connect = () =>
+      connectUnite(
+        { db: t.db, clock, registry, secrets },
+        {
+          from: c.tenantId,
+          to,
+          confirm: true,
+          ...OPS,
+          keys: [{ id: c.connectionId, app_id: 'test-app', app_key: 'test-key' }],
+          newKeys: false,
+        },
+      );
+    await move(c.tenantId, exportId, to);
+    await connect();
+    clock.advance(1000);
+    const again = await move(c.tenantId, exportId, to);
+    expect(again.attention).not.toHaveProperty('unite_items_not_loaded');
+    expect(told(again, 'unite_writes_open')).toEqual([changed.id]);
+    expect(await connect()).toMatchObject([{ locations: [{ id: c.loc, outcome: 'bound' }] }]);
+
+    for (const table of ['platform.unite_doctor_map', 'platform.unite_visit_type_map']) {
+      const theirs = await rowsOf(table, c.tenantId);
+      expect(theirs.length, table).toBeGreaterThan(0);
+      expect(await rowsOf(table, to), table).toEqual(theirs);
+    }
+    const theirs = await rowsOf(ITEMS, c.tenantId);
+    expect(theirs.some((i) => i.resolved_by === c.membershipId)).toBe(true);
+    expect(await rowsOf(ITEMS, to, "kind = 'missing'")).toEqual(
+      theirs.map((i) => ({ ...i, resolved_by: null })),
+    );
+    expect(await rowsOf(ITEMS, to, "kind = 'operation_unknown'")).toMatchObject([
+      { booking_id: changed.id, state: 'open' },
+    ]);
+    expect(await rowsOf(WRITES, to)).toMatchObject([
+      { id: writeId, state: 'needs_attention', error_code: 'restored_open', fresh_fingerprint: null },
+    ]);
+    // the change in the old clinic is as it was: the move writes nothing about it there
+    expect(await rowsOf(WRITES, c.tenantId)).toMatchObject([{ id: writeId, state: 'pending' }]);
+    // an open change would refuse this read
+    expect((await read(to)).locations).toMatchObject([{ locationId: c.loc, outcome: 'complete' }]);
+    expect(sim.writes).toEqual([]);
+  }, 120_000);
+});
+
+// ====================================================================================================================
+describe('what a load does not make, and what no file holds', () => {
+  it('a lost Unite connection and its Locations are listed on every run and not made; what names them is listed too', async () => {
+    const s = await world('no-connection');
+    await everyEntity(s);
+    const [conn] = await rowsOf('platform.unite_connection', s.tenantId);
+    const bound = await rowsOf('platform.location_booking_connection', s.tenantId, "state = 'active'");
+    expect(bound).toHaveLength(2);
+    const { id: exportId } = await takeExport(s);
+    await maintenance(s.tenantId);
+    const whole = await restore(s.tenantId, exportId);
+    expect(Object.keys(whole.attention).filter((k) => /^unite_(conn|loc|items)/.test(k))).toEqual([]);
+    for (const table of [ITEMS, WRITES, 'platform.location_booking_connection', 'platform.unite_connection'])
+      await lose(s.tenantId, table);
+    for (const run of [1, 2]) {
+      const report = await restore(s.tenantId, exportId);
+      expect(told(report, 'unite_connection_missing'), `run ${run}`).toEqual([conn?.id]);
+      expect(told(report, 'unite_location_missing')).toEqual(bound.map((b) => b.location_id).sort());
+      expect(report.attention.unite_items_not_loaded?.ids).toContain(s.bookingId);
+      for (const table of [ITEMS, WRITES, 'platform.unite_connection'])
+        expect(await rowsOf(table, s.tenantId), table).toEqual([]);
+    }
+  }, 60_000);
+
+  it('no file of an export holds a reference to a secret or the fingerprint of a change', async () => {
+    const s = await world('files');
+    await everyEntity(s);
+    const { id, manifest } = await takeExport(s);
+    const text = new Map<string, string>();
+    for (const f of manifest.files)
+      text.set(
+        f.entity,
+        (await rig.files.get(s.tenantId, await exportFileKey(rig.files, s.tenantId, id, f.name))).toString(
+          'utf8',
+        ),
+      );
+    // not vacuous: the rows that have them are there
+    expect(text.get('unite_connections')).toContain('Unite test');
+    expect(text.get('meta_page_connections')).toContain('Synthetic Page');
+    expect(text.get('unite_writes')).toContain('outcome_unknown');
+    for (const [entity, content] of text)
+      for (const secret of ['secret-ref-test', `secret-page-${s.tag}`, `fresh-${s.tag}`])
+        expect(content.includes(secret), `${entity} holds ${secret.split('-').slice(0, 2).join('-')}`).toBe(
+          false,
+        );
+  }, 60_000);
+
+  it('a person erased after the export: no item and no change of their visit comes back; its invoice does, without the visit, and is listed', async () => {
+    const s = await world('erased');
+    await everyEntity(s);
+    const { id: exportId } = await takeExport(s);
+    const [invoice] = await rowsOf('platform.invoice', s.tenantId, 'booking_id is not null');
+    await t.db.withTenant(s.tenantId, (tx) =>
+      eraseContact(ctxOf(tx), s.contactIds[0] as string, {
+        keys: fpKeys,
+        grants: ALL,
+      }),
+    );
+    await drain();
+    for (const table of [ITEMS, WRITES, 'platform.invoice']) await lose(s.tenantId, table);
+    for (const table of ['booking_external_link', 'booking_resource', 'booking_attendee'])
+      await lose(s.tenantId, `platform.${table}`, `booking_id = '${s.bookingId}'`);
+    await lose(s.tenantId, 'platform.booking', `id = '${s.bookingId}'`);
+    await maintenance(s.tenantId);
+    const report = await restore(s.tenantId, exportId);
+    expect(await rowsOf('platform.booking', s.tenantId, `id = '${s.bookingId}'`)).toEqual([]);
+    expect(await rowsOf(WRITES, s.tenantId)).toEqual([]);
+    // the one that names no visit
+    expect((await rowsOf(ITEMS, s.tenantId)).map((i) => i.kind)).toEqual(['no_pin']);
+    expect(report.leftOutErased).toMatchObject({ unite_writes: 3, unite_attention_items: 2 });
+    expect(await rowsOf('platform.invoice', s.tenantId, `id = '${invoice?.id}'`)).toEqual([
+      { ...invoice, booking_id: null },
+    ]);
+    expect(told(report, 'invoice_without_visit')).toEqual([invoice?.id]);
+    expect(JSON.stringify(report)).not.toContain(s.contactIds[0]);
+  }, 60_000);
+});
+
+// ====================================================================================================================
+describe('the closed months of the referral report', () => {
+  const CLOSES = 'platform.referral_close';
+  const LINES = 'platform.referral_adjustment';
+  const [OCT, NOV, DEC] = ['2026-10-01', '2026-11-01', '2026-12-01'];
+
+  it('a month closed here keeps its numbers and is listed when the export has others; a lost close comes back with its lines, none of them in a month closed here; a rebuild changes neither', async () => {
+    const s = await world('months');
+    const leads = await rowsOf('inquiry.inquiry', s.tenantId);
+    const [a, b] = leads.map((l) => l.id as string) as [string, string];
+    await root.query('update inquiry.inquiry set created_at = $2 where id = $1', [a, '2026-10-10T08:00:00Z']);
+    await root.query('update inquiry.inquiry set created_at = $2 where id = $1', [b, '2026-11-10T08:00:00Z']);
+    for (const month of [OCT, NOV] as string[])
+      await t.db.withTenant(s.tenantId, (tx) =>
+        closeReferralMonth(tx, { clock }, { require: async () => undefined } as never, { month }),
+      );
+    const closes = await rowsOf(CLOSES, s.tenantId);
+    expect(closes.map((c) => [c.month, (c.frozen as unknown[]).length > 0])).toEqual([
+      [OCT, true],
+      [NOV, true],
+    ]);
+    const line = (target: string | undefined, step: string, delta: number) =>
+      root.query(
+        `insert into ${LINES} (tenant_id, source_month, target_month, location_id, step, patient_kind, inquiry_id, delta, created_at) values ($1, $2, $3, $4, $5, 'new', $6, $7, $8)`,
+        [s.tenantId, OCT, target, s.tenant.locationIds[0], step, a, delta, clock.now()],
+      );
+    await line(NOV, 'booked', 1);
+    await line(DEC, 'attended', 1);
+    const [inDec] = await rowsOf(LINES, s.tenantId, `target_month = '${DEC}'`);
+    const { id: exportId } = await takeExport(s);
+
+    // October and its lines are lost; November was closed again with other numbers, and October's report made another line
+    await lose(s.tenantId, CLOSES);
+    await lose(s.tenantId, LINES);
+    await root.query(
+      `insert into ${CLOSES} (tenant_id, month, closed_at, frozen) values ($1, $2, $3, '[]')`,
+      [s.tenantId, NOV, clock.now()],
+    );
+    await line(DEC, 'attended', -1);
+    const november = await rowsOf(CLOSES, s.tenantId);
+    await maintenance(s.tenantId);
+    const expected = [closes[0], november[0]];
+    for (const run of [1, 2]) {
+      const report = await restore(s.tenantId, exportId);
+      expect(await rowsOf(CLOSES, s.tenantId), `run ${run}`).toEqual(expected);
+      expect(await rowsOf(LINES, s.tenantId)).toEqual([inDec]);
+      expect(told(report, 'month_close_kept')).toEqual([NOV]);
+      expect(report.perEntity).toMatchObject({
+        referral_month_closes: run === 1 ? 1 : 0,
+        referral_corrections: run === 1 ? 1 : 0,
+      });
+      expect(report.leftOut.referral_corrections).toBe(1);
+    }
+    await normal(s.tenantId);
+    await drain();
+    expect(await rowsOf(CLOSES, s.tenantId)).toEqual(expected);
+    expect(await rowsOf(LINES, s.tenantId, `target_month in ('${OCT}', '${NOV}')`)).toEqual([]);
+  }, 60_000);
+});
