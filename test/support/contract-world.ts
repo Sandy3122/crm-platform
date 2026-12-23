@@ -50,7 +50,6 @@ export interface Operation {
   params: { name: string; in: string; required?: boolean; schema: Json }[];
   /** the JSON body's schema, when there is one */
   body: Json | undefined;
-  statuses: string[];
   /** no `security` of its own turned off: the route needs a caller */
   secured: boolean;
   /** the schema of the 200 answer */
@@ -70,7 +69,6 @@ export const operations: Operation[] = Object.entries(spec.paths as Record<strin
           name: `${m.toUpperCase()} ${path}`,
           params: [...(item.parameters ?? []), ...(op.parameters ?? [])].map(deref),
           body: deref(content['application/json']?.schema ?? content['application/merge-patch+json']?.schema),
-          statuses: Object.keys(op.responses),
           secured: !(Array.isArray(op.security) && op.security.length === 0),
           ok: deref(op.responses['200'])?.content?.['application/json']?.schema,
         };
@@ -78,20 +76,27 @@ export const operations: Operation[] = Object.entries(spec.paths as Record<strin
 );
 
 /** The smallest value a schema of a request body accepts; enough for this contract, and it throws on what it does not know. */
-export function sample(raw: Json, name = ''): Json {
+export function sample(raw: Json, known: Record<string, Json> = {}, name = ''): Json {
   const s = deref(raw);
+  if (known[name] !== undefined) return known[name];
   if (s.const !== undefined) return s.const;
   if (s.enum) return s.enum.find((v: Json) => v !== null);
-  if (s.oneOf ?? s.anyOf) return sample((s.oneOf ?? s.anyOf)[0], name);
-  if (s.allOf) return Object.assign({}, ...s.allOf.map((x: Json) => sample(x, name)));
+  const branch = (s.oneOf ?? s.anyOf)?.[0];
+  // `anyOf: [{ required: [x] }]` next to `properties` only says which of them must be there
+  if (branch && s.properties) {
+    const required = [...(s.required ?? []), ...(branch.required ?? [])];
+    return sample({ type: 'object', properties: s.properties, required }, known, name);
+  }
+  if (branch) return sample(branch, known, name);
+  if (s.allOf) return Object.assign({}, ...s.allOf.map((x: Json) => sample(x, known, name)));
   const type = Array.isArray(s.type) ? s.type.find((x: string) => x !== 'null') : s.type;
   if (type === 'object') {
     const props = Object.entries(s.properties ?? {});
     const need: string[] = s.required ?? [];
     const keys = need.length ? need : props.slice(0, s.minProperties ?? 0).map(([k]) => k);
-    return Object.fromEntries(keys.map((k) => [k, sample(s.properties[k], k)]));
+    return Object.fromEntries(keys.map((k) => [k, sample(s.properties[k], known, k)]));
   }
-  if (type === 'array') return Array.from({ length: s.minItems ?? 0 }, () => sample(s.items, name));
+  if (type === 'array') return Array.from({ length: s.minItems ?? 0 }, () => sample(s.items, known, name));
   if (type === 'integer' || type === 'number') return s.minimum ?? 1;
   if (type === 'boolean') return true;
   if (type === 'string') {
@@ -274,6 +279,10 @@ async function fill(
   const location = await one('select location_id from platform.location_opening_hours where tenant_id = $1');
   const workflow = await one('select id from platform.workflow where tenant_id = $1 order by id');
 
+  const reason = await one('select id from inquiry.lost_reason where tenant_id = $1 order by id');
+  const source = await one('select id from inquiry.source where tenant_id = $1 order by id');
+  const referrer = await insert('inquiry.referrer', { contact_id: other, created_at: now });
+
   const merge = await insert('contact.merge_request', {
     loser_id: other,
     survivor_id: contact,
@@ -287,7 +296,11 @@ async function fill(
     role: 'subject',
     created_at: now,
   });
-  await insert('deal.product', { name: `Synthetic product ${country}`, price_minor: 1000, currency: 'AED' });
+  const product = await insert('deal.product', {
+    name: `Synthetic product ${country}`,
+    price_minor: 1000,
+    currency: 'AED',
+  });
   await insert('platform.resource_break', {
     resource_id: resource,
     weekday: 1,
@@ -368,7 +381,7 @@ async function fill(
     added_at: now,
     added_by_origin: 'user',
   });
-  await insert('platform.field_definition', {
+  const field = await insert('platform.field_definition', {
     entity_type: 'contact',
     key: 'synthetic_note',
     label: `Synthetic ${country}`,
@@ -522,6 +535,13 @@ async function fill(
       ['/v1/inquiries/', { id: inquiry }],
       ['/v1/inquiries/bulk-jobs/', { id: bulk }],
       ['/v1/inquiry-settings/inactivity/changes/', { id: inactivity }],
+      ['/v1/products/', { id: product }],
+      ['/v1/inquiry-stages/', { id: stage }],
+      ['/v1/inquiry-lost-reasons/', { id: reason }],
+      ['/v1/inquiry-sources/', { id: source }],
+      ['/v1/referrers/', { id: referrer }],
+      ['/v1/members/', { id: adminMembershipId }],
+      ['/v1/custom-field-definitions/', { id: field }],
       ['/v1/tasks/', { id: task }],
       ['/v1/conversations/', { id: conversation }],
       ['/v1/deals/', { id: deal }],
