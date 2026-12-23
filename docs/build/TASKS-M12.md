@@ -1842,6 +1842,8 @@ Price: staff of one Location lose the hint "Another contact uses this phone" whe
    `GET /v1/contacts` and `GET /v1/contacts/{id}` (the web client uses it only as a React list key); no route, search, webhook, feed entry or sample takes it or carries it.
    The full export keeps the real ids. Tests: the id has version 8, is not the clinic's id, is stable between single read and list, differs between the two Contacts of one
    number; a hidden earlier Contact changes nothing in the answer compared with a fresh number.
+   Two older tests read the point id from an answer as if it were the clinic's: `test/contact-api.test.ts` (same id on both Contacts, now different) and
+   `test/m11-exit-signup-to-first-message.test.ts` (took it as the point of a consent, now read from the table).
 3. Also: a test that a merged-away Contact does not count; the contract wording of `shared` (a Contact on hold never counts, also for callers who may see held
    Contacts); the clinic-wide flag on the platform's own point view is now `sharedInClinic`, so nobody passes it on to a caller by mistake.
 
