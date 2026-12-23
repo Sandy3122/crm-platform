@@ -7,8 +7,8 @@ import {
   takeOverOptOuts,
 } from '../modules/contact/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
-import type { Database } from '../platform/db/index.ts';
-import type { ReminderPorts, SetUpRemindersDeps } from '../platform/restore/index.ts';
+import type { Database, TenantTx } from '../platform/db/index.ts';
+import { type ReminderPorts, remindNewVisits, type SetUpRemindersDeps } from '../platform/restore/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { stepTemplate, visitPlace } from './workflow-messaging.ts';
 
@@ -36,3 +36,9 @@ export const setUpRemindersDeps = (o: {
   clock: Clock;
   registry: WorkRegistry;
 }): SetUpRemindersDeps => ({ db: o.db, clock: o.clock, registry: o.registry, ports });
+
+/** The same parts for the first polls after the opening: the reminders of the visits such a poll has just made. */
+export const remindNew =
+  (o: { clock: Clock; registry: WorkRegistry }) =>
+  (tx: TenantTx, bookingIds: readonly string[], correlationId: string): Promise<Set<string>> =>
+    remindNewVisits(tx, { ...o, ports }, bookingIds, correlationId);

@@ -241,7 +241,11 @@ class DryRun extends Error {
   }
 }
 
-const comingVisits = async (tx: TenantTx, now: Date): Promise<Visit[]> =>
+const comingVisits = async (
+  tx: TenantTx,
+  now: Date,
+  only: readonly string[] | null = null,
+): Promise<Visit[]> =>
   (
     await sql<Visit>`
       select b.id, b.location_id as "locationId", b.starts_at as "startsAt", b.rebooked_booking_id is not null as rebooked,
@@ -251,6 +255,7 @@ const comingVisits = async (tx: TenantTx, now: Date): Promise<Visit[]> =>
                         and i.kind = any(${[...ATTENTION_HOLD_KINDS]}::text[])) as "itemOpen"
         from platform.booking b
        where b.status = 'booked' and b.starts_at > ${now}
+         and (${only === null} or b.id = any(${[...(only ?? [])]}::uuid[]))
        order by b.starts_at, b.id`.execute(tx.db)
   ).rows.map((v) => ({ ...v, startsAt: new Date(v.startsAt) }));
 
@@ -897,4 +902,46 @@ async function decide(
     uniteNotWorking: [...new Set([...loose, ...notRead])].sort(),
     exportRequestedAt: own,
   };
+}
+
+/**
+ * After the opening: visits that a quiet poll (src/platform/unite/after-restore.ts) has just made. No event tells the workflows
+ * of them, so their reminders are set up by the same judgement, in the poll's own transaction. They are new here: no load and no
+ * old clinic knew them. Answers the visits a run now waits for, at a time still ahead; only a person can tell the other patients.
+ */
+export async function remindNewVisits(
+  tx: TenantTx,
+  deps: Omit<SetUpRemindersDeps, 'db'>,
+  bookingIds: readonly string[],
+  correlationId: string,
+): Promise<Set<string>> {
+  const { clock, registry, ports } = deps;
+  const now = clock.now();
+  const visits = await comingVisits(tx, now, bookingIds);
+  if (visits.length === 0) return new Set();
+  const ids = visits.map((v) => v.id);
+  const attendees = await comingAttendees(tx, ids);
+  const all = await reminderWorkflows(tx);
+  const { lines } = await judgeVisits(tx, ports, visits, {
+    now,
+    run: { registry, clock, correlationId },
+    old: null,
+    read: null,
+    leftOut: new Set(),
+    places: new Map(),
+    contacts: await ports.contacts(
+      tx,
+      [...attendees.values()].flatMap((a) => a.map((x) => x.contactId)),
+    ),
+    attendees,
+    taken: new Set(),
+    evidence: await sendEvidence(tx, ids),
+    runs: groupBy(await runsOfBookings(tx, ids, true), (r) => r.bookingId),
+    workflows: all.filter((w) => w.active),
+    all,
+    covers: await notificationCoverage(tx),
+    waitingOf: new Map(),
+    bound: new Set(),
+  });
+  return new Set(lines.filter((l) => l.group === 'set_up').map((l) => l.bookingId));
 }

@@ -24,6 +24,7 @@ export {
   type CallReason,
   type ReminderLine,
   type ReminderPorts,
+  remindNewVisits,
   type SetUpRemindersDeps,
   type SetUpRemindersInput,
   type SetUpRemindersReport,
