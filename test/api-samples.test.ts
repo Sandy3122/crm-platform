@@ -16,13 +16,13 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import { startWorld, type World } from './support/contract-world.ts';
 import { makeSandbox } from './support/db.ts';
 import {
-  type ApiClient,
   createReceiver,
   MemoryStore,
   makeKeyPair,
   PartnerClient,
   PartnerSync,
-  RESOURCES,
+  sorted,
+  truth,
   verifyWebhook,
 } from './support/partner-samples.ts';
 import { registerClient, type Tenant } from './support/service-client.ts';
@@ -75,23 +75,6 @@ async function partner(name: string) {
     clinic: new PartnerClient(await signIn(CLINIC)),
   };
 }
-
-/** Everything the API shows this client now, in the form the store keeps it. */
-async function truth(api: ApiClient) {
-  const all = new Map<string, unknown>();
-  for (const [type, path] of Object.entries(RESOURCES))
-    for await (const r of api.list(type === 'company' ? `${path}?include_archived=true` : path))
-      all.set(`${type}/${r.id}`, r);
-  return all;
-}
-/** `shared` of a phone says that another Contact has it too: it changes with the OTHER Contact, without an entry (syncing.md) */
-const sorted = (m: Map<string, unknown>) =>
-  JSON.parse(
-    JSON.stringify(
-      [...m].sort(([a], [b]) => (a < b ? -1 : 1)),
-      (key, value) => (key === 'shared' ? undefined : value),
-    ),
-  );
 
 beforeAll(async () => {
   // an erasure of a person with a phone needs it; read once, when the API starts

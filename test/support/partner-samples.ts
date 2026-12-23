@@ -81,3 +81,23 @@ export class MemoryStore implements PartnerStore {
   #of = (type: string): Json[] =>
     [...this.records].filter(([key]) => key.startsWith(`${type}/`)).map(([, record]) => record);
 }
+
+/** Everything the API shows this client now, in the form the store keeps it. `resources`: what the client may read. */
+export async function truth(api: ApiClient, resources = RESOURCES): Promise<Map<string, Json>> {
+  const all = new Map<string, Json>();
+  for (const [type, path] of Object.entries(resources))
+    for await (const r of api.list(type === 'company' ? `${path}?include_archived=true` : path))
+      all.set(`${type}/${r.id}`, r);
+  return all;
+}
+/**
+ * The one rule for "the copy is equal". `shared` of a phone says that another Contact has it too: it changes with the OTHER Contact,
+ * without an entry (syncing.md), so it is left out.
+ */
+export const sorted = (m: Map<string, Json>): [key: string, record: Json][] =>
+  JSON.parse(
+    JSON.stringify(
+      [...m].sort(([a], [b]) => (a < b ? -1 : 1)),
+      (key, value) => (key === 'shared' ? undefined : value),
+    ),
+  );
