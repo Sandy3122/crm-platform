@@ -82,7 +82,15 @@ export function isRetryableConflict(e: unknown): boolean {
 
 const openTransaction = new AsyncLocalStorage<true>();
 
-function makePool(cfg: Config['db'], role: DbRoleConfig, name: string): Kysely<DB> {
+/**
+ * No just-in-time compilation for the dispatcher (M12-24). It runs short queries over the whole work queue, every second and
+ * in every pool. After a backlog PostgreSQL estimates the claim as very expensive and compiles it on every run: 0.5 s and more for
+ * 6 ms of work, until the table's statistics are renewed. Sent when a connection opens: check it when PgBouncer comes, which
+ * refuses or ignores `options` unless it is configured for it.
+ */
+const DISPATCHER_OPTIONS = '-c jit=off';
+
+function makePool(cfg: Config['db'], role: DbRoleConfig, name: string, options?: string): Kysely<DB> {
   const pool = new pg.Pool({
     host: cfg.host,
     port: cfg.port,
@@ -91,6 +99,7 @@ function makePool(cfg: Config['db'], role: DbRoleConfig, name: string): Kysely<D
     password: role.password,
     max: role.poolSize,
     application_name: `crm:${name}`,
+    ...(options ? { options } : {}),
     statement_timeout: cfg.statementTimeoutMs,
     idle_in_transaction_session_timeout: Math.max(cfg.statementTimeoutMs * 2, 10_000),
   });
@@ -135,7 +144,7 @@ export class Database {
   /** `identityRemover`: only the operator's tool gives it (config `identityRemoverRole`); without it that pool does not exist. */
   constructor(cfg: Config['db'], opts: { identityRemover?: DbRoleConfig | undefined } = {}) {
     this.#app = makePool(cfg, cfg.app, 'app');
-    this.#dispatcher = makePool(cfg, cfg.dispatcher, 'dispatcher');
+    this.#dispatcher = makePool(cfg, cfg.dispatcher, 'dispatcher', DISPATCHER_OPTIONS);
     this.#provisioner = makePool(cfg, cfg.provisioner, 'provisioner');
     this.#router = makePool(cfg, cfg.router, 'router');
     this.#eraser = makePool(cfg, cfg.eraser, 'eraser');
