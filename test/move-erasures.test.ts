@@ -40,7 +40,7 @@ import { connectRoute, createWhatsAppConnection } from '../src/platform/inbound/
 import { scheduleSweep } from '../src/platform/inbound/sweep.ts';
 import { createSimulatedLeadAds, registerLeadSweep } from '../src/platform/leadads/index.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
-import { cancelMove, moveTenant, type RestoreSink } from '../src/platform/restore/index.ts';
+import { cancelMove, exportForMove, moveTenant, type RestoreSink } from '../src/platform/restore/index.ts';
 import {
   type FingerprintKeys,
   fingerprintKeys,
@@ -54,7 +54,7 @@ import { grantPermissions, makeSession, startApi, withSession } from './support/
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease, remindersDone } from './support/move.ts';
+import { moveEarlierExport, nothingToRelease, proofOfEarlierExport, remindersDone } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1206' };
@@ -237,11 +237,13 @@ async function takeExport(c: Pick<Clinic, 'tenantId' | 'memberId'>): Promise<str
 interface MoveOptions {
   sinks?: readonly RestoreSink[];
   confirm?: boolean;
+  /** the export was made by `export-for-move`: the move is the real one, without the proof the helper writes */
+  real?: boolean;
   batchSize?: number;
   db?: Database;
 }
 const move = (from: string, exportId: string, to: string, o: MoveOptions = {}) =>
-  moveTenant(
+  (o.real ? moveTenant : moveEarlierExport)(
     {
       db: o.db ?? t.db,
       clock,
@@ -644,6 +646,7 @@ describe('the new clinic knows who was erased in the old one', () => {
       await expect(move(c.tenantId, exportId, to, { confirm })).rejects.toMatchObject({
         code: 'fingerprint_key_wrong',
       });
+    await proofOfEarlierExport(t.db, c.tenantId, exportId);
     // no key at all: the command says what to set
     const told = await runWith(
       { CRM_ERASURE_FINGERPRINT_KEY: '' },
@@ -938,83 +941,125 @@ describe('the first opening asks the old clinic once more', () => {
 });
 
 describe('an erasure request that is open when the maintenance of the old clinic begins', () => {
-  it('the maintenance waits for it, and the move brings it; one sent afterwards is refused and erases nobody', async () => {
-    const c = await clinic('open request');
-    const phone = digits();
-    const [first, second] = [await person(c, { phone }), await person(c, { phone: digits() })];
-    let arrived = () => {};
-    let go = () => {};
-    const written = new Promise<void>((r) => {
-      arrived = r;
-    });
-    const wait = new Promise<void>((r) => {
-      go = r;
-    });
-    let openRequest: Promise<Response> | undefined;
-    const api = await startApi(t.db, clock, {
-      registry,
-      permissions: catalogue,
-      configure: (server) =>
-        registerErasureRoutes(server.app, server.pipeline, {
-          clock,
-          registry,
-          keys: KEYS,
-          hooks: [
-            async () => {
-              arrived();
-              await wait;
-              return {};
-            },
-          ],
-        }),
-    });
-    try {
-      const cookie = await makeSession(t.db, c.tenantId, c.memberId, clock.now(), [
-        'contacts.view',
-        'retention.manage',
-        'retention_hold.view',
-      ]);
-      const post = (id: string) =>
-        fetch(`${api.base}/v1/contacts/${id}/erasure`, {
-          method: 'POST',
-          ...withSession(cookie, { 'idempotency-key': uuidv7() }),
-        });
-      const exportId = await takeExport(c);
-      const request = post(first);
-      openRequest = request;
-      await Promise.race([
-        written,
-        request.then((r) => Promise.reject(new Error(`answered ${r.status} too early`))),
-      ]);
-      let frozen = false;
-      const start = enter(c.tenantId).then(() => {
-        frozen = true;
+  it.each([
+    ['with an export from before the request', false],
+    ['with the export of the move, made after the freeze', true],
+  ])(
+    'the maintenance waits for it, and the move brings it; one sent afterwards is refused and erases nobody: %s',
+    async (_, real) => {
+      const c = await clinic('open request');
+      const phone = digits();
+      const [first, second] = [await person(c, { phone }), await person(c, { phone: digits() })];
+      let arrived = () => {};
+      let go = () => {};
+      const written = new Promise<void>((r) => {
+        arrived = r;
       });
-      for (let i = 0; !frozen && i < 100; i++) {
-        const waits = await root.query(
-          `select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid
+      const wait = new Promise<void>((r) => {
+        go = r;
+      });
+      let openRequest: Promise<Response> | undefined;
+      const api = await startApi(t.db, clock, {
+        registry,
+        permissions: catalogue,
+        configure: (server) =>
+          registerErasureRoutes(server.app, server.pipeline, {
+            clock,
+            registry,
+            keys: KEYS,
+            hooks: [
+              async () => {
+                arrived();
+                await wait;
+                return {};
+              },
+            ],
+          }),
+      });
+      try {
+        const cookie = await makeSession(t.db, c.tenantId, c.memberId, clock.now(), [
+          'contacts.view',
+          'retention.manage',
+          'retention_hold.view',
+        ]);
+        const post = (id: string) =>
+          fetch(`${api.base}/v1/contacts/${id}/erasure`, {
+            method: 'POST',
+            ...withSession(cookie, { 'idempotency-key': uuidv7() }),
+          });
+        let exportId = real ? '' : await takeExport(c);
+        const request = post(first);
+        openRequest = request;
+        await Promise.race([
+          written,
+          request.then((r) => Promise.reject(new Error(`answered ${r.status} too early`))),
+        ]);
+        let frozen = false;
+        const start = enter(c.tenantId).then(() => {
+          frozen = true;
+        });
+        for (let i = 0; !frozen && i < 100; i++) {
+          const waits = await root.query(
+            `select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid
             where not l.granted and l.locktype = 'advisory' and a.datname = current_database()`,
-        );
-        if (waits.rows.length > 0) break;
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      expect(frozen).toBe(false);
-      go();
-      expect((await request).status).toBe(202);
-      await start;
-      expect(await n('platform.erasure_ledger', c.tenantId)).toBe(1);
+          );
+          if (waits.rows.length > 0) break;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        expect(frozen).toBe(false);
+        go();
+        expect((await request).status).toBe(202);
+        await start;
+        expect(await n('platform.erasure_ledger', c.tenantId)).toBe(1);
 
-      expect((await post(second)).status).toBe(503);
-      expect(await n('platform.erasure_ledger', c.tenantId)).toBe(1);
-      const to = await target();
-      expect(await move(c.tenantId, exportId, to)).toMatchObject({ marked: true, skippedErasedIds: 1 });
-      expect(await known(to, 'phone', `+${phone}`)).toBe(true);
-      await readyToOpen(to);
-      await open(to);
-    } finally {
-      go();
-      await openRequest?.catch(() => {}); // closed while it is open, its connection would hold the server for a minute
-      await api.server.app.close(); // `stop` would close the database of the other tests too
-    }
-  }, 60_000);
+        expect((await post(second)).status).toBe(503);
+        expect(await n('platform.erasure_ledger', c.tenantId)).toBe(1);
+        if (real) {
+          const ask = () =>
+            exportForMove(
+              { db: t.db, clock, registry, files, permissions: catalogue },
+              { tenantId: c.tenantId, membershipId: c.memberId, confirm: true, ...OPS },
+            );
+          // the deletion the request asked for was in a worker's hands when the clinic closed: the export waits for it
+          const deletion = (set: string) =>
+            root.query(
+              `update platform.work_item set ${set} where tenant_id = $1 and kind = 'contact.erasure' and ref_id = $2`,
+              [c.tenantId, first],
+            );
+          const leaseUntil = new Date(clock.now().getTime() + 60_000).toISOString();
+          const taken = await deletion(
+            `state = 'claimed', attempt = 1, claimed_by = 'era', claimed_at = '${clock.now().toISOString()}', lease_until = '${leaseUntil}'`,
+          );
+          expect(taken.rowCount).toBe(1);
+          await ask();
+          await drain();
+          expect(await ask()).toMatchObject({ state: 'queued', errorCode: 'work_in_flight' });
+          await deletion(`state = 'done', finished_at = '${clock.now().toISOString()}', lease_until = null`);
+          clock.advance(HOUR);
+          await drain();
+          const made = await ask();
+          expect(made).toMatchObject({ state: 'done', errorCode: null, damaged: false });
+          exportId = made.exportId as string;
+        }
+        const to = await target();
+        // in the export of the move nobody has to be left out: the person was gone before it was made
+        expect(await move(c.tenantId, exportId, to, { real })).toMatchObject({
+          marked: true,
+          skippedErasedIds: real ? 0 : 1,
+        });
+        expect((await root.query('select id from contact.contact where tenant_id = $1', [to])).rows).toEqual([
+          { id: second },
+        ]);
+        expect(await copiedRows(to)).toMatchObject({ entries: 1 });
+        expect(await known(to, 'phone', `+${phone}`)).toBe(true);
+        await readyToOpen(to);
+        await open(to);
+      } finally {
+        go();
+        await openRequest?.catch(() => {}); // closed while it is open, its connection would hold the server for a minute
+        await api.server.app.close(); // `stop` would close the database of the other tests too
+      }
+    },
+    60_000,
+  );
 });
