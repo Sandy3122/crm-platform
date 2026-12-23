@@ -101,7 +101,7 @@ owner's settings.
 
 | Pending item | Why it matters | Who acts |
 |---|---|---|
-| Automations on "new lead" never start for Meta and website leads (found 2026-12-23) | A business that relies on such an automation gets no first message or task for these leads. Repair planned as M16-01a, the first build task | Build, after M12 |
+| Note to businesses with active "new lead" automations (M16-01a, repaired 2026-12-23) | After the release these automations also start for Meta and website leads, so staff get more tasks and notices. Text: `docs/runbooks/note-new-lead-automations.md` | Owner, before the release |
 | M16: Google sign-in verification, Meta business verification and app | Outside approval can take weeks; sending results stays off without it | Owner |
 | M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
 | No move, restore or deletion of a real clinic yet | The clinic export is complete since M12-06b. A late change or an erasure between two runs of a move can still be missed until M12-02d part 2 and M12-02f are merged | Build |

@@ -108,7 +108,7 @@ async function customValuesOf(
 
 export function createLeadIntake(deps: {
   clock: Clock;
-  /** where a Contact made for a new lead publishes `contact.created` (M6-22); without it, no event */
+  /** where the new Contact publishes `contact.created` (M6-22) and the Lead `inquiry.created` (M16-01a); without it, no event */
   bus?: EventBus;
   keys?: FingerprintKeys;
   /** the one permission catalogue (custom values are checked through the field catalogue); absent: none are written */
@@ -185,7 +185,9 @@ export function createLeadIntake(deps: {
               (f): UnmappedAnswer => ({ fieldKey: f.fieldKey, values: [f.value], reason: 'no_mapping' }),
             ),
           };
-      const inquiry = await createInquiry(c, {
+      // M16-01a: the Lead publishes `inquiry.created` too: "new lead" automations start for it, the reports count it
+      const leadCtx = { ...c, ...(deps.bus ? { bus: deps.bus } : {}) };
+      const inquiry = await createInquiry(leadCtx, {
         ...(deps.permissions && Object.keys(custom.changes).length > 0
           ? {
               custom: {
