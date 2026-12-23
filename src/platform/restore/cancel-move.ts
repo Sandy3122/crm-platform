@@ -9,6 +9,7 @@
 import type { Clock } from '../clock/index.ts';
 import type { Database } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
+import { type EntryLeft, entriesHeld } from '../tenancy/entries-left.ts';
 import {
   clearMovedOut,
   type MoveMark,
@@ -27,6 +28,8 @@ export interface CancelMoveInput {
   confirm: boolean;
   operator?: string;
   ticket?: string;
+  /** M12-05: the operator saw which entries the new tenant holds; they are lost with it */
+  acceptWaiting?: boolean;
 }
 
 export interface CancelMoveResult {
@@ -35,6 +38,8 @@ export interface CancelMoveResult {
   repeated: boolean;
   /** ids of the source's coming bookings whose reminder or message the move ended */
   bookings: string[];
+  /** M12-05: website entries and Meta leads the new tenant received and never processed, by id */
+  entriesLeft: EntryLeft[];
 }
 
 /** `m` was sealed by the cancel of the move that came from `source` (a move's own source always remembers a count). */
@@ -59,6 +64,7 @@ async function cancel(deps: { db: Database; clock: Clock }, i: CancelMoveInput):
     dryRun: !i.confirm,
     repeated,
     bookings: await db.withTenant(from, (tx) => bookingsEndedByMove(tx, clock)),
+    entriesLeft: await db.withTenant(to, entriesHeld),
   });
 
   if (source.moveSource === to && (target.movedTo === from || source.movedTo === to))
@@ -78,6 +84,8 @@ async function cancel(deps: { db: Database; clock: Clock }, i: CancelMoveInput):
     target.modeChanges === targetChanges;
   if (!sealed && !neverOpened) throw new RestoreRefused('target_opened');
   if (!i.confirm) return done(false);
+  if (!sealed && !i.acceptWaiting && (await db.withTenant(to, entriesHeld)).length > 0)
+    throw new RestoreRefused('entries_left_behind');
 
   if (
     !sealed &&

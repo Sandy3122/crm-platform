@@ -57,6 +57,7 @@ import { FEED_SEQUENCE_KIND, recordChanges } from '../feed/index.ts';
 import { type Files, FilesError } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
+import { type EntryLeft, entriesSinceExport } from '../tenancy/entries-left.ts';
 import { lifecycleLock } from '../tenancy/lifecycle.ts';
 import { type MoveMark, moveMarkOf, NEW_IN_MAINTENANCE } from '../tenancy/moved-out.ts';
 import {
@@ -196,6 +197,8 @@ export interface RestoreReport {
   heldForReview: Record<string, string[]>;
   /** M12-04: what waited unprocessed at the export, counts by channel; null: this export did not count it */
   waiting: WaitingMessages | null;
+  /** M12-05, a move: what the old clinic received after the export or never processed, by id; null for a restore in place */
+  entriesLeft: EntryLeft[] | null;
   /** M12-03: loaded, but a person must look at it (codes, counts and ids only); empty on a dry run */
   attention: Record<string, RestoreAttention>;
   /** M12-03: entity types this build loads that the export has no file for (an export of an older format) */
@@ -544,6 +547,9 @@ async function refuseKnownLater(
   });
 }
 
+const entriesLeft = (db: Database, r: Run): Promise<EntryLeft[]> =>
+  db.withTenant(r.source, (tx) => entriesSinceExport(tx, r.exportId));
+
 async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const { db } = deps;
   if (!isUuid(r.source) || !isUuid(r.target)) throw new RestoreRefused('unknown_tenant');
@@ -567,6 +573,9 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   // not counted (an older export) is not zero
   if (move && r.confirm && !r.acceptWaiting && (!waiting || Object.values(waiting).some((n) => n > 0)))
     throw new RestoreRefused('messages_waiting');
+  // M12-05: the same for what came in after the export: asked while the old clinic can still be opened and process it
+  if (move && r.confirm && !r.acceptWaiting && (await entriesLeft(db, r)).length > 0)
+    throw new RestoreRefused('entries_left_behind');
   const rebuilds = deps.rebuilds ? checkRebuilds(deps.rebuilds) : registeredRebuilds;
   const steps = dataMigrationsFor(exportSchema, targetSchema, deps.dataMigrations);
   // every kind a rebuild may queue, and every data step's entity, are checked before the first write: a run never
@@ -817,6 +826,8 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const rebuilt: string[] = [];
   let callList: BookingToCall[] | null = null;
   let marked = false;
+  // counted again now: the old clinic's Page can bring a lead while the load runs
+  const leftBehind = move ? await entriesLeft(db, r) : null;
   if (runMark) {
     // a move: the source's ledger is read once more after the last batch (the source's ledger cannot be read inside the
     // target's transaction). An id erased in the source while the move ran, already loaded: refused, no marker.
@@ -859,7 +870,9 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         ...(waiting
           ? Object.fromEntries(WAITING_CHANNELS.map((c) => [`waiting_${c}`, Number(waiting[c])]))
           : { waiting_not_counted: 1 }),
-        ...(move ? { waiting_accepted: r.acceptWaiting ? 1 : 0 } : {}),
+        ...(leftBehind
+          ? { waiting_accepted: r.acceptWaiting ? 1 : 0, entries_left_behind: leftBehind.length }
+          : {}),
       },
       run: runMark,
       clock: deps.clock,
@@ -876,6 +889,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     dryRun: !r.confirm,
     perEntity,
     waiting,
+    entriesLeft: leftBehind,
     skippedErasedIds: erasedRecords.size,
     leftOutErased,
     alreadyPresent,
