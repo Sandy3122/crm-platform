@@ -101,6 +101,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
         bus: o.bus,
         ...(o.onAttention ? { onAttention: o.onAttention } : {}),
         ...(o.keys ? { keys: o.keys } : {}),
+        ...(o.alerts ? { unchecked: o.alerts.erasureUnchecked } : {}),
         ...(o.followBooking ? { followBooking: o.followBooking } : {}),
         ...(o.remindNew ? { remindNew: o.remindNew } : {}),
       }),
