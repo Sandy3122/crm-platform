@@ -26,6 +26,7 @@ import type { LifecycleNoticeKind, Mailer } from '../mail/index.ts';
 import { SEND_KIND } from '../messaging/send.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { entriesLeftAtOpening } from './entries-left.ts';
 import { lifecycleLock } from './lifecycle-lock.ts';
 
 export { lifecycleLock } from './lifecycle-lock.ts';
@@ -102,13 +103,15 @@ export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
 /**
  * M12-02a. `moved_out`: the clinic's records were moved to another tenant; this one can only be offboarded.
  * `move_unfinished`: the target of a move that holds only a part of the clinic yet; it cannot be opened.
+ * M12-05 `entries_left_behind`: its old clinic received website entries or Meta leads that are not in it, and nobody accepted that.
  */
 export type TransitionRefusal =
   | 'illegal_transition'
   | 'clinic_phone_missing'
   | 'unknown_tenant'
   | 'moved_out'
-  | 'move_unfinished';
+  | 'move_unfinished'
+  | 'entries_left_behind';
 
 export class TransitionRefused extends Error {
   readonly code: TransitionRefusal;
@@ -130,6 +133,8 @@ export interface LifecycleInput {
   clock?: Clock;
   /** the registry the notice kind is registered in (the notice is queued through it) */
   registry: WorkRegistry;
+  /** M12-05, ending the maintenance of the target of a move: the operator saw what stays behind in the old clinic */
+  acceptEntriesLeft?: boolean;
 }
 
 export interface LifecycleResult {
@@ -342,14 +347,18 @@ export function startMaintenance(db: Database, input: LifecycleInput): Promise<L
 }
 
 /** active (maintenance) -> active (normal): maintenance_since cleared. */
-export function endMaintenance(db: Database, input: LifecycleInput): Promise<LifecycleResult> {
-  return run(db, 'end_maintenance', input, async (tx) => {
+export async function endMaintenance(db: Database, input: LifecycleInput): Promise<LifecycleResult> {
+  await checkTransition(db, 'end_maintenance', input.tenantId);
+  const left = (await entriesLeftAtOpening(db, input.tenantId)).length;
+  if (left > 0 && input.acceptEntriesLeft !== true) throw new TransitionRefused('entries_left_behind');
+  const write: Parameters<typeof run>[3] = async (tx) => {
     const r = await sql`
       update platform.tenant set mode = 'normal', maintenance_since = null
        where id = ${input.tenantId} and state = 'active' and mode = 'maintenance'
       returning id`.execute(tx.db);
     return { updated: updated(r), decisionDueOn: null };
-  });
+  };
+  return run(db, 'end_maintenance', input, write, left > 0 ? { entries_left_accepted: left } : {});
 }
 
 /**
