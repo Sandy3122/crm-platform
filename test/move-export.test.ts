@@ -381,7 +381,10 @@ describe('what a move accepts', () => {
       starts,
       new Date(starts.getTime() + 1_800_000),
     ]);
-    const point = await one('select id from contact.contact_point where contact_id = $1', [stopped]);
+    const point = await one(
+      "select p.id from contact.contact_point p join contact.contact_point_link l on l.tenant_id = p.tenant_id and l.contact_point_id = p.id where l.contact_id = $1 and p.kind = 'phone'",
+      [stopped],
+    );
     const consent = await t.db.withTenant(w.tenantId, (tx) =>
       recordConsent(ctxOf(tx), {
         contactPointId: point.id,
