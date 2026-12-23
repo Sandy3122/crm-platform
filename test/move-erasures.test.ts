@@ -37,6 +37,8 @@ import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute, createWhatsAppConnection } from '../src/platform/inbound/index.ts';
+import { scheduleSweep } from '../src/platform/inbound/sweep.ts';
+import { createSimulatedLeadAds, registerLeadSweep } from '../src/platform/leadads/index.ts';
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import { cancelMove, moveTenant, type RestoreSink } from '../src/platform/restore/index.ts';
 import {
@@ -62,6 +64,8 @@ const KEYS = fingerprintKeys(ROOT_KEY);
 const clock = new TestClock('2026-12-23T06:00:00Z');
 const runtime = buildRuntime(clock);
 const { registry } = runtime;
+/** Meta, simulated */
+const pages = createSimulatedLeadAds({ clock });
 const catalogue = registerConversationPermissions(registerContactPermissions(platformPermissions()));
 
 let t: TestDb;
@@ -82,6 +86,11 @@ beforeAll(async () => {
   registerTenantExport(registry, { db: t.db, clock, files, fingerprintKeys: KEYS });
   registerRestoreRebuildKinds(registry);
   registry.register(contactErasureKind(t.db));
+  registerLeadSweep(registry, { clock, resolve: async () => pages.channel });
+  runtime.inbound.leads = {
+    resolve: async () => pages.channel,
+    intake: createLeadIntake({ clock, keys: KEYS, bus: runtime.bus }),
+  };
 }, 90_000);
 afterAll(async () => {
   await t?.dispose();
@@ -779,6 +788,49 @@ describe('the first opening asks the old clinic once more', () => {
     await readyToOpen(to);
     await open(to);
     expect(await known(to, 'phone', `+${phone}`)).toBe(true);
+    // the real way of a lead: the Page's first sweep, the inbox, the processing. Theirs makes nothing, the other one arrives
+    const page = `14120${++seq}`;
+    const lead = (leadId: string, value: string) => ({
+      leadId,
+      formId: `2${page}`,
+      createdAt: new Date(clock.now().getTime() - 5 * 60_000),
+      adId: null,
+      adsetId: null,
+      campaignId: null,
+      isOrganic: false,
+      answers: [{ key: 'phone_number', values: [value] }],
+      consents: [],
+    });
+    const newcomer = `+${digits()}`;
+    pages.controls.addForm({ pageId: page, formId: `2${page}` });
+    const sweep = async (l: ReturnType<typeof lead>) => {
+      pages.controls.addLead(l);
+      clock.advance(HOUR);
+      await drain();
+    };
+    const routeId = await t.db.withConnector(to, (tx) => connectRoute(tx, 'meta_leadgen', page));
+    await t.db.withTenant(to, (tx) => scheduleSweep(tx, registry, clock, routeId, uuidv7()));
+    const had = await madeByLeads(to);
+    await sweep(lead(`91${page}`, `+${phone}`));
+    const outcomes = async () =>
+      (
+        await root.query(
+          `select vendor_event_id as id, processed, lead_outcome as outcome from inbound.inbox
+            where tenant_id = $1 and system = 'meta_leadgen' order by 1`,
+          [to],
+        )
+      ).rows;
+    expect(await outcomes()).toEqual([{ id: `91${page}`, processed: true, outcome: 'erased' }]);
+    const now = await madeByLeads(to);
+    expect([now.people, now.leads, now.events, now.runs]).toEqual([
+      had.people,
+      had.leads,
+      had.events,
+      had.runs,
+    ]);
+    await sweep(lead(`92${page}`, newcomer));
+    expect((await outcomes())[1]).toMatchObject({ processed: true, outcome: 'created' });
+    expect((await madeByLeads(to)).people).toBe(had.people + 1);
     // open once: the old clinic is not asked again, whatever happens to it
     await erase(c.tenantId, await person(c, { phone: digits() }));
     await enter(to);
