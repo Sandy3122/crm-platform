@@ -2109,7 +2109,11 @@ Maintenance and suspension had the same gap.
 - [ ] A reminder and a staff answer taken just before the freeze are not sent after it.
 - [ ] The same in a maintenance; when the clinic opens again each goes out once. (An offboarding cannot be cancelled after its request, so "sent later" exists only here.)
 - [ ] The export waits for a call under way and holds how it ended; a killed worker does not block it for ever.
-- [ ] Work that is taken up again while the export is written makes it end `changed_meanwhile`; the next one is whole.
+- [ ] Work that is taken up again, or that comes, runs and ends while the export is written, makes it end `changed_meanwhile`; the next one is whole.
+- [ ] A rotation that goes on after its clinic was closed leaves no webhook at Gallabox, or says which connection has one.
+
+**Isolation audit of `18327815` (2026-12-24): safe to merge, three low findings, all closed:** the end check of a closing clinic's export asks for work that may run while offboarding, not in maintenance; the removal of old
+webhook signing keys says it is harmless beside an export (no export holds a key); an item that cannot be found counts as held. The daily clearing of raw messages of a moved clinic keeps `counts`: PADR-100 point 3 decided so.
 
 **What stays:**
 - A call to WhatsApp already under way at the freeze may still finish (it has 15 seconds); the export waits for it.
@@ -2124,14 +2128,15 @@ Maintenance and suspension had the same gap.
 | Changes sent to Unite | Yes, once writing is switched on (`writesEnabled`, off today) | reads the operation, not the clinic's state: follow-up M12-28-F1 below |
 | Consent mirror to WhatsApp | Yes | no question after the claim. A late one sets the opt-in flags of one phone number at Gallabox to what this clinic knew; it sends nothing, and our own check before a message does not read those flags. It undoes no step |
 | Turning a disabled WhatsApp webhook on again | No, as the product is built today | the check gets no address of ours (`ownCallbackUrls` is empty in `src/app/template-ports.ts`), so it only asks for a rotation. Even with an address it changes a webhook by its id, and one that was deleted does not come back |
-| New WhatsApp webhook address (rotation) | Yes, and in a narrow case it can undo a step | see below |
+| New WhatsApp webhook address (rotation) | It may change the address of a webhook that is still there; it no longer makes a new one | see below |
 | E-mails to the clinic's administrators (webhook stopped, lifecycle, plan use, renewal) | Yes | the addresses are read once, then mailed |
 | Reading from Unite, Meta, WhatsApp templates and health | Reads only | nothing is changed outside; the Unite read asks for the mode, not the state, before it writes here |
 
-**The rotation can undo the removal of a webhook (open, found by reading, not shown by a test).** When Gallabox says it does not know the webhook, `rotateWebhookToken` (`src/platform/messaging/connection.ts`) registers a new one.
-If a stalled rotation goes on just after the deletion of a clinic, or the release of a moved clinic's connections, removed the webhook, it makes a new one that no row names. It needs the keys for that, and the same step
-deletes them a moment later, so the gap is short. The step also starts only when the rotation's lease is over (3 minutes, 4 when staff asked for it; a release waits 15 more, a deletion does not).
-What would stay: a webhook at Gallabox that nobody knows of; its calls to us are refused. Proposed repair: ask `connectStandingIn` before the new webhook is registered and again after it, and remove it on a "no", as a connect does.
+**The rotation could undo the removal of a webhook (repaired here on the coordinator's word).** When Gallabox says it does not know the webhook, `rotateWebhookToken` (`src/platform/messaging/connection.ts`) registers a new one.
+If a stalled rotation went on just after the deletion of a clinic, or the release of a moved clinic's connections, removed the webhook, it made a new one that no row named. It needed the keys for that, and the same step
+deletes them a moment later, so the gap was short. The step also starts only when the rotation's lease is over (3 minutes, 4 when staff asked for it; a release waits 15 more, a deletion does not).
+Now it asks `connectStandingIn` before the new webhook is made and again once its id is saved, and takes it back on a "no", as a connect does. If Gallabox does not take it back, the warning `messaging.webhook_left_behind` names the connection
+(`docs/runbooks/offboard-tenant.md`, section 4: remove it by hand). A suspended clinic also answers "no": its rotation is held then anyway, and the daily check asks for it again after the reopening.
 
 **M12-28-F1 Unite changes ask for the clinic's state before the call.** Status: to do. **Due before `writesEnabled` is switched on for any clinic.** A worker that holds a change across a freeze, a maintenance or a suspension would
 still make, move or cancel an appointment in Unite. Repair: the shared lifecycle lock and `heldNow` in the transaction that saves `submitting`, before each of the calls in `src/platform/unite/write.ts`, with a test like the ones above.

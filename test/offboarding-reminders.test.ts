@@ -45,7 +45,7 @@ import {
   notInConfirmedExport,
   requestOffboarding,
 } from '../src/platform/tenancy/offboarding.ts';
-import { type ClaimedItem, claim, WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
+import { type ClaimedItem, claim, enqueue, WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
@@ -92,6 +92,24 @@ const sendDeps: SendDeps = {
 const send = createSendPath(sendDeps);
 runtime.messaging.send = send;
 registry.register(sendKind(sendDeps));
+/** a kind that runs while a clinic is being offboarded, not in maintenance, and says nothing about an export */
+const WHILE_CLOSING = 'test.while_closing';
+registry.register({
+  name: WHILE_CLOSING,
+  pool: 'c',
+  priority: 3,
+  orderingKey: 'none',
+  expiry: { kind: 'never', reason: 'a kind of this test only' },
+  pause: { maintenance: 'hold', suspended: 'run', offboarding: 'run' },
+  retry: { maxAttempts: 3, baseDelayMs: 1000, maxDelayMs: 1000 },
+  leaseMs: 60_000,
+  timeoutMs: 30_000,
+  deadLetterOwner: 'platform_operations',
+  handler: async (ctx) => {
+    await ctx.inTenant((tx) => ctx.completeIn(tx));
+    return { status: 'done' };
+  },
+});
 runtime.automation.registerTrigger({
   name: 'booking.created',
   module: 'scheduling',
@@ -584,6 +602,30 @@ describe('the offboarding of a clinic with reminders', () => {
     await worker('a').process(job);
     const next = await askExport(A);
     expect(next).not.toBe(first);
+    await drain();
+    expect(await exportOf(A, next)).toMatchObject({ state: 'done', error_code: null });
+  }, 120_000);
+
+  it('the export also sees work that came, ran and ended while it was written', async () => {
+    const A = await clinic('came and went');
+    await close(A);
+    let ran: unknown;
+    whileWritten = async () => {
+      await t.db.withTenant(A.tenantId, (tx) =>
+        enqueue(tx, registry, clock, { kind: WHILE_CLOSING, correlationId: uuidv7() }),
+      );
+      await worker('c').runOnce();
+      const r = await root.query('select state from platform.work_item where tenant_id = $1 and kind = $2', [
+        A.tenantId,
+        WHILE_CLOSING,
+      ]);
+      ran = r.rows;
+    };
+    const first = await askExport(A);
+    await drain();
+    expect(ran).toEqual([{ state: 'done' }]);
+    expect(await exportOf(A, first)).toMatchObject({ state: 'failed', error_code: 'changed_meanwhile' });
+    const next = await askExport(A);
     await drain();
     expect(await exportOf(A, next)).toMatchObject({ state: 'done', error_code: null });
   }, 120_000);
