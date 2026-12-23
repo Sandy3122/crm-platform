@@ -222,6 +222,7 @@ export function startWorkers(
         ...(opts.pollMs ? { pollMs: opts.pollMs } : {}),
         onOutcome: wm.onOutcome,
         onClaim: wm.onClaim,
+        onLeftToLease: wm.onLeftToLease,
         ...(opts.holdsPermission ? { holdsPermission: opts.holdsPermission } : {}),
       }),
   );

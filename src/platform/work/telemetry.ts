@@ -51,6 +51,7 @@ export function workMetrics(
   log?: BoundLogger,
 ) {
   const outcomes = metrics.counter('work_outcome_total', ['pool', 'kind', 'outcome']);
+  const leftToLease = metrics.counter('work_outcome_not_saved_total', ['pool', 'kind', 'result']);
   const claimLatency = metrics.histogram(
     'work_claim_latency_ms',
     [10, 100, 1_000, 5_000, 30_000, 300_000],
@@ -69,6 +70,12 @@ export function workMetrics(
     onOutcome(item: ClaimedItem, outcome: Outcome | { status: 'fenced' }): void {
       const pool = poolOf(item.kind);
       outcomes.inc({ pool, kind: item.kind, outcome: outcome.status });
+    },
+    /** An outcome the database did not take: the item waits for its lease to end. Kind and code only. */
+    onLeftToLease(item: ClaimedItem, errorCode: string): void {
+      const pool = poolOf(item.kind);
+      leftToLease.inc({ pool, kind: item.kind, result: errorCode });
+      log?.error('work.outcome_not_saved', { pool, work_kind: item.kind, error_code: errorCode });
     },
     /** called when an item is claimed; first attempts only, so retries do not skew latency */
     onClaim(item: ClaimedItem): void {

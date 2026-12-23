@@ -327,16 +327,33 @@ export interface WorkerPoolOptions {
   onOutcome?: (item: ClaimedItem, outcome: Outcome | { status: 'fenced' }) => void;
   /** called for every claimed item (claim-latency metric) */
   onClaim?: (item: ClaimedItem) => void;
+  /**
+   * Called when an item's outcome could not be saved, or its own row not read (a database error). Nothing is recorded: the
+   * item stays claimed until its lease ends and is then tried again. `errorCode` is a short code, never the error's text.
+   */
+  onLeftToLease?: (item: ClaimedItem, errorCode: string) => void;
   /** PADR-074 Decision 3: re-checks a kind's declared permission at the delivery fence (see PermissionAtFence) */
   holdsPermission?: PermissionAtFence;
 }
+
+type OptionalHooks = 'onOutcome' | 'onClaim' | 'onLeftToLease' | 'holdsPermission';
+
+/** An item went back to `ready` while another one with its dedupe key waits (at most one may). */
+const isKeyClash = (e: unknown): boolean => {
+  const { code, constraint } = (e ?? {}) as { code?: unknown; constraint?: unknown };
+  return code === '23505' && constraint === 'work_item_one_ready_per_dedupe';
+};
+
+const errorCodeOf = (e: unknown): string => {
+  const c = (e as { code?: unknown } | null | undefined)?.code;
+  return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
+};
 
 export class WorkerPool {
   readonly #db: Database;
   readonly #registry: WorkRegistry;
   readonly #clock: Clock;
-  readonly #o: Required<Omit<WorkerPoolOptions, 'onOutcome' | 'onClaim' | 'holdsPermission'>> &
-    Pick<WorkerPoolOptions, 'onOutcome' | 'onClaim' | 'holdsPermission'>;
+  readonly #o: Required<Omit<WorkerPoolOptions, OptionalHooks>> & Pick<WorkerPoolOptions, OptionalHooks>;
   readonly #inFlight = new Set<Promise<void>>();
   #running = false;
   #abandoned = false;
@@ -373,18 +390,32 @@ export class WorkerPool {
     return claimed;
   }
 
-  /** One claim round; processes what it claimed and waits for it (tests drive the queue with this). */
+  /**
+   * One claim round; processes what it claimed and waits for it (tests drive the queue with this). Unlike the loop it
+   * rejects when an outcome cannot be saved, so a test sees the error itself.
+   */
   async runOnce(): Promise<ClaimedItem[]> {
     const items = await this.#claimRound();
     await Promise.all(items.map((i) => this.#track(this.process(i))));
     return items;
   }
 
-  /** Claim without waiting for completion (used by the loop and by crash tests). */
+  /**
+   * Claim without waiting for completion (used by the loop and by crash tests). Nobody waits for these items, so one that
+   * fails is told here: a rejection nobody catches would end the whole process, with every pool in it.
+   */
   async dispatchOnce(): Promise<ClaimedItem[]> {
     const items = await this.#claimRound();
-    for (const i of items) void this.#track(this.process(i));
+    for (const i of items) void this.#track(this.process(i).catch((e) => this.#leftToLease(i, e)));
     return items;
+  }
+
+  #leftToLease(item: ClaimedItem, e: unknown): void {
+    try {
+      this.#o.onLeftToLease?.(item, errorCodeOf(e));
+    } catch {
+      // telling must never fail the queue
+    }
   }
 
   start(): void {
@@ -624,9 +655,82 @@ export class WorkerPool {
   }
 
   async #record(item: ClaimedItem, kind: WorkKind, outcome: Outcome): Promise<void> {
+    let saved: { fenced: boolean; deadCode?: string };
+    for (let tries = 1, merge = false; ; tries++) {
+      try {
+        saved = await this.#save(item, kind, outcome, merge);
+        break;
+      } catch (e) {
+        // the refused statement ended that transaction: save again in a new one, merging with the item that waits. More
+        // than once only when yet another one was asked for in between.
+        if (tries === 5 || !isKeyClash(e)) throw e;
+        merge = true;
+      }
+    }
+    const { fenced, deadCode } = saved;
+    this.#o.onOutcome?.(item, fenced ? { status: 'fenced' } : outcome);
+    // the kind's own dead-letter hook: after the dead state is committed (never for a lost claim), whether the handler
+    // returned dead or the retries ran out (a throw or a timeout). A hook that throws changes nothing here.
+    if (!fenced && deadCode !== undefined && kind.onDeadLetter) {
+      try {
+        kind.onDeadLetter(item, deadCode);
+      } catch {
+        // an alert must never fail the queue
+      }
+    }
+  }
+
+  /**
+   * One item per dedupe key waits for its work. When `item` goes back to waiting and a newer one with its key already
+   * waits, the two become one, as if the newer had been asked for a moment later: this item stays (its key, its failures,
+   * its place in the ordering key), the newer ends `dropped` with `merged`. Nothing the newer asked for is lost: the
+   * earlier of the two times and the later of the two expiries hold. So work cancelled by its key (`dropWaiting`) has no
+   * copy without a key, and a chain that arms its own successor never becomes two.
+   */
+  async #mergeWaiting(
+    tx: TenantTx,
+    item: ClaimedItem,
+    now: Date,
+    notBefore: Date,
+  ): Promise<Updateable<WorkItemTable>> {
+    // our claim first, locked until the commit: a worker that lost it must not end the waiting item
+    const own = await tx.db
+      .selectFrom('platform.work_item')
+      .select(['dedupe_key', 'drop_after'])
+      .where('id', '=', item.id)
+      .where('attempt', '=', item.attempt)
+      .where('state', '=', 'claimed')
+      .forUpdate()
+      .executeTakeFirst();
+    if (!own) return {};
+    const waiting = await tx.db
+      .updateTable('platform.work_item')
+      .set({ state: 'dropped', finished_at: now, last_error_code: 'merged' })
+      .where('kind', '=', item.kind)
+      .where('dedupe_key', '=', own.dedupe_key)
+      .where('state', '=', 'ready')
+      .returning(['not_before', 'drop_after'])
+      .executeTakeFirst();
+    if (!waiting) return {}; // claimed or cancelled in between
+    return {
+      not_before: waiting.not_before < notBefore ? waiting.not_before : notBefore,
+      drop_after:
+        own.drop_after === null || waiting.drop_after === null
+          ? null // never expires
+          : waiting.drop_after > own.drop_after
+            ? waiting.drop_after
+            : own.drop_after,
+    };
+  }
+
+  async #save(
+    item: ClaimedItem,
+    kind: WorkKind,
+    outcome: Outcome,
+    merge: boolean,
+  ): Promise<{ fenced: boolean; deadCode?: string }> {
     const now = this.#clock.now();
-    let deadCode: string | undefined;
-    const fenced = await this.#db.withTenant(item.tenantId, async (tx) => {
+    return this.#db.withTenant(item.tenantId, async (tx) => {
       // PADR-074 Decision 3: a withheld result is deleted. `deliverIn` does that for the result it refuses to hand
       // over, but an item can reach a terminal state WITHOUT ever reaching the fence - dropped before its handler
       // ran (a removed Membership, an expired drop_after), dead after its retries, or the two fence-bypass codes -
@@ -703,7 +807,8 @@ export class WorkerPool {
           break;
         }
       }
-      if (set.state === 'dead') deadCode = (set.last_error_code as string | null | undefined) ?? 'dead';
+      if (merge && set.state === 'ready')
+        set = { ...set, ...(await this.#mergeWaiting(tx, item, now, set.not_before as Date)) };
       const r = await tx.db
         .updateTable('platform.work_item')
         .set(set)
@@ -711,17 +816,9 @@ export class WorkerPool {
         .where('attempt', '=', item.attempt)
         .where('state', '=', 'claimed')
         .executeTakeFirst();
-      return r.numUpdatedRows !== 1n;
+      const fenced = r.numUpdatedRows !== 1n;
+      if (set.state !== 'dead') return { fenced };
+      return { fenced, deadCode: (set.last_error_code as string | null | undefined) ?? 'dead' };
     });
-    this.#o.onOutcome?.(item, fenced ? { status: 'fenced' } : outcome);
-    // the kind's own dead-letter hook: after the dead state is committed (never for a lost claim), whether the handler
-    // returned dead or the retries ran out (a throw or a timeout). A hook that throws changes nothing here.
-    if (!fenced && deadCode !== undefined && kind.onDeadLetter) {
-      try {
-        kind.onDeadLetter(item, deadCode);
-      } catch {
-        // an alert must never fail the queue
-      }
-    }
   }
 }
