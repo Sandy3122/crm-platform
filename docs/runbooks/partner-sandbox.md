@@ -64,23 +64,28 @@ that there is no safe way today: wait for M12-25.** Do not register a client at 
 
 What you do:
 
-1. Send the administrator the file `docs/api/samples/register-client.mjs` and the API address, through a contact you already have.
+1. Send the administrator the file `tools/ops/register-client.mjs`, the API address and the host name for `CRM_API_HOST`, through a
+   contact you already have. **Never through the partner, and never send the file to a partner:** nobody may learn to type sign-in codes
+   into a program that a partner gives them.
 2. Tell them to set up an authenticator app first: staff web app, Settings, Second factor. A passkey does not work with the program.
 
-What the administrator does, with Node.js 22 or later:
+What the administrator does, with Node.js 22 or later (the `API_URL` line is for macOS or Linux):
 
 1. Get the partner's public key (the first block that `make-key.mjs` prints) and save it as `client-public.json`. If the file has a
-   field `d`, it is a private key: do not use it, and ask for a new pair.
+   field `d`, it is a private key: the program refuses it before it sends anything. Ask for a new pair.
 2. Run this. The values are examples:
 
    ```
-   API_URL=https://api.example.com PUBLIC_KEY_FILE=client-public.json CLIENT_NAME="Calendar bridge" \
+   API_URL=https://api.example.com CRM_API_HOST=api.example.com PUBLIC_KEY_FILE=client-public.json CLIENT_NAME="Calendar bridge" \
      PURPOSE="Reads Contacts for the calendar" ROLE="Front desk" node register-client.mjs
    ```
 
-3. Type the e-mail address, the code from the e-mail, and the code of the authenticator app. Who works for several clinics is asked
+   It talks only to this computer and to the host in `CRM_API_HOST`. `--other-host` switches that off: only for our own tests.
+3. Compare the printed address with the one you got from us, and type `yes`. Then type the e-mail address, the code from the e-mail, and the code of the authenticator app. The codes are
+   not shown while you type. Who works for several clinics is asked
    for the clinic's id: it is in the operations register.
 4. Read the list of rights the role gives, and type `yes`.
+   Ctrl-C stops the program at any time; it signs out, and ends a client that is only half made.
 5. Send the printed client id (`sc1.…`) to the partner. It is not a secret.
 
 What the program calls, in this order. Every change carries an `Idempotency-Key`; after the sign-in every call carries the session, and
@@ -101,10 +106,12 @@ its `csrf_token` in the header `X-CSRF-Token`:
 | `401 unauthenticated` | a wrong or old code, or no staff member with that address |
 | `400 bad_request` with `not_accepted` | a wrong authenticator code, or none is set up |
 | `403 forbidden` | this person may not register clients |
-| `400 invalid_jwk` | the file is not a usable public key, or it holds a private one |
+| `is not our host` | the address is not the one in `CRM_API_HOST`: stop, and find out where it came from |
+| `holds a PRIVATE key` | the file holds the private key; nothing was sent. The partner must make a new pair |
+| `400 invalid_jwk` | the file is not a usable public key |
 | `400 bad_request` with `admin_role` | that role can never go to a client. The new client was disabled again |
 
 **What a client cannot get today:** no ready role holds `changes.view` or `webhooks.manage`, and there is no route or screen to make a
 role. So a partner can call the API, but the change feed and webhooks answer 403. Tell the partner before they start.
 
-`test/api-samples.test.ts` ("register-client.mjs") runs these steps against a sandbox made by `ops:create-sandbox`'s own code.
+`test/ops-register-client.test.ts` runs these steps against a sandbox made by `ops:create-sandbox`'s own code.
