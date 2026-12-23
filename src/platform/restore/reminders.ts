@@ -112,6 +112,8 @@ export type CallReason =
   | 'person_changed_in_old_clinic'
   | 'left_out'
   | 'changed_in_old_clinic'
+  /** its Location has another name or time zone there: the message would name the wrong place or hour */
+  | 'location_changed_in_old_clinic'
   /** another patient has the time by now: cancel the visit and book it again, it cannot be moved */
   | 'slot_taken'
   | Exclude<SentVerdict, 'already_sent'>
@@ -189,6 +191,7 @@ interface OldClinicFacts {
   visits: Map<string, OldVisit>;
   /** everybody on those visits, there or here */
   people: ReadonlyMap<string, Person>;
+  places: ReadonlyMap<string, string>;
   /** the workflows by id, and what each message type covers */
   active: ReadonlyMap<string, boolean>;
   covers: Covers;
@@ -212,6 +215,7 @@ const GIVEN_TO_A_PERSON: readonly string[] = [
   'person_changed_in_old_clinic',
   'left_out',
   'changed_in_old_clinic',
+  'location_changed_in_old_clinic',
   'slot_taken',
   'unite_not_read',
   'message_waiting',
@@ -249,6 +253,15 @@ const comingVisits = async (tx: TenantTx, now: Date): Promise<Visit[]> =>
        where b.status = 'booked' and b.starts_at > ${now}
        order by b.starts_at, b.id`.execute(tx.db)
   ).rows.map((v) => ({ ...v, startsAt: new Date(v.startsAt) }));
+
+/** What a message says about each Location: its name, and the hour through its time zone. */
+const placesOf = async (tx: TenantTx): Promise<Map<string, string>> =>
+  new Map(
+    (await tx.db.selectFrom('platform.location').select(['id', 'name', 'time_zone']).execute()).map((l) => [
+      l.id,
+      JSON.stringify([l.name, l.time_zone]),
+    ]),
+  );
 
 async function comingIds(tx: TenantTx, now: Date): Promise<{ visits: string[]; people: string[] }> {
   const visits = (await comingVisits(tx, now)).map((v) => v.id);
@@ -289,6 +302,7 @@ async function readOldClinic(
           ]),
         ),
         people: await deps.ports.contacts(tx, [...there, ...known.people]),
+        places: await placesOf(tx),
         active: new Map(workflows.map((w) => [w.id, w.status === 'active'])),
         covers: await notificationCoverage(tx),
         evidence: await sendEvidence(tx, ids),
@@ -523,6 +537,7 @@ async function decide(
   const visits = await comingVisits(tx, now);
   const ids = visits.map((v) => v.id);
   const leftOut = new Set([...leaveOut, ...(await givenToAPerson(tx, 'left_out'))]);
+  const places = await placesOf(tx);
   const taken = await slotTakenAmong(tx, ids);
   const attendees = await comingAttendees(tx, ids);
   const contacts = await ports.contacts(
@@ -582,6 +597,8 @@ async function decide(
         was.startsAt.getTime() !== v.startsAt.getTime() ||
         was.locationId !== v.locationId ||
         was.contactIds.join() !== contactsOf(people).join());
+    const placeThere = old?.places.get(v.locationId);
+    const placeChanged = placeThere !== undefined && placeThere !== places.get(v.locationId);
     // also for a visit Unite was read for: Unite does not know who was erased or changed in the CRM
     const person = old && changedPerson(old, was, contactsOf(people), contacts);
     if (person) say('call', person);
@@ -589,7 +606,9 @@ async function decide(
       ? 'left_out'
       : changed
         ? 'changed_in_old_clinic'
-        : taken.has(v.id)
+        : placeChanged
+          ? 'location_changed_in_old_clinic'
+          : taken.has(v.id)
           ? 'slot_taken'
           : null;
     if (whole && person !== 'person_erased_in_old_clinic') say('call', whole);

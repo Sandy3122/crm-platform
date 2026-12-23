@@ -12,6 +12,8 @@ const WHY: Readonly<Record<CallReason, string>> = {
   left_out: 'you left it out',
   changed_in_old_clinic:
     'it was cancelled, moved or changed in the old clinic after the export: ask the clinic which is right',
+  location_changed_in_old_clinic:
+    'its Location has another name or time zone in the old clinic since the export: check the place and the hour there before you call',
   slot_taken:
     'another patient has this time by now: call, cancel it and book it again. It cannot be moved, and it gets no reminder',
   partly_sent: 'some of the group have the reminder, some do not',
