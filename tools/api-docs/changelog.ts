@@ -2,6 +2,8 @@
 // `api/published-surface.json`, one line per operation and schema. When the contract changes, that file no longer fits and
 // `test/api-docs.test.ts` fails. `npm run api:changelog` renews the file, but only when a NEW point in the changelog names
 // each changed operation (`GET /v1/changes`) or schema (`Contact`), or an operation that uses the changed schema.
+// The points already there stay as they are: when the contract changes, a reworded old point is not a new one and is refused.
+// The test compares with the file on `origin/main` too, so writing the file by hand does not help.
 // A change of wording only (descriptions, titles, examples) is not a change for a partner's program and does not count.
 import { createHash } from 'node:crypto';
 import { type Json, lookUp, operationsOf, publishedContract, refsIn } from './surface.ts';
@@ -59,6 +61,8 @@ export function snapshotOf(contract: Json, changelog: string): Snapshot {
 const changed = (before: Record<string, string>, now: Record<string, string>) =>
   [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((k) => before[k] !== now[k]).sort();
 
+export const OLD_POINT_CHANGED = 'an earlier point was changed or removed: put it back, and add a new one';
+
 /** What is still missing from the changelog before the snapshot may be renewed. Empty: it may. */
 export function missingFromChangelog(contract: Json, changelog: string, before: Snapshot): string[] {
   const now = snapshotOf(contract, changelog);
@@ -67,8 +71,12 @@ export function missingFromChangelog(contract: Json, changelog: string, before: 
   const doc = publishedContract(contract);
   const users = (schema: string) =>
     operationsOf(doc).filter((o) => refsIn(doc, [o.op, o.item.parameters]).has(SCHEMA + schema));
+  const operations = changed(before.operations, now.operations);
+  const schemas = changed(before.schemas, now.schemas);
+  if (!operations.length && !schemas.length) return [];
   return [
-    ...changed(before.operations, now.operations).filter((name) => !named(name)),
-    ...changed(before.schemas, now.schemas).filter((s) => !named(s) && !users(s).some((o) => named(o.name))),
+    ...operations.filter((name) => !named(name)),
+    ...schemas.filter((s) => !named(s) && !users(s).some((o) => named(o.name))),
+    ...(before.points.every((point) => now.points.includes(point)) ? [] : [OLD_POINT_CHANGED]),
   ];
 }
