@@ -19,12 +19,25 @@
 //  7. Rollback = switch off. The list then says which bookings had a message fall due while the type was off.
 
 import { audit } from '../audit/index.ts';
-import { SYSTEM_WORKFLOW_NAME_PREFIX, WORKFLOW_TIMER_KIND } from '../automation/engine.ts';
+import { type Step, SYSTEM_WORKFLOW_NAME_PREFIX } from '../automation/engine.ts';
+import {
+  armReminderPrune,
+  comingAttendees,
+  dueOf,
+  givenToAPerson,
+  judgeSent,
+  reminderShape,
+  reminderTriggerId,
+  runsOfBookings,
+  sendEvidence,
+  slotTakenAmong,
+  startReminderRun,
+} from '../automation/reminders.ts';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access, Actor } from '../policy/index.ts';
-import { enqueue, type WorkRegistry } from '../work/index.ts';
+import type { WorkRegistry } from '../work/index.ts';
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -320,12 +333,15 @@ export async function confirmOldSenderOff(c: NotificationCtx, code: string): Pro
 }
 
 /** The steps a type runs, built by the platform from the type and the tenant's wording and timing. */
+/** the one send step of every system workflow */
+const SEND_STEP = 'send';
+
 export function definitionOf(
   def: NotificationTypeDef,
   state: Pick<NotificationTypeState, 'templateName' | 'templateLanguage' | 'offsetMinutes'>,
 ): { steps: unknown[] } {
   const send = {
-    id: 'send',
+    id: SEND_STEP,
     type: 'action' as const,
     action: 'send_message' as const,
     guards: def.guards,
@@ -618,6 +634,31 @@ export async function notificationGate(
   return { send: true };
 }
 
+/** The same rule for every type at once: `off`, or from when and where it sends (no Location = everywhere). */
+export async function notificationCoverage(
+  tx: TenantTx,
+): Promise<Map<string, 'off' | { startAt: Date; locationIds: string[] }>> {
+  const types = await tx.db
+    .selectFrom('platform.notification_type')
+    .select(['type_code', 'enabled', 'start_at'])
+    .execute();
+  const at = await tx.db
+    .selectFrom('platform.notification_type_location')
+    .select(['type_code', 'location_id'])
+    .execute();
+  return new Map(
+    types.map((t) => [
+      t.type_code,
+      t.enabled && t.start_at !== null
+        ? {
+            startAt: new Date(t.start_at),
+            locationIds: at.filter((l) => l.type_code === t.type_code).map((l) => l.location_id),
+          }
+        : ('off' as const),
+    ]),
+  );
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The impact screen, the backfill, the send report, the duplicate watch and the rollback list
 // ---------------------------------------------------------------------------------------------------------------
@@ -716,6 +757,53 @@ export async function notificationImpact(
   };
 }
 
+interface Armable {
+  toArm: (BookingDue & { triggerId: string })[];
+  /** visits a backfill must not remind: already told, given to a person, or their time belongs to somebody else (M12-02c) */
+  leftOut: number;
+}
+
+/**
+ * Which of the due bookings the backfill arms: the preview and the backfill ask here, so the preview equals what is armed.
+ * Not those that have a waiting run of this workflow (a booking made after the switch started its own), nor those armed before.
+ * After a restore or a move a visit may have been reminded already, or a person tells the patient: not those either.
+ */
+async function armable(
+  tx: TenantTx,
+  workflowId: string | null,
+  rows: readonly BookingDue[],
+): Promise<Armable> {
+  if (rows.length === 0) return { toArm: [], leftOut: 0 };
+  const ids = rows.map((b) => b.bookingId);
+  const [taken, byHand] = [await slotTakenAmong(tx, ids), await givenToAPerson(tx, 'by_hand')];
+  const evidence = workflowId ? await sendEvidence(tx, ids) : new Map();
+  const attendees = await comingAttendees(tx, ids);
+  const runsOf = new Map<string, Awaited<ReturnType<typeof runsOfBookings>>>();
+  for (const r of workflowId ? await runsOfBookings(tx, ids) : [])
+    if (r.workflowId === workflowId) runsOf.set(r.bookingId, [...(runsOf.get(r.bookingId) ?? []), r]);
+  const out: Armable = { toArm: [], leftOut: 0 };
+  for (const b of rows) {
+    const runs = runsOf.get(b.bookingId) ?? [];
+    if (runs.some((r) => r.state === 'waiting')) continue;
+    const triggerId = reminderTriggerId(tx.tenantId, workflowId ?? '', b.bookingId, runs);
+    if (runs.some((r) => r.triggerId === triggerId)) continue;
+    const told = judgeSent(
+      evidence,
+      {
+        workflowId: workflowId ?? '',
+        bookingId: b.bookingId,
+        stepId: SEND_STEP,
+        startsAt: b.startsAt,
+        attendeeIds: (attendees.get(b.bookingId) ?? []).map((a) => a.id),
+      },
+      [SEND_STEP],
+    );
+    if (taken.has(b.bookingId) || byHand.has(b.bookingId) || told) out.leftOut++;
+    else out.toArm.push({ ...b, triggerId });
+  }
+  return out;
+}
+
 export interface BackfillPreview {
   code: NotificationTypeCode;
   /** the bookings a backfill would arm, and the people they would reach */
@@ -744,25 +832,7 @@ export async function backfillPreview(tx: TenantTx, code: string, now: Date): Pr
     from > now ? from : now,
     new Date(now.getTime() + 365 * DAY),
   );
-  // A booking made AFTER the switch already has its own waiting run, started by its `booking.created` event, and the
-  // engine allows one waiting run per workflow and record: the backfill cannot arm that booking a second time. Counting
-  // it here would make the preview promise more than the backfill delivers, and this screen is the one place the
-  // criterion asks to be exact ("the preview equals what is armed"). Waiting runs only: that is what the index refuses.
-  const ids = rows.map((b) => b.bookingId);
-  const armedAlready = new Set(
-    state.workflowId && ids.length > 0
-      ? (
-          await tx.db
-            .selectFrom('platform.workflow_run')
-            .select('entity_id')
-            .where('workflow_id', '=', state.workflowId)
-            .where('state', '=', 'waiting')
-            .where('entity_id', 'in', ids)
-            .execute()
-        ).map((r) => r.entity_id)
-      : [],
-  );
-  const toArm = rows.filter((b) => !armedAlready.has(b.bookingId));
+  const { toArm } = await armable(tx, state.workflowId, rows);
   return {
     code: def.code,
     bookings: toArm.length,
@@ -776,14 +846,15 @@ export async function backfillPreview(tx: TenantTx, code: string, now: Date): Pr
  * creates runs once"). It writes the same rows a trigger event would: a waiting run per booking and a timer work
  * item for it, so the reminder follows exactly the same path as one armed by a new booking.
  *
- * There is no event behind a backfill, so the run's `trigger_event_id` is the BOOKING's own id. The column has no
- * foreign key to the event table, and the run's unique key is (workflow, version, trigger id), which is then exactly
- * "arm each booking once": a second backfill, or a re-run after a crash, inserts nothing and arms nothing.
+ * There is no event behind a backfill, so the run's `trigger_event_id` is the BOOKING's own id, or, when a restore or a move
+ * ended runs of it, an id made from them (`reminderTriggerId`). The column has no foreign key to the event table, and the run's
+ * unique key is (workflow, version, trigger id), which is then exactly "arm each booking once": a second backfill, or a re-run
+ * after a crash, inserts nothing and arms nothing.
  */
 export async function armBackfill(
   c: NotificationCtx,
   code: string,
-  deps: { registry: WorkRegistry },
+  opts: { registry: WorkRegistry },
 ): Promise<{ armed: number; alreadyArmedAt: Date | null }> {
   await c.access.require('workflows.publish');
   const def = typeDef(code);
@@ -795,6 +866,7 @@ export async function armBackfill(
   const now = c.clock.now();
   const preview = await backfillPreview(c.tx, def.code, now);
   let armed = 0;
+  let leftOut = 0;
   if (def.anchored) {
     const from = state.startAt && state.startAt > now ? state.startAt : now;
     const rows = await bookingsDueBetween(
@@ -804,32 +876,29 @@ export async function armBackfill(
       from,
       new Date(now.getTime() + 365 * DAY),
     );
-    for (const b of rows) {
-      const version = await c.tx.db
-        .selectFrom('platform.workflow')
-        .select('version')
-        .where('id', '=', state.workflowId)
-        .executeTakeFirst();
-      const ins = await sql<{ id: string }>`
-        insert into platform.workflow_run
-          (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
-           chain_depth, deadline, correlation_id, created_at, updated_at)
-        values (${state.workflowId}, ${version?.version ?? 1}, 'booking', ${b.bookingId}, ${b.bookingId}, 0, 'system',
-                0, ${b.startsAt}, ${c.correlationId}, ${now}, ${now})
-        on conflict do nothing
-        returning id`.execute(c.tx.db);
-      const runId = ins.rows[0]?.id;
-      if (!runId) continue; // this booking already has a waiting run of this workflow: it was armed before
-      await enqueue(c.tx, deps.registry, c.clock, {
-        kind: WORKFLOW_TIMER_KIND,
-        correlationId: c.correlationId,
-        refType: 'workflow_run',
-        refId: runId,
-        notBefore: now,
-        dedupeKey: `run:${runId}`,
+    const workflow = await c.tx.db
+      .selectFrom('platform.workflow')
+      .select(['version', 'definition'])
+      .where('id', '=', state.workflowId)
+      .executeTakeFirstOrThrow();
+    const reminder = reminderShape((workflow.definition as { steps: Step[] }).steps).steps[0];
+    if (!reminder) throw new Error('a system reminder without its wait');
+    const found = await armable(c.tx, state.workflowId, rows);
+    leftOut = found.leftOut;
+    const deps = { registry: opts.registry, clock: c.clock, correlationId: c.correlationId };
+    for (const b of found.toArm) {
+      const run = await startReminderRun(c.tx, deps, {
+        workflowId: state.workflowId,
+        version: workflow.version,
+        bookingId: b.bookingId,
+        triggerId: b.triggerId,
+        waitIndex: reminder.waitIndex,
+        startsAt: b.startsAt,
+        due: dueOf(b.startsAt, reminder.offsetMs),
       });
-      armed++;
+      if (run) armed++; // null: the booking got its own waiting run a moment ago
     }
+    if (armed > 0) await armReminderPrune(c.tx, deps);
   }
   await c.tx.db
     .updateTable('platform.notification_type')
@@ -842,7 +911,7 @@ export async function armBackfill(
     action: 'notification_type.backfill_armed',
     entityType: 'notification_type',
     correlationId: c.correlationId,
-    data: { type_code: def.code, armed, previewed: preview.bookings },
+    data: { type_code: def.code, armed, previewed: preview.bookings, left_out: leftOut },
   });
   return { armed, alreadyArmedAt: null };
 }
