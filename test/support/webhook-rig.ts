@@ -195,7 +195,7 @@ function endpointsOf(t: TestDb, clock: TestClock, secrets: InMemorySecretStore) 
   const addKey = async (tenant: Tenant, endpointId: string, retireAt: Date | null = null) => {
     const key = newWebhookKey('v2a');
     const ref = newSecretRef('webhook_key');
-    await secrets.putAt(ref, key.signingKey);
+    await secrets.putAt(tenant.tenantId, ref, key.signingKey);
     await q(
       tenant,
       sql`insert into platform.webhook_key (id, endpoint_id, signature_scheme, secret_ref, public_key, created_at, retire_at)

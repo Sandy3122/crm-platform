@@ -248,7 +248,8 @@ describe('connect (asynchronous)', () => {
 
     // the token is in the secret store, under the connection's purpose, once
     expect(rig.secrets.live.size).toBe(liveBefore + 1);
-    const newRefs = [...rig.secrets.live].filter((r) => r.startsWith(`sec_${TOKEN_PURPOSE}_`));
+    // M12-06c: stored for this tenant
+    const newRefs = rig.secrets.refs(A.tenantId).filter((r) => r.startsWith(`sec_${TOKEN_PURPOSE}_`));
     expect(newRefs.length).toBeGreaterThanOrEqual(1);
 
     const rows = await t.db.withTenant(A.tenantId, (tx) =>

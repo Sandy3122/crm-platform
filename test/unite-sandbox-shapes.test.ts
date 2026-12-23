@@ -25,6 +25,7 @@ import {
   vendorMobile,
   wireDateTime,
 } from './support/sandbox-shapes.ts';
+import { SOME_TENANT } from './support/secrets.ts';
 
 const appt = (id: string, start: string, over: Record<string, string> = {}) => ({
   AppointmentId: id,
@@ -53,6 +54,7 @@ function world() {
 async function http(sim: UniteSimulator) {
   const secrets = new InMemorySecretStore();
   const credentialRef = await secrets.put(
+    SOME_TENANT,
     'unite_connection',
     JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
   );

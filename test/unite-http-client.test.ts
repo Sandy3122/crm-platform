@@ -23,6 +23,7 @@ import {
   wireToLocal,
 } from '../src/platform/unite/index.ts';
 import { fakeUnite } from './support/fake-unite.ts';
+import { SOME_TENANT } from './support/secrets.ts';
 
 const BASE = 'https://unite.test.invalid';
 const appt = (id: string, start: string, over: Record<string, string> = {}) => ({
@@ -54,6 +55,7 @@ function seeded(): UniteSimulator {
 async function httpApi(sim: UniteSimulator, clock = new TestClock('2026-06-01T08:00:00Z')) {
   const secrets = new InMemorySecretStore();
   const credentialRef = await secrets.put(
+    SOME_TENANT,
     'unite_connection',
     JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
   );
@@ -265,6 +267,7 @@ describe('the token', () => {
     const sim = seeded();
     const secrets = new InMemorySecretStore();
     const credentialRef = await secrets.put(
+      SOME_TENANT,
       'unite_connection',
       JSON.stringify({ app_id: 'test-app', app_key: 'WRONG' }),
     );
@@ -282,7 +285,7 @@ describe('the token', () => {
 
   it('a credential that is not the expected JSON is an auth error, not a crash', async () => {
     const secrets = new InMemorySecretStore();
-    const credentialRef = await secrets.put('unite_connection', 'not json');
+    const credentialRef = await secrets.put(SOME_TENANT, 'unite_connection', 'not json');
     const api = createUniteHttpApi({
       baseUrl: BASE,
       credentialRef,
@@ -299,6 +302,7 @@ describe('nothing leaks', () => {
     const sim = seeded();
     const secrets = new InMemorySecretStore();
     const credentialRef = await secrets.put(
+      SOME_TENANT,
       'unite_connection',
       JSON.stringify({ app_id: 'test-app', app_key: 'WRONG-KEY-123' }),
     );
@@ -330,6 +334,7 @@ describe('nothing leaks', () => {
     const sim = seeded();
     const secrets = new InMemorySecretStore();
     const credentialRef = await secrets.put(
+      SOME_TENANT,
       'unite_connection',
       JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
     );
@@ -372,6 +377,7 @@ describe('limits and shape', () => {
   it('an unknown extra field is ignored; a missing required field is a shape error', async () => {
     const secrets = new InMemorySecretStore();
     const credentialRef = await secrets.put(
+      SOME_TENANT,
       'unite_connection',
       JSON.stringify({ app_id: 'a', app_key: 'k' }),
     );
@@ -414,6 +420,7 @@ describe('limits and shape', () => {
   it('a request that never answers is a timeout, and the timeout is the vendor-safe 30 seconds by default', async () => {
     const secrets = new InMemorySecretStore();
     const credentialRef = await secrets.put(
+      SOME_TENANT,
       'unite_connection',
       JSON.stringify({ app_id: 'a', app_key: 'k' }),
     );

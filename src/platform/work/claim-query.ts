@@ -14,6 +14,15 @@ export interface ClaimOptions {
   now: Date;
 }
 
+/**
+ * Whether a tenant's state and mode let an item run: the one rule of what is held, for the claim and for `heldNow` (M12-28).
+ * `item` and the two others are names of this module's own statements.
+ */
+export const letsRun = (item: 'w' | 'x', state: string, mode: string) => sql<boolean>`(
+      (${sql.ref(mode)} <> 'maintenance' or ${sql.ref(`${item}.runs_in_maintenance`)})
+      and (${sql.ref(state)} <> 'suspended' or ${sql.ref(`${item}.runs_when_suspended`)})
+      and (${sql.ref(state)} <> 'offboarding' or ${sql.ref(`${item}.runs_when_offboarding`)}))`;
+
 // Claim rules (PADR-049 as built, PADR-069 spike findings):
 // - tenants with ready work found by a loose index scan; per tenant at most perTenantPerRound items
 //   and never above its in-flight cap in this pool;
@@ -66,9 +75,7 @@ picked as (
       where w.pool = ${o.pool} and w.tenant_id = e.tenant_id and w.state = 'ready'
         and w.kind = any(${kinds}::text[]) -- only kinds this deployment knows (rolling deploys)
         and w.not_before <= ${o.now}
-        and (e.tmode <> 'maintenance' or w.runs_in_maintenance)
-        and (e.tstate <> 'suspended' or w.runs_when_suspended)
-        and (e.tstate <> 'offboarding' or w.runs_when_offboarding)
+        and ${letsRun('w', 'e.tstate', 'e.tmode')}
         and (w.ordering_key is null or (
                not exists (select 1 from platform.work_item k
                             where k.tenant_id = w.tenant_id and k.ordering_key = w.ordering_key
@@ -85,9 +92,7 @@ picked as (
    where x.pool = ${o.pool} and x.state = 'claimed' and x.lease_until < ${o.now}
      and x.kind = any(${kinds}::text[])
      and tn.state in ('active', 'suspended', 'offboarding')
-     and (tn.mode <> 'maintenance' or x.runs_in_maintenance)
-     and (tn.state <> 'suspended' or x.runs_when_suspended)
-     and (tn.state <> 'offboarding' or x.runs_when_offboarding)
+     and ${letsRun('x', 'tn.state', 'tn.mode')}
 ),
 chosen as (
   select id from picked order by priority, last_served nulls first, not_before, id limit ${o.batch}

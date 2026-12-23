@@ -25,6 +25,15 @@ function revealCallers(files: Record<string, string>): string[] {
     .map(([rel]) => rel);
 }
 
+describe('M12-06c: who may remove everything of a tenant', () => {
+  it('only the deletion of a tenant calls `removeAllOf(`', () => {
+    const callers = walk(path.join(ROOT, 'src'))
+      .filter((f) => /\.\s*removeAllOf\s*\(/.test(readFileSync(f, 'utf8')))
+      .map((f) => path.relative(ROOT, f));
+    expect(callers).toEqual(['src/platform/tenancy/offboarding.ts']);
+  });
+});
+
 describe('who may reveal a secret', () => {
   it('only src/platform/secrets, the Unite HTTP client, the Gallabox client, the Meta Graph client and the webhook signer call `.reveal(`', () => {
     const files = Object.fromEntries(

@@ -78,7 +78,7 @@ changed after it would be lost without a word, for example a visit that was move
   ```
 
   - `dead` (or anything but `ready` and `claimed`): the job failed for good. Ask a developer; opening the clinic does not help.
-  - `claimed`: a worker is on it. Wait, look again, and run this command again when the query shows no row. Still `claimed` after 20 minutes: that worker died; do as for `ready`.
+  - `claimed`: a worker is on it. Wait, look again, and run this command again when the query shows no row. Still `claimed` after half an hour: that worker died; do as for `ready`.
   - `ready`: open the old clinic (the command stands below), wait until the query shows no row, start maintenance again, and run this command again. With `attempt` above 0 it has failed before and is tried again
     by itself after 30 seconds up to 1 hour, 10 times in all: wait for the next try (`not_before`).
   - To open the old clinic (without `--confirm` it only shows what would happen):
@@ -103,7 +103,7 @@ changed after it would be lost without a word, for example a visit that was move
   | 499,400 rows (22,700 visits), near the limit of 500,000 | 7 seconds | about 2 minutes | about 1 minute |
 
   A real move has the steps between them too, and production was not measured. Measure it there before the first real move, and tell the clinic a time only after that.
-- `work_in_flight`: a worker still held a message or a reminder when the clinic was closed. The export waits for it and looks again every minute; after a worker died, for about 20 minutes.
+- `work_in_flight`: a worker still held a message or a reminder when the clinic was closed. The export waits for it and looks again every minute; after a worker died, usually for about 20 minutes, at most for about half an hour.
   When it was an ordinary export of the clinic, up to 45 minutes.
 - `changed_meanwhile`, `restored_meanwhile`: the clinic changed, or something was restored into it, while the export was waiting or being written. It is not used. Run the command again.
 - The plan's daily number of exports counts this one, but never stops it.
@@ -130,7 +130,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - The command prints the ids of the coming visits whose reminder or message it ended. Give this list to the clinic together with
   the call list of step 3. To see it again, run the same move or, after a cancel, the same `cancel-move` again.
 - `work_in_flight`: a worker still held a message or reminder of the old clinic. Run the same command again after a few
-  minutes; when a worker died, after about 20 minutes. The clock of the machine you work on must be right.
+  minutes; when a worker died, usually after about 20 minutes, at most after about half an hour. The clock of the machine you work on must be right.
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
 - `waited_too_long`: another command was working on this clinic, or the database was slow. Nothing of the step that waited was
   written; earlier steps may already be done (for a move: the old clinic may already be closed). Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.
@@ -433,6 +433,9 @@ After more than 48 hours the leads of the gap must also be fetched from Meta by 
 - That Gallabox shows the messages of the gap in its own inbox. If it does not, they are lost: the clinic tells its patients to call in that time,
   and goes through its coming visits by hand.
 - That Gallabox does not send the messages of the gap later to the new address. If it does, they arrive as ordinary messages: nothing to do.
+- **Unknown before the first real move: two webhooks for the same events in one Gallabox account.** Gallabox's public documents (read 2026-12-24, `docs/status/GALLABOX-CONTRACT-FACTS.md` section 14) show several webhooks in
+  one account and name no limit, but not what happens when two ask for the same events. If a new one replaced the old one, a change of the webhook address in the old clinic at the very moment of the release could
+  push out the new clinic's webhook. Try it once with a test account. Until then, after step 4, look in Gallabox under Settings, Webhooks: the new clinic's webhook must be there and switched on, and none of the old clinic.
 - That a Page token still works after the old clinic was disconnected. If step 4 says `the token was refused`, make a new one, then `prepare-keys`.
 - How long Meta keeps leads for fetching. Do not wait: the 48 hours above are the platform's own limit.
 

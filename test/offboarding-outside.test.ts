@@ -42,7 +42,7 @@ import {
 } from '../src/platform/messaging/index.ts';
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
-import type { SecretRef } from '../src/platform/secrets/index.ts';
+import { newSecretRef, type SecretRef } from '../src/platform/secrets/index.ts';
 import {
   confirmReceipt,
   deleteTenant,
@@ -58,8 +58,8 @@ import { type ApiHarness, grantPermissions, makeSession, startApi, withSession }
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { FAKE_ACCOUNT, FAKE_KEY, FAKE_SECRET, GallaboxFake } from './support/gallabox-fake.ts';
 import { testKeys } from './support/identity.ts';
-import { WatchedSecrets } from './support/leadads-page-rig.ts';
 import { FAKE_APP_ID, FAKE_TOKEN, FAKE_VERSION, MetaGraphFake } from './support/meta-graph-fake.ts';
+import { WatchedSecrets } from './support/secrets.ts';
 import { registerClient } from './support/service-client.ts';
 
 const BASE = 'https://crm.example.test';
@@ -81,6 +81,15 @@ class FlakySecrets extends WatchedSecrets {
   readonly failNext = new Map<string, number>();
   /** the store does its work, but the answer never arrives (a timeout, a crash right after) */
   readonly removeThenFail = new Set<string>();
+  /** M12-06c: how many times the call that removes everything of a tenant fails */
+  failAll = 0;
+  override async removeAllOf(tenantId: string): Promise<number> {
+    if (this.failAll > 0) {
+      this.failAll--;
+      throw new Error(`secret store: no list, near ${this.refs(tenantId).join()}`);
+    }
+    return super.removeAllOf(tenantId);
+  }
   /** runs right after a secret was removed, before the caller goes on */
   afterRemove: ((ref: string) => Promise<void>) | undefined;
   override async remove(ref: SecretRef): Promise<void> {
@@ -238,6 +247,7 @@ async function seedOutside(tenantId: string): Promise<Seeded> {
   gallabox.clearTemplates();
   gallabox.addTemplate('hello_world', 'en', 'UTILITY', 'approved');
   const gallaboxSecret = await secrets.put(
+    tenantId,
     'gallabox_keys',
     JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }),
   );
@@ -266,7 +276,7 @@ async function seedOutside(tenantId: string): Promise<Seeded> {
   // Meta Page: a page the fake knows, a token for it, the real connect subscribes the app
   const pageId = `16500${String(n).padStart(3, '0')}`;
   meta.harness(graph()).seedForm({ pageId, formId: `2${pageId}` });
-  const pageSecret = await secrets.put('meta_page_token', FAKE_TOKEN);
+  const pageSecret = await secrets.put(tenantId, 'meta_page_token', FAKE_TOKEN);
   const page = await connectMetaPage(pageDeps(), tenantId, {
     secretRef: pageSecret,
     pageId,
@@ -275,7 +285,7 @@ async function seedOutside(tenantId: string): Promise<Seeded> {
 
   // Meta Cloud WhatsApp number (no adapter): a route, a connection and its stored secret
   const cloudPhoneId = `pn_offboard_${n}`;
-  const cloudSecret = await secrets.put('whatsapp_cloud_token', `synthetic-cloud-token-${n}`);
+  const cloudSecret = await secrets.put(tenantId, 'whatsapp_cloud_token', `synthetic-cloud-token-${n}`);
   const cloudId = await t.db.withConnector(tenantId, async (tx) =>
     createWhatsAppConnection(tx, {
       routeId: await connectRoute(tx, 'whatsapp', cloudPhoneId),
@@ -353,8 +363,11 @@ async function drain(): Promise<void> {
   throw new Error('queue did not drain');
 }
 
-/** Steps 1-4 for a tenant (an admin downloads the manifest and sends its checksum); the clock moves to the wait's end. */
-async function toStepFive(tenantId: string): Promise<void> {
+/**
+ * Steps 1-4 for a tenant (an admin downloads the manifest and sends its checksum); the clock moves to the wait's end. With
+ * `workerStandsStill` a worker still holds work of the clinic: the export waits until it is given up as dead (M12-28).
+ */
+async function toStepFive(tenantId: string, workerStandsStill = false): Promise<void> {
   const m = await addStaffMember(t.db, keys, { tenantId, email: `outside-admin-${++seq}@example.invalid` });
   await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, ADMIN);
   const actor = { tenantId, ...OPS, clock };
@@ -367,6 +380,14 @@ async function toStepFive(tenantId: string): Promise<void> {
     registry,
   });
   await drain();
+  if (workerStandsStill) {
+    const waiting = await root.query('select state, error_code from platform.tenant_export where id = $1', [
+      exportId,
+    ]);
+    expect(waiting.rows).toEqual([{ state: 'queued', error_code: 'work_in_flight' }]);
+    clock.advance(20 * 60_000); // its lease and the margin of 15 minutes
+    await drain();
+  }
   const cookie = await makeSession(t.db, tenantId, m.membershipId, clock.now(), ADMIN);
   const res = await fetch(`${api.base}/v1/exports/${exportId}/files/manifest.json`, {
     ...withSession(cookie),
@@ -412,6 +433,7 @@ describe('step 5 removes the tenant at the outside messaging systems and nothing
       ...OPS,
       clock,
       files: filesHelper,
+      secrets,
       outside: steps(),
       acceptNotExported: notExportedIn(EXPORT_FORMAT_VERSION).map((c) => c.code),
     });
@@ -574,7 +596,11 @@ interface Pending {
 async function seedWa(tenantId: string, secretRef?: string): Promise<{ id: string; ref: string }> {
   const ref =
     secretRef ??
-    (await secrets.put('gallabox_keys', JSON.stringify({ apiKey: `pending-key-${++seq}`, apiSecret: 'x' })));
+    (await secrets.put(
+      tenantId,
+      'gallabox_keys',
+      JSON.stringify({ apiKey: `pending-key-${++seq}`, apiSecret: 'x' }),
+    ));
   const { id } = await t.db.withTenant(tenantId, (tx) =>
     createConnectionRequest(tx, registry, clock, {
       kind: 'connect',
@@ -588,7 +614,7 @@ async function seedWa(tenantId: string, secretRef?: string): Promise<{ id: strin
   return { id, ref };
 }
 async function seedMeta(tenantId: string): Promise<{ id: string; ref: string }> {
-  const ref = await secrets.put('meta_page_token', `pending-page-token-${++seq}`);
+  const ref = await secrets.put(tenantId, 'meta_page_token', `pending-page-token-${++seq}`);
   const { id } = await t.db.withTenant(tenantId, (tx) =>
     createPageRequest(tx, registry, clock, {
       kind: 'connect',
@@ -643,6 +669,7 @@ const del = (tenantId: string, outside: OutsideSystemStep[] = steps(), more: obj
     ...OPS,
     clock,
     files: filesHelper,
+    secrets,
     outside,
     acceptNotExported: notExportedIn(EXPORT_FORMAT_VERSION).map((c) => c.code),
     ...more,
@@ -799,7 +826,7 @@ describe('M12-07: a setup that never finished leaves no secret behind', () => {
 
     // 2. the delete waits for a transaction that adds a request: the check has already passed
     const holder = await t.raw('postgres');
-    const ref2 = await secrets.put('gallabox_keys', 'synthetic-between');
+    const ref2 = await secrets.put(a, 'gallabox_keys', 'synthetic-between');
     const lock: OutsideSystemStep = {
       system: 'test_lock',
       run: async () => {
@@ -833,7 +860,7 @@ describe('M12-07: a setup that never finished leaves no secret behind', () => {
     expect(kept.rows.map((x) => x.secret_ref)).toContain(ref2); // the delete was rolled back
 
     // 3. after the tables were emptied, before the tombstone
-    const ref3 = await secrets.put('gallabox_keys', 'synthetic-after');
+    const ref3 = await secrets.put(a, 'gallabox_keys', 'synthetic-after');
     await root.query(`create function public.late_request() returns trigger language plpgsql security definer as $$
       begin
         if new.action = 'offboarding.tables_deleted' then
@@ -923,6 +950,7 @@ describe('M12-07: deleting a moved-out clinic does not cut off its number and Pa
       // the same number and the same Page, connected in the target
       gallabox.channelId = src.gallaboxChannel;
       const waSecret = await secrets.put(
+        to,
         'gallabox_keys',
         JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }),
       );
@@ -932,7 +960,7 @@ describe('M12-07: deleting a moved-out clinic does not cut off its number and Pa
         channelId: src.gallaboxChannel,
         displayPhone: '+971 4 000 9000',
       });
-      const pageSecret = await secrets.put('meta_page_token', FAKE_TOKEN);
+      const pageSecret = await secrets.put(to, 'meta_page_token', FAKE_TOKEN);
       const page = await connectMetaPage(pageDeps(), to, {
         secretRef: pageSecret,
         pageId: src.pageId,
@@ -1067,7 +1095,11 @@ describe('M12-07: a connect worker that comes back late', () => {
       gallabox.channelId = target;
       gallabox.clearTemplates();
       gallabox.addTemplate('hello_world', 'en', 'UTILITY', 'approved');
-      ref = await secrets.put('gallabox_keys', JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }));
+      ref = await secrets.put(
+        tenantId,
+        'gallabox_keys',
+        JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }),
+      );
       const base = waDeps();
       lateWa = {
         ...base,
@@ -1104,7 +1136,7 @@ describe('M12-07: a connect worker that comes back late', () => {
     } else {
       target = `17700${String(n).padStart(3, '0')}`;
       meta.harness(graph()).seedForm({ pageId: target, formId: `2${target}` });
-      ref = await secrets.put('meta_page_token', FAKE_TOKEN);
+      ref = await secrets.put(tenantId, 'meta_page_token', FAKE_TOKEN);
       latePage = (r) => {
         const c = pageDeps().openChannel(r);
         return {
@@ -1182,7 +1214,7 @@ describe('M12-07: a connect worker that comes back late', () => {
     async (kind) => {
       const a = await active('Late Alpha');
       const w = await startLate(kind, a, 'check');
-      await toStepFive(a);
+      await toStepFive(a, true);
       await del(a);
       const hooks = gallabox.webhooks.size;
       await w.finish();
@@ -1197,7 +1229,7 @@ describe('M12-07: a connect worker that comes back late', () => {
   it('wa: it was told to go on and saved only after the outside systems were done: it undoes that itself, no webhook is made, the deletion is not stuck', async () => {
     const a = await active('Late Beta');
     const w = await startLate('wa', a, 'save');
-    await toStepFive(a);
+    await toStepFive(a, true);
     const hooks = gallabox.webhooks.size;
     const late: OutsideSystemStep = {
       system: 'test_late_worker',
@@ -1242,7 +1274,7 @@ describe('M12-07: a connect worker that comes back late', () => {
       const w = await startLate(kind, a, 'provider');
       const table = kind === 'wa' ? 'whatsapp_connection' : 'meta_page_connection';
       const id = (await root.query(`select id from inbound.${table} where tenant_id = $1`, [a])).rows[0].id;
-      await toStepFive(a);
+      await toStepFive(a, true);
       await del(a);
       alerts.length = 0;
       await w.finish();
@@ -1415,6 +1447,114 @@ describe('M12-07: "webhook removed by hand" for one connection whose key pair is
 });
 
 // =====================================================================================================================
+// M12-06c: what the store still holds when no row names it any more: removed last, just before the tombstone.
+describe('M12-06c: after the deletion the store holds nothing of the clinic', () => {
+  const STORE = { code: 'outside_failed', system: 'secret_store' };
+  /** a secret of the clinic that no row names */
+  const stray = async (tenantId: string): Promise<string> => {
+    const ref = newSecretRef('webhook_key');
+    await secrets.putAt(tenantId, ref, 'synthetic-stray');
+    return ref;
+  };
+  const counted = async (id: string) =>
+    (await events(id)).filter((e) => e.action === 'offboarding.secrets_removed').map((e) => e.data);
+
+  it('a secret no row names goes too, another clinic keeps everything; counts only, never a reference', async () => {
+    const a = await tenantAt5('Stray Alpha');
+    const { tenantId: b } = await makeTenant(t.db, 'Stray Beta', 'AE');
+    const refs = [await stray(a), await stray(a)];
+    const pending = await seedMeta(a); // has a row: it goes with its own step and is not counted below
+    const kept = [await stray(b), (await seedWa(b)).ref].sort();
+
+    const report = await del(a);
+    expect(await stateOf(a)).toBe('deleted');
+    expect(secrets.refs(a)).toEqual([]);
+    expect(alive(pending.ref)).toBe(false);
+    expect(report).toMatchObject({ secretsWithoutRow: 2, outside: { setup_requests: 1 } });
+    expect(await counted(a)).toEqual([{ secrets: 2 }]);
+    expect(secrets.refs(b).sort()).toEqual(kept);
+    const said = JSON.stringify([report, await events(a)]);
+    for (const ref of refs) expect(said).not.toContain(ref);
+    expect(said).not.toMatch(/sec_[a-z]/);
+  }, 60_000);
+
+  it('a store that fails at this last call: no tombstone, named as secret_store, nothing after it runs; the next run finishes', async () => {
+    const a = await tenantAt5('Stray Gamma');
+    const ref = await stray(a);
+    secrets.failAll = 1;
+    const refused = await refusedAt(del(a));
+    expect(refused).toMatchObject(STORE);
+    expect(refused.text).not.toContain(ref);
+    expect(alive(ref)).toBe(true);
+    expect(await stateOf(a)).toBe('offboarding');
+    expect((await events(a)).at(-1)).toMatchObject({
+      action: 'offboarding.outside_failed',
+      data: { system: 'secret_store' },
+    });
+    expect((await del(a)).secretsWithoutRow).toBe(1);
+    expect(await stateOf(a)).toBe('deleted');
+    expect(secrets.refs(a)).toEqual([]);
+  }, 60_000);
+
+  it('a connection that came in late keeps its keys until its own step has used them', async () => {
+    const a = await tenantAt5('Stray Delta');
+    // a request that is written after the tables were emptied, just before the last look
+    const ref = await secrets.put(a, 'gallabox_keys', 'synthetic-late');
+    await root.query(`create function public.late_request_06c() returns trigger language plpgsql security definer as $$
+      begin
+        if new.action = 'offboarding.tables_deleted' then
+          insert into inbound.connection_request
+            (tenant_id, kind, idempotency_key, secret_ref, provider_account_id, provider_channel_id, created_at, updated_at)
+          values (new.tenant_id, 'connect', 'late-06c', '${ref}', 'acct', 'chan', now(), now());
+        end if;
+        return new;
+      end $$`);
+    await root.query(`create trigger late_request_06c after insert on platform.tenant_offboarding_event
+      for each row execute function public.late_request_06c()`);
+    try {
+      expect(await refusedAt(del(a))).toMatchObject(SETUP);
+      expect(alive(ref)).toBe(true);
+    } finally {
+      await root.query('drop trigger late_request_06c on platform.tenant_offboarding_event');
+      await root.query('drop function public.late_request_06c()');
+    }
+    await del(a);
+    expect(alive(ref)).toBe(false);
+  }, 60_000);
+
+  it('without a secret store the deletion is refused and nothing was touched', async () => {
+    const a = await tenantAt5('Stray Epsilon');
+    const pending = await seedWa(a);
+    const ref = await stray(a);
+    const before = await events(a);
+    expect((await refusedAt(del(a, steps(), { secrets: undefined }))).code).toBe('secrets_unavailable');
+    expect(await request('connection_request', pending.id)).toEqual({
+      status: 'pending',
+      secret_ref: pending.ref,
+    });
+    expect([alive(pending.ref), alive(ref)]).toEqual([true, true]);
+    expect(await events(a)).toEqual(before);
+  }, 60_000);
+
+  it('a secret that reached the store after the last call goes when the operator runs delete again', async () => {
+    const a = await tenantAt5('Stray Zeta');
+    await del(a);
+    expect(await counted(a)).toEqual([{ secrets: 0 }]);
+    const ref = await stray(a);
+    expect((await refusedAt(del(a, steps(), { secrets: undefined }))).code).toBe('secrets_unavailable');
+    secrets.failAll = 1;
+    // the clinic is gone: this must not read like a deletion that is not finished
+    expect(await refusedAt(del(a))).toMatchObject({ ...STORE, code: 'late_secrets_left' });
+    expect(alive(ref)).toBe(true);
+    expect(await del(a)).toMatchObject({ alreadyDeleted: true, secretsWithoutRow: 1 });
+    expect(alive(ref)).toBe(false);
+    expect(await del(a)).toMatchObject({ alreadyDeleted: true, secretsWithoutRow: 0 });
+    expect(await counted(a)).toEqual([{ secrets: 0 }, { secrets: 1 }]); // a run that found nothing writes nothing
+    expect(await stateOf(a)).toBe('deleted');
+  }, 60_000);
+});
+
+// =====================================================================================================================
 // M12-12b: the signing keys of webhook endpoints. Only their row names the secret; the step removes the secret, then the row.
 describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
   const KEYS = { code: 'outside_failed', system: 'webhook_keys' };
@@ -1425,9 +1565,9 @@ describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
   let afterStored: (() => Promise<unknown>) | undefined;
   beforeAll(async () => {
     const put = secrets.putAt.bind(secrets);
-    secrets.putAt = async (ref, value) => {
+    secrets.putAt = async (tenantId, ref, value) => {
       await beforeStored?.();
-      await put(ref, value);
+      await put(tenantId, ref, value);
       await afterStored?.();
     };
     registerWebhookKeySweep(registry, { clock, secrets });
@@ -1491,6 +1631,9 @@ describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
     for (const c of [a, a, b]) expect((await c.add()).status).toBe(201);
     const [one, two] = (await refsOf(a.id)) as [string, string];
     const [other] = (await refsOf(b.id)) as [string];
+    // M12-06c: the store knows whose keys these are
+    expect(secrets.refs(a.id).sort()).toEqual([one, two].sort());
+    expect(secrets.refs(b.id)).toEqual([other]);
     await root.query(
       `insert into platform.webhook_delivery (tenant_id, id, endpoint_id, kind, next_attempt_at, created_at)
        select tenant_id, gen_random_uuid(), id, 'ping', $2, $2 from platform.webhook_endpoint where tenant_id = any($1)`,
@@ -1528,7 +1671,7 @@ describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
     const late: OutsideSystemStep = {
       system: 'test_late',
       run: async (id) => {
-        await secrets.putAt(ref as SecretRef, 'synthetic');
+        await secrets.putAt(id, ref as SecretRef, 'synthetic');
         await root.query(
           `insert into platform.webhook_key (tenant_id, id, signature_scheme, secret_ref, created_at, retire_at)
            values ($1, gen_random_uuid(), 'v1', $2, now(), now())`,
@@ -1610,3 +1753,6 @@ describe('M12-12b: the deletion leaves no webhook signing key behind', () => {
     expect(await refsOf(to.id)).toEqual([fresh]);
   }, 60_000);
 });
+
+// =====================================================================================================================
+// M12-06c: a request that died between the store and its own clean-up left a secret that no row names.

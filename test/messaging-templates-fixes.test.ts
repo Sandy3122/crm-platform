@@ -50,10 +50,12 @@ import {
 } from '../src/platform/messaging/index.ts';
 import { createSendPath, type SendDeps, type SendPath, sendKind } from '../src/platform/messaging/send.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
-import { InMemorySecretStore, SecretError, type SecretRef } from '../src/platform/secrets/index.ts';
+import { InMemorySecretStore, SecretError } from '../src/platform/secrets/index.ts';
+import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { WatchedSecrets } from './support/secrets.ts';
 import { recordLog, recordMetrics } from './support/telemetry-capture.ts';
 
 const MIN = 60_000;
@@ -685,18 +687,6 @@ describe('item 1: a disabled or deleted webhook of ours is repaired by an asynch
 });
 
 // ---- the real rotateWebhookToken through the simulator and the real HTTP server ------------------------------------
-class WatchedSecrets extends InMemorySecretStore {
-  readonly live = new Set<string>();
-  override async put(purpose: string, value: string): Promise<SecretRef> {
-    const ref = await super.put(purpose, value);
-    this.live.add(ref);
-    return ref;
-  }
-  override async remove(ref: SecretRef): Promise<void> {
-    this.live.delete(ref);
-    await super.remove(ref);
-  }
-}
 interface Rig {
   deps: ConnectDeps;
   urls: string[];
@@ -814,6 +804,94 @@ describe('item 1 (real rotateWebhookToken through the simulator)', () => {
     expect(await storedWebhookId(tenant.tenantId, view.id)).toBe(oldId);
     expect((await r.sim.channel.listWebhooks([])).map((h) => h.providerWebhookId)).toEqual([oldId]);
     expect((await post(oldToken, hookMessage('chan-unavail', 'gb-un-1'))).status).toBe(200);
+  });
+});
+
+describe('a rotation that goes on after its clinic was closed (M12-28)', () => {
+  /** A connected clinic; `at` closes it and removes its webhook, as an offboarding does, at that point of the rotation. */
+  async function rotateWhileClosing(at: 'before' | 'after' | 'after, provider down') {
+    const { tenantId } = await makeTenant(t.db, `Rotate Closing ${++seq}`);
+    const r = rig();
+    const told: unknown[] = [];
+    r.deps.alert = (e, tenant) => told.push({ ...e, tenant });
+    const view = await connectGallabox(r.deps, tenantId, connectReq(`chan-closing-${seq}`));
+    const oldId = await storedWebhookId(tenantId, view.id);
+    const actor = { tenantId, operator: 'ops-test', ticket: 'OPS-1', clock };
+    let closed = false;
+    const closeAndRemove = async () => {
+      await requestOffboarding(t.db, actor);
+      await freezeTenant(t.db, actor);
+      await removeConnection(r.deps, tenantId, view.id);
+      closed = true; // the rotation gives every error the same code, so an error in here would pass unseen
+    };
+    const channel = r.deps.openChannel('', { accountId: '', channelId: '' });
+    let made = 0;
+    let down = false;
+    const watched: MessagingChannel = {
+      ...channel,
+      reRegisterWebhook: async (id, reg) => {
+        if (at === 'before') await closeAndRemove();
+        return channel.reRegisterWebhook(id, reg);
+      },
+      registerWebhook: async (reg) => {
+        made++;
+        const w = await channel.registerWebhook(reg);
+        if (at !== 'before') await closeAndRemove();
+        down = at === 'after, provider down';
+        return w;
+      },
+      removeWebhook: async (id) => {
+        if (down) throw new MessagingError('unavailable');
+        return channel.removeWebhook(id);
+      },
+    };
+    if (at !== 'before') await channel.removeWebhook(oldId as string); // unknown to the provider: a new one is made
+    const rotating = rotateWebhookToken({ ...r.deps, openChannel: () => watched }, tenantId, view.id);
+    await expect(rotating).rejects.toMatchObject({ code: 'provider_failed' });
+    expect(closed).toBe(true);
+    const routes = await (await t.raw('postgres')).query(
+      "select id from inbound.route where tenant_id = $1 and status = 'active'",
+      [tenantId],
+    );
+    expect(routes.rows, 'neither the old nor the new address stays connected').toEqual([]);
+    return { made, told, left: (await r.sim.channel.listWebhooks([])).length, tenantId, id: view.id };
+  }
+
+  it('makes no new webhook once the clinic is closed; one made at that moment is taken back, or said when the provider keeps it', async () => {
+    expect(await rotateWhileClosing('before')).toMatchObject({ made: 0, left: 0, told: [] });
+    expect(await rotateWhileClosing('after')).toMatchObject({ made: 1, left: 0, told: [] });
+    const kept = await rotateWhileClosing('after, provider down');
+    expect(kept).toMatchObject({ made: 1, left: 1 });
+    expect(kept.told).toEqual([
+      { event: 'messaging.webhook_left_behind', connectionId: kept.id, tenant: kept.tenantId },
+    ]);
+  });
+
+  it('a clinic that is suspended, or put in an ordinary maintenance, at that moment keeps the new webhook', async () => {
+    const pg = await t.raw('postgres');
+    for (const [name, change] of [
+      ['suspended', "state = 'suspended'"],
+      ['maintenance', "mode = 'maintenance'"],
+    ] as const) {
+      const { tenantId } = await makeTenant(t.db, `Rotate ${name} ${++seq}`);
+      const r = rig();
+      const view = await connectGallabox(r.deps, tenantId, connectReq(`chan-${name}`));
+      const channel = r.deps.openChannel('', { accountId: '', channelId: '' });
+      await channel.removeWebhook((await storedWebhookId(tenantId, view.id)) as string);
+      const openChannel = () => ({
+        ...channel,
+        reRegisterWebhook: async (...a: Parameters<MessagingChannel['reRegisterWebhook']>) => {
+          await pg.query(`update platform.tenant set ${change} where id = $1`, [tenantId]);
+          return channel.reRegisterWebhook(...a);
+        },
+      });
+      await rotateWebhookToken({ ...r.deps, openChannel }, tenantId, view.id);
+      const left = await r.sim.channel.listWebhooks([]);
+      expect(
+        left.map((h) => h.providerWebhookId),
+        name,
+      ).toEqual([await storedWebhookId(tenantId, view.id)]);
+    }
   });
 });
 
@@ -1459,6 +1537,7 @@ describe('item 7: the real ports of src/app/template-ports.ts', () => {
     const other = await newWorld('Real Channel Other');
     const secrets = new InMemorySecretStore();
     const ref = await secrets.put(
+      w.tenantId,
       'gallabox_keys',
       JSON.stringify({ apiKey: 'k-synthetic', apiSecret: 's-synthetic' }),
     );

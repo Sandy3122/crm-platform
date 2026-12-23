@@ -41,12 +41,12 @@ class SpyStore implements SecretStore {
   readonly given = new Map<string, string>();
   before: Partial<Record<'putAt' | 'remove', (ref: string) => unknown>> = {};
   after: Partial<Record<'putAt' | 'remove', (ref: string) => unknown>> = {};
-  put(purpose: string, value: string) {
-    return this.inner.put(purpose, value);
+  put(tenantId: string, purpose: string, value: string) {
+    return this.inner.put(tenantId, purpose, value);
   }
-  async putAt(ref: SecretRef, value: string) {
+  async putAt(tenantId: string, ref: SecretRef, value: string) {
     await this.before.putAt?.(ref);
-    await this.inner.putAt(ref, value);
+    await this.inner.putAt(tenantId, ref, value);
     this.given.set(ref, value);
     await this.after.putAt?.(ref);
   }
@@ -60,6 +60,9 @@ class SpyStore implements SecretStore {
     await this.before.remove?.(ref);
     await this.inner.remove(ref);
     await this.after.remove?.(ref);
+  }
+  removeAllOf(tenantId: string) {
+    return this.inner.removeAllOf(tenantId);
   }
 }
 

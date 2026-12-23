@@ -523,7 +523,7 @@ async function prepare(
               channelId: c.channelId,
             });
       });
-      await secrets.putAt(secretRef, k.value);
+      await secrets.putAt(i.to, secretRef, k.value);
       if (await keysWork(d, c, secretRef)) out.push({ id: c.id, what, keys: 'checked' });
       else {
         const failed = { id, sourceId: c.id, secretRef, connectionId: null };

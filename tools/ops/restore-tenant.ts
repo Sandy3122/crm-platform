@@ -360,7 +360,7 @@ async function printClosed(giveUp: boolean): Promise<void> {
 /** Why an export for a move waits, failed, or must be made again. */
 const EXPORT_CODES: Readonly<Record<string, string>> = {
   work_in_flight:
-    'a worker still holds work of the clinic; it is looked at again every minute (after a worker died, for about 20 minutes; an ordinary export, up to 45 minutes)',
+    'a worker still holds work of the clinic; it is looked at again every minute (after a worker died: usually about 20 minutes, at most about half an hour; an ordinary export, up to 45 minutes)',
   restore_unfinished: 'a restore into this clinic has not finished; it is looked at again every minute',
   changed_meanwhile: 'the clinic changed while the export was written, so it does not hold everything',
   restored_meanwhile: 'something was restored into the clinic after the export was asked for',

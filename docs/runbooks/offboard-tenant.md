@@ -11,8 +11,18 @@ Every command is a dry run (it only shows where the tenant stands) until you add
 - The tenant id, your operator handle and the ticket. For step 3: the Membership id of the clinic admin who receives
   the export (they must hold export, every field-read right and the right to see conversations). Run on an operations host with the API's
   `CRM_DB_*`, file storage and secret store settings.
+- **No clinic can be deleted in production before the production secret store (AWS) exists.** Without a store `delete` refuses with
+  `secrets_unavailable`, the dry run too, before anything is removed (M12-06c). Steps 1 to 4 work without it.
+- **`delete` must use the same secret store as the API and the worker.** With another one it finds nothing, prints 0 and ends as done, while
+  the clinic's keys stay in the real store. Nothing warns about it: compare the settings before step 5.
+- On a development machine (the store is a file): stop the API and the worker before `delete`, or run `delete` again afterwards. Two processes
+  that write the file at the same moment can bring a removed key back, or lose a new key of **any** clinic in that file: a connection whose
+  key is lost must be connected again. A build from before M12-06c cannot read the new entries of this file: after going back to one, connect again.
 
 ## 2. Before the first deploy with this release
+
+The production secret store must exist, and the operations host must use the same one as the API and the worker; until then no clinic can be
+deleted there (section 1). It stands in the pending table of `docs/status/PROJECT_STATUS.md`, row "First partner, public address for the API docs, production secret store".
 
 Two roles, `crm_deleter` (deletes the clinic's rows) and `crm_identity_remover` (M12-09, removes the sign-ins nobody uses any more),
 are made by the role bootstrap (`npm run db:bootstrap`; `npm run setup:dev` in development), never by a migration. In every
@@ -44,9 +54,13 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    owner must release it first.
 2. **freeze**: the tenant goes to `offboarding`. Service clients are disabled and every staff session except the
    admins' is ended. From now on admins can only read and download the export and sign out; everyone else is refused.
-   Reminders, sends and automation stop (only the export work runs).
+   Reminders, sends and automation stop (only the export work runs). A message a worker had already taken goes back and waits with the rest;
+   only a call to WhatsApp that was already under way at that moment may still finish.
 3. **export**: queues the full export for that admin. When the worker has written it, the admin downloads the files
    in the app (or `GET /v1/exports/{id}` and its files) and computes the SHA-256 of `manifest.json`.
+   The export starts when no worker holds work of this clinic any more, so that it says truly which messages went out. Until then it stays `queued` and
+   `status` prints `work_in_flight`: it looks again every minute. After a worker process died this takes usually about 20 minutes, at most about half an hour; then the export starts by itself. Longer than that: see `work_in_flight` in section 4.
+   `changed_meanwhile`: work of this clinic ran while the export was written, so it was thrown away.
    If the export ended `failed`, run this step again: it queues a new one. While it is `queued` or `running` the step only repeats the
    same export. An export that stays `running` for ever holds this step up: see "An export that stays `running`" in section 4.
 4. **confirm**: the admin sends you that checksum in the ticket. A different checksum is refused
@@ -74,6 +88,8 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    secret), unsubscribes the Meta Pages and removes their tokens, removes the Unite credentials, removes the
    stored keys and tokens of WhatsApp and Meta setups that never finished, removes the signing keys of webhook endpoints, deletes the tenant's
    whole files folder and every row of the tenant except invoices, bundles, payments, holds and the offboarding record (PADR-097).
+   Last, it asks the secret store to remove everything it still holds for the clinic, also a key that no row names any more. The command prints how
+   many there were (`secrets that no row named`). More than zero is not an error: a request once died half way, and its key is gone now.
    The tenant row stays as a tombstone (`deleted`): its id is never used again and every request for it answers like
    an unknown tenant. Later webhooks for its Pages or numbers are parked.
    - **By hand:** a WhatsApp number on Meta Cloud (no adapter yet): its stored secret is removed, but remove the
@@ -108,6 +124,20 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
   (`Stopped at: ...`): check that provider's status and run again; the tenant stays frozen meanwhile. `setup_requests` is
   not a provider: the secret store did not answer, or a setup finished or came in during the deletion. No row is
   deleted before its secret, so run it again. The same holds for `webhook_keys` (the signing keys of webhook endpoints).
+- `secrets_unavailable`: this host has no secret store, so nobody could say whether a key of the clinic stays behind. Nothing was changed. Run the
+  command on a host with the API's secret store settings.
+- `Stopped at: secret_store`: the store did not answer when it was asked, at the very end, to remove everything of the clinic. The rows and files are
+  gone, the clinic is not yet a tombstone. Check the store and run `delete` again.
+- `late_secrets_left`: `delete` was run again on a clinic that is **deleted already**, and the store did not answer. The deletion itself is finished; only a key
+  that came in late could still be in the store. Check the store and run `delete` again.
+- **A key that reaches the store after that last call** is not seen by the run. It needs a request that hung since before the freeze, or a store whose list is
+  a few minutes behind (AWS says up to five). **Run `delete` again** on the deleted clinic, ten minutes later or whenever in doubt (the log line
+  `webhook.key_left_in_store` is a reason): it clears the store once more and prints how many there were. It changes nothing else but the sign-ins that were busy.
+- **`work_in_flight` at step 3 for more than half an hour.** A worker that died gives its work up after the time that kind of work may take (3 minutes for a message, at
+  most 10) and 15 minutes more. Longer means that a worker is alive and goes on with the same piece of work, or takes it again and again. Find it, as the database administrator (this only reads):
+  `select id, kind, pool, attempt, claimed_by, claimed_at, lease_until from platform.work_item
+  where tenant_id = '<tenant id>' and state = 'claimed' order by lease_until;`
+  Give a developer the row (`kind`, `claimed_by`, how `attempt` and `lease_until` change after a minute); it holds no personal data. Do not change the table by hand and do not go on to step 4.
 - `work_in_flight` at step 5: a worker still holds a piece of this clinic's work, for example the daily clearing of old raw messages of
   a moved clinic. Nothing is wrong: wait a few minutes and run the same command again.
 - **`Stopped at: whatsapp` on every run, because the keys of the connection are gone.** The command cannot ask Gallabox to remove the

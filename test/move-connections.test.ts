@@ -58,9 +58,9 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
 import { FAKE_ACCOUNT, FAKE_KEY, FAKE_SECRET, GallaboxFake } from './support/gallabox-fake.ts';
 import { testKeys } from './support/identity.ts';
-import { WatchedSecrets } from './support/leadads-page-rig.ts';
 import { FAKE_APP_ID, FAKE_TOKEN, FAKE_VERSION, MetaGraphFake } from './support/meta-graph-fake.ts';
 import { moveEarlierExport as moveTenant, remindersDone } from './support/move.ts';
+import { WatchedSecrets } from './support/secrets.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1205' };
@@ -81,12 +81,12 @@ const catalogue = registerConversationPermissions(platformPermissions());
 class StoppingSecrets extends WatchedSecrets {
   stopPut = false;
   stopRemove = false;
-  override async putAt(ref: SecretRef, value: string): Promise<void> {
+  override async putAt(tenantId: string, ref: SecretRef, value: string): Promise<void> {
     if (this.stopPut) {
       this.stopPut = false;
       throw new Error('stopped (injected)');
     }
-    await super.putAt(ref, value);
+    await super.putAt(tenantId, ref, value);
   }
   override async remove(ref: SecretRef): Promise<void> {
     if (this.stopRemove) {
@@ -192,6 +192,7 @@ const connectWa = async (tenantId: string, channelId: string): Promise<string> =
   (
     await connectGallaboxStored(deps.whatsapp as ConnectDeps, tenantId, {
       secretRef: await secrets.put(
+        tenantId,
         'gallabox_keys',
         JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }),
       ),
@@ -203,7 +204,7 @@ const connectWa = async (tenantId: string, channelId: string): Promise<string> =
 const connectPage = async (tenantId: string, pageId: string): Promise<string> =>
   (
     await connectMetaPage(deps.pages as PageDeps, tenantId, {
-      secretRef: await secrets.put('meta_page_token', FAKE_TOKEN),
+      secretRef: await secrets.put(tenantId, 'meta_page_token', FAKE_TOKEN),
       pageId,
       pageName: 'Synthetic Page',
     })
@@ -504,6 +505,7 @@ describe('the way through', () => {
       { id: c.wa, what: 'whatsapp', keys: 'checked' },
       { id: c.page, what: 'page', keys: 'checked' },
     ]);
+    expect(secrets.refs(to)).toHaveLength(2); // M12-06c: stored for the new clinic, not for the old one
     expect(await release(c, to, { dry: true })).toMatchObject({ dryRun: true, gapStartedAt: null });
     expect(await outside(c.tenantId)).toBe(before);
     expect(await codeOf(connect(c, to))).toBe('nothing_released');
@@ -1329,7 +1331,11 @@ describe('one clinic over several moves', () => {
 describe('the Unite connection', () => {
   it('is made under the same id with new keys and the same Locations, once; a run that stopped is finished; keys can be replaced', async () => {
     const c = await clinic();
-    const oldRef = await secrets.put('unite_connection', JSON.stringify({ app_id: 'a', app_key: 'old' }));
+    const oldRef = await secrets.put(
+      c.tenantId,
+      'unite_connection',
+      JSON.stringify({ app_id: 'a', app_key: 'old' }),
+    );
     const id = await t.db.withTenant(c.tenantId, async (tx) => {
       const conn = await createConnection(ctxOf(tx), {
         name: 'Unite',
@@ -1366,6 +1372,9 @@ describe('the Unite connection', () => {
     await run([{ ...key, app_key: 'newer' }], true);
     expect(await secrets.reveal(await refOf())).toContain('newer');
     expect(JSON.parse(await secrets.reveal(oldRef))).toEqual({ app_id: 'a', app_key: 'old' });
+    // M12-06c: each clinic's keys are its own, so deleting the old clinic leaves the new one's
+    expect(secrets.refs(c.tenantId)).toContain(oldRef);
+    expect(secrets.refs(to)).toEqual([await refOf()]);
     expect(
       await rows(
         'select id, fallback_service_id from platform.unite_connection where tenant_id = any($1) order by tenant_id',
@@ -1377,7 +1386,7 @@ describe('the Unite connection', () => {
 
   it('its visits of the last 30 days hold a Location back until the same move has tied them to Unite; those that no move can tie do not, and are listed', async () => {
     const c = await clinic();
-    const credentialRef = await secrets.put('unite_connection', '{}');
+    const credentialRef = await secrets.put(c.tenantId, 'unite_connection', '{}');
     const conn = await t.db.withTenant(c.tenantId, async (tx) => {
       const made = await createConnection(ctxOf(tx), {
         name: 'Unite',

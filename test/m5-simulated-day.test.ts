@@ -104,8 +104,8 @@ import {
 } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb, UAE_LOCATION } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
-import { WatchedSecrets } from './support/leadads-page-rig.ts';
 import { FAKE_APP_ID, FAKE_TOKEN, FAKE_VERSION, MetaGraphFake } from './support/meta-graph-fake.ts';
+import { WatchedSecrets } from './support/secrets.ts';
 
 // biome-ignore lint/suspicious/noExplicitAny: loose JSON
 type Json = any;

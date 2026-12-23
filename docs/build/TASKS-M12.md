@@ -134,6 +134,8 @@ of a real person who wrote on WhatsApp is not complete.
 | 17 | Settings shows a warning before a new Unite connection is bound to a Location whose visits of the last 30 days would come a second time, and lets the business go on | M12-06b, **open**, blocks no task. Recommended: yes | Settings refuses today only while such a visit is still ahead (`live_bookings_exist`; new: also when it is linked to another connection). Later it says nothing: the past visits are then twice in the calendar and the reports. No patient gets a message by it, and the operator's own way (`connect-unite`) avoids it: only a visit that no load can tie to Unite (one of its people was erased, nobody is in it, or in a move it got its link after the export) can still come twice, and the operator gets these by id |
 | 19 | **Without the erasure key: hold instead of going on.** This changes owner decision 1 of `docs/build/TASKS-M9-HOTFIX.md` (without the key the Unite sync goes on without the check). (a) Hold, built so on the branch: in a business that erased somebody, a new visit from Unite whose customer the CRM does not know is left out until the key is set; known customers go on. (b) Go back to the old way. Recommended: (a), **with a notice above the calendar** of a Location whose bookings come from Unite: "New visits may be missing here. Check Unite before you say that a time is free." The notice is not built; it is built if the answer is (a), in commits of its own and without a migration. Its two limits: it gives no number of visits, and it sees only whether the API has the key, not whether the worker has it (the go-live check covers that) | M12-02f review, **open, not decided**; the merge waits for the answer, as for section 37 | The old reason was that the sync would stop for the whole clinic. It does not any more: only new visits of unknown customers wait, and the first load of a new connection. The cost: such a visit is missing in the CRM calendar until the key is set, so the time looks free to staff, and it gets no confirmation and no reminder. Staff are not told today (only operations are); the notice closes that. The CRM itself cannot give the time away: a booking at such a Location is refused here and is made in Unite, where the visit stands. Leads and older WhatsApp messages wait too, and Meta keeps a lead for 90 days. With (b) an erased person can come back without a word. Business that erased nobody: no difference. The owner's rule "show a warning, never block" (`AGENTS.md`) says itself that it does not loosen erasure, so (a) is no breach of it |
 | 20 | May the job that deletes the rest of an erased person's data also run while a clinic is in maintenance or being offboarded? Today it waits. Recommended: yes, as an addition to the short list of PADR-100. It only deletes, and nobody has to open the clinic again for it. The cost of a yes: a job that deletes could then run beside an export or a load of the same clinic. It must count as a change there (the export of a move is made again) and take its turn with a load. It needs an amendment to PADR-100 | M12-02f, **open**, does not block the merge | Today a move is refused until the clinic was opened once more and the job is done. In an offboarding without a move the number stays in the database until the clinic is deleted. No export holds it in either case |
+| 21 | `tools/checks/db-catalog.ts`: a list of what `crm_connector` may READ, as there is one of what it may write | M12-06d, **open**, blocks no task, not built. Recommended: yes | The gate looks only at this role's write rights, so a wider read right would pass unseen; until then a test pins the columns (M12-06d) |
+| 22 | A deletion on a host without a secret store: (a) refuse it, a dry run too; (b) delete, and say in the report and the record that the store was not looked at | M12-06c, **open**, blocks no task. Recommended: (a), built so (coordinator's choice) | With (a) no clinic can be deleted in production before the AWS store exists, but "deleted" always means that its keys are gone too. With (b) a clinic could be deleted earlier, but a key could stay behind that no row names, and somebody must remember to look later. Without a store no key can be saved in production either, so (a) costs little today |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -455,7 +457,7 @@ Limits:
 - The opening reads what the old clinic still has just before the leads made before that ended; the tool says until when. (C "one clinic over several moves", three tests, and
   "a Page another tenant claims after the release")
 - The opening reads what the old clinic still has just before the lock of the new one. It can only get less: a moved clinic cannot connect anything.
-- A send whose worker died is waited for only until its lease ends (about 20 minutes).
+- A send whose worker died is waited for only until its lease ended and 15 minutes more (usually about 20 minutes, at most about half an hour).
 - **Incident, 2026-12-23, while the tests of this task were written.** The first runs of `test/move-connections.test.ts` very probably sent
   template requests to the live Gallabox address (`server.gallabox.com`), which was not allowed. The test's worker used the address built
   into the program instead of the local fake; the failure was handled as an ordinary provider failure. The keys and ids in them were
@@ -789,6 +791,8 @@ How it works:
   export again. The move asks before the old clinic is marked, never after. (E "a move is refused before the old clinic is closed", and the route test above, which lets the real job run.) A job that failed for good refuses too.
   **What is left:** in a clinic that is offboarded without a move the held job never runs, so the number stays in its database, not in its export, until the clinic is deleted. No other job finishes an erasure: search
   rows, raw and queued messages, notes and links are cleared in the request itself. Whether the job may run in maintenance is owner item 20.
+  Read together with M12-28 and M12-06c (2026-12-24): the export of an offboarding now waits while a worker holds this job, and goes on when the job ended or its lease and the margin are over; a job nobody took does not hold it up, and rule (1) keeps the number out.
+  The last call of a deletion to the secret store removes nothing a moved clinic needs: the keys of the fingerprints come from the root key in the settings and the tenant id, not from that store, and the copied rows belong to the new tenant.
 - **Known limit: a partner's program may not hear of the last erasures** (reading only, 2026-12-23; not caused by this task). `webhook.deliver` is held in maintenance. After a cancel and a reopening the
   deliveries go out; after the mark as moved never. The new clinic does not know the program (`service_clients`, `webhook_endpoints`, `webhook_subscriptions`: `reconnect` in `sinks.ts`), and its feed gets no entry for a copied erasure. A read of the
   person's id answers 410 there (404 for a program without `contacts.view` for the whole clinic, and for all after 35 days), but nothing makes the partner ask. What does work: the old clinic's feed can be read in maintenance and
@@ -822,10 +826,11 @@ How it works:
   attention. **A visit left out of the calendar is not shown to staff anywhere**: no attention item, and the connection looks healthy. Not built.
 - **The notice of item 19, worked out and not built.** No place of today does it without a new contract value: the Settings page of the connection is only for people with `integrations.view`, and its health would have to say that
   Unite refused the sign-in and would stop the reading; an item in the attention list needs an appointment, would say the wrong thing and can be dismissed; the calendar shows nothing about its connection. Smallest way, without a migration:
-  `GET /v1/bookings` carries one optional field, sent only when the asked Location's bookings come from Unite, the API has no erasure key and somebody was erased; the calendar shows one line for it. About 11 files with the two
-  generated ones, and one line in `api/oasdiff-ignore.txt`. Its limits: no number of visits, because the number is stored nowhere (that needs a column, so a migration), and it looks at the key of the API, not of the worker.
-- **If the owner says no to item 19**, these commits are taken back, newest first. Only the Unite part: 90ed8d4b, c67248a4, 77f58ccc, f6f82cbe. The whole rule, leads and messages too: 90ed8d4b, c67248a4,
-  150577fb, 70ef8370, 77f58ccc, f6f82cbe, 44ce7a4a, 415f3b06, d816f9df. The words in this entry, in section 37, in the runbook and in STAGE17 are then changed by hand.
+  `GET /v1/bookings` carries one optional field, sent only when the asked Location's bookings come from Unite, the API has no erasure key and somebody was erased; the calendar shows one line for it. 15 files with the three
+  generated ones, the partners' changelog and two tests, and the status texts; one of the 15 is `api/oasdiff-ignore.txt` with one line. Its limits: no number of visits, because the number is stored nowhere (that needs a column, so a migration), and it looks at the key of the API, not of the worker.
+- **If the owner says no to item 19**, these commits are taken back, newest first. Only the Unite part: 5c5fa2c6, 90ed8d4b, c67248a4, 77f58ccc, f6f82cbe (no conflict; the comment above `unite.erasure_check_disabled` in `src/app/worker.ts` is changed by hand).
+  The whole rule, leads and messages too: 5c5fa2c6, 90ed8d4b, c67248a4, 150577fb, 70ef8370, 77f58ccc, f6f82cbe, 44ce7a4a, 415f3b06, d816f9df (one conflict, in this file: keep this text).
+  Both ways tried on 15cc8a9b: `tsc` is green, no test ran. The words in this entry, in section 37, in the runbook and in STAGE17 are then changed by hand.
 - **A visit of several people** (found in M12-06b, the same bug here and in `main`): one of them erased after the export and before the move refused the move for good (`source_erased_during_move`),
   because the kept visit counted them as loaded. Now the visit comes with the others, and only somebody who was really loaded refuses. (E "a visit of two people".) M12-06b changes the
   same line; who merges second keeps both rules and both sets of tests.
@@ -1234,8 +1239,35 @@ first load of a connection starts no automation, and a later change in Unite is 
 after the last coming visit"). The visits are then twice in the calendar and in the reports; the runbook says what to tell the clinic. No code asks for a write to Unite today, and sending is off unless it is switched on.
 Reviewers: isolation-auditor (`feaeeb47`: safe to merge, no finding; `684e4ae3`: safe to merge), independent-reviewer (`feaeeb47` and `684e4ae3`: ready). This closes the export gap.
 
-## M12-06c Late secrets: two small gaps when a clinic is deleted
-Status: todo (split off M12-06b) · Depends on: M12-06b · Migration: yes, 000082 · Decisions: PADR-031, 041
+## M12-06c Late secrets: a key that no row names goes with the clinic
+Status: done 2026-12-24 (Claude Code; branch `m12-06c-secrets-of-a-clinic`; isolation audit of `fa67b445`: safe to merge; independent review of `4c5cf141`: ready; the full run follows, and if it is red this goes back to in progress) · Depends on: M12-06b · Migration: no · Decisions: PADR-031, 041
+The second gap of this task as planned, M12-07-F1, is now M12-06d.
+**M12-12b-F1, a secret that no row names** (from M12-12b): a request that dies in the moment between a secret store that answered after its row
+was gone and the request's own removal leaves one secret in the store. It signs nothing. Until now the store did not know whose a secret is.
+Steps: the store is told the clinic with every new secret and keeps it **beside** the reference; one call per store, `removeAllOf`, removes everything of a clinic; the
+deletion makes it last, when no row names a secret any more and just before the tombstone. The AWS store that comes later must do the same (contract in `src/platform/secrets/index.ts`).
+The same call also removes a key left by a crash between the store and the commit in the WhatsApp, Meta and Unite routes, but only when the clinic is deleted: until then such a key stays in the store. Tests: X = `test/offboarding-outside.test.ts`, S = `test/secrets.test.ts`.
+- [x] After an offboarding the store holds nothing of the clinic, also when a secret had no row; another clinic keeps everything. (X "a secret no row names goes too"; S "everything of one tenant goes")
+- [x] A store that fails at this last call stops the deletion as `secret_store`: no tombstone, nothing after it runs, the next run finishes. (X "a store that fails at this last call")
+- [x] Without a secret store the deletion is refused (`secrets_unavailable`), a dry run too, and nothing is touched. (X "without a secret store the deletion is refused"; the command itself: `test/export-move-cli.test.ts` "offboard-tenant delete, dry run")
+- [x] `delete` run again on a deleted clinic clears the store again; when the store fails there, the refusal is `late_secrets_left` and the command says that the clinic is deleted already. (X "a secret that reached the store after the last call"; the words: `test/unused-identities.test.ts` "a dry run, then the run")
+- [x] The report and the offboarding record hold counts only, never a secret or a reference. (X "a secret no row names goes too")
+Choices of the coordinator (not of the owner; reversible):
+- **The clinic is beside the reference, not in it.** The plan said "the clinic in every new reference" and "nothing under the tenant's prefix". The check on `platform.webhook_key.secret_ref`
+  (migration 000077) allows only `sec_webhook_key_` and 32 hex characters, so a new form needs a migration, and the webhook key is the very secret of this gap. The words of the first criterion changed with it.
+- No secret store means no deletion, so **no clinic can be deleted in production before the AWS store exists** (runbook `offboard-tenant.md`; first-deployment list in `PROJECT_STATUS.md`).
+Known limits: two processes that write the development file at the same moment can bring a removed secret back or lose a new one, of any clinic (older than this task; runbook). A build from before this task cannot read the new entries of the development file:
+after going back to one, connect again there (runbook). If the record `offboarding.secrets_removed` cannot be saved after the store was cleared, the count is lost: the next run finds nothing and records 0. A write that reaches the store after the last call is not seen by that run; the operator step is "run `delete` again" (runbook). A secret stored before this task has no clinic: it goes through the row that
+names it, as before, and one without a row stays. That can only be in a developer's file: the only store of today refuses production.
+**Follow-up M12-06c-F1, a WhatsApp connect that waited for a configured worker** (found by reading, not shown by a test; to do, blocks nothing): a worker without the provider settings
+keeps the key pair and asks for a retry, so that a configured worker can take it (`src/platform/messaging/settings.ts`, `connection_deps_unavailable`). Every claim raises `attempt`, so that worker
+takes the request for a crashed one, removes the pair and ends it as `provider_failed`. It fails visibly and nothing is left behind, but staff must connect again.
+Done when: a connect that only waited for a configured worker is carried out by it, and one that really crashed is still reconciled and never connected twice.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-06d A late connection in a deleted clinic
+Status: todo · Depends on: M12-06c, M12-02f · Migration: yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
+Split off M12-06c on 2026-12-24, because it needs a migration that comes after the one of M12-02f.
 **M12-07-F1, a late connection row in a deleted clinic** (from M12-07): a worker process that dies right after it saved a WhatsApp or Meta
 connection, with the whole deletion finished between its two questions, leaves a connection row and its active route in a deleted clinic.
 Steps: two read grants for `crm_connector`: `state, moved_out_at` of `platform.tenant` (`id, kind` are there since 000078) and `id, state, attempt` of
@@ -1244,11 +1276,7 @@ Steps: two read grants for `crm_connector`: `state, moved_out_at` of `platform.t
 this role must not have; use a plain read. The lifecycle lock still makes "the clinic is closed" exact, and a claim lost in between is found by the question asked after the save, as today.
 - [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
   new grants show `crm_connector` nothing of another clinic.
-**M12-12b-F1, a secret that no row names** (from M12-12b): a request that dies in the moment between a secret store that answered after its row
-was gone and the request's own removal leaves one secret in the store. It signs nothing. The references name no clinic today, and the store cannot
-list or clear by clinic. Steps: the clinic in every new reference, one call per store that removes all of a clinic, used by the offboarding; old references keep working. The AWS store that comes later must do the same.
-- [ ] After an offboarding the store holds nothing under the tenant's prefix, also when a secret had no row.
-Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
 Status: done 2026-12-23 (branch `m12-07-offboarding-secrets`) · Depends on: M12-02a, M12-21 · Migration: no · Decisions: PADR-031, 041
@@ -1302,7 +1330,7 @@ Decided while building:
 Known limit: a worker process that dies between Gallabox registering a webhook and its id being saved leaves that webhook with no
 record and no alert; the operator checks Gallabox by channel before the final confirmation (runbook, step 5).
 Known limit: a worker process that dies in the moment after it saved and before it asks again can leave a connection row in a deleted
-clinic: follow-up M12-07-F1, now M12-06c.
+clinic: follow-up M12-07-F1, now M12-06d.
 Reviewers: isolation-auditor.
 
 ## M12-08 The provisioning role can only insert a tenant in the first state
@@ -2192,6 +2220,85 @@ wrong result). Nothing is built.
   tenant isolation, so each break must go on being found in the full schema, among all real tables, not in a small one made for the test.
 - Also measured: full copies, 8 cases at a time: 56 s, but one case took 22 s, too near the limit of 30 s.
 Measured once or a few times on a shared Mac with other work running, with throwaway scripts that are not in the repository.
+
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M12-28 A clinic that is closing sends nothing more
+Status: done 2026-12-24 (Claude Code; branch `m12-20a-close-proofs`; isolation audit of `4b77ddc0`: safe to merge; independent review of `4b77ddc0`: no defect in the code; the result of the full run stands in the pull request, and if it is red this goes back to in progress) · Depends on: M12-07 · Migration: no · Decisions: PADR-031, 049, 098, 100
+Found by the close test of M12-20 (`test/offboarding-reminders.test.ts`): a worker that had taken a reminder just before the freeze of an offboarding sent it to the patient
+90 minutes later, after the export was finished. The export said "not sent". The queue holds back only work nobody has taken; the send path did not ask again.
+Maintenance had the same gap. Suspension did not: a marketing message is asked about again right before the call (PADR-098 point 2), and a transactional one or a reply may go out then on purpose.
+The branch also carries `db9790c2` from M12-20 (the worker's hourly loop in a function of its own, and `test/worker-hourly.test.ts`): the coordinator's choice, so that it needs no branch of its own.
+
+**The repair, two halves:**
+1. `runSend` (`src/platform/messaging/send.ts`) takes the shared lifecycle lock in its last transaction before the provider call and asks `heldNow` (`src/platform/work/index.ts`): would
+   the queue hold this item back now? The rule itself is written once (`letsRun`, `src/platform/work/claim-query.ts`), for the claim and for this question. Held: the message goes back to
+   waiting, with no attempt counted and nothing failed. It covers every kind of message, staff answers too, in an offboarding and a maintenance. In a suspension the exceptions of PADR-098 stay as they were.
+   The shared lock closes the moment between the question and the save. No test turns red without it: that moment cannot be hit on purpose in a test.
+2. An export of a clinic that is being offboarded waits while a worker holds its work and looks again at its end, with the functions the export of a move uses
+   (`src/platform/work/beside-export.ts`). A killed worker is waited for until its lease ended and 15 minutes more: usually about 20 minutes, at most about half an hour (the check of a connection's messages has the longest lease, 10 minutes). `ops:offboard-tenant status` prints why an export waits.
+
+- [x] A reminder and a staff answer taken just before the freeze are not sent after it.
+- [x] The same in a maintenance; when the clinic opens again each goes out once. (An offboarding cannot be cancelled after its request, so "sent later" exists only here.)
+- [x] The export waits for a call under way and holds how it ended; a killed worker does not block it for ever.
+- [x] Work that is taken up again, or that comes, runs and ends while the export is written, makes it end `changed_meanwhile`; the next one is whole.
+- [x] A rotation that goes on after its clinic was closed leaves no webhook at Gallabox, or says which connection has one.
+
+**Isolation audit of `18327815` (2026-12-24): safe to merge, three low findings, all closed:** the end check of a closing clinic's export asks for work that may run while offboarding, not in maintenance; the removal of old
+webhook signing keys says it is harmless beside an export (no export holds a key); an item that cannot be found counts as held (no test: the send path already stops earlier when its claim is gone). The daily clearing of raw messages of a moved clinic keeps `counts`: PADR-100 point 3 decided so.
+**Isolation audit of `4b77ddc0` (2026-12-24): safe to merge, one more low finding (L4), closed:** a removal in the middle of a rotation disconnected only the new address; the old one stayed connected here for good (no message reached it). `markRemoved` now disconnects both; the test of a rotation in a closing clinic asks for it.
+**Independent review of `4b77ddc0` (2026-12-24): no defect in the code;** its points on this entry, the runbook and the words are done.
+
+**What stays:**
+- A call to WhatsApp already under way at the freeze may still finish (it has 15 seconds); the export waits for it.
+- **Named limit, the stalled worker.** A worker saves "being sent" (`pending`), then calls. If the whole process stands still exactly between the two, nothing asks again. The export waits for it
+  until 18 minutes after it took the message (lease 3 minutes, margin 15). A process that wakes up later than that still sends one message, and the export says `pending` for it. The same limit holds for a move.
+**Other work that reaches outside, looked at and not changed:** see the table below. None of it sends a message to a customer from this platform.
+
+| Work | Can it still act after the freeze? | Why |
+|---|---|---|
+| Webhook deliveries | Hardly | asks for the clinic's state right before the request, without the lock: a moment is left |
+| Connecting WhatsApp or a Meta Page | No | asks under the lock and undoes what it did (M12-07) |
+| Changes sent to Unite | Yes, once writing is switched on (`writesEnabled`, off today) | reads the operation, not the clinic's state: follow-up M12-28-F1 below |
+| Consent mirror to WhatsApp | Yes | no question after the claim. A late one sets the opt-in flags of one phone number at Gallabox to what this clinic knew; it sends nothing, and our own check before a message does not read those flags. It undoes no step |
+| Turning a disabled WhatsApp webhook on again | No, as the product is built today | the check gets no address of ours (`ownCallbackUrls` is empty in `src/app/template-ports.ts`), so it only asks for a rotation. Even with an address it changes a webhook by its id, and one that was deleted does not come back |
+| New WhatsApp webhook address (rotation) | It may change the address of a webhook that is still there; it no longer makes a new one | see below |
+| E-mails to the clinic's administrators (webhook stopped, lifecycle, plan use, renewal) | Yes | the addresses are read once, then mailed |
+| Reading from Unite, Meta, WhatsApp templates and health | Reads only | nothing is changed outside; the Unite read asks for the mode, not the state, before it writes here |
+
+**The rotation could undo the removal of a webhook (repaired here on the coordinator's word).** When Gallabox says it does not know the webhook, `rotateWebhookToken` (`src/platform/messaging/connection.ts`) registers a new one.
+If a stalled rotation went on just after the deletion of a clinic, or the release of a moved clinic's connections, removed the webhook, it made a new one that no row named. It needed the keys for that, and the same step
+deletes them a moment later, so the gap was short. The step also starts only when the rotation's lease is over (3 minutes, 4 when staff asked for it; a release waits 15 more, a deletion does not).
+Now it asks before the new webhook is made and again once its id is saved: is the clinic gone for good (`goneForGoodIn`, `src/platform/tenancy/connect-guard.ts`: being offboarded, deleted or moved out), or the connection removed? Then it takes it back. If Gallabox does not take it back, the warning `messaging.webhook_left_behind` names the connection
+(`docs/runbooks/offboard-tenant.md`, section 4: remove it by hand). A clinic that is suspended or in an ordinary maintenance keeps the new webhook, so no message of its customers is lost.
+**Together with M12-06c** (read again at the merge of 2026-12-24): a rotation stores no secret and makes no connection row, so the late-row check and the last call to the secret store have nothing of it to find. The step that removes the connection takes its keys, long before that
+last call. A rotation that wants to give its webhook back after that cannot sign the call; a missing key is reported as `auth_failed`, never as "Gallabox does not know it", so the warning above is given and nothing passes in silence.
+**Open question, before the first real move:** can a late rotation of the old clinic replace the new clinic's webhook? A change names one webhook by its id, so it cannot touch another. Only a webhook made new in the moment before the release could, and only if Gallabox allows
+one per set of events; its public documents show several per account and do not say what happens with the same events twice (`docs/status/GALLABOX-CONTRACT-FACTS.md` section 14; `docs/runbooks/restore-tenant.md`, "Not verified with the providers").
+
+**M12-28-F1 Unite changes ask for the clinic's state before the call.** Status: to do. **Due before `writesEnabled` is switched on for any clinic.** A worker that holds a change across a freeze, a maintenance or a suspension would
+still make, move or cancel an appointment in Unite. Repair: the shared lifecycle lock and `heldNow` in the transaction that saves `submitting`, before each of the calls in `src/platform/unite/write.ts`, with a test like the ones above.
+
+**Tests:** `test/offboarding-reminders.test.ts` (6) and `test/messaging-templates-fixes.test.ts` (two new cases). Each repair was taken out once, and the test meant for it turned red. In the table, R is `test/offboarding-reminders.test.ts` and T is `test/messaging-templates-fixes.test.ts`:
+
+| Break | Red |
+|---|---|
+| `runSend` does not ask `heldNow` | R "a message a worker took just before the freeze…", R "the same for a maintenance…" |
+| the rule forgets offboarding | the same first one, R "nothing goes out after the freeze…", R "the export waits…", R "the export looks again…" |
+| the rule forgets maintenance | R "the same for a maintenance…" |
+| the export does not wait | R "the export waits for a call under way…" |
+| the export does not look again at its end | R "the export looks again at its end…", R "the export also sees work that came, ran and ended…" |
+| a killed worker is waited for 25 hours | R "the export waits…", R "the export looks again…", R "nothing goes out after the freeze…" |
+| the end check asks for work that may run in maintenance | R "the export also sees work that came, ran and ended…" |
+| the rotation does not ask before it makes a webhook | T "makes no new webhook once the clinic is closed…" |
+| the rotation does not ask again after it | the same |
+| a webhook Gallabox keeps is not reported | the same |
+| the rotation also refuses for a suspended clinic | T "a clinic that is suspended, or put in an ordinary maintenance…" |
+
+L4 came later: its check is in T "makes no new webhook once the clinic is closed…".
+`test/offboarding-outside.test.ts` had to change: where a connect worker stands still, the export now waits for it, and the test asserts that wait.
+`test/sandbox-outside.test.ts` had to change too (found by the full run of `d151d365`): it called the send handler with a made-up item that had no row in the queue, and since L3 no row counts as held. It now queues and claims a real one, as a worker does, and
+the sandbox's message is dropped as before: a real item of a sandbox is not held. No other test calls the send handler with an item that is not in the database.
 
 Reviewers: isolation-auditor, independent-reviewer.
 

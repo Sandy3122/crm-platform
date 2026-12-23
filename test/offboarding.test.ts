@@ -315,6 +315,7 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
       deleteTenant(t.db, {
         ...actor,
         files,
+        secrets,
         outside: outside(),
         acceptNotExported: NOT_EXPORTED.map((c) => c.code),
       });
@@ -522,6 +523,7 @@ describe('the steps run only in order, and step 5 only after the wait (platform 
       ...OPS,
       clock,
       files,
+      secrets,
       outside: outside(),
       acceptNotExported: NOT_EXPORTED.map((c) => c.code),
     };
@@ -561,7 +563,9 @@ describe('a retention hold blocks the request and the deletion; hold rows are ke
        values ($1, 'contact', $2, 'legal_request', $3, $4)`,
       [tenant.tenantId, uuidv7(), reviewOn, clock.now()],
     );
-    expect(await refusal(deleteTenant(t.db, { ...actor, files, outside: outside() }))).toBe('retention_hold');
+    expect(await refusal(deleteTenant(t.db, { ...actor, files, secrets, outside: outside() }))).toBe(
+      'retention_hold',
+    );
   });
 });
 
@@ -768,6 +772,7 @@ describe('M12-05: no clinic is deleted on an export that is not whole', () => {
       deleteTenant(t.db, {
         ...actor,
         files: from,
+        secrets,
         outside: [
           {
             system: 'counted',
@@ -880,6 +885,7 @@ describe('M12-05: no clinic is deleted on an export that is not whole', () => {
       deleteTenant(t.db, {
         ...actor,
         files: from,
+        secrets,
         outside: [{ system: 'counted', run: async () => ++outsideRan }],
         acceptNotExported: NOT_EXPORTED.map((c) => c.code),
       });
@@ -988,6 +994,7 @@ describe('M12-05: no clinic is deleted on an export that is not whole', () => {
       ...OPS,
       clock,
       files,
+      secrets,
       outside: outside(),
       acceptNotExported: NOT_EXPORTED.map((c) => c.code),
     });
@@ -1029,7 +1036,7 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
     );
     await t.db.withConnector(A, (tx) => connectRoute(tx, 'meta_leadgen', PAGE_A));
     await t.db.withConnector(B, (tx) => connectRoute(tx, 'meta_leadgen', PAGE_B));
-    uniteRef = await secrets.put('unite_connection', 'synthetic-unite-credential');
+    uniteRef = await secrets.put(A, 'unite_connection', 'synthetic-unite-credential');
     await root.query(
       `insert into platform.unite_connection (tenant_id, name, credential_ref) values ($1, $2, $3)`,
       [A, 'Unite offboard', uniteRef],
@@ -1057,7 +1064,7 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
     await root.query(`create policy loose on platform.zz_offboard_loose for delete using (true)`);
     try {
       await expect(
-        deleteTenant(t.db, { tenantId: A, ...OPS, clock, files, outside: outside() }),
+        deleteTenant(t.db, { tenantId: A, ...OPS, clock, files, secrets, outside: outside() }),
       ).rejects.toThrow('policy other than the standard one');
     } finally {
       await root.query('drop table platform.zz_offboard_loose');
@@ -1074,7 +1081,7 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
   it('refused without the acceptance of what the export does not carry, and nothing is deleted (M11-18)', async () => {
     const rows = await rowsByTable(A);
     const stored = await files.list(A, '');
-    const del = { tenantId: A, ...OPS, clock, files, outside: outside() };
+    const del = { tenantId: A, ...OPS, clock, files, secrets, outside: outside() };
     const all = NOT_EXPORTED.map((c) => c.code);
     // every code by name: none, all but one, and one that is not on the list are each refused
     expect(await refusal(deleteTenant(t.db, del))).toBe('export_incomplete');
@@ -1112,7 +1119,7 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
   });
 
   it('a crash after some tables, then a re-run: the tenant is a tombstone with only the kept rows', async () => {
-    const actor = { tenantId: A, ...OPS, clock, files, outside: outside() };
+    const actor = { tenantId: A, ...OPS, clock, files, secrets, outside: outside() };
     await expect(
       deleteTenant(t.db, {
         ...actor,
@@ -1301,7 +1308,7 @@ describe('what the export does not carry is named (M11-18)', () => {
     const { waitUntil } = await toStepFour(tenantId, admin, asFormatOne);
     expect(await codes(tenantId)).toEqual([...NOT_EXPORTED.map((c) => c.code), ...joined]);
     clock.advance(waitUntil.getTime() - clock.now().getTime() + 1000);
-    const del = { tenantId, ...OPS, clock, files, outside: outside() };
+    const del = { tenantId, ...OPS, clock, files, secrets, outside: outside() };
     // also when today's export leaves nothing out any more
     const list = NOT_EXPORTED as NotExportedCategory[];
     const all = list.splice(0);

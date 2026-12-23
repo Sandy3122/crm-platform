@@ -142,16 +142,22 @@ interface Began {
   restores: number;
   /** the export of a move: the stay in maintenance, and the work that could still have written */
   move?: { modeChanges: number; work: FirstLook };
+  /** M12-28: an export of a clinic that is being offboarded: the work that could still have written */
+  closing?: FirstLook;
 }
 type Start = Began | { begins: false; wait: boolean; code: string };
 
 const ofTheTenant = (tx: TenantTx) =>
-  tx.db.selectFrom('platform.tenant').select(['mode', 'mode_changes', 'moved_to']).executeTakeFirstOrThrow();
+  tx.db
+    .selectFrom('platform.tenant')
+    .select(['state', 'mode', 'mode_changes', 'moved_to'])
+    .executeTakeFirstOrThrow();
 
 /**
  * Under the load lock and the lifecycle lock, before the first page. No export starts while a load into the clinic is unfinished, or
  * when one began after the export was asked for. The export of a move (its item runs in maintenance) also waits until no worker
- * holds work of the clinic, and starts only in the stay it was asked for (PADR-100 points 6 and 8).
+ * holds work of the clinic, and starts only in the stay it was asked for (PADR-100 points 6 and 8). While offboarding every export waits
+ * for that work too (M12-28): it is all the clinic keeps, and a message a worker still sends would be in it as not sent.
  */
 async function mayStart(
   tx: TenantTx,
@@ -168,10 +174,14 @@ async function mayStart(
     .select('runs_in_maintenance')
     .where('id', '=', itemId)
     .executeTakeFirstOrThrow();
-  if (!forMove)
-    return (await loadBegunAfter(tx, exportId)) ? fail('restored_meanwhile') : { begins: true, restores };
-  const asked = await moveExportMark(tx, exportId);
   const now = await ofTheTenant(tx);
+  if (!forMove) {
+    if (await loadBegunAfter(tx, exportId)) return fail('restored_meanwhile');
+    if (now.state !== 'offboarding') return { begins: true, restores };
+    const closing = await firstLook(tx, deps.registry(), deps.clock.now(), 'closing');
+    return closing.held ? wait('work_in_flight') : { begins: true, restores, closing };
+  }
+  const asked = await moveExportMark(tx, exportId);
   if (!asked || now.mode !== 'maintenance' || now.moved_to || now.mode_changes !== asked.modeChanges)
     return fail('changed_meanwhile');
   if (restores !== asked.restores) return fail('restored_meanwhile');
@@ -187,6 +197,8 @@ async function changedSince(
   began: Began,
 ): Promise<string | null> {
   if ((await restoresBegun(tx)) !== began.restores) return 'restored_meanwhile';
+  if (began.closing && !(await sameSince(tx, deps.registry(), began.closing, deps.clock.now(), 'closing')))
+    return 'changed_meanwhile';
   if (!began.move) return null;
   const now = await ofTheTenant(tx);
   const same =

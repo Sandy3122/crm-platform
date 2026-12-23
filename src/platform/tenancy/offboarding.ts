@@ -43,6 +43,7 @@ import {
   platformPermissions,
   tenantWideHolders,
 } from '../policy/index.ts';
+import type { SecretStore } from '../secrets/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { mayReceiveExport } from './export-admin.ts';
 import { LifecycleLockBusy, lifecycleLock, withSecondTry } from './lifecycle-lock.ts';
@@ -67,6 +68,8 @@ export const KEPT_TABLES: readonly string[] = [
 export const SETUP_REQUESTS = 'setup_requests';
 /** M12-12b: the outside step that removes the signing keys of webhook endpoints, each with its row. */
 export const WEBHOOK_KEYS = 'webhook_keys';
+/** M12-06c: named when the secret store fails at the last call, the one that removes everything it holds for the tenant. */
+export const SECRET_STORE = 'secret_store';
 /**
  * M12-07: tables whose rows are the only place that names a secret, and the step that removes it. A row goes only once it
  * names none; a webhook key always names one, so that table must already be empty.
@@ -98,6 +101,10 @@ export type OffboardingRefusal =
   | 'work_in_flight'
   | 'outside_failed'
   | 'files_unavailable'
+  /** M12-06c: no secret store here, so nobody could say whether a secret of the clinic stays behind */
+  | 'secrets_unavailable'
+  /** M12-06c: the clinic is deleted already, and the store could not be cleared once more */
+  | 'late_secrets_left'
   | 'export_incomplete'
   /** M12-04: a code was accepted that is not on the list of what the export does not hold */
   | 'not_exported_unknown'
@@ -575,6 +582,8 @@ export interface DeletionDeps {
   /** the one files helper; absent = refused (files_unavailable): nobody could say whether files stay behind */
   files?: Files | undefined;
   outside: readonly OutsideSystemStep[];
+  /** M12-06c: what the store still holds for the tenant goes at the end; absent = refused (secrets_unavailable) */
+  secrets?: Pick<SecretStore, 'removeAllOf'> | undefined;
   /** tests only: throw after this many tables were emptied (a crash half way through) */
   faultAfterTables?: number;
 }
@@ -586,6 +595,8 @@ export interface DeletionReport {
   files: number;
   tables: number;
   rows: number;
+  /** M12-06c: secrets the store still held for the tenant although no row named them (a count, never a reference) */
+  secretsWithoutRow: number;
   /** people recorded at the start who belonged to this tenant; their unused sign-ins are removed next (unused-identities.ts) */
   identitiesPending: number;
 }
@@ -841,9 +852,9 @@ async function identitiesLeftWithoutTenant(db: Database, tenantId: string): Prom
  * Step 5: the deletion. Refused before the wait ends, while a hold is open, before step 4, while a work item of the
  * tenant is still leased, or without the operator's acceptance of what the export does not carry (recorded with the
  * start, so a resumed run does not ask again). Resumable and idempotent: a run that stopped anywhere is simply run again and reaches the same
- * end; a run on a tenant already deleted changes nothing. Order: (1) outside systems, (2) the tenant's files, (3) every
+ * end; a run on a tenant already deleted only clears the secret store once more. Order: (1) outside systems, (2) the tenant's files, (3) every
  * tenant table children first, one per transaction, as crm_deleter, (4) identity rows: counted, removed after the tombstone (unused-identities.ts),
- * (5) caches (the platform keeps no shared cache store today: nothing to clear), (6) the tombstone.
+ * (5) what the secret store still holds for the tenant, caches (no shared cache store today: nothing to clear), (6) the tombstone.
  */
 export async function deleteTenant(
   db: Database,
@@ -858,11 +869,36 @@ export async function deleteTenant(
     files: 0,
     tables: 0,
     rows: 0,
+    secretsWithoutRow: 0,
     identitiesPending: 0,
   };
   const s = await offboardingStatus(db, a.tenantId);
   if (!s || s.state === 'provisioning') throw new OffboardingRefused('unknown_tenant');
-  if (s.state === 'deleted') return { ...report, alreadyDeleted: true };
+  const { secrets } = a;
+  const event = (action: string, data: object) =>
+    db.withProvisioner(a.tenantId, (tx) =>
+      recordEvent(tx, { at: clock.now(), step: 5, action, operator: a.operator, ticket: a.ticket, data }),
+    );
+  const outsideFailed = async (system: string): Promise<never> => {
+    await event('offboarding.outside_failed', { system });
+    throw new OffboardingRefused('outside_failed', system);
+  };
+  // M12-06c: a request that died between the store and its own clean-up left a secret that no row names. The error is not passed
+  // on: a store's own message could name a reference.
+  const clearStore = (store: Pick<SecretStore, 'removeAllOf'>): Promise<number | null> =>
+    store.removeAllOf(a.tenantId).catch(() => null);
+  if (s.state === 'deleted') {
+    // a write that reached the store after the last call of the deletion: running it again removes that too
+    if (!secrets) throw new OffboardingRefused('secrets_unavailable');
+    const late = await clearStore(secrets);
+    if (late === null) {
+      // the same record as below, but another refusal: here the deletion is finished, and the operator must read that
+      await event('offboarding.outside_failed', { system: SECRET_STORE });
+      throw new OffboardingRefused('late_secrets_left', SECRET_STORE);
+    }
+    if (late > 0) await event('offboarding.secrets_removed', { secrets: late });
+    return { ...report, alreadyDeleted: true, secretsWithoutRow: late };
+  }
   if (s.state !== 'offboarding' || !(s.step === 4 || s.step === 5) || !s.waitUntil)
     throw new OffboardingRefused('out_of_order');
   await refuseMoveUnfinished(db, a.tenantId);
@@ -883,6 +919,7 @@ export async function deleteTenant(
   // row can be gone while its files, or a half written one, are still there (M12-07)
   const files = a.files;
   if (!files) throw new OffboardingRefused('files_unavailable');
+  if (!secrets) throw new OffboardingRefused('secrets_unavailable');
   // the table order first: it refuses (before anything is touched) when a tenant table lacks forced row security, has a
   // wider policy, or cannot be emptied by the deletion role
   const order = await db.withDeleter(a.tenantId, (tx) => deletionOrder(tx));
@@ -939,17 +976,8 @@ export async function deleteTenant(
       }),
     ).catch(asRefusal);
   }
-  const event = (action: string, data: object) =>
-    db.withProvisioner(a.tenantId, (tx) =>
-      recordEvent(tx, { at: clock.now(), step: 5, action, operator: a.operator, ticket: a.ticket, data }),
-    );
   if (s.step === 5 && !accepted)
     await event('offboarding.not_exported_accepted', { accepted_not_exported: missing });
-
-  const outsideFailed = async (system: string): Promise<never> => {
-    await event('offboarding.outside_failed', { system });
-    throw new OffboardingRefused('outside_failed', system);
-  };
 
   // queued work goes first, so nothing runs against a connection, file or row while it is being removed
   await db.withDeleter(a.tenantId, (tx) => sql`delete from platform.work_item`.execute(tx.db));
@@ -1002,6 +1030,11 @@ export async function deleteTenant(
   // a setup request or a connection that came in after its table was emptied: a new run removes it, with its secret
   for (const [table, system] of WRITTEN_LATE)
     if ((await rowsWithoutSecret(db, a.tenantId, table)) !== 0) return outsideFailed(system);
+
+  // everything the store still holds for the tenant. Only here, when no row names a secret any more: a half-made connection found
+  // above needs its keys to be removed at its provider
+  report.secretsWithoutRow = (await clearStore(secrets)) ?? (await outsideFailed(SECRET_STORE));
+  await event('offboarding.secrets_removed', { secrets: report.secretsWithoutRow });
 
   // (5) caches: no shared cache store exists (src/platform/cache is the key helper only)
   // (6) the tombstone: state deleted, the id never used again, every request 404 / unknown

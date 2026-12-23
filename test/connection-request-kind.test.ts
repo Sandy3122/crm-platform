@@ -156,7 +156,11 @@ describe('messaging.connection_request', () => {
   });
 
   it('a connect claimed again with no connection holding its secret: failed provider_failed, secret removed, no call', async () => {
-    const ref = await secrets.put('gallabox_keys', JSON.stringify({ apiKey: 'k', apiSecret: 's' }));
+    const ref = await secrets.put(
+      A.tenantId,
+      'gallabox_keys',
+      JSON.stringify({ apiKey: 'k', apiSecret: 's' }),
+    );
     const id = await request(A, { kind: 'connect', secretRef: ref });
     providerCalls = 0;
     expect(await kind().handler(ctx(A, id, 2))).toEqual({ status: 'done' });
@@ -342,7 +346,11 @@ describe('review: the request sweep never removes a secret a live connection hol
     });
     expect(await alive(ref)).toBe(true);
     // control: a request whose secret no connection holds loses it
-    const lone = await secrets.put('gallabox_keys', JSON.stringify({ apiKey: 'k', apiSecret: 's' }));
+    const lone = await secrets.put(
+      A.tenantId,
+      'gallabox_keys',
+      JSON.stringify({ apiKey: 'k', apiSecret: 's' }),
+    );
     const id2 = await request(A, { kind: 'connect', secretRef: lone });
     await sweep.handler({ ...sweepCtx, item: { ...sweepCtx.item, id: uuidv7() } });
     expect((await row(A, id2)).status).toBe('failed');

@@ -12,6 +12,7 @@ import {
   UniteRequestError,
   UniteShapeError,
 } from '../src/platform/unite/index.ts';
+import { SOME_TENANT } from './support/secrets.ts';
 
 const BASE = 'https://unite.sandbox.invalid';
 
@@ -33,7 +34,7 @@ async function setup(
   expectEnvironment?: 'sandbox' | 'production',
 ): Promise<{ api: UniteApi; seen: Seen[]; clock: TestClock }> {
   const secrets = new InMemorySecretStore();
-  const credentialRef = await secrets.put('unite_connection', JSON.stringify(cred));
+  const credentialRef = await secrets.put(SOME_TENANT, 'unite_connection', JSON.stringify(cred));
   const clock = new TestClock('2026-06-01T08:00:00Z');
   const seen: Seen[] = [];
   const api = createUniteHttpApi({

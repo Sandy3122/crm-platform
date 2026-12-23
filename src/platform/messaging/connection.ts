@@ -20,7 +20,7 @@ import { connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { enqueueInboxProcessing } from '../inbound/process.ts';
 import type { Logger } from '../log/index.ts';
 import { SecretError, type SecretStore } from '../secrets/index.ts';
-import { connectStandingIn, type StillClaimed } from '../tenancy/connect-guard.ts';
+import { connectStandingIn, goneForGoodIn, type StillClaimed } from '../tenancy/connect-guard.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
@@ -62,7 +62,7 @@ export interface ConnectDeps {
   }): MessagingChannel;
   /** A channel for a stored connection, from its secret reference (the provider client reads the secret). */
   openChannel(secretRef: string, target: { accountId: string; channelId: string }): MessagingChannel;
-  /** An operations alert (event code and id only): a webhook of an undone connect that the provider still has. */
+  /** An operations alert (event code and id only): a webhook of an undone connect or rotation that the provider still has. */
   alert?(e: ConnectionAlertEvent, tenantId: string): void;
 }
 
@@ -140,6 +140,7 @@ export async function connectGallabox(
 
   // 2. the key pair goes into the secret store as one secret; only its reference is kept
   const secretRef = await deps.secrets.put(
+    tenantId,
     'gallabox_keys',
     JSON.stringify({ apiKey: req.apiKey, apiSecret: req.apiSecret }),
   );
@@ -280,13 +281,7 @@ async function claimAndRegister(
     });
   } catch {
     if (registeredWebhookId !== undefined)
-      await channel.removeWebhook(registeredWebhookId).catch((e: unknown) => {
-        if ((e as { code?: string } | null)?.code !== 'not_found')
-          deps.alert?.(
-            { event: 'messaging.webhook_left_behind', connectionId: claim.connectionId },
-            tenantId,
-          );
-      });
+      await takeWebhookBack(deps, tenantId, claim.connectionId, channel, registeredWebhookId);
     await release(deps, tenantId, claim, secretRef, req.channelId);
     throw new ConnectionError('provider_failed');
   }
@@ -443,15 +438,15 @@ async function lockConnection(
   tx: TenantTx,
   connectionId: string,
   routeId: string,
-): Promise<{ webhookId: string | null }> {
+): Promise<{ webhookId: string | null; previousRouteId: string | null }> {
   const row = await tx.db
     .selectFrom('inbound.whatsapp_connection')
-    .select(['route_id', 'status', 'provider_webhook_id'])
+    .select(['route_id', 'previous_route_id', 'status', 'provider_webhook_id'])
     .where('id', '=', connectionId)
     .forUpdate()
     .executeTakeFirst();
   if (!row || row.status === 'removed' || row.route_id !== routeId) throw new ConnectionError('not_found');
-  return { webhookId: row.provider_webhook_id };
+  return { webhookId: row.provider_webhook_id, previousRouteId: row.previous_route_id };
 }
 
 /**
@@ -532,7 +527,7 @@ export async function rotateWebhookToken(
       // the provider no longer knows our webhook (deleted in its own screen): a new one is registered for the new
       // token and its id is stored below. Any other provider error is not a deleted webhook: the old token stays.
       if (!isMessagingError(e) || e.code !== 'not_found') throw e;
-      webhookId = (await channel.registerWebhook(registration)).providerWebhookId;
+      webhookId = await registerInstead(deps, tenantId, connectionId, channel, registration);
     }
   } catch {
     // back to the old token: the connection points at the old route again, the new route is released
@@ -561,6 +556,56 @@ export async function rotateWebhookToken(
       .set({ previous_route_id: null, provider_webhook_id: webhookId })
       .where('id', '=', connectionId)
       .execute();
+  });
+}
+
+/**
+ * The new webhook of a rotation, instead of one the provider no longer knows (M12-28). It may be unknown because the clinic was closed or
+ * moved and its webhook was just removed, so this asks before the new one is made, and again once its id is saved (from then on a
+ * removal finds it). A clinic that is gone for good, or a removed connection, keeps none: it is taken back, and if the provider does not take it
+ * back, the alert names the connection. A suspended clinic keeps it: without it, its customers' messages would be lost.
+ */
+async function registerInstead(
+  deps: ConnectDeps,
+  tenantId: string,
+  connectionId: string,
+  channel: MessagingChannel,
+  registration: { callbackUrl: string; events: typeof WEBHOOK_EVENTS },
+): Promise<string> {
+  const stillWanted = () =>
+    deps.db.withTenant(tenantId, async (tx) => {
+      if ((await goneForGoodIn(tx)) || !(await loadStored(tx, connectionId)))
+        throw new ConnectionError('provider_failed');
+    });
+  await stillWanted();
+  const { providerWebhookId } = await channel.registerWebhook(registration);
+  try {
+    await deps.db.withConnector(tenantId, (tx) =>
+      tx.db
+        .updateTable('inbound.whatsapp_connection')
+        .set({ provider_webhook_id: providerWebhookId })
+        .where('id', '=', connectionId)
+        .execute(),
+    );
+    await stillWanted();
+  } catch (e) {
+    await takeWebhookBack(deps, tenantId, connectionId, channel, providerWebhookId);
+    throw e;
+  }
+  return providerWebhookId;
+}
+
+/** Removes a webhook that must not stay; one the provider keeps is told to operations, never passed over in silence. */
+async function takeWebhookBack(
+  deps: ConnectDeps,
+  tenantId: string,
+  connectionId: string,
+  channel: MessagingChannel,
+  webhookId: string,
+): Promise<void> {
+  await channel.removeWebhook(webhookId).catch((e: unknown) => {
+    if ((e as { code?: string } | null)?.code !== 'not_found')
+      deps.alert?.({ event: 'messaging.webhook_left_behind', connectionId }, tenantId);
   });
 }
 
@@ -606,6 +651,8 @@ async function markRemoved(
     const now = await lockConnection(tx, connectionId, stored.routeId);
     if (now.webhookId !== stored.webhookId) return false;
     await disconnectRoute(tx, stored.routeId, deps.clock);
+    // in the middle of a rotation the old route is still connected too
+    if (now.previousRouteId !== null) await disconnectRoute(tx, now.previousRouteId, deps.clock);
     await disconnectChannelRoute(tx, stored.channelId, deps.clock);
     await tx.db
       .updateTable('inbound.whatsapp_connection')
