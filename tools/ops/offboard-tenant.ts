@@ -249,6 +249,10 @@ try {
     if (e.system === 'whatsapp')
       for (const c of await listConnections(db, actor.tenantId).catch(() => []))
         console.error(`Still connected: ${c.id}`);
+    if (e.code === 'late_secrets_left')
+      console.error(
+        'The clinic is deleted already, but the secret store could not be cleared. Check the store and run delete again.',
+      );
     if (e.code === 'secrets_unavailable')
       console.error(
         'This host has no secret store, so nobody could say whether a key of the clinic stays behind. Nothing was changed. See "secrets_unavailable" in docs/runbooks/offboard-tenant.md.',

@@ -103,6 +103,8 @@ export type OffboardingRefusal =
   | 'files_unavailable'
   /** M12-06c: no secret store here, so nobody could say whether a secret of the clinic stays behind */
   | 'secrets_unavailable'
+  /** M12-06c: the clinic is deleted already, and the store could not be cleared once more */
+  | 'late_secrets_left'
   | 'export_incomplete'
   /** M12-04: a code was accepted that is not on the list of what the export does not hold */
   | 'not_exported_unknown'
@@ -850,7 +852,7 @@ async function identitiesLeftWithoutTenant(db: Database, tenantId: string): Prom
  * Step 5: the deletion. Refused before the wait ends, while a hold is open, before step 4, while a work item of the
  * tenant is still leased, or without the operator's acceptance of what the export does not carry (recorded with the
  * start, so a resumed run does not ask again). Resumable and idempotent: a run that stopped anywhere is simply run again and reaches the same
- * end; a run on a tenant already deleted changes nothing. Order: (1) outside systems, (2) the tenant's files, (3) every
+ * end; a run on a tenant already deleted only clears the secret store once more. Order: (1) outside systems, (2) the tenant's files, (3) every
  * tenant table children first, one per transaction, as crm_deleter, (4) identity rows: counted, removed after the tombstone (unused-identities.ts),
  * (5) what the secret store still holds for the tenant, caches (no shared cache store today: nothing to clear), (6) the tombstone.
  */
@@ -883,14 +885,17 @@ export async function deleteTenant(
   };
   // M12-06c: a request that died between the store and its own clean-up left a secret that no row names. The error is not passed
   // on: a store's own message could name a reference.
-  const clearStore = async (store: Pick<SecretStore, 'removeAllOf'>): Promise<number> => {
-    const n = await store.removeAllOf(a.tenantId).catch(() => null);
-    return n ?? outsideFailed(SECRET_STORE);
-  };
+  const clearStore = (store: Pick<SecretStore, 'removeAllOf'>): Promise<number | null> =>
+    store.removeAllOf(a.tenantId).catch(() => null);
   if (s.state === 'deleted') {
     // a write that reached the store after the last call of the deletion: running it again removes that too
     if (!secrets) throw new OffboardingRefused('secrets_unavailable');
     const late = await clearStore(secrets);
+    if (late === null) {
+      // the same record as below, but another refusal: here the deletion is finished, and the operator must read that
+      await event('offboarding.outside_failed', { system: SECRET_STORE });
+      throw new OffboardingRefused('late_secrets_left', SECRET_STORE);
+    }
     if (late > 0) await event('offboarding.secrets_removed', { secrets: late });
     return { ...report, alreadyDeleted: true, secretsWithoutRow: late };
   }
@@ -1028,7 +1033,7 @@ export async function deleteTenant(
 
   // everything the store still holds for the tenant. Only here, when no row names a secret any more: a half-made connection found
   // above needs its keys to be removed at its provider
-  report.secretsWithoutRow = await clearStore(secrets);
+  report.secretsWithoutRow = (await clearStore(secrets)) ?? (await outsideFailed(SECRET_STORE));
   await event('offboarding.secrets_removed', { secrets: report.secretsWithoutRow });
 
   // (5) caches: no shared cache store exists (src/platform/cache is the key helper only)
