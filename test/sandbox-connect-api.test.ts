@@ -20,9 +20,9 @@ import { testKeys } from './support/identity.ts';
 const clock = new TestClock('2026-12-23T08:00:00Z');
 class CountingSecrets extends InMemorySecretStore {
   writes = 0;
-  override put(purpose: string, value: string) {
+  override put(...a: Parameters<InMemorySecretStore['put']>) {
     this.writes++;
-    return super.put(purpose, value);
+    return super.put(...a);
   }
   override rotate(...a: Parameters<InMemorySecretStore['rotate']>) {
     this.writes++;
