@@ -199,17 +199,18 @@ const connectPage = async (tenantId: string, pageId: string): Promise<string> =>
     })
   ).id;
 
+const EXPORT_PERMISSIONS = [
+  'export.run',
+  'conversations.view',
+  'health_data.view',
+  'sensitive_data.view',
+  'revenue.view',
+];
 async function clinic(): Promise<Clinic> {
   const n = ++seq;
   const { tenantId } = await makeTenant(t.db, `Connections ${n}`, 'AE');
   const m = await addStaffMember(t.db, testKeys(), { tenantId, email: `conn-${n}@example.invalid` });
-  await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, [
-    'export.run',
-    'conversations.view',
-    'health_data.view',
-    'sensitive_data.view',
-    'revenue.view',
-  ]);
+  await grantPermissions(t.db, tenantId, { kind: 'membership', id: m.membershipId }, EXPORT_PERMISSIONS);
   const channelId = `chan-move-${n}`;
   const pageId = `17700${String(n).padStart(3, '0')}`;
   const formId = `2${pageId}`;
@@ -317,7 +318,8 @@ async function drain(): Promise<void> {
   throw new Error('queue did not drain');
 }
 const command = (tenantId: string) => ({ tenantId, reason: 'move', ...OPS, clock, registry: deps.registry });
-const open = (tenantId: string) => endMaintenance(t.db, command(tenantId));
+const open = (tenantId: string, acceptLeftBehind: string[] = []) =>
+  endMaintenance(t.db, { ...command(tenantId), acceptLeftBehind });
 async function takeExport(c: Clinic): Promise<string> {
   const { id } = await t.db.withTenant(c.tenantId, (tx) =>
     requestExport(
@@ -409,6 +411,12 @@ async function strays(tenantId: string): Promise<string[]> {
     ...dead.filter((x) => secrets.live.has(x.r)).map(() => 'left'),
   ];
 }
+const livePage = async (tenantId: string): Promise<string | undefined> =>
+  (
+    await rows("select id from inbound.meta_page_connection where tenant_id = $1 and status = 'active'", [
+      tenantId,
+    ])
+  )[0]?.id;
 const deletes = () => gallabox.requests.filter((r) => r.method === 'DELETE').length;
 const inbox = (tenantId: string) =>
   rows(
@@ -496,7 +504,7 @@ describe('the way through', () => {
       complete: true,
       gapStartedAt: gapStart,
       gapEndedAt: clock.now(),
-      openBefore: new Date(gapStart.getTime() + 48 * HOUR),
+      open: { openBefore: new Date(gapStart.getTime() + 48 * HOUR), leadsFrom: null },
       whatsapp: [
         {
           id: c.wa,
@@ -710,7 +718,7 @@ describe('the new tenant opens only on a recorded fact', () => {
     expect(await codeOf(open(to))).toBe('ok');
   }, 60_000);
 
-  it('everything given up by name: it opens without a confirmation; a release that starts while it opens is refused, and nothing is taken', async () => {
+  it('everything given up by name: it opens without a confirmation, once the operator also named what the old clinic still has; a release that starts while it opens is refused, and nothing is taken', async () => {
     const c = await clinic();
     const to = await moved(c);
     serve(c);
@@ -729,12 +737,23 @@ describe('the new tenant opens only on a recorded fact', () => {
     }
     const held = await outside(c.tenantId);
     const gone = deletes();
+    expect(await open(to).catch((e) => [e.code, [...e.ids].sort()])).toEqual([
+      'given_up_still_connected',
+      [c.wa, c.page].sort(),
+    ]);
+    expect(await codeOf(open(to, [c.wa]))).toBe('given_up_still_connected');
     let raced: string | undefined;
     // between the look at the gap and the write of the tenant row
-    const db = rightBefore('withProvisioner', 1, async () => {
+    const db = rightBefore('withProvisioner', 5, async () => {
       raced = await codeOf(release(c, to, { giveUp: [c.wa, c.page] }));
     });
-    expect(await codeOf(endMaintenance(db, command(to)))).toBe('ok');
+    expect(await codeOf(endMaintenance(db, { ...command(to), acceptLeftBehind: [c.wa, c.page] }))).toBe('ok');
+    expect(
+      await rows(
+        "select data->'left_behind' as x from platform.audit_log where action = 'tenant.move_target_opening' and tenant_id = $1",
+        [to],
+      ),
+    ).toEqual([{ x: [c.wa, c.page] }]);
     expect(raced).toBe('opening_begun');
     expect(await outside(c.tenantId)).toBe(held);
     expect(deletes()).toBe(gone);
@@ -755,7 +774,26 @@ describe('the new tenant opens only on a recorded fact', () => {
     expect(await codeOf(open(to))).toBe('connections_not_released');
     expect(await release(c, to, { giveUp: [c.wa] })).toMatchObject({ byHand: [c.wa] });
     expect(await outside(c.tenantId)).toBe(held);
+    expect(await codeOf(open(to))).toBe('given_up_still_connected');
+    expect(await codeOf(open(to, [c.wa]))).toBe('ok');
+  }, 60_000);
+
+  it('only the first opening is concerned: later maintenance of a moved clinic ends as in any clinic, also without a record of a release', async () => {
+    const c = await clinic();
+    const to = await moved(c);
+    expect(await codeOf(open(to))).toBe('connections_not_released');
+    // opened before there was such a rule: the tenant row alone, nothing recorded
+    await t.db.withProvisioner(to, (tx) =>
+      tx.db.updateTable('platform.tenant').set({ mode: 'normal' }).where('id', '=', to).execute(),
+    );
+    await startMaintenance(t.db, command(to));
     expect(await codeOf(open(to))).toBe('ok');
+    expect(
+      await rows(
+        "select id from platform.audit_log where action = 'tenant.move_target_opening' and tenant_id = $1",
+        [to],
+      ),
+    ).toEqual([]);
   }, 60_000);
 
   it('a release that starts after the first look and before the lock: the opening is refused', async () => {
@@ -766,7 +804,7 @@ describe('the new tenant opens only on a recorded fact', () => {
     await release(c, to); // recorded: nothing to release
     serve(c);
     // the start row as a release writes it, in its own transaction. (No way of the platform gives the closed clinic a number again.)
-    const db = rightBefore('withTenant', 4, () =>
+    const db = rightBefore('withTenant', 5, () =>
       t.db.withTenant(to, async (tx) => {
         await holdTarget(tx, c.tenantId);
         await recordGap(
@@ -783,7 +821,7 @@ describe('the new tenant opens only on a recorded fact', () => {
 });
 
 describe('stopped, failed or run twice', () => {
-  it('release: a provider that fails keeps the number and says so; a secret left behind goes with the next run; nothing is asked twice', async () => {
+  it('release: a provider that fails: the number is not released here and the tool says so; a secret left behind goes with the next run; nothing is asked twice', async () => {
     const c = await clinic();
     const to = await moved(c);
     serve(c);
@@ -951,6 +989,16 @@ describe('stopped, failed or run twice', () => {
     await drain();
     expect((await inbox(taker)).map((x) => x.id)).toEqual([theirs]);
     expect([old, inGap]).not.toContain(theirs);
+
+    // that clinic gives the Page away: the next one gets what was made since, and nothing made while others had it
+    await removeMetaPage(deps.pages as PageDeps, taker, (await livePage(taker)) as string);
+    clock.advance(HOUR);
+    const nobodys = await seeded(c);
+    const { tenantId: next } = await makeTenant(t.db, `Page taker ${++seq}`, 'AE');
+    clock.advance(HOUR);
+    await connectPage(next, c.pageId);
+    await drain();
+    expect((await inbox(next)).map((x) => x.id)).toEqual([nobodys]);
   }, 60_000);
 
   it('a number another tenant took meanwhile is refused as unavailable and that tenant keeps it; after 48 hours leads that nothing brings are listed', async () => {
@@ -967,7 +1015,7 @@ describe('stopped, failed or run twice', () => {
     const r = await connect(c, to);
     expect(r).toMatchObject({ complete: false, whatsapp: [{ outcome: 'channel_unavailable' }] });
     expect(r.pages[0]?.leads?.notComing).toHaveLength(1);
-    expect(r.openBefore.getTime()).toBeLessThan(clock.now().getTime());
+    expect(r.open.openBefore.getTime()).toBeLessThan(clock.now().getTime());
     expect(await outside(taker)).toBe(theirs);
     expect(await strays(to)).toEqual([]);
     // the way out that the runbook names: go on without this one, confirm, open
@@ -1012,6 +1060,109 @@ describe('after a cancelled move', () => {
     await drain();
     expect((await inbox(c.tenantId)).map((x) => x.id)).toContain(inGap); // one clinic: its sweep looks back over the move
   }, 60_000);
+});
+
+describe('one clinic over several moves', () => {
+  /** released and connected, with one lead that only the old clinic holds and one made while nobody had the Page */
+  async function through(c: Clinic, to: string) {
+    const waiting = await lead(c, { made: false, processed: false });
+    await prepare(c, to);
+    await release(c, to);
+    clock.advance(HOUR);
+    const inGap = await seeded(c);
+    clock.advance(HOUR);
+    const r = await connect(c, to);
+    expect(r).toMatchObject({ complete: true, open: { leadsFrom: null } });
+    return { r, waiting, inGap };
+  }
+  const arrivedOnce = async (to: string, ids: string[]) => {
+    await drain();
+    const got = (await inbox(to)).filter((x) => ids.includes(x.id));
+    expect(got.map((x) => [x.id, x.processed])).toEqual([...ids].sort().map((id) => [id, true]));
+  };
+
+  it('a move that was cancelled after the connect and done again into a third tenant: the leads of the second gap arrive, as the tool said', async () => {
+    const first = await clinic();
+    const b = await moved(first);
+    serve(first);
+    const before = await through(first, b);
+    await cancelMove(
+      { db: t.db, clock },
+      { fromTenantId: first.tenantId, toTenantId: b, confirm: true, ...OPS },
+    );
+    await release(first, b, { side: 'target' });
+    await open(first.tenantId);
+    const again = {
+      ...first,
+      wa: await connectWa(first.tenantId, first.channelId),
+      page: await connectPage(first.tenantId, first.pageId),
+    };
+    await drain();
+    const to = await moved(again);
+    const { r, waiting, inGap } = await through(again, to);
+    // the lead that waited since the cancelled move too: the old clinic never processed it
+    expect(r.pages[0]?.leads).toMatchObject({ toSweep: 2, notComing: [] });
+    await confirm(again, to);
+    await open(to);
+    await arrivedOnce(to, [before.waiting, waiting, inGap]);
+  }, 90_000);
+
+  it('a clinic that moved twice within two days: the leads of the second gap arrive', async () => {
+    const z = await clinic();
+    const a = await moved(z);
+    serve(z);
+    const { r } = await through(z, a);
+    await confirm(z, a);
+    await open(a);
+    await drain();
+    const m = await addStaffMember(t.db, testKeys(), {
+      tenantId: a,
+      email: `conn-again-${++seq}@example.invalid`,
+    });
+    await grantPermissions(t.db, a, { kind: 'membership', id: m.membershipId }, EXPORT_PERMISSIONS);
+    const second: Clinic = {
+      ...z,
+      tenantId: a,
+      memberId: m.membershipId,
+      wa: r.whatsapp[0]?.connectionId as string,
+      page: r.pages[0]?.connectionId as string,
+    };
+    const to = await moved(second);
+    const next = await through(second, to);
+    expect(next.r.pages[0]?.leads).toMatchObject({ toSweep: 1, notComing: [] });
+    await confirm(second, to);
+    await open(to);
+    await arrivedOnce(to, [next.waiting, next.inGap]);
+  }, 90_000);
+
+  it('another clinic had the Page during the gap: its leads and older ones do not come, and the counts say so', async () => {
+    const c = await clinic();
+    const old = await lead(c, { made: false, processed: false });
+    const to = await moved(c);
+    serve(c);
+    await prepare(c, to);
+    await release(c, to);
+    clock.advance(HOUR);
+    const early = await seeded(c);
+    const { tenantId: taker } = await makeTenant(t.db, `Page taker ${++seq}`, 'AE');
+    const theirs = await connectPage(taker, c.pageId);
+    clock.advance(HOUR);
+    const foreign = await seeded(c);
+    clock.advance(HOUR);
+    await removeMetaPage(deps.pages as PageDeps, taker, theirs);
+    const end = clock.now();
+    clock.advance(HOUR);
+    const late = await seeded(c);
+    clock.advance(HOUR);
+    const r = await connect(c, to);
+    expect(r).toMatchObject({ complete: true, open: { leadsFrom: end } });
+    expect(r.pages[0]?.leads).toMatchObject({ toSweep: 0, notComing: [expect.any(String)] });
+    await confirm(c, to);
+    await open(to);
+    await arrivedOnce(to, [late]);
+    const got = (await inbox(to)).map((x) => x.id);
+    for (const id of [old, early, foreign]) expect(got).not.toContain(id);
+  }, 90_000);
 });
 
 describe('the Unite connection', () => {
