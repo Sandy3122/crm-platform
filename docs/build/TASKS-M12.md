@@ -600,7 +600,8 @@ Found while building:
   send action stops without them (`no_location_locale`), at the time of the reminder. Only the whole real way (K) showed it. A Location a load
   brings now starts with the pack of its country, like a new Location; settings that are there stay. Nothing in the product changes these settings today, so nothing is
   lost. The step also asks the send action's own question: a Location without settings puts its visits on the call list (`no_location_settings`).
-  Since M12-06a the export holds these settings, and the clinic's own win over the pack.
+  Since M12-06a the export holds these settings, and the clinic's own win over the pack. (`test/restore-booking-settings.test.ts`, "a Location's own language, holidays and hours":
+  in place, in a move, and an older export, which gets the pack)
 - **A gap in the opening, made by this task and closed in it.** The opening looks in one transaction and writes in a second. In a clinic where nothing was
   loaded the first left no row, so a waiting load or read of Unite could run in between. Every opening now leaves one (`tenant.reopening`,
   or `tenant.move_target_opening`), so an ordinary end of maintenance has two audit rows.
@@ -617,7 +618,7 @@ Found while building:
   - Not compared, on purpose: the doctor and the service (no message names them), a corrected first name, the template and times of a workflow edited there.
   - What K does not run as a command: `prepare-keys`, `release-connections` and `connect-target` call the provider; they run as functions against the local fake.
 - **From the reviews of part 2:** what a load wrote is found by the ids between its start and its end, not by reading the whole change feed at each poll (206,000 entries:
-  20.5 ms before, about 6 ms after). A load that stopped ends with the run that finished it (U "a load that stopped and was finished by a second run"). The wires to the worker
+  20.5 ms before, about 6 ms after; measured before the last repair, which finds the end of a stopped load in another way). A load that stopped ends with the run that finished it (U "a load that stopped and was finished by a second run"). The wires to the worker
   have their own test (`test/restore-watch-wiring.test.ts`).
 - The row of a finished step is written by one function (`recordRemindersSetUp`), also for tests about something else.
 - Measured: 3,001 coming visits, 4.4 seconds; a second run 0.8 seconds.
@@ -952,7 +953,8 @@ last two take every type. Every type of this task is also stopped inside its sec
 that was stopped, and after every stop no visit is without its slot. `bookable_resources` is stopped inside its second batch too. The two tests: 26 and 27 seconds on a calm Mac, 68 and 29 on a busy one; the limit is 180.
 
 Known limits: what happened to a list or a sign-in rule after the export is known from the audit log only; when that was lost too, no line can come (the runbook says so). The calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
-visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list.
+visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list
+(`test/reminders-set-up.test.ts`, "every case of the table": the real load writes the mark, the step reads it).
 
 ## M12-06b Export and restore 5: connected systems and money
 Status: in progress (Claude Code; branch `m12-06b-export-connected-systems`; written, the tests have not run yet) · Depends on: M12-06a, M12-02c · Migration: no · Decisions: PADR-030, 031, 046, 047, 049

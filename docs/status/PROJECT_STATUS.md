@@ -131,7 +131,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 ## What comes next
 
-1. Build M12, going on with M12-02d and M12-02f (a safe move: no late change lost, erased people stay erased) and the complete clinic export.
+1. Build M12, going on with M12-02d and M12-02f (a safe move: no late change lost, erased people stay erased) and the rest of the clinic export (M12-06b).
 2. Owner: no M12 task waits for an answer (the four questions were answered on 2026-12-22, `docs/build/TASKS-M12.md`). Still open:
    how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
