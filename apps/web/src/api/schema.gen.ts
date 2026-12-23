@@ -2259,7 +2259,7 @@ export interface paths {
         put?: never;
         /**
          * Switch one field-visibility or emergency-access permission on or off for one role
-         * @description Needs `roles.manage`. Only the three field-visibility (tier) permissions and `break_glass.use` (emergency access, M10-21) can be set here; taking `break_glass.use` away from a role closes its holders' open grants at their next request. The escalation rule and its mirror (PADR-040): the caller must hold the permission to give it or to take it away, and may not change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. Every refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited (`role_permission.changed`, ids and codes only). Another tenant's role, an unknown id and a malformed id answer the same 404. Setting a permission the role already has (or lacks) changes nothing.
+         * @description Needs `roles.manage`. Only the three field-visibility (tier) permissions and `break_glass.use` (emergency access, M10-21) can be set here; taking `break_glass.use` away from a role closes its holders' open grants at their next request. The escalation rule and its mirror (PADR-040): the caller must hold the permission to give it or to take it away, and may not change a role it holds itself. The Tenant admin system role (`is_system`) is locked for everyone. A field-visibility permission cannot be switched on for a role that a service client holds. Every refusal is the same 403 `forbidden` and is audited (`access.escalation_denied`); a change is audited (`role_permission.changed`, ids and codes only). Another tenant's role, an unknown id and a malformed id answer the same 404. Setting a permission the role already has (or lacks) changes nothing.
          */
         post: operations["setRoleFieldVisibility"];
         delete?: never;
@@ -3046,7 +3046,7 @@ export interface paths {
         get: operations["listServiceClientGrants"];
         /**
          * Replace the role assignments of a service client
-         * @description M10-22. Needs `service_clients.manage` AND one of `roles.manage` or `roles.assign`, a signed-in staff member (a service client is refused) and a second factor within the last 10 minutes (403 `second_factor_required`). The escalation rule and its mirror apply as for a person (PADR-040): the caller must hold what it gives and what it takes away; a refusal is 403 `forbidden` and is audited (`access.escalation_denied`). A client is a key, not a person: only the `tenant` and `location` scopes, and never the locked Tenant admin role or a role holding an admin-tier permission, `members.manage` or `security.manage` (400, error code `admin_role`). A disabled client may only lose roles (400 `client_disabled`). A change is audited (`service_client.roles_changed`, ids and codes only). Another tenant's client, an unknown or malformed id, an unknown role and an unknown Location answer the same 404. The new set takes effect at the client's next request.
+         * @description M10-22. Needs `service_clients.manage` AND one of `roles.manage` or `roles.assign`, a signed-in staff member (a service client is refused) and a second factor within the last 10 minutes (403 `second_factor_required`). The escalation rule and its mirror apply as for a person (PADR-040): the caller must hold what it gives and what it takes away; a refusal is 403 `forbidden` and is audited (`access.escalation_denied`). A client is a key, not a person: only the `tenant` and `location` scopes, and never the locked Tenant admin role or a role holding an admin-tier permission, `members.manage` or `security.manage` (400, error code `admin_role`). A role holding a field-visibility permission is refused like an escalation (403 `forbidden`, audited). A disabled client may only lose roles (400 `client_disabled`). A change is audited (`service_client.roles_changed`, ids and codes only). Another tenant's client, an unknown or malformed id, an unknown role and an unknown Location answer the same 404. The new set takes effect at the client's next request.
          */
         put: operations["replaceServiceClientGrants"];
         post?: never;
@@ -3201,7 +3201,7 @@ export interface paths {
         };
         /**
          * Recent deliveries of an endpoint
-         * @description Needs `webhooks.manage`. Newest first, at most 30 days back. Time, status code and duration are those of the **last attempt only**; earlier attempts are counted in `attempts` and not kept. No record id, body or address. An endpoint you may not see answers 404.
+         * @description Needs `webhooks.manage`. Newest first, at most 30 days back. Time, status code and duration are those of the **last attempt only**; earlier attempts are counted in `attempts` and not kept. No record id, body or address. An endpoint you may not see answers 404. A service client does not see a delivery that was never sent when it has no right to view that type of record.
          */
         get: operations["listWebhookDeliveries"];
         put?: never;
