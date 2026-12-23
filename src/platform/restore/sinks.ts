@@ -5,10 +5,17 @@
 // invited again), service clients (their keys never leave) and WhatsApp connections (their secrets never leave): both
 // are connected again.
 import { audit } from '../audit/index.ts';
-import { sql } from '../db/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
 import { platformExportSources } from '../export/sources.ts';
 import { isUuid } from '../ids.ts';
-import { type NotRestoredReason, type RestoreSink, sourceOf, tableSink } from './core.ts';
+import {
+  type LoadCtx,
+  type NotRestoredReason,
+  type RestoreSink,
+  type RoleToCheck,
+  sourceOf,
+  tableSink,
+} from './core.ts';
 
 const src = (entity: string) => sourceOf(platformExportSources, entity);
 const LOCATION = 'platform.location';
@@ -33,12 +40,12 @@ function auditSink(): RestoreSink {
     erasedRefs: ['entity_id'],
     columns,
     async load(tx, rows, ctx) {
-      if (rows.length === 0) return { eligible: 0, inserted: 0, changed: [] };
+      if (rows.length === 0) return { eligible: 0, inserted: 0, present: 0, changed: [] };
       const picked = rows.map((row) => Object.fromEntries(columns.map((c) => [c, row[c] ?? null])));
       const id = ctx.move
         ? sql`md5(platform.current_tenant_id()::text || ':' || r.id::text)::uuid`
         : sql`r.id`;
-      const r = await sql<{ eligible: number; inserted: number }>`
+      const r = await sql<{ eligible: number; present: number; inserted: number }>`
         with r as (
           select * from jsonb_populate_recordset(null::platform.audit_log, ${JSON.stringify(picked)}::jsonb)
         ), ins as (
@@ -47,10 +54,11 @@ function auditSink(): RestoreSink {
           on conflict (id) do nothing
           returning 1
         )
-        select (select count(*) from r)::int as eligible, (select count(*) from ins)::int as inserted`.execute(
-        tx.db,
-      );
-      return { eligible: r.rows[0]?.eligible ?? 0, inserted: r.rows[0]?.inserted ?? 0, changed: [] };
+        select (select count(*) from r)::int as eligible,
+               (select count(*) from r where exists (select 1 from platform.audit_log h where h.id = ${id}))::int as present,
+               (select count(*) from ins)::int as inserted`.execute(tx.db);
+      const { eligible = 0, present = 0, inserted = 0 } = r.rows[0] ?? {};
+      return { eligible, present, inserted, changed: [] };
     },
   };
 }
@@ -81,7 +89,7 @@ function roleAssignmentSink(): RestoreSink {
     inPlaceOnly: true,
     columns,
     async load(tx, rows, ctx) {
-      if (rows.length === 0) return { eligible: 0, inserted: 0, changed: [] };
+      if (rows.length === 0) return { eligible: 0, inserted: 0, present: 0, changed: [] };
       const picked = rows.map((row) => Object.fromEntries(columns.map((c) => [c, row[c] ?? null])));
       // the audit rows about Memberships the export holds: any other one about a Membership was written after it
       const exportedAudit = (ctx.exportRows.get('audit_entries') ?? [])
@@ -89,6 +97,7 @@ function roleAssignmentSink(): RestoreSink {
         .map((a) => a.id as string);
       const r = await sql<{
         eligible: number;
+        present: number;
         inserted: {
           id: string;
           membership_id: string;
@@ -128,6 +137,7 @@ function roleAssignmentSink(): RestoreSink {
           returning id, membership_id, role_id, scope_type, location_id
         )
         select (select count(*) from ok)::int as eligible,
+               (select count(*) from present)::int as present,
                coalesce((select jsonb_agg(to_jsonb(ins)) from ins), '[]'::jsonb) as inserted,
                coalesce((select array_agg(ok.id::text order by ok.id) from ok
                           where ok.id not in (select id from present) and ok.id not in (select id from grantable)),
@@ -153,9 +163,113 @@ function roleAssignmentSink(): RestoreSink {
       return {
         eligible: (row?.eligible ?? 0) - held.length,
         inserted: inserted.length,
+        present: row?.present ?? 0,
         changed: [],
         ids: inserted.map((g) => g.id),
         held,
+      };
+    },
+  };
+}
+
+interface PermissionChange {
+  role_id: string;
+  permission: string;
+  /** some change since the export took it away */
+  taken: boolean;
+  /** the last change since the export took it away */
+  last_taken: boolean;
+}
+
+/**
+ * The changes of these roles' permissions that the export does not hold, so they were made after it (by audit id: no clock
+ * is compared). A move writes the export's audit rows under a derived id (auditSink), so those are not new either.
+ */
+async function permissionChangesSince(
+  tx: TenantTx,
+  roleIds: readonly string[],
+  ctx: LoadCtx,
+): Promise<Map<string, PermissionChange>> {
+  const exported = (ctx.exportRows.get('audit_entries') ?? [])
+    .filter((a) => a.action === 'role_permission.changed' && typeof a.id === 'string' && isUuid(a.id))
+    .map((a) => a.id as string);
+  const idHere = ctx.move
+    ? sql`md5(platform.current_tenant_id()::text || ':' || e.id::text)::uuid`
+    : sql`e.id`;
+  const r = await sql<PermissionChange>`
+    select l.entity_id::text as role_id, l.data ->> 'permission' as permission,
+           bool_or(l.data ->> 'granted' = 'false') as taken,
+           (array_agg(l.data ->> 'granted' order by l.at desc, l.id desc))[1] = 'false' as last_taken
+      from platform.audit_log l
+     where l.entity_type = 'role' and l.action = 'role_permission.changed'
+       and l.entity_id = any(${[...new Set(roleIds)]}::uuid[])
+       and not exists (select 1 from unnest(${exported}::uuid[]) as e(id) where l.id = ${idHere})
+     group by 1, 2`.execute(tx.db);
+  return new Map(r.rows.map((c) => [`${c.role_id} ${c.permission}`, c]));
+}
+
+/**
+ * A role's permissions (M11-13 review, M12-02h). Nobody's access is ever widened without a person:
+ *  - they are written only with a role THIS run inserts, in its transaction, so a role is there with its permissions or not
+ *    at all. A role that was in the target keeps exactly its live permissions;
+ *  - a permission taken away since the export does not come back, not even with a role that was lost afterwards;
+ *  - what a role lacks and no change since the export explains is listed by role, for a person to check: a load that stopped
+ *    before M12-02h, lost rows, or a change by hand in the database. Nothing can tell these apart.
+ */
+function rolePermissionSink(): RestoreSink {
+  const base = tableSink(src('role_permissions'), {
+    stage: 1,
+    requires: [{ column: 'role_id', table: 'iam.role' }],
+    onlyInto: { column: 'role_id', entity: 'roles' },
+  });
+  // one case for the uuid: the database writes lower case, the export file may not
+  const keyOf = (row: Record<string, unknown>) => `${String(row.role_id).toLowerCase()} ${row.permission}`;
+  return {
+    ...base,
+    async loadInto(tx, roleIds, ctx) {
+      const since = await permissionChangesSince(tx, roleIds, ctx);
+      const mayReturn = (ctx.exportRows.get(base.entity) ?? []).filter(
+        (row) => !since.get(keyOf(row))?.taken,
+      );
+      await base.loadInto?.(tx, roleIds, {
+        ...ctx,
+        exportRows: new Map(ctx.exportRows).set(base.entity, mayReturn),
+      });
+    },
+    async load(tx, rows, ctx) {
+      const loaded = await base.load(tx, rows, ctx);
+      if (loaded.eligible === loaded.inserted + loaded.present) return loaded;
+      const lacking = await sql<{ role_id: string; name: string; permission: string }>`
+        select o.id::text as role_id, o.name, r.permission
+          from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as r(role_id uuid, permission text)
+          join iam.role o on o.id = r.role_id
+         where not exists (select 1 from iam.role_permission p where p.role_id = r.role_id and p.permission = r.permission)
+         order by o.name, r.permission`.execute(tx.db);
+      const since = await permissionChangesSince(
+        tx,
+        lacking.rows.map((l) => l.role_id),
+        ctx,
+      );
+      const ours = new Set(ctx.inserted.get('roles') ?? []);
+      const roles = new Map<string, RoleToCheck>();
+      for (const l of lacking.rows) {
+        // a live role whose permission the clinic took away and left so: its own choice, nothing to check
+        if (!ours.has(l.role_id) && since.get(keyOf({ ...l }))?.last_taken) continue;
+        const role = roles.get(l.role_id) ?? { roleId: l.role_id, name: l.name, permissions: [] };
+        role.permissions.push(l.permission);
+        roles.set(l.role_id, role);
+      }
+      const list = [...roles.values()];
+      if (list.length === 0) return loaded;
+      return {
+        ...loaded,
+        attention: {
+          role_permissions_left_out: {
+            count: list.reduce((n, x) => n + x.permissions.length, 0),
+            ids: list.map((x) => x.roleId),
+            roles: list,
+          },
+        },
       };
     },
   };
@@ -196,13 +310,7 @@ export const platformRestoreSinks: readonly RestoreSink[] = [
   // a role whose name (or the one system role, "Tenant admin") already exists in the target stays the target's own; the
   // source role's permissions then have no role and are counted as missing references, never attached to another role
   tableSink(src('roles'), { stage: 0, skipAnyConflict: true }),
-  // a role's permissions go only into a role THIS restore inserted (M11-13 review): a role that exists in the target
-  // keeps exactly its live permissions, so a permission taken away since the export never comes back
-  tableSink(src('role_permissions'), {
-    stage: 1,
-    requires: [{ column: 'role_id', table: 'iam.role' }],
-    onlyInto: { column: 'role_id', entity: 'roles' },
-  }),
+  rolePermissionSink(),
   // M11-13: a role assignment names a Membership or a service client of the tenant: in place only (on a move the
   // source's people are invited again in the new tenant, and their roles assigned there); see roleAssignmentSink
   roleAssignmentSink(),

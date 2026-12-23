@@ -82,6 +82,8 @@ export type RestoreRefusal =
   | 'changed_meanwhile'
   /** a move loaded a row of a record the source erased while the move ran: the marker is not set (PADR-029) */
   | 'source_erased_during_move'
+  /** M12-02h: a wait for another command's lock, or a slow statement, reached the limit: nothing of that step was written */
+  | 'waited_too_long'
   /** M12-04: people were erased here, but the fingerprint key (or the version of it they were written with) is not configured, so their numbers cannot be recognised */
   | 'fingerprint_key_missing'
   /** M12-04: the configured key is not the one that wrote these fingerprints (or nothing can prove that it is) */
@@ -113,8 +115,13 @@ export class RestoreRefused extends Error {
 export interface LoadResult {
   /** rows whose references all exist in the target */
   eligible: number;
-  /** rows actually inserted (the rest of the eligible ones were already there) */
+  /** rows actually inserted */
   inserted: number;
+  /**
+   * M12-02h: rows whose own key was in the target before this run, looked up and never worked out. The eligible rows that
+   * are neither inserted nor present were left out: something in the target stands against them.
+   */
+  present: number;
   /** id and version of each inserted row, for the change feed (sinks with a `feed` entity type only) */
   changed: { id: string; version: number }[];
   /** ids of the rows actually inserted, for entities keyed by `id` (a later sink may load only into these) */
@@ -134,6 +141,18 @@ export interface RestoreAttention {
   ids: string[];
   /** waiting_runs_ended only: every one of those runs, the earliest due first; never cut */
   runs?: EndedRun[];
+  /** role_permissions_left_out only: the roles, and what each does not have */
+  roles?: RoleToCheck[];
+}
+
+/**
+ * M12-02h: a role that lacks permissions the export gives it. `name` was typed by the clinic: for the operator's screen
+ * only, never for the audit data or a log.
+ */
+export interface RoleToCheck {
+  roleId: string;
+  name: string;
+  permissions: string[];
 }
 
 /** An automation run that was waiting in the export and does not go on: stored as ended, or left out. Ids, codes and times only. */
@@ -221,6 +240,13 @@ export interface RestoreSink {
   /** M12-02a: whether the tenant has a row of this entity; only for a clinic's records, never for its set-up */
   hasAny?(tx: TenantTx): Promise<boolean>;
   /**
+   * M12-02h: these rows are written only together with the row of `entity` they name in `column`, in ITS transaction, and
+   * only when this run inserted that row (a role's permissions). `loadInto` writes them for the rows just inserted; `load`
+   * then writes nothing and only counts. So a load that stops never leaves the one without the other.
+   */
+  into?: { column: string; entity: string };
+  loadInto?(tx: TenantTx, parentIds: readonly string[], ctx: LoadCtx): Promise<void>;
+  /**
    * M12-04: whether one of these rows is sure to be refused by the database, because a row with another id has its name or
    * code already. Only for set-up a new tenant can have; asked before the load closes or writes anything.
    */
@@ -238,6 +264,8 @@ export interface RestoreSink {
   load(tx: TenantTx, rows: readonly Record<string, unknown>[], ctx: LoadCtx): Promise<LoadResult>;
 }
 
+/** rows of one statement of `loadInto` */
+const INTO_ROWS = 500;
 const IDENT = /^[a-z][a-z0-9_]{0,62}$/;
 const TABLE = /^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$/;
 
@@ -262,7 +290,7 @@ export function tableSink(
     feed?: FeedEntityType;
     /**
      * Configuration with a natural unique key besides the id (a role's name, the one system role): a row that collides
-     * with a live one under ANY unique key is left out (counted as already present) instead of refusing the run; the
+     * with a live one under ANY unique key is left out (and counted so) instead of refusing the run; the
      * rows that reference it are then left out as missing references. Never for records.
      */
     skipAnyConflict?: boolean;
@@ -280,9 +308,10 @@ export function tableSink(
     /** M12-03: a further condition on the row (`r`); a row that does not meet it counts as a missing reference */
     where?: RawBuilder<boolean>;
     /**
-     * M11-13 review: rows are inserted only when `column` names a row of `entity` that THIS run inserted. A row naming
-     * a row that was already live is left alone (counted as already present): a role's permissions are added only to a
-     * role the restore itself put back, never to a role that exists in the target (that would widen a live role).
+     * M11-13 review: rows are inserted only when `column` names a row of `entity` that THIS run inserted, in the same
+     * transaction (M12-02h; see RestoreSink.into). A row naming a row that was already live is left out: a role's
+     * permissions are added only to a role the restore itself put back, never to a role that exists in the target (that
+     * would widen a live role).
      */
     onlyInto?: { column: string; entity: string };
     /** M11-13 re-audit: see ErasedVia */
@@ -340,6 +369,90 @@ export function tableSink(
     ? sql`jsonb_build_object('id', ins.id, 'version', ${columns.includes('version') ? sql`ins.version` : sql`1`})`
     : sql`null::jsonb`;
   const into = opts.onlyInto;
+  /** whether the target holds a row with the key of `ok` (as it was when the statement began) */
+  const isHere = sql<boolean>`exists (select 1 from ${sql.table(table)} h where ${sql.join(
+    key.map((k) => sql`${sql.ref(`h.${k.column}`)} = ${sql.ref(`ok.${k.column}`)}`),
+    sql` and `,
+  )})`;
+  // only the allow-listed columns of each row; tenant_id is never among them (tableSource refuses it)
+  const pick = (rows: readonly Record<string, unknown>[], move: boolean): string => {
+    const cleared = new Set(move ? clearOnMove : []);
+    return JSON.stringify(
+      rows.map((row) =>
+        Object.fromEntries(columns.map((c) => [c, cleared.has(c) ? null : (row[c] ?? null)])),
+      ),
+    );
+  };
+  const okRows = (picked: string) => sql`
+    r as (
+      select ${fromR} from jsonb_populate_recordset(null::${sql.table(table)}, ${picked}::jsonb) as r
+    ), ok as (
+      select * from r ${where}
+    )`;
+
+  const write = async (
+    tx: TenantTx,
+    rows: readonly Record<string, unknown>[],
+    ctx: LoadCtx,
+  ): Promise<LoadResult> => {
+    const r = await sql<{
+      eligible: number;
+      present: number;
+      inserted: number;
+      changed: { id: string; version: number }[];
+    }>`
+      with ${okRows(pick(rows, ctx.move))}, ins as (
+        insert into ${sql.table(table)} as ins (${list})
+        select ${list} from ok
+        on conflict ${opts.skipAnyConflict ? sql`` : sql`(${conflict})`} do nothing
+        returning ${returning} as change
+      )
+      select (select count(*) from ok)::int as eligible,
+             (select count(*) from ok where ${isHere})::int as present,
+             (select count(*) from ins)::int as inserted,
+             coalesce((select jsonb_agg(change) from ins where change is not null), '[]'::jsonb) as changed`.execute(
+      tx.db,
+    );
+    const row = r.rows[0];
+    const changed = (row?.changed ?? []).map((c) => ({ id: c.id, version: Number(c.version) }));
+    return {
+      eligible: row?.eligible ?? 0,
+      inserted: row?.inserted ?? 0,
+      present: row?.present ?? 0,
+      changed: opts.feed ? changed : [],
+      ...(idKeyed ? { ids: changed.map((c) => c.id) } : {}),
+    };
+  };
+
+  const writerFor =
+    (column: string): NonNullable<RestoreSink['loadInto']> =>
+    async (tx, parentIds, ctx) => {
+      // `inserted` ids come from the database (lower case); the file may write the same uuid in another case
+      const ours = new Set(parentIds.map((id) => id.toLowerCase()));
+      const rows = (ctx.exportRows.get(source.entity) ?? []).filter((row) =>
+        ours.has(String(row[column]).toLowerCase()),
+      );
+      for (let i = 0; i < rows.length; i += INTO_ROWS) await write(tx, rows.slice(i, i + INTO_ROWS), ctx);
+    };
+
+  /** The rows of an `into` entity: written with their parent before this; here they are only counted. */
+  const count = async (
+    tx: TenantTx,
+    rows: readonly Record<string, unknown>[],
+    ctx: LoadCtx,
+    by: { column: string; entity: string },
+  ): Promise<LoadResult> => {
+    const parents = [...(ctx.inserted.get(by.entity) ?? [])];
+    const r = await sql<{ eligible: number; present: number; inserted: number }>`
+      with ${okRows(pick(rows, ctx.move))}, seen as (
+        select ${isHere} as here, ${sql.ref(`ok.${by.column}`)} = any(${parents}::uuid[]) as ours from ok
+      )
+      select count(*)::int as eligible,
+             (count(*) filter (where here and not ours))::int as present,
+             (count(*) filter (where here and ours))::int as inserted from seen`.execute(tx.db);
+    const { eligible = 0, present = 0, inserted = 0 } = r.rows[0] ?? {};
+    return { eligible, present, inserted, changed: [] };
+  };
   const uniqueBy = opts.uniqueBy ?? [];
 
   return {
@@ -375,40 +488,11 @@ export function tableSink(
     ...(opts.inPlaceOnly ? { inPlaceOnly: true } : {}),
     ...(opts.moveReason ? { moveReason: opts.moveReason } : {}),
     ...(opts.erasedVia ? { erasedVia: opts.erasedVia } : {}),
+    ...(into ? { into, loadInto: writerFor(into.column) } : {}),
     columns,
     async load(tx, rows, ctx) {
-      if (rows.length === 0) return { eligible: 0, inserted: 0, changed: [] };
-      const intoIds = into ? [...(ctx.inserted.get(into.entity) ?? [])] : [];
-      const target = into ? sql`where ${sql.ref(`ok.${into.column}`)} = any(${intoIds}::uuid[])` : sql``;
-      // only the allow-listed columns of each row; tenant_id is never among them (tableSource refuses it)
-      const cleared = new Set(ctx.move ? clearOnMove : []);
-      const picked = rows.map((row) =>
-        Object.fromEntries(columns.map((c) => [c, cleared.has(c) ? null : (row[c] ?? null)])),
-      );
-      const r = await sql<{ eligible: number; inserted: number; changed: { id: string; version: number }[] }>`
-        with r as (
-          select ${fromR} from jsonb_populate_recordset(null::${sql.table(table)}, ${JSON.stringify(picked)}::jsonb) as r
-        ), ok as (
-          select * from r ${where}
-        ), ins as (
-          insert into ${sql.table(table)} as ins (${list})
-          select ${list} from ok ${target}
-          on conflict ${opts.skipAnyConflict ? sql`` : sql`(${conflict})`} do nothing
-          returning ${returning} as change
-        )
-        select (select count(*) from ok)::int as eligible,
-               (select count(*) from ins)::int as inserted,
-               coalesce((select jsonb_agg(change) from ins where change is not null), '[]'::jsonb) as changed`.execute(
-        tx.db,
-      );
-      const row = r.rows[0];
-      const changed = (row?.changed ?? []).map((c) => ({ id: c.id, version: Number(c.version) }));
-      return {
-        eligible: row?.eligible ?? 0,
-        inserted: row?.inserted ?? 0,
-        changed: opts.feed ? changed : [],
-        ...(idKeyed ? { ids: changed.map((c) => c.id) } : {}),
-      };
+      if (rows.length === 0) return { eligible: 0, inserted: 0, present: 0, changed: [] };
+      return into ? count(tx, rows, ctx, into) : write(tx, rows, ctx);
     },
   };
 }
@@ -420,12 +504,42 @@ export function sourceOf(sources: readonly ExportSource[], entity: string): Expo
   return s;
 }
 
+/** One entry per role: its permissions can come in two batches. */
+export function mergeRoles(roles: readonly RoleToCheck[]): RoleToCheck[] {
+  const byId = new Map<string, RoleToCheck>();
+  for (const r of roles) {
+    const so = byId.get(r.roleId);
+    byId.set(r.roleId, so ? { ...so, permissions: [...so.permissions, ...r.permissions] } : r);
+  }
+  return [...byId.values()];
+}
+
 /** Every entity code once; sinks in load order (stage, then entity code). */
 export function checkSinks(sinks: readonly RestoreSink[]): RestoreSink[] {
   const seen = new Set<string>();
   for (const s of sinks) {
     if (seen.has(s.entity)) throw new Error(`restore entity ${s.entity} declared twice`);
     seen.add(s.entity);
+  }
+  for (const s of sinks) {
+    if (!s.into) continue;
+    const parent = sinks.find((x) => x.entity === s.into?.entity);
+    if (!parent || parent.stage >= s.stage || !s.loadInto)
+      throw new Error(`restore entity ${s.entity}: ${s.into.entity} must load before it`);
+    // `loadInto` runs in the parent's batch, which knows nothing of these: they would be skipped in silence, and a row of
+    // an erased person would come back (`owners`) or be written before what it needs (`before`)
+    if (
+      s.erasedRefs.length > 0 ||
+      s.erasedVia ||
+      s.owners ||
+      s.before ||
+      s.selfRef ||
+      s.feed ||
+      s.inPlaceOnly
+    )
+      throw new Error(
+        `restore entity ${s.entity}: loaded with its parent, so it has no check, preparation, order or feed of its own`,
+      );
   }
   return [...sinks].sort((a, b) =>
     a.stage !== b.stage ? a.stage - b.stage : a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0,

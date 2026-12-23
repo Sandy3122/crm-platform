@@ -178,7 +178,7 @@ const mergeSink: RestoreSink = {
       }
       round.push(r);
     }
-    const total: LoadResult = { eligible: 0, inserted: 0, changed: [], ids: [] };
+    const total: LoadResult = { eligible: 0, inserted: 0, present: 0, changed: [], ids: [] };
     for (const round of rounds) {
       const open = { status: 'proposed', decided_by: null, decided_at: null, moved: null, version: 1 };
       const loaded = await merges.load(
@@ -197,6 +197,7 @@ const mergeSink: RestoreSink = {
       const closedIds = new Set(done.map((r) => r.id));
       total.eligible += loaded.eligible;
       total.inserted += loaded.inserted;
+      total.present += loaded.present;
       total.changed.push(...loaded.changed.map((c) => (closedIds.has(c.id) ? { ...c, version: 2 } : c)));
       total.ids?.push(...ids);
     }

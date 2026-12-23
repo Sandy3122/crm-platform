@@ -28,27 +28,17 @@ import {
   registerRestoreRebuildKinds,
   registerTenantExport,
 } from '../src/app/tenant-export.ts';
-import { createCompany, linkContact } from '../src/modules/company/index.ts';
-import {
-  addContactPoint,
-  type ContactCtx,
-  contactErasureKind,
-  createContact,
-  eraseContact,
-  recordConsent,
-} from '../src/modules/contact/index.ts';
+import { contactErasureKind, createContact, eraseContact } from '../src/modules/contact/index.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { bindLocation, createConnection } from '../src/modules/integration/connections.ts';
 import { createUniteSyncApplier } from '../src/modules/integration/index.ts';
 import { audit } from '../src/platform/audit/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
-import type { TenantTx } from '../src/platform/db/index.ts';
-import { type ExportManifest, requestExport } from '../src/platform/export/index.ts';
-import { createFieldDefinition } from '../src/platform/fields/index.ts';
+import type { ExportManifest } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember, type IdentityKeys, removeMembership } from '../src/platform/identity/index.ts';
 import { isUuid, uuidv7 } from '../src/platform/ids.ts';
-import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
+import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
   applyDataMigration,
   callListLines,
@@ -68,14 +58,12 @@ import {
   unitePollKind,
   uniteWatchKind,
 } from '../src/platform/unite/index.ts';
-import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
+import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
 
-type Tenant = Awaited<ReturnType<typeof makeTenant>>;
-const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
 const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view', 'conversations.view'];
 /** the work kinds a restore may queue: the feed sequencer and the derived-data rebuilds, nothing else */
 const ALLOWED_KINDS = ['platform.feed_sequence', ...new Set(RESTORE_REBUILDS.flatMap((r) => [...r.kinds]))];
@@ -156,6 +144,7 @@ beforeAll(async () => {
   await wipe.query('set session_replication_role = replica');
   dir = mkdtempSync(join(tmpdir(), 'crm-restore-full-test-'));
   files = createFiles({ dir, encryptionKey: randomBytes(32) });
+  Object.assign(rig, { t, root, files });
   registerTenantExport(registry, { db: t.db, clock, files });
   registerRestoreRebuildKinds(registry);
   registry.register(contactErasureKind(t.db)); // eraseContact queues its follow-up as work
@@ -183,286 +172,14 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-// ---- the world: one tenant with every exportable entity type ------------------------------------------------------------
-interface World {
-  tenant: Tenant;
-  tenantId: string;
-  tag: string;
-  membershipId: string;
-  contactIds: string[];
-  companyIds: string[];
-  fieldId: string;
-  conversationId: string;
-  taskId: string;
-  bookingId: string;
-  windowId: string;
-}
-
-const ctxOf = (tx: TenantTx): ContactCtx => ({
-  tx,
-  clock,
-  registry,
-  actor: { actorType: 'system', actorId: null, correlationId: uuidv7() },
-  origin: 'user',
-});
-
-async function world(label: string): Promise<World> {
-  const tag = randomBytes(4).toString('hex');
-  const tenant = await makeTenant(t.db, `Restore full ${label} ${tag}`, 'AE');
-  const tenantId = tenant.tenantId;
-  const loc = tenant.locationIds[0] as string;
-  const member = await addStaffMember(t.db, keys, {
-    tenantId,
-    email: `restore-full-${label}-${++seq}@example.invalid`,
-  });
-  await grantPermissions(t.db, tenantId, { kind: 'membership', id: member.membershipId }, FULL);
-  const contactIds: string[] = [];
-  const companyIds: string[] = [];
-  let fieldId = '';
-  await t.db.withTenant(tenantId, async (tx) => {
-    const c = ctxOf(tx);
-    fieldId = (
-      await createFieldDefinition(
-        tx,
-        clock,
-        catalogue,
-        { actorType: 'system', actorId: null, correlationId: uuidv7() },
-        {
-          entityType: 'contact',
-          key: `tier_${tag}`,
-          label: 'Tier',
-          type: 'text',
-          permission: null,
-          filterable: true,
-        },
-      )
-    ).id;
-    for (let i = 0; i < 4; i++) {
-      const contact = await createContact(c, {
-        name: `Quillfeather ${tag} Person ${i}`,
-        locationId: loc,
-      });
-      contactIds.push(contact.id);
-      const point = await addContactPoint(c, contact.id, {
-        kind: 'phone',
-        value: `+97150778${String(1000 + ++seq * 4 + i).slice(-4)}`,
-      });
-      await recordConsent(c, {
-        contactPointId: point.id,
-        contactId: contact.id,
-        channel: 'whatsapp',
-        purpose: 'marketing',
-        kind: 'opt_in',
-        source: 'form',
-      });
-    }
-    const co = await createCompany(c, { name: `Nightjar ${tag} Supplies` });
-    companyIds.push(co.id);
-    await linkContact(c, co.id, contactIds[0] as string, 'employee');
-  });
-  // custom values on three contacts, written as stored (the field index rows are derived data)
-  await root.query(
-    `update contact.contact set custom_values = jsonb_build_object($2::text, 'gold') where tenant_id = $1 and id = any($3)`,
-    [tenantId, fieldId, contactIds.slice(0, 3)],
-  );
-
-  // the Lead configuration, referrer, two Leads (one lost by inactivity), a stage change; product, Deal, party; Task;
-  // Conversation; booking setup, a Booking, its Resource link and an attendee; a Unite connection with its sweep window
-  const id = () => uuidv7();
-  const [stOpen, stLost, lost, source, ref, inqOpen, inqLost, change, product, deal, party, task, conv] = [
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-  ];
-  const [service, resource, booking, bres, attendee, conn, windowId] = [
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-    id(),
-  ];
-  const at = clock.now();
-  const q = (text: string, args: unknown[]) => root.query(text, [tenantId, ...args]);
-  await q(
-    `insert into inquiry.stage (tenant_id, id, key, label, category, position, is_initial, is_inactivity_target, created_at, updated_at)
-     values ($1, $2, 'new_enquiry', 'New', 'open', 0, true, false, $4, $4), ($1, $3, 'gone_quiet', 'Gone quiet', 'lost', 1, false, true, $4, $4)`,
-    [stOpen, stLost, at],
-  );
-  await q(
-    `insert into inquiry.lost_reason (tenant_id, id, key, label, created_at) values ($1, $2, 'too_far', 'Too far', $3)`,
-    [lost, at],
-  );
-  await q(
-    `insert into inquiry.source (tenant_id, id, key, label, category, created_at) values ($1, $2, 'site_form', 'Site form', 'website', $3)`,
-    [source, at],
-  );
-  await q(
-    `insert into inquiry.referrer (tenant_id, id, contact_id, status, created_at) values ($1, $2, $3, 'active', $4)`,
-    [ref, contactIds[3], at],
-  );
-  await q(
-    `insert into inquiry.inquiry (tenant_id, id, contact_id, location_id, stage_id, outcome, assignee_membership_id, patient_kind, referrer_id, last_activity_at, custom_values, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, 'open', $6, 'new', $7, $8, '{}', $8, $8)`,
-    [inqOpen, contactIds[0], loc, stOpen, member.membershipId, ref, at],
-  );
-  await q(
-    `insert into inquiry.inquiry (tenant_id, id, contact_id, location_id, stage_id, outcome, closed_at, outcome_reason, outcome_rule_version, outcome_rule_value, patient_kind, last_activity_at, custom_values, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, 'lost', $6, 'inactivity', 1, 30, 'existing', $6, '{}', $6, $6)`,
-    [inqLost, contactIds[1], loc, stLost, at],
-  );
-  await q(
-    `insert into inquiry.stage_change (tenant_id, id, inquiry_id, from_stage_id, to_stage_id, outcome, origin, membership_id, changed_at)
-     values ($1, $2, $3, $4, $5, 'open', 'user', $6, $7)`,
-    [change, inqOpen, stOpen, stOpen, member.membershipId, at],
-  );
-  await q(
-    `insert into deal.product (tenant_id, id, name, sku, price_minor, currency, created_at, updated_at) values ($1, $2, 'Aligners', $3, 900000, 'AED', $4, $4)`,
-    [product, `sku-${tag}`, at],
-  );
-  await q(
-    `insert into deal.deal (tenant_id, id, inquiry_id, primary_contact_id, location_id, product_id, amount_minor, currency, outcome, custom_values, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6, 900000, 'AED', 'open', '{}', $7, $7)`,
-    [deal, inqOpen, contactIds[0], loc, product, at],
-  );
-  await q(
-    `insert into deal.deal_party (tenant_id, id, deal_id, company_id, role, visibility, created_at) values ($1, $2, $3, $4, 'payer', 'none', $5)`,
-    [party, deal, companyIds[0], at],
-  );
-  await q(
-    `insert into platform.booking_service (tenant_id, id, name, duration_minutes, created_at, updated_at) values ($1, $2, 'Check-up', 30, $3, $3)`,
-    [service, at],
-  );
-  await q(
-    `insert into platform.bookable_resource (tenant_id, id, location_id, name, membership_id, created_at, updated_at) values ($1, $2, $3, 'Chair one', $4, $5, $5)`,
-    [resource, loc, member.membershipId, at],
-  );
-  await q(
-    `insert into platform.booking (tenant_id, id, location_id, service_id, starts_at, ends_at, capacity, status, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6, 1, 'booked', $7, $7)`,
-    [booking, loc, service, new Date(at.getTime() - 86_400_000), new Date(at.getTime() - 84_600_000), at],
-  );
-  await q(
-    `insert into platform.booking_resource (tenant_id, id, booking_id, resource_id) values ($1, $2, $3, $4)`,
-    [bres, booking, resource],
-  );
-  await q(
-    `insert into platform.booking_attendee (tenant_id, id, booking_id, contact_id, status, attended_at, created_at, updated_at)
-     values ($1, $2, $3, $4, 'attended', $5, $5, $5)`,
-    [attendee, booking, contactIds[0], at],
-  );
-  await q(
-    `insert into task.task (tenant_id, id, location_id, contact_id, inquiry_id, assignee_membership_id, due_at, state, type_code, title, origin, booking_id, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6, $7, 'open', 'call_back', 'Call back', 'user', $8, $7, $7)`,
-    [task, loc, contactIds[0], inqOpen, member.membershipId, at, booking],
-  );
-  await q(
-    `insert into conversation.conversation (tenant_id, id, channel, contact_id, identity_state, location_id, inquiry_id, status, created_at, updated_at)
-     values ($1, $2, 'whatsapp', $3, 'resolved', $4, $5, 'open', $6, $6)`,
-    [conv, contactIds[0], loc, inqOpen, at],
-  );
-  await q(
-    `insert into platform.unite_connection (tenant_id, id, name, credential_ref) values ($1, $2, 'Unite test', 'secret-ref-test')`,
-    [conn],
-  );
-  await q(
-    `insert into platform.unite_window_state (tenant_id, id, unite_connection_id, location_id, window_kind, next_due_at)
-     values ($1, $2, $3, $4, 'sweep', $5)`,
-    [windowId, conn, loc, new Date(at.getTime() + 7 * 86_400_000)],
-  );
-  // a few audit rows of the tenant's history (ids and codes only)
-  for (const action of ['contact.created', 'inquiry.created', 'deal.created'])
-    await q(
-      `insert into platform.audit_log (tenant_id, at, actor_type, actor_id, action, entity_type, entity_id, correlation_id, data)
-       values ($1, $2, 'membership', $3, $4, 'contact', $5, $6, '{"n": 1}')`,
-      [at, member.membershipId, action, contactIds[0], uuidv7()],
-    );
-  return {
-    tenant,
-    tenantId,
-    tag,
-    membershipId: member.membershipId,
-    contactIds,
-    companyIds,
-    fieldId,
-    conversationId: conv,
-    taskId: task,
-    bookingId: booking,
-    windowId,
-  };
-}
-
-/** a new tenant with only its own admin member, put into maintenance (the move's target) */
-async function emptyTarget(label: string): Promise<{ tenantId: string; membershipId: string }> {
-  const tenant = await makeTenant(
-    t.db,
-    `Restore full target ${label} ${randomBytes(3).toString('hex')}`,
-    'AE',
-  );
-  // its first admin, and nobody else: a move refuses a tenant with a second person (M12-02a)
-  const membershipId = tenant.adminMembershipId as string;
-  await grantPermissions(t.db, tenant.tenantId, { kind: 'membership', id: membershipId }, FULL);
-  return { tenantId: tenant.tenantId, membershipId };
-}
+/** the clinic, its export, its states and the worker (test/support/restore-world.ts) */
+const rig = {} as RestoreRig;
+const { world, ctxOf, emptyTarget, maintenance, normal, takeExport, drain, resignManifest } = restoreWorlds(
+  rig,
+  { clock, registry, catalogue, keys, permissions: FULL },
+);
 
 // ---- states, worker, export, counters -----------------------------------------------------------------------------------
-const maintenance = (tenantId: string) =>
-  root.query(
-    "update platform.tenant set state = 'active', mode = 'maintenance', maintenance_since = $1, state_changed_at = $1 where id = $2",
-    [clock.now(), tenantId],
-  );
-const normal = (tenantId: string) =>
-  root.query(
-    "update platform.tenant set state = 'active', mode = 'normal', maintenance_since = null, state_changed_at = $1 where id = $2",
-    [clock.now(), tenantId],
-  );
-
-async function drain(): Promise<void> {
-  for (let i = 0; i < 60; i++) {
-    const rounds = await Promise.all(
-      POOLS.map((pool) =>
-        new WorkerPool(t.db, registry, clock, {
-          pool,
-          workerId: `restore-full-${pool}`,
-          concurrency: 4,
-          holdsPermission: (tx, membershipId, permission, locationId) =>
-            createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }).can(
-              permission,
-              locationId ?? undefined,
-            ),
-        }).runOnce(),
-      ),
-    );
-    if (rounds.every((r) => r.length === 0)) return;
-  }
-  throw new Error('queue did not drain');
-}
-
-async function takeExport(w: { tenantId: string; membershipId: string }): Promise<{
-  id: string;
-  manifest: ExportManifest;
-}> {
-  const { id } = await t.db.withTenant(w.tenantId, (tx) =>
-    requestExport(tx, { registry, clock }, { membershipId: w.membershipId, correlationId: uuidv7() }),
-  );
-  await drain();
-  const row = (
-    await root.query('select state, error_code, manifest from platform.tenant_export where id = $1', [id])
-  ).rows[0] as { state: string; error_code: string | null; manifest: ExportManifest };
-  expect({ state: row.state, error: row.error_code }).toEqual({ state: 'done', error: null });
-  return { id, manifest: row.manifest };
-}
 const rowsIn = (m: ExportManifest, entity: string): number =>
   m.files.find((f) => f.entity === entity)?.rows ?? 0;
 const shaOf = (m: ExportManifest, entity: string): string | undefined =>
@@ -510,22 +227,6 @@ const workKinds = async (tenantId: string): Promise<string[]> =>
 
 async function move(s: { tenantId: string }, exportId: string, targetId: string): Promise<RestoreReport> {
   return moveTenant(deps(), { fromTenantId: s.tenantId, exportId, toTenantId: targetId, confirm: true });
-}
-
-/** rewrites the export's manifest (file and row alike) with `change`, so the checksum checks still pass */
-async function resignManifest(
-  tenantId: string,
-  exportId: string,
-  change: (m: ExportManifest) => ExportManifest,
-): Promise<void> {
-  const key = await exportFileKey(files, tenantId, exportId, 'manifest.json');
-  const m = change(JSON.parse((await files.get(tenantId, key)).toString('utf8')) as ExportManifest);
-  await files.delete(tenantId, key);
-  await files.put(tenantId, key, Buffer.from(JSON.stringify(m)));
-  await root.query('update platform.tenant_export set manifest = $2::jsonb where id = $1', [
-    exportId,
-    JSON.stringify(m),
-  ]);
 }
 
 // ====================================================================================================================
@@ -649,6 +350,7 @@ describe('criterion 2 / A5 (1): restore and migration origins', () => {
       since: schema,
       entity: 'contacts',
       feed: 'contact',
+      reads: [],
       async apply(tx, ids) {
         const r = await tx.db
           .updateTable('contact.contact')
@@ -697,6 +399,7 @@ describe('criterion 2 / A5 (1): restore and migration origins', () => {
       since: 1,
       entity: 'contacts',
       feed: 'contact',
+      reads: [],
       async apply(tx, ids) {
         const first = [...ids].sort()[0] as string;
         const r = await tx.db

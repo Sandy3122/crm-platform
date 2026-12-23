@@ -41,14 +41,19 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - `work_in_flight`: a worker still held a message or reminder of the old clinic. Run the same command again after a few
   minutes; when a worker died, after about 20 minutes. The clock of the machine you work on must be right.
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
-- **After any run that stopped before "Done", check the custom roles by hand**, also when the next run says "Done". If the first run
-  stopped after it had loaded the roles, the next one does not add their permissions and still counts them as already present.
-  Before you reopen, compare every custom role's permissions with the export (or with the clinic's administrator) and add what is
-  missing. If the export came from an older version of the system, ask a developer first: its data steps have the same gap. Needed until M12-02h is done.
+- `waited_too_long`: another command was working on this clinic, or the database was slow. Nothing of the step that waited was
+  written; earlier steps may already be done (for a move: the old clinic may already be closed). Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.
+- Each line of the output counts the records: `loaded`, `already there` (from before this run), `left out` (something in the clinic stands against
+  it: a permission of a role that was there, a name another record has) and `missing a reference`.
+- **A list of roles with permissions the export gives them and they do not have here:** nothing was added, so nobody got more access. Before you
+  reopen, go through each role with the clinic's administrator and add only what is really missing. A permission the clinic took away after the
+  export is not on the list when the role was still there. The `CHECK` list holds role ids and
+  permission codes. The names of these roles come at the very end, under `ON YOUR SCREEN ONLY, NOT FOR THE TICKET`: do not copy that part.
 - The output also names what is never restored (people are invited again, connections connected again) and role
   assignments an administrator must review.
 - **Workflows** come back with the state they had. Runs that were waiting do not go on. Each list that begins with `CHECK` needs a person.
-  Copy these lists into the ticket: they hold ids and times only, and the same command run again prints them again.
+  Copy the `CHECK` lists into the ticket: they hold ids, codes and times, never a name. Leave out the last part of the
+  output, `ON YOUR SCREEN ONLY, NOT FOR THE TICKET`. The same command run again prints them again.
   - runs that were ended: record, workflow, step and when that step was due. What comes after that step (a reminder, a recall in some
     months, a follow-up Task) will not happen by itself. **The clinic goes through this whole list before you reopen** (step 4), `ALREADY DUE`
     and `due time not known` first, and does by hand, or notes for later, what is still needed.
@@ -138,8 +143,7 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
   Only when that is not possible (the export is gone or damaged, or another export was loaded instead), and nobody is still running it, give
   the stopped run up. The refusal prints its `--run`. Try it without `--confirm` first:
   `npm run ops:restore-tenant -- abandon-restore --tenant <id> --run <run> --operator <you> --ticket <OPS-1234> --confirm`.
-  What it loaded stays, so load a good export after it if you have one. Check the custom roles by hand (M12-02h, section 2):
-  a run that stopped can leave them without permissions. Then run `read-unite`: every earlier read no longer counts.
+  What it loaded stays, so load a good export after it if you have one. Then run `read-unite`: every earlier read no longer counts.
   The first load of a **move** cannot be given up: run the move again, or cancel it.
 - It covers visits from 30 days ago to 365 days ahead. Visits later than that stay on the call list only.
 - `fingerprint_key_missing` and `fingerprint_key_wrong`: as for the load (step 2), for this clinic or, after a move, the old one. Unite was not asked.
@@ -179,7 +183,7 @@ cut off.
 4. The clinic confirms in the ticket that every booking on the list was handled.
 
 If the run stopped half way, or the list was lost, run the same command with `--confirm` again while the tenant is in
-maintenance. It loads nothing twice and the list is complete again. Check the custom roles by hand (section 2). The `PUT BACK` marks show only what the last run put
+maintenance. It loads nothing twice and the list is complete again. The `PUT BACK` marks show only what the last run put
 back, so after a second run treat **every** booking on the list as one without a reminder.
 
 A reminder that fell due during maintenance can go out late or not at all: another reason to check the next day's visits

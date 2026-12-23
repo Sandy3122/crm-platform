@@ -1,5 +1,7 @@
-// What a restore or move loaded that a person must check (M12-03), in plain words, for the operator's screen and the ticket.
-// Ids, codes and times only. The whole list, never cut.
+// What a restore or move loaded that a person must check (M12-03), in plain words. The whole list, never cut.
+//  - checkLines: for the operator's screen AND the ticket. Ids, codes and times only, never a name.
+//  - screenOnlyLines (M12-02h): the names behind role ids, typed by the clinic. For the operator's screen only: never in
+//    the ticket, the audit data or a log. The command prints them last, apart from the lists that are copied.
 import type { RestoreAttention } from './core.ts';
 
 const WHAT: Readonly<Record<string, string>> = {
@@ -11,6 +13,8 @@ const WHAT: Readonly<Record<string, string>> = {
     'standard messages loaded switched OFF, because a Location or the workflow behind it is missing or not active',
   notification_type_without_template:
     'standard messages that are ON but have no approved template here: they send nothing until the template is there',
+  role_permissions_left_out:
+    'permissions the export gives a role and the role does not have here. Nothing was added, so nobody got more access. Compare each role with the clinic and add what is really missing',
   task_overdue_not_raised:
     'Tasks already overdue at the load: no alert and no workflow starts for them here. An alert may already have gone out before (in a move: in the old clinic). Somebody must look at each one',
   messages_not_sent:
@@ -41,7 +45,21 @@ export function checkLines(attention: Readonly<Record<string, RestoreAttention>>
               `${r.dueAt ? r.dueAt.toISOString() : 'due time not known'}${r.alreadyDue ? '  ALREADY DUE' : ''}${r.recordMissing ? '  record not restored' : ''}`,
           ),
         ]
-      : a.ids.map((id) => `  ${id}`);
+      : a.roles
+        ? a.roles.map((r) => `  role ${r.roleId}: ${r.permissions.join(', ')}`)
+        : a.ids.map((id) => `  ${id}`);
     return [head, ...list, `  end of this list: ${a.count}`];
   });
+}
+
+export function screenOnlyLines(attention: Readonly<Record<string, RestoreAttention>>): string[] {
+  const roles = Object.values(attention).flatMap((a) => a.roles ?? []);
+  if (roles.length === 0) return [];
+  return [
+    '',
+    'ON YOUR SCREEN ONLY, NOT FOR THE TICKET: the names of the roles in the CHECK list',
+    // quoted and escaped: a name is the clinic's own text and must not control the terminal
+    ...roles.map((r) => `  role ${r.roleId} = ${JSON.stringify(r.name)}`),
+    'END OF THE PART THAT IS NOT FOR THE TICKET',
+  ];
 }

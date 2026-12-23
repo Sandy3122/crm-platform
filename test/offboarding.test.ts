@@ -57,6 +57,7 @@ import {
   type OffboardingRefusal,
   requestOffboarding,
 } from '../src/platform/tenancy/offboarding.ts';
+import { removeUnusedIdentities } from '../src/platform/tenancy/unused-identities.ts';
 import { claim, enqueue, WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { MARKET_AE, MARKET_IN, seedDemo } from '../tools/dev/seed.ts';
 import {
@@ -950,13 +951,21 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
     );
     expect(tomb.rows[0]).toMatchObject({ state: 'deleted', offboarding_step: 5 });
     expect(tomb.rows[0].deleted_at).not.toBeNull();
-    // files and the Unite credential are gone; identity rows are left for the owner's decision (none deleted)
+    // files and the Unite credential are gone; the deletion itself removes no identity row
     expect(await files.list(A, '')).toEqual([]);
     await expect(secrets.reveal(uniteRef as never)).rejects.toMatchObject({ code: 'not_found' });
     const ids = await root.query('select id from iam.identity where id = any($1) order by id', [
       [onlyA.identityId, shared.identityId],
     ]);
     expect(ids.rows.length).toBe(2);
+    // M12-09: the next command removes the sign-ins nobody else uses; now no row at all names the clinic but the kept ones
+    const signIns = await removeUnusedIdentities(t.db, { tenantId: A, ...OPS, clock });
+    expect(signIns).toMatchObject({ memberElsewhere: 0, busy: 0, notEmail: 0 });
+    const left = await root.query('select id from iam.identity where id = any($1)', [
+      [onlyA.identityId, shared.identityId],
+    ]);
+    expect(left.rows).toEqual([{ id: shared.identityId }]);
+    expect(keptOnly(await rowsByTenantForeignKey(A))).toEqual([]);
   });
 
   it('another tenant is untouched: every row, its files and its route', async () => {

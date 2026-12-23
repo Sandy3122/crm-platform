@@ -1,0 +1,473 @@
+// A clinic with at least one row of EVERY entity type a restore loads, with its export and its states (M11-13, M12-02h).
+// `world`: the records; `everyEntity` adds the set-up and history the records do not need. A new entity type gets its row
+// in `everyEntity`: test/restore-stopped.test.ts fails with the name of a type that has none. Synthetic data only.
+import { randomBytes } from 'node:crypto';
+import { expect } from 'vitest';
+import { createCompany, linkContact } from '../../src/modules/company/index.ts';
+import {
+  addContactPoint,
+  type ContactCtx,
+  createContact,
+  recordConsent,
+} from '../../src/modules/contact/index.ts';
+import type { TestClock } from '../../src/platform/clock/index.ts';
+import type { TenantTx } from '../../src/platform/db/index.ts';
+import { type ExportManifest, requestExport } from '../../src/platform/export/index.ts';
+import { createFieldDefinition } from '../../src/platform/fields/index.ts';
+import type { Files } from '../../src/platform/files/index.ts';
+import { addStaffMember, type IdentityKeys } from '../../src/platform/identity/index.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
+import { createAccess, type PermissionCatalogue } from '../../src/platform/policy/index.ts';
+import { WorkerPool, type WorkRegistry } from '../../src/platform/work/index.ts';
+import { grantPermissions } from './api.ts';
+import { makeTenant, type TestDb } from './db.ts';
+import { exportFileKey } from './export-files.ts';
+
+type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+const POOLS = ['a', 'b', 'c', 'd', 'e'] as const;
+
+/** filled by the test's beforeAll */
+export interface RestoreRig {
+  t: TestDb;
+  root: Awaited<ReturnType<TestDb['raw']>>;
+  files: Files;
+}
+
+export interface World {
+  tenant: Tenant;
+  tenantId: string;
+  tag: string;
+  membershipId: string;
+  contactIds: string[];
+  companyIds: string[];
+  fieldId: string;
+  conversationId: string;
+  taskId: string;
+  bookingId: string;
+  windowId: string;
+}
+
+export function restoreWorlds(
+  rig: RestoreRig,
+  env: {
+    clock: TestClock;
+    registry: WorkRegistry;
+    catalogue: PermissionCatalogue;
+    keys: IdentityKeys;
+    /** what the clinic's own member and a target's admin hold (all an export needs) */
+    permissions: string[];
+  },
+) {
+  const { clock, registry, catalogue, keys, permissions } = env;
+  let seq = 0;
+  const ctxOf = (tx: TenantTx): ContactCtx => ({
+    tx,
+    clock,
+    registry,
+    actor: { actorType: 'system', actorId: null, correlationId: uuidv7() },
+    origin: 'user',
+  });
+
+  async function world(label: string): Promise<World> {
+    const tag = randomBytes(4).toString('hex');
+    const tenant = await makeTenant(rig.t.db, `Restore full ${label} ${tag}`, 'AE');
+    const tenantId = tenant.tenantId;
+    const loc = tenant.locationIds[0] as string;
+    const member = await addStaffMember(rig.t.db, keys, {
+      tenantId,
+      email: `restore-full-${label}-${++seq}@example.invalid`,
+    });
+    await grantPermissions(rig.t.db, tenantId, { kind: 'membership', id: member.membershipId }, permissions);
+    const contactIds: string[] = [];
+    const companyIds: string[] = [];
+    let fieldId = '';
+    await rig.t.db.withTenant(tenantId, async (tx) => {
+      const c = ctxOf(tx);
+      fieldId = (
+        await createFieldDefinition(
+          tx,
+          clock,
+          catalogue,
+          { actorType: 'system', actorId: null, correlationId: uuidv7() },
+          {
+            entityType: 'contact',
+            key: `tier_${tag}`,
+            label: 'Tier',
+            type: 'text',
+            permission: null,
+            filterable: true,
+          },
+        )
+      ).id;
+      for (let i = 0; i < 4; i++) {
+        const contact = await createContact(c, {
+          name: `Quillfeather ${tag} Person ${i}`,
+          locationId: loc,
+        });
+        contactIds.push(contact.id);
+        const point = await addContactPoint(c, contact.id, {
+          kind: 'phone',
+          value: `+97150778${String(1000 + ++seq * 4 + i).slice(-4)}`,
+        });
+        await recordConsent(c, {
+          contactPointId: point.id,
+          contactId: contact.id,
+          channel: 'whatsapp',
+          purpose: 'marketing',
+          kind: 'opt_in',
+          source: 'form',
+        });
+      }
+      const co = await createCompany(c, { name: `Nightjar ${tag} Supplies` });
+      companyIds.push(co.id);
+      await linkContact(c, co.id, contactIds[0] as string, 'employee');
+    });
+    // custom values on three contacts, written as stored (the field index rows are derived data)
+    await rig.root.query(
+      `update contact.contact set custom_values = jsonb_build_object($2::text, 'gold') where tenant_id = $1 and id = any($3)`,
+      [tenantId, fieldId, contactIds.slice(0, 3)],
+    );
+
+    // the Lead configuration, referrer, two Leads (one lost by inactivity), a stage change; product, Deal, party; Task;
+    // Conversation; booking setup, a Booking, its Resource link and an attendee; a Unite connection with its sweep window
+    const id = () => uuidv7();
+    const [stOpen, stLost, lost, source, ref, inqOpen, inqLost, change, product, deal, party, task, conv] = [
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+    ];
+    const [service, resource, booking, bres, attendee, conn, windowId] = [
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+      id(),
+    ];
+    const at = clock.now();
+    const q = (text: string, args: unknown[]) => rig.root.query(text, [tenantId, ...args]);
+    await q(
+      `insert into inquiry.stage (tenant_id, id, key, label, category, position, is_initial, is_inactivity_target, created_at, updated_at)
+     values ($1, $2, 'new_enquiry', 'New', 'open', 0, true, false, $4, $4), ($1, $3, 'gone_quiet', 'Gone quiet', 'lost', 1, false, true, $4, $4)`,
+      [stOpen, stLost, at],
+    );
+    await q(
+      `insert into inquiry.lost_reason (tenant_id, id, key, label, created_at) values ($1, $2, 'too_far', 'Too far', $3)`,
+      [lost, at],
+    );
+    await q(
+      `insert into inquiry.source (tenant_id, id, key, label, category, created_at) values ($1, $2, 'site_form', 'Site form', 'website', $3)`,
+      [source, at],
+    );
+    await q(
+      `insert into inquiry.referrer (tenant_id, id, contact_id, status, created_at) values ($1, $2, $3, 'active', $4)`,
+      [ref, contactIds[3], at],
+    );
+    await q(
+      `insert into inquiry.inquiry (tenant_id, id, contact_id, location_id, stage_id, outcome, assignee_membership_id, patient_kind, referrer_id, last_activity_at, custom_values, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, 'open', $6, 'new', $7, $8, '{}', $8, $8)`,
+      [inqOpen, contactIds[0], loc, stOpen, member.membershipId, ref, at],
+    );
+    await q(
+      `insert into inquiry.inquiry (tenant_id, id, contact_id, location_id, stage_id, outcome, closed_at, outcome_reason, outcome_rule_version, outcome_rule_value, patient_kind, last_activity_at, custom_values, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, 'lost', $6, 'inactivity', 1, 30, 'existing', $6, '{}', $6, $6)`,
+      [inqLost, contactIds[1], loc, stLost, at],
+    );
+    await q(
+      `insert into inquiry.stage_change (tenant_id, id, inquiry_id, from_stage_id, to_stage_id, outcome, origin, membership_id, changed_at)
+     values ($1, $2, $3, $4, $5, 'open', 'user', $6, $7)`,
+      [change, inqOpen, stOpen, stOpen, member.membershipId, at],
+    );
+    await q(
+      `insert into deal.product (tenant_id, id, name, sku, price_minor, currency, created_at, updated_at) values ($1, $2, 'Aligners', $3, 900000, 'AED', $4, $4)`,
+      [product, `sku-${tag}`, at],
+    );
+    await q(
+      `insert into deal.deal (tenant_id, id, inquiry_id, primary_contact_id, location_id, product_id, amount_minor, currency, outcome, custom_values, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6, 900000, 'AED', 'open', '{}', $7, $7)`,
+      [deal, inqOpen, contactIds[0], loc, product, at],
+    );
+    await q(
+      `insert into deal.deal_party (tenant_id, id, deal_id, company_id, role, visibility, created_at) values ($1, $2, $3, $4, 'payer', 'none', $5)`,
+      [party, deal, companyIds[0], at],
+    );
+    await q(
+      `insert into platform.booking_service (tenant_id, id, name, duration_minutes, created_at, updated_at) values ($1, $2, 'Check-up', 30, $3, $3)`,
+      [service, at],
+    );
+    await q(
+      `insert into platform.bookable_resource (tenant_id, id, location_id, name, membership_id, created_at, updated_at) values ($1, $2, $3, 'Chair one', $4, $5, $5)`,
+      [resource, loc, member.membershipId, at],
+    );
+    await q(
+      `insert into platform.booking (tenant_id, id, location_id, service_id, starts_at, ends_at, capacity, status, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6, 1, 'booked', $7, $7)`,
+      [booking, loc, service, new Date(at.getTime() - 86_400_000), new Date(at.getTime() - 84_600_000), at],
+    );
+    await q(
+      `insert into platform.booking_resource (tenant_id, id, booking_id, resource_id) values ($1, $2, $3, $4)`,
+      [bres, booking, resource],
+    );
+    await q(
+      `insert into platform.booking_attendee (tenant_id, id, booking_id, contact_id, status, attended_at, created_at, updated_at)
+     values ($1, $2, $3, $4, 'attended', $5, $5, $5)`,
+      [attendee, booking, contactIds[0], at],
+    );
+    await q(
+      `insert into task.task (tenant_id, id, location_id, contact_id, inquiry_id, assignee_membership_id, due_at, state, type_code, title, origin, booking_id, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6, $7, 'open', 'call_back', 'Call back', 'user', $8, $7, $7)`,
+      [task, loc, contactIds[0], inqOpen, member.membershipId, at, booking],
+    );
+    await q(
+      `insert into conversation.conversation (tenant_id, id, channel, contact_id, identity_state, location_id, inquiry_id, status, created_at, updated_at)
+     values ($1, $2, 'whatsapp', $3, 'resolved', $4, $5, 'open', $6, $6)`,
+      [conv, contactIds[0], loc, inqOpen, at],
+    );
+    await q(
+      `insert into platform.unite_connection (tenant_id, id, name, credential_ref) values ($1, $2, 'Unite test', 'secret-ref-test')`,
+      [conn],
+    );
+    await q(
+      `insert into platform.unite_window_state (tenant_id, id, unite_connection_id, location_id, window_kind, next_due_at)
+     values ($1, $2, $3, $4, 'sweep', $5)`,
+      [windowId, conn, loc, new Date(at.getTime() + 7 * 86_400_000)],
+    );
+    // a few audit rows of the tenant's history (ids and codes only)
+    for (const action of ['contact.created', 'inquiry.created', 'deal.created'])
+      await q(
+        `insert into platform.audit_log (tenant_id, at, actor_type, actor_id, action, entity_type, entity_id, correlation_id, data)
+       values ($1, $2, 'membership', $3, $4, 'contact', $5, $6, '{"n": 1}')`,
+        [at, member.membershipId, action, contactIds[0], uuidv7()],
+      );
+    return {
+      tenant,
+      tenantId,
+      tag,
+      membershipId: member.membershipId,
+      contactIds,
+      companyIds,
+      fieldId,
+      conversationId: conv,
+      taskId: task,
+      bookingId: booking,
+      windowId,
+    };
+  }
+
+  /** a new tenant with only its own admin member, put into maintenance (the move's target) */
+  async function emptyTarget(label: string): Promise<{ tenantId: string; membershipId: string }> {
+    const tenant = await makeTenant(
+      rig.t.db,
+      `Restore full target ${label} ${randomBytes(3).toString('hex')}`,
+      'AE',
+    );
+    // its first admin, and nobody else: a move refuses a tenant with a second person (M12-02a)
+    const membershipId = tenant.adminMembershipId as string;
+    await grantPermissions(rig.t.db, tenant.tenantId, { kind: 'membership', id: membershipId }, permissions);
+    return { tenantId: tenant.tenantId, membershipId };
+  }
+
+  const maintenance = (tenantId: string) =>
+    rig.root.query(
+      "update platform.tenant set state = 'active', mode = 'maintenance', maintenance_since = $1, state_changed_at = $1 where id = $2",
+      [clock.now(), tenantId],
+    );
+  const normal = (tenantId: string) =>
+    rig.root.query(
+      "update platform.tenant set state = 'active', mode = 'normal', maintenance_since = null, state_changed_at = $1 where id = $2",
+      [clock.now(), tenantId],
+    );
+
+  async function drain(): Promise<void> {
+    for (let i = 0; i < 60; i++) {
+      const rounds = await Promise.all(
+        POOLS.map((pool) =>
+          new WorkerPool(rig.t.db, registry, clock, {
+            pool,
+            workerId: `restore-full-${pool}`,
+            concurrency: 4,
+            holdsPermission: (tx, membershipId, permission, locationId) =>
+              createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }).can(
+                permission,
+                locationId ?? undefined,
+              ),
+          }).runOnce(),
+        ),
+      );
+      if (rounds.every((r) => r.length === 0)) return;
+    }
+    throw new Error('queue did not drain');
+  }
+
+  async function takeExport(w: { tenantId: string; membershipId: string }): Promise<{
+    id: string;
+    manifest: ExportManifest;
+  }> {
+    const { id } = await rig.t.db.withTenant(w.tenantId, (tx) =>
+      requestExport(tx, { registry, clock }, { membershipId: w.membershipId, correlationId: uuidv7() }),
+    );
+    await drain();
+    const row = (
+      await rig.root.query('select state, error_code, manifest from platform.tenant_export where id = $1', [
+        id,
+      ])
+    ).rows[0] as { state: string; error_code: string | null; manifest: ExportManifest };
+    expect({ state: row.state, error: row.error_code }).toEqual({ state: 'done', error: null });
+    return { id, manifest: row.manifest };
+  }
+  /** rewrites the export's manifest (file and row alike) with `change`, so the checksum checks still pass */
+  async function resignManifest(
+    tenantId: string,
+    exportId: string,
+    change: (m: ExportManifest) => ExportManifest,
+  ): Promise<void> {
+    const key = await exportFileKey(rig.files, tenantId, exportId, 'manifest.json');
+    const m = change(JSON.parse((await rig.files.get(tenantId, key)).toString('utf8')) as ExportManifest);
+    await rig.files.delete(tenantId, key);
+    await rig.files.put(tenantId, key, Buffer.from(JSON.stringify(m)));
+    await rig.root.query('update platform.tenant_export set manifest = $2::jsonb where id = $1', [
+      exportId,
+      JSON.stringify(m),
+    ]);
+  }
+
+  /** One row, at least, of each entity type `world` does not make: written as stored, before the export. */
+  async function everyEntity(
+    s: World,
+  ): Promise<{ workflowId: string; roleId: string; connectionId: string }> {
+    const at = clock.now();
+    const q = (text: string, args: unknown[]) => rig.root.query(text, [s.tenantId, ...args]);
+    const [route, wa, thread, flow, run, tag, role] = Array.from({ length: 7 }, () => uuidv7()) as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    await q('insert into iam.role (tenant_id, id, name) values ($1, $2, $3)', [
+      role,
+      `Billing desk ${s.tag}`,
+    ]);
+    await q(
+      "insert into iam.role_permission (tenant_id, role_id, permission) values ($1, $2, 'export.run'), ($1, $2, 'revenue.view')",
+      [role],
+    );
+    const conn = (await q('select id from platform.unite_connection where tenant_id = $1', [])).rows[0].id;
+    await q(
+      `insert into platform.booking_external_link (tenant_id, booking_id, unite_connection_id, clinic_id, appointment_id, raw_start, raw_end, raw_status, fingerprint)
+     values ($1, $2, $3, '7', '42', '2026-12-21 13:00', '2026-12-21 13:30', 'Booked', 'fingerprint-1')`,
+      [s.bookingId, conn],
+    );
+    await q(
+      `insert into contact.external_ref (tenant_id, contact_id, connection_id, kind, scope, value) values ($1, $2, $3, 'unite_pin', '7', 'pin-1')`,
+      [s.contactIds[0], conn],
+    );
+    await q(`insert into contact.tag_definition (tenant_id, id, code, label) values ($1, $2, 'vip', 'VIP')`, [
+      tag,
+    ]);
+    await q(
+      `insert into contact.contact_tag (tenant_id, contact_id, tag_id, added_at, added_by_origin) values ($1, $2, $3, $4, 'user')`,
+      [s.contactIds[0], tag, at],
+    );
+    await q(
+      `insert into contact.relationship (tenant_id, from_contact_id, to_contact_id, type, created_at, updated_at) values ($1, $2, $3, 'spouse_of', $4, $4)`,
+      [s.contactIds[0], s.contactIds[1], at],
+    );
+    // a WhatsApp number (never exported with its keys), a template, a thread
+    await q(
+      `insert into inbound.route (id, tenant_id, system, external_id) values ($2, $1, 'whatsapp', $3)`,
+      [route, `pn_${s.tag}`],
+    );
+    await q(
+      `insert into inbound.whatsapp_connection (tenant_id, id, route_id, provider, phone_number_id, waba_id, display_phone) values ($1, $2, $3, 'meta_cloud', $4, $4, '+971500000000')`,
+      [wa, route, `pn_${s.tag}`],
+    );
+    await q(
+      `insert into inbound.whatsapp_template (tenant_id, connection_id, template_name, language, meta_category, platform_category, meta_status) values ($1, $2, 'appointment_reminder', 'en', 'UTILITY', 'transactional', 'APPROVED')`,
+      [wa],
+    );
+    await q(
+      `insert into inbound.whatsapp_conversation (tenant_id, id, connection_id, contact_wa_id, last_inbound_at, window_expires_at, conversation_id) values ($1, $2, $3, '971507780001', $4, $4, $5)`,
+      [thread, wa, at, s.conversationId],
+    );
+    // what was said and sent in it (three messages: more than one batch), the "yes" to marketing and the contact times
+    await q(
+      `insert into conversation.conversation_identifier (tenant_id, conversation_id, ctwa_clid) values ($1, $2, 'click-id')`,
+      [s.conversationId],
+    );
+    for (const n of [1, 2, 3])
+      await q(
+        `insert into conversation.message_stub (tenant_id, conversation_id, direction, body, provider_message_id, sent_at, created_at) values ($1, $2, 'inbound', $3, $4, $5, $5)`,
+        [s.conversationId, `synthetic text ${n}`, `wamid.synthetic-${s.tag}-${n}`, at],
+      );
+    await q(
+      `insert into inbound.message_attempt (id, tenant_id, connection_id, location_id, category, status, recipient_hash, provider_message_id, attempt_no, idempotency_key, created_at, updated_at, wa_conversation_id)
+     select uuidv7(), $1, $2, id, 'reply', 'delivered', repeat('b', 32), $3, 1, $4, $5, $5, $6 from platform.location where tenant_id = $1 limit 1`,
+      [wa, `wamid.synthetic-out-${s.tag}`, `attempt-${s.tag}`, at, thread],
+    );
+    await q(
+      `insert into inbound.whatsapp_consent (tenant_id, connection_id, contact_wa_id, category, granted, evidence, recorded_at) values ($1, $2, '971507780001', 'marketing', true, 'synthetic evidence', $3)`,
+      [wa, at],
+    );
+    await q(
+      `insert into inbound.contact_time_preference (tenant_id, contact_id, time_window, updated_at) values ($1, $2, 'morning', $3)`,
+      [s.contactIds[0], at],
+    );
+    await q(
+      `insert into inbound.contact_time_window (tenant_id, location_id, time_window, start_minute, end_minute, updated_at) select $1, id, 'morning', 480, 720, $2 from platform.location where tenant_id = $1 limit 1`,
+      [at],
+    );
+    // a workflow with an old version, a waiting run with its step and action, and the standard message it sends
+    const definition = JSON.stringify({ steps: [{ id: 'wait', type: 'wait', durationMs: 3_600_000 }] });
+    await q(
+      `insert into platform.workflow (tenant_id, id, name, trigger_event, definition, status, version, created_at) values ($1, $2, $3, 'booking.created', $4, 'active', 2, $5)`,
+      [flow, `Follow up ${s.tag}`, definition, at],
+    );
+    await q(
+      `insert into platform.workflow_version (tenant_id, workflow_id, version, definition, trigger_event, allow_chained, content_hash, published_at) values ($1, $2, 1, $3, 'booking.created', false, repeat('a', 64), $4)`,
+      [flow, definition, at],
+    );
+    await q(
+      `insert into platform.workflow_run (tenant_id, id, workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin, chain_depth, state, correlation_id, created_at, updated_at)
+     values ($1, $2, $3, 2, 'booking', $4, $5, 1, 'user', 0, 'waiting', $5, $6, $6)`,
+      [run, flow, s.bookingId, uuidv7(), at],
+    );
+    await q(
+      `insert into platform.workflow_run_step (tenant_id, run_id, step_id, outcome_code, created_at) values ($1, $2, 'wait', 'waiting', $3)`,
+      [run, at],
+    );
+    await q(
+      `insert into platform.workflow_action_log (tenant_id, workflow_id, run_id, step_id, action, execution_key, created_at) values ($1, $2, $3, 'wait', 'create_task', $4, $5)`,
+      [flow, run, `key-${s.tag}`, at],
+    );
+    await q(
+      `insert into platform.notification_type (tenant_id, type_code, enabled, start_at, old_sender_off_at, template_name, template_language, workflow_id, created_at, updated_at)
+     values ($1, 'booking_confirmation', true, $2, $2, 'appointment_reminder', 'en', $3, $2, $2)`,
+      [at, flow],
+    );
+    await q(
+      `insert into platform.notification_type_location (tenant_id, type_code, location_id) select $1, 'booking_confirmation', id from platform.location where tenant_id = $1 limit 1`,
+      [],
+    );
+    await q(
+      `insert into platform.notification_duplicate_flag (tenant_id, type_code, conversation_id, flagged_at) values ($1, 'booking_confirmation', $2, $3)`,
+      [thread, at],
+    );
+    return { workflowId: flow, roleId: role, connectionId: wa };
+  }
+
+  return { world, everyEntity, ctxOf, emptyTarget, maintenance, normal, drain, takeExport, resignManifest };
+}
