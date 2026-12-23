@@ -200,12 +200,16 @@ npm run ops:restore-tenant -- unite-changes --tenant <id> --operator <you> --tic
 ```
 
 and give the clinic the new lines (`after the reopening`). It works at any time and changes nothing. The clinic also sees in the app, under Needs attention, each changed
-booking, and each new one for which no reminder could be set up. A new visit found then gets its **reminder** like any other, but **no confirmation message**: only this list
+booking, and each new one for which at least one reminder could not be set up. A new visit found then gets its **reminder** like any other, but **no confirmation message**: only this list
 names it. If the reminder later cannot be sent, the clinic gets a Task, as always.
 
 If a Location is still not corrected after a day, the alert `unite.quiet_after_restore` comes, once: look at its connection. It comes too for a Location whose Unite connection
 is switched off or gone while it still has visits from Unite ahead. That one gets no sync at all: connect it, or let the clinic compare its visits by hand. No alert
 comes for a Location you opened with `--accept-not-on-unite`.
+
+The system knows by an audit row that a load wrote visits into a Location. If that row is ever lost, it still sees it in the change feed, but only for **30 days** after the load.
+After that, a Location that was never read syncs in the ordinary way: what its first sync finds is messaged to the patients, also a cancellation they were told of before the
+restore. So do not leave a Location unread for weeks: connect it, or have its visits compared by hand.
 
 ## 2c. After a move: Unite, the WhatsApp number and the Meta Page (M12-02e)
 

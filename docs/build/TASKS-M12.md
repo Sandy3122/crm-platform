@@ -362,7 +362,7 @@ Choices made while building:
   the tenant's own last restore do not fit together (rows lost, or brought back by an export), every Location is quiet until a new proof.
 - Staff are told in the app: each booking a quiet poll made or changed opens one attention item. A new kind needs a migration, so
   it is `operation_conflict` (holds no reminder, cancels nothing) with the new answer field `after_restore`: `new` says that no reminder is
-  set up (M12-02c: only when no reminder could be set up). A Location still quiet a day after the reopening gives one ops alert (`unite.quiet_after_restore`); two days when
+  set up (M12-02c: at least one reminder could not be set up). A Location still quiet a day after the reopening gives one ops alert (`unite.quiet_after_restore`); two days when
   only the nightly window is open. A switched off or missing connection has no watch: since M12-02c the worker's hourly
   look gives the same alert for it.
 - A stopped restore that cannot be finished is given up by name (`abandon-restore`, audited). It counts as a load, so Unite is read again. The
@@ -574,8 +574,9 @@ U = `test/restore-unite-read.test.ts`, M = `test/move-connections.test.ts`.
 - [x] A visit first seen by a quiet poll after the reopening (M12-02b) started no run: that poll calls the same set-up function for it, and
   its reminder is sent once. The attention item then no longer says that a reminder is missing (`after_restore: new`). A visit the
   read before the reopening found is set up by this step like any other.
-  (U "a visit first seen by a quiet poll gets its reminder". **The coordinator's choice, open for the owner:** a new visit whose reminder now waits
-  gives no attention item; one that can get none keeps its item. Such a visit gets no confirmation message and stands in `unite-changes`)
+  (U "a visit first seen by a quiet poll gets its reminder". **The coordinator's choice, open for the owner:** a new visit whose reminders all wait
+  gives no attention item; one with a reminder that cannot be set up, or a person nobody can write to, keeps its item. The item's sentence and the
+  description of `after_restore` in the contract say so (no change of the answer). Such a visit gets no confirmation message and stands in `unite-changes`)
 - [x] From M12-03: a run ended by a load (reason `restored`) is not "done". Such runs keep their trigger id, and two unique keys then block a new
   run: the fixed id of this step, and the booking's own id that "arm existing bookings" uses (`armBackfill`: workflow, version, trigger
   id, `on conflict do nothing`). A move clears `backfill_armed_at`, so the button works again, but it arms nothing for a booking whose

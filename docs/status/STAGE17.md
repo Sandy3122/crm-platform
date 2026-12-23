@@ -1258,7 +1258,7 @@ Owner decisions recorded:
     30-day wait, which starts again (needs 000080). After the two reviews: a website form takes nothing while its clinic is being moved (the visitor sees
     "not sent"), entries only the other clinic of a move has are named and must be accepted, and a Meta lead that is here makes no second Lead. Taken in with M12-02e: the first opening asks about the
     number and the Page first and then about the entries, with one list that says which leads come by themselves.
-    The first lead sweep after an opening looks back from the opening, not from its own run: M12-02c, part 2.
+    The first lead sweep after an opening looks back from the opening, not from its own run: built in M12-02c, part 2 (in review).
 118. **M12-15 done 2026-12-23 (branch `m12-15-webhook-settings-screen-2`, no migration; ui-reviewer review passed).** Settings > Developers has two new screens: Webhooks (add and edit,
     the key shown once, health, 30 days of deliveries, test message, replay of one dead delivery, new key, enable again, delete) and API usage (per client and day, errors in plain words, deprecation notice).
     All JavaScript is 557.8 kB of the 560 kB limit (entry 91.4 kB); the limit and the measuring were not changed. To fit, `vite.config.ts` has one chunk group for small shared modules. **The price:** the start page's real first
