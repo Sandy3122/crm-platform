@@ -1043,11 +1043,11 @@ PADR-050's slow-endpoint **notice** is built: at the second slow success in a ro
 slow receiver that answers 200"). It looks at the 200 deliveries around the last one, so among old retries it can come one answer late.
 
 ## M12-15 Settings screen: webhooks and service-client usage
-Status: built, ready for review 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen`, not pushed); BLOCKED on the bundle: all JavaScript is 577.2 kB, 17.2 kB over the 560 kB limit, so owner yes 4 is needed · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
+Status: built, ready for review 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen`, not pushed); BLOCKED on the bundle: all JavaScript is 577.8 kB, 17.8 kB over the 560 kB limit, so owner decision 4 is needed · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
 Steps: run `modern-web-guidance` first. Settings, then Developers: endpoints with their state, add and edit, the key shown once,
 recent deliveries, replay, ping, and usage per client. Reuse the existing settings list, sheet and table. Make room in the
 bundle first (owner's yes 4 only if that fails).
-- [ ] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed. (Browser tests `settings-webhooks`: empty, no permission, error, cap reached, failing, paused, client disabled; loading, sandbox and disabled were only looked at in screenshots)
+- [ ] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed. (Browser tests `settings-webhooks`, four: failing, paused, second factor, secret once; empty, no permission, error, cap reached, loading, sandbox, turned off and client disabled were looked at in screenshots only)
 - [x] The secret is only in component memory and gone after closing; no address in page titles or browser storage. (`settings-webhooks` "a shared-secret webhook shows its secret once; after Done it is nowhere"; written and run once on its own, the milestone close runs it again)
 - [ ] All JS stays within 560 kB. Unit tests for the rules; at most 4 browser tests, run at the milestone close. (Unit tests: `webhooks-rules.test.ts`, `api-usage-rules.test.ts`. The size is NOT kept, see below.)
 Reviewers: ui-reviewer.
@@ -1067,11 +1067,16 @@ Choices made while building:
 - The secret lives only in the state of the sheet. Pressing Escape on the key panel closes it and the secret is gone; the panel says to make a new key if it was lost.
 - New confirm dialogs (listed in the design system, owner decision to confirm): delete a webhook, make a new key, stop the old key early.
 
-Bundle (gzip, sum of all JS files, `npx size-limit` after `npx vite build`): 557.04 kB before, 577.21 kB after (limit 560, so 17.2 kB over); the new chunks are about 19.4 kB
+Bundle (gzip, sum of all JS files, `npx size-limit` after `npx vite build`): 557.04 kB before, 577.79 kB after the review fixes (577.21 before them) (limit 560, so 17.2 kB over); the new chunks are about 19.4 kB
 (`webhooks` 10.3, shared parts 5.4, `api-usage` 3.7). Room tried first and not enough or not acceptable: terser instead of the default minifier (579.3 kB, worse); the
 `react-router` production build (same size as the development one); merging small chunks with a rolldown `codeSplitting` group (532.3 kB in total, but the first
-load grows from 218.5 kB to 289.6 kB because one 208 kB shared chunk loads at once: not a fair way to make room). The limit was NOT raised. The change that would fit
-is yes 4 (raise the limit by about 20 kB) or a task that trims the react-aria locale strings and other shared code.
+load grows from 218.5 kB to 289.6 kB because one 208 kB shared chunk loads at once: not a fair way to make room). The limit was NOT raised. Second round (config only, nothing committed): the chunks are already split by exact load set
+(159 of 166 files are loaded by a different set of screens), so merging only helps when something loads a little more. Merging the
+start page's own 8 files saves 11 kB and makes the start page smaller, but rolldown puts them into the entry file (170 kB check fails:
+211 kB). With that merge plus one chunk for the lucide icons and one for our small helper modules (under 1.5 kB each), all JavaScript
+is 556 kB (3.9 kB spare), the start page loads 3.7 kB more and the webhook page 0.7 kB more, and only the entry-chunk check fails,
+because the entry file now holds what it used to import. Fitting needs an owner decision: change the entry check into a first-load
+check, or raise the limit by about 20 kB (decision 4). The feature itself is 19.9 kB, so trimming it cannot close the gap.
 
 ## M12-16 Usage per client, and deprecation notices
 Status: done 2026-12-23 (Claude Code; branch `m12-16-usage-deprecation`; migration 000075; migration review and isolation audit passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013
