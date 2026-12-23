@@ -5780,7 +5780,7 @@ export interface components {
             signature_scheme: "v2a" | "v1";
             subscriptions: components["schemas"]["WebhookSubscription"][];
             /**
-             * @description `failing`: the last deliveries failed. `paused`: they failed for about 3 days, nothing new is sent. `disabled`: the receiver answered 410.
+             * @description `failing`: the last 5 attempts failed; one request at a time is tried until one succeeds. `paused`: they failed for about 3 days, nothing new is sent. `disabled`: the receiver answered 410. The administrators of the tenant are told about each.
              * @enum {string}
              */
             state: "healthy" | "failing" | "paused" | "disabled";

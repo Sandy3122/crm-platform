@@ -2,10 +2,14 @@
 // with exactly the standard policy, tenant_id NOT NULL; each tenant sees only its own rows, nobody without a tenant context;
 // a write that names another tenant, or another tenant's client or endpoint, is refused. Synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql } from '../../src/platform/db/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
+import { WEBHOOK_DELIVER_KIND } from '../../src/platform/webhooks/index.ts';
+import { enqueue } from '../../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { registerClient } from '../support/service-client.ts';
+import { Receiver, webhookRig } from '../support/webhook-rig.ts';
 
 let t: TestDb;
 let root: Awaited<ReturnType<TestDb['raw']>>;
@@ -109,5 +113,39 @@ describe.each(TABLES)('A1 coverage: %s', (table) => {
     await run(A.id, `delete from ${table} where tenant_id = '${B.id}'`);
     const b = await root.query(`${count} where tenant_id = $1`, [B.id]);
     expect(b.rows).toEqual([{ n: 1 }]);
+  });
+});
+
+describe('A1: the delivery of webhooks (M12-13)', () => {
+  const clock = new TestClock('2026-12-23T08:00:00Z');
+  const [one, two] = [new Receiver(), new Receiver()];
+  afterAll(() => {
+    one.stop();
+    two.stop();
+  });
+
+  it("a change goes only to its own clinic's endpoints; a work item that names another clinic's endpoint sends nothing", async () => {
+    await Promise.all([one.start(), two.start()]);
+    const rig = webhookRig(t, clock, [one, two]);
+    const [a, b] = [await rig.side(), await rig.side()];
+    const mine = await rig.endpoint(a, one);
+    const theirs = await rig.endpoint(b, two);
+    await rig.change(a);
+    expect(await rig.deliveries(b.tenant, theirs.id)).toEqual([]);
+    await t.db.withTenant(b.tenant.tenantId, (tx) =>
+      enqueue(tx, rig.registry, clock, {
+        kind: WEBHOOK_DELIVER_KIND,
+        correlationId: uuidv7(),
+        refType: 'webhook_endpoint',
+        refId: mine.id,
+        orderingKey: `webhook:${mine.id}:0`,
+        notBefore: new Date(clock.now().getTime() - 1_000),
+      }),
+    );
+    await rig.pool('c', { concurrency: 1 }).runOnce(); // the other clinic's item is the oldest
+    expect(one.hits).toHaveLength(0);
+    expect(await rig.deliveries(a.tenant, mine.id)).toMatchObject([{ state: 'waiting', attempts: 0 }]);
+    await rig.drain('c');
+    expect([one.hits.length, two.hits.length]).toEqual([1, 0]);
   });
 });

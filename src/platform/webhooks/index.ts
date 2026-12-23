@@ -1,6 +1,10 @@
-// Webhook endpoints of a tenant (PADR-043, PADR-050; M12-12b).
+// Webhook endpoints of a tenant (PADR-043, PADR-050; M12-12b) and the delivery to them (M12-13).
 export { type AddressRefusal, auditedHost, type CheckedAddress, checkWebhookAddress } from './address.ts';
+export { type WebhookDeliveryAlert, webhookDeliveryAlert } from './alert.ts';
+export { ensureWebhookSenders, type WebhookSender, webhookDeliverKind } from './deliver.ts';
 export * from './endpoints.ts';
+export { fanOutOrQueue, WEBHOOK_DELIVER_KIND, WEBHOOK_FAN_OUT_KIND } from './fan-out.ts';
+export { webhookFanOutKind } from './fan-out-again.ts';
 export {
   type NewWebhookKey,
   newWebhookKey,
@@ -9,6 +13,7 @@ export {
   WEBHOOK_SCHEMES,
   type WebhookScheme,
 } from './keys.ts';
+export { WEBHOOK_NOTICE_KIND, webhookNoticeKind } from './notice.ts';
 export {
   readSubscriptions,
   type SubscriptionRefusal,

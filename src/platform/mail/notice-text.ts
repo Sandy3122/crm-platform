@@ -11,6 +11,8 @@ import type {
   RenewalNoticeKind,
   UsageNoticeFacts,
   UsageNoticeKind,
+  WebhookNoticeFacts,
+  WebhookNoticeKind,
 } from './types.ts';
 
 const LIMIT_WORDS: Record<string, string> = {
@@ -50,18 +52,47 @@ const LIFECYCLE: Record<LifecycleNoticeKind, (product: string) => { subject: str
   }),
 };
 
+// M12-13 (PADR-050): the webhook notices say what happened and what to do, never which address or what it answered.
+const FEED =
+  'Nothing is lost: the receiving system can read every change of the last 30 days from the change feed.';
+const WEBHOOK: Record<WebhookNoticeKind, (product: string) => { subject: string; body: string }> = {
+  webhook_failing: (p) => ({
+    subject: `${p}: a webhook endpoint is failing`,
+    body: `The last 5 webhooks to one of your endpoints failed. We keep trying. After about 3 days of failures we stop sending to it.\n\nWhat you can do: ask whoever runs the receiving system to check it.\n\n${FEED}`,
+  }),
+  webhook_paused: (p) => ({
+    subject: `${p}: a webhook endpoint is paused`,
+    body: `Webhooks to one of your endpoints failed for about 3 days, so we stopped sending to it. It stays paused until an administrator turns it on again.\n\n${FEED}`,
+  }),
+  webhook_disabled: (p) => ({
+    subject: `${p}: a webhook endpoint is turned off`,
+    body: `One of your webhook endpoints answered that it no longer exists (410 Gone), so we stopped sending to it.\n\nWhat you can do: delete the endpoint, or ask whoever runs the receiving system.\n\n${FEED}`,
+  }),
+  webhook_undelivered: (p) => ({
+    subject: `${p}: a webhook could not be delivered`,
+    body: `At least one webhook to one of your endpoints could not be delivered: its 10 attempts failed, or it waited for more than 30 days. We stopped trying to send it. Others may have arrived.\n\n${FEED}`,
+  }),
+  webhook_key_lost: (p) => ({
+    subject: `${p}: a webhook endpoint needs a new signing key`,
+    body: `We cannot sign webhooks for one of your endpoints, so nothing is sent to it.\n\nWhat you can do: rotate the endpoint's signing key and give the new one to the receiving system.\n\n${FEED}`,
+  }),
+};
+
 type NoticeContent =
   | { kind: UsageNoticeKind; facts: UsageNoticeFacts }
   | { kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
-  | { kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts };
+  | { kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
+  | { kind: WebhookNoticeKind; facts: WebhookNoticeFacts };
+const isWebhook = (m: NoticeContent): m is { kind: WebhookNoticeKind; facts: WebhookNoticeFacts } =>
+  Object.hasOwn(WEBHOOK, m.kind);
 const isRenewal = (m: NoticeContent): m is { kind: RenewalNoticeKind; facts: RenewalNoticeFacts } =>
   Object.hasOwn(RENEWAL_DAYS, m.kind);
 const isLifecycle = (m: NoticeContent): m is { kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts } =>
   Object.hasOwn(LIFECYCLE, m.kind);
 
 export function adminNoticeText(product: string, mail: NoticeContent): { subject: string; text: string } {
-  if (isLifecycle(mail)) {
-    const { subject, body } = LIFECYCLE[mail.kind](product);
+  if (isLifecycle(mail) || isWebhook(mail)) {
+    const { subject, body } = isWebhook(mail) ? WEBHOOK[mail.kind](product) : LIFECYCLE[mail.kind](product);
     return { subject, text: `${body}\n\nSign in at\n${mail.facts.link}\n` };
   }
   if (isRenewal(mail)) {
