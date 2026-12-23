@@ -183,9 +183,10 @@ const consentSink: RestoreSink = {
   before: withHistory,
   owners: () => (row) => ({
     people: [],
-    // this table does not say which kind of sender it is: a number has digits only
+    // this table does not say which kind of sender it is, so a key of digits only is asked as both
     senders: [
-      senderOfRow({ ...row, sender_kind: /^\d+$/.test(String(row.contact_wa_id)) ? 'phone' : 'other' }),
+      senderOfRow(row),
+      ...(/^\d+$/.test(String(row.contact_wa_id)) ? [senderOfRow({ ...row, sender_kind: 'phone' })] : []),
     ],
     at: row.recorded_at,
     refusal: row.granted === false,
