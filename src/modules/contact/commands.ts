@@ -243,6 +243,16 @@ export async function erasedProblem(tx: TenantTx, clock: Clock, id: string): Pro
     : new ProblemError('not_found');
 }
 
+/** What a write to a Contact that is merged (409) or erased (410, then 404) answers; undefined for an active one. */
+export async function inactiveProblem(
+  tx: TenantTx,
+  clock: Clock,
+  rec: Pick<ContactRecord, 'id' | 'status'>,
+): Promise<ProblemError | undefined> {
+  if (rec.status === 'merged') return new ProblemError('record_merged');
+  return rec.status === 'erased' ? erasedProblem(tx, clock, rec.id) : undefined;
+}
+
 /**
  * Lock a Contact row against erasure and merge (they take FOR UPDATE; this takes FOR SHARE and waits for them) and
  * check it is still active. Other modules call this before they write a record that points at a Contact, so a link

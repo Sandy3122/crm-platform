@@ -1167,7 +1167,11 @@ Owner decisions recorded:
     each one listed for the clinic. A deletion now asks by the export the clinic confirmed, not by what the release exports.
     WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Two
     criteria stay open: templates in a move (M12-02e) and "a moved clinic's reminder goes out once" (M12-02c).
-106. **M12-02b built 2026-12-23, in review (branch `m12-02b-unite-read-before-reopen`, no migration).** `ops:restore-tenant --
+106. **M12-17 done 2026-12-23 (branch `m12-17-stage-06-tests`, no migration).** Every point of the Stage 06 test list has
+    its test named in the task entry: 7 were covered, 10 are new, 3 wait for M12-13, M12-20 and M15, 1 is left out. Fixed on the way: after the
+    35 days an erased Contact could still be told from an unknown id (410 or 403 instead of 404) on its tags, holds, changes and
+    merges, and a percent-encoded path skipped the check for credentials in the query string.
+107. **M12-02b done 2026-12-23 (branch `m12-02b-unite-read-before-reopen`, no migration; last look of the reviewers before the merge).** `ops:restore-tenant --
     read-unite` reads Unite once per connected Location while the clinic is in maintenance, corrects what changed since the export
     with origin `restore` (no event, no automation, no message) and prints the visits it changed for staff. A read that cannot be
     trusted changes nothing. A visit Unite moved takes its waiting reminder along. After the reviews: a clinic reopened without
@@ -1175,3 +1179,4 @@ Owner decisions recorded:
     `unite-changes` prints the staff list at any time. In a move only the erased people this read sees are recognised in the new
     clinic; the rest is the new task M12-02f. **Go-live: no real
     move before M12-02f is merged.** What a quiet poll changed is also an attention item in the app.
+    Two lines were added to `api/oasdiff-ignore.txt` for its new optional answer field `after_restore`; the owner was not asked separately.
