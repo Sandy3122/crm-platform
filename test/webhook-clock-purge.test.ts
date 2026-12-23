@@ -10,7 +10,10 @@ import {
   ensureWebhookSenders,
   purgeWebhooks,
   registerWebhookKeySweep,
+  WEBHOOK_PAUSED_AFTER_MS,
 } from '../src/platform/webhooks/index.ts';
+import { type Attempt, recordAttempt } from '../src/platform/webhooks/outcome.ts';
+import { type Turn, takeTurn } from '../src/platform/webhooks/turn.ts';
 import { createTestDb, type TestDb } from './support/db.ts';
 import type { Tenant } from './support/service-client.ts';
 import { Receiver, webhookRig } from './support/webhook-rig.ts';
@@ -61,6 +64,64 @@ const failingSince = async (tenant: Tenant, id: string) =>
     )
   )[0]?.at?.getTime() ?? null;
 
+/** A turn and its outcome without a request, where a test needs a duration or an order of its own. */
+const turnOf = (tenant: Tenant, id: string) =>
+  t.db.withTenant(tenant.tenantId, async (tx) => {
+    const turn = await takeTurn(tx, id, clock.now(), async () => {});
+    if (!turn) throw new Error('no turn');
+    return turn;
+  });
+const twoTurns = async (tenant: Tenant, id: string) =>
+  [await turnOf(tenant, id), await turnOf(tenant, id)] as const;
+const record = async (tenant: Tenant, turn: Turn, a: Attempt) => {
+  const told: string[] = [];
+  const tell = async (code: string) => void told.push(code);
+  await t.db.withTenant(tenant.tenantId, (tx) =>
+    recordAttempt(tx, { now: clock.now(), correlationId: uuidv7(), tell }, turn, a),
+  );
+  return told;
+};
+
+it('a slow receiver that answers 200: told at the second slow answer in a row, once, and again only after a fast one', async () => {
+  const s = await rig.side();
+  const e = await rig.endpoint(s, one);
+  const answers = async (seconds: number) => {
+    clock.advance(20 * MINUTE); // more than the 10 minutes an endpoint is remembered as slow
+    await rig.change(s);
+    const ok = { kind: 'answered', status: 200, retryAfterSeconds: undefined } as const;
+    return record(s.tenant, await turnOf(s.tenant, e.id), { ...ok, durationMs: seconds * 1_000 });
+  };
+  const told: string[][] = [];
+  for (const seconds of [1, 6, 1, 6, 7, 8, 5, 1, 5, 5]) told.push(await answers(seconds));
+  const yes = ['webhook_slow'];
+  expect(told).toEqual([[], [], [], [], yes, [], [], [], [], yes]);
+  expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'healthy' });
+});
+
+it('a ping whose worker died, or that was cut off, is dead and never sent again; nobody gets a notice', async () => {
+  const s = await rig.side();
+  const e = await rig.endpoint(s, one);
+  const ping = () =>
+    rig.q(
+      s.tenant,
+      sql`insert into platform.webhook_delivery (id, endpoint_id, kind, next_attempt_at, created_at)
+          values (${uuidv7()}, ${e.id}, 'ping', ${clock.now()}, ${clock.now()})`,
+    );
+  await ping();
+  await turnOf(s.tenant, e.id); // and nothing more is heard of it
+  clock.advance(HOUR);
+  const died: string[] = [];
+  await t.db.withTenant(s.tenant.tenantId, (tx) =>
+    takeTurn(tx, e.id, clock.now(), async () => void died.push('told')),
+  );
+  await ping();
+  const cut = await turnOf(s.tenant, e.id);
+  expect(await record(s.tenant, cut, { kind: 'released', pause: false, mayHaveArrived: true })).toEqual([]);
+  expect(died).toEqual([]);
+  const dead = { state: 'dead', attempts: 1, error: 'interrupted' };
+  expect(await rig.deliveries(s.tenant, e.id)).toMatchObject([dead, dead]);
+});
+
 describe('a receiver that asks to wait', () => {
   it.each([1, 12, 72])(
     '%i hours each time, at a clinic where something always changes: paused after the whole period, one notice',
@@ -75,8 +136,8 @@ describe('a receiver that asks to wait', () => {
         await pass(2 * HOUR, HOUR);
       }
       expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'healthy' });
-      // the first answer after 91 hours ends it
-      await pass((hours + 2) * HOUR + (hours === 72 ? 54 * HOUR : 0), HOUR);
+      // no wait goes past 91 hours, also not one of 3 days that was asked for at 72: an attempt is made then, and it decides
+      await pass(HOUR, 10 * MINUTE);
       expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'paused' });
       expect(await notices(s.tenant)).toEqual(['webhook_paused']);
       await rig.drain('c');
@@ -84,6 +145,44 @@ describe('a receiver that asks to wait', () => {
     },
     120_000,
   );
+
+  it('one change only, 3 days asked for twice, then any other failure: tried at the end of the 91 hours, and paused', async () => {
+    const s = await rig.side();
+    const e = await rig.endpoint(s, one);
+    const start = clock.now().getTime();
+    const at: number[] = [];
+    one.answer = () => {
+      at.push(clock.now().getTime() - start);
+      return at.length < 3 ? { status: 503, headers: { 'retry-after': '259200' } } : { status: 500 };
+    };
+    await rig.change(s);
+    await rig.drain('c');
+    await pass(92 * HOUR, 10 * MINUTE);
+    expect(at).toHaveLength(3);
+    expect(at[2]).toBeGreaterThanOrEqual(WEBHOOK_PAUSED_AFTER_MS);
+    expect(at[2]).toBeLessThanOrEqual(WEBHOOK_PAUSED_AFTER_MS + 10 * MINUTE);
+    expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'paused' });
+  }, 60_000);
+
+  it('a success on the other request while it waits: the 91 hours start there', async () => {
+    const s = await rig.side();
+    const e = await rig.endpoint(s, one);
+    // two requests at once: one is told to wait 3 days, the other is taken after that
+    await rig.change(s, 2);
+    const [a, b] = await twoTurns(s.tenant, e.id);
+    await record(s.tenant, a, { kind: 'answered', status: 503, retryAfterSeconds: 259_200, durationMs: 1 });
+    clock.advance(1_000);
+    await record(s.tenant, b, { kind: 'answered', status: 200, retryAfterSeconds: undefined, durationMs: 1 });
+    const start = clock.now().getTime();
+    expect(await failingSince(s.tenant, e.id)).toBe(start);
+    one.answer = () => ({ status: 503, headers: { 'retry-after': '259200' } });
+    await pass(72 * HOUR + 10 * MINUTE, 10 * MINUTE);
+    expect(one.hits).toHaveLength(1);
+    await pass(18 * HOUR, 10 * MINUTE); // 90 hours, and a wait of 3 days was asked for at 72
+    expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'healthy' });
+    await pass(HOUR, 10 * MINUTE);
+    expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'paused' });
+  }, 60_000);
 
   it('3 days once, then a day of failures: not paused by the wait alone, and one success makes it healthy', async () => {
     const s = await rig.side();
@@ -235,6 +334,22 @@ describe('the purge', () => {
     await rig.drain('b');
     expect(await rows(s.tenant)).toEqual({ deliveries: 0, endpoints: 0, keys: 0 });
     await expect(rig.secrets.reveal(e.ref)).rejects.toThrow();
+  });
+
+  it('a full batch queues the next run itself, a minute later', async () => {
+    const s = await rig.side();
+    const e = await rig.endpoint(s, one);
+    await root.query(
+      `insert into platform.webhook_delivery (tenant_id, id, endpoint_id, kind, state, next_attempt_at, created_at, finished_at)
+       select $1, gen_random_uuid(), $2, 'ping', 'dead', $3, $3, $3 from generate_series(1, 5001)`,
+      [s.tenant.tenantId, e.id, new Date(clock.now().getTime() - 31 * DAY)],
+    );
+    expect(await inTenant(s.tenant).purge()).toBe(true);
+    await rig.drain('b');
+    expect(await rows(s.tenant)).toMatchObject({ deliveries: 1 });
+    clock.advance(MINUTE);
+    await rig.drain('b');
+    expect(await rows(s.tenant)).toMatchObject({ deliveries: 0, endpoints: 1 });
   });
 
   it('goes on after a full batch', async () => {

@@ -6,6 +6,7 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { createWebhookEgress } from '../src/platform/egress/index.ts';
 import { WEBHOOK_ASKED_PER_MINUTE } from '../src/platform/http/rate-limit.ts';
+import { ensureWebhookSenders } from '../src/platform/webhooks/index.ts';
 import { type ApiHarness, startApi, withSession } from './support/api.ts';
 import { createTestDb, type TestDb } from './support/db.ts';
 import {
@@ -27,6 +28,13 @@ const BIG = { partnerPerMinute: 1_000_000, uiPerMinute: 1_000_000, preAuthPerMin
 const clock = new TestClock('2032-03-01T08:00:00Z');
 const [one, two] = [new Receiver(), new Receiver()];
 const logs: string[] = [];
+const PUBLIC = {
+  resolver: () => ({
+    resolve4: async () => ['93.184.215.14'],
+    resolve6: async () => [],
+    cancel: () => {},
+  }),
+};
 let t: TestDb;
 let root: Awaited<ReturnType<TestDb['raw']>>;
 let rig: ReturnType<typeof webhookRig>;
@@ -40,7 +48,7 @@ beforeAll(async () => {
   api = await startApi(t.db, clock, {
     registry: rig.registry,
     rateLimit: BIG,
-    webhookEndpoints: { egress: createWebhookEgress({ clock }), secrets: rig.secrets },
+    webhookEndpoints: { egress: createWebhookEgress({ clock, testSeams: PUBLIC }), secrets: rig.secrets },
     logSink: (l) => logs.push(l),
   });
 }, 60_000);
@@ -70,18 +78,24 @@ async function side(): Promise<Side> {
   const s = await rig.side(['changes.view', 'contacts.view', MANAGE]);
   return { ...s, cookie: await adminCookie(t.db, s.tenant, clock, [MANAGE]) };
 }
-type Send = { key?: string; etag?: string };
+type Send = { key?: string; etag?: string; body?: object };
 const headersOf = (o: Send) => ({
   'idempotency-key': o.key ?? crypto.randomUUID(),
   ...(o.etag ? { 'if-match': `"${o.etag}"` } : {}),
+  ...(o.body ? { 'content-type': 'application/json' } : {}),
 });
 const staff = (cookie: string, method: string, path: string, o: Send = {}) =>
-  fetch(`${api.base}/v1/webhook-endpoints/${path}`, { method, ...withSession(cookie, headersOf(o)) });
+  fetch(`${api.base}/v1/webhook-endpoints/${path}`, {
+    method,
+    ...withSession(cookie, headersOf(o)),
+    ...(o.body ? { body: JSON.stringify(o.body) } : {}),
+  });
 async function partner(tenant: Tenant, client: Client, method: string, path: string, o: Send = {}) {
   const token = await api.token({ tenantId: tenant.tenantId, clientId: client.clientId });
   return fetch(`${api.base}/v1/webhook-endpoints/${path}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...headersOf(o) },
+    ...(o.body ? { body: JSON.stringify(o.body) } : {}),
   });
 }
 async function json(res: Promise<Response>, status = 200): Promise<Json> {
@@ -220,20 +234,32 @@ describe('history', () => {
       expect(shown).not.toContain(secret);
   });
 
-  it('the response time is the 95th percentile of the newest 200', async () => {
+  it('the response time is the 95th percentile of the newest 200 answers of the last 7 days: no ping, nothing without an answer', async () => {
     const s = await side();
     const e = await rig.endpoint(s, one);
     await dead(s, e.id, 210);
     await root.query(
-      `update platform.webhook_delivery d set last_duration_ms = case when o.n <= 200 then o.n * 10 else 99999 end
+      `update platform.webhook_delivery d
+          set last_status = 200, last_attempt_at = $2, last_duration_ms = case when o.n <= 200 then o.n * 10 else 99999 end
          from (select id, row_number() over (order by id desc) as n from platform.webhook_delivery where endpoint_id = $1) o
         where d.id = o.id`,
-      [e.id],
+      [e.id, clock.now()],
     );
-    expect(await json(staff(s.cookie, 'GET', `${e.id}/health`))).toMatchObject({
-      response_time_p95_ms: 1_900,
-      response_time_sample: 200,
-    });
+    await root.query(
+      `insert into platform.webhook_delivery
+         (tenant_id, id, endpoint_id, kind, state, next_attempt_at, created_at, finished_at, last_attempt_at, last_status, last_duration_ms)
+       select $1, gen_random_uuid(), $2, 'ping', 'delivered', $3, $3, $3, $3, 200, 50000 from generate_series(1, 20)`,
+      [s.tenant.tenantId, e.id, clock.now()],
+    );
+    const health = async () => json(staff(s.cookie, 'GET', `${e.id}/health`));
+    expect(await health()).toMatchObject({ response_time_p95_ms: 1_900, response_time_sample: 200 });
+    const all = (set: string) =>
+      root.query(`update platform.webhook_delivery set ${set} where endpoint_id = $1`, [e.id]);
+    const none = { response_time_p95_ms: null, response_time_sample: 0 };
+    await all(`last_attempt_at = last_attempt_at - interval '8 days'`);
+    expect(await health()).toMatchObject(none);
+    await all(`last_attempt_at = last_attempt_at + interval '8 days', last_status = null`);
+    expect(await health()).toMatchObject(none);
   });
 });
 
@@ -275,6 +301,22 @@ describe('replay', () => {
       'webhook_endpoint.enabled',
       'webhook_endpoint.delivery_replayed',
     ]);
+  });
+
+  it('two at the same moment for a dead one: one replay, and unknown ids take nothing from the limit', async () => {
+    const s = await side();
+    const e = await rig.endpoint(s, one);
+    const [d] = await dead(s, e.id);
+    const limit = WEBHOOK_ASKED_PER_MINUTE.replay.endpoint;
+    for (let i = 0; i <= limit; i++)
+      expect((await staff(s.cookie, 'POST', `${e.id}/deliveries/${NEVER}/replay`)).status).toBe(404);
+    const both = await Promise.all(
+      [1, 2].map(() => json(staff(s.cookie, 'POST', `${e.id}/deliveries/${d}/replay`), 202)),
+    );
+    expect(both.map((x) => x.replays)).toEqual([1, 1]);
+    expect((await audits(s)).map((a) => a.action)).toEqual(['webhook_endpoint.delivery_replayed']);
+    await rig.drain('c');
+    expect(one.hits).toHaveLength(1);
   });
 
   it('a delivery past 30 days is refused, purged or not; so is one of a disabled client', async () => {
@@ -451,6 +493,83 @@ describe('enable again', () => {
     expect((await audits(s)).filter((a) => a.action === 'webhook_endpoint.enabled')).toEqual([
       { action: 'webhook_endpoint.enabled', data: { was: state } },
     ]);
+  });
+});
+
+describe('what still waits', () => {
+  /** one change that failed four times, its next attempt hours away, and no sender behind it */
+  async function waiting(s: Side, id: string, set: string) {
+    await rig.change(s);
+    await rig.drain('c');
+    one.hits.length = 0;
+    await root.query(
+      `update platform.webhook_delivery set state = 'waiting', finished_at = null, attempts = 9, next_attempt_at = $2 where endpoint_id = $1`,
+      [id, new Date(clock.now().getTime() + DAY)],
+    );
+    await root.query(`delete from platform.work_item where kind = 'webhook.deliver' and ref_id = $1`, [id]);
+    await setEndpoint(s, id, set);
+  }
+
+  it('goes when the endpoint is enabled, by the enable itself, and has all its attempts', async () => {
+    const s = await side();
+    const e = await rig.endpoint(s, one);
+    await waiting(s, e.id, `state = 'paused', consecutive_failures = 40, failing_since = '2032-01-01'`);
+    one.answer = () => ({ status: 500 });
+    await json(staff(s.cookie, 'POST', `${e.id}/enable`, { etag: await etagOf(s, e.id) }));
+    await rig.drain('c');
+    expect(one.hits).toHaveLength(1);
+    expect(await rig.deliveries(s.tenant, e.id)).toMatchObject([{ state: 'waiting', attempts: 1 }]);
+    expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'healthy', failures: 1 });
+  });
+
+  it('a new address starts afresh: no count, state, wait or attempt of the old one is left', async () => {
+    const s = await side();
+    const e = await rig.endpoint(s, one);
+    await waiting(
+      s,
+      e.id,
+      `state = 'failing', consecutive_failures = 40, failing_since = '2032-01-01', slow_until = '2032-12-01'`,
+    );
+    const moved = await json(
+      partner(s.tenant, s.client, 'PATCH', e.id, {
+        etag: await etagOf(s, e.id),
+        body: { url: 'https://new.example.com/in' },
+      }),
+    );
+    expect(moved.state).toBe('healthy');
+    expect(await json(staff(s.cookie, 'GET', `${e.id}/health`))).toMatchObject({
+      state: 'healthy',
+      consecutive_failures: 0,
+      failing_since: null,
+      waits_until: null,
+    });
+    await setEndpoint(s, e.id, `url = '${two.url}', host = '127.0.0.1'`); // where the tests can receive
+    two.answer = () => ({ status: 500 });
+    await rig.drain('c');
+    expect(two.hits).toHaveLength(1);
+    expect(one.hits).toHaveLength(0);
+    expect(await rig.deliveries(s.tenant, e.id)).toMatchObject([{ state: 'waiting', attempts: 1 }]);
+    expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'healthy', failures: 1 });
+  });
+
+  it('a request that was on its way to the old address counts for nothing, also when it was the tenth', async () => {
+    const s = await side();
+    const e = await rig.endpoint(s, one);
+    await waiting(s, e.id, `state = 'healthy'`);
+    await root.query('update platform.webhook_delivery set next_attempt_at = $2 where endpoint_id = $1', [
+      e.id,
+      clock.now(),
+    ]);
+    one.answer = async () => {
+      await setEndpoint(s, e.id, `url = '${two.url}'`);
+      return { status: 500 };
+    };
+    await t.db.withTenant(s.tenant.tenantId, (tx) =>
+      ensureWebhookSenders(tx, rig.registry, clock, crypto.randomUUID()),
+    );
+    await rig.drain('c');
+    expect([one.hits.length, two.hits.length]).toEqual([1, 1]);
+    expect(await rig.deliveries(s.tenant, e.id)).toMatchObject([{ state: 'delivered', attempts: 1 }]);
   });
 });
 

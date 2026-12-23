@@ -110,4 +110,10 @@ it('two clinics with three slow receivers each, all answering 200: a third clini
   } finally {
     await pool.stop();
   }
+  // slow, but never failing: the administrators are told, once for each endpoint (M12-14)
+  await rig.drain('d');
+  for (const s of [a, b])
+    expect(await rig.q(s.tenant, sql`select title from task.task`)).toEqual(
+      Array(3).fill({ title: 'webhook_slow' }),
+    );
 }, 240_000);
