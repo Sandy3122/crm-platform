@@ -62,7 +62,7 @@ export interface ConnectDeps {
   }): MessagingChannel;
   /** A channel for a stored connection, from its secret reference (the provider client reads the secret). */
   openChannel(secretRef: string, target: { accountId: string; channelId: string }): MessagingChannel;
-  /** An operations alert (event code and id only): a webhook of an undone connect that the provider still has. */
+  /** An operations alert (event code and id only): a webhook of an undone connect or rotation that the provider still has. */
   alert?(e: ConnectionAlertEvent, tenantId: string): void;
 }
 
@@ -280,13 +280,7 @@ async function claimAndRegister(
     });
   } catch {
     if (registeredWebhookId !== undefined)
-      await channel.removeWebhook(registeredWebhookId).catch((e: unknown) => {
-        if ((e as { code?: string } | null)?.code !== 'not_found')
-          deps.alert?.(
-            { event: 'messaging.webhook_left_behind', connectionId: claim.connectionId },
-            tenantId,
-          );
-      });
+      await takeWebhookBack(deps, tenantId, claim.connectionId, channel, registeredWebhookId);
     await release(deps, tenantId, claim, secretRef, req.channelId);
     throw new ConnectionError('provider_failed');
   }
@@ -532,7 +526,7 @@ export async function rotateWebhookToken(
       // the provider no longer knows our webhook (deleted in its own screen): a new one is registered for the new
       // token and its id is stored below. Any other provider error is not a deleted webhook: the old token stays.
       if (!isMessagingError(e) || e.code !== 'not_found') throw e;
-      webhookId = (await channel.registerWebhook(registration)).providerWebhookId;
+      webhookId = await registerInstead(deps, tenantId, connectionId, channel, registration);
     }
   } catch {
     // back to the old token: the connection points at the old route again, the new route is released
@@ -561,6 +555,55 @@ export async function rotateWebhookToken(
       .set({ previous_route_id: null, provider_webhook_id: webhookId })
       .where('id', '=', connectionId)
       .execute();
+  });
+}
+
+/**
+ * The new webhook of a rotation, instead of one the provider no longer knows (M12-28). It may be unknown because the clinic was closed or
+ * moved and its webhook was just removed, so this asks as a connect does: before the new one is made, and again once its id is saved
+ * (from then on a removal finds it). On a "no" it is taken back; if the provider does not take it back, the alert names the connection.
+ */
+async function registerInstead(
+  deps: ConnectDeps,
+  tenantId: string,
+  connectionId: string,
+  channel: MessagingChannel,
+  registration: { callbackUrl: string; events: typeof WEBHOOK_EVENTS },
+): Promise<string> {
+  const stillWanted = () =>
+    deps.db.withTenant(tenantId, async (tx) => {
+      if ((await connectStandingIn(tx, undefined)) !== 'ok' || !(await loadStored(tx, connectionId)))
+        throw new ConnectionError('provider_failed');
+    });
+  await stillWanted();
+  const { providerWebhookId } = await channel.registerWebhook(registration);
+  try {
+    await deps.db.withConnector(tenantId, (tx) =>
+      tx.db
+        .updateTable('inbound.whatsapp_connection')
+        .set({ provider_webhook_id: providerWebhookId })
+        .where('id', '=', connectionId)
+        .execute(),
+    );
+    await stillWanted();
+  } catch (e) {
+    await takeWebhookBack(deps, tenantId, connectionId, channel, providerWebhookId);
+    throw e;
+  }
+  return providerWebhookId;
+}
+
+/** Removes a webhook that must not stay; one the provider keeps is told to operations, never passed over in silence. */
+async function takeWebhookBack(
+  deps: ConnectDeps,
+  tenantId: string,
+  connectionId: string,
+  channel: MessagingChannel,
+  webhookId: string,
+): Promise<void> {
+  await channel.removeWebhook(webhookId).catch((e: unknown) => {
+    if ((e as { code?: string } | null)?.code !== 'not_found')
+      deps.alert?.({ event: 'messaging.webhook_left_behind', connectionId }, tenantId);
   });
 }
 

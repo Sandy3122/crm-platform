@@ -51,6 +51,7 @@ import {
 import { createSendPath, type SendDeps, type SendPath, sendKind } from '../src/platform/messaging/send.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore, SecretError, type SecretRef } from '../src/platform/secrets/index.ts';
+import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
@@ -814,6 +815,59 @@ describe('item 1 (real rotateWebhookToken through the simulator)', () => {
     expect(await storedWebhookId(tenant.tenantId, view.id)).toBe(oldId);
     expect((await r.sim.channel.listWebhooks([])).map((h) => h.providerWebhookId)).toEqual([oldId]);
     expect((await post(oldToken, hookMessage('chan-unavail', 'gb-un-1'))).status).toBe(200);
+  });
+});
+
+describe('a rotation that goes on after its clinic was closed (M12-28)', () => {
+  /** A connected clinic; `at` closes it and removes its webhook, as an offboarding does, at that point of the rotation. */
+  async function rotateWhileClosing(at: 'before' | 'after' | 'after, provider down') {
+    const { tenantId } = await makeTenant(t.db, `Rotate Closing ${++seq}`);
+    const r = rig();
+    const told: unknown[] = [];
+    r.deps.alert = (e, tenant) => told.push({ ...e, tenant });
+    const view = await connectGallabox(r.deps, tenantId, connectReq(`chan-closing-${seq}`));
+    const oldId = await storedWebhookId(tenantId, view.id);
+    const actor = { tenantId, operator: 'ops@example.invalid', ticket: 'OPS-1', clock };
+    const closeAndRemove = async () => {
+      await requestOffboarding(t.db, actor);
+      await freezeTenant(t.db, actor);
+      await removeConnection(r.deps, tenantId, view.id);
+    };
+    const channel = r.deps.openChannel('', { accountId: '', channelId: '' });
+    let made = 0;
+    let down = false;
+    const watched: MessagingChannel = {
+      ...channel,
+      reRegisterWebhook: async (id, reg) => {
+        if (at === 'before') await closeAndRemove();
+        return channel.reRegisterWebhook(id, reg);
+      },
+      registerWebhook: async (reg) => {
+        made++;
+        const w = await channel.registerWebhook(reg);
+        if (at !== 'before') await closeAndRemove();
+        down = at === 'after, provider down';
+        return w;
+      },
+      removeWebhook: async (id) => {
+        if (down) throw new MessagingError('unavailable');
+        return channel.removeWebhook(id);
+      },
+    };
+    if (at !== 'before') await channel.removeWebhook(oldId as string); // unknown to the provider: a new one is made
+    const rotating = rotateWebhookToken({ ...r.deps, openChannel: () => watched }, tenantId, view.id);
+    await expect(rotating).rejects.toMatchObject({ code: 'provider_failed' });
+    return { made, told, left: (await r.sim.channel.listWebhooks([])).length, tenantId, id: view.id };
+  }
+
+  it('makes no new webhook once the clinic is closed; one made at that moment is taken back, or said when the provider keeps it', async () => {
+    expect(await rotateWhileClosing('before')).toMatchObject({ made: 0, left: 0, told: [] });
+    expect(await rotateWhileClosing('after')).toMatchObject({ made: 1, left: 0, told: [] });
+    const kept = await rotateWhileClosing('after, provider down');
+    expect(kept).toMatchObject({ made: 1, left: 1 });
+    expect(kept.told).toEqual([
+      { event: 'messaging.webhook_left_behind', connectionId: kept.id, tenant: kept.tenantId },
+    ]);
   });
 });
 
