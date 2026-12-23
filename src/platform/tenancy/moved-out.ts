@@ -110,12 +110,13 @@ async function write(
 ): Promise<boolean> {
   return db.withProvisioner(i.tenantId, async (tx) => {
     await lifecycleLock(tx, i.tenantId, 'exclusive');
-    const r = await sql`
+    const r = await sql<{ mode_changes: number }>`
       update platform.tenant set ${w.set}
        where id = ${i.tenantId} and state = 'active' and mode = 'maintenance' and offboarding_step is null
          and ${w.where}
-      returning id`.execute(tx.db);
-    if (r.rows.length !== 1) return false;
+      returning mode_changes`.execute(tx.db);
+    const row = r.rows[0];
+    if (!row) return false;
     await audit(tx, {
       actorType: 'operator',
       actorId: null,
@@ -127,6 +128,8 @@ async function write(
         ...(i.operator !== undefined ? { operator: i.operator } : {}),
         ...(i.ticket !== undefined ? { ticket: i.ticket } : {}),
         other_tenant: i.otherTenantId,
+        // which stay in maintenance it was (M12-02c: a cancelled move asks for the reminders step in this one)
+        mode_changes: row.mode_changes,
         ...w.data,
       },
     });
