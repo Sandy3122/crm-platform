@@ -551,7 +551,7 @@ describe('A3 expiry, retries, dead letters, pause', () => {
       ...base,
       name: 'test.sequencer',
       pool: 'b',
-      pause: { maintenance: 'run', suspended: 'run' },
+      pause: { maintenance: 'run', suspended: 'run', besideExport: 'harmless' },
       handler: h,
     });
     reg.register({
@@ -771,9 +771,22 @@ describe('A3 registry: every kind declares pool, ordering key, expiry, pause, re
     expect(validateKind(ok)).toEqual([]);
     expect(validateKind({ ...ok, leaseMs: 1000, timeoutMs: 5000 })).toHaveLength(1);
     expect(validateKind({ ...ok, expiry: { kind: 'never', reason: '' } })).toHaveLength(1);
-    expect(validateKind({ ...ok, pool: 'e', pause: { maintenance: 'run', suspended: 'hold' } })).toHaveLength(
-      1,
-    );
+    expect(
+      validateKind({
+        ...ok,
+        pool: 'e',
+        pause: { maintenance: 'run', suspended: 'hold', besideExport: 'harmless' },
+      }),
+    ).toHaveLength(1);
+    // M12-02d (PADR-100 point 3): whatever can run in maintenance says what it does beside the export of a move
+    for (const pause of [
+      { maintenance: 'run', suspended: 'hold' },
+      { maintenance: 'hold', suspended: 'hold', maintenanceByItem: true },
+      { maintenance: 'hold', suspended: 'hold', movedOutByItem: true },
+    ] as const) {
+      expect(validateKind({ ...ok, pause })).toHaveLength(1);
+      expect(validateKind({ ...ok, pause: { ...pause, besideExport: 'counts' } })).toEqual([]);
+    }
     expect(validateKind({ ...ok, retry: { maxAttempts: 0, baseDelayMs: 1, maxDelayMs: 1 } })).toHaveLength(1);
     const reg = new WorkRegistry();
     reg.register(ok);

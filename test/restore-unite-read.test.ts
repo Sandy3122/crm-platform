@@ -41,7 +41,6 @@ import { createSendPath, type SendDeps, sendKind } from '../src/platform/messagi
 import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import {
   abandonRestore,
-  moveTenant,
   readUniteBeforeReopen,
   restoreTenant,
   setUpReminders,
@@ -75,7 +74,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { fakeUnite } from './support/fake-unite.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease, remindersDone } from './support/move.ts';
+import { moveEarlierExport as moveTenant, nothingToRelease, remindersDone } from './support/move.ts';
 import { recordLog } from './support/telemetry-capture.ts';
 
 const HOUR = 3_600_000;

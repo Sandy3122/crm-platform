@@ -53,7 +53,6 @@ import {
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
 import {
   cancelMove,
-  moveTenant,
   type ReminderLine,
   readUniteBeforeReopen,
   reminderLines,
@@ -68,7 +67,7 @@ import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease } from './support/move.ts';
+import { moveEarlierExport as moveTenant, nothingToRelease } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -1558,6 +1557,38 @@ describe('a moved clinic', () => {
     await live(47);
     expect(sentTo(c, p)).toBe(1);
   }, 120_000);
+
+  it('a cancelled move, the reminders step in the old clinic, then the move again with the same export: each reminder goes once, and only from the new clinic', async () => {
+    const c = await clinic('cancelled-again', [
+      message('confirm'),
+      ...reminder('day', 24),
+      ...reminder('send', 2),
+    ]);
+    const [p, other] = [await patient(c), await patient(c)];
+    const visits = [await book(c, 48, p), await book(c, 72, other)];
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const first = await arrived(c, exportId);
+    expect((await setUp(first.tenantId)).started).toBe(2);
+    await cancelMove(
+      { db: t.db, clock },
+      { fromTenantId: c.tenantId, toTenantId: first.tenantId, confirm: true, ...OPS },
+    );
+    // the step in the old clinic writes there after the export was made
+    expect((await setUp(c.tenantId)).started).toBe(2);
+    const second = await arrived(c, exportId);
+    const waiting = "state = 'waiting'";
+    expect(await count('platform.workflow_run', c.tenantId, waiting)).toBe(0);
+    const r = await setUp(second.tenantId);
+    // one run for each visit, and a line for each of its two reminders
+    const both = ['set_up set_up', 'set_up set_up'];
+    expect([r.started, ...visits.map((v) => said(r.lines, v))]).toEqual([2, both, both]);
+    await open(second.tenantId);
+    await live(72);
+    // one confirmation from the old clinic, then the two reminders from the new one
+    for (const who of [p, other])
+      expect([sentTo(c, who), sentTo(first, who), sentTo(second, who)]).toEqual([1, 0, 2]);
+  }, 60_000);
 
   it('an opening that began: no load, no read and no second step behind it; the opening itself can be finished', async () => {
     const c = await clinic('begun');

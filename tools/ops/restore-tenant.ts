@@ -5,6 +5,11 @@
 //   npm run ops:restore-tenant -- restore --tenant <uuid> --export <uuid> --operator <handle> --ticket <ref> [--confirm]
 //       loads the tenant's OWN export back into it; the tenant must be in maintenance first
 //       (npm run ops:tenant-lifecycle -- start-maintenance ...)
+//   npm run ops:restore-tenant -- export-for-move --tenant <uuid> --admin <membership uuid> --operator <handle> --ticket <ref> [--confirm]
+//       M12-02d (PADR-100): the export a move needs. The old clinic must be in maintenance first, so that the export holds everything
+//       staff saved until then; `move` refuses any other export. The worker writes it. The same command again says how far it is, and
+//       asks for another one only when the last one failed or is damaged. --admin: the staff member (Membership id) in whose name it
+//       is made; needs every export permission. The plan's daily limit counts this export but does not stop it
 //   npm run ops:restore-tenant -- move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref>
 //       [--confirm]
 //       loads tenant S's export into tenant N: N is a NEW tenant made with `npm run ops:create-tenant` and put in
@@ -51,14 +56,19 @@
 // Exit codes: 0 done (or dry run); 3 read-unite: not every Location was read; 2 refused (code only; a batch already loaded stays, a re-run is safe); 1 failed.
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/restore-tenant.ts ...
 import { parseArgs } from 'node:util';
+import { buildPermissionCatalogue } from '../../src/app/compose.ts';
 import { setUpRemindersDeps } from '../../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../../src/app/restore-unite.ts';
-import { registerRestoreRebuildKinds, registerTenantRestore } from '../../src/app/tenant-export.ts';
+import {
+  EXPORT_SOURCES,
+  registerRestoreRebuildKinds,
+  registerTenantRestore,
+} from '../../src/app/tenant-export.ts';
 import { existingInquiries, inquiriesOfLeads } from '../../src/modules/inquiry/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
-import { waitingLine } from '../../src/platform/export/index.ts';
+import { TENANT_EXPORT_KIND, tenantExportKind, waitingLine } from '../../src/platform/export/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import {
@@ -66,6 +76,8 @@ import {
   callListLines,
   cancelMove,
   checkLines,
+  type ExportForMoveReport,
+  exportForMove,
   moveTenant,
   type NotRestoredReason,
   RESTORE_MAX_BYTES,
@@ -85,12 +97,14 @@ import { leadsNotHere } from '../../src/platform/restore/leads-left.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
+import { commandLines } from '../../src/platform/tenancy/after-export.ts';
 import { entriesHeld, entriesSinceExport, entryLines } from '../../src/platform/tenancy/entries-left.ts';
 import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
 import { notHereLines } from './lead-lines.ts';
 
 const USAGE =
   'usage: node tools/ops/restore-tenant.ts restore --tenant <uuid> --export <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
+  '       node tools/ops/restore-tenant.ts export-for-move --tenant <uuid> --admin <membership uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
   '       node tools/ops/restore-tenant.ts move --from <uuid> --export <uuid> --to <uuid> --operator <handle> --ticket <ref> [--accept-waiting-left-behind] [--confirm]\n' +
   '       (restore and move: [--max-rows <n>] [--max-mb <n>], with more memory for Node)\n' +
   '       node tools/ops/restore-tenant.ts cancel-move --from <uuid> --to <uuid> --operator <handle> --ticket <ref> [--accept-waiting-left-behind] [--confirm]\n' +
@@ -113,6 +127,7 @@ let args: {
   from?: string;
   to?: string;
   export?: string;
+  admin?: string;
   run?: string;
   operator?: string;
   ticket?: string;
@@ -130,6 +145,7 @@ try {
       from: { type: 'string' },
       to: { type: 'string' },
       export: { type: 'string' },
+      admin: { type: 'string' },
       run: { type: 'string' },
       operator: { type: 'string' },
       ticket: { type: 'string' },
@@ -151,6 +167,7 @@ if (
   positionals.length !== 1 ||
   ![
     'restore',
+    'export-for-move',
     'move',
     'cancel-move',
     'read-unite',
@@ -161,7 +178,7 @@ if (
   ].includes(command)
 )
   fail(
-    'give exactly one command: restore, move, cancel-move, read-unite, set-up-reminders, unite-changes, check-leads or abandon-restore',
+    'give exactly one command: restore, export-for-move, move, cancel-move, read-unite, set-up-reminders, unite-changes, check-leads or abandon-restore',
   );
 const leaveOut = args['leave-out'] ?? [];
 const acceptMessages =
@@ -173,12 +190,20 @@ if (acceptMessages !== undefined && (!Number.isSafeInteger(acceptMessages) || ac
   fail('--accept-unprocessed-messages is the number of messages the command printed');
 if (['restore', 'move'].includes(command) && (!args.export || !isUuid(args.export)))
   fail('--export is required (the export id, a uuid)');
+if (command === 'export-for-move' ? !args.admin || !isUuid(args.admin) : args.admin !== undefined)
+  fail('--admin (the Membership id of a staff member, a uuid) belongs to export-for-move, which needs it');
 if (command === 'abandon-restore' && (!args.run || !isUuid(args.run)))
   fail('abandon-restore: --run is required (a uuid; read-unite prints it when it refuses)');
 if (
-  ['restore', 'read-unite', 'set-up-reminders', 'unite-changes', 'check-leads', 'abandon-restore'].includes(
-    command,
-  ) &&
+  [
+    'restore',
+    'export-for-move',
+    'read-unite',
+    'set-up-reminders',
+    'unite-changes',
+    'check-leads',
+    'abandon-restore',
+  ].includes(command) &&
   (!args.tenant || !isUuid(args.tenant))
 )
   fail(`${command}: --tenant is required (a uuid)`);
@@ -200,7 +225,12 @@ if (maxMb !== undefined && (!Number.isSafeInteger(maxMb) || maxMb < 1))
 /** What to do about a refusal, in plain words. */
 const HINTS: Readonly<Record<string, string>> = {
   source_suspended:
-    'The old clinic is suspended, and a suspended clinic still sends reminders. Reactivate it, start maintenance, check that the export is not older than the last change, and run the move again.',
+    'The old clinic is suspended, and a suspended clinic still sends reminders. Reactivate it, start maintenance, make the export with export-for-move, and then run the move.',
+  export_before_maintenance:
+    'This export was not made for a move in this maintenance of the old clinic, so what staff changed since would be lost: a moved visit, a STOP. Run export-for-move for the old clinic, wait until it says Ready, and give that export to the move. If the old clinic is already closed for this move, cancel the move first.',
+  not_export_admin:
+    'The person given with --admin is not an active staff member of this clinic with every export permission. Nothing was asked for.',
+  not_in_maintenance: 'Put the clinic in maintenance first (ops:tenant-lifecycle start-maintenance).',
   sandbox_tenant:
     'One of the two tenants is a sandbox of a partner. A sandbox is never moved, and no clinic is moved into one. Check --from and --to.',
   source_live: 'Put the old clinic in maintenance first.',
@@ -238,7 +268,9 @@ const HINTS: Readonly<Record<string, string>> = {
   offboarding_started:
     command === 'move'
       ? 'The offboarding of the old clinic was requested, so it cannot be moved any more. Nothing was loaded, but the new clinic may already be claimed as the target of this move. An offboarding cannot be taken back with a command: ask a developer before you go on.'
-      : 'The offboarding of the clinic has begun. Nothing was changed. After a move, the move stays.',
+      : command === 'export-for-move'
+        ? 'The offboarding of the old clinic was requested, so it cannot be moved any more. No export was made. An offboarding cannot be taken back with a command: ask a developer before you go on.'
+        : 'The offboarding of the clinic has begun. Nothing was changed. After a move, the move stays.',
   export_running:
     'A worker is still writing an export of the clinic you load into, so nothing is loaded beside it. Wait until the export has ended, then run the same command again. If its worker died, that takes up to 45 minutes.',
   move_unfinished:
@@ -321,6 +353,44 @@ async function printClosed(giveUp: boolean): Promise<void> {
       `  cancel-move --from ${args.from} --to ${args.to}\n` +
       'and then reopen the old clinic. Until one of them is done the clinic lives in neither tenant.',
   );
+}
+
+/** Why an export for a move waits, failed, or must be made again. */
+const EXPORT_CODES: Readonly<Record<string, string>> = {
+  work_in_flight:
+    'a worker still holds work of the clinic; it is looked at again every minute (after a worker died, for about 20 minutes; an ordinary export, up to 45 minutes)',
+  restore_unfinished: 'a restore into this clinic has not finished; it is looked at again every minute',
+  changed_meanwhile: 'the clinic changed while the export was written, so it does not hold everything',
+  restored_meanwhile: 'something was restored into the clinic after the export was asked for',
+  permission_revoked: 'the staff member lost an export permission; name another one with --admin',
+};
+
+function printExportForMove(r: ExportForMoveReport): void {
+  if (r.exportId === null) console.log('No export was made for a move in this maintenance yet.');
+  else {
+    const why =
+      r.errorCode === null ? '' : ` (${r.errorCode}: ${EXPORT_CODES[r.errorCode] ?? 'ask a developer'})`;
+    console.log(
+      `export ${r.exportId}: ${r.damaged ? 'DAMAGED, a file is missing or changed' : r.state}${why}`,
+    );
+  }
+  if (r.workInFlight && r.state !== 'done')
+    console.log('A worker still holds work of this clinic. The export starts when it has ended.');
+  console.log(waitingLine(r.waiting));
+  if (r.state === 'done' && !r.damaged)
+    console.log(
+      `Ready. Give it to the move: --export ${r.exportId}. Do not open the clinic before the move.`,
+    );
+  else if (r.dryRun)
+    console.log(
+      r.exportId === null || r.state === 'failed' || r.damaged
+        ? 'Dry run: nothing changed. Run again with --confirm to ask for an export.'
+        : 'Dry run: nothing changed. Run the same command again to see how far it is.',
+    );
+  else
+    console.log(
+      `${r.requested ? 'Asked for. The worker writes it.' : 'It was already asked for.'} Run the same command again to see how far it is.`,
+    );
 }
 
 async function runCancel(): Promise<void> {
@@ -463,6 +533,7 @@ function print(r: RestoreReport): void {
   }
   console.log(waitingLine(r.waiting));
   if (r.entriesLeft) for (const line of entryLines(r.entriesLeft, 'the old clinic')) console.log(line);
+  for (const line of commandLines(r.commandsAfterExport ?? [])) console.log(line);
   console.log(`erased people skipped: ${r.skippedErasedIds}`);
   for (const [entity, why] of Object.entries(r.notRestored))
     console.log(`${entity}: not restored (${NOT_RESTORED[why]})`);
@@ -509,7 +580,24 @@ const actor = {
 };
 try {
   if (command === 'cancel-move') await runCancel();
-  else if (command === 'read-unite') await runReadUnite();
+  else if (command === 'export-for-move') {
+    if (!registry.all().some((k) => k.name === TENANT_EXPORT_KIND))
+      registry.register(
+        tenantExportKind({ clock, registry: () => registry, files: deps.files, sources: EXPORT_SOURCES }),
+      );
+    printExportForMove(
+      await exportForMove(
+        { ...deps, permissions: buildPermissionCatalogue() },
+        {
+          tenantId: args.tenant as string,
+          membershipId: args.admin as string,
+          operator: actor.operator,
+          ticket: actor.ticket,
+          confirm: actor.confirm,
+        },
+      ),
+    );
+  } else if (command === 'read-unite') await runReadUnite();
   else if (command === 'set-up-reminders') await runSetUpReminders();
   else if (command === 'unite-changes')
     printUniteChanges(await uniteChangesSinceRestore(db, args.tenant as string));
