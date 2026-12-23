@@ -1,0 +1,747 @@
+// The reminders of a restored or moved clinic are set up again before it opens (M12-02c; PADR-058 D 4). A load ends every waiting
+// reminder: the visit may have changed since the export, and in a move the old clinic may have sent it. So each reminder of each coming
+// visit is judged anew, and lands in exactly one group: SET UP again, on the CALL list with its reason, or nothing to do.
+//
+// The rule in doubt: a second message, or one about a visit that is off, is worse than a phone call. Whatever is not certain is on
+// the call list; a message that was handed over is never sent again, also when it very likely failed.
+//
+//  * Judged per booking, workflow and reminder, never per booking alone: a workflow can remind a day and three hours before.
+//  * A run starts AT its first reminder whose time is still ahead, with no event: a confirmation is not repeated.
+//  * In a move the old clinic is read too, in its own transaction, only while its own mark names this tenant: what it sent, which
+//    visits changed, who opted out and who wrote after the export. Opt-outs are taken over here, so the new clinic cannot open without them.
+//  * One transaction decides and writes, under the exclusive lifecycle lock; stopped before its end it wrote nothing. A dry run is
+//    the same transaction, rolled back. A second run finds the runs waiting and starts none.
+//  * Its audit row is what lets the clinic open (src/platform/tenancy/reminders-gate.ts).
+// Lock order: lifecycle, runs, timers: that of the timer and of moved-source.ts. Ids, codes, counts and times only leave this file.
+import { audit } from '../audit/index.ts';
+import { ATTENTION_HOLD_KINDS, type Step } from '../automation/engine.ts';
+import {
+  armReminderPrune,
+  type BookingRun,
+  canStartAt,
+  comingAttendees,
+  dueOf,
+  type EvidenceOf,
+  endReminderRuns,
+  givenToAPerson,
+  judgeSent,
+  type NewReminderRun,
+  passOverdueReminders,
+  REMINDER_BY_HAND,
+  REMINDER_TIME_PASSED,
+  type ReminderShape,
+  type ReminderStep,
+  reminderShape,
+  reminderTriggerId,
+  runsOfBookings,
+  SENT_IN_OLD_CLINIC,
+  type SentVerdict,
+  sendEvidence,
+  slotTakenAmong,
+  startReminderRun,
+} from '../automation/reminders.ts';
+import type { Clock } from '../clock/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
+import { isUuid, uuidv7 } from '../ids.ts';
+import {
+  type StoppedThread,
+  stoppedThreads,
+  takeOverStops,
+  type WaitingMessage,
+  waitingMessages,
+} from '../inbound/old-clinic.ts';
+import { notificationCoverage } from '../notifications/index.ts';
+import { openingBegun } from '../tenancy/connection-gap.ts';
+import { moveBeingOpened } from '../tenancy/moved-out.ts';
+import {
+  recordRemindersSetUp,
+  reminderBasis,
+  remindersConcerned,
+  remindersEverSetUp,
+  remindersSetUpAt,
+} from '../tenancy/reminders-gate.ts';
+import { lastRestoreStay } from '../tenancy/restore-marker.ts';
+import { boundToUnite, notOnUnite } from '../tenancy/unite-locations.ts';
+import type { WorkRegistry } from '../work/index.ts';
+import { RestoreRefused } from './core.ts';
+import { refuseWorkInFlight } from './moved-source.ts';
+import { holdStay, refuseOtherSource, uniteReadState } from './unite-read.ts';
+import { namingWaits } from './waited.ts';
+
+/** What the step needs from modules the platform cannot import; the composition root wires it (src/app/restore-reminders.ts). */
+export interface ReminderPorts<OptOut extends { id: string; recordedAt: Date } = never> {
+  contacts(
+    tx: TenantTx,
+    contactIds: readonly string[],
+  ): Promise<ReadonlyMap<string, { usable: boolean; phones: readonly string[] }>>;
+  /** the opt-outs in force in the transaction's tenant */
+  optOuts(tx: TenantTx): Promise<OptOut[]>;
+  takeOverOptOuts(
+    c: { tx: TenantTx; registry: WorkRegistry; clock: Clock; correlationId: string },
+    rows: readonly OptOut[],
+  ): Promise<{ copied: number; unmatched: string[] }>;
+  /** why this step's message cannot go out from this Location, as a code; null: it can */
+  templateProblem(
+    tx: TenantTx,
+    locationId: string,
+    params: Readonly<Record<string, string>>,
+  ): Promise<string | null>;
+}
+
+export interface SetUpRemindersDeps {
+  db: Database;
+  clock: Clock;
+  registry: WorkRegistry;
+  // biome-ignore lint/suspicious/noExplicitAny: the row type is the Contact module's own; it only passes through here
+  ports: ReminderPorts<any>;
+}
+
+/** Why a reminder is on the call list. The first one that holds, in this order (`no_reminder_workflow` last but the message itself). */
+export type CallReason =
+  | 'left_out'
+  | 'changed_in_old_clinic'
+  /** another patient has the time by now: cancel the visit and book it again, it cannot be moved */
+  | 'slot_taken'
+  | Exclude<SentVerdict, 'already_sent'>
+  | 'unite_item_open'
+  | 'unite_not_read'
+  | 'contact_not_usable'
+  | 'message_waiting'
+  | 'time_passed'
+  | 'run_ended_before'
+  | 'cannot_be_set_up'
+  | 'no_reminder_workflow'
+  | 'no_connection'
+  | 'template'
+  /** its Location has no settings row, so the send action cannot tell the visit's time */
+  | 'no_location_settings'
+  /** a group visit: the others are reminded */
+  | 'some_contacts_not_usable'
+  /** made in the old clinic after the export, and not here at all */
+  | 'only_in_old_clinic';
+
+export interface ReminderLine {
+  bookingId: string;
+  startsAt: Date;
+  /** null: the line is about the whole visit */
+  workflowId: string | null;
+  stepId: string | null;
+  group: 'set_up' | 'call' | 'nothing';
+  reason: 'set_up' | 'already_sent' | 'already_waiting' | 'rebooked' | CallReason;
+}
+
+export interface SetUpRemindersReport {
+  dryRun: boolean;
+  lines: ReminderLine[];
+  started: number;
+  /** waiting reminders that were ended, because their visit is on the call list */
+  ended: number;
+  /** ids of messages waiting in the old clinic that no line of the list stands for */
+  untied: string[];
+  optOuts: { copied: number; unmatched: string[] };
+  /** Locations with Unite visits that nobody compared, or that are not connected */
+  uniteNotWorking: string[];
+  /** a clinic restored from its own export: when that was asked for. What the clinic changed itself since then is not known here */
+  exportRequestedAt: Date | null;
+}
+
+export interface SetUpRemindersInput {
+  tenantId: string;
+  confirm: boolean;
+  operator: string;
+  ticket: string;
+  leaveOut?: readonly string[];
+  /** how many waiting messages of the old clinic the operator looked at */
+  acceptUnprocessedMessages?: number;
+}
+
+interface Visit {
+  id: string;
+  locationId: string;
+  startsAt: Date;
+  rebooked: boolean;
+  fromUnite: boolean;
+  itemOpen: boolean;
+}
+interface OldVisit {
+  id: string;
+  live: boolean;
+  startsAt: Date;
+  fromUnite: boolean;
+  contacts: string;
+}
+interface OldClinicFacts {
+  visits: Map<string, OldVisit>;
+  evidence: EvidenceOf;
+  optOuts: { id: string; recordedAt: Date }[];
+  stops: StoppedThread[];
+  waiting: WaitingMessage[];
+  exportRequestedAt: Date | null;
+}
+
+const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/** Reading and judging a big clinic is a few large statements; the default limit is for a request of the API. */
+const STEP_TIMEOUT = { statementTimeoutMs: 60_000 };
+/** Nothing else may remind these later either, for example a type that is switched on with a backfill. */
+const GIVEN_TO_A_PERSON: readonly string[] = [
+  'left_out',
+  'changed_in_old_clinic',
+  'slot_taken',
+  'unite_not_read',
+  'message_waiting',
+];
+
+const groupBy = <T>(rows: readonly T[], key: (r: T) => string): Map<string, T[]> => {
+  const out = new Map<string, T[]>();
+  for (const x of rows) {
+    const k = key(x);
+    const list = out.get(k);
+    if (list) list.push(x);
+    else out.set(k, [x]);
+  }
+  return out;
+};
+
+/** Rolls the dry run back and carries its answer out. */
+class DryRun extends Error {
+  readonly report: SetUpRemindersReport;
+  constructor(report: SetUpRemindersReport) {
+    super('dry run');
+    this.report = report;
+  }
+}
+
+const comingVisits = async (tx: TenantTx, now: Date): Promise<Visit[]> =>
+  (
+    await sql<Visit>`
+      select b.id, b.location_id as "locationId", b.starts_at as "startsAt", b.rebooked_booking_id is not null as rebooked,
+             exists (select 1 from platform.booking_external_link x where x.booking_id = b.id) as "fromUnite",
+             exists (select 1 from platform.sync_attention_item i
+                      where i.booking_id = b.id and i.state = 'open'
+                        and i.kind = any(${[...ATTENTION_HOLD_KINDS]}::text[])) as "itemOpen"
+        from platform.booking b
+       where b.status = 'booked' and b.starts_at > ${now}
+       order by b.starts_at, b.id`.execute(tx.db)
+  ).rows.map((v) => ({ ...v, startsAt: new Date(v.startsAt) }));
+
+/** Everything the step wants to know from the old clinic. It is closed for good, so this cannot go stale. */
+async function readOldClinic(
+  deps: SetUpRemindersDeps,
+  source: string,
+  target: string,
+  known: readonly string[],
+  exportId: string | null,
+): Promise<OldClinicFacts> {
+  return deps.db.withTenant(
+    source,
+    async (tx) => {
+      await refuseOtherSource(tx, target);
+      const now = deps.clock.now();
+      const visits = await sql<Omit<OldVisit, 'contacts'>>`
+      select b.id, b.status = 'booked' and b.rebooked_booking_id is null as live, b.starts_at as "startsAt",
+             exists (select 1 from platform.booking_external_link x where x.booking_id = b.id) as "fromUnite"
+        from platform.booking b
+       where b.id = any(${[...known]}::uuid[]) or (b.status = 'booked' and b.starts_at > ${now})`.execute(
+        tx.db,
+      );
+      const ids = visits.rows.map((v) => v.id);
+      const attendees = await comingAttendees(tx, ids);
+      return {
+        visits: new Map(
+          visits.rows.map((v) => [
+            v.id,
+            { ...v, startsAt: new Date(v.startsAt), contacts: contactsOf(attendees.get(v.id)) },
+          ]),
+        ),
+        evidence: await sendEvidence(tx, ids),
+        optOuts: await deps.ports.optOuts(tx),
+        stops: await stoppedThreads(tx),
+        waiting: await waitingMessages(tx),
+        exportRequestedAt: exportId ? await exportAskedAt(tx, exportId) : null,
+      };
+    },
+    STEP_TIMEOUT,
+  );
+}
+
+/** a workflow's own steps that are due before the visit: a run that may still send one */
+const sendsBeforeVisit = (r: BookingRun): boolean => {
+  if (!r.steps) return true; // nobody knows what it would do
+  const shape = reminderShape(r.steps);
+  return shape.other || shape.steps.length > 0;
+};
+
+interface ReminderWorkflow {
+  id: string;
+  version: number;
+  active: boolean;
+  systemType: string | null;
+  steps: Step[];
+  shape: ReminderShape;
+}
+
+/** The workflows that start on a new booking and send something before the visit, whatever their status. */
+async function reminderWorkflows(tx: TenantTx): Promise<ReminderWorkflow[]> {
+  const r = await tx.db
+    .selectFrom('platform.workflow')
+    .select(['id', 'version', 'status', 'system_type', 'definition'])
+    .where('trigger_event', '=', 'booking.created')
+    .where('status', '<>', 'draft')
+    .orderBy('id')
+    .execute();
+  return r
+    .map((w) => {
+      const { steps } = w.definition as { steps: Step[] };
+      return {
+        id: w.id,
+        version: w.version,
+        active: w.status === 'active',
+        systemType: w.system_type,
+        steps,
+        shape: reminderShape(steps),
+      };
+    })
+    .filter((w) => w.shape.other || w.shape.steps.length > 0);
+}
+
+/** Of these ids: the bookings of the transaction's tenant, whatever their status. */
+const bookingsAmong = async (tx: TenantTx, ids: readonly string[]): Promise<Set<string>> =>
+  new Set(
+    ids.length === 0
+      ? []
+      : (
+          await sql<{ id: string }>`
+            select id from platform.booking where id = any(${[...ids]}::uuid[])`.execute(tx.db)
+        ).rows.map((b) => b.id),
+  );
+
+const exportAskedAt = async (tx: TenantTx, exportId: string): Promise<Date | null> => {
+  const e = await tx.db
+    .selectFrom('platform.tenant_export')
+    .select('requested_at')
+    .where('id', '=', exportId)
+    .executeTakeFirst();
+  return e ? new Date(e.requested_at) : null;
+};
+
+/** The opt-outs and STOPs of the old clinic. `unmatched`: newer than the export, and the number or the thread is not here. */
+async function takeOver(
+  tx: TenantTx,
+  deps: SetUpRemindersDeps,
+  old: OldClinicFacts | null,
+  correlationId: string,
+): Promise<{ copied: number; unmatched: string[] }> {
+  if (!old) return { copied: 0, unmatched: [] };
+  const { clock, registry, ports } = deps;
+  const said = await ports.takeOverOptOuts({ tx, registry, clock, correlationId }, old.optOuts);
+  const stops = await takeOverStops(tx, clock.now(), old.stops);
+  const at = new Map([
+    ...old.optOuts.map((o) => [o.id, o.recordedAt] as const),
+    ...old.stops.map((t) => [t.id, t.at] as const),
+  ]);
+  const since = old.exportRequestedAt;
+  return {
+    copied: said.copied + stops.copied,
+    unmatched: [...said.unmatched, ...stops.unmatched].filter(
+      (id) => since === null || (at.get(id) as Date) >= since,
+    ),
+  };
+}
+
+/**
+ * What only the old clinic can prove is written down here, one row per workflow and step: that clinic is deleted one day, and a
+ * type switched on later must still not remind these patients again.
+ */
+async function noteSentThere(
+  tx: TenantTx,
+  coming: ReadonlySet<string>,
+  own: EvidenceOf,
+  there: EvidenceOf,
+  correlationId: string,
+): Promise<void> {
+  const rows = new Map<string, { workflowId: string; step: string; bookings: string[] }>();
+  for (const [pair, steps] of there) {
+    const [workflowId, bookingId] = pair.split('|') as [string, string];
+    if (!coming.has(bookingId)) continue;
+    for (const [stepId, e] of steps) {
+      if (!e.waited || own.get(pair)?.has(stepId)) continue;
+      const step = stepId === '?' ? 'unreadable' : stepId;
+      const row = rows.get(`${workflowId}|${step}`) ?? { workflowId, step, bookings: [] };
+      rows.set(`${workflowId}|${step}`, row);
+      row.bookings.push(bookingId);
+    }
+  }
+  for (const { workflowId, step, bookings } of rows.values())
+    await audit(tx, {
+      actorType: 'operator',
+      actorId: null,
+      action: SENT_IN_OLD_CLINIC,
+      entityType: 'workflow',
+      entityId: workflowId,
+      correlationId,
+      data: { tenant: tx.tenantId, step, bookings },
+    });
+}
+
+const contactsOf = (attendees: readonly { contactId: string }[] = []): string =>
+  attendees
+    .map((a) => a.contactId)
+    .sort()
+    .join();
+
+export function setUpReminders(
+  deps: SetUpRemindersDeps,
+  i: SetUpRemindersInput,
+): Promise<SetUpRemindersReport> {
+  return namingWaits(async () => {
+    const { db, clock } = deps;
+    if (!isUuid(i.tenantId)) throw new RestoreRefused('unknown_tenant');
+    if (!CODE.test(i.operator) || !CODE.test(i.ticket))
+      throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
+    const first = await db.withTenant(i.tenantId, async (tx) => {
+      const stay = await holdStay(tx, 'shared', undefined, false, 'opening_too');
+      const t = await tx.db
+        .selectFrom('platform.tenant')
+        .select('last_restore_export')
+        .executeTakeFirstOrThrow(); // the export: of this clinic, or of the old one of a move
+      return {
+        stay,
+        exportId: t.last_restore_export,
+        ids: (await comingVisits(tx, clock.now())).map((v) => v.id),
+      };
+    });
+    // a tenant that was moved into keeps the name of its source for good: only one that was never opened since is still that target
+    const source = (await moveBeingOpened(db, i.tenantId))?.source ?? null;
+    const old = source ? await readOldClinic(deps, source, i.tenantId, first.ids, first.exportId) : null;
+    try {
+      return await db.withTenant(
+        i.tenantId,
+        async (tx) => {
+          await holdStay(tx, 'exclusive', first.stay, false, 'opening_too');
+          const report = await decide(tx, deps, i, old, first.exportId);
+          if (!i.confirm) throw new DryRun(report);
+          return report;
+        },
+        STEP_TIMEOUT,
+      );
+    } catch (e) {
+      if (e instanceof DryRun) return e.report;
+      throw e;
+    }
+  });
+}
+
+async function decide(
+  tx: TenantTx,
+  deps: SetUpRemindersDeps,
+  i: SetUpRemindersInput,
+  old: OldClinicFacts | null,
+  exportId: string | null,
+): Promise<SetUpRemindersReport> {
+  const { clock, registry, ports } = deps;
+  const now = clock.now();
+  const correlationId = uuidv7();
+  const run = { registry, clock, correlationId };
+  const basis = await reminderBasis(tx);
+  if (!old && !(await remindersConcerned(tx, basis)) && !(await remindersEverSetUp(tx)))
+    throw new RestoreRefused('nothing_to_set_up');
+  if ((await openingBegun(tx)) && (await remindersSetUpAt(tx, basis)))
+    throw new RestoreRefused('opening_begun');
+  await refuseWorkInFlight(tx, clock);
+  const read = await uniteReadState(tx, now);
+  // a cancelled move loaded nothing here: the ordinary polls go on where they stopped
+  const loaded = old !== null || (await lastRestoreStay(tx)) === basis.mode_changes;
+  if (read === null && loaded) throw new RestoreRefused('unite_not_read');
+
+  const leaveOut = [...new Set(i.leaveOut ?? [])];
+  const known = await bookingsAmong(tx, leaveOut);
+  const unknown = leaveOut.filter((id) => !known.has(id));
+  if (unknown.length > 0) throw new RestoreRefused('unknown_booking', unknown.join(' '));
+
+  // the opt-outs first: who can be reminded is asked after them
+  const optOuts = await takeOver(tx, deps, old, correlationId);
+
+  // a reminder that fell due in the maintenance is not sent late
+  await passOverdueReminders(tx, now, REMINDER_TIME_PASSED);
+
+  const visits = await comingVisits(tx, now);
+  const ids = visits.map((v) => v.id);
+  const leftOut = new Set([...leaveOut, ...(await givenToAPerson(tx, 'left_out'))]);
+  const taken = await slotTakenAmong(tx, ids);
+  const attendees = await comingAttendees(tx, ids);
+  const contacts = await ports.contacts(
+    tx,
+    [...attendees.values()].flatMap((a) => a.map((x) => x.contactId)),
+  );
+  const ownEvidence = await sendEvidence(tx, ids);
+  const evidence = await sendEvidence(tx, ids, structuredClone(old?.evidence));
+  const runs = groupBy(await runsOfBookings(tx, ids, true), (r) => r.bookingId);
+  const all = await reminderWorkflows(tx);
+  const workflows = all.filter((w) => w.active);
+  const covers = await notificationCoverage(tx);
+  const waitingOf = groupBy(old?.waiting.filter((m) => m.phone !== null) ?? [], (m) => m.phone as string);
+
+  const bound = new Set(await boundToUnite(tx));
+
+  const templates = new Map<string, string | null>();
+  const templateProblem = async (locationId: string, params: Readonly<Record<string, string>>) => {
+    const k = [locationId, params.template, params.language, params.category].join('|');
+    let p = templates.get(k);
+    if (p === undefined) {
+      p = await ports.templateProblem(tx, locationId, params);
+      templates.set(k, p);
+    }
+    return p;
+  };
+
+  const lines: ReminderLine[] = [];
+  const toEnd = new Set<string>();
+  const tied = new Set<string>();
+  let started = 0;
+
+  for (const v of visits) {
+    const say = (
+      group: ReminderLine['group'],
+      reason: ReminderLine['reason'],
+      workflowId: string | null = null,
+      stepId: string | null = null,
+    ) => lines.push({ bookingId: v.id, startsAt: v.startsAt, workflowId, stepId, group, reason });
+    const myRuns = runs.get(v.id) ?? [];
+    /** ends every waiting run that would still send before the visit, also of a paused workflow: that one is resumed one day */
+    const endAll = () => {
+      for (const r of myRuns) if (r.state === 'waiting' && sendsBeforeVisit(r)) toEnd.add(r.id);
+    };
+    const people = attendees.get(v.id) ?? [];
+
+    if (v.rebooked) {
+      say('nothing', 'rebooked');
+      endAll();
+      continue;
+    }
+    const was = old?.visits.get(v.id);
+    const changed =
+      old !== null &&
+      !(v.fromUnite && read?.get(v.locationId)?.outcome === 'complete') &&
+      (!was?.live || was.startsAt.getTime() !== v.startsAt.getTime() || was.contacts !== contactsOf(people));
+    const whole = leftOut.has(v.id)
+      ? 'left_out'
+      : changed
+        ? 'changed_in_old_clinic'
+        : taken.has(v.id)
+          ? 'slot_taken'
+          : null;
+    if (whole) {
+      say('call', whole);
+      endAll();
+      continue;
+    }
+
+    const usable = people.filter((a) => contacts.get(a.contactId)?.usable);
+    const wrote = people.flatMap((a) =>
+      (contacts.get(a.contactId)?.phones ?? []).flatMap((p) => waitingOf.get(p) ?? []),
+    );
+    /** what keeps every reminder of the visit back, once it is known that it was not sent */
+    const kept: CallReason | null = v.itemOpen
+      ? 'unite_item_open'
+      : read?.get(v.locationId)?.outcome === 'not_done' && (v.fromUnite || bound.has(v.locationId))
+        ? 'unite_not_read'
+        : usable.length === 0
+          ? 'contact_not_usable'
+          : wrote.length > 0
+            ? 'message_waiting'
+            : null;
+    const told = (workflowId: string, step: ReminderStep, known: readonly Step[]) =>
+      judgeSent(
+        evidence,
+        {
+          workflowId,
+          bookingId: v.id,
+          stepId: step.stepId,
+          startsAt: v.startsAt,
+          attendeeIds: people.map((a) => a.id),
+        },
+        known.map((s) => s.id),
+      );
+
+    const mine: ReminderLine[] = [];
+    const add = (
+      group: ReminderLine['group'],
+      reason: ReminderLine['reason'],
+      workflowId: string | null,
+      stepId: string | null,
+    ) => mine.push({ bookingId: v.id, startsAt: v.startsAt, workflowId, stepId, group, reason });
+
+    for (const w of workflows) {
+      const covered = (s: ReminderStep) => {
+        const c = w.systemType === null ? null : (covers.get(w.systemType) ?? 'off');
+        if (c === null) return true;
+        return (
+          c !== 'off' &&
+          dueOf(v.startsAt, s.offsetMs) >= c.startAt &&
+          (c.locationIds.length === 0 || c.locationIds.includes(v.locationId))
+        );
+      };
+      const own = myRuns.filter((r) => r.workflowId === w.id);
+      const waiting = own.find((r) => r.state === 'waiting' && !toEnd.has(r.id));
+      const starts: NewReminderRun[] = [];
+      // a waiting run goes by the version it was started with
+      const judgeWith = async (r: BookingRun | undefined): Promise<ReminderLine[] | 'end_run'> => {
+        const steps = r?.steps ?? w.steps;
+        const shape = r?.steps ? reminderShape(r.steps) : w.shape;
+        const out: ReminderLine[] = [];
+        const line = (group: ReminderLine['group'], reason: ReminderLine['reason'], stepId: string | null) =>
+          out.push({ bookingId: v.id, startsAt: v.startsAt, workflowId: w.id, stepId, group, reason });
+        const setUp: ReminderStep[] = [];
+        for (const s of shape.steps.filter(covered)) {
+          const ahead = r !== undefined && r.stepIndex <= s.waitIndex + 1;
+          const sent = told(w.id, s, w.steps);
+          if (sent || kept) {
+            // a run waiting for something that went out already, or for a visit somebody must look at first
+            if (ahead && (sent || kept === 'unite_not_read' || kept === 'message_waiting')) return 'end_run';
+            if (sent === 'already_sent') line('nothing', sent, s.stepId);
+            else line('call', (sent ?? kept) as CallReason, s.stepId);
+            continue;
+          }
+          if (dueOf(v.startsAt, s.offsetMs) <= now) line('call', 'time_passed', s.stepId);
+          else if (ahead) line('nothing', 'already_waiting', s.stepId);
+          else if (r) line('call', 'cannot_be_set_up', s.stepId);
+          else {
+            const problem = await templateProblem(v.locationId, s.params);
+            if (problem === 'no_connection') line('call', 'no_connection', s.stepId);
+            else if (problem === 'no_location_locale') line('call', 'no_location_settings', s.stepId);
+            else if (problem) line('call', 'template', s.stepId);
+            else setUp.push(s);
+          }
+        }
+        // it sends before the visit in a shape of its own: only a run that is still waiting can go on
+        if (shape.steps.length === 0) {
+          if (kept) line('call', kept, null);
+          else if (r && shape.other) line('nothing', 'already_waiting', null);
+          else line('call', 'cannot_be_set_up', null);
+        }
+        const start = setUp[0];
+        if (!start) return out;
+        const last = shape.steps.slice(shape.steps.indexOf(start));
+        const triggerId = reminderTriggerId(
+          tx.tenantId,
+          w.id,
+          v.id,
+          own.map((x) => (toEnd.has(x.id) ? { ...x, state: 'exited', reason: REMINDER_BY_HAND } : x)),
+        );
+        let reason: ReminderLine['reason'] = 'set_up';
+        if (shape.other || !canStartAt(steps, start.waitIndex) || last.length !== setUp.length)
+          reason = 'cannot_be_set_up';
+        else if (own.some((x) => x.triggerId === triggerId)) reason = 'run_ended_before';
+        for (const s of setUp) line(reason === 'set_up' ? 'set_up' : 'call', reason, s.stepId);
+        if (reason === 'set_up')
+          starts.push({
+            workflowId: w.id,
+            version: w.version,
+            bookingId: v.id,
+            triggerId,
+            waitIndex: start.waitIndex,
+            startsAt: v.startsAt,
+            due: dueOf(v.startsAt, start.offsetMs),
+          });
+        return out;
+      };
+      let judged = await judgeWith(waiting);
+      if (judged === 'end_run') {
+        toEnd.add((waiting as BookingRun).id);
+        judged = await judgeWith(undefined);
+      }
+      mine.push(...(judged as ReminderLine[]));
+      if (starts.length > 0) {
+        // the waiting run of this workflow ends first: only one may wait
+        if (waiting && toEnd.has(waiting.id)) await endReminderRuns(tx, now, [waiting.id], REMINDER_BY_HAND);
+        for (const s of starts) {
+          // nothing else can start a run now; a key that is taken all the same must not pass in silence
+          if (!(await startReminderRun(tx, run, s)))
+            throw new Error('reminders: a run with this key is there');
+          started++;
+        }
+      }
+    }
+
+    if (mine.length === 0) {
+      // no active workflow reminds this visit; one that did before it was paused or archived counts
+      const gone = all.filter((w) => !workflows.includes(w));
+      if (gone.some((w) => w.shape.steps.some((s) => told(w.id, s, w.steps) === 'already_sent')))
+        add('nothing', 'already_sent', null, null);
+      else add('call', kept ?? 'no_reminder_workflow', null, null);
+    }
+    if (kept === 'unite_not_read' || kept === 'message_waiting') endAll();
+    if (mine.some((l) => l.reason === 'message_waiting')) for (const m of wrote) tied.add(m.id);
+    if (usable.length < people.length && mine.some((l) => ['set_up', 'already_waiting'].includes(l.reason)))
+      add('call', 'some_contacts_not_usable', null, null);
+    lines.push(...mine);
+  }
+  await endReminderRuns(tx, now, [...toEnd], REMINDER_BY_HAND);
+  if (started > 0) await armReminderPrune(tx, run);
+
+  if (old) {
+    const here = new Set(ids);
+    const missing = [...old.visits.values()].filter(
+      (o) => o.live && !o.fromUnite && o.startsAt > now && !here.has(o.id),
+    );
+    const anywhere = await bookingsAmong(
+      tx,
+      missing.map((o) => o.id),
+    );
+    for (const o of missing)
+      if (!anywhere.has(o.id))
+        lines.push({
+          bookingId: o.id,
+          startsAt: o.startsAt,
+          workflowId: null,
+          stepId: null,
+          group: 'call',
+          reason: 'only_in_old_clinic',
+        });
+    lines.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || (a.bookingId < b.bookingId ? -1 : 1));
+  }
+
+  const untied = (old?.waiting ?? []).filter((m) => !tied.has(m.id)).map((m) => m.id);
+  const accepted = i.acceptUnprocessedMessages;
+  if ((i.confirm || accepted !== undefined) && untied.length !== (accepted ?? 0))
+    throw new RestoreRefused('messages_not_accepted', String(untied.length));
+
+  if (old) await noteSentThere(tx, new Set(ids), ownEvidence, old.evidence, correlationId);
+  const count = (g: ReminderLine['group']) => lines.filter((l) => l.group === g).length;
+  const byHand = new Set(
+    lines.filter((l) => l.group === 'call' && GIVEN_TO_A_PERSON.includes(l.reason)).map((l) => l.bookingId),
+  );
+  await recordRemindersSetUp(
+    tx,
+    { at: now, operator: i.operator, ticket: i.ticket, correlationId },
+    basis,
+    { left_out: [...leftOut].filter((id) => ids.includes(id)), by_hand: [...byHand] },
+    {
+      n_set_up: count('set_up'),
+      n_call: count('call'),
+      n_nothing: count('nothing'),
+      n_started: started,
+      n_ended: toEnd.size,
+      n_opt_outs: optOuts.copied,
+      n_opt_outs_unmatched: optOuts.unmatched.length,
+      n_messages_accepted: untied.length,
+    },
+  );
+
+  const own = !old && loaded && exportId ? await exportAskedAt(tx, exportId) : null;
+  const loose = await notOnUnite(tx, now, []);
+  const notRead = [...(read ?? [])].flatMap(([id, r]) =>
+    r.outcome === 'complete' || !bound.has(id) ? [] : [id],
+  );
+  return {
+    dryRun: !i.confirm,
+    lines,
+    started,
+    ended: toEnd.size,
+    untied,
+    optOuts,
+    uniteNotWorking: [...new Set([...loose, ...notRead])].sort(),
+    exportRequestedAt: own,
+  };
+}
