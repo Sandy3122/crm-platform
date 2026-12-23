@@ -138,6 +138,9 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
 - Generated SDKs, streaming delivery, listings on named platforms: not needed at launch (PADR-013, PADR-043, Q-040).
 - Restore drill B11, the operations dashboards and alarms (feed lag, hot-record alert, PADR-059): M15. Fixed sending IP
   address: AWS, M15.
+- **Loading an export in a stream instead of holding it in memory** (found in M12-04): needed before the first restore or move of a clinic
+  with more than 500,000 rows in its export. Until then the command refuses such an export, and an operator can raise the limit on a
+  host with more memory. Not part of M12.
 - Import tooling: M13. AI features: M14. Subdomains, custom domains, tenant-to-tenant configuration copy: later growth.
 
 ## What already exists (do not rebuild)
@@ -369,6 +372,13 @@ reports them as already present (`restore/run.ts`). The clinic then opens with c
 - [ ] Rows that `onlyInto` left out are reported as left out, never as already present.
 - [ ] Role permissions that the clinic changed on purpose after the export are not overwritten and not added back.
 - [ ] A lock wait that times out (57014) is a named refusal that says to run the command again, not a raw error.
+- [ ] From M12-04: a load that stopped can leave removed WhatsApp connections that only hold history, with their routes, and no thread
+  on them yet. The database never lets their status change, and they can do nothing. The next run of the same load uses them.
+  `abandon-restore` leaves them where they are and does not count them as a live connection; the target of a cancelled move can only
+  be offboarded, and its deletion removes them. A test for both.
+- [ ] From M12-04: the state of the clinic is checked in the transaction right before these rows are written, because the connector
+  role cannot read it. If maintenance ends between the two, the rows stay and the next batch is refused. Closing that needs a
+  migration (the role may read state, mode and the move mark of its own tenant); decide here whether it is worth one.
 - [ ] Acceptance test: stop a load after every entity type in turn, run it again, and compare with an undisturbed load.
 Reviewers: isolation-auditor, independent-reviewer.
 
@@ -382,9 +392,9 @@ A booking and its reminder go to exactly one of three groups:
 - **set up again:** booked, reminder time ahead, active reminder workflow, active sending connection for the Location;
 - **call list:** time passed; no such workflow or connection; contact not usable; a Unite booking whose Location had no complete
   read in M12-02b; or a step that was handed over but never reached the provider (action log row, but `message_attempt` queued,
-  pending or failed);
-- **nothing to do:** already sent (`message_attempt` for that booking and workflow accepted, sent, delivered, read or of unknown
-  outcome), or a run still waiting. In a move this is read from the live source, not from the export: the source may have
+  pending or failed), or nobody knows whether it did (`outcome_unknown`; a load stores a pending attempt so, M12-04);
+- **nothing to do:** already sent (`message_attempt` for that booking and workflow accepted, sent, delivered or read),
+  or a run still waiting. In a move this is read from the live source, not from the export: the source may have
   sent after the export was made.
 - [ ] A restored booking whose reminder time is ahead gets one reminder, at the right time, through the normal send gates
   (consent, opt-out, contact time). One whose time has passed gets none and is on the call list.
@@ -519,8 +529,12 @@ Tests: X = `test/restore-messages.test.ts` (real export, move, erasure, queue an
 - [x] An opt-out made after the export was taken still holds after a restore in place: the live row wins. (X "a "no" said after the export stays")
 - [x] An erased person's messages, number and consent rows are not loaded back from an older export, in a restore and a move. (X "in place: no
   text, number or consent comes back" and "a move: the same, read with the key of the source")
-- [x] A number that was erased and now belongs to an active contact of the clinic keeps its "no": the opt-out and the refused consent stay, without
-  the old thread and advert. A "yes" from before the erasure does not come back: it was the erased person's. (X "in place: no text")
+- [x] One rule for a number that was erased: what was written after the last erasure is kept, whatever it is. What was written before stays out,
+  except a "no" on a number that belongs to an active contact again. What stays out is counted per kind and shown, so the total fits the
+  export. (X "in place: no text" and "what was written after the erasure is kept")
+- [x] What the clinic received and had not processed at the export is counted in the manifest and shown. A move and a deletion need the
+  operator's acceptance. (X "what waits unprocessed"; `test/export-move-cli.test.ts` "offboard-tenant delete")
+- [x] What changed after the export is not overwritten, also in a second run. (X "what changed after the export")
 - [x] No message body or number in any log line, report, operator line or audit row; provider ids, tokens and secret references are not in the
   files. (X "texts, order, statuses, advert")
 
@@ -534,19 +548,24 @@ Where this text did not fit the code, and what was done:
   gone out: stored `outcome_unknown`, listed as `messages_outcome_unknown`. Neither is ever sent again.
 - **`inbound.whatsapp_consent` is written by no production code.** The answers that decide are in `contact.consent`, in the export since format 1:
   dated and only added, so an older export cannot undo a later "no".
-- **`inbound.inbox` is not only a copy.** A message still waiting to be processed at the export is not in it. Pictures and voice notes were never
+- **`inbound.inbox` is not only a copy.** A message still waiting to be processed at the export is not in it, so it is counted (above). Pictures and voice notes were never
   downloaded, so there is no file to export: the message comes without a text.
 
 Choices made while building:
 - A sender row made again after a loss, with a "no" in the export and none here: nobody knows which is later, so the "no" stays, and the row is
   listed (`opt_out_kept`). A row with the same id is the live one and wins.
 - In a move the 24-hour window is closed at the load. Nothing marks a thread as unread; a thread whose last reply was not sent shows as "needs reply".
-- A row of an erased sender is found by the fingerprint of the number, in a move with the source's key too. Fingerprints but no key set on the
-  host: refused (`fingerprint_key_missing`), never guessed.
+- A row of an erased sender is found by the fingerprint of the number, in a move with the source's key too. No key on the host, or not the one
+  that made the fingerprints: refused (`fingerprint_key_missing`, `fingerprint_key_wrong`), never guessed. Each erasure keeps a check value for that.
+- An export also needs `conversations.view`: it holds the message texts. A role with the other four rights can no longer export.
+- The usage page does not count sends that came along in a move.
+- An export with more than 500,000 rows is refused from its manifest, before a file is read, also in a dry run before the maintenance
+  (`export_too_large`; `--max-rows` raises it).
 - Export format 3. A clinic that confirmed format 1 or 2 is still told that messages and messaging choices are missing.
 
-Measured (one machine, 20,000 threads, 200,000 messages, 100,000 attempts): export 9 seconds, move 56 seconds, the same move again 45 seconds,
-0.95 GB of memory at the peak, because `run.ts` holds the whole export in memory. A clinic several times larger needs a bigger host for the command.
+Measured with `tools/dev/measure-restore.ts 30000` (one machine; 30,000 threads, 300,000 messages, 150,000 attempts, 510,000 rows; Node's heap
+limited to 2 GB): export 8 seconds, move 35 seconds, the same move again 46 seconds, 1.4 GB of memory at the peak, because `run.ts` holds the
+whole export in memory. Loading in a stream: see "Left out".
 
 Known limits: the clinic's default contact time is in the group `settings` (M12-06a). An attempt with no thread and no booking cannot be tied to
 an erased person; it holds a keyed hash, no number. After a move the patient's next message opens a new thread.

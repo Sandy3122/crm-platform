@@ -1171,3 +1171,6 @@ Owner decisions recorded:
     WhatsApp threads, message texts, send attempts, consents and contact times, and a restore or move loads them as history: nothing is
     sent, and what was not sent is listed. A STOP now also holds when the clinic connects its number again. Rows of an erased person are
     recognised by the fingerprint of their number and stay out. An old connection is kept only as a removed row that holds the history.
+    After the first reviews: what was written after an erasure is kept, a wrong fingerprint key is refused, messages not processed at the
+    export are counted and must be accepted in a move and a deletion, an export needs `conversations.view`, and one with more than 500,000
+    rows is refused before anything is read (loading in a stream is a later task).

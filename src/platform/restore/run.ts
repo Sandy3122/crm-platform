@@ -72,8 +72,8 @@ import { rowsOfErasedSenders, sendersErasedIn } from './owners.ts';
 
 export const RESTORE_BATCH_SIZE = 500;
 /**
- * M12-04: the whole export is held in memory. Measured with tools/dev/measure-restore.ts: 340,000 rows of a clinic need about
- * 1 GB, and Node takes 2 GB or more by default. Above this the operator gives more memory and says so (`maxRows`).
+ * M12-04: the whole export is held in memory. Measured with tools/dev/measure-restore.ts: 510,000 rows took 1.4 GB in all and
+ * ran with Node's heap limited to 2 GB. Above this the operator gives more memory and says so (`maxRows`).
  */
 export const RESTORE_MAX_ROWS = 500_000;
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
