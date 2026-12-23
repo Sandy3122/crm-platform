@@ -31,6 +31,50 @@ const WHAT: Readonly<Record<string, string>> = {
     'bulk stage changes that were still running at the export and are now cancelled. The Leads they had not reached keep their stage: start a new one if it still matters',
   inactivity_changes_ended:
     'inactivity changes that were still closing Leads at the export and are now cancelled. The other Leads stay open',
+  booking_slot_taken:
+    'restored visits whose time had been given to another visit when they were put back: the doctor, room or chair can have two at that time, and the calendar does not show it. The visit cannot be given another time: call the patient, then cancel it and book it again at a free time (booking ids)',
+  booking_slot_not_restored:
+    'coming visits whose doctor, room or time slot is missing or does not fit the time of the visit, for example because the visit was changed after the export, or the doctor or room is not here. Somebody else can be booked at that time: check each one in the calendar (booking ids)',
+  resource_type_missing:
+    'doctors, rooms or chairs that are NOT here, because the export does not hold their type (an export of format 1 to 4 holds no types). Add each one again (ids of the doctors, rooms or chairs)',
+  visit_without_slot:
+    'coming visits without a time slot, because this export is older than format 5 and holds none. Somebody else can be booked at that time: work through them before the clinic takes bookings. Call the patient, then cancel the visit and book it again with its doctor (booking ids)',
+  schedule_changed_since:
+    'opening hours, working hours, breaks, days off, closures, booking rules or service choices of the export that are NOT here: something about that Location, doctor, room or service was changed after the export, or they do not fit what is here now. Compare them with the clinic (ids of the Location, doctor, room or service)',
+  parameter_differs:
+    'business settings whose value here is not the last one of the export. The value here was kept',
+  parameter_out_of_bounds:
+    'business settings with a value in the export that the limits of today do not allow, or that this version does not know. That value was NOT loaded: look at the value that counts here now, and choose again if needed',
+  field_default_differs:
+    'new text fields are NOT treated as health data here, but were in the export. Nothing was changed: decide with the clinic',
+  field_default_stricter:
+    'new text fields are treated as health data here; the old clinic had chosen that they are not. The careful setting was kept: the clinic can choose again',
+  sign_in_policy_differs:
+    'the sign-in rule here is not the one of the export. The rule here was kept. Nothing compared which of the two is stricter: look at it with the clinic',
+  sign_in_policy_lost:
+    'there is NO sign-in rule here. The audit log says that the clinic had one, and the export does not hold it: the clinic must choose it again before the reopening',
+  sign_in_policy_older:
+    'the sign-in rule here is not the one the clinic chose last, says the audit log. That choice is not in the export: the clinic must look at the rule before the reopening',
+  ip_list_empty:
+    'the IP list is EMPTY, so staff can sign in from any address. The audit log says that it was emptied after the export, so the entries of the export were not loaded. Ask the clinic whether that is what it wants (ids of the entries in the export)',
+  ip_list_lost:
+    'the IP list is EMPTY, so staff can sign in from any address. The audit log says that the clinic had a list, and the export does not hold it. Enter it again before the reopening (ids of the entries, where known; the addresses are not known here)',
+  ip_list_differs:
+    'entries of the IP list that are only here or only in the export. The list here was kept: nothing was added to it and nothing taken off. Compare it with the clinic (ids of the entries)',
+  ip_list_added_missing:
+    'entries that the clinic added to the IP list after the export and that are NOT here. Enter them again, or the staff behind them can be locked out (ids of the entries; the addresses are not known here)',
+  ip_list_removed_back:
+    'entries that were taken off the IP list after the export and are back: without them the list would be empty, and staff could sign in from any address. From there people can sign in again. Enter the entries of today first, then take these off (ids of the entries)',
+  operator_locations_empty:
+    'the list of places the operator may ask from is EMPTY, so the operator can ask from any place. The audit log says that it was emptied after the export, so the entries of the export were not loaded. Ask the clinic whether that is what it wants (ids of the entries in the export)',
+  operator_locations_lost:
+    'the list of places the operator may ask from is EMPTY, so the operator can ask from any place. The audit log says that the clinic had a list, and the export does not hold it. Enter it again before the reopening (ids of the entries, where known; their names are not known here)',
+  operator_locations_differs:
+    'places the operator may ask from that are only here or only in the export. The list here was kept: nothing was added to it and nothing taken off. Compare it with the clinic (ids of the entries)',
+  operator_locations_added_missing:
+    'places the operator may ask from that the clinic added after the export and that are NOT here. Enter them again if they are still wanted (ids of the entries; their names are not known here)',
+  operator_locations_removed_back:
+    'places the operator may ask from that were taken off after the export and are back: without them the list would be empty, and the operator could ask from any place. Enter the places of today first, then take these off (ids of the entries)',
 };
 
 export function checkLines(attention: Readonly<Record<string, RestoreAttention>>): string[] {

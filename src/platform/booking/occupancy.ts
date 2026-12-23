@@ -101,6 +101,50 @@ export async function occupy(
   }
 }
 
+/** The slot of a visit as an export holds it (M12-06a); `occupied` is the range as the database writes it. */
+export interface ExportedSlot {
+  id: string;
+  resource_id: string;
+  booking_resource_id: string;
+  occupied: string;
+  active: boolean;
+  overbooked: boolean;
+  overbook_reason: string | null;
+  created_at: string;
+}
+/** the overbook reason of a restored visit whose time was given to another one meanwhile: a code, never a text of the clinic */
+export const RESTORED_SLOT_TAKEN = 'restored_slot_taken';
+
+/**
+ * Restore and move only (M12-06a): writes the slots of visits a load brings back. A link that has a slot keeps it. A slot whose
+ * time was taken meanwhile is written as overbooked with the reason above, as staff overbooking does: the visit is never
+ * dropped and the database's guard is never passed by. The load lists it for a person. Needs the lock.
+ */
+export async function restoreSlots(
+  tx: TenantTx,
+  locked: LockedResources,
+  slots: readonly ExportedSlot[],
+): Promise<void> {
+  if (slots.length === 0) return;
+  assertLocked(
+    tx,
+    locked,
+    slots.map((s) => s.resource_id),
+  );
+  const write = (taken: boolean) => sql`
+    insert into platform.resource_occupancy
+      (id, resource_id, kind, booking_resource_id, occupied, active, overbooked, overbook_reason, created_at)
+    select r.id, r.resource_id, 'booking', r.booking_resource_id, r.occupied, r.active,
+           ${taken ? sql`true` : sql`r.overbooked`}, ${taken ? sql`${RESTORED_SLOT_TAKEN}` : sql`r.overbook_reason`}, r.created_at
+      from jsonb_populate_recordset(null::platform.resource_occupancy, ${JSON.stringify(slots)}::jsonb) as r
+     where not exists (select 1 from platform.resource_occupancy h where h.booking_resource_id = r.booking_resource_id)
+     order by r.id
+    on conflict do nothing`;
+  await write(false).execute(tx.db);
+  // what is still without a slot met another visit at that time
+  await write(true).execute(tx.db);
+}
+
 /** Move a booking's slots to a new time (keeps the overbooked flag it was made with). Needs the lock. */
 export async function moveOccupancy(
   tx: TenantTx,

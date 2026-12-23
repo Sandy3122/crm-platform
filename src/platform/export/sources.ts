@@ -8,7 +8,9 @@
 //  * Unite booking links: the free-text visit type (M11-13);
 //  * operational and derived tables (work items, idempotency, the change feed, rollups, search, the typed index).
 import { sql } from '../db/index.ts';
+import { accessSources } from './access-sources.ts';
 import { type ExportSource, tableSource } from './core.ts';
+import { settingsSources } from './settings-sources.ts';
 
 export const platformExportSources: readonly ExportSource[] = [
   tableSource({
@@ -237,4 +239,7 @@ export const platformExportSources: readonly ExportSource[] = [
       'data',
     ],
   }),
+  // M12-06a
+  ...settingsSources,
+  ...accessSources,
 ];
