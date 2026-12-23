@@ -609,8 +609,8 @@ async function decide(
         : placeChanged
           ? 'location_changed_in_old_clinic'
           : taken.has(v.id)
-          ? 'slot_taken'
-          : null;
+            ? 'slot_taken'
+            : null;
     if (whole && person !== 'person_erased_in_old_clinic') say('call', whole);
     if (whole || person) {
       endAll();

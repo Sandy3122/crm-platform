@@ -407,8 +407,8 @@ async function writes(c: Clinic, from: string): Promise<string> {
       },
     }),
   );
-  return (await root.query('select id from inbound.inbox where vendor_event_id = $1', [vendorEventId])).rows[0]
-    .id;
+  return (await root.query('select id from inbound.inbox where vendor_event_id = $1', [vendorEventId]))
+    .rows[0].id;
 }
 /** the database, with one of its two ways in replaced */
 const dbWith = (over: Partial<Record<'withTenant' | 'withProvisioner', unknown>>): typeof t.db =>
@@ -1261,30 +1261,37 @@ describe('a moved clinic', () => {
     });
     expect(await codeOf(slower)).toBe('illegal_transition');
     for (const action of ['tenant.move_target_opening', 'tenant.maintenance_ended'])
-      expect([action, await count('platform.audit_log', n.tenantId, `action = '${action}'`)]).toEqual([action, 1]);
+      expect([action, await count('platform.audit_log', n.tenantId, `action = '${action}'`)]).toEqual([
+        action,
+        1,
+      ]);
     expect(await count('platform.audit_log', n.tenantId, "action = 'tenant.reopening'")).toBe(0);
   }, 60_000);
 
   it.each([
     ['time_zone', 'Asia/Kolkata'],
     ['name', 'Another name'],
-  ])('a Location whose %s was corrected in the old clinic after the export: no automatic reminder, the clinic calls', async (column, value) => {
-    const c = await clinic(`place-${column}`);
-    const p = await patient(c);
-    const b = await book(c, 48, p);
-    const exportId = await takeExport(c);
-    await root.query(`update platform.location set ${column} = $2 where id = $1 and tenant_id = $3`, [
-      c.loc,
-      value,
-      c.tenantId,
-    ]);
-    await enter(c.tenantId);
-    const n = await arrived(c, exportId);
-    expect(said((await setUp(n.tenantId)).lines, b)).toEqual(['call location_changed_in_old_clinic']);
-    await open(n.tenantId);
-    await live(48);
-    expect(sentTo(n, p)).toBe(0);
-  }, 60_000);
+  ])(
+    'a Location whose %s was corrected in the old clinic after the export: no automatic reminder, the clinic calls',
+    async (column, value) => {
+      const c = await clinic(`place-${column}`);
+      const p = await patient(c);
+      const b = await book(c, 48, p);
+      const exportId = await takeExport(c);
+      await root.query(`update platform.location set ${column} = $2 where id = $1 and tenant_id = $3`, [
+        c.loc,
+        value,
+        c.tenantId,
+      ]);
+      await enter(c.tenantId);
+      const n = await arrived(c, exportId);
+      expect(said((await setUp(n.tenantId)).lines, b)).toEqual(['call location_changed_in_old_clinic']);
+      await open(n.tenantId);
+      await live(48);
+      expect(sentTo(n, p)).toBe(0);
+    },
+    60_000,
+  );
 
   it('a move cancelled while its target is being opened: refused before the mark of an opening is written', async () => {
     const c = await clinic('race');
