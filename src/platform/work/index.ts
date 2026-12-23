@@ -20,6 +20,7 @@ import {
 export * from './registry.ts';
 export {
   listOutcomeUnknown,
+  NOT_SAVED_ALERT_AFTER,
   OUTCOME_UNKNOWN_ALERT_MS,
   type OutcomeUnknownSummary,
   outcomeUnknownSummary,
@@ -332,11 +333,13 @@ export interface WorkerPoolOptions {
    * item stays claimed until its lease ends and is then tried again. `errorCode` is a short code, never the error's text.
    */
   onLeftToLease?: (item: ClaimedItem, errorCode: string) => void;
+  /** called when `item` went back to waiting and the newer waiting item with its dedupe key was merged into it */
+  onMerged?: (item: ClaimedItem) => void;
   /** PADR-074 Decision 3: re-checks a kind's declared permission at the delivery fence (see PermissionAtFence) */
   holdsPermission?: PermissionAtFence;
 }
 
-type OptionalHooks = 'onOutcome' | 'onClaim' | 'onLeftToLease' | 'holdsPermission';
+type OptionalHooks = 'onOutcome' | 'onClaim' | 'onLeftToLease' | 'onMerged' | 'holdsPermission';
 
 /** An item went back to `ready` while another one with its dedupe key waits (at most one may). */
 const isKeyClash = (e: unknown): boolean => {
@@ -386,7 +389,7 @@ export class WorkerPool {
       defaultLeaseMs: 60_000,
       now: this.#clock.now(),
     });
-    for (const item of claimed) this.#o.onClaim?.(item);
+    for (const item of claimed) this.#tell(() => this.#o.onClaim?.(item));
     return claimed;
   }
 
@@ -406,15 +409,19 @@ export class WorkerPool {
    */
   async dispatchOnce(): Promise<ClaimedItem[]> {
     const items = await this.#claimRound();
-    for (const i of items) void this.#track(this.process(i).catch((e) => this.#leftToLease(i, e)));
+    for (const i of items)
+      void this.#track(
+        this.process(i).catch((e) => this.#tell(() => this.#o.onLeftToLease?.(i, errorCodeOf(e)))),
+      );
     return items;
   }
 
-  #leftToLease(item: ClaimedItem, e: unknown): void {
+  /** A hook that throws changes nothing: a metric must never fail the queue, nor look like an outcome that was not saved. */
+  #tell(hook: () => void): void {
     try {
-      this.#o.onLeftToLease?.(item, errorCodeOf(e));
+      hook();
     } catch {
-      // telling must never fail the queue
+      // nothing to do: the work itself is recorded
     }
   }
 
@@ -608,7 +615,7 @@ export class WorkerPool {
       ]);
     } catch (e) {
       if (e instanceof FencedOut) {
-        this.#o.onOutcome?.(item, { status: 'fenced' });
+        this.#tell(() => this.#o.onOutcome?.(item, { status: 'fenced' }));
         return;
       }
       if (e instanceof FenceRequired) {
@@ -632,7 +639,9 @@ export class WorkerPool {
     if (outcome.status === 'done' && completed) {
       // The handler's own return value is always {status: 'done'}; completedAs carries what
       // completeIn/deliverIn actually recorded, so a withheld result is not reported as delivered.
-      this.#o.onOutcome?.(item, completedAs === 'withheld' ? { status: 'withheld' } : { status: 'done' });
+      this.#tell(() =>
+        this.#o.onOutcome?.(item, completedAs === 'withheld' ? { status: 'withheld' } : { status: 'done' }),
+      );
       return;
     }
     await this.#record(item, kind, outcome);
@@ -655,7 +664,7 @@ export class WorkerPool {
   }
 
   async #record(item: ClaimedItem, kind: WorkKind, outcome: Outcome): Promise<void> {
-    let saved: { fenced: boolean; deadCode?: string };
+    let saved: { fenced: boolean; merged: boolean; deadCode?: string };
     for (let tries = 1, merge = false; ; tries++) {
       try {
         saved = await this.#save(item, kind, outcome, merge);
@@ -667,8 +676,9 @@ export class WorkerPool {
         merge = true;
       }
     }
-    const { fenced, deadCode } = saved;
-    this.#o.onOutcome?.(item, fenced ? { status: 'fenced' } : outcome);
+    const { fenced, merged, deadCode } = saved;
+    if (merged) this.#tell(() => this.#o.onMerged?.(item));
+    this.#tell(() => this.#o.onOutcome?.(item, fenced ? { status: 'fenced' } : outcome));
     // the kind's own dead-letter hook: after the dead state is committed (never for a lost claim), whether the handler
     // returned dead or the retries ran out (a throw or a timeout). A hook that throws changes nothing here.
     if (!fenced && deadCode !== undefined && kind.onDeadLetter) {
@@ -683,16 +693,17 @@ export class WorkerPool {
   /**
    * One item per dedupe key waits for its work. When `item` goes back to waiting and a newer one with its key already
    * waits, the two become one, as if the newer had been asked for a moment later: this item stays (its key, its failures,
-   * its place in the ordering key), the newer ends `dropped` with `merged`. Nothing the newer asked for is lost: the
-   * earlier of the two times and the later of the two expiries hold. So work cancelled by its key (`dropWaiting`) has no
-   * copy without a key, and a chain that arms its own successor never becomes two.
+   * its place in the ordering key), the newer ends `dropped` with `merged`. The later of the two expiries holds. After a
+   * reschedule the earlier of the two times holds, so the newer request is not made to wait; after a failure this item's own
+   * time holds, so a new request never cuts a backoff or a vendor's Retry-After short. So work cancelled by its key
+   * (`dropWaiting`) has no copy without a key, and a chain that arms its own successor never becomes two.
    */
   async #mergeWaiting(
     tx: TenantTx,
     item: ClaimedItem,
     now: Date,
-    notBefore: Date,
-  ): Promise<Updateable<WorkItemTable>> {
+    rescheduledTo: Date | undefined,
+  ): Promise<Updateable<WorkItemTable> | undefined> {
     // our claim first, locked until the commit: a worker that lost it must not end the waiting item
     const own = await tx.db
       .selectFrom('platform.work_item')
@@ -702,7 +713,7 @@ export class WorkerPool {
       .where('state', '=', 'claimed')
       .forUpdate()
       .executeTakeFirst();
-    if (!own) return {};
+    if (!own) return undefined;
     const waiting = await tx.db
       .updateTable('platform.work_item')
       .set({ state: 'dropped', finished_at: now, last_error_code: 'merged' })
@@ -711,9 +722,9 @@ export class WorkerPool {
       .where('state', '=', 'ready')
       .returning(['not_before', 'drop_after'])
       .executeTakeFirst();
-    if (!waiting) return {}; // claimed or cancelled in between
+    if (!waiting) return undefined; // claimed or cancelled in between
     return {
-      not_before: waiting.not_before < notBefore ? waiting.not_before : notBefore,
+      ...(rescheduledTo && waiting.not_before < rescheduledTo ? { not_before: waiting.not_before } : {}),
       drop_after:
         own.drop_after === null || waiting.drop_after === null
           ? null // never expires
@@ -728,7 +739,7 @@ export class WorkerPool {
     kind: WorkKind,
     outcome: Outcome,
     merge: boolean,
-  ): Promise<{ fenced: boolean; deadCode?: string }> {
+  ): Promise<{ fenced: boolean; merged: boolean; deadCode?: string }> {
     const now = this.#clock.now();
     return this.#db.withTenant(item.tenantId, async (tx) => {
       // PADR-074 Decision 3: a withheld result is deleted. `deliverIn` does that for the result it refuses to hand
@@ -807,8 +818,17 @@ export class WorkerPool {
           break;
         }
       }
-      if (merge && set.state === 'ready')
-        set = { ...set, ...(await this.#mergeWaiting(tx, item, now, set.not_before as Date)) };
+      const taken =
+        merge && set.state === 'ready'
+          ? await this.#mergeWaiting(
+              tx,
+              item,
+              now,
+              outcome.status === 'reschedule' ? outcome.notBefore : undefined,
+            )
+          : undefined;
+      if (taken) set = { ...set, ...taken };
+      const merged = taken !== undefined;
       const r = await tx.db
         .updateTable('platform.work_item')
         .set(set)
@@ -817,8 +837,8 @@ export class WorkerPool {
         .where('state', '=', 'claimed')
         .executeTakeFirst();
       const fenced = r.numUpdatedRows !== 1n;
-      if (set.state !== 'dead') return { fenced };
-      return { fenced, deadCode: (set.last_error_code as string | null | undefined) ?? 'dead' };
+      if (set.state !== 'dead') return { fenced, merged };
+      return { fenced, merged, deadCode: (set.last_error_code as string | null | undefined) ?? 'dead' };
     });
   }
 }
