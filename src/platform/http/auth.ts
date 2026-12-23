@@ -47,6 +47,13 @@ const CREDENTIAL_PARAMS = new Set([
   'id_token',
   'api_key',
   'apikey',
+  // M12-17: other usual names of the same things; no route of the contract has a parameter of these names
+  'x-api-key',
+  'key',
+  'private_key',
+  'refresh_token',
+  'bearer',
+  'jwt',
   'authorization',
   'session',
   'session_id',
