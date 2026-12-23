@@ -9,8 +9,7 @@
 | the token address, for one client | 30 calls a minute, counted separately |
 | search | 60 calls a minute, and 4 at the same time for the clinic |
 
-These are the numbers today. They can be set differently for the service as a whole, so do not build them into your program: go by
-the 429. They are the same for every plan.
+These are the numbers of today, not a promise: they can change. Do not build them into your program, go by the 429.
 
 Too many calls answer 429 `rate_limited`, and `Retry-After` says how many seconds to wait. Refused calls are counted in the client's
 usage as well. The answers have no headers that show how many calls are left.

@@ -17,8 +17,16 @@ export class ApiError extends Error {
   }
 }
 
+/** The kind of the key decides how it signs: EC on the curve P-256, Ed25519, or RSA. */
+const ALGORITHMS = {
+  ec: { alg: 'ES256', hash: 'sha256' },
+  ed25519: { alg: 'EdDSA', hash: null },
+  rsa: { alg: 'RS256', hash: 'sha256' },
+};
+
 export class ApiClient {
   #privateKey;
+  #algorithm;
   #token;
   #tokenEndsAt = 0;
 
@@ -33,12 +41,14 @@ export class ApiClient {
     this.now = now;
     this.wait = wait;
     this.#privateKey = createPrivateKey(privateKeyPem);
+    this.#algorithm = ALGORITHMS[this.#privateKey.asymmetricKeyType];
+    if (!this.#algorithm) throw new Error('use an EC (P-256), Ed25519 or RSA key');
   }
 
   /** A signed statement "I am this client", valid for one minute and only at the token endpoint. */
   #assertion() {
     const issuedAt = Math.floor(this.now() / 1000);
-    const header = base64url({ alg: 'ES256', typ: 'JWT' });
+    const header = base64url({ alg: this.#algorithm.alg, typ: 'JWT' });
     const claims = base64url({
       iss: this.clientId,
       sub: this.clientId,
@@ -47,7 +57,7 @@ export class ApiClient {
       exp: issuedAt + 60,
       jti: randomUUID(),
     });
-    const signature = sign('sha256', Buffer.from(`${header}.${claims}`), {
+    const signature = sign(this.#algorithm.hash, Buffer.from(`${header}.${claims}`), {
       key: this.#privateKey,
       dsaEncoding: 'ieee-p1363',
     });
@@ -57,7 +67,7 @@ export class ApiClient {
   /** One token for many requests: a new one is fetched a minute before the old one ends. */
   async #accessToken() {
     if (this.#token && this.now() < this.#tokenEndsAt - 60_000) return this.#token;
-    const response = await this.#send(`${this.apiUrl}/v1/oauth/token`, () => ({
+    const response = await this.#send(this.tokenUrl, () => ({
       method: 'POST',
       body: new URLSearchParams({
         grant_type: 'client_credentials',
