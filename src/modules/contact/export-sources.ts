@@ -6,7 +6,7 @@
 // exists"). Derived data (search rows, the typed index) is never exported.
 import { sql } from '../../platform/db/index.ts';
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
-import { type RestoreSink, sourceOf, tableSink } from '../../platform/restore/index.ts';
+import { type LoadResult, type RestoreSink, sourceOf, tableSink } from '../../platform/restore/index.ts';
 
 /** `t.<column>` names a Contact that exists and is not erased (same tenant; row level security applies too) */
 const live = (column: string) =>
@@ -119,11 +119,96 @@ export const contactExportSources: readonly ExportSource[] = [
     columns: ['id', 'contact_id', 'connection_id', 'kind', 'scope', 'value', 'created_at'],
     where: live('contact_id'),
   }),
+  tableSource({
+    // M12-05: `moved` holds counts only
+    entity: 'contact_merge_requests',
+    table: 'contact.merge_request',
+    columns: [
+      'id',
+      'loser_id',
+      'survivor_id',
+      'status',
+      'proposed_by',
+      'proposed_at',
+      'decided_by',
+      'decided_at',
+      'moved',
+      'version',
+    ],
+    where: sql<boolean>`(${live('loser_id')} and ${live('survivor_id')})`,
+  }),
 ];
 
 const src = (entity: string) => sourceOf(contactExportSources, entity);
 const CONTACT = 'contact.contact';
 const POINT = 'contact.contact_point';
+
+const liveHere = (column: string) =>
+  sql<boolean>`exists (select 1 from contact.contact p where p.id = ${sql.ref(`r.${column}`)} and p.status <> 'erased')`;
+
+const merges = tableSink(src('contact_merge_requests'), {
+  stage: 3,
+  erasedRefs: ['loser_id', 'survivor_id'],
+  where: sql<boolean>`(${liveHere('loser_id')} and ${liveHere('survivor_id')})`,
+  clearOnMove: ['proposed_by', 'decided_by'],
+  // one open proposal per Contact: a live one is never replaced
+  skipAnyConflict: true,
+  feed: 'contact_merge',
+});
+
+/**
+ * Merge history (M12-05). The merge itself is in the Contacts; nothing is merged by a load. The table only takes an open
+ * proposal and lets it be closed once, so a closed request goes in as one and is closed in the same transaction. Two requests
+ * can name the same Contact, and only one may stand open: they go in one after the other, the open one last. One that cannot
+ * go in because another proposal about the same Contact is open here is listed for a person to look at.
+ */
+const mergeSink: RestoreSink = {
+  ...merges,
+  async load(tx, rows, ctx) {
+    const rounds: Record<string, unknown>[][] = [];
+    const perLoser = new Map<unknown, number>();
+    const closed = rows.filter((r) => r.status !== 'proposed');
+    for (const r of [...closed, ...rows.filter((x) => x.status === 'proposed')]) {
+      const n = perLoser.get(r.loser_id) ?? 0;
+      perLoser.set(r.loser_id, n + 1);
+      let round = rounds[n];
+      if (!round) {
+        round = [];
+        rounds[n] = round;
+      }
+      round.push(r);
+    }
+    const total: LoadResult = { eligible: 0, inserted: 0, changed: [], ids: [] };
+    for (const round of rounds) {
+      const open = { status: 'proposed', decided_by: null, decided_at: null, moved: null, version: 1 };
+      const loaded = await merges.load(
+        tx,
+        round.map((r) => ({ ...r, ...open })),
+        ctx,
+      );
+      const ids = new Set(loaded.changed.map((c) => c.id));
+      const done = round.filter((r) => ids.has(String(r.id)) && r.status !== 'proposed');
+      await sql`
+        update contact.merge_request m
+           set status = r.status, decided_by = ${ctx.move ? sql`null` : sql`r.decided_by`}, decided_at = r.decided_at,
+               moved = r.moved, version = m.version + 1
+          from jsonb_populate_recordset(null::contact.merge_request, ${JSON.stringify(done)}::jsonb) r
+         where m.id = r.id`.execute(tx.db);
+      const closedIds = new Set(done.map((r) => r.id));
+      total.eligible += loaded.eligible;
+      total.inserted += loaded.inserted;
+      total.changed.push(...loaded.changed.map((c) => (closedIds.has(c.id) ? { ...c, version: 2 } : c)));
+      total.ids?.push(...ids);
+    }
+    const left = await sql<{ id: string }>`
+      select r.id from jsonb_populate_recordset(null::contact.merge_request, ${JSON.stringify(rows)}::jsonb) r
+       where ${liveHere('loser_id')} and ${liveHere('survivor_id')}
+         and not exists (select 1 from contact.merge_request m where m.id = r.id)
+       order by 1`.execute(tx.db);
+    const held = left.rows.map((x) => x.id);
+    return { ...total, eligible: total.eligible - held.length, held };
+  },
+};
 
 /**
  * The restore sinks of the same entity types (M11-12, PADR-030 related record set): the same tables and columns as the
@@ -189,4 +274,5 @@ export const contactRestoreSinks: readonly RestoreSink[] = [
       { column: 'connection_id', table: 'platform.unite_connection' },
     ],
   }),
+  mergeSink,
 ];
