@@ -195,7 +195,11 @@ export async function createSandbox(
   if (!mine) await sandboxState(db, keys, tenantId, i);
   try {
     await claimSandbox(db, tenantId, i.by);
-    const admin = (await readInside(db, tenantId)).admin ?? (await firstAdmin(db, keys, tenantId, i));
+    let admin = (await readInside(db, tenantId)).admin;
+    // An admin found only now was made by a run that came after the check above (or, for a repeat, by an earlier one): it
+    // is ours only when it has this run's address. Without this a second address got "Done" for a sandbox it never joined.
+    if (admin !== undefined) await sandboxState(db, keys, tenantId, i);
+    else admin = await firstAdmin(db, keys, tenantId, i);
     await finishTenant(db, { tenantId, adminMembershipId: admin }, clock);
     const currency = i.country === 'IN' ? 'INR' : 'AED';
     await loadSandboxData({ db, clock }, { tenantId, membershipId: admin, currency });

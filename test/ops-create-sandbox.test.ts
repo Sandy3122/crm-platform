@@ -4,10 +4,13 @@
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { composeRuntime } from '../src/app/compose.ts';
+import { ensureEmailAdmin } from '../src/app/provision.ts';
+import { createSandbox } from '../src/app/sandbox.ts';
 import { registerTenantRestore } from '../src/app/tenant-export.ts';
 import { audit } from '../src/platform/audit/index.ts';
 import { ensureBillingRenewalSweep, listDecisionDue, recordBundle } from '../src/platform/billing/index.ts';
-import { TestClock } from '../src/platform/clock/index.ts';
+import { systemClock, TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { moveTenant } from '../src/platform/restore/index.ts';
 import { provisionTenant } from '../src/platform/tenancy/index.ts';
@@ -118,6 +121,77 @@ describe('ops:create-sandbox', () => {
     ]);
     expect(both.map((r) => r.code).sort(), both.map((r) => r.out).join()).toEqual([0, 2]);
     expect(await made(sandboxTenantId('partner-e', 1))).toEqual(WHOLE);
+  }, 120_000);
+
+  // M12-26. The two-at-once test above failed twice on GitHub with both runs saying Done. The cause: a run read "this sandbox has
+  // an admin" after it had checked the address, and used that admin without comparing the address again. Here the window is held
+  // open by the lock every run takes before it writes (not by waiting): the second run is stopped there, the first address is
+  // made admin meanwhile, then the lock is let go.
+  it('a run that finds another address as admin after its check is refused, and the address of the admin is kept', async () => {
+    const id = sandboxTenantId('partner-f', 1);
+    const by = { ...OPS, correlationId: uuidv7() };
+    const input = (adminEmail: string) => ({
+      partner: 'partner-f',
+      number: 1,
+      country: 'AE' as const,
+      adminEmail,
+      by,
+    });
+    await provisionTenant(t.db, {
+      tenantId: id,
+      name: 'Sandbox partner-f 1',
+      countryCode: 'AE',
+      kind: 'sandbox',
+      locations: [{ name: 'Sample Clinic', countryCode: 'AE' }],
+    });
+    await t.db.withTenant(id, (tx) =>
+      audit(tx, {
+        actorType: 'operator',
+        actorId: null,
+        action: 'tenant.provisioned',
+        entityType: 'tenant',
+        entityId: id,
+        correlationId: id,
+        data: OPS,
+      }),
+    );
+    let release = () => {};
+    let held = () => {};
+    const holding = new Promise<void>((r) => {
+      held = r;
+    });
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const lock = t.db.withTenant(id, async (tx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`sandbox-made:${id}`}, 0))`.execute(tx.db);
+      held();
+      await gate;
+    });
+    await holding;
+    const second = createSandbox(t.db, keys, input(OTHER_ADDRESS), systemClock);
+    const settled = second.then(
+      () => 'done',
+      (e: { code?: string }) => e.code ?? 'error',
+    );
+    // it has checked the address (no admin yet) and now waits for the lock
+    for (;;) {
+      const waiting = await root.query(
+        `select count(*)::int n from pg_locks l join pg_database d on d.oid = l.database
+          where l.locktype = 'advisory' and not l.granted and d.datname = $1`,
+        [t.name],
+      );
+      if (waiting.rows[0].n > 0) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await ensureEmailAdmin(t.db, keys, { tenantId: id, adminEmail: PARTNER_ADDRESS }, systemClock);
+    release();
+    await lock;
+    expect(await settled).toBe('other_address');
+    // nobody else was added, and the first address finishes the sandbox
+    expect((await made(id)).people).toBe(1);
+    expect((await createSandbox(t.db, keys, input(PARTNER_ADDRESS), systemClock)).made).toBe(true);
+    expect(await made(id)).toEqual(WHOLE);
   }, 120_000);
 
   it('finishes a sandbox whose run stopped right after the tenant was made', async () => {
