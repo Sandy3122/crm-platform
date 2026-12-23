@@ -2,13 +2,17 @@
 // so no clock is compared. A move writes the export's audit rows under a derived id (auditSink), so those are not new either.
 import { type RawBuilder, sql, type TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
-import type { LoadCtx } from './core.ts';
+import type { AuditChange, LoadCtx } from './core.ts';
 
 type AuditRow = Record<string, unknown>;
 /** ids per export and question: a load asks the same for every batch, and the audit file is the largest one */
 const asked = new WeakMap<readonly AuditRow[], Map<string, string[]>>();
 
-function exportedIds(ctx: LoadCtx, name: string, about: (a: AuditRow) => boolean): string[] {
+function exportedIds(
+  ctx: Pick<LoadCtx, 'exportRows'>,
+  name: string,
+  about: (a: AuditRow) => boolean,
+): string[] {
   const rows = ctx.exportRows.get('audit_entries');
   if (!rows) return [];
   const seen = asked.get(rows) ?? new Map<string, string[]>();
@@ -21,7 +25,7 @@ function exportedIds(ctx: LoadCtx, name: string, about: (a: AuditRow) => boolean
   return ids;
 }
 
-const notExported = (ctx: LoadCtx, ids: string[]): RawBuilder<boolean> =>
+const notExported = (ctx: Pick<LoadCtx, 'move'>, ids: string[]): RawBuilder<boolean> =>
   sql<boolean>`not exists (select 1 from unnest(${ids}::uuid[]) as e(id) where l.id = ${
     ctx.move ? sql`md5(platform.current_tenant_id()::text || ':' || e.id::text)::uuid` : sql`e.id`
   })`;
@@ -49,45 +53,88 @@ export async function changedSince(
   return new Set(r.rows.map((x) => x.id));
 }
 
-export interface ListChanges {
-  /** the newest change left the list without an entry: it is empty on purpose */
-  emptied: boolean;
-  /** entries added since and not taken off again */
-  added: string[];
-  /** entries taken off since: these, or every entry the export holds */
-  removed: { ids: string[]; all: boolean };
-}
-
-/**
- * What happened since to a list of the whole tenant whose changes are audited one entry at a time: `<prefix>added` and
- * `<prefix>removed` with `entries_after`, and `<prefix>cleared_by_operator`. An addition alone never says that a list is
- * empty on purpose (isolation audit of M12-06a).
- */
-export async function listChangesSince(tx: TenantTx, ctx: LoadCtx, prefix: string): Promise<ListChanges> {
+/** The audit rows whose action starts with `prefix` and that the export does not hold. */
+export async function changesSince(
+  tx: TenantTx,
+  ctx: Pick<LoadCtx, 'move' | 'exportRows'>,
+  prefix: string,
+): Promise<AuditChange[]> {
   const known = exportedIds(
     ctx,
     `${prefix}*`,
     (a) => typeof a.action === 'string' && a.action.startsWith(prefix),
   );
-  const r = await sql<{ what: string; id: string | null; after: string | null }>`
-    select substr(l.action, ${prefix.length + 1}::int) as what, l.entity_id::text as id, l.data ->> 'entries_after' as after
+  const r = await sql<AuditChange>`
+    select l.id, l.at, l.action, l.entity_id::text as "entityId", coalesce(l.data, '{}'::jsonb) as data
       from platform.audit_log l
-     where starts_with(l.action, ${prefix}) and ${notExported(ctx, known)}
-     order by l.at, l.id`.execute(tx.db);
+     where starts_with(l.action, ${prefix}) and ${notExported(ctx, known)}`.execute(tx.db);
+  return r.rows;
+}
+
+/**
+ * All that is known about a setting beyond what the export holds of it, the oldest first: the audit rows written since, here
+ * and (in a move) in the old clinic. An export of format 1 to 4 has no file of the setting, so there the export's own audit
+ * rows count too: from the file, because the load writes them into the target only later, and a second run must say the same.
+ */
+export async function settingChanges(
+  tx: TenantTx,
+  ctx: LoadCtx,
+  entity: string,
+  prefix: string,
+): Promise<AuditChange[]> {
+  const old = ctx.exportRows.has(entity)
+    ? []
+    : (ctx.exportRows.get('audit_entries') ?? [])
+        .filter((a) => typeof a.action === 'string' && a.action.startsWith(prefix))
+        .map((a) => ({
+          id: String(a.id),
+          at: new Date(String(a.at)),
+          action: String(a.action),
+          entityId: typeof a.entity_id === 'string' ? a.entity_id : null,
+          data: (a.data ?? {}) as Record<string, unknown>,
+        }));
+  return [...old, ...(ctx.sourceChanges ?? []), ...(await changesSince(tx, ctx, prefix))].sort(
+    (a, b) => a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+}
+
+export interface ListChanges {
+  /** something happened to the list */
+  any: boolean;
+  /** the newest change left the list without an entry: it is empty on purpose */
+  emptied: boolean;
+  /** entries added and not taken off again */
+  added: string[];
+  /** entries taken off and not added again */
+  removed: Set<string>;
+}
+
+/**
+ * What the changes made of a list of the whole tenant whose changes are audited one entry at a time: `<prefix>added` and
+ * `<prefix>removed` with `entries_after`, and `<prefix>cleared_by_operator`, which takes off every entry. The newest row about an
+ * entry decides. An addition alone never says that a list is empty on purpose (isolation audit of M12-06a).
+ */
+export function listChanges(
+  changes: readonly AuditChange[],
+  prefix: string,
+  exported: readonly string[],
+): ListChanges {
   const added = new Set<string>();
   const removed = new Set<string>();
-  let all = false;
   let emptied = false;
-  for (const c of r.rows) {
-    if (c.what === 'cleared_by_operator') {
+  for (const c of changes) {
+    const what = c.action.slice(prefix.length);
+    if (what === 'cleared_by_operator') {
+      for (const id of [...exported, ...added]) removed.add(id);
       added.clear();
-      all = true;
-    } else if (c.id !== null && c.what === 'added') added.add(c.id);
-    else if (c.id !== null && c.what === 'removed') {
-      added.delete(c.id);
-      removed.add(c.id);
+    } else if (c.entityId !== null && what === 'added') {
+      added.add(c.entityId);
+      removed.delete(c.entityId);
+    } else if (c.entityId !== null && what === 'removed') {
+      added.delete(c.entityId);
+      removed.add(c.entityId);
     }
-    emptied = c.what === 'cleared_by_operator' || (c.what === 'removed' && c.after === '0');
+    emptied = what === 'cleared_by_operator' || (what === 'removed' && Number(c.data.entries_after) === 0);
   }
-  return { emptied, added: [...added], removed: { ids: [...removed], all } };
+  return { any: changes.length > 0, emptied, added: [...added], removed };
 }

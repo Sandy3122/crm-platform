@@ -189,6 +189,17 @@ export interface LoadCtx {
   now: Date;
   /** the run's correlation id, for the audit rows a sink writes */
   correlationId: string;
+  /** a move only: what the sink's `readSource` found in the old clinic */
+  sourceChanges?: readonly AuditChange[];
+}
+
+/** One audit row about a setting (see changed-since.ts). */
+export interface AuditChange {
+  id: string;
+  at: Date;
+  action: string;
+  entityId: string | null;
+  data: Record<string, unknown>;
 }
 
 /**
@@ -262,6 +273,13 @@ export interface RestoreSink {
    * there calls `stillAllowed` right before, and `lock` first inside the writing transaction.
    */
   before?(db: Database, c: BeforeCtx): Promise<void>;
+  /** M12-06a: `load` is called once also when the export has no row, because a setting that is missing then must be named */
+  evenWithoutRows?: boolean;
+  /**
+   * M12-06a, a move only: the changes the OLD clinic made after the export; `load` gets them as `ctx.sourceChanges`. Read before
+   * the first batch, in a transaction of the source.
+   */
+  readSource?(tx: TenantTx, exportRows: LoadCtx['exportRows']): Promise<readonly AuditChange[]>;
   /** inserts the rows (already filtered for erased ids) in the caller's tenant transaction */
   load(tx: TenantTx, rows: readonly Record<string, unknown>[], ctx: LoadCtx): Promise<LoadResult>;
 }
