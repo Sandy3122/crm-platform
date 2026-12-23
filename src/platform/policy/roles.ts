@@ -16,6 +16,7 @@
 // A service client never sees the three field-visibility tiers (M12-25; the coordinator's choice, not yet the owner's): a role
 // that holds one is not given to a client, and a tier is not switched on for a role a client holds. Both lock the role's row
 // before they look, so the two at the same moment cannot both pass. Taking such a role away from a client always works.
+// The other way round, a role made for programs (`forPrograms` on its template) is not given to a person.
 import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { TENANT_ADMIN_ROLE } from './admin-role.ts';
@@ -25,6 +26,7 @@ import {
   ROLE_ASSIGN_PERMISSIONS,
 } from './catalogue.ts';
 import type { Actor, GrantScope, Grants } from './grants.ts';
+import { PROGRAM_ROLE_NAMES } from './role-templates.ts';
 
 export type RoleDecision = { ok: true } | { ok: false; reason: 'not_allowed' | 'escalation' | 'self_assign' };
 
@@ -229,10 +231,34 @@ async function assignDenial(
   return null;
 }
 
-/** `assignDenial`, and what a service client may never be given. Not for taking a role away: that must stay possible. */
-const giveDenial = async (c: RoleCtx, target: Actor, permissions: string[], scope: GrantScope) =>
-  (await assignDenial(c, target, permissions, scope)) ??
-  (target.kind === 'service_client' && permissions.some(isTier) ? 'not_allowed' : null);
+async function isForPrograms(tx: TenantTx, roleId: string): Promise<boolean> {
+  const role = await tx.db
+    .selectFrom('iam.role')
+    .select('id')
+    .where('id', '=', roleId)
+    .where('is_system', '=', false)
+    .where('name', 'in', [...PROGRAM_ROLE_NAMES])
+    .executeTakeFirst();
+  return role !== undefined;
+}
+
+/**
+ * `assignDenial`, and what is only for the other kind: a field-visibility tier is not for a service client, a role made for
+ * programs is not for a person. Not used for taking a role away: that must stay possible.
+ */
+async function giveDenial(
+  c: RoleCtx,
+  target: Actor,
+  roleId: string,
+  permissions: string[],
+  scope: GrantScope,
+) {
+  const denial = await assignDenial(c, target, permissions, scope);
+  if (denial) return denial;
+  const wrongKind =
+    target.kind === 'service_client' ? permissions.some(isTier) : await isForPrograms(c.tx, roleId);
+  return wrongKind ? 'not_allowed' : null;
+}
 
 async function insertAssignment(
   c: RoleCtx,
@@ -263,7 +289,7 @@ export async function assignRole(
 ): Promise<RoleDecision> {
   if (target.kind === 'service_client') await lockRoles(c.tx, [roleId]);
   const permissions = await permissionsOf(c.tx, roleId);
-  const denial = await giveDenial(c, target, permissions, scope);
+  const denial = await giveDenial(c, target, roleId, permissions, scope);
   if (denial) return deny(c, denial, 'assign_role', permissions);
   await insertAssignment(c, target, roleId, scope, expiresAt);
   return { ok: true };
@@ -288,7 +314,7 @@ export async function replaceAssignments(
     );
   for (const a of assignments) {
     const permissions = await permissionsOf(c.tx, a.roleId);
-    const denial = await giveDenial(c, target, permissions, a.scope);
+    const denial = await giveDenial(c, target, a.roleId, permissions, a.scope);
     if (denial) return deny(c, denial, 'assign_role', permissions, target);
     checked.push(a);
   }

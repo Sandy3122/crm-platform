@@ -228,6 +228,39 @@ describe('roles.assign is not roles.manage (PADR-096)', () => {
     expect(await assignmentsOf(c.tenantId, invitee)).toEqual([]);
   });
 
+  // M12-25: a role made for programs. The Tenant admin holds all its rights, so only the mark on the template refuses it.
+  it('a Tenant admin cannot give a person the role "Partner program": 403, audited, nothing changes; one held from before can be taken away', async () => {
+    const c = await clinicWithAdmin('programs');
+    const owner = await addStaffMember(t.db, keys, {
+      tenantId: c.tenantId,
+      email: `owner-${++seq}@example.invalid`,
+    });
+    await ensureTenantAdminRole(t.db, { tenantId: c.tenantId, membershipId: owner.membershipId, catalogue });
+    const ownerCookie = await makeSession(t.db, c.tenantId, owner.membershipId, clock.now(), []);
+    const invitee = (await (await invite(ownerCookie)).json()).membership_id as string;
+    const [frontDesk, partner] = [
+      c.roles.get('Front desk') as string,
+      c.roles.get('Partner program') as string,
+    ];
+    expect((await giveRoles(ownerCookie, invitee, [frontDesk])).status).toBe(200);
+
+    const before = (await escalationDenials(c.tenantId)).length;
+    const res = await giveRoles(ownerCookie, invitee, [frontDesk, partner]);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('forbidden');
+    expect(await assignmentsOf(c.tenantId, invitee)).toEqual([frontDesk]);
+    expect((await escalationDenials(c.tenantId)).length).toBe(before + 1);
+
+    await t.db.withTenant(c.tenantId, (tx) =>
+      tx.db
+        .insertInto('iam.role_assignment')
+        .values({ role_id: partner, membership_id: invitee, scope_type: 'tenant', location_id: null })
+        .execute(),
+    );
+    expect((await giveRoles(ownerCookie, invitee, [frontDesk])).status).toBe(200);
+    expect(await assignmentsOf(c.tenantId, invitee)).toEqual([frontDesk]);
+  });
+
   it("a Clinic admin reads the role list, but changing a role's field visibility is refused 403 and changes nothing", async () => {
     const c = await clinicWithAdmin('split');
     const list = await fetch(url('/v1/roles'), withSession(c.cookie));
