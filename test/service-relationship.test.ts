@@ -656,25 +656,29 @@ describe('rebuild equals incremental', () => {
       expect(await nestedLoops(tx)).toBe('on');
       await rebuildServiceRelationships(tx, clock);
       expect(await nestedLoops(tx)).toBe('on');
+      type QueryNode = Parameters<Parameters<typeof tx.db.withPlugin>[0]['transformQuery']>[0]['node'];
+      // the fourth statement fails, after the setting was changed; the ones after it still go through
+      let statements = 0;
+      const failingAtFour = (fail: () => QueryNode): TenantTx => {
+        statements = 0;
+        const db = tx.db.withPlugin({
+          transformQuery: (a) => (++statements === 4 ? fail() : a.node),
+          transformResult: (a) => Promise.resolve(a.result),
+        });
+        return { ...tx, db } as TenantTx;
+      };
+      // an error of the database (no long number in it: the privacy scan reads the database's log)
       await sql`savepoint before_rebuild`.execute(tx.db);
-      // more people than the database's number type holds: an error of the database, after the setting was changed
-      await expect(rebuildServiceRelationships(tx, clock, 3_000_000_000)).rejects.toMatchObject({
-        code: '22003',
-      });
+      const divided = failingAtFour(() => sql`select 1 / 0`.toOperationNode() as QueryNode);
+      await expect(rebuildServiceRelationships(divided, clock)).rejects.toMatchObject({ code: '22012' });
+      expect(statements).toBeGreaterThan(4);
       await sql`rollback to savepoint before_rebuild`.execute(tx.db);
       expect(await nestedLoops(tx)).toBe('on');
       // an error that is not the database's, in the middle: the transaction goes on, and without the setting
-      let statements = 0;
-      const failing = tx.db.withPlugin({
-        transformQuery: (a) => {
-          if (++statements === 4) throw new Error('not the database');
-          return a.node;
-        },
-        transformResult: (a) => Promise.resolve(a.result),
+      const broken = failingAtFour(() => {
+        throw new Error('not the database');
       });
-      await expect(rebuildServiceRelationships({ ...tx, db: failing } as TenantTx, clock)).rejects.toThrow(
-        'not the database',
-      );
+      await expect(rebuildServiceRelationships(broken, clock)).rejects.toThrow('not the database');
       expect(statements).toBeGreaterThan(4);
       expect(await nestedLoops(tx)).toBe('on');
       // a caller's own value is kept, not replaced by the usual one
