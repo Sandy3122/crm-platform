@@ -1192,3 +1192,7 @@ Owner decisions recorded:
     clinic; the rest is the new task M12-02f. **Go-live: no real
     move before M12-02f is merged.** What a quiet poll changed is also an attention item in the app.
     Two lines were added to `api/oasdiff-ignore.txt` for its new optional answer field `after_restore`; the owner was not asked separately.
+110. **M12-02e built 2026-12-23, in review (branch `m12-02e-release-connections`, no migration).** `npm run ops:move-connections` takes the WhatsApp
+    number and the Meta Page from the old clinic of a move and connects them, and Unite, in the new one, in five steps. Between the release and the
+    connection nobody receives what patients write; the new clinic cannot be opened before an operator confirms that somebody looked for those
+    messages. The clinic's template purposes come from the export. Not verified with Gallabox: whether it shows the messages of that time.

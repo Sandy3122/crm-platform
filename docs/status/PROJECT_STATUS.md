@@ -56,7 +56,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-02a | A moved clinic can only live in one place, so no double reminders | A | Done 2026-12-23 |
 | M12-02g | Two restores or moves into one clinic at the same moment take turns (found by GitHub) | A | Done 2026-12-23 |
 | M12-02b | Read Unite once before a restored clinic reopens | A | Done 2026-12-23 |
-| M12-02e | Free the old clinic's WhatsApp number and Meta Page in a move, and connect them in the new one | A | To do |
+| M12-02e | Free the old clinic's WhatsApp number and Meta Page in a move, and connect them in the new one | A | Built 2026-12-23, in review |
 | M12-02h | A restore or move that stopped is fully finished by the next run (today custom roles can stay without permissions) | A | To do |
 | M12-02c | Set reminders up again after a restore or move (patient safety) | A | To do |
 | M12-02d | A move uses an export made after the old clinic was frozen, so no late change is lost | A | To do |
