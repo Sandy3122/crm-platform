@@ -69,7 +69,7 @@ import {
 } from '../tenancy/restore-marker.ts';
 import { recordVisitsLoaded } from '../unite/after-restore.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import { carryErasures, refuseErasuresLeft } from './carry-erasures.ts';
+import { copyErasures, erasuresOfSource, refuseErasuresLeft } from './carry-erasures.ts';
 import {
   byDue,
   checkSinks,
@@ -855,11 +855,12 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   // counted again now: the old clinic's Page can bring a lead while the load runs
   const leftBehind = move ? await entriesLeft(db, r) : null;
   if (runMark) {
-    // M12-02f: the erasures first, then the look for loaded rows of erased people: who is erased after the copy is found below
-    if (move) carried = await carryErasures(db, r, erasureKeys(), (tx) => holdMaintenance(tx, r.target));
     // a move: the source's ledger is read once more after the last batch (the source's ledger cannot be read inside the
     // target's transaction). An id erased in the source while the move ran, already loaded: refused, no marker.
+    // M12-02f: the erasures are read before that look and copied after it, so an erasure is known here only when nothing of its
+    // person was loaded. Copied before, a refused second run would leave a clinic that opens with the person inside.
     if (move) {
+      const erasures = await erasuresOfSource(db, r, erasureKeys());
       const all = [...loadedRefs];
       for (let i = 0; i < all.length; i += 5000) {
         const chunk = all.slice(i, i + 5000);
@@ -868,6 +869,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       }
       if (await db.withTenant(r.source, (tx) => erasedSinceLoaded(tx, loadedSenders)))
         throw new RestoreRefused('source_erased_during_move');
+      carried = await copyErasures(db, r, erasureKeys(), erasures, (tx) => holdMaintenance(tx, r.target));
       await refuseErasuresLeft(db, r);
     }
     // the derived data, once, after the last batch: in one target transaction under the maintenance check

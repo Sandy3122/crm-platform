@@ -22,6 +22,7 @@ import {
   contactErasureKind,
   createContact,
   eraseContact,
+  registerContactPermissions,
   registerContactRoutes,
   registerErasureRoutes,
 } from '../src/modules/contact/index.ts';
@@ -30,7 +31,7 @@ import {
   registerConversationPermissions,
 } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
-import type { TenantTx } from '../src/platform/db/index.ts';
+import type { Database, TenantTx } from '../src/platform/db/index.ts';
 import { requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
@@ -61,7 +62,7 @@ const KEYS = fingerprintKeys(ROOT_KEY);
 const clock = new TestClock('2026-12-23T06:00:00Z');
 const runtime = buildRuntime(clock);
 const { registry } = runtime;
-const catalogue = registerConversationPermissions(platformPermissions());
+const catalogue = registerConversationPermissions(registerContactPermissions(platformPermissions()));
 
 let t: TestDb;
 let root: Awaited<ReturnType<TestDb['raw']>>;
@@ -227,10 +228,19 @@ async function takeExport(c: Pick<Clinic, 'tenantId' | 'memberId'>): Promise<str
 interface MoveOptions {
   sinks?: readonly RestoreSink[];
   confirm?: boolean;
+  batchSize?: number;
+  db?: Database;
 }
 const move = (from: string, exportId: string, to: string, o: MoveOptions = {}) =>
   moveTenant(
-    { db: t.db, clock, registry, files, batchSize: 3, ...(o.sinks ? { sinks: o.sinks } : {}) },
+    {
+      db: o.db ?? t.db,
+      clock,
+      registry,
+      files,
+      batchSize: o.batchSize ?? 3,
+      ...(o.sinks ? { sinks: o.sinks } : {}),
+    },
     { fromTenantId: from, exportId, toTenantId: to, confirm: o.confirm ?? true, ...OPS },
   );
 /** the real sinks; right before the audit rows, when everything else is loaded, `act` runs in the old clinic */
@@ -245,6 +255,44 @@ const andThen = (act: () => Promise<unknown>): RestoreSink[] =>
         }
       : s,
   );
+/** the real database; `act` runs once, before the first tenant transaction for which `when` says yes */
+function between(
+  when: (tenantId: string) => boolean | Promise<boolean>,
+  act: () => Promise<unknown>,
+): Database {
+  let done = false;
+  return new Proxy(t.db, {
+    get: (real, name) => {
+      const value = Reflect.get(real, name, real);
+      if (typeof value !== 'function') return value;
+      if (name !== 'withTenant') return value.bind(real);
+      return async (...args: unknown[]) => {
+        if (!done && (await when(args[0] as string))) {
+          done = true;
+          await act();
+        }
+        return value.apply(real, args);
+      };
+    },
+  });
+}
+/** `act` runs in the old clinic between the last batch of rows and the run's next transaction */
+function afterLast(act: () => Promise<unknown>): Pick<MoveOptions, 'sinks' | 'db' | 'batchSize'> {
+  let last = false;
+  const sinks = RESTORE_SINKS.map(
+    (s): RestoreSink =>
+      s.entity === 'audit_entries'
+        ? {
+            ...s,
+            load: async (tx, rows, ctx) => {
+              last = true;
+              return s.load(tx, rows, ctx);
+            },
+          }
+        : s,
+  );
+  return { sinks, db: between(() => last, act), batchSize: 500 };
+}
 const n = async (table: string, tenantId: string, where = 'true'): Promise<number> =>
   (await root.query(`select count(*)::int as n from ${table} where tenant_id = $1 and ${where}`, [tenantId]))
     .rows[0].n;
@@ -340,7 +388,7 @@ const loadedAudit = async (tenantId: string) =>
       `select data from platform.audit_log where tenant_id = $1 and action = 'tenant.restored' order by id`,
       [tenantId],
     )
-  ).rows.map((x) => [x.data.erasure_entries_copied, x.data.erasure_fingerprint_rows_copied]);
+  ).rows.map((x) => [x.data.n_erasure_entries_copied, x.data.n_erasure_fingerprint_rows_copied]);
 /** a form or a Meta lead with this phone, as the inbox processor hands it on */
 const leadWith = (tenantId: string, phone: string) =>
   t.db.withTenant(tenantId, (tx) =>
@@ -523,6 +571,23 @@ describe('the new clinic knows who was erased in the old one', () => {
     expect([await marked(to), await known(to, 'phone', `+${phone}`)]).toEqual([true, true]);
   }, 60_000);
 
+  it('erased between the copy and the end of the move: no marker; the same move again brings it', async () => {
+    const c = await clinic('last look');
+    await erase(c.tenantId, await person(c, { phone: digits() }));
+    const exportId = await takeExport(c);
+    const phone = digits();
+    const gone = await person(c, { phone }); // after the export, so nothing of them is loaded
+    await enter(c.tenantId);
+    const to = await target();
+    const copied = async () => (await copiedRows(to)).entries > 0;
+    await expect(
+      move(c.tenantId, exportId, to, { db: between(copied, () => erase(c.tenantId, gone)) }),
+    ).rejects.toMatchObject({ code: 'erasures_not_copied' });
+    expect(await marked(to)).toBe(false);
+    await move(c.tenantId, exportId, to);
+    expect([await marked(to), await known(to, 'phone', `+${phone}`)]).toEqual([true, true]);
+  }, 60_000);
+
   it('their id answers 410 to who may see every Contact, then 404; 404 for one Location and for another clinic', async () => {
     const c = await clinic('answer');
     const gone = await person(c);
@@ -583,7 +648,7 @@ describe('the new clinic knows who was erased in the old one', () => {
       apiClock.set(new Date(apiClock.now().getTime() + 36 * 24 * HOUR));
       expect(await get(await session(to, adminMembershipId as string))).toBe(404);
     } finally {
-      await api.stop();
+      await api.server.app.close(); // `stop` would close the database of the other tests too
     }
   }, 60_000);
 });
@@ -622,6 +687,47 @@ describe('the first opening asks the old clinic once more', () => {
     await open(to);
   }, 120_000);
 
+  it('erased after the first look of the opening: the look under the lock refuses it', async () => {
+    const c = await clinic('under lock');
+    const gone = await person(c, { phone: digits() });
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    await move(c.tenantId, exportId, to);
+    await readyToOpen(to);
+    let looks = 0;
+    const second = (tenantId: string) => tenantId === c.tenantId && ++looks === 2;
+    await expect(
+      endMaintenance(
+        between(second, () => erase(c.tenantId, gone)),
+        command(to),
+      ),
+    ).rejects.toMatchObject({ code: 'erasures_not_copied', ids: [gone] });
+    const mode = await root.query('select mode from platform.tenant where id = $1', [to]);
+    expect(mode.rows[0].mode).toBe('maintenance');
+  }, 60_000);
+
+  it('erased while the move runs a second time, after its last batch: refused, and the clinic still does not open', async () => {
+    const c = await clinic('second run');
+    const gone = await person(c, { phone: digits() });
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    await move(c.tenantId, exportId, to); // finished: it could be opened now
+    clock.advance(HOUR);
+    await expect(
+      move(
+        c.tenantId,
+        exportId,
+        to,
+        afterLast(() => erase(c.tenantId, gone)),
+      ),
+    ).rejects.toMatchObject(LATE);
+    clock.advance(HOUR);
+    await readyToOpen(to);
+    await expect(open(to)).rejects.toMatchObject({ code: 'erasures_not_copied', ids: [gone] });
+  }, 60_000);
+
   it('the whole way out for somebody who was loaded: opening refused, the move again refused, cancelled, a new clinic, and they are nowhere in it', async () => {
     const c = await clinic('way out');
     const phone = digits();
@@ -643,8 +749,9 @@ describe('the first opening asks the old clinic once more', () => {
     expect(again.out).toContain('source_erased_during_move');
     expect(again.out).toContain(`cancel-move --from ${c.tenantId} --to ${first}`);
     expect(again.out).not.toContain('run it again');
-    // nobody can open it, before or after the refused run
-    await expect(open(first)).rejects.toMatchObject({ code: expect.stringMatching(/./) });
+    // whatever steps the operator repeats, that clinic does not open
+    await readyToOpen(first);
+    await expect(open(first)).rejects.toMatchObject({ code: 'erasures_not_copied', ids: [gone] });
 
     await cancelMove(
       { db: t.db, clock },

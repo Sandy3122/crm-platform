@@ -4,7 +4,13 @@
 // Only the source of THIS move is read, and only while its own mark names this tenant: each tenant in its own transaction. After the
 // move nobody looks into the old tenant again.
 import type { Database, TenantTx } from '../db/index.ts';
-import { addErasureCopies, erasuresMissing, erasuresOf, pagesOf } from '../retention/copied.ts';
+import {
+  addErasureCopies,
+  type ErasureCopy,
+  erasuresMissing,
+  erasuresOf,
+  pagesOf,
+} from '../retention/copied.ts';
 import type { FingerprintKeys } from '../retention/index.ts';
 import { RestoreRefused } from './core.ts';
 import { refuseUnfitKeys } from './key-fit.ts';
@@ -20,21 +26,26 @@ export async function refuseOtherSource(tx: TenantTx, target: string): Promise<v
   if (t?.moved_to !== target) throw new RestoreRefused('not_the_source');
 }
 
-/**
- * After the last batch. `hold`: the locks and the maintenance check of a batch, for each transaction that writes. The keys are asked
- * again here: with one that does not fit, the copied rows would recognise nobody.
- */
-export async function carryErasures(
+/** The key is asked again here: with one that does not fit, the copied rows would recognise nobody. */
+export const erasuresOfSource = (
   db: Database,
   { source, target }: Pair,
   keys: FingerprintKeys | undefined,
-  hold: (tx: TenantTx) => Promise<void>,
-): Promise<{ entries: number; prints: number }> {
-  const all = await db.withTenant(source, async (tx) => {
+): Promise<ErasureCopy[]> =>
+  db.withTenant(source, async (tx) => {
     await refuseOtherSource(tx, target);
     await refuseUnfitKeys(tx, keys);
     return erasuresOf(tx);
   });
+
+/** `hold`: the locks and the maintenance check of a batch, for each transaction that writes. */
+export async function copyErasures(
+  db: Database,
+  { target }: Pair,
+  keys: FingerprintKeys | undefined,
+  all: readonly ErasureCopy[],
+  hold: (tx: TenantTx) => Promise<void>,
+): Promise<{ entries: number; prints: number }> {
   const done = { entries: 0, prints: 0 };
   for (const page of pagesOf(all)) {
     const added = await db.withTenant(target, async (tx) => {
