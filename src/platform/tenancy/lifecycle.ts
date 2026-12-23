@@ -38,7 +38,7 @@ import {
   stayingBehind,
 } from './connection-gap.ts';
 import { entriesLeftAtOpening, type LeadFates } from './entries-left.ts';
-import { lifecycleLock } from './lifecycle-lock.ts';
+import { LifecycleLockBusy, lifecycleLock, withSecondTry } from './lifecycle-lock.ts';
 import { moveBeingOpened } from './moved-out.ts';
 import {
   messagesSince,
@@ -133,6 +133,7 @@ export const LIFECYCLE_MATRIX: Readonly<Record<LifecycleCommand, Row>> = {
  * M12-02c, after a restore, a move or a cancelled move (reminders-gate.ts): `reminders_not_set_up`, the reminders of the coming visits
  * are held until the reminders step ran; `messages_since_reminders`, the old clinic received messages after it;
  * `location_not_on_unite`, Unite ran a Location that is not connected to it (`acceptNotOnUnite`).
+ * M12-02d `waited_too_long`: other work of the clinic (a write request, a load) stayed open longer than two short waits.
  */
 export type TransitionRefusal =
   | 'illegal_transition'
@@ -142,16 +143,20 @@ export type TransitionRefusal =
   | 'move_unfinished'
   | OpeningRefusal
   | RemindersRefusal
-  | 'entries_left_behind';
+  | 'entries_left_behind'
+  | 'waited_too_long';
 
 export class TransitionRefused extends Error {
   readonly code: TransitionRefusal;
   /** what it is about, when it is about some: connections, visits or Locations */
   readonly ids: readonly string[];
-  constructor(code: TransitionRefusal, ids: readonly string[] = []) {
+  /** `waited_too_long` only: the first half of the opening is written, so the clinic can only go on with this opening */
+  readonly openingBegun: boolean;
+  constructor(code: TransitionRefusal, ids: readonly string[] = [], openingBegun = false) {
     super(`tenant lifecycle command refused: ${code}`);
     this.code = code;
     this.ids = ids;
+    this.openingBegun = openingBegun;
     this.name = 'TransitionRefused';
   }
 }
@@ -349,7 +354,7 @@ async function run(
     const first = await firstOpening(db, input.tenantId, input.acceptLeftBehind ?? []);
     const opening = openingOf(first, input.acceptNotOnUnite);
     // under the exclusive lock; the row it leaves holds until the write below (connection-gap.ts)
-    const refused = await db.withTenant(input.tenantId, async (tx) => {
+    const look = async (tx: TenantTx) => {
       await lifecycleLock(tx, input.tenantId, 'exclusive');
       // everything the write below can refuse is asked here first: the row this leaves shuts a load, a read and the step out
       const t = await tx.db
@@ -370,7 +375,8 @@ async function run(
       if (first) return startOpening(tx, actor, first.move, first.old, data);
       await startReopening(tx, actor, data); // any maintenance: a load may not begin between this look and the write below
       return null;
-    });
+    };
+    const refused = await withSecondTry(() => db.withTenant(input.tenantId, look)).catch(waited(false));
     if (refused) throw new TransitionRefused(refused.code, refused.ids);
     if (first) {
       // read again behind the mark, without a lock: a message that came after the first look, or after an opening that stopped, is named
@@ -381,7 +387,7 @@ async function run(
     }
   }
   try {
-    await db.withProvisioner(input.tenantId, async (tx) => {
+    const change = async (tx: TenantTx) => {
       // first, so a restore batch running now finishes before the state or mode changes (M11-12)
       await lifecycleLock(tx, input.tenantId, 'exclusive');
       const w = await write(tx, now);
@@ -406,7 +412,10 @@ async function run(
           ...extraData,
         },
       });
-    });
+    };
+    await withSecondTry(() => db.withProvisioner(input.tenantId, change)).catch(
+      waited(command === 'end_maintenance'),
+    );
   } catch (e) {
     // the database's own refusal (the guard trigger or the policy's check) is the same answer as the matrix's
     if ((e as { code?: unknown }).code === '23514') {
@@ -447,6 +456,14 @@ async function run(
     ...(messagesUnread.length > 0 ? { messagesUnread } : {}),
   };
 }
+
+/** the second wait for the exclusive lock ran out too: the same command may simply be run again */
+const waited =
+  (openingBegun: boolean) =>
+  (e: unknown): never => {
+    if (e instanceof LifecycleLockBusy) throw new TransitionRefused('waited_too_long', [], openingBegun);
+    throw e;
+  };
 
 const errorCode = (e: unknown): string => {
   const c = (e as { code?: unknown }).code;

@@ -268,7 +268,13 @@ try {
   }
 } catch (e) {
   if (e instanceof TransitionRefused) {
-    console.error(`Refused (${e.code}). Nothing changed.`);
+    console.error(`Refused (${e.code}).${e.openingBegun ? '' : ' Nothing changed.'}`);
+    if (e.code === 'waited_too_long')
+      console.error(
+        e.openingBegun
+          ? 'The opening has begun but is not finished: the clinic is still in maintenance, and nothing can be loaded, read or set up any more. Other work of this clinic held it up. Run the same command again: it finishes the opening.'
+          : 'Other work of this clinic (a request of its staff, a load) stayed open too long. Run the same command again in a minute. If it happens again and again, ask a developer.',
+      );
     if (e.code === 'moved_out')
       console.error(
         'This clinic was moved to another tenant (or its move was cancelled): it can only be offboarded.',
