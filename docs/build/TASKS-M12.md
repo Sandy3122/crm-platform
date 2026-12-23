@@ -1287,8 +1287,11 @@ Open for the owner: the public address of the documentation and of the API. The 
 place, `docs/api/README.md`; the build reads it from there.
 After the independent review (2026-12-23): every guide with a read loop says when to delete a copy, and that 404, 410 and 301 are answers;
 the runbook no longer names a screen that does not exist, and `register-client.mjs` registers a client as the signed-in administrator
-(tested against a real sandbox); the changelog rule refuses a missing snapshot, a reworded old point and a snapshot written by hand;
+(tested against a real sandbox). It is our own tool in `tools/ops/`, not a sample: no partner text asks for a sign-in code, a cookie or a
+second factor, and a test holds that. The changelog rule refuses a missing snapshot, a reworded old point and a snapshot written by hand;
 the texts say that `WebhookEndpoint.keys` is empty for a disabled client (its schema still says at least one key: owner item 6); the sample client signs with all three kinds of keys; the build checks the page before it writes it.
+The comparison of the changelog with `origin/main` is skipped until this task is merged, because main has no snapshot yet; it works from
+the next branch on. The snapshot holds the operations, the schemas, the server addresses and the ways to sign in.
 **Found, open:** no role a clinic can give to a client holds `changes.view` or `webhooks.manage`, and no route or screen makes a role. So
 a partner at a real clinic or sandbox cannot use the change feed or webhooks today: M12-25 must solve it.
 **Found, open, older than this task (for the isolation-auditor):** `shared` of a phone or e-mail also counts held Contacts and Contacts
@@ -1354,7 +1357,7 @@ Reviewers: independent-reviewer, proof-runner.
 ## M12-25 Register a service client in the settings, with a ready role for partner programs
 Status: todo · Depends on: M12-15 and its bundle result · Migration: no (expected) · Decisions: PADR-044, 092, 096, 070
 Added by the coordinator on 2026-12-23, after the review of M12-18. This is the coordinator's choice, not an owner's answer.
-**Needed before the first real partner.** Today only `docs/api/samples/register-client.mjs` can register a client, and it needs a command line.
+**Needed before the first real partner.** Today only our own `tools/ops/register-client.mjs` can register a client, and it needs a command line.
 Steps: run `modern-web-guidance` first. Settings, then Developers: the list of clients; register one with its public key; its rights and
 Locations; change the key; end the old key; disable. The routes are there (`/v1/service-clients`). A second factor is asked for where
 the routes want one.
@@ -1370,6 +1373,7 @@ the routes want one.
 - [ ] An administrator registers a client with a public key and sees the client id; a private key is refused before it is sent.
 - [ ] A client registered the ordinary way (the screen's calls, the ready role, no direct database write) reads the feed and gets a webhook
   endpoint: it makes one itself, or staff make it if the role may not hold `webhooks.manage`. It cannot change a record. (test)
+  This test belongs here: the sync test of M12-18 (`test/api-samples.test.ts`) gives its client the rights directly in the database.
 - [ ] A new clinic and a new sandbox have the role; the backfill gives it to existing ones once, and leaves a role of the same name alone. (test)
 - [ ] The role can be given for the whole clinic or for single Locations; what it allows is shown before it is saved.
 - [ ] Changing the key, ending the old one and disabling work, each with its warning; an old second factor asks for a new code.
