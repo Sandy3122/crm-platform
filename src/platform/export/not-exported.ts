@@ -17,6 +17,14 @@ export interface NotExportedCategory {
 /** The clinic's own records and settings that a deletion destroys and the export does not hold. */
 export const NOT_EXPORTED: readonly NotExportedCategory[] = [
   {
+    // M12-04, and it stays: the raw delivery is blanked within 30 days, and media is never downloaded
+    code: 'message_contents',
+    what:
+      'pictures and voice notes (their messages are exported without content), the text of a pressed reply button, ' +
+      'and messages and leads that were not processed yet when the export was made',
+    tables: ['inbound.inbox'],
+  },
+  {
     code: 'forms',
     what: 'website forms, lead form mappings and the answers people gave',
     tables: [
@@ -224,9 +232,6 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'inbound.connection_request',
   'inbound.meta_page_request',
   'inbound.route',
-  // M12-04: the raw delivery, blanked within 30 days. A text is exported from the thread; a picture was never downloaded.
-  // A message or lead still waiting to be processed at the export is not in it
-  'inbound.inbox',
   // M12-04: the text of a message until it is sent; the thread holds the same text
   'inbound.message_outbox',
   'platform.billing_notice',
