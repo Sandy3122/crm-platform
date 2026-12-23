@@ -641,15 +641,28 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
 
 F = `test/freeze-lock.test.ts`. **Pull request 1** (no migration, no change of the API contract) makes the freeze complete. The points still open need the export inside
 maintenance, which is pull request 2. Until that is merged, a change made between the export and the freeze is still lost in a move, and no real clinic is moved.
-- **What was wrong.** A request read "not in maintenance", and could save after maintenance had begun. Now every request that writes holds the clinic's lifecycle lock (shared)
-  from its first statement to its commit, so a freeze begins before it or after it. Reads, sign-out and what else maintenance allows take no lock. An invite link does the same.
+- **What was wrong.** A request read "not in maintenance", and could save after maintenance had begun. Now a request of the staff or of a service client that maintenance refuses holds the
+  clinic's lifecycle lock (shared) from its first statement to its commit, so a freeze begins before it or after it. An invite link and the WhatsApp webhook do the same.
   This is the half of "a write in progress is in the export" that is about staff. The half about work items is pull request 2. (F "a write that is open when maintenance begins")
+- **What still writes without the lock, and why that is safe.** The webhook of Meta leads: it only stores the entry, which is in no export; its processing is held in maintenance, and a move names what is left
+  (`entries_left_behind`). Sign-out, a switch of the clinic and the second factor: maintenance allows them, and they write only sign-in data, which no export holds. The operator commands `clear-ip-allowlist`,
+  `reset-second-factor`, `register-client` and `set-plan`: the operator runs them, one at a time, and does not run them during a move.
+- **A WhatsApp notice that arrives in maintenance** ("delivered", "failed") was applied at once: a failed one made a staff Task in a clinic that, after a move, nobody opens again. Now it is kept as an inbox entry
+  (ids, a status and a time; no number, no text), WhatsApp gets the same answer, and it is applied once when the maintenance ends, also after a restore in place. In a move a failed message that was promised to a
+  patient puts its visit on the call list (`message_failed_in_old_clinic`); without a coming visit it is printed by id with its visit, and must be accepted like an unread message. One that comes after the reminders
+  step stops the opening (`messages_since_reminders`). It is no message of a patient, so an export does not count it as waiting. It is cleared after 30 days like a message; in a moved-out clinic also when it was never
+  processed. (`test/m4-composition.test.ts` "M12-02d", `test/reminders-set-up.test.ts` "a message of the clinic that did not arrive", `test/raw-message-purge.test.ts`)
+- **The backfill of role templates** skips a clinic in maintenance and names it, in the dry run too. (`test/ops-backfill-role-templates.test.ts`)
 - **What the lock costs a write request**, measured 2026-12-23 on the development machine while other tests ran (small write through the real API and PostgreSQL 18, half with the lock and half without, mixed):
+  on a busy Mac with the database on the same machine:
   one after another 10.9 ms before, 11.3 ms after (median of 1,500 each; the slowest 5 % from 14.0 and 14.4 ms). Ten at once: 20 to 26 ms before, 21 to 29 ms after, with no steady difference above the noise.
+  In production it is one more round trip to the database for each write, plus the wait behind a command: at most about 5 seconds in all, for that clinic only.
 - **No command waits without an end.** New writes of a clinic stand behind a command that waits for the lock alone. So a command waits 2 seconds, lets the others through for one second, tries once more, and is
-  then refused as `waited_too_long`. Of `end-maintenance` the first half may be written by then: it says so, and the same command finishes the opening. (F "a command that waited too long")
-- **A load never runs beside an export of the same clinic** (`export_running`): asked in the dry run, and under the locks before every batch. A dead worker is waited for until its lease and 15 minutes are
-  over. An ordinary export is not started in maintenance, so looking from the side of the load is enough today; the export of pull request 2 must look from its own side too. A restore in place takes an older
+  then refused as `waited_too_long`. Of `end-maintenance` the first half may be written by then: it says so, and the same command finishes the opening.
+  Every other refusal of the second half says it too, and never "Nothing changed". A read of Unite before the opening that waited too long names its Location `waited_too_long`. When step 3 of an offboarding waited
+  too long, one retired row of its export stays; the next run makes a new one. (F "a command that waited too long")
+- **A load does not begin or go on beside an export of the same clinic** (`export_running`). This pull request looks from the side of the load only; the side of the export follows in pull request 2. It is asked in the dry run, and under the locks before every batch. A dead worker is waited for until its lease and 15 minutes are
+  over. An ordinary export is not started in maintenance, so looking from the side of the load is enough today. A restore in place takes an older
   export as before. (F "a load and an export of the same clinic")
 - Found: a clinic whose offboarding was requested cannot be put in maintenance at all (the database refuses it). So "put it in maintenance first" was no way out for it.
 - Lock order where one transaction takes several: load lock, lifecycle lock, other advisory locks, rows. The freeze of an offboarding and a request that renews its session: tested in both orders, no deadlock.

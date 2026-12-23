@@ -317,8 +317,8 @@ npm run ops:restore-tenant -- set-up-reminders --tenant <id> --operator <you> --
 2. **A clinic restored from its own export:** it prints when the export was asked for. A visit the clinic itself cancelled or moved after that
    time is back in its old state, and nothing can see it. Ask the clinic which visits those are, and name each with `--leave-out <booking id>`. Such a
    visit gets no reminder: somebody calls. The step remembers them. There is no undo.
-3. **After a move:** WhatsApp messages can wait unread in the old clinic. One can be a STOP or "I cannot come". A message of a patient with a
-   coming visit puts that visit on the call list. The others are printed by id: look at them first, then add `--accept-unprocessed-messages <number>`
+3. **After a move:** WhatsApp messages can wait unread in the old clinic. One can be a STOP or "I cannot come". WhatsApp can also have said there, during
+   the maintenance, that a message of the clinic did not arrive. Either one puts the coming visit it belongs to on the call list. The others are printed by id: look at them first, then add `--accept-unprocessed-messages <number>`
    with exactly the number it printed. Another number is refused.
 4. Run it with `--confirm`. Copy the list into the ticket. It holds booking ids, times and reasons, no names or numbers.
 5. Give the call list to the clinic's manager before the opening, the earliest visits first. The clinic calls each patient and confirms it in the ticket.
@@ -332,6 +332,8 @@ What the step does by itself:
   - `number_changed_in_old_clinic`: do not use the number that is in the new clinic. Look the new one up in the old clinic (it can still be read).
   - `person_changed_in_old_clinic`: merged with another record, or put on hold or off hold. Look there first.
 - **Known limit:** a first name that was corrected in the old clinic after the export is not compared. The reminder goes to the right number and greets with the old name.
+- `message_failed_in_old_clinic`: a message to the patient about this visit (a confirmation, a new time, a reminder) did not arrive, and the clinic was never told. Call and
+  tell the patient. This is about that one message: a later reminder of the visit still goes out.
 - `switched_off_in_old_clinic`: the old clinic paused this automation or switched the message type off after the export. Ask whether it is still wanted.
 - A reminder that already waits ends when its visit goes on the call list, so nobody is told twice.
 - `changed_in_old_clinic`: the visit was cancelled, moved, given to another person or another Location there after the export. `only_in_old_clinic`: it was made there after the export and must be entered by hand.
