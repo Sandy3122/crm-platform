@@ -111,6 +111,23 @@ describe('writes', () => {
   });
 });
 
+describe('merge patch', () => {
+  it('cannot remove the phones and e-mails of a Contact: only their own action does', async () => {
+    const path = `/v1/contacts/${paramsOf(w.A, '/v1/contacts/').id}`;
+    const read = async () => {
+      const res = await fetch(`${w.base}${path}`, { headers: asAdmin(w.A) });
+      return { etag: res.headers.get('etag') as string, points: ((await res.json()) as Json).contact_points };
+    };
+    const before = await read();
+    expect(before.points.length).toBeGreaterThan(0);
+    for (const contact_points of [null, []]) {
+      const headers = { 'idempotency-key': uuidv7(), 'if-match': (await read()).etag };
+      await refusal('PATCH', path, headers, { name: 'Synthetic Patched', contact_points });
+      expect((await read()).points).toEqual(before.points);
+    }
+  });
+});
+
 describe('unreadable fields', () => {
   // the drill-down of the funnel is in test/reports-drilldown-api.test.ts
   const withFields = operations.filter(
@@ -169,5 +186,104 @@ describe('unreadable fields', () => {
       expect(text, o.path).not.toContain('hidden_note');
       expect(text, o.path).not.toContain(SECRET);
     }
+  });
+});
+
+describe('a merged and an erased Contact, on every route below /v1/contacts/{id}', () => {
+  const routes = operations.filter((o) => o.path.startsWith('/v1/contacts/{id}'));
+  const reads = routes.filter((o) => o.method === 'GET');
+  let survivor = '';
+  let merged = '';
+  let erased = '';
+
+  const call = async (o: Operation, id: string, headers = asAdmin(w.A)) => {
+    const path = fillPath(o.path, { ...paramsOf(w.A, '/v1/contacts/'), id });
+    const send = body(o);
+    const res = await fetch(`${w.base}${path}`, {
+      method: o.method,
+      redirect: 'manual',
+      headers: {
+        ...headers,
+        'content-type': 'application/json',
+        'idempotency-key': uuidv7(),
+        ...(takes(o, 'if-match') ? { 'if-match': '"1"' } : {}),
+      },
+      ...(o.method === 'GET' ? {} : { body: JSON.stringify(send ?? {}) }),
+    });
+    const text = await res.text();
+    return {
+      name: o.name,
+      status: res.status,
+      code: text ? JSON.parse(text).code : undefined,
+      location: res.headers.get('location') ?? '',
+      text,
+    };
+  };
+  const post = async (path: string, status: number, json: Json = {}) => {
+    const r = await refusal('POST', path, { 'idempotency-key': uuidv7() }, json);
+    expect(r.status, r.text).toBe(status);
+    return JSON.parse(r.text);
+  };
+  const others = (results: Awaited<ReturnType<typeof call>>[], status: number, code?: string) =>
+    results
+      .filter((r) => r.status !== status || r.code !== code)
+      .map((r) => `${r.name}: ${r.status} ${r.code}`);
+
+  beforeAll(async () => {
+    const location_id = paramsOf(w.A, '/v1/locations/').id;
+    const make = async (name: string) => (await post('/v1/contacts', 201, { name, location_id })).id;
+    survivor = await make('Synthetic Survivor');
+    merged = await make('Synthetic Loser');
+    erased = await make('Synthetic Erased');
+    const m = await post('/v1/contact-merges', 201, { loser_id: merged, survivor_id: survivor });
+    await post(`/v1/contact-merges/${m.id}/confirm`, 200);
+    await post(`/v1/contacts/${erased}/erasure`, 202);
+  });
+
+  it('merged: a read is a 301 to the survivor, a write is a 409 and leaves the survivor as it was', async () => {
+    const survivorNow = async () =>
+      (await Promise.all(reads.map((o) => call(o, survivor)))).map((r) => r.text);
+    const before = await survivorNow();
+    const read = await Promise.all(reads.map((o) => call(o, merged)));
+    expect(read.filter((r) => r.status !== 301 || !r.location.includes(survivor))).toEqual([]);
+    const written = [];
+    for (const o of routes.filter((x) => x.method !== 'GET')) written.push(await call(o, merged));
+    expect(others(written, 409, 'record_merged')).toEqual([]);
+    expect(await survivorNow()).toEqual(before);
+  });
+
+  it('erased: a read and a write are a 410 while the ledger holds the id, then the 404 of an unknown id', async () => {
+    const during = [];
+    for (const o of routes) during.push(await call(o, erased));
+    expect(others(during, 410, 'record_erased')).toEqual([]);
+
+    w.clock.advance(36 * 86_400_000);
+    const later = await makeSession(
+      w.t.db,
+      w.A.tenantId,
+      w.A.adminMembershipId,
+      w.clock.now(),
+      w.permissions.list().map((p) => p.key),
+    );
+    await w.root.query('update iam.session set second_factor_verified_at = $1, second_factor_kind = $2', [
+      w.clock.now(),
+      'totp',
+    ]);
+    const asLater = withSession(later).headers;
+    const answers = async (id: string) => {
+      const out = [];
+      for (const o of routes) out.push(await call(o, id, asLater));
+      return out;
+    };
+    const after = await answers(erased);
+    expect(others(after, 404, 'not_found')).toEqual([]);
+    // a merge names the id in its body
+    const merge = await fetch(`${w.base}/v1/contact-merges`, {
+      method: 'POST',
+      headers: { ...asLater, 'content-type': 'application/json', 'idempotency-key': uuidv7() },
+      body: JSON.stringify({ loser_id: erased, survivor_id: survivor }),
+    });
+    expect(merge.status).toBe(404);
+    expect(after.map((r) => r.text)).toEqual((await answers(uuidv7())).map((r) => r.text));
   });
 });
