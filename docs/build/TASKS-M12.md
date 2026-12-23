@@ -928,7 +928,7 @@ again: whoever lost the first answer rotates the key.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-13 Webhook delivery: send, retry, mark failing (closes A3)
-Status: merged 2026-12-23, proof A3 to be re-run after M12-22 (Claude Code; branch `m12-13-webhook-delivery`; no migration; 9 of 10 criteria, the A3 re-run is open) · Depends on: M12-12b · Migration: no · Decisions: PADR-050, 043, 049
+Status: done 2026-12-23 (Claude Code; branches `m12-13-webhook-delivery` and `m12-13b-a3-full-pool`; no migration; A3 re-run recorded in `PROOFS.md`) · Depends on: M12-12b · Migration: no · Decisions: PADR-050, 043, 049
 Steps: when an entry is numbered, one delivery per endpoint subscribed to it (small, bounded work, so the feed is not slowed); a
 work kind in pool (c) that sends through M12-12a; at most 2 at once and a rate limit per endpoint, and a cap per tenant;
 retries with jitter over about 3 days, then `dead`; states healthy, failing (5 failures in a row), paused (failing for the whole
@@ -960,7 +960,8 @@ R = `test/webhook-delivery-safety.test.ts` (what the reviews found), A1 = `test/
   rights of the client at the moment of sending")
 - [x] The body holds ids, codes, version and time only; logs hold no address path, query, body or key. (D "the entry of
   the feed and nothing else")
-- [ ] A3 re-run by proof-runner: this gap is closed.
+- [x] A3 re-run by proof-runner: this gap is closed. (`PROOFS.md` A3 row of 2026-12-23: `a3-work-queue` 16 of 16 and `webhook-slow-receiver` 2 of 2, each twice; and
+  `test/webhook-full-pool.test.ts` "pool c full of 15 s hangs: a send in pool a runs at once and a fourth clinic gets its webhook within 20 s", three runs: all 8 places of pool c held, the send in pool a started within 86 ms, a fourth clinic served after about 16 s, under the 20 s of Limits. Not covered there: see the A3 row.)
 Reviewers: isolation-auditor, independent-reviewer, proof-runner.
 
 Choices made while building:

@@ -1177,11 +1177,12 @@ Owner decisions recorded:
     stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
     The same question covers hosted forms: one published from a sandbox would collect real people's details (today the partner is told not to).
     That a sandbox sends webhooks is tested in M12-13 (entry 108).
-108. **M12-13 merged 2026-12-23, proof A3 to be re-run after M12-22 (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
+108. **M12-13 done 2026-12-23 (branches `m12-13-webhook-delivery` and `m12-13b-a3-full-pool`, no migration; 10 of 10 criteria).** Webhooks are sent now: ids, types and times
     only, checked against the client's rights at the moment of sending, signed, tried 10 times over about 3 days. A receiver that
     keeps failing is marked `failing`, then `paused`, and the administrators get a Task and an e-mail. A3's open part "outbound
-    webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner records
-    the result. Three choices are proposed in PADR-099, points 6 to 8; the owner has not answered them. Not proven here: a real receiver on
+    webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner re-ran A3 and the result is in `PROOFS.md`. A second test
+    (`test/webhook-full-pool.test.ts`) holds all 8 places of the webhook pool with hanging receivers: a send in pool a starts at once and a
+    fourth clinic is served after about 16 s. Three choices are proposed in PADR-099, points 6 to 8; the owner has not answered them. Not proven here: a real receiver on
     the internet, and the load of many clinics (no task plans that yet).
 109. **M12-02b done 2026-12-23 (branch `m12-02b-unite-read-before-reopen`, no migration; last look of the reviewers before the merge).** `ops:restore-tenant --
     read-unite` reads Unite once per connected Location while the clinic is in maintenance, corrects what changed since the export
