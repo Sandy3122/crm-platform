@@ -891,7 +891,7 @@ describe('a Unite connection that is lost in place', () => {
 
   it('a move: a visit of two people, one of them erased after the export, can never be tied; it does not hold the Location back for good, and is listed', async () => {
     const c = await clinicOnUnite('two-people');
-    const [visit] = (await visits(c, 1)) as [Visit];
+    const [visit] = (await visits(c, 6)) as [Visit];
     const companion = uuidv7();
     await root.query(
       "insert into contact.contact (tenant_id, id, name, created_at, updated_at) values ($1, $2, 'Synthetic Companion', $3, $3)",
@@ -907,28 +907,35 @@ describe('a Unite connection that is lost in place', () => {
       eraseContact(ctxOf(tx), companion, { keys: fpKeys, grants: ALL }),
     );
     await drain();
-    clock.advance(4 * HOUR);
     await enter(c.tenantId);
     const { tenantId: to } = await makeTenant(t.db, `Connected target ${++seq}`, 'AE');
     await enter(to);
     await move(c.tenantId, exportId, to);
     // the other person is there, so the visit looks like any other
     expect(await rowsOf('platform.booking_attendee', to)).toHaveLength(1);
-    expect(
-      await connectUnite(
+    const connect = (withKeys: boolean) =>
+      connectUnite(
         { db: t.db, clock, registry, secrets, files: rig.files },
         {
           from: c.tenantId,
           to,
           confirm: true,
           ...OPS,
-          keys: [{ id: c.connectionId, app_id: 'test-app', app_key: 'test-key' }],
+          keys: withKeys ? [{ id: c.connectionId, app_id: 'test-app', app_key: 'test-key' }] : [],
           newKeys: false,
         },
-      ),
-    ).toMatchObject([{ locations: [{ id: c.loc, outcome: 'bound', visits: [visit.id] }] }]);
+      );
+    // still ahead: the Location waits for it, by name, and the same move again does not change that
+    const waits = [{ locations: [{ id: c.loc, outcome: 'live_bookings_exist', visits: [visit.id] }] }];
+    expect(await connect(true)).toMatchObject(waits);
     clock.advance(1000);
     await move(c.tenantId, exportId, to);
+    expect(await connect(false)).toMatchObject(waits);
+    // over
+    clock.advance(8 * HOUR);
+    expect(await connect(false)).toMatchObject([
+      { locations: [{ id: c.loc, outcome: 'bound', visits: [visit.id] }] },
+    ]);
     expect(await rowsOf('platform.booking_external_link', to)).toEqual([]);
   }, 120_000);
 

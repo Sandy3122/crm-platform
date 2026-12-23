@@ -169,8 +169,6 @@ async function untied(
     select k.id,
            not x.late
            and exists (select 1 from platform.booking_attendee a where a.booking_id = k.id)
-           and not exists (select 1 from platform.booking_attendee a join contact.contact p on p.id = a.contact_id
-                            where a.booking_id = k.id and p.status = 'erased')
            and not exists (select 1 from jsonb_array_elements_text(x.people) as was(id)
                             where not exists (select 1 from contact.contact p
                                                where p.id = was.id::uuid and p.status <> 'erased')) as loads
