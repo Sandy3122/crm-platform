@@ -14,9 +14,15 @@ Every command is a dry run (it only shows where the tenant stands) until you add
 
 ## 2. Before the first deploy with this release
 
-The deletion role `crm_deleter` is made by the role bootstrap (`tools/db/bootstrap.ts`, `npm run setup:dev` in
-development), never by a migration. In every environment the bootstrap runs before `migrate`: the migration stops
-with "role crm_deleter is missing" otherwise, and nothing is changed. Give the role its password like the other roles.
+Two roles, `crm_deleter` (deletes the clinic's rows) and `crm_identity_remover` (M12-09, removes the sign-ins nobody uses any more),
+are made by the role bootstrap (`npm run db:bootstrap`; `npm run setup:dev` in development), never by a migration. In every
+environment the bootstrap runs before `migrate`: the migration stops with "role crm_deleter is missing" or "role
+crm_identity_remover is missing" otherwise, and nothing is changed.
+
+- `crm_deleter` gets its password like the other roles (`CRM_DB_PASSWORD`).
+- `crm_identity_remover` has a password of its own, `CRM_DB_IDENTITY_REMOVER_PASSWORD`, different from `CRM_DB_PASSWORD`. Give that
+  variable to the bootstrap and to the operations host for `delete` and `identities`, and never to the API or the workers. In production
+  the bootstrap stops without it, and both commands refuse (`identity_remover_unavailable`) before anything is changed.
 
 ## 3. The five steps
 
@@ -71,9 +77,21 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
    an unknown tenant. Later webhooks for its Pages or numbers are parked.
    - **By hand:** a WhatsApp number on Meta Cloud (no adapter yet): its stored secret is removed, but remove the
      webhook in the Meta app yourself.
-   - **Not yet:** identities of a deleted tenant stay until M12; the clinic's data is gone, the people's sign-in
-     e-mails remain (with their second factors). The output counts them (`identities pending`). They can no longer
-     sign in to this tenant.
+   - **Sign-ins of the clinic's people** (M12-09): right after the deletion the command removes every e-mail sign-in nothing else
+     uses, with its address and second factors, and prints counts. It keeps the sign-in of anyone who belongs, or belonged, to
+     another clinic, and of every operator. Two counts name who was kept and needs a word:
+     - "Still known in another clinic": a member, or a former member, of another clinic. This count is right as it is and never
+       reaches zero by running the command again.
+     - "Busy now": a sign-in code that still runs, or an invite at that very moment. Run the command again after 15 minutes:
+       `npm run ops:offboard-tenant -- identities --tenant <id> --operator <you> --ticket <OPS-1234> --confirm`.
+       Without `--confirm` it only counts.
+     A person who is removed and invited later gets a new sign-in and sets up their second factor again.
+     For a clinic deleted before this version, run the same command once. Run `delete` and `identities` only after every older copy of the
+     application has stopped: an older copy does not try again when a sign-in it is about to use is removed at that moment.
+   - **What stays after the removal**, so that you can answer the clinic: keyed hashes of the address in the sign-in
+     counters and in codes asked for an address we do not know (no readable address; cleared by the normal clean-up as they
+     age out); the person's internal id in the events and the audit record; the database backups until they expire; and what the
+     mail provider keeps about the messages it sent.
 
 ## 4. When something fails
 

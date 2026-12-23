@@ -28,9 +28,26 @@ const ROLES = [
   // under RLS inside that tenant's context; DELETE only (no reads of tenant columns), never the kept invoice records.
   // Used only by the offboarding tool (src/platform/tenancy/offboarding.ts)
   { name: 'crm_deleter', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  // unused sign-ins (M12-09; the owner decided on 2026-12-22 to build it, and was shown these lines before the merge):
+  // deletes a sign-in identity and its links to a deleted clinic, nothing else; reads ids and the issuer, never an address. Used only by src/platform/tenancy/unused-identities.ts
+  { name: 'crm_identity_remover', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
 ] as const;
 
+/**
+ * M12-09: crm_identity_remover has a password of its own (CRM_DB_IDENTITY_REMOVER_PASSWORD), so a process that knows the
+ * password of the other roles cannot become it. Refused in production when it is missing or the same; elsewhere the usual one.
+ */
+function identityRemoverPassword(password: string, env: NodeJS.ProcessEnv = process.env): string {
+  const own = env.CRM_DB_IDENTITY_REMOVER_PASSWORD || undefined;
+  if (env.NODE_ENV === 'production' && (own === undefined || own === password))
+    throw new Error(
+      'CRM_DB_IDENTITY_REMOVER_PASSWORD must be set, and differ from CRM_DB_PASSWORD, in production',
+    );
+  return own ?? password;
+}
+
 export async function bootstrapRoles(rootUrl: string, password: string): Promise<void> {
+  const removerPassword = identityRemoverPassword(password);
   const c = new pg.Client({ connectionString: rootUrl });
   await c.connect();
   try {
@@ -38,7 +55,8 @@ export async function bootstrapRoles(rootUrl: string, password: string): Promise
       const exists = await c.query('select 1 from pg_roles where rolname = $1', [r.name]);
       const verb = exists.rowCount ? 'alter' : 'create';
       // password only for local/CI TCP connections; RDS uses Secrets Manager or IAM authentication
-      await c.query(`${verb} role ${r.name} with ${r.attrs} password ${pg.escapeLiteral(password)}`);
+      const own = r.name === 'crm_identity_remover' ? removerPassword : password;
+      await c.query(`${verb} role ${r.name} with ${r.attrs} password ${pg.escapeLiteral(own)}`);
     }
   } finally {
     await c.end();
@@ -77,7 +95,7 @@ export async function prepareDatabase(rootUrl: string, name: string): Promise<vo
     const db = pg.escapeIdentifier(name);
     await c.query(`revoke all on database ${db} from public`);
     await c.query(
-      `grant connect on database ${db} to crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser, crm_connector, crm_deleter`,
+      `grant connect on database ${db} to crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser, crm_connector, crm_deleter, crm_identity_remover`,
     );
     await c.query('revoke all on schema public from public');
   } finally {

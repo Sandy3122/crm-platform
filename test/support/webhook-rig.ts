@@ -98,7 +98,7 @@ export function webhookRig(
     keys: identityKeys,
   });
   // as `startWorkers` makes them; only pool c is used with its real size, the others are not what these tests are about
-  const pool = (letter: Pool, more: { concurrency?: number } = {}) =>
+  const pool = (letter: Pool, more: { concurrency?: number; pollMs?: number } = {}) =>
     new WorkerPool(t.db, registry, clock, {
       pool: letter,
       workerId: uuidv7(),

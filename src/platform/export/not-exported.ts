@@ -180,8 +180,7 @@ export const notExportedIn = (formatVersion: number): readonly NotExportedCatego
 /** Columns the export leaves out of a table it carries that hold no clinic data, each with the reason. */
 export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'platform.location.schedule_version': 'a counter that orders changes to the opening hours',
-  'iam.membership.identity_id':
-    "the link to the person's platform-wide sign-in, which the deletion does not remove",
+  'iam.membership.identity_id': "the link to the person's platform-wide sign-in, which is not clinic data",
   'iam.service_client.public_jwk': 'key material',
   'iam.service_client.previous_public_jwk': 'key material',
   'iam.service_client.previous_key_thumbprint': 'names a replaced key',
