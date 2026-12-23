@@ -393,6 +393,13 @@ export async function staffIdentityByEmail(
 }
 
 /**
+ * A keyed digest (HMAC) of an address for one named use, as hex: it lets a repeated command see that it was given the same
+ * address without keeping the address. Another label gives another digest, so it matches nothing else that is stored.
+ */
+export const addressDigest = (keys: IdentityKeys, label: string, rawEmail: string): string =>
+  mac(keys, label, normalizeEmail(rawEmail)).toString('hex');
+
+/**
  * The identity that signs in with an address, or null; reads only (makes nothing). OPERATOR TOOLS ONLY, like
  * staffIdentityByEmail: never from a route. The address is never logged, printed or stored by this function.
  */

@@ -69,21 +69,15 @@ export function checkBy(by: ProvisionedBy): void {
 export async function provisionTenantForEmailAdmin(
   db: Database,
   keys: IdentityKeys,
-  input: { tenant: Omit<ProvisionInput, 'firstAdmin'>; adminEmail: string; by?: ProvisionedBy },
+  input: { tenant: Omit<ProvisionInput, 'firstAdmin' | 'kind'>; adminEmail: string; by?: ProvisionedBy },
   clock: Clock = systemClock,
 ): Promise<Provisioned & { adminMembershipId: string }> {
   if (input.by) checkBy(input.by);
   // no issuer/subject admin: the admin is the e-mail staff member added below
-  const { name, countryCode, locations, tenantId, kind } = input.tenant;
+  const { name, countryCode, locations, tenantId } = input.tenant;
   const made = await provisionTenant(
     db,
-    {
-      name,
-      countryCode,
-      locations,
-      ...(tenantId !== undefined ? { tenantId } : {}),
-      ...(kind !== undefined ? { kind } : {}),
-    },
+    { name, countryCode, locations, ...(tenantId !== undefined ? { tenantId } : {}) },
     clock,
   );
   try {
@@ -224,7 +218,7 @@ export async function resumeTenantForEmailAdmin(
   }
 }
 
-export async function auditProvisioning(
+async function auditProvisioning(
   db: Database,
   tenantId: string,
   action: string,
