@@ -1158,6 +1158,7 @@ dates. It is safe to repeat, and an unknown or different key version is refused.
 - [ ] An erased record id still answers the way it did in the source.
 - [ ] Erasures made in the target itself are kept.
 - [ ] A second run changes nothing. An unknown or different key version is refused.
+- [ ] Copied fingerprint rows are never counted or shown as persons (PADR-042 amendment 1): one row is not one person.
 - [ ] Nothing of it appears in an export, a log or audit data.
 - [ ] Another tenant's rows are never read (in a move: only the named source).
 Reviewers: isolation-auditor, independent-reviewer, and migration-reviewer if there is a migration.
