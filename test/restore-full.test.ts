@@ -700,7 +700,7 @@ describe('the call list: restored bookings get no reminder (M11-18, PADR-058 D 4
 });
 
 // ====================================================================================================================
-describe('the ready role "Partner program" on a move (M12-25)', () => {
+describe('the ready role "Partner program" on a move and a restore (M12-25)', () => {
   it("the target keeps its own role and rights: the source's wider one of the same name is left out, and its rights reach no role", async () => {
     const s = await world('partner');
     const target = await emptyTarget('partner');
@@ -726,6 +726,34 @@ describe('the ready role "Partner program" on a move (M12-25)', () => {
     await maintenance(target.tenantId);
     await move(s, id, target.tenantId);
     expect(await partner(target.tenantId)).toEqual(before);
+  });
+
+  it('in place: a person who once held it is left without it and listed for review; the rest of the load goes on', async () => {
+    const s = await world('partner-person');
+    await ensureRoleTemplates(t.db, { tenantId: s.tenantId, catalogue: buildPermissionCatalogue() });
+    // straight in the database, as no route gives it to a person
+    const give = async (roleName: string) => {
+      const { membershipId } = await addStaffMember(t.db, keys, {
+        tenantId: s.tenantId,
+        email: `restore-full-programs-${++seq}@example.invalid`,
+      });
+      await root.query(
+        `insert into iam.role_assignment (tenant_id, role_id, membership_id, scope_type)
+         select tenant_id, id, $2, 'tenant' from iam.role where tenant_id = $1 and name = $3`,
+        [s.tenantId, membershipId, roleName],
+      );
+      return { membershipId, assignment: (await assignmentsOf(s.tenantId, membershipId))[0] as string };
+    };
+    const [program, desk] = [await give('Partner program'), await give('Front desk')];
+    const { id } = await takeExport({ tenantId: s.tenantId, membershipId: s.membershipId });
+    await wipe.query('delete from iam.role_assignment where id = any($1)', [
+      [program.assignment, desk.assignment],
+    ]);
+    await maintenance(s.tenantId);
+    const report = await restoreTenant(deps(), { tenantId: s.tenantId, exportId: id, confirm: true });
+    expect(await assignmentsOf(s.tenantId, desk.membershipId)).toEqual([desk.assignment]);
+    expect(await assignmentsOf(s.tenantId, program.membershipId)).toEqual([]);
+    expect(report.heldForReview.role_assignments).toEqual([program.assignment]);
   });
 });
 
