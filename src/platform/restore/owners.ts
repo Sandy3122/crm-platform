@@ -27,6 +27,8 @@ export type OwnersOf = (row: Record<string, unknown>) => RowOwners;
 
 /** Given by the composition root: the platform reads no Contact and holds no fingerprint key here. Keys of both: `senderId`. */
 export interface ErasedSenders {
+  /** refuses when the fingerprint key cannot recognise the people erased in this transaction's tenant */
+  refuseUnfit(tx: TenantTx): Promise<void>;
   /** when each sender was last erased in this transaction's tenant; never erased: absent */
   erasedAt(tx: TenantTx, senders: readonly Sender[]): Promise<Map<string, Date>>;
   /** the phones an active Contact of this tenant uses now */
@@ -48,6 +50,9 @@ function checker(): ErasedSenders {
 const sendersOf = (owned: readonly RowOwners[]): Sender[] => [
   ...new Map(owned.flatMap((o) => o.senders).map((s) => [senderId(s), s])).values(),
 ];
+
+/** Asked before a load closes or writes anything; `erasedAt` asks again in every batch. */
+export const refuseUnfitSenderKey = (tx: TenantTx): Promise<void> => checker().refuseUnfit(tx);
 
 export async function sendersErasedIn(tx: TenantTx, owned: readonly RowOwners[]): Promise<Map<string, Date>> {
   const senders = sendersOf(owned);

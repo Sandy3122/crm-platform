@@ -220,6 +220,11 @@ export interface RestoreSink {
   feed?: FeedEntityType;
   /** M12-02a: whether the tenant has a row of this entity; only for a clinic's records, never for its set-up */
   hasAny?(tx: TenantTx): Promise<boolean>;
+  /**
+   * M12-04: whether one of these rows is sure to be refused by the database, because a row with another id has its name or
+   * code already. Only for set-up a new tenant can have; asked before the load closes or writes anything.
+   */
+  taken?(tx: TenantTx, rows: readonly Record<string, unknown>[]): Promise<boolean>;
   /** the only columns a row of this entity may carry; a row with any other key refuses the whole restore */
   columns?: readonly string[];
   /** M12-04: the people and WhatsApp senders each row belongs to, worked out from the whole export (see owners.ts) */
@@ -261,6 +266,8 @@ export function tableSink(
      * rows that reference it are then left out as missing references. Never for records.
      */
     skipAnyConflict?: boolean;
+    /** M12-04: the columns of its other unique key, when a collision refuses the load: see RestoreSink.taken */
+    uniqueBy?: readonly string[];
     /**
      * Columns written as null on a MOVE (owner's decision, M11-12 review): Membership ids of the source tenant (who
      * recorded, verified, revoked or created) mean nothing in the new tenant. An in-place restore keeps them.
@@ -297,6 +304,7 @@ export function tableSink(
   for (const c of [
     ...erasedRefs,
     ...clearOnMove,
+    ...(opts.uniqueBy ?? []),
     ...requires.map((r) => r.column),
     ...(opts.selfRef ? [opts.selfRef] : []),
     ...(opts.onlyInto ? [opts.onlyInto.column] : []),
@@ -332,6 +340,7 @@ export function tableSink(
     ? sql`jsonb_build_object('id', ins.id, 'version', ${columns.includes('version') ? sql`ins.version` : sql`1`})`
     : sql`null::jsonb`;
   const into = opts.onlyInto;
+  const uniqueBy = opts.uniqueBy ?? [];
 
   return {
     entity: source.entity,
@@ -343,6 +352,24 @@ export function tableSink(
       ? {
           hasAny: async (tx: TenantTx) =>
             (await sql`select 1 from ${sql.table(table)} limit 1`.execute(tx.db)).rows.length > 0,
+        }
+      : {}),
+    ...(uniqueBy.length > 0
+      ? {
+          // a row whose id is here is skipped by the insert, whatever its name is now
+          taken: async (tx: TenantTx, rows: readonly Record<string, unknown>[]) =>
+            (
+              await sql`
+                select 1 from jsonb_populate_recordset(null::${sql.table(table)}, ${JSON.stringify(rows)}::jsonb) r
+                  join ${sql.table(table)} h
+                    on ${sql.join(
+                      uniqueBy.map((c) => sql`${sql.ref(`h.${c}`)} = ${sql.ref(`r.${c}`)}`),
+                      sql` and `,
+                    )}
+                 where not exists (select 1 from ${sql.table(table)} s where s.id = r.id) limit 1`.execute(
+                tx.db,
+              )
+            ).rows.length > 0,
         }
       : {}),
     ...(opts.inPlaceOnly ? { inPlaceOnly: true } : {}),
