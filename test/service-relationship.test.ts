@@ -21,7 +21,7 @@ import {
   rescheduleBooking,
 } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
-import type { TenantTx } from '../src/platform/db/index.ts';
+import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -374,6 +374,54 @@ describe('rebuild equals incremental', () => {
     expect(after).toEqual(before);
     expect(after.filter((r) => r.source === 'booking_derived')).toEqual(derivedBefore);
     expect(after.filter((r) => r.source === 'staff_assigned')).toHaveLength(1);
+  });
+
+  it('a full rebuild reads each visit a fixed number of times, not once for every patient of the doctor (M12-06a)', async () => {
+    const dr = await doctor(A, locA, 'Dr Busy');
+    const VISITS = 400;
+    const undo = new Error('undo');
+    let read = 0;
+    let made = 0;
+    await expect(
+      inTenant(A, async (tx) => {
+        // each visit has its own patient: through the pairs that would be 400 times 400 rows
+        await sql`
+          with n as (select uuidv7() as id, i from generate_series(1, ${VISITS}::int) i),
+               b as (insert into platform.booking (id, location_id, service_id, starts_at, ends_at, capacity, status, created_at, updated_at)
+                     select id, ${locA}, ${svcA}, ${clock.now()}::timestamptz + i * interval '1 hour',
+                            ${clock.now()}::timestamptz + i * interval '1 hour' + interval '30 minutes', 1, 'booked', ${clock.now()}, ${clock.now()} from n),
+               l as (insert into platform.booking_resource (booking_id, resource_id) select id, ${dr} from n)
+          insert into platform.booking_attendee (booking_id, contact_id) select id, uuidv7() from n`.execute(
+          tx.db,
+        );
+        const rowsRead = async () =>
+          Number(
+            (
+              await sql<{ n: string }>`
+                select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)) as n from pg_stat_xact_user_tables
+                 where schemaname = 'platform' and relname in ('booking_resource', 'booking_attendee')`.execute(
+                tx.db,
+              )
+            ).rows[0]?.n,
+          );
+        // the joins as they are written: with this few rows the planner would hide the slow order it chose at 60,000 visits
+        await sql`set local join_collapse_limit = 1`.execute(tx.db);
+        const before = await rowsRead();
+        await rebuildServiceRelationships(tx, clock);
+        read = (await rowsRead()) - before;
+        made = (
+          await tx.db
+            .selectFrom('iam.service_relationship')
+            .select('contact_id')
+            .where('resource_id', '=', dr)
+            .execute()
+        ).length;
+        throw undo;
+      }),
+    ).rejects.toBe(undo);
+    expect(made).toBe(VISITS);
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThanOrEqual(VISITS * 4);
   });
 
   it('refreshing twice changes nothing (idempotent)', async () => {
