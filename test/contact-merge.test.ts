@@ -110,7 +110,9 @@ describe('propose and confirm', () => {
     // the survivor keeps its own values: nothing is filled from the loser (an empty Location stays empty)
     expect(survivor).toMatchObject({ name: 'Keep One', locationId: null, version: keep.version + 1 });
     const points = await run(A, (c) => listContactPoints(c.tx, keep.id));
-    expect(points.map((x) => [x.value, x.isPrimary, x.sharedInClinic])).toEqual([['+971501110001', true, false]]);
+    expect(points.map((x) => [x.value, x.isPrimary, x.sharedInClinic])).toEqual([
+      ['+971501110001', true, false],
+    ]);
   });
 
   it('refuses a second open proposal for the same loser, a second confirmation and a closed request', async () => {

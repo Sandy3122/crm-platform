@@ -47,8 +47,8 @@ import {
   erasedProblem as sharedErasedProblem,
   updateContact,
 } from './commands.ts';
-import { callerReach, contactReadable, pointsSharedInSight } from './reach.ts';
 import { pointAnswerId } from './point-id.ts';
+import { callerReach, contactReadable, pointsSharedInSight } from './reach.ts';
 import { minorStatus } from './relationships.ts';
 
 const DEFAULT_LIMIT = 50;
