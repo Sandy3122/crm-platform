@@ -37,7 +37,7 @@ service client in the settings.
 | Exit | Meaning | What to do |
 |---|---|---|
 | 0 | Done, or it was already there | Nothing |
-| 2 | Refused; the code says why | `other_ticket`, `other_address`: this partner and number were made with another ticket or address; use the same ones (the address itself is not kept, only a keyed digest). `sandbox_ended`: use the next `--number`. `not_a_sandbox`: stop and tell engineering. `tenant_not_empty`: somebody added records before the made-up ones were loaded; use the next number |
+| 2 | Refused; the code says why | `other_ticket`, `other_address`: this partner and number were made with another ticket or address; use the same ones. `sandbox_ended`: use the next `--number`. `not_a_sandbox`: stop and tell engineering. `tenant_not_empty`: somebody added records before the made-up ones were loaded; use the next number |
 | 3 | The tenant is there, a later step failed | Run the same command again. It does only what is missing. Use the same ticket and address |
 | 4 | Nothing was made | Check the database settings |
 
