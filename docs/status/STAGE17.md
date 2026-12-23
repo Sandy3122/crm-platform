@@ -1151,8 +1151,8 @@ Owner decisions recorded:
     of records its own GET would answer now. Erased, merged and out-of-scope records go, id only, also to clients limited to a
     Location (owner's yes 3; PADR-099 will record it). One line was added to `api/oasdiff-ignore.txt`. A held record is
     hidden from everyone in the feed; the release of the hold writes an entry. A5 (2) PASS (proof-runner, 5 of 5 runs); A5 as a whole stays PARTIAL.
-104. **M12-03 in review 2026-12-23 (branch `m12-03-export-workflows-settings-templates`, no migration).** The export (format 2) now holds
+104. **M12-03 done 2026-12-23 (branch `m12-03-export-workflows-settings-templates`, no migration; isolation audit and code review passed).** The export (format 2) now holds
     workflows, their history and the standard-message settings, and a restore or move loads them. Runs that were waiting come back as ended,
     each one listed for the clinic. A deletion now asks by the export the clinic confirmed, not by what the release exports.
-    WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Reminders of a
-    moved clinic still need M12-02c.
+    WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Two
+    criteria stay open: templates in a move (M12-02e) and "a moved clinic's reminder goes out once" (M12-02c).
