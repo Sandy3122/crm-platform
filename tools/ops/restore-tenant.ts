@@ -62,6 +62,7 @@ import {
   type RestoreReport,
   readUniteBeforeReopen,
   restoreTenant,
+  screenOnlyLines,
   type UniteReadChange,
   unfinishedRestores,
   uniteChangesSinceRestore,
@@ -165,6 +166,8 @@ const HINTS: Readonly<Record<string, string>> = {
     'This tenant was moved out, or its own move was cancelled: it can only be offboarded. Use another tenant.',
   move_cancelled: 'The move was cancelled while it ran.',
   cancel_unfinished: 'A cancel of this move stopped half way.',
+  waited_too_long:
+    'Another command was working on this clinic, or the database was slow. Nothing of the step that waited was written; earlier steps may already be done, and stay. Run the same command again: it goes on from there. If it happens twice and nobody else is working on this clinic, ask a developer.',
   work_in_flight:
     'A worker still holds work of the old clinic (a message may be on its way). Run the same command again in a few minutes (after a worker died: about 20). Until then the old clinic sends nothing new.',
   not_moved: 'The old clinic is not marked as moved to this tenant: there is nothing to cancel.',
@@ -179,7 +182,7 @@ const HINTS: Readonly<Record<string, string>> = {
     'This clinic or the old clinic erased people, and the key set here is not proven to be the one that recognises their numbers. Use the key of the API. If it is the same key, somebody was erased before release M12-04: ask a developer.',
   export_too_large: `This export has more than ${maxRows ?? RESTORE_MAX_ROWS} rows, or its files more than ${maxMb ?? RESTORE_MAX_BYTES / 1_000_000} MB. The command holds all of it in memory. Nothing was read or changed. Use a host with enough memory (about 3 GB per million rows, and 5 GB per 1,000 MB), give it to Node and raise the limit: NODE_OPTIONS=--max-old-space-size=<MB> ... --max-rows <n> --max-mb <n>. A single file above about 530 MB cannot be loaded at all: ask a developer.`,
   messages_waiting:
-    'The clinic had messages or leads that were not processed yet when the export was made (or this export did not count them). They are not in it, and one may be a STOP. Run the command without --confirm to see how many. Better: let the old clinic process them and make a new export. Or add --accept-waiting-left-behind.',
+    'The clinic had messages or leads that were not processed yet when the export was made (or this export did not count them). They are not in it, and one may be a STOP. Run the command without --confirm to see how many. Better: let the old clinic process them and make a new export. Or add --accept-waiting-left-behind. If this move already began and stopped, the old clinic is closed: run the same command again with --accept-waiting-left-behind.',
   load_failed:
     'The database refused rows of the type named above. 23505 for locations, tag_definitions or custom_field_definitions: this tenant already has one with the same name or code under another id. For a move, make another new tenant whose Locations have other names, and move into that one. Anything else: ask a developer.',
   offboarding_started: 'The offboarding of the old clinic has begun. The move stays.',
@@ -345,7 +348,7 @@ function print(r: RestoreReport): void {
   for (const [entity, n] of Object.entries(r.perEntity)) {
     const extra = r.dryRun
       ? ''
-      : `, ${r.alreadyPresent[entity] ?? 0} already there, ${r.missingReferences[entity] ?? 0} missing a reference`;
+      : `, ${r.alreadyPresent[entity] ?? 0} already there, ${r.leftOut[entity] ?? 0} left out, ${r.missingReferences[entity] ?? 0} missing a reference`;
     const erased = r.leftOutErased[entity] ?? 0;
     console.log(
       `${entity}: ${n} ${r.dryRun ? 'to load' : 'loaded'}${extra}${erased > 0 ? `, ${erased} left out (erased people)` : ''}`,
@@ -437,6 +440,7 @@ try {
         'Next, before the clinic reopens: read-unite. Visits cancelled or moved in Unite since the export are in their old state until then.',
       );
     }
+    for (const line of screenOnlyLines(report.attention)) console.log(line);
   }
 } catch (e) {
   // codes only: never a database message, detail or row (they can hold a person's values)
