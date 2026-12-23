@@ -58,7 +58,7 @@ be deleted; the sample does that too.
 - **A role that gets smaller, or a record that moves to a Location you may not see**: there is no entry. This is why a program that
   keeps copies should have its view rights for the whole clinic.
 - **A role that gets bigger**: older entries are not sent again. Do the first load again.
-- **Values that are worked out from other records.** Example: `shared` on a phone number says that another Contact has the same
+- **Values that are worked out from other records.** Example: `shared` on a phone number says that another Contact you may see has the same
   number. When that other Contact changes, this one gets no entry. If you need such values, read the record when you need them.
 - **The name in a conversation.** `contact_display_name` is only in lists of conversations, and when a Contact gets another name, its
   conversations get no entry. Do not save it, or you keep an old name: take the name from the Contact, through `contact_id`.

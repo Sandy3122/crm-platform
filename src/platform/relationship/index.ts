@@ -194,8 +194,9 @@ export async function treatedAmong(
   now: Date,
 ): Promise<string[]> {
   if (contactIds.length === 0) return [];
+  // one array parameter, not one per id: a page or a candidate set of more than 65,535 ids must not fail the statement
   const rows = await treatedContactIds(tx, membershipId, now)
-    .where('r.contact_id', 'in', contactIds)
+    .where(sql<boolean>`r.contact_id = any(${contactIds}::uuid[])`)
     .execute();
   return rows.map((r) => r.contact_id);
 }

@@ -162,7 +162,8 @@ describe('contract', () => {
     const first = await mk('Family one');
     const second = await mk('Family two');
     expect(second.json.contact_points[0].shared).toBe(true);
-    expect(second.json.contact_points[0].id).toBe(first.json.contact_points[0].id);
+    // the point is one, its id in an answer is one per Contact (M12-27)
+    expect(second.json.contact_points[0].id).not.toBe(first.json.contact_points[0].id);
     const again = await (await read(cookieA, `/v1/contacts/${first.json.id}`)).json();
     expect(again.contact_points[0].shared).toBe(true);
   });
