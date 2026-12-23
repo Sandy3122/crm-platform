@@ -1213,7 +1213,7 @@ Owner decisions recorded:
     rows or 400 MB is refused before anything is read (loading in a stream is a later task). A later poll or lead can still bring
     back a person the old clinic erased: M12-02f, before any real move. What is sure to refuse a move (the erasure key, a Location name in
     use) is now asked before the old clinic is closed.
-113. **M12-09 in review 2026-12-23 (branch `m12-09-remove-unused-sign-ins`, migration 000079 committed, reviewed blob de65f331).** After a clinic is deleted, the
+113. **M12-09 done 2026-12-23 (branch `m12-09-remove-unused-sign-ins`, migration 000079 committed, reviewed blob de65f331).** After a clinic is deleted, the
     offboarding command removes the e-mail sign-ins of its people that nothing else uses, with address and second factors. A person who
     belongs or belonged to another clinic, and every operator, is kept: the database itself refuses. For a clinic deleted before this version, run
     `npm run ops:offboard-tenant -- identities` once (`docs/runbooks/offboard-tenant.md`, step 5). A new database role,

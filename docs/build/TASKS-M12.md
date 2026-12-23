@@ -797,7 +797,7 @@ have defaults and decide nothing). The fourth test compares its list with the ta
 M12-19) must be put on one side. Follow-up for the owner (limit `tenant_self` to SELECT): `docs/status/STAGE17.md` number 101.
 
 ## M12-09 Remove sign-in identities nobody uses any more
-Status: in review 2026-12-23 (Claude Code; branch `m12-09-remove-unused-sign-ins`; migration 000079 committed, reviewed blob de65f331) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
+Status: done 2026-12-23 (Claude Code; branch `m12-09-remove-unused-sign-ins`; migration 000079 committed, reviewed blob de65f331) · Depends on: M12-08 · Migration: yes · Decisions: PADR-031, 039, 071
 Steps: after a tenant is deleted, remove each identity (with its e-mail, credentials and open codes) that has no other
 tenant, is not an operator and is named by no operator access request. Idempotent; prints counts only. One narrow path in
 the database helper, no `SECURITY DEFINER`.
