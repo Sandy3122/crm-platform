@@ -171,13 +171,13 @@ describe('Clinic admin template gives roles to the people it invites (M10-20)', 
     }
   });
 
-  it('the escalation rule still binds it: Doctor and Marketing are refused 403, nothing changes, and it cannot change its own roles', async () => {
+  it('the escalation rule still binds it: Doctor, Marketing and Partner program are refused 403, nothing changes, and it cannot change its own roles', async () => {
     const c = await clinicWithAdmin('refused');
     const invitee = (await (await invite(c.cookie)).json()).membership_id as string;
     const frontDesk = c.roles.get('Front desk') as string;
     expect((await giveRoles(c.cookie, invitee, [frontDesk])).status).toBe(200);
 
-    for (const name of ['Doctor', 'Marketing']) {
+    for (const name of ['Doctor', 'Marketing', 'Partner program']) {
       const r = await giveRoles(c.cookie, invitee, [c.roles.get(name) as string]);
       expect(r.status, name).toBe(403);
       expect((await r.json()).code).toBe('forbidden');
