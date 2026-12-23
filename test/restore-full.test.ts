@@ -47,7 +47,6 @@ import {
   cancelMove,
   checkLines,
   type DataMigrationStep,
-  moveTenant,
   type RestoreReport,
   restoreTenant,
   useDataMigrations,
@@ -65,6 +64,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
+import { moveEarlierExport as moveTenant } from './support/move.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
 
 const FULL = ['export.run', 'health_data.view', 'sensitive_data.view', 'revenue.view', 'conversations.view'];

@@ -86,6 +86,10 @@ export type RestoreRefusal =
   | 'waited_too_long'
   /** M12-02d: a worker writes an export of the tenant to load into: it would hold a part of what is being loaded */
   | 'export_running'
+  /** M12-02d, a move: the export was not made for a move in this maintenance of the old clinic, so later changes may be missing in it */
+  | 'export_before_maintenance'
+  /** M12-02d, the export for a move: the named person is no active staff member of the clinic with every export permission */
+  | 'not_export_admin'
   /** M12-04: people were erased here, but the fingerprint key (or the version of it they were written with) is not configured, so their numbers cannot be recognised */
   | 'fingerprint_key_missing'
   /** M12-04: the configured key is not the one that wrote these fingerprints (or nothing can prove that it is) */

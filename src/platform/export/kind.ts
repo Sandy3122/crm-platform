@@ -1,7 +1,8 @@
 // The work kind that writes a tenant export (M11-11; PADR-030, PADR-049 attributes, PADR-074 delivery fence).
 //
 // Bulk pool (d), priority 3. It runs while the tenant is suspended (an admin may still take the tenant's data out,
-// PADR-031) and holds during maintenance. Each page of each entity type is read in its own short tenant transaction
+// PADR-031) and holds during maintenance, except the one export the operator asks for a move (M12-02d, PADR-100): that one is
+// handed over only when the clinic did not change while it was written. No export runs beside a load into the same clinic. Each page of each entity type is read in its own short tenant transaction
 // (keyset pages in key order, so the files are in stable UUID order) and streamed into the files helper, hashed as it
 // goes. The result is handed over ONLY through `deliverIn`: the requester's Membership and every export permission
 // (EXPORT_PERMISSIONS, tenant-wide) are re-checked there (PADR-074), and the export becomes `done` with its manifest in
@@ -16,10 +17,16 @@ import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import type { Files } from '../files/index.ts';
 import { uuidv7 } from '../ids.ts';
+import { lifecycleLock, tryLoadLock } from '../tenancy/lifecycle-lock.ts';
+import { loadBegunAfter, moveExportMark } from '../tenancy/move-export-mark.ts';
+import { restoresBegun, restoreUnfinished } from '../tenancy/restore-marker.ts';
 import {
   type ClaimedItem,
   enqueue,
   FencedOut,
+  type FirstLook,
+  firstLook,
+  sameSince,
   type WorkContext,
   type WorkKind,
   type WorkRegistry,
@@ -42,6 +49,8 @@ import {
 
 export const EXPORT_PAGE_SIZE = 500;
 const RUN_TIMEOUT_MS = 1_500_000;
+/** an export that may not start yet asks again after this */
+const WAIT_MS = 60_000;
 /**
  * The cleanup looks once more this long after the export ended. By then no earlier run writes any more: a run stops at its
  * timeout, so a file it finished and could not remove itself (its worker died just then) is there to be found.
@@ -127,6 +136,67 @@ export async function retireExport(
   return true;
 }
 
+/** what an export compares the clinic with when it is done */
+interface Began {
+  begins: true;
+  restores: number;
+  /** the export of a move: the stay in maintenance, and the work that could still have written */
+  move?: { modeChanges: number; work: FirstLook };
+}
+type Start = Began | { begins: false; wait: boolean; code: string };
+
+const ofTheTenant = (tx: TenantTx) =>
+  tx.db.selectFrom('platform.tenant').select(['mode', 'mode_changes', 'moved_to']).executeTakeFirstOrThrow();
+
+/**
+ * Under the load lock and the lifecycle lock, before the first page. No export starts while a load into the clinic is unfinished, or
+ * when one began after the export was asked for. The export of a move (its item runs in maintenance) also waits until no worker
+ * holds work of the clinic, and starts only in the stay it was asked for (PADR-100 points 6 and 8).
+ */
+async function mayStart(
+  tx: TenantTx,
+  deps: { clock: Clock; registry: () => WorkRegistry },
+  itemId: string,
+  exportId: string,
+): Promise<Start> {
+  const wait = (code: string): Start => ({ begins: false, wait: true, code });
+  const fail = (code: string): Start => ({ begins: false, wait: false, code });
+  if (await restoreUnfinished(tx)) return wait('restore_unfinished');
+  const restores = await restoresBegun(tx);
+  const { runs_in_maintenance: forMove } = await tx.db
+    .selectFrom('platform.work_item')
+    .select('runs_in_maintenance')
+    .where('id', '=', itemId)
+    .executeTakeFirstOrThrow();
+  if (!forMove)
+    return (await loadBegunAfter(tx, exportId)) ? fail('restored_meanwhile') : { begins: true, restores };
+  const asked = await moveExportMark(tx, exportId);
+  const now = await ofTheTenant(tx);
+  if (!asked || now.mode !== 'maintenance' || now.moved_to || now.mode_changes !== asked.modeChanges)
+    return fail('changed_meanwhile');
+  if (restores !== asked.restores) return fail('restored_meanwhile');
+  const work = await firstLook(tx, deps.registry(), deps.clock.now());
+  if (work.held) return wait('work_in_flight');
+  return { begins: true, restores, move: { modeChanges: now.mode_changes, work } };
+}
+
+/** Before the hand-over: what the clinic went through while the pages were read, or null. */
+async function changedSince(
+  tx: TenantTx,
+  deps: { clock: Clock; registry: () => WorkRegistry },
+  began: Began,
+): Promise<string | null> {
+  if ((await restoresBegun(tx)) !== began.restores) return 'restored_meanwhile';
+  if (!began.move) return null;
+  const now = await ofTheTenant(tx);
+  const same =
+    now.mode === 'maintenance' &&
+    !now.moved_to &&
+    now.mode_changes === began.move.modeChanges &&
+    (await sameSince(tx, deps.registry(), began.move.work, deps.clock.now()));
+  return same ? null : 'changed_meanwhile';
+}
+
 /** Notes why the export will not finish; the row ends `failed` with it when the item ends (deleteWithheldResult). */
 async function noteError(ctx: WorkContext, exportId: string, code: string): Promise<void> {
   await ctx.inTenant((tx) =>
@@ -173,7 +243,8 @@ export function tenantExportCleanupKind(opts: { files: Files | undefined }): Wor
       kind: 'never',
       reason: 'the files of a failed export must go whenever the item can run; late is still right',
     },
-    pause: { maintenance: 'hold', suspended: 'run', offboarding: 'run' },
+    // it removes files no manifest names, so it disturbs no export and no restore (PADR-100)
+    pause: { maintenance: 'run', besideExport: 'harmless', suspended: 'run', offboarding: 'run' },
     retry: { maxAttempts: 10, baseDelayMs: 60_000, maxDelayMs: 3_600_000 },
     leaseMs: 300_000,
     timeoutMs: 240_000,
@@ -222,9 +293,16 @@ export function tenantExportKind(opts: {
     priority: 3,
     orderingKey: 'none',
     expiry: { kind: 'after', ms: 24 * 3_600_000 },
-    // an admin of a suspended tenant may still take its data out (PADR-031); maintenance holds every bulk job. M11-14:
+    // an admin of a suspended tenant may still take its data out (PADR-031); maintenance holds every bulk job but
+    // the export of a move, item by item (PADR-100). M11-14:
     // the offboarding export (step 3) runs while the tenant is offboarding
-    pause: { maintenance: 'hold', suspended: 'run', offboarding: 'run' },
+    pause: {
+      maintenance: 'hold',
+      maintenanceByItem: true,
+      besideExport: 'harmless',
+      suspended: 'run',
+      offboarding: 'run',
+    },
     retry: { maxAttempts: 5, baseDelayMs: 60_000, maxDelayMs: 1_800_000 },
     // long: a whole tenant, page by page; the lease is renewed after every page
     leaseMs: 1_800_000,
@@ -243,6 +321,9 @@ export function tenantExportKind(opts: {
       const tenantId = ctx.item.tenantId;
 
       const start = await ctx.inTenant(async (tx) => {
+        // a load holds this lock for a batch at a time, and begins under it: one of the two is first and the other sees it
+        if (!(await tryLoadLock(tx, tenantId))) return 'wait' as const;
+        await lifecycleLock(tx, tenantId, 'shared');
         if (!(await ctx.stillClaimedIn(tx))) throw new FencedOut(ctx.item.id, ctx.item.attempt);
         const row = await tx.db
           .selectFrom('platform.tenant_export')
@@ -252,16 +333,21 @@ export function tenantExportKind(opts: {
           .executeTakeFirst();
         if (!row) return 'missing' as const;
         if (row.state === 'done' || row.state === 'failed') return 'ended' as const;
-        if (row.state === 'queued')
-          await tx.db
-            .updateTable('platform.tenant_export')
-            .set({ state: 'running' })
-            .where('id', '=', exportId)
-            .execute();
-        return 'run' as const;
+        const ready = await mayStart(tx, opts, ctx.item.id, exportId);
+        await tx.db
+          .updateTable('platform.tenant_export')
+          .set(ready.begins ? { state: 'running', error_code: null } : { error_code: ready.code })
+          .where('id', '=', exportId)
+          .execute();
+        return ready;
       });
+      if (start === 'wait' || (typeof start === 'object' && !start.begins && start.wait))
+        return { status: 'reschedule', notBefore: new Date(ctx.clock.now().getTime() + WAIT_MS) };
       if (start === 'missing') return { status: 'dead', errorCode: 'export_unknown' };
       if (start === 'ended') return { status: 'dropped', reason: 'export_already_ended' };
+      // the row says why; it ends failed with that code (deleteWithheldResult)
+      if (!start.begins) return { status: 'dropped', reason: start.code };
+      const began = start;
       const files = opts.files;
       if (!files) {
         await noteError(ctx, exportId, 'files_unavailable');
@@ -334,7 +420,19 @@ export function tenantExportKind(opts: {
       await stopIfLost(ctx, files, exportId, folder);
 
       let delivered = false;
-      await ctx.inTenant(async (tx) => {
+      const changed = await ctx.inTenant(async (tx) => {
+        await lifecycleLock(tx, tenantId, 'shared');
+        if (!(await ctx.stillClaimedIn(tx))) throw new FencedOut(ctx.item.id, ctx.item.attempt);
+        const code = await changedSince(tx, opts, began);
+        if (code !== null) {
+          await tx.db
+            .updateTable('platform.tenant_export')
+            .set({ error_code: code })
+            .where('id', '=', exportId)
+            .where('state', '=', 'running')
+            .execute();
+          return code;
+        }
         await ctx.deliverIn(tx, async () => {
           await tx.db
             .updateTable('platform.tenant_export')
@@ -354,7 +452,9 @@ export function tenantExportKind(opts: {
             .where('id', '=', exportId)
             .where('state', '=', 'failed')
             .execute();
+        return null;
       });
+      if (changed !== null) return { status: 'dropped', reason: changed };
       // deliverIn recorded the outcome (done or withheld); the pool reads it from there
       return { status: 'done' };
     },

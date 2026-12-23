@@ -30,7 +30,6 @@ import { closeReferralMonth } from '../src/platform/reporting/read.ts';
 import {
   checkLines,
   checkSinks,
-  moveTenant,
   type RestoreReport,
   readUniteBeforeReopen,
   restoreTenant,
@@ -48,7 +47,7 @@ import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { fakeUnite } from './support/fake-unite.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease } from './support/move.ts';
+import { moveEarlierExport as moveTenant, nothingToRelease } from './support/move.ts';
 import { type RestoreRig, restoreWorlds } from './support/restore-world.ts';
 
 const HOUR = 3_600_000;

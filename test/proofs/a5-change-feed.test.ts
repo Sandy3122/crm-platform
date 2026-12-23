@@ -32,7 +32,7 @@ import { createFiles, type Files } from '../../src/platform/files/index.ts';
 import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createAccess, Grants, platformPermissions } from '../../src/platform/policy/index.ts';
-import { applyDataMigration, type DataMigrationStep, moveTenant } from '../../src/platform/restore/index.ts';
+import { applyDataMigration, type DataMigrationStep } from '../../src/platform/restore/index.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
@@ -40,6 +40,7 @@ import { grantPermissions, makeSession, startApi, withSession } from '../support
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { showEveryEntry } from '../support/feed.ts';
 import { testKeys } from '../support/identity.ts';
+import { moveEarlierExport as moveTenant } from '../support/move.ts';
 import { bearerCall, registerClient } from '../support/service-client.ts';
 
 let t: TestDb;
