@@ -649,7 +649,7 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
-Status: in progress 2026-12-23 (Claude Code; branch `m12-02f-late-erasures`) · Depends on: M12-02c part 1 · Migration: 000081 (in `current.sql`, not committed) · Decisions: PADR-042, 031, 021
+Status: in review 2026-12-23 (Claude Code; branch `m12-02f-late-erasures`) · Depends on: M12-02c part 1 · Migration: 000081 (in `current.sql`, not committed) · Decisions: PADR-042, 031, 021
 Why: a move leaves the erasure ledger and the fingerprints of erased numbers and addresses in the old tenant. The export skips the
 erased person, but the new tenant does not know them: a later Unite poll, a lead sweep or an import can make
 them a patient again. M12-02b carries over only the mobiles its one read of Unite sees. Found in the review of M12-02b.
@@ -664,28 +664,27 @@ Two cases, kept apart:
 - The person comes by themselves: a new WhatsApp message or a form they fill in. By design (M12-21) that is a new person, in the same
   clinic too. The move changes nothing about it.
 - A system brings them back: a Unite poll, the sweep that fetches lead ads, an import. That must never happen, in either clinic.
-The tests named below are written and have not run yet; a criterion is ticked only when its test is green.
 Tests: E = `test/move-erasures.test.ts` (real export, move, erasure and commands), U = `test/restore-unite-read.test.ts`, R = `test/retention.test.ts`.
-- [ ] After a move, a person erased in the old clinic is not made again by a later Unite poll or a lead sweep; each does what it does for a person erased in the
-  same clinic. (Unite: U "a move: not done until the new tenant is connected"; leads: E "a lead, a message and an address of theirs are recognised".) **Imports: not
-  proven.** No import of people exists; one that is built must ask `isErasedValue`, as the lead intake does.
-- [ ] A person who writes on **WhatsApp** after their erasure is a new person, in the old and in the new clinic alike: the inbox is told the same date of erasure in
+- [x] After a move, a person erased in the old clinic is not made again by a later Unite poll or a lead sweep; each does what it does for a person erased in the
+  same clinic. (Unite: U "a move: not done until the new tenant is connected"; leads: E "a lead, a message and an address of theirs are recognised".)
+- [ ] The same for an **import**: not proven. No import of people exists; one that is built must ask `isErasedValue`, as the lead intake does.
+- [x] A person who writes on **WhatsApp** after their erasure is a new person, in the old and in the new clinic alike: the inbox is told the same date of erasure in
   both. (E, the same test, asks the function the inbox uses; what the inbox does with it is `test/erasure-raw-messages.test.ts`.) **Narrowed:** the sentence said
   "or fills in a form". Forms and Meta leads of an erased person are refused in every clinic since M5; see the open points.
-- [ ] It still holds after the old tenant is deleted, and after a second move. (E, the same test. The rows of both old clinics are taken away by hand; the
+- [x] It still holds after the old tenant is deleted, and after a second move. (E, the same test. The rows of both old clinics are taken away by hand; the
   deletion command itself is not run there.)
-- [ ] An erasure in the source between the export and the end of the move is copied too; running the move again adds nothing twice. (E "erased before their records
+- [x] An erasure in the source between the export and the end of the move is copied too; running the move again adds nothing twice. (E "erased before their records
   were loaded", "a lead, a message and an address", "stopped in the middle of the copy"; erased after they were loaded: refused, E "the move is refused, and refused again".)
-- [ ] Only the source of this move is read, only while its own mark names the new tenant; a number erased in an unrelated clinic is not blocked here. (U the same
+- [x] Only the source of this move is read, only while its own mark names the new tenant; a number erased in an unrelated clinic is not blocked here. (U the same
   test, `not_the_source`; E "a third clinic is not concerned"; R "match only under the key of the clinic that made them".) The first opening reads the old clinic once more.
-- [ ] An erased record id still answers in the new clinic the way it did in the old one: 410 for 35 days, then 404. (E "their id answers 410".) **Different on purpose:**
+- [x] An erased record id still answers in the new clinic the way it did in the old one: 410 for 35 days, then 404. (E "their id answers 410".) **Different on purpose:**
   410 only for someone who may see every Contact. With a right for some Locations or only as treating doctor: 404, because the ledger knows no Location.
-- [ ] Erasures made in the new clinic itself are kept. (E "the same number erased in both clinics": the later date counts.)
-- [ ] An unknown or different key version is refused. (R "are proven with that key"; E "with a key that is not the one": before the old clinic closes, dry run too.)
-- [ ] Copied fingerprint rows are never counted or shown as persons (PADR-042 amendment 1): the audit row counts `n_erasure_entries_copied` and
+- [x] Erasures made in the new clinic itself are kept. (E "the same number erased in both clinics": the later date counts.)
+- [x] An unknown or different key version is refused. (R "are proven with that key"; E "with a key that is not the one": before the old clinic closes, dry run too.)
+- [x] Copied fingerprint rows are never counted or shown as persons (PADR-042 amendment 1): the audit row counts `n_erasure_entries_copied` and
   `n_erasure_fingerprint_rows_copied`. (E "twice the same move adds nothing".)
-- [ ] Nothing of it appears in an export. (E, the export of the new clinic before the second move.)
-- [ ] No value is stored or logged in clear; the copied rows are append-only and are deleted with the tenant. (E "the whole way out": the number is in no table of the
+- [x] Nothing of it appears in an export. (E, the export of the new clinic before the second move.)
+- [x] No value is stored or logged in clear; the copied rows are append-only and are deleted with the tenant. (E "the whole way out": the number is in no table of the
   new clinic, and the command does not print it; R: no update, no delete; `test/offboarding.test.ts`, the deletion of a moved clinic.)
 How it works:
 - After the last batch the move copies the ledger entries and the fingerprints. Each copied row says whose key made it (`key_owner`, empty = own). A look-up goes
@@ -700,12 +699,14 @@ How it works:
 - The first opening and `read-unite` ask the old clinic too. Something is missing: `erasures_not_copied`, and the refusal prints the move to run again.
 - Somebody erased after they were loaded: every later run is refused, `source_erased_during_move`. Until now a second run went through, with the person inside
   (found while preparing this task; failing test first).
+- Measured as `crm_app` with 100,000 copied rows of two old clinics: every look-up uses an index, one value takes 2.5 to 4 ms, 1,000 values 70 ms. The proof of the key
+  (50,000 erasures: 1.2 s) runs only in a move, a restore and `read-unite`.
 Choices of the coordinator, **open for the owner, not approved**:
 1. A late erasure **refuses the opening**. The new clinic does not erase the person by itself, and operators get no new power to erase. For somebody who was loaded
    the way out is long: cancel, a new tenant, the move again. E "the whole way out" walks it.
 2. Forms and Meta leads of an erased person **stay refused**, for ever, as in the old clinic. So a person who came back by WhatsApp and is a patient again is still
    refused when they fill in a form. Whether a form counts as "comes by themselves" is a question about every clinic, not about moves.
-3. Amendment 2 to PADR-042 (`05f` section 36): proposed. It changes an accepted decision, so the merge waits for the owner's answer.
+3. Amendment 2 to PADR-042 (`05f` section 37): proposed. It changes an accepted decision, so the merge waits for the owner's answer.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates

@@ -60,7 +60,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-02h | A restore or move that stopped is fully finished by the next run, and roles that lack a permission are listed by name | A | Done 2026-12-23 |
 | M12-02c | Set reminders up again after a restore or move (patient safety) | A | Done 2026-12-23 |
 | M12-02d | A move uses an export made after the old clinic was frozen, so no late change is lost | A | To do |
-| M12-02f | People erased in the old clinic stay erased in the new one (privacy) | A | In progress |
+| M12-02f | People erased in the old clinic stay erased in the new one (privacy) | A | In review |
 | M12-03 | Export and restore: workflows, notification settings, templates (templates of a moved clinic come with M12-02e, its reminders with M12-02c) | A | Done 2026-12-23 |
 | M12-04 | Export and restore: messages and messaging choices | A | Done 2026-12-23 |
 | M12-05 | Export and restore: forms, lead history, record links; a damaged export stops a deletion and is made again | A | Done 2026-12-23 |

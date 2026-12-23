@@ -1299,8 +1299,8 @@ Owner decisions recorded:
     each visit, hours and rules, the settings, and who had emergency or operator access. A load brings a visit back together with its slot, never makes
     the sign-in rule or the IP list looser, and never loads an old access. A visit whose time was given away meanwhile is kept, marked and listed.
     Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 10 to 12 in the task file).
-127. **M12-02f in progress 2026-12-23 (branch `m12-02f-late-erasures`, migration 000081 not committed).** A move now copies the record of erased people (ids, dates and
+127. **M12-02f in review 2026-12-23 (branch `m12-02f-late-erasures`, migration 000081 not committed).** A move now copies the record of erased people (ids, dates and
     keyed hashes, no number) into the new clinic, so a Unite poll or a lead does not make them a patient again. Found on the way and closed: when somebody was erased in the old clinic after they were
     loaded, the move was refused, but the second run went through with that person inside. **For the owner (proposals, not answered):** a late erasure refuses the
     opening, and the way out for somebody who was loaded is a new tenant; forms and Meta leads of an erased person stay refused, also when the person came back by WhatsApp; amendment 2
-    to PADR-042 (`05f` section 36), which changes an accepted decision: the merge waits for the owner's answer.
+    to PADR-042 (`05f` section 37), which changes an accepted decision: the merge waits for the owner's answer.
