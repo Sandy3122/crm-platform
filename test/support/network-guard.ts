@@ -2,7 +2,8 @@
 // handled as an ordinary provider failure, and the test stayed green). vitest.config.ts loads this into every process of the
 // suite with NODE_OPTIONS=--import, and the guard passes itself on to every Node process a test starts, also one given its own
 // environment. Allowed: loopback, Unix sockets and the test PostgreSQL. Anything else fails at once, before a name is looked up
-// or a packet leaves, with an error that names the host, and one line on stderr (a caller may swallow the error).
+// or a packet leaves, with an error that names the host, and one line on stderr. A caller may swallow that error, so every refusal
+// is also written down, and the run fails at its end when a test did not announce it (`expectRefused`, global-setup.ts).
 //
 // One place covers fetch, undici, http, https, http2, tls and net: they all connect through net.Socket. Name lookups (node:dns)
 // and UDP (node:dgram) are covered beside it.
@@ -11,17 +12,21 @@
 import childProcess from 'node:child_process';
 import dgram from 'node:dgram';
 import dns from 'node:dns';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export const BLOCKED = 'ERR_TEST_NETWORK_BLOCKED';
 /** `host:port` of the test PostgreSQL, comma separated: set once by vitest.config.ts */
 const DB = 'TEST_NETWORK_GUARD_DB';
-/** optional: a file that gets one line per refused attempt */
+/** a file that gets one line per refused attempt; set for the run by `guardChildren` */
 const LOG = 'TEST_NETWORK_GUARD_LOG';
 /** the test file that started this process */
 const FROM = 'TEST_NETWORK_GUARD_FROM';
+/** hosts whose refusal this test file announced, comma separated */
+const EXPECTED = 'TEST_NETWORK_GUARD_EXPECTED';
 const SELF = `--import=${import.meta.url}`;
 
 // biome-ignore lint/suspicious/noExplicitAny: the patched functions keep Node's own many call shapes
@@ -30,8 +35,23 @@ type Any = any;
 /** Turns the guard on for the processes this one starts. `databases` are PostgreSQL addresses as `host:port`. */
 export function guardChildren(databases: readonly string[]): void {
   process.env[DB] = databases.join(',');
+  process.env[LOG] ??= join(tmpdir(), `crm-test-network-guard-${process.pid}.log`);
   if (!process.env.NODE_OPTIONS?.includes(SELF))
     process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} ${SELF}`.trim();
+}
+
+/** For a test file that means to be refused: these hosts, in this file and the processes it starts, do not fail the run. */
+export function expectRefused(...hosts: string[]): void {
+  process.env[EXPECTED] = hosts.join(',');
+}
+
+/** What was refused and not announced since the last call, one line each: test file, kind of call, host. */
+export function takeUnannounced(): string[] {
+  const log = process.env[LOG];
+  if (!log || !existsSync(log)) return [];
+  const lines = readFileSync(log, 'utf8').split('\n');
+  rmSync(log, { force: true });
+  return lines.filter((l) => l !== '' && !l.endsWith('\tannounced'));
 }
 
 const databases = () => (process.env[DB] ?? '').split(',').filter((x) => x !== '');
@@ -51,7 +71,11 @@ function refuse(what: string, host: string): Error {
   const line = `test network guard: ${what} to ${host} refused; a test may only reach this machine`;
   process.stderr.write(`${line} (${testFile()})\n`);
   const log = process.env[LOG];
-  if (log) appendFileSync(log, `${testFile()}\t${what}\t${host}\n`);
+  // `host` may carry a port, or the address that a caller's own lookup gave
+  const announced = (process.env[EXPECTED] ?? '')
+    .split(',')
+    .some((h) => h !== '' && (host === h || host.startsWith(`${h}:`) || host.startsWith(`${h} `)));
+  if (log) appendFileSync(log, `${testFile()}\t${what}\t${host}${announced ? '\tannounced' : ''}\n`);
   return Object.assign(new Error(line), { code: BLOCKED, host });
 }
 
@@ -154,6 +178,7 @@ function install(): void {
   const handDown = (): Record<string, string> => ({
     [DB]: process.env[DB] ?? '',
     [FROM]: testFile(),
+    [EXPECTED]: process.env[EXPECTED] ?? '',
     ...(process.env[LOG] ? { [LOG]: process.env[LOG] } : {}),
   });
   const withGuard = (env: Record<string, string | undefined>) => ({
