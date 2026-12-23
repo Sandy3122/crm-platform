@@ -412,7 +412,8 @@ const leadWith = (tenantId: string, phone: string) =>
       submittedAt: clock.now(),
     }),
   );
-const run = (tool: string, ...args: string[]) =>
+const run = (tool: string, ...args: string[]) => runWith({}, tool, ...args);
+const runWith = (env: Record<string, string>, tool: string, ...args: string[]) =>
   new Promise<{ code: number; out: string }>((done) =>
     execFile(
       process.execPath,
@@ -430,6 +431,7 @@ const run = (tool: string, ...args: string[]) =>
           CRM_ERASURE_FINGERPRINT_KEY: ROOT_KEY.toString('base64'),
           FILES_ROOT: dir,
           FILES_ENCRYPTION_KEY: FILE_KEY.toString('base64'),
+          ...env,
         },
       },
       (e, stdout, stderr) => done({ code: e ? Number(e.code) : 0, out: `${stdout}\n${stderr}` }),
@@ -450,6 +452,8 @@ describe('the new clinic knows who was erased in the old one', () => {
     const gone = await person(c, { phone: phone.slice(1), email });
     await person(c, { phone: digits() });
     const other = await clinic('third');
+    const elsewhere = digits(); // erased in that unrelated clinic
+    await erase(other.tenantId, await person(other, { phone: elsewhere }));
     await erase(c.tenantId, gone);
     const at = clock.now();
     const exportId = await takeExport(c);
@@ -485,6 +489,9 @@ describe('the new clinic knows who was erased in the old one', () => {
       expect(asked).toEqual(at);
     };
     await recognised(to);
+    expect(await known(other.tenantId, 'phone', `+${elsewhere}`)).toBe(true);
+    expect(await known(to, 'phone', `+${elsewhere}`)).toBe(false);
+    expect((await leadWith(to, `+${elsewhere}`)).outcome).toBe('created');
     expect(await known(other.tenantId, 'phone', phone)).toBe(false);
     expect((await leadWith(other.tenantId, phone)).outcome).toBe('created');
 
@@ -494,11 +501,22 @@ describe('the new clinic knows who was erased in the old one', () => {
     const m = await addStaffMember(t.db, testKeys(), { tenantId: to, email: `era-${++seq}@example.invalid` });
     await grantPermissions(t.db, to, { kind: 'membership', id: m.membershipId }, EXPORTER);
     const second = await takeExport({ tenantId: to, memberId: m.membershipId });
-    const manifest = await root.query(
-      'select manifest::text as m from platform.tenant_export where id = $1',
-      [second],
-    );
-    expect(manifest.rows[0].m).not.toContain('erasure_fingerprint');
+    // no file of the export has a fingerprint or a value (the ids of the erasure are in the audit rows of the old clinic)
+    const prints = (
+      await root.query(
+        `select encode(fingerprint, 'hex') as hex, encode(fingerprint, 'base64') as b64
+           from platform.erasure_fingerprint where tenant_id = $1`,
+        [to],
+      )
+    ).rows.flatMap((x) => Object.values(x) as string[]);
+    expect(prints.length).toBeGreaterThan(0);
+    const written = (await files.list(to)).filter((f) => f.includes(second));
+    expect(written.length).toBeGreaterThan(5);
+    const everything = (
+      await Promise.all(written.map(async (f) => (await files.get(to, f)).toString('utf8')))
+    ).join('\n');
+    expect(everything).toContain(to); // it was read, and in clear
+    for (const x of [...prints, phone.slice(1), email]) expect(everything, x).not.toContain(x);
     await enter(to);
     const third = await target();
     await move(to, second, third);
@@ -545,6 +563,15 @@ describe('the new clinic knows who was erased in the old one', () => {
       await expect(move(c.tenantId, exportId, to, { confirm })).rejects.toMatchObject({
         code: 'fingerprint_key_wrong',
       });
+    // no key at all: the command says what to set
+    const told = await runWith(
+      { CRM_ERASURE_FINGERPRINT_KEY: '' },
+      'restore-tenant',
+      ...['move', '--from', c.tenantId, '--export', exportId, '--to', to, '--confirm'],
+    );
+    expect(told.code).not.toBe(0);
+    expect(told.out).toContain('fingerprint_key_missing');
+    expect(told.out).toContain('Run the command with the settings of the API.');
     const mark = await root.query('select moved_to from platform.tenant where id = $1', [c.tenantId]);
     expect(mark.rows[0].moved_to).toBeNull();
   }, 60_000);

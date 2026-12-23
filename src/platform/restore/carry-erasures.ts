@@ -3,7 +3,7 @@
 //
 // Only the source of THIS move is read, and only while its own mark names this tenant: each tenant in its own transaction. After the
 // move nobody looks into the old tenant again.
-import type { Database, TenantTx } from '../db/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
 import {
   addErasureCopies,
   type ErasureCopy,
@@ -22,6 +22,7 @@ interface Pair {
 
 /** The source is read only while its own mark names this tenant as the target (the target's claim alone is not enough). */
 export async function refuseOtherSource(tx: TenantTx, target: string): Promise<void> {
+  await sql`set transaction read only`.execute(tx.db); // from here on this transaction can only look
   const t = await tx.db.selectFrom('platform.tenant').select('moved_to').executeTakeFirst();
   if (t?.moved_to !== target) throw new RestoreRefused('not_the_source');
 }
