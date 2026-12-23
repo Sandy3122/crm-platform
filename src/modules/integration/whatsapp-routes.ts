@@ -61,6 +61,7 @@ import {
 import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { lockLocation } from '../scheduling/index.ts';
+import { refuseInSandbox } from './clinic-only.ts';
 import { INTEGRATIONS_MANAGE as MANAGE, INTEGRATIONS_VIEW as VIEW } from './permissions.ts';
 
 const BASE = '/v1/integrations/whatsapp';
@@ -393,6 +394,7 @@ export function registerWhatsAppSettingsRoutes(
     async (req, reply) => {
       const write = async (p: PipelineContext) => {
         await writer(req, p);
+        await refuseInSandbox(p.tx);
         const secrets = providerReady();
         const b = req.body;
         // the pair (and the number to display) as one secret, in the shape the Gallabox client reads
@@ -436,6 +438,7 @@ export function registerWhatsAppSettingsRoutes(
       async (req, reply) => {
         const r = await pipeline.runWrite(req, async (p) => {
           await p.access.require(MANAGE);
+          if (kind === 'rotate') await refuseInSandbox(p.tx);
           const c = await liveOr404(p, req.params.id);
           if (kind === 'rotate' || kind === 'remove') providerReady();
           if (kind === 'rotate' && !c.hasWebhook) throw refuse('connection', 'no_webhook');
