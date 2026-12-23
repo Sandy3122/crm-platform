@@ -60,14 +60,24 @@ export const KEPT_TABLES: readonly string[] = [
 
 /** The outside step that removes the secrets of setups that never finished (src/app/offboarding.ts). */
 export const SETUP_REQUESTS = 'setup_requests';
-/** M12-07: tables whose rows are the only place that names a secret. A row goes only once it names none. */
-const NAMES_A_SECRET = ['inbound.connection_request', 'inbound.meta_page_request'] as const;
+/** M12-12b: the outside step that removes the signing keys of webhook endpoints, each with its row. */
+export const WEBHOOK_KEYS = 'webhook_keys';
+/**
+ * M12-07: tables whose rows are the only place that names a secret, and the step that removes it. A row goes only once it
+ * names none; a webhook key always names one, so that table must already be empty.
+ */
+const NAMES_A_SECRET: ReadonlyMap<string, string> = new Map([
+  ['inbound.connection_request', SETUP_REQUESTS],
+  ['inbound.meta_page_request', SETUP_REQUESTS],
+  ['platform.webhook_key', WEBHOOK_KEYS],
+]);
 /** Looked at again just before the tombstone: a worker that stood still can write these after their table was emptied. */
 const WRITTEN_LATE = [
   ['inbound.connection_request', SETUP_REQUESTS],
   ['inbound.meta_page_request', SETUP_REQUESTS],
   ['inbound.whatsapp_connection', 'whatsapp'],
   ['inbound.meta_page_connection', 'meta_pages'],
+  ['platform.webhook_key', WEBHOOK_KEYS],
 ] as const;
 
 export type OffboardingRefusal =
@@ -859,24 +869,23 @@ export async function deleteTenant(
   for (const table of order) {
     if (a.faultAfterTables !== undefined && report.tables >= a.faultAfterTables)
       throw new Error('offboarding: injected fault');
-    const expected = NAMES_A_SECRET.some((n) => n === table)
-      ? await rowsWithoutSecret(db, a.tenantId, table)
-      : undefined;
-    if (expected === null) return outsideFailed(SETUP_REQUESTS);
+    const secretStep = NAMES_A_SECRET.get(table);
+    const expected = secretStep ? await rowsWithoutSecret(db, a.tenantId, table) : undefined;
+    if (secretStep && expected === null) return outsideFailed(secretStep);
     // the deletion role may not read these tables, so the check is one transaction earlier; a row that came in between
     // makes the count differ, and the delete is rolled back
     const gone = await db
       .withDeleter(a.tenantId, async (tx) => {
         const r = await sql`delete from ${ident(table)}`.execute(tx.db);
         const n = Number(r.numAffectedRows ?? 0n);
-        if (expected !== undefined && n !== expected) throw new RowsChanged();
+        if (secretStep && n !== expected) throw new RowsChanged();
         return n;
       })
       .catch((e: unknown) => {
         if (e instanceof RowsChanged) return null;
         throw e;
       });
-    if (gone === null) return outsideFailed(SETUP_REQUESTS);
+    if (gone === null) return outsideFailed(secretStep as string);
     report.rows += gone;
     report.tables++;
   }

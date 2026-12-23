@@ -861,6 +861,8 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
 // ====================================================================================================================
 describe('what the export does not carry is named (M11-18)', () => {
   it('an export of format 1 the clinic confirmed: the deletion names what joined later, asks for it, and still knows it after the export row is gone (M12-03)', async () => {
+    const joined = EXPORTED_SINCE.map((c) => c.code);
+    expect(joined).toEqual(['workflows', 'webhook_endpoints']);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
     await toStepFour(today.tenantId, await addMember(today.tenantId, 'format-two', ADMIN));
@@ -869,7 +871,7 @@ describe('what the export does not carry is named (M11-18)', () => {
     const { tenantId } = await makeTenant(t.db, `Offboard format one ${++seq}`, 'AE');
     const admin = await addMember(tenantId, 'format-one', ADMIN);
     const { waitUntil } = await toStepFour(tenantId, admin, asFormatOne);
-    expect(await codes(tenantId)).toEqual([...NOT_EXPORTED.map((c) => c.code), 'workflows']);
+    expect(await codes(tenantId)).toEqual([...NOT_EXPORTED.map((c) => c.code), ...joined]);
     clock.advance(waitUntil.getTime() - clock.now().getTime() + 1000);
     const del = { tenantId, ...OPS, clock, files, outside: outside() };
     // also when today's export leaves nothing out any more (after M12-06b)
@@ -891,7 +893,7 @@ describe('what the export does not carry is named (M11-18)', () => {
         }),
       ).rejects.toThrow('injected fault');
       expect(await rowsByTable(tenantId)).not.toHaveProperty('platform.tenant_export');
-      expect(await codes(tenantId)).toEqual(['workflows']);
+      expect(await codes(tenantId)).toEqual(joined);
     } finally {
       list.push(...all);
     }
@@ -899,7 +901,7 @@ describe('what the export does not carry is named (M11-18)', () => {
       `select data from platform.tenant_offboarding_event where tenant_id = $1 and action = 'offboarding.deletion_started'`,
       [tenantId],
     );
-    expect(started.rows[0].data).toMatchObject({ export_format: 1, accepted_not_exported: ['workflows'] });
+    expect(started.rows[0].data).toMatchObject({ export_format: 1, accepted_not_exported: joined });
     expect((await deleteTenant(t.db, { ...del, acceptNotExported: true })).alreadyDeleted).toBe(false);
   });
 
@@ -917,7 +919,7 @@ describe('what the export does not carry is named (M11-18)', () => {
         ),
       ]),
     );
-    expect(perFormat).toEqual({ 2: 10 });
+    expect(perFormat).toEqual({ 2: 12 });
     expect(Math.max(...EXPORTED_SINCE.map((c) => c.since))).toBe(EXPORT_FORMAT_VERSION);
     const carried = EXPORT_SOURCES.flatMap((s) => (s.columns ?? []).map((c) => `${s.table}.${c}`));
     for (const c of EXPORTED_SINCE.flatMap((x) => [...(x.columns ?? [])])) expect(carried).toContain(c);

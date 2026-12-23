@@ -147,6 +147,8 @@ export function platformPermissions(): PermissionCatalogue {
     'service_clients.manage',
     'Create, rotate the key of, end the key overlap of and disable service clients',
   );
+  // M12-12b (PADR-043): Tenant admin only (the same way). A service client may hold it, for its own endpoints only
+  p('webhooks.manage', 'Add, change, rotate the key of and delete webhook endpoints');
   // M10-04b (PADR-071 D5/D6): Tenant admin only (ensureTenantAdminRole picks up every platform permission)
   p('sign_in_policy.manage', "Change the tenant's sign-in policy: which second factor its admins must use");
   // M11-04 (PADR-022): the usage answer and the usage notices by e-mail; Tenant admin only through the sync

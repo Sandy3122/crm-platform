@@ -136,3 +136,8 @@ From a logical backup:
 A data-only restore of `platform.tenant` (`pg_restore --data-only`) needs `--disable-triggers`, run as a superuser. The insert guard
 (migration 000073, made stricter by M12-08) refuses every tenant row that is not in state `provisioning`, so without it no
 clinic in use loads.
+
+**Webhook keys (M12-12b).** The database is older than the secret store after such a restore. A webhook key replaced or deleted since the
+backup is named by the database but gone from the store, so its endpoint cannot be signed for: rotate the key of every webhook
+endpoint and give the partners the new one. Secrets with the purpose `webhook_key` that no row of `platform.webhook_key` names were made
+after the backup: remove them from the store.

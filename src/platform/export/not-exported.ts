@@ -154,6 +154,13 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     ],
     columns: ['task.task.workflow_run_id'],
   },
+  {
+    // M12-12b exported these while the format was still 1, so a format 1 export may or may not hold them: it counts as not
+    since: 2,
+    code: 'webhook_endpoints',
+    what: 'the webhook addresses partners registered (the host name only) and what each one is sent',
+    tables: ['platform.webhook_endpoint', 'platform.webhook_subscription'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -172,6 +179,15 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'iam.service_client.previous_key_thumbprint': 'names a replaced key',
   'iam.service_client.previous_key_expires_at': 'when a replaced key stops working',
   'iam.service_client.row_version': 'a change counter',
+  'platform.webhook_endpoint.url': 'can hold a token of the receiver; the host name is exported',
+  'platform.webhook_endpoint.state_changed_at': 'delivery health',
+  'platform.webhook_endpoint.consecutive_failures': 'delivery health',
+  'platform.webhook_endpoint.failing_since': 'delivery health',
+  'platform.webhook_endpoint.last_success_at': 'delivery health',
+  'platform.webhook_endpoint.slow_until': 'delivery health',
+  'platform.webhook_endpoint.next_send_at': 'delivery health',
+  'platform.webhook_endpoint.row_version': 'a change counter',
+  'platform.webhook_endpoint.deleted_at': 'only endpoints that are not deleted are exported',
   'inbound.whatsapp_connection.last_event_at': 'connection health',
   'inbound.whatsapp_connection.silence_alert_open': 'connection health',
   'inbound.whatsapp_connection.route_id': 'webhook routing inside this platform',
@@ -216,6 +232,9 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'platform.tenant_export',
   'platform.unite_window_state',
   'platform.usage_counter',
+  // M12-12b: references to signing keys, and what was sent when, kept as long as the feed
+  'platform.webhook_delivery',
+  'platform.webhook_key',
   'platform.work_item',
   // computed from exported records
   'iam.service_relationship',

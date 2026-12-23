@@ -122,6 +122,8 @@ const MOVE_SKIPS: Record<string, string> = {
   memberships: 'invite_again',
   role_assignments: 'invite_again',
   service_clients: 'reconnect',
+  webhook_endpoints: 'reconnect',
+  webhook_subscriptions: 'reconnect',
   whatsapp_connections: 'reconnect',
   whatsapp_templates: 'reconnect',
 };
@@ -835,6 +837,8 @@ describe('in place: conversations, audit, role assignments, relationships', () =
     expect(inPlace.notRestored).toEqual({
       memberships: 'invite_again',
       service_clients: 'reconnect',
+      webhook_endpoints: 'reconnect',
+      webhook_subscriptions: 'reconnect',
       whatsapp_connections: 'reconnect',
     });
 

@@ -70,6 +70,10 @@ class WatchedSecrets implements SecretStore {
     this.live.add(ref);
     return ref;
   }
+  async putAt(ref: SecretRef, value: string): Promise<void> {
+    await this.#inner.putAt(ref, value);
+    this.live.add(ref);
+  }
   reveal(ref: SecretRef): Promise<string> {
     return this.#inner.reveal(ref);
   }
