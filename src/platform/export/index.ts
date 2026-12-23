@@ -4,7 +4,7 @@
 export * from './core.ts';
 export {
   EXPORT_LATE_FILES_MS,
-  retireDamagedExport,
+  retireExport,
   tenantExportCleanupKind,
   tenantExportKind,
 } from './kind.ts';

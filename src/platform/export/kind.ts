@@ -97,23 +97,33 @@ async function queueCleanup(
 }
 
 /**
- * M12-05: a finished export whose files are damaged, after another one took its place in an offboarding. It ends `failed`, so nobody
- * downloads it any more, and what is left of its files is removed. False when it was not finished or is already retired.
+ * M12-05: ends an export of an offboarding that nothing stands on: a damaged one after another took its place, or a new one that could
+ * not be recorded. It is `failed` with `code`, so nobody downloads it and its work item drops, and its files are removed. False when it
+ * has already failed.
  */
-export async function retireDamagedExport(
+export async function retireExport(
   tx: TenantTx,
   deps: { clock: Clock; registry: () => WorkRegistry },
   exportId: string,
   correlationId: string,
+  code: 'export_damaged' | 'not_recorded',
 ): Promise<boolean> {
-  const r = await tx.db
-    .updateTable('platform.tenant_export')
-    .set({ state: 'failed', finished_at: deps.clock.now(), manifest: null, error_code: 'export_damaged' })
+  const row = await tx.db
+    .selectFrom('platform.tenant_export')
+    .select('state')
     .where('id', '=', exportId)
-    .where('state', '=', 'done')
+    .where('state', '<>', 'failed')
+    .forUpdate()
     .executeTakeFirst();
-  if (r.numUpdatedRows !== 1n) return false;
-  await queueCleanup(tx, deps, exportId, correlationId, `cleanup:${exportId}:damaged`);
+  if (!row) return false;
+  await tx.db
+    .updateTable('platform.tenant_export')
+    .set({ state: 'failed', finished_at: deps.clock.now(), manifest: null, error_code: code })
+    .where('id', '=', exportId)
+    .execute();
+  // one that no worker took yet has no files
+  if (row.state !== 'queued')
+    await queueCleanup(tx, deps, exportId, correlationId, `cleanup:${exportId}:${code}`);
   return true;
 }
 

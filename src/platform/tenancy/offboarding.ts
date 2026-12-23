@@ -33,7 +33,7 @@ import {
   requestExport,
   type WaitingMessages,
 } from '../export/core.ts';
-import { retireDamagedExport } from '../export/kind.ts';
+import { retireExport } from '../export/kind.ts';
 import { type NotExportedCategory, notExportedIn } from '../export/not-exported.ts';
 import { exportIsWhole } from '../export/verify.ts';
 import type { Files } from '../files/index.ts';
@@ -434,6 +434,10 @@ export async function exportForOffboarding(
     );
     return id;
   });
+  const retire = (id: string, code: 'export_damaged' | 'not_recorded') =>
+    db.withTenant(a.tenantId, (tx) =>
+      retireExport(tx, { clock, registry: () => a.registry }, id, correlationId, code),
+    );
   const now = clock.now();
   await db
     .withProvisioner(a.tenantId, async (tx) => {
@@ -460,14 +464,14 @@ export async function exportForOffboarding(
         },
       });
     })
-    .catch(asRefusal);
+    .catch(async (e: unknown) => {
+      // a lost race, or a schema before 80 at step 4: the export just queued belongs to no step, so it ends here. When that fails
+      // too, the first error is the one to show
+      await retire(exportId, 'not_recorded').catch(() => undefined);
+      return asRefusal(e);
+    });
   // only now: until the line above the damaged export was the one this offboarding stands on
-  if (damagedId) {
-    const id = damagedId;
-    await db.withTenant(a.tenantId, (tx) =>
-      retireDamagedExport(tx, { clock, registry: () => a.registry }, id, correlationId),
-    );
-  }
+  if (damagedId) await retire(damagedId, 'export_damaged');
   return { step: 3, exportId, repeated: false };
 }
 
@@ -898,9 +902,12 @@ export async function deleteTenant(
     await db
       .withProvisioner(a.tenantId, async (tx) => {
         await lifecycleLock(tx, a.tenantId, 'exclusive');
+        // exactly what was checked above: step 4 can have begun again meanwhile, with another export and a new wait (M12-05)
         const r = await sql`
           update platform.tenant set offboarding_step = 5
            where id = ${a.tenantId} and state = 'offboarding' and offboarding_step = 4
+             and offboarding_export_id = ${s.exportId} and offboarding_receipt_sha256 = ${s.receiptSha256}
+             and offboarding_wait_until <= ${now}
           returning id`.execute(tx.db);
         if (!touched(r)) throw new OffboardingRefused('out_of_order');
         await recordEvent(tx, {
