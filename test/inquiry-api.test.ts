@@ -906,16 +906,6 @@ describe('stages, Referrers, attendee links and the new problem codes', () => {
       await post(manager, `/v1/inquiries/${id}/stage`, { stage_id: stageId }),
       'inquiry_stage_retired',
     );
-    await problem(
-      await send(
-        'PATCH',
-        manager,
-        `/v1/inquiry-stages/${stageId}`,
-        { is_initial: true },
-        { 'if-match': '"1"' },
-      ),
-      'retired_stage_not_initial',
-    );
     // lost reasons and sources have their settings routes too
     expect((await read(manager, '/v1/inquiry-sources')).status).toBe(200);
     expect(
@@ -1409,8 +1399,7 @@ describe('isolation audit follow-ups', () => {
       { is_initial: true },
       { 'if-match': '"2"' },
     );
-    expect(res.status).toBe(422);
-    validate('Problem', await res.json());
+    await problem(res, 'retired_stage_not_initial');
     expect(await stages()).toMatchObject({ new: expect.any(String) });
     const initial = await t.db.withTenant(A.tenantId, (tx) =>
       sql<{ key: string }>`select key from inquiry.stage where is_initial`.execute(tx.db),
