@@ -142,6 +142,8 @@ export interface RestoreReport {
   perEntity: Record<string, number>;
   /** distinct erased records met in the export (a count only, never an id) */
   skippedErasedIds: number;
+  /** M12-04: per entity code: rows left out because their person or sender was erased (rows, never people) */
+  leftOutErased: Record<string, number>;
   /** per entity code: rows already in the target (same id), left as they are */
   alreadyPresent: Record<string, number>;
   /** per entity code: rows not loaded because a record they reference is not in the target */
@@ -468,6 +470,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const loadedRefs = new Set<string>();
   const perEntity: Record<string, number> = {};
   const alreadyPresent: Record<string, number> = {};
+  const leftOutErased: Record<string, number> = {};
   const missingReferences: Record<string, number> = {};
   const heldForReview: Record<string, string[]> = {};
   /** ids of the rows each id-keyed entity type actually inserted (data steps upgrade these; `onlyInto` sinks load into these) */
@@ -485,6 +488,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     let written = 0;
     let present = 0;
     let missing = 0;
+    let erasedRows = 0;
     // the people each row belongs to through another exported entity (a booking's attendees), from the export
     const via = sink.erasedVia;
     const people = new Map<string, string[]>();
@@ -557,6 +561,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           }
           if (!hit) keep.push(row);
         }
+        erasedRows += batch.length - keep.length;
         if (!r.confirm) {
           written += keep.length;
           return;
@@ -616,6 +621,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       });
     }
     perEntity[sink.entity] = written;
+    leftOutErased[sink.entity] = erasedRows;
     alreadyPresent[sink.entity] = present;
     missingReferences[sink.entity] = missing;
   }
@@ -689,6 +695,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     dryRun: !r.confirm,
     perEntity,
     skippedErasedIds: erasedRecords.size,
+    leftOutErased,
     alreadyPresent,
     missingReferences,
     heldForReview,

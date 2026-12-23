@@ -714,7 +714,7 @@ describe('people erased after the export', () => {
     expect(await count('conversation.conversation', to2)).toBe(0);
   });
 
-  it('a STOP said after the erasure is kept, although nobody in the clinic has the number', async () => {
+  it('what was written after the erasure is kept, although nobody in the clinic has the number; the total fits the export', async () => {
     const c = await clinic('stop after erasure');
     const key = digits();
     await erase(c.tenantId, (await person(c.tenantId, c.loc, key)).id);
@@ -723,16 +723,26 @@ describe('people erased after the export', () => {
     const th = await thread(c, key, { optedOut: true, hours: 1 });
     await message(c, th, 'Quorvelle stop', 1);
     const no = await consent(c, key, false, 1);
-    await consent(c, key, true, 1);
+    const old = await consent(c, key, true, 9);
     const exportId = await takeExport(c);
     await enter(c.tenantId);
     const to = await target();
-    await move(c, exportId, to);
+    const report = await move(c, exportId, to);
+    expect(report.leftOutErased.whatsapp_consents).toBe(1);
+    const manifest = (
+      await root.query('select manifest from platform.tenant_export where id = $1', [exportId])
+    ).rows[0].manifest as ExportManifest;
+    for (const e of ['whatsapp_consents', 'whatsapp_conversations', 'messages', 'conversations'])
+      expect(
+        (report.perEntity[e] ?? 0) + (report.leftOutErased[e] ?? 0) + (report.missingReferences[e] ?? 0),
+        e,
+      ).toBe(manifest.files.find((f) => f.entity === e)?.rows);
     expect(await rows('inbound.whatsapp_conversation', to, 'id, opted_out')).toEqual([
       { id: th.waId, opted_out: true },
     ]);
     expect(await rows('inbound.whatsapp_consent', to, 'id')).toEqual([{ id: no }]);
-    expect(await scan(to, ['Quorvelle'])).toEqual([]);
+    expect(await rows('conversation.message_stub', to, 'body')).toEqual([{ body: 'Quorvelle stop' }]);
+    expect(await count('inbound.whatsapp_consent', to, `id = '${old}'`)).toBe(0);
   });
 
   it('without the key that recognises erased numbers the load is refused, never guessed', async () => {

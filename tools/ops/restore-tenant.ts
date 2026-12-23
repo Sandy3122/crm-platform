@@ -206,7 +206,10 @@ function print(r: RestoreReport): void {
     const extra = r.dryRun
       ? ''
       : `, ${r.alreadyPresent[entity] ?? 0} already there, ${r.missingReferences[entity] ?? 0} missing a reference`;
-    console.log(`${entity}: ${n} ${r.dryRun ? 'to load' : 'loaded'}${extra}`);
+    const erased = r.leftOutErased[entity] ?? 0;
+    console.log(
+      `${entity}: ${n} ${r.dryRun ? 'to load' : 'loaded'}${extra}${erased > 0 ? `, ${erased} left out (erased people)` : ''}`,
+    );
   }
   console.log(`erased people skipped: ${r.skippedErasedIds}`);
   for (const [entity, why] of Object.entries(r.notRestored))

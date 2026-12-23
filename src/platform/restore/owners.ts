@@ -2,11 +2,9 @@
 // the sender's number, which no ledger entry names, so each sender is also looked up among the erasure fingerprints, in the
 // target and, for a move, in the source (each tenant has its own key).
 //
-// A row of a sender that was erased is left out, except:
-//  - a "no" said after the last erasure: always kept, whoever uses the number now (somebody said it, nobody may forget it);
-//  - a number an active Contact of the target uses now: kept when written after the last erasure, or when it is a "no".
-// A sender without a phone has no Contact point, so only the date decides. These rows are never counted as people: one
-// fingerprint is not one person.
+// A row written AFTER the last erasure of its sender is kept, whatever it is: the live system holds it too (a STOP, or a new
+// person on a number that is used again). A row from before the erasure is left out, except a "no" on a number that an
+// active Contact of the target uses now. These rows are never counted as people: one fingerprint is not one person.
 import type { TenantTx } from '../db/index.ts';
 
 export interface Sender {
@@ -77,8 +75,7 @@ export async function rowsOfErasedSenders(
     if (at === undefined) return false;
     // an unreadable date is not "after"
     const later = new Date(String(o.at)).getTime() > at.getTime();
-    if (later && (o.refusal === true || s.kind !== 'phone')) return false;
-    return !inUse.has(senderId(s)) || !(later || o.refusal === true);
+    return !later && !(o.refusal === true && inUse.has(senderId(s)));
   };
   return new Set(owned.filter((o) => o.senders.some((s) => gone(o, s))));
 }
