@@ -1043,7 +1043,15 @@ describe('step 5: a crash half way, a re-run, and nothing left but the kept reco
 describe('what the export does not carry is named (M11-18)', () => {
   it('an export of format 1 the clinic confirmed: the deletion names what joined later, asks for it, and still knows it after the export row is gone (M12-03)', async () => {
     const joined = EXPORTED_SINCE.map((c) => c.code);
-    expect(joined).toEqual(['workflows', 'webhook_endpoints', 'messages', 'messaging_choices']);
+    expect(joined).toEqual([
+      'workflows',
+      'webhook_endpoints',
+      'messages',
+      'messaging_choices',
+      'forms',
+      'lead_history',
+      'record_links',
+    ]);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
     await toStepFour(today.tenantId, await addMember(today.tenantId, 'format-two', ADMIN));
@@ -1102,7 +1110,7 @@ describe('what the export does not carry is named (M11-18)', () => {
         ),
       ]),
     );
-    expect(perFormat).toEqual({ 2: 12, 3: 8 });
+    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17 });
     expect(Math.max(...EXPORTED_SINCE.map((c) => c.since))).toBe(EXPORT_FORMAT_VERSION);
     const carried = EXPORT_SOURCES.flatMap((s) => (s.columns ?? []).map((c) => `${s.table}.${c}`));
     for (const c of EXPORTED_SINCE.flatMap((x) => [...(x.columns ?? [])])) expect(carried).toContain(c);

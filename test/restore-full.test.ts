@@ -128,6 +128,7 @@ const MOVE_SKIPS: Record<string, string> = {
   webhook_subscriptions: 'reconnect',
   whatsapp_connections: 'reconnect',
   whatsapp_templates: 'reconnect',
+  lead_form_pages: 'reconnect',
 };
 
 let t: TestDb;
@@ -851,6 +852,7 @@ describe('in place: conversations, audit, role assignments, relationships', () =
       webhook_endpoints: 'reconnect',
       webhook_subscriptions: 'reconnect',
       whatsapp_connections: 'reconnect',
+      lead_form_pages: 'reconnect',
     });
 
     const target = await emptyTarget('people');

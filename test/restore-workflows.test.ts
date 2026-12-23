@@ -505,7 +505,7 @@ describe('a move', () => {
     for (const [table, without] of Object.entries(EQUAL))
       expect(await rowsOf(table, to, without), table).toEqual(await rowsOf(table, w.tenantId, without));
     const manifest = await manifestOf(exportId);
-    expect(manifest.format_version).toBe(3);
+    expect(manifest.format_version).toBe(4);
     for (const e of NEW_ENTITIES.filter((x) => x !== 'whatsapp_templates')) {
       expect(report.perEntity[e], e).toBe(manifest.files.find((f) => f.entity === e)?.rows);
       expect(report.missingReferences[e], e).toBe(0);
@@ -892,7 +892,7 @@ describe('an export of format 1', () => {
     await enter(w.tenantId);
     const to = await target();
     await resign(w.tenantId, exportId, (m) => {
-      m.format_version = 4;
+      m.format_version = 5;
     });
     await expect(move(w, exportId, to)).rejects.toMatchObject({ code: 'export_mismatch' });
     await resign(w.tenantId, exportId, (m) => {
