@@ -362,8 +362,9 @@ Choices made while building:
   the tenant's own last restore do not fit together (rows lost, or brought back by an export), every Location is quiet until a new proof.
 - Staff are told in the app: each booking a quiet poll made or changed opens one attention item. A new kind needs a migration, so
   it is `operation_conflict` (holds no reminder, cancels nothing) with the new answer field `after_restore`: `new` says that no reminder is
-  set up (until M12-02c). A Location still quiet a day after the reopening gives one ops alert (`unite.quiet_after_restore`); two days when
-  only the nightly window is open. No alert for a switched off connection: its watch does not run, and the command said so.
+  set up (M12-02c: only when no reminder could be set up). A Location still quiet a day after the reopening gives one ops alert (`unite.quiet_after_restore`); two days when
+  only the nightly window is open. A switched off or missing connection has no watch: since M12-02c the worker's hourly
+  look gives the same alert for it.
 - A stopped restore that cannot be finished is given up by name (`abandon-restore`, audited). It counts as a load, so Unite is read again. The
   first load of a move cannot be given up: M12-02a's rule stays.
 - A waiting reminder follows a visit that Unite moved (`followBooking` in the workflow engine): without an event it would have kept the
@@ -513,7 +514,7 @@ so the next run never has to guess what an earlier one did.
 Reviewers: isolation-auditor (safe to merge), independent-reviewer (ready), 2026-12-23; their low findings are worked in.
 
 ## M12-02c Reminders set up again after a restore or move
-Status: in progress 2026-12-23 (Claude Code; branch `m12-02c-reminders-again`; pull request 1 of 2) · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
+Status: in progress 2026-12-23 (Claude Code; branches `m12-02c-reminders-again`, part 1, and `m12-02c-part-2`, in review) · Depends on: M12-02e · Migration: no · Decisions: PADR-058 D 4-5, 021, 025, 046
 Steps: an engine-owned function that starts the reminder run of a future booking directly, with no business event. It holds the
 tenant's lifecycle lock exclusively. A fixed trigger id is made from booking and workflow. The database key also contains the
 workflow version, so the function itself checks: any run with that id, in any version or state, counts as done. A separate
@@ -526,7 +527,8 @@ A booking and its reminder go to exactly one of three groups:
 - **nothing to do:** already sent (`message_attempt` for that booking and workflow accepted, sent, delivered or read),
   or a run still waiting. In a move this is read from the live source, not from the export: the source may have
   sent after the export was made.
-Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.ts` (the whole real way of a move by the commands alone).
+Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.ts` (the whole real way of a move by the commands alone),
+U = `test/restore-unite-read.test.ts`, M = `test/move-connections.test.ts`.
 - [x] A restored booking whose reminder time is ahead gets one reminder, at the right time, through the normal send gates
   (consent, opt-out, contact time). One whose time has passed gets none and is on the call list.
   (K; R "each patient is reminded once", "every case of the table")
@@ -563,13 +565,17 @@ Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.
   (the same test)
 - [x] After a cancelled move the source's reminders, ended by the move (`tenant_moved`), are set up again before it reopens.
   (R "a cancelled move")
-- [ ] From the last review of M12-02b: a Location whose connection is disabled or missing after the reopening gives no alert (the
+- [x] From the last review of M12-02b: a Location whose connection is disabled or missing after the reopening gives no alert (the
   watch does not run for it); only the runbook covers it. It is alerted or named here as well.
-- [ ] From the same review: when the one `unite.restore_loaded` row of a Location is lost, that Location polls in the ordinary way. Fix: loads
+  (U "a Location that was not read and has no working Unite connection". The worker looks once an hour; the alert comes once)
+- [x] From the same review: when the one `unite.restore_loaded` row of a Location is lost, that Location polls in the ordinary way. Fix: loads
   counted, no such row, and restored visits from Unite at the Location: a proof is still required.
-- [ ] A visit first seen by a quiet poll after the reopening (M12-02b) started no run: that poll calls the same set-up function for it, and
+  (U "the row that says a load wrote visits here is lost". The trace is the change feed, which is kept 30 days)
+- [x] A visit first seen by a quiet poll after the reopening (M12-02b) started no run: that poll calls the same set-up function for it, and
   its reminder is sent once. The attention item then no longer says that a reminder is missing (`after_restore: new`). A visit the
   read before the reopening found is set up by this step like any other.
+  (U "a visit first seen by a quiet poll gets its reminder". **The coordinator's choice, open for the owner:** a new visit whose reminder now waits
+  gives no attention item; one that can get none keeps its item. Such a visit gets no confirmation message and stands in `unite-changes`)
 - [x] From M12-03: a run ended by a load (reason `restored`) is not "done". Such runs keep their trigger id, and two unique keys then block a new
   run: the fixed id of this step, and the booking's own id that "arm existing bookings" uses (`armBackfill`: workflow, version, trigger
   id, `on conflict do nothing`). A move clears `backfill_armed_at`, so the button works again, but it arms nothing for a booking whose
@@ -577,13 +583,13 @@ Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.
   (R "a message type switched on with a backfill after the restore")
 - [x] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
   (R "a paused, an archived and a changed automation": no active one)
-- [ ] After the opening, from the last review of M12-05: the first lead sweep of a moved clinic asks for the leads since 48 hours before the **opening**, not before its own run
+- [x] After the opening, from the last review of M12-05: the first lead sweep of a moved clinic asks for the leads since 48 hours before the **opening**, not before its own run
   (`src/platform/inbound/sweep.ts`, `since`). Today a first good run more than about 15 minutes after the opening can miss a lead that the list of the opening called
   "comes by itself"; until this is built the runbook has the operator check each one. A test: the first good sweep runs hours late and the lead still arrives, once.
+  (M "the first lead sweep after the opening"; the new command `check-leads` names what did not come)
 - [x] A clinic does not open while a Location that Unite ran is not connected to Unite, unless the operator names it.
   (R "Locations Unite ran in the old clinic")
 
-The points still open are pull request 2.
 Found while building:
 - **After a move no reminder would have been sent.** A Location's settings row (`platform.location_locale`: language, currency, holidays, business hours) is not in the export (its time zone is), and the
   send action stops without them (`no_location_locale`), at the time of the reminder. Only the whole real way (K) showed it. A Location a load
