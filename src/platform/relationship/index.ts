@@ -1,5 +1,5 @@
 // Service relationship projection (M2-08; PADR-033, 040): "this doctor (a Resource) treats this Contact". Owned by
-// Identity & Access, DERIVED from bookings, rebuilt on demand and after a restore (the table is never a source of truth).
+// Identity & Access, DERIVED from bookings, rebuilt at the end of a restore or move (the table is never a source of truth).
 //
 // Rule for source `booking_derived`, per (Resource, Contact):
 //  - it exists while the Contact has history with the Resource that counts: an attendee still booked or confirmed on a
@@ -32,10 +32,13 @@ export type RelationshipSource = 'booking_derived' | 'staff_assigned';
 type Target =
   | { kind: 'booking'; bookingId: string }
   | { kind: 'contacts'; contactIds: string[] }
-  | { kind: 'all' };
+  // one batch of the full rebuild: every person with after < id <= upTo
+  | { kind: 'people'; after: string | null; upTo: string };
+
+type Refresh = Exclude<Target, { kind: 'people' }>;
 
 /** The (Resource, Contact) pairs a change can have affected. */
-function pairsFor(t: Target) {
+function pairsFor(t: Refresh) {
   const attendeePairs = (where: ReturnType<typeof sql>) => sql`
     select br.resource_id, a.contact_id
       from platform.booking_attendee a
@@ -50,28 +53,45 @@ function pairsFor(t: Target) {
         union
         select resource_id, contact_id from iam.service_relationship
          where source = 'booking_derived' and contact_id = any(${t.contactIds}::uuid[])`;
-    case 'all':
-      return sql`
-        ${attendeePairs(sql`true`)}
-        union
-        select resource_id, contact_id from iam.service_relationship where source = 'booking_derived'`;
   }
 }
 
-async function project(tx: TenantTx, target: Target, months: number): Promise<void> {
-  const pairs = pairsFor(target);
-  // The rebuild takes every pair, so it reads each visit once. Through the pairs it would read all visits of a doctor for every
-  // patient of that doctor, and a restore of 60,000 visits ran into the statement limit (M12-06a)
-  const visits =
-    target.kind === 'all'
-      ? sql`platform.booking_resource br
-      join platform.booking_attendee a on a.tenant_id = br.tenant_id and a.booking_id = br.booking_id`
-      : sql`(${pairs}) p
+/** Which visits a target reads, and which rows of the projection can lose their history. */
+function scopeOf(t: Target) {
+  if (t.kind === 'people') {
+    const inBatch = (id: ReturnType<typeof sql>) =>
+      t.after === null
+        ? sql`${id} <= ${t.upTo}::uuid`
+        : sql`${id} > ${t.after}::uuid and ${id} <= ${t.upTo}::uuid`;
+    // The rebuild takes every pair of its people, so it reads each visit once. Through the pairs it would read all visits of a
+    // doctor for every patient of that doctor, and a restore of 60,000 visits ran into the statement limit (M12-06a)
+    return {
+      visits: sql`platform.booking_resource br
+      join platform.booking_attendee a on a.tenant_id = br.tenant_id and a.booking_id = br.booking_id
+                                      and ${inBatch(sql`a.contact_id`)}`,
+      rows: inBatch(sql`r.contact_id`),
+    };
+  }
+  const pairs = pairsFor(t);
+  return {
+    visits: sql`(${pairs}) p
       join platform.booking_resource br on br.tenant_id = platform.current_tenant_id() and br.resource_id = p.resource_id
       join platform.booking_attendee a on a.tenant_id = br.tenant_id and a.booking_id = br.booking_id
-                                      and a.contact_id = p.contact_id`;
-  // the derivation: one row per pair that has history that counts
-  const derived = sql`
+                                      and a.contact_id = p.contact_id`,
+    rows: sql`(r.resource_id, r.contact_id) in (select resource_id, contact_id from (${pairs}) pairs)`,
+  };
+}
+
+async function project(tx: TenantTx, target: Target, months: number): Promise<void> {
+  const { visits, rows } = scopeOf(target);
+  // the derivation: one row per pair that has history that counts. The erased people are one list, read once: asked per visit
+  // ("is it this entry, or in the entry's list") the database can only compare every visit with every entry (M12-06a-F1)
+  const derivation = sql`
+    erased as (
+      select record_id as contact_id from platform.erasure_ledger where entity_type = 'contact'
+      union
+      select unnest(related_ids) from platform.erasure_ledger where entity_type = 'contact'
+    ), derived as (
     select br.resource_id, a.contact_id,
            min(b.created_at) as valid_from,
            greatest(
@@ -82,24 +102,27 @@ async function project(tx: TenantTx, target: Target, months: number): Promise<vo
       from ${visits}
       join platform.booking b on b.tenant_id = br.tenant_id and b.id = br.booking_id
      where (a.status = 'attended' or (b.status <> 'cancelled' and a.status in ('booked', 'confirmed')))
-       and not exists (select 1 from platform.erasure_ledger l
-                        where l.entity_type = 'contact' and (l.record_id = a.contact_id or a.contact_id = any(l.related_ids)))
-     group by br.resource_id, a.contact_id`;
+       and not exists (select 1 from erased e where e.contact_id = a.contact_id)
+     group by br.resource_id, a.contact_id)`;
   // pairs that no longer have history lose their row
   await sql`
-    with pairs as (${pairs}), derived as (${derived})
+    with ${derivation}
     delete from iam.service_relationship r
      where r.source = 'booking_derived'
-       and (r.resource_id, r.contact_id) in (select resource_id, contact_id from pairs)
+       and ${rows}
        and not exists (select 1 from derived d where d.resource_id = r.resource_id and d.contact_id = r.contact_id)`.execute(
     tx.db,
   );
+  // only what is new or different is written: a second rebuild of the same bookings writes nothing
   await sql`
-    with derived as (${derived})
-    insert into iam.service_relationship (resource_id, contact_id, source, valid_from, valid_until)
+    with ${derivation}
+    insert into iam.service_relationship as r (resource_id, contact_id, source, valid_from, valid_until)
     select resource_id, contact_id, 'booking_derived', valid_from, valid_until from derived
     on conflict (tenant_id, resource_id, contact_id, source)
-    do update set valid_from = excluded.valid_from, valid_until = excluded.valid_until`.execute(tx.db);
+    do update set valid_from = excluded.valid_from, valid_until = excluded.valid_until
+    where (r.valid_from, r.valid_until) is distinct from (excluded.valid_from, excluded.valid_until)`.execute(
+    tx.db,
+  );
 }
 
 async function lockContacts(tx: TenantTx, contactIds: string[]): Promise<void> {
@@ -140,9 +163,53 @@ export async function refreshServiceRelationships(
   await project(tx, { kind: 'contacts', contactIds: target.contactIds }, months);
 }
 
-/** Rebuilds every `booking_derived` relationship of the tenant from the bookings (on demand, after a restore). */
-export async function rebuildServiceRelationships(tx: TenantTx, _clock: Clock): Promise<void> {
-  await project(tx, { kind: 'all' }, relationshipMonths(tx));
+/** How many people one batch of the full rebuild takes, so that each statement stays short however large the business is. */
+export const RELATIONSHIP_REBUILD_BATCH = 5000;
+
+/**
+ * Rebuilds every `booking_derived` relationship of the tenant from the bookings. Only at the end of a restore or move, inside
+ * its one transaction and under its maintenance check: it takes no lock per Contact, so a booking written beside it could be
+ * overwritten with an older answer. All batches are one transaction: nobody sees a part of it.
+ *
+ * Nested loops are off for these statements, and that is the repair, not a precaution (M12-06a-F1): the rows were loaded a
+ * moment ago, so the database has no statistics of them, expects one row and compares every relationship with every visit
+ * (5,000 visits: 16 seconds instead of 0.02). The setting ends with the transaction or with a savepoint that is rolled back;
+ * after success it is put back here, so nothing later in the transaction runs with it.
+ */
+export async function rebuildServiceRelationships(
+  tx: TenantTx,
+  _clock: Clock,
+  batch: number = RELATIONSHIP_REBUILD_BATCH,
+): Promise<void> {
+  const nestedLoops = (value: string) =>
+    sql`select pg_catalog.set_config('enable_nestloop', ${value}, true)`.execute(tx.db);
+  const { rows } = await sql<{ value: string }>`
+    select pg_catalog.current_setting('enable_nestloop') as value`.execute(tx.db);
+  await nestedLoops('off');
+  const months = relationshipMonths(tx);
+  let after: string | null = null;
+  for (;;) {
+    const upTo = await lastOfNextBatch(tx, after, batch);
+    if (upTo === null) break;
+    await project(tx, { kind: 'people', after, upTo }, months);
+    after = upTo;
+  }
+  await nestedLoops(rows[0]?.value ?? 'on');
+}
+
+/** The last id of the next `batch` people, in id order, with a visit or a derived relationship; null when none is left. */
+async function lastOfNextBatch(tx: TenantTx, after: string | null, batch: number): Promise<string | null> {
+  const next = after === null ? sql`true` : sql`contact_id > ${after}::uuid`;
+  const { rows } = await sql<{ contact_id: string }>`
+    select contact_id from (
+      select contact_id from (
+        (select distinct contact_id from platform.booking_attendee where ${next} order by contact_id limit ${batch}::int)
+        union
+        (select distinct contact_id from iam.service_relationship
+          where source = 'booking_derived' and ${next} order by contact_id limit ${batch}::int)
+      ) people order by contact_id limit ${batch}::int
+    ) page order by contact_id desc limit 1`.execute(tx.db);
+  return rows[0]?.contact_id ?? null;
 }
 
 /** Contact erasure: removes every relationship (all sources) of the given Contacts. Returns how many rows went. */

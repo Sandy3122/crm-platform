@@ -424,6 +424,82 @@ describe('rebuild equals incremental', () => {
     expect(read).toBeLessThan(VISITS * 20);
   });
 
+  it('a second full rebuild of a clinic just loaded reads each visit a fixed number of times and writes nothing (M12-06a-F1)', async () => {
+    const VISITS = 3000;
+    const ERASED = 500;
+    const fill = (tx: TenantTx, resourceId: string, locationId: string, serviceId: string) =>
+      sql`
+        with n as (select uuidv7() as id, i from generate_series(1, ${VISITS}::int) i),
+             b as (insert into platform.booking (id, location_id, service_id, starts_at, ends_at, capacity, status, created_at, updated_at)
+                   select id, ${locationId}, ${serviceId}, ${clock.now()}::timestamptz + i * interval '1 hour',
+                          ${clock.now()}::timestamptz + i * interval '1 hour' + interval '30 minutes', 1, 'booked', ${clock.now()}, ${clock.now()} from n),
+             l as (insert into platform.booking_resource (booking_id, resource_id) select id, ${resourceId} from n)
+        insert into platform.booking_attendee (booking_id, contact_id) select id, uuidv7() from n`.execute(
+        tx.db,
+      );
+    // what a move finds: the database knows the clinics that were there, and expects one row of the clinic just loaded
+    const drB = await doctor(B, B.locationIds[0] as string, 'Dr Known');
+    await inTenant(B, (tx) => fill(tx, drB, B.locationIds[0] as string, svcB));
+    const pg = await t.raw('postgres');
+    const tables = 'platform.booking, platform.booking_attendee, platform.booking_resource';
+    await pg.query(`analyze ${tables}, iam.service_relationship, platform.erasure_ledger`);
+    const C = await makeTenant(t.db, 'Relationship loaded');
+    const locC = C.locationIds[0] as string;
+    const drC = await doctor(C, locC, 'Dr Loaded');
+    const svcC = await inTenant(C, async ({ db }) => {
+      const r = await db
+        .insertInto('platform.booking_service')
+        .values({ name: 'Check-up', duration_minutes: 30 })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return r.id;
+    });
+    const undo = new Error('undo');
+    let [read, written, made] = [-1, -1, -1];
+    await expect(
+      t.db.withTenant(
+        C.tenantId,
+        async (tx) => {
+          await fill(tx, drC, locC, svcC);
+          await sql`
+            insert into platform.erasure_ledger (entity_type, record_id, related_ids, erased_at, keep_until)
+            select 'contact', uuidv7(), array[uuidv7()], ${clock.now()}, ${clock.now()}::timestamptz + interval '1 year'
+              from generate_series(1, ${ERASED}::int)`.execute(tx.db);
+          const counts = async () =>
+            (
+              await sql<{ read: string; written: string }>`
+                select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)) as read,
+                       sum(n_tup_ins + n_tup_upd + n_tup_del) filter (where relname = 'service_relationship') as written
+                  from pg_stat_xact_user_tables
+                 where (schemaname, relname) in (('platform', 'booking'), ('platform', 'booking_attendee'),
+                       ('platform', 'booking_resource'), ('platform', 'erasure_ledger'), ('iam', 'service_relationship'))`.execute(
+                tx.db,
+              )
+            ).rows[0];
+          await rebuildServiceRelationships(tx, clock);
+          const before = await counts();
+          await rebuildServiceRelationships(tx, clock);
+          const after = await counts();
+          read = Number(after?.read) - Number(before?.read);
+          written = Number(after?.written) - Number(before?.written);
+          made = (
+            await tx.db
+              .selectFrom('iam.service_relationship')
+              .select('contact_id')
+              .where('resource_id', '=', drC)
+              .execute()
+          ).length;
+          throw undo;
+        },
+        { statementTimeoutMs: 60_000 }, // the reads are the measure here, not the time of this machine
+      ),
+    ).rejects.toBe(undo);
+    expect(made).toBe(VISITS);
+    expect(read).toBeGreaterThan(0);
+    expect.soft(read).toBeLessThan((VISITS + ERASED) * 40);
+    expect(written).toBe(0);
+  }, 60_000);
+
   it('refreshing twice changes nothing (idempotent)', async () => {
     const dr = await doctor(A, locA, 'Dr Idem');
     const c = await person(A, 'Idem Patient');
