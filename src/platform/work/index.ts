@@ -207,6 +207,7 @@ const CLAIM = (o: ClaimOptions) => {
     ordering_key: string | null;
     drop_after: Date | null;
     not_before: Date;
+    reclaimed: boolean;
   }>`
 with recursive tenants as (
   (select w.tenant_id from platform.work_item w
@@ -263,7 +264,7 @@ chosen as (
   select id from picked order by priority, last_served nulls first, not_before, id limit ${o.batch}
 ),
 locked as (
-  select w.id from platform.work_item w join chosen using (id)
+  select w.id, w.state as was from platform.work_item w join chosen using (id)
    where (w.state = 'ready' and w.not_before <= ${o.now})
       or (w.state = 'claimed' and w.lease_until < ${o.now})
      for update of w skip locked
@@ -275,7 +276,8 @@ update platform.work_item w
          ${o.defaultLeaseMs / 1000}::float8))
   from locked
  where w.id = locked.id
-returning w.id, w.tenant_id, w.kind, w.attempt, w.ordering_key, w.drop_after, w.not_before`;
+returning w.id, w.tenant_id, w.kind, w.attempt, w.ordering_key, w.drop_after, w.not_before,
+          locked.was = 'claimed' as reclaimed`;
 };
 
 export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[]> {
@@ -290,6 +292,7 @@ export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[
         orderingKey: x.ordering_key,
         dropAfter: x.drop_after,
         notBefore: x.not_before,
+        reclaimed: x.reclaimed,
       }));
     } catch (e) {
       // two dispatchers raced on one ordering key; the unique index refused the second: retry the round
@@ -327,16 +330,48 @@ export interface WorkerPoolOptions {
   onOutcome?: (item: ClaimedItem, outcome: Outcome | { status: 'fenced' }) => void;
   /** called for every claimed item (claim-latency metric) */
   onClaim?: (item: ClaimedItem) => void;
+  /**
+   * Called when an item's outcome could not be saved, or its own row not read (a database error). Nothing is recorded: the
+   * item stays claimed until its lease ends and is then tried again. `errorCode` is a short code, never the error's text.
+   */
+  onLeftToLease?: (item: ClaimedItem, errorCode: string) => void;
+  /** called when `item` went back to waiting and the newer waiting item with its dedupe key was merged into it */
+  onMerged?: (item: ClaimedItem) => void;
   /** PADR-074 Decision 3: re-checks a kind's declared permission at the delivery fence (see PermissionAtFence) */
   holdsPermission?: PermissionAtFence;
 }
+
+type OptionalHooks = 'onOutcome' | 'onClaim' | 'onLeftToLease' | 'onMerged' | 'holdsPermission';
+
+/** An item went back to `ready` while another one with its dedupe key waits (at most one may). */
+const isKeyClash = (e: unknown): boolean => {
+  const { code, constraint } = (e ?? {}) as { code?: unknown; constraint?: unknown };
+  return code === '23505' && constraint === 'work_item_one_ready_per_dedupe';
+};
+
+/** The waiting item with the same dedupe key stands for other work, so the two cannot become one (see #mergeWaiting). */
+class CannotMerge extends Error {}
+
+const errorCodeOf = (e: unknown): string => {
+  const c = (e as { code?: unknown } | null | undefined)?.code;
+  return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
+};
+
+/** what two items must have in common to stand for the same work */
+const SAME_WORK = ['ref_type', 'ref_id', 'membership_id', 'deliver_location_id'] as const;
+const MERGE_COLUMNS = [
+  ...SAME_WORK,
+  'runs_when_suspended',
+  'drop_after',
+  'runs_in_maintenance',
+  'runs_when_offboarding',
+] as const;
 
 export class WorkerPool {
   readonly #db: Database;
   readonly #registry: WorkRegistry;
   readonly #clock: Clock;
-  readonly #o: Required<Omit<WorkerPoolOptions, 'onOutcome' | 'onClaim' | 'holdsPermission'>> &
-    Pick<WorkerPoolOptions, 'onOutcome' | 'onClaim' | 'holdsPermission'>;
+  readonly #o: Required<Omit<WorkerPoolOptions, OptionalHooks>> & Pick<WorkerPoolOptions, OptionalHooks>;
   readonly #inFlight = new Set<Promise<void>>();
   #running = false;
   #abandoned = false;
@@ -370,22 +405,40 @@ export class WorkerPool {
       defaultLeaseMs: 60_000,
       now: this.#clock.now(),
     });
-    for (const item of claimed) this.#o.onClaim?.(item);
+    for (const item of claimed) this.#tell(() => this.#o.onClaim?.(item));
     return claimed;
   }
 
-  /** One claim round; processes what it claimed and waits for it (tests drive the queue with this). */
+  /**
+   * One claim round; processes what it claimed and waits for it (tests drive the queue with this). Unlike the loop it
+   * rejects when an outcome cannot be saved, so a test sees the error itself.
+   */
   async runOnce(): Promise<ClaimedItem[]> {
     const items = await this.#claimRound();
     await Promise.all(items.map((i) => this.#track(this.process(i))));
     return items;
   }
 
-  /** Claim without waiting for completion (used by the loop and by crash tests). */
+  /**
+   * Claim without waiting for completion (used by the loop and by crash tests). Nobody waits for these items, so one that
+   * fails is told here: a rejection nobody catches would end the whole process, with every pool in it.
+   */
   async dispatchOnce(): Promise<ClaimedItem[]> {
     const items = await this.#claimRound();
-    for (const i of items) void this.#track(this.process(i));
+    for (const i of items)
+      void this.#track(
+        this.process(i).catch((e) => this.#tell(() => this.#o.onLeftToLease?.(i, errorCodeOf(e)))),
+      );
     return items;
+  }
+
+  /** A hook that throws changes nothing: a metric must never fail the queue, nor look like an outcome that was not saved. */
+  #tell(hook: () => void): void {
+    try {
+      hook();
+    } catch {
+      // nothing to do: the work itself is recorded
+    }
   }
 
   start(): void {
@@ -580,7 +633,7 @@ export class WorkerPool {
       ]);
     } catch (e) {
       if (e instanceof FencedOut) {
-        this.#o.onOutcome?.(item, { status: 'fenced' });
+        this.#tell(() => this.#o.onOutcome?.(item, { status: 'fenced' }));
         return;
       }
       if (e instanceof FenceRequired) {
@@ -604,7 +657,9 @@ export class WorkerPool {
     if (outcome.status === 'done' && completed) {
       // The handler's own return value is always {status: 'done'}; completedAs carries what
       // completeIn/deliverIn actually recorded, so a withheld result is not reported as delivered.
-      this.#o.onOutcome?.(item, completedAs === 'withheld' ? { status: 'withheld' } : { status: 'done' });
+      this.#tell(() =>
+        this.#o.onOutcome?.(item, completedAs === 'withheld' ? { status: 'withheld' } : { status: 'done' }),
+      );
       return;
     }
     await this.#record(item, kind, outcome);
@@ -627,23 +682,121 @@ export class WorkerPool {
   }
 
   async #record(item: ClaimedItem, kind: WorkKind, outcome: Outcome): Promise<void> {
+    let saved: { fenced: boolean; merged: boolean; deadCode?: string };
+    for (let tries = 1, merge = false; ; tries++) {
+      try {
+        saved = await this.#save(item, kind, outcome, merge);
+        break;
+      } catch (e) {
+        // the refused statement ended that transaction: save again in a new one, merging with the item that waits. More
+        // than once only when yet another one was asked for in between.
+        if (e instanceof CannotMerge) outcome = { status: 'dead', errorCode: 'key_clash' };
+        else if (tries < 5 && isKeyClash(e)) merge = true;
+        else throw e;
+      }
+    }
+    const { fenced, merged, deadCode } = saved;
+    if (merged) this.#tell(() => this.#o.onMerged?.(item));
+    this.#tell(() => this.#o.onOutcome?.(item, fenced ? { status: 'fenced' } : outcome));
+    // the kind's own dead-letter hook: after the dead state is committed (never for a lost claim), whether the handler
+    // returned dead or the retries ran out (a throw or a timeout). A hook that throws changes nothing here.
+    if (!fenced && deadCode !== undefined && kind.onDeadLetter) {
+      try {
+        kind.onDeadLetter(item, deadCode);
+      } catch {
+        // an alert must never fail the queue
+      }
+    }
+  }
+
+  /**
+   * One item per dedupe key waits for its work. When `item` goes back to waiting and a newer one with its key already
+   * waits, the two become one, as if the newer had been asked for a moment later: this item stays (its key, its failures,
+   * its place in the ordering key), the newer ends `dropped` with `merged`. The later of the two expiries holds. After a
+   * reschedule the earlier of the two times holds, so the newer request is not made to wait; after a failure this item's own
+   * time holds, so a new request never cuts a backoff or a vendor's Retry-After short. So work cancelled by its key
+   * (`dropWaiting`) has no copy without a key, and a chain that arms its own successor never becomes two.
+   *
+   * Only items that stand for the same work are merged: the same reference, person and Location, for a kind with
+   * `suspendedByItem` the same answer to suspension, and a kind without `deleteWithheldResult` (its deleter cannot tell
+   * the result of the one from that of the other). Otherwise the kind's dedupe key is wrong, a code defect: `item` ends
+   * `dead` with `key_clash`, for its dead-letter owner, and the waiting item is not touched. Never dropped in silence,
+   * and nobody is handed work another person asked for. The rights to run in maintenance and while offboarding add up:
+   * only a clinic that was moved out gives them to a single item, and without them the merged item would be held for
+   * ever. Where the kind answers for suspension, its answer of today holds: two items differ there only because a
+   * release changed that answer in between, which is no defect of the key.
+   */
+  async #mergeWaiting(
+    tx: TenantTx,
+    item: ClaimedItem,
+    kind: WorkKind,
+    now: Date,
+    rescheduledTo: Date | undefined,
+  ): Promise<Updateable<WorkItemTable> | undefined> {
+    // our claim first, locked until the commit: a worker that lost it must not end the waiting item
+    const own = await tx.db
+      .selectFrom('platform.work_item')
+      .select(['dedupe_key', ...MERGE_COLUMNS])
+      .where('id', '=', item.id)
+      .where('attempt', '=', item.attempt)
+      .where('state', '=', 'claimed')
+      .forUpdate()
+      .executeTakeFirst();
+    if (!own) return undefined;
+    const waiting = await tx.db
+      .selectFrom('platform.work_item')
+      .select(['id', 'not_before', ...MERGE_COLUMNS])
+      .where('kind', '=', item.kind)
+      .where('dedupe_key', '=', own.dedupe_key)
+      .where('state', '=', 'ready')
+      .forUpdate()
+      .executeTakeFirst();
+    if (!waiting) return undefined; // claimed or cancelled in between
+    const byItem = kind.pause.suspendedByItem === true;
+    if (
+      kind.deleteWithheldResult !== undefined ||
+      SAME_WORK.some((c) => own[c] !== waiting[c]) ||
+      (byItem && own.runs_when_suspended !== waiting.runs_when_suspended)
+    )
+      throw new CannotMerge();
+    await tx.db
+      .updateTable('platform.work_item')
+      .set({ state: 'dropped', finished_at: now, last_error_code: 'merged' })
+      .where('id', '=', waiting.id)
+      .execute();
+    return {
+      runs_when_suspended: byItem ? own.runs_when_suspended : kind.pause.suspended === 'run',
+      runs_in_maintenance: own.runs_in_maintenance || waiting.runs_in_maintenance,
+      runs_when_offboarding: own.runs_when_offboarding || waiting.runs_when_offboarding,
+      ...(rescheduledTo && waiting.not_before < rescheduledTo ? { not_before: waiting.not_before } : {}),
+      drop_after:
+        own.drop_after === null || waiting.drop_after === null
+          ? null // never expires
+          : waiting.drop_after > own.drop_after
+            ? waiting.drop_after
+            : own.drop_after,
+    };
+  }
+
+  async #save(
+    item: ClaimedItem,
+    kind: WorkKind,
+    outcome: Outcome,
+    merge: boolean,
+  ): Promise<{ fenced: boolean; merged: boolean; deadCode?: string }> {
     const now = this.#clock.now();
-    let deadCode: string | undefined;
-    const fenced = await this.#db.withTenant(item.tenantId, async (tx) => {
-      // PADR-074 Decision 3: a withheld result is deleted. `deliverIn` does that for the result it refuses to hand
-      // over, but an item can reach a terminal state WITHOUT ever reaching the fence - dropped before its handler
-      // ran (a removed Membership, an expired drop_after), dead after its retries, or the two fence-bypass codes -
-      // and the result an earlier attempt built would then outlive every one of those. So the deleter runs for
-      // every terminal state that is not a delivery (isolation-auditor, 2026-12-05, medium M1).
-      //
-      // A throw here rolls this recording back with it: the item stays claimed, its lease expires and it is tried
-      // again. That is deliberate and it is the same direction the fence takes - a result that cannot be deleted
-      // must not be written off as finished - but it means a deleter that ALWAYS throws keeps the item out of a
-      // terminal state. Its dead-letter owner sees the item sitting there, which is the right place for it.
-      const terminalWithoutDelivery =
-        outcome.status === 'withheld' || outcome.status === 'dropped' || outcome.status === 'dead';
-      if (terminalWithoutDelivery && kind.deleteWithheldResult !== undefined)
-        await kind.deleteWithheldResult(tx, item);
+    return this.#db.withTenant(item.tenantId, async (tx) => {
+      // our claim first, locked until the commit: a worker that lost it records nothing and deletes nothing, because the
+      // result may be the one of the attempt that took over (M12-22)
+      const own = await tx.db
+        .selectFrom('platform.work_item')
+        .select('failures')
+        .where('id', '=', item.id)
+        .where('attempt', '=', item.attempt)
+        .where('state', '=', 'claimed')
+        .forUpdate()
+        .executeTakeFirst();
+      if (!own) return { fenced: true, merged: false };
       let set: Updateable<WorkItemTable>;
       switch (outcome.status) {
         case 'done':
@@ -667,7 +820,7 @@ export class WorkerPool {
             state: 'dead',
             lease_until: null,
             last_error_code: outcome.errorCode,
-            failures: sql<number>`failures + 1` as never,
+            failures: own.failures + 1,
           };
           break;
         case 'reschedule':
@@ -678,16 +831,11 @@ export class WorkerPool {
             state: 'outcome_unknown',
             lease_until: null,
             last_error_code: outcome.errorCode,
-            failures: sql<number>`failures + 1` as never,
+            failures: own.failures + 1,
           };
           break;
         case 'retry': {
-          const current = await tx.db
-            .selectFrom('platform.work_item')
-            .select('failures')
-            .where('id', '=', item.id)
-            .executeTakeFirstOrThrow();
-          const failures = current.failures + 1;
+          const failures = own.failures + 1;
           if (failures >= kind.retry.maxAttempts) {
             set = { state: 'dead', lease_until: null, last_error_code: outcome.errorCode, failures };
           } else {
@@ -706,7 +854,31 @@ export class WorkerPool {
           break;
         }
       }
-      if (set.state === 'dead') deadCode = (set.last_error_code as string | null | undefined) ?? 'dead';
+      // PADR-074 Decision 3: a result that is not handed over is deleted. `deliverIn` does that for the result it refuses to
+      // hand over, but an item can end WITHOUT ever reaching the fence - dropped before its handler ran (a removed
+      // Membership, an expired drop_after), dead by its handler, by a fence-bypass code or because its retries ran out -
+      // and the result an earlier attempt built would then outlive it. So the state the item really ENDS in decides, not
+      // the outcome: a retry that will run again deletes nothing, the last one does (isolation-auditor, 2026-12-05, M1;
+      // M12-22).
+      //
+      // A throw here rolls this recording back with it: the item stays claimed, its lease expires and it is tried
+      // again. That is deliberate and it is the same direction the fence takes - a result that cannot be deleted
+      // must not be written off as finished - but it means a deleter that ALWAYS throws keeps the item out of a
+      // terminal state. Its dead-letter owner sees the item sitting there, which is the right place for it.
+      if (set.state === 'withheld' || set.state === 'dropped' || set.state === 'dead')
+        await kind.deleteWithheldResult?.(tx, item);
+      const taken =
+        merge && set.state === 'ready'
+          ? await this.#mergeWaiting(
+              tx,
+              item,
+              kind,
+              now,
+              outcome.status === 'reschedule' ? outcome.notBefore : undefined,
+            )
+          : undefined;
+      if (taken) set = { ...set, ...taken };
+      const merged = taken !== undefined;
       const r = await tx.db
         .updateTable('platform.work_item')
         .set(set)
@@ -714,17 +886,9 @@ export class WorkerPool {
         .where('attempt', '=', item.attempt)
         .where('state', '=', 'claimed')
         .executeTakeFirst();
-      return r.numUpdatedRows !== 1n;
+      const fenced = r.numUpdatedRows !== 1n;
+      if (set.state !== 'dead') return { fenced, merged };
+      return { fenced, merged, deadCode: (set.last_error_code as string | null | undefined) ?? 'dead' };
     });
-    this.#o.onOutcome?.(item, fenced ? { status: 'fenced' } : outcome);
-    // the kind's own dead-letter hook: after the dead state is committed (never for a lost claim), whether the handler
-    // returned dead or the retries ran out (a throw or a timeout). A hook that throws changes nothing here.
-    if (!fenced && deadCode !== undefined && kind.onDeadLetter) {
-      try {
-        kind.onDeadLetter(item, deadCode);
-      } catch {
-        // an alert must never fail the queue
-      }
-    }
   }
 }

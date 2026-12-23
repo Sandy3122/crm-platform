@@ -604,6 +604,17 @@ these tables that turns out to be an old copy or pure working state, move it to 
 - [ ] Answers of an erased person are not exported and not loaded back. `first_touch_identifier` (advert and lead ids, no number) is
   checked through its Inquiry.
 - [ ] A row whose parent is missing in the target is counted and skipped, never invented.
+**Required here: a finished export stays whole, and no clinic is deleted on a broken one** (medium; found in the M12-22 audit, older than
+that branch, not built). A worker that lost its claim can still finish the file it is writing and overwrite one file of an export another
+worker has completed. The download and the restore refuse that file. Offboarding does not notice: step 4 and the start of the deletion
+(`src/platform/tenancy/offboarding.ts`, `manifestDigest`) compare only the checksum of the manifest, so a clinic could be deleted while its
+only export cannot be used.
+- [ ] Offboarding step 4 and the deletion itself (before anything is removed) read every file the manifest lists back on the server and
+  compare its size and checksum. A missing or different file is refused with a clear code of its own; nothing is changed or deleted.
+- [ ] Each attempt of an export writes under its own folder (or an equal protection), so a finished export is never changed: a test lets
+  a stale run finish its file after another worker completed the export, and every file still matches the manifest.
+- [ ] (low) A file left behind by a worker that crashed between writing it and checking whether its export had ended goes with the
+  cleanup of that export.
 Reviewers: isolation-auditor.
 
 ## M12-06a Export and restore 4: booking details, settings, access history
@@ -896,7 +907,7 @@ again: whoever lost the first answer rotates the key.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M12-13 Webhook delivery: send, retry, mark failing (closes A3)
-Status: merged, A3 to be re-run (Claude Code; branch `m12-13-webhook-delivery`; no migration; 9 of 10 criteria, the A3 re-run is open) · Depends on: M12-12b · Migration: no · Decisions: PADR-050, 043, 049
+Status: merged 2026-12-23, proof A3 to be re-run after M12-22 (Claude Code; branch `m12-13-webhook-delivery`; no migration; 9 of 10 criteria, the A3 re-run is open) · Depends on: M12-12b · Migration: no · Decisions: PADR-050, 043, 049
 Steps: when an entry is numbered, one delivery per endpoint subscribed to it (small, bounded work, so the feed is not slowed); a
 work kind in pool (c) that sends through M12-12a; at most 2 at once and a rate limit per endpoint, and a cap per tenant;
 retries with jitter over about 3 days, then `dead`; states healthy, failing (5 failures in a row), paused (failing for the whole
@@ -981,7 +992,7 @@ Note for M12-14: enable again must set `state`, `consecutive_failures`, `failing
 replay sets `attempts` to 0 and wakes too. A ping has no entry: `prepareDelivery` needs a branch for it, today it would end `entry_gone`.
 
 ## M12-14 Webhook history, replay, test ping, enable again
-Status: in review (Claude Code; branch `m12-14-webhook-history-replay`; no migration; all 4 criteria) · Depends on: M12-13 · Migration: no · Decisions: PADR-050, 099
+Status: done 2026-12-23 (Claude Code; branch `m12-14-webhook-history-replay`; no migration; all 4 criteria; isolation audit and correctness review passed) · Depends on: M12-13 · Migration: no · Decisions: PADR-050, 099
 Steps: routes for state with recent deliveries (time, code, duration), replay of dead deliveries within the 30 feed days, a test
 ping, and enable again after pause or 410; a slow-endpoint value (95th percentile) in the state.
 Note from M12-12b: `platform.webhook_delivery` keeps the number of attempts and the last attempt (time, code, duration), not each
@@ -1010,6 +1021,8 @@ Handed over from the review of M12-13, and what was done:
   30 days ago that have no delivery and no key. Nothing stays for ever. (C "a deleted endpoint", "a full batch queues the next run itself")
   A deleted clinic loses its webhook rows with all others, moved out or not (`test/offboarding.test.ts` "M12-02a: a tenant that was moved
   out goes through all five steps"; `test/offboarding-outside.test.ts` "a store that fails half way").
+- After M12-22 a waiting purge that meets a newer one with its key is merged with it: `platform.webhook_purge` has one key per clinic, names no
+  record or person and has no `deleteWithheldResult`, so two of them are always the same work.
 - **Only the last attempt is kept**: said in the contract for the tag, the list and the schema.
 
 Choices made while building:
@@ -1273,3 +1286,50 @@ Notes for later: the direct Meta WhatsApp route (`webhooks.ts`, system `whatsapp
 lock before it is ever enabled. The index was built in the migration because nothing is deployed; a later index change on a filled
 `inbound.inbox` is built concurrently, in its own migration.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+
+## M12-22 The worker survives a result it cannot save
+Status: done 2026-12-23 (Claude Code; branch `m12-22-worker-survives-failed-save`) · Depends on: nothing · Migration: no · Decisions: PADR-049, 005
+Found in the review of M12-13. (1) When the database refused to save how a work item ended, nobody caught the error and Node ended the
+worker with all its pools, patient messages included. (2) An item that went back to waiting while a newer one with the same
+dedupe key waited was refused by the database (one waiting item per key), which led to (1); its failure was not counted.
+Tests: W = `test/work-save-failure.test.ts` (real PostgreSQL; the first one starts a real worker process).
+- [x] A result that cannot be saved ends neither the process, nor the loop, nor the stop. The item stays claimed until its lease ends;
+  the log line `work.outcome_not_saved` and the counter `work_outcome_not_saved_total` name pool, kind and code only. (W "the process,
+  its other items and its stop go on")
+- [x] A clash on a retry: the failure is counted, one item waits for both and keeps its place in its ordering key. (W "retry")
+- [x] A clash on a reschedule: the earlier time and the later expiry stay. (W "reschedule") After a failure the item keeps its own
+  time, so a new request never cuts a backoff or a vendor's Retry-After short. (W "retry")
+- [x] Work cancelled by its key after a clash does not come back. (W "work cancelled by its key")
+- [x] An item not saved twice in a row, by any workers, raises the alert `work.item_never_saved` with its id. (W "another worker that
+  takes the item over") A metrics hook that throws is not told as a result that was not saved. (W "a metrics hook")
+- [x] An export whose last retry fails ends `failed` and its files go; a retry with tries left deletes nothing; a worker that lost its
+  claim deletes nothing. (`test/export.test.ts` "retries", "a worker that lost its claim") Found in the audit and older than this task:
+  the row stayed `running` with its files, because the deletion looked at the outcome (`retry`) and not at the state the item ended in, and
+  it ran before the claim was checked. A run that is still writing after its export ended removes its file itself. ("a file finished after")
+- [x] The watch of a Unite connection comes back within an hour after it died. (`test/unite-watch.test.ts` "a watch that died") It
+  is the job that notices a silent Unite; its failures add up over months, so it could end for good. The hourly call in
+  `src/app/worker.ts` itself has no test.
+
+Choices made while building:
+- **The two items become one.** The item that goes back keeps its key, failures and place; the newer waiting one ends `dropped` with
+  code `merged`. It is what already happens when the same work is asked for while an item waits. The first idea, the item gives up its key
+  and both run, was not taken: `dropWaiting` could not find the item without a key, so a cancelled message could still go out; three mail
+  kinds (billing, usage, clinic state) read what to send from their own key; and one sweep would become two for good.
+- The merge runs under the lock of the item's own claim, so a worker that lost its claim never ends the waiting item.
+- `runOnce` (tests only) still rejects, so a test sees the error. There is no global handler for unknown errors.
+- Two items are merged only when they stand for the same work: same reference, person and Location, for a kind with
+  `suspendedByItem` the same answer to suspension, and no `deleteWithheldResult`. (For other kinds the kind's answer of today holds, so a
+  release that changes it does not end a running chain: W "a release that changes". The rights of a moved-out clinic's item add up:
+  `test/raw-message-purge.test.ts` "a run that began before the move".) Otherwise the item that goes back ends `dead` with `key_clash` and the waiting one is not touched. (W "not
+  the same work", "a merge never touches another tenant's") No kind of today can meet this: their keys name the record, and the export has none.
+- The alert needs no count: the claim shows that the attempt before was never saved. What to do: `docs/runbooks/work-queue.md`, with the
+  log alarm to add on AWS (nothing in `infra/` was changed).
+Known limits: an item whose result can never be saved is tried again after each lease, without end; the alert says so. Two items with
+one key can still both RUN at the same time (the key holds for waiting items only; an ordering key prevents it). A merge keeps the older
+item's `correlation_id`; the newer one's stays only on its dropped row (counter `work_merged_total`). Work
+cancelled by key while an item of that key is RUNNING is left to its handler, as before (`dropWaiting` says so): the handler must check.
+Other loops and timers without a wait, read one by one: the hourly arming in `src/app/worker.ts`, the sampling timer in
+`runtime/index.ts`, the usage counts, the mails after a commit and the dead-letter hooks of `leadads/requests.ts` and
+`inbound/hosted-purge.ts` all catch their errors; none can end the process. Two are silent: a claim round that fails and the sampling timer log nothing (follow-up).
+Later: M12-13 clears its own key when it starts (`webhooks/deliver.ts`, `#take`); that line is no longer needed for the clash.
+Reviewers: isolation-auditor, independent-reviewer.
