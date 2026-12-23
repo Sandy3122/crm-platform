@@ -12,6 +12,7 @@ import {
   RAW_MESSAGE_PURGE_BATCH,
   RAW_MESSAGE_PURGE_KIND,
   RAW_MESSAGE_PURGE_SOON_MS,
+  rawMessagePurgeKind,
   rawPurgeAlert,
   registerRawMessagePurge,
 } from '../src/platform/inbound/raw-purge.ts';
@@ -267,6 +268,54 @@ describe('the 30-day clearing of raw WhatsApp messages', () => {
       [a],
     );
     expect(items.rows[0].n).toBe(0);
+  });
+
+  // M12-22: the older item keeps its place and takes over the newer one's right to run; without it, it would be held for ever
+  it('a run that began before the move and failed is merged with the one armed after it, and still clears', async () => {
+    const a = await tenant('merged');
+    const old = await add(a, { days: 31 });
+    const reg = new WorkRegistry();
+    const real = rawMessagePurgeKind({ clock, registry: () => reg });
+    let runs = 0;
+    reg.register({
+      ...real,
+      handler: async (ctx) => {
+        if (++runs > 1) return real.handler(ctx);
+        await set(a, `${MAINTENANCE}, ${MOVED}`);
+        await t.db.withTenant(a, (tx) =>
+          enqueue(tx, reg, clock, {
+            kind: RAW_MESSAGE_PURGE_KIND,
+            correlationId: a,
+            dedupeKey: 'raw_message_purge',
+            runsWhenMovedOut: true,
+          }),
+        );
+        return { status: 'retry', errorCode: 'database_away' };
+      },
+    });
+    const own = new WorkerPool(t.db, reg, clock, {
+      pool: 'b',
+      workerId: 'merge',
+      concurrency: 1,
+      random: () => 0,
+    });
+    await arm(a);
+    await own.runOnce();
+    const items = async () =>
+      (
+        await pg.query(
+          `select state, last_error_code as code, runs_in_maintenance as m, runs_when_offboarding as o
+             from platform.work_item where tenant_id = $1 order by id`,
+          [a],
+        )
+      ).rows;
+    expect(await items()).toEqual([
+      { state: 'ready', code: 'database_away', m: true, o: true },
+      { state: 'dropped', code: 'merged', m: true, o: true },
+    ]);
+    await own.runOnce();
+    expect(runs).toBe(2);
+    expect(await isRaw(old)).toBe(false);
   });
 
   it('no other kind can be let into a moved-out clinic: the composed runtime has one that may, every other refuses the flag', async () => {

@@ -63,6 +63,27 @@ export function enqueueWatch(
   });
 }
 
+/**
+ * The worker's hourly call for each runnable tenant: an active connection with a bound Location and no watch waiting or running
+ * gets it back. Its item adds up failures over months and can die, and a silent Unite would then go unnoticed. Answers how many.
+ */
+export async function ensureUniteWatches(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+): Promise<number> {
+  const r = await sql<{ id: string }>`
+    select c.id from platform.unite_connection c
+     where c.state = 'active'
+       and exists (select 1 from platform.location_booking_connection b
+                    where b.unite_connection_id = c.id and b.state = 'active')
+       and not exists (select 1 from platform.work_item w
+                        where w.kind = ${UNITE_WATCH_KIND} and w.ref_id = c.id and w.state in ('ready', 'claimed'))
+     order by c.id`.execute(tx.db);
+  for (const { id } of r.rows) await enqueueWatch(tx, registry, clock, id);
+  return r.rows.length;
+}
+
 /** The alerts as the platform logs and counts them: event codes, ids and short codes only (PADR-059). */
 export function createUniteAlerts(o: { logger: Logger; metrics: MetricsRegistry }): WatchAlerts & {
   massAbsence: (i: {
