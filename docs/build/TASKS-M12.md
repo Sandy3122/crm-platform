@@ -641,6 +641,8 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
 - **What was wrong.** A request read "not in maintenance", and could save after maintenance had begun. Now every request that writes holds the clinic's lifecycle lock (shared)
   from its first statement to its commit, so a freeze begins before it or after it. Reads, sign-out and what else maintenance allows take no lock. An invite link does the same.
   This is the half of "a write in progress is in the export" that is about staff. The half about work items is pull request 2. (F "a write that is open when maintenance begins")
+- **What the lock costs a write request**, measured 2026-12-23 on the development machine while other tests ran (small write through the real API and PostgreSQL 18, half with the lock and half without, mixed):
+  one after another 10.9 ms before, 11.3 ms after (median of 1,500 each; the slowest 5 % from 14.0 and 14.4 ms). Ten at once: 20 to 26 ms before, 21 to 29 ms after, with no steady difference above the noise.
 - **No command waits without an end.** New writes of a clinic stand behind a command that waits for the lock alone. So a command waits 2 seconds, lets the others through for one second, tries once more, and is
   then refused as `waited_too_long`. Of `end-maintenance` the first half may be written by then: it says so, and the same command finishes the opening. (F "a command that waited too long")
 - **A load never runs beside an export of the same clinic** (`export_running`): asked in the dry run, and under the locks before every batch. A dead worker is waited for until its lease and 15 minutes are
