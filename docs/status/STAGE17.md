@@ -1162,3 +1162,8 @@ Owner decisions recorded:
     offboarding leaves one behind without a row that names it, apart from one very small gap named in the task entry. Go-live: the
     production secret store must exist first. After a restore of the whole database, rotate all webhook keys
     (`docs/runbooks/restore-tenant.md` section 6).
+105. **M12-03 done 2026-12-23 (branch `m12-03-export-workflows-settings-templates`, no migration; isolation audit and code review passed).** The export (format 2) now holds
+    workflows, their history and the standard-message settings, and a restore or move loads them. Runs that were waiting come back as ended,
+    each one listed for the clinic. A deletion now asks by the export the clinic confirmed, not by what the release exports.
+    WhatsApp templates come back in place only: a moved clinic connects its number again and sets each template's purpose. Two
+    criteria stay open: templates in a move (M12-02e) and "a moved clinic's reminder goes out once" (M12-02c).

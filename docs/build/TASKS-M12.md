@@ -33,7 +33,7 @@ gaps tied to a milestone. M12 is clear to start. Gaps this milestone owns, to cl
 | A moved clinic cannot connect its WhatsApp number or Meta Page until the old tenant is deleted, 30 days later or more | M12-02a preparation | M12-02e |
 | **Live privacy gap:** erasing a person leaves the raw WhatsApp messages in `inbound.inbox` for good (number, name, text) and a queued message in `inbound.message_outbox` for days | Plan review | M12-21 |
 | A load that stopped is not fully repaired by the next run: custom roles can stay without permissions, reported as present | M12-02g review | M12-02h |
-| The tenant export leaves out 11 groups of clinic data | M11 review | M12-03 to M12-06b |
+| The tenant export leaves out 11 groups of clinic data (10 after M12-03) | M11 review | M12-03 to M12-06b |
 | A moved clinic's old tenant keeps its processed raw WhatsApp messages longer than 30 days: the clearing waits in maintenance and during offboarding | M12-02a review | M12-07 |
 | Secrets of pending WhatsApp and Meta setup requests survive offboarding | M11-14 | M12-07 |
 | `provisioner_create` lets the provisioning role insert a tenant in any state | M11-08 | M12-08 |
@@ -161,7 +161,10 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
   (the gate checks both); isolation test; an export source or a line in `not-exported.ts`.
 - A migration raises `SUPPORTED_SCHEMA` (`src/platform/db/schema-version.ts`) when the code needs it.
 - `EXPORT_FORMAT_VERSION` becomes 2 in M12-03. The restore accepts 1 and 2: an older export still loads, and the report names
-  the groups it does not hold. Today the restore refuses any other number.
+  the groups it does not hold. The restore refuses any other number.
+- **Each task that adds to the export (M12-04 to M12-06b) raises the format number** and moves its tables and columns from `NOT_EXPORTED`
+  to `EXPORTED_SINCE` with that number (`not-exported.ts`), also when only a part of a group moves; add the number to
+  `EXPORT_FORMAT_VERSIONS_READ`. The deletion of a clinic asks by the export the clinic confirmed, so an older export still says what is lost.
 - New permissions follow the catalogue and role templates; a service client can never get an admin-tier one.
 - No personal data in the feed, webhooks, logs, URLs or delivery history.
 - Tests follow `AGENTS.md` "What we test": what can hurt gets tested; a plain route gets two tests; no wording tests.
@@ -340,6 +343,8 @@ that after a cancelled move the source must connect its number and Page again. `
 never arguments and never printed. Runbook order: connect Unite in the target, read Unite (02b), check that the target's keys and
 token work, release, connect the target at once, then the reminders (02c). Do it outside clinic hours. The clinic then looks in
 Gallabox for messages of that time and handles each STOP and cancellation by hand; the tool prints the start and end time.
+- [ ] The purpose the clinic gave each template (`platform_category`) is read from the export of the move, never from the live source, and is set
+  on the templates of the new connection. Meta's status and category come only from the provider's list.
 - [ ] The release is refused unless the tenant is a marked source whose runs and sends have been ended (S2), and while a send
   is still in progress. The move itself never releases anything.
 - [ ] A crash after each step, a provider failure and a second run all end the same: routes released once, no secret left, no second
@@ -404,6 +409,10 @@ A booking and its reminder go to exactly one of three groups:
   and is on the call list: the message may be a STOP or a cancellation. One that cannot be tied to a contact is counted. The tool
   prints the number of such messages, and the target cannot be opened before that was printed and accepted by the operator.
 - [ ] After a cancelled move the source's reminders, ended by the move (`tenant_moved`), are set up again before it reopens.
+- [ ] From M12-03: a run ended by a load (reason `restored`) is not "done". Such runs keep their trigger id, and two unique keys then block a new
+  run: the fixed id of this step, and the booking's own id that "arm existing bookings" uses (`armBackfill`: workflow, version, trigger
+  id, `on conflict do nothing`). A move clears `backfill_armed_at`, so the button works again, but it arms nothing for a booking whose
+  ended run came from the old backfill, and gives no error. Both ids need one more part, and a test arms such a booking again.
 - [ ] In a move, with no workflows in the target yet, every booking is on the call list (M12-03 improves this).
 Reviewers: isolation-auditor, independent-reviewer.
 
@@ -432,16 +441,66 @@ The move compares the export's `requested_at`, never `generated_at`, with the so
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
-Status: todo · Depends on: M12-02d · Migration: no · Decisions: PADR-030, 021, 058 D
+Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; two criteria stay open: templates in a move with M12-02e, reminder once with M12-02c) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D
+The coordinator started it on 2026-12-23 beside the other tasks of lane A: M12-02d is lane order, nothing here needs its code.
 Steps: export sources and restore sinks for the group `workflows` in `not-exported.ts`; take the group out of that list.
 History comes back as history: a run that was waiting is stored as ended and never wakes up. Workflows of a moved clinic
 keep their state, so M12-02c can set up its reminders. The action log is loaded before the re-arm step. Export format 2.
+Tests: W = `test/restore-workflows.test.ts` (real export, move, engine, queue and send path; simulated WhatsApp); the two operator commands
+as processes: `test/export-move-cli.test.ts`.
 - [ ] Export, then move: definitions, versions, settings and templates are equal in the target; row counts and checksums match.
-- [ ] After a move no old run wakes up and no message is sent by the load itself.
-- [ ] A moved clinic's future bookings get their reminder once; one the source already sent is not sent again.
-- [ ] An export of format 1 still loads and the report names what it does not hold.
-- [ ] The load changes no row of the source tenant; another tenant's export id is refused.
-- [ ] `test/offboarding.test.ts` is green with the group gone from the list.
+  Proven for definitions, versions, settings, steps and action log, row by row, without the staff ids of the old clinic (W "definitions,
+  versions, settings and history are equal"). **Not for templates, on purpose:** see the first choice below. **Open, closed by M12-02e**, which
+  connects the number in the new clinic and sets each template's purpose from the export.
+- [x] After a move no old run wakes up and no message is sent by the load itself. (W the same test: an ordinary clinic sends in the same hours)
+- [ ] A moved clinic's future bookings get their reminder once; one the source already sent is not sent again. **Open, closed by M12-02c.** Here:
+  nothing already sent is sent again, and a new visit in the target starts the moved workflows (W the same test).
+- [x] An export of format 1 still loads and the report names what it does not hold. (W "still loads, and the report names")
+- [x] The load changes no row of the source tenant; another tenant's export id is refused. The move itself ends the source's waiting
+  runs of coming visits, before the load (M12-02a). (W the first test and "a load that stopped is finished by the next run")
+- [x] `test/offboarding.test.ts` is green with the group gone from the list.
+
+Choices made while building:
+- **Templates come back in place only.** A template row needs a WhatsApp connection of its tenant, and connections are never restored.
+  Meta approves a template for one account, so an approval in the export must not open a send from another number. In a move
+  the report says "connect it again"; the template sync then reads the provider's list, and each template waits until the clinic sets its
+  purpose. Until then sends of that template are refused. The provider's template id is not in the export; the sync fills it in.
+- **A waiting run is stored as `exited`, reason `restored`, without a timer.** The visit can have changed since the export, and in a move
+  the old clinic can already have done the step. This also ends long waits that no call list shows, such as a recall in six months:
+  the report lists every one of them (`waiting_runs_ended`): record, workflow, step and when that step was due, the earliest first, those
+  already due marked, never cut. A run whose record is not in the target is not written, but listed as "record not restored". A run still live in the tenant is not touched.
+- **The deletion of a clinic asks by the export the clinic confirmed** (`notInConfirmedExport`), not by what this release exports. A format 1
+  export does not hold the group `workflows`, so its deletion still names it. The format is kept in the offboarding record, because the
+  deletion empties the export table too. Refusing an old export was the other way; it was not taken: there is no way back from step 4 to
+  step 3, and none at all once a deletion began.
+  M12-12b added the webhook endpoints while the format was still 1, so a format 1 export may or may not hold them. They are listed as
+  joined with format 2: a format 1 export counts as not holding them, and the deletion asks once too often rather than not at all.
+- **A template restored in place is blocked until the next template sync**: status PENDING, Meta category MARKETING, no sync time. So an old approval
+  never opens a send, and a template that Meta now calls marketing never goes out as a reminder without marketing consent.
+- **A standard message that is on but has no approved template for its connection is listed** (`notification_type_without_template`); after a move
+  these are all that are on.
+- **In a move `backfill_armed_at` and `backfill_armed_runs` are cleared**, or the clinic could never arm its reminders again. See M12-02c.
+- **A live row always wins**, so a workflow or message the clinic changed, paused or switched off after the export stays so. A version row above
+  the live version number is not loaded: the next publish would take that number, and runs would read the old text.
+- **In a move, a starter draft of the new tenant that was never published gives way** to the clinic's workflow of the same name. Every new
+  tenant has these drafts, so otherwise the clinic's own workflow would be left out. The same for a standard message never switched on.
+- **A standard message and its Locations are loaded in one transaction**, because no Location row means "every Location". When a Location
+  is missing, or its workflow is not active, it is loaded switched off and listed.
+- **A Task that is already past its due time does not raise `task.overdue`** after the reopening: with the moved workflows active, that would start
+  them. The restored Task kept its origin, so the old rule for this did not see it. This is decided at the load: these Tasks are listed by
+  id (`task_overdue_not_raised`). A Task that falls due after the load, also while the clinic is still closed, raises it as usual after the reopening.
+- A run about an erased person or their visit, or about a record that is not in the target, is left out with its steps and actions.
+- A step for a role that is not in the tenant is listed (`workflow_role_missing`): the "Tenant admin" role of the source is another role in the
+  new tenant. The definition is not changed. Such a step ends with `role_unknown`.
+- `task.workflow_run_id` is now exported. Old run history past its keeping time is cleared by the normal clean-up, armed by the restore.
+- Changes to the restore engine: `run.ts` reads formats 1 and 2, and reports `attention` and `notInExport`; `core.ts` has `moveReason`,
+  a `where` condition for a sink, and `attention`.
+
+For the tasks that follow:
+- M12-02c: a run with the reason `restored` (`RUN_RESTORED`) does **not** count as done, also when it carries the fixed trigger id of an earlier
+  re-arm. The database key (workflow, version, trigger id) would then refuse the new run, so the id needs one more part, for example the restore.
+- M12-02e: the purpose the clinic gave each template (`platform_category`) is read from the export, not from the live source.
+- M12-04: load `inbound.whatsapp_conversation` before stage 8. Until then a move counts the "got this twice" flags as missing a reference.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-04 Export and restore 2: messages and messaging choices
