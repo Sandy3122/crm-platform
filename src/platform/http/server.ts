@@ -45,6 +45,7 @@ import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes
 import { registerSignInPolicyRoutes } from './routes/sign-in-policy.ts';
 import { registerSignupRoutes } from './routes/signup.ts';
 import { registerUsageRoutes } from './routes/usage.ts';
+import { registerWebhookDeliveryRoutes } from './routes/webhook-deliveries.ts';
 import { registerWebhookEndpointRoutes, type WebhookEndpointDeps } from './routes/webhook-endpoints.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
@@ -347,7 +348,7 @@ export function buildServer(deps: {
     catalogue: deps.permissions ?? platformPermissions(),
   });
   // M12-12b (PADR-043): webhook endpoints; they need the work queue, for the removal of keys
-  if (deps.webhookEndpoints && deps.registry)
+  if (deps.webhookEndpoints && deps.registry) {
     registerWebhookEndpointRoutes(app, {
       ...deps.webhookEndpoints,
       pipeline,
@@ -356,6 +357,9 @@ export function buildServer(deps: {
       clock,
       registry: deps.registry,
     });
+    // M12-14 (PADR-050): their health and deliveries, a replay, a test ping
+    registerWebhookDeliveryRoutes(app, { pipeline, clock, limiter, registry: deps.registry });
+  }
   // The tenant's allowed operator access locations (M10-03): self-declared labels the request step checks
   registerOperatorAccessLocationRoutes(app, { pipeline, clock });
   // The tenant's sign-in policy (M10-04b); the pipeline's sign-in second-factor gate enforces it on every request
