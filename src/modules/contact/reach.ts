@@ -14,7 +14,7 @@ import {
 } from '../../platform/policy/index.ts';
 import { treatedAmong, treatingScopeOf, treats } from '../../platform/relationship/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
-import type { ContactRecord } from './commands.ts';
+import { type ContactReach, type ContactRecord, pointsUsedByOthersInReach } from './commands.ts';
 import { type HeldRule, passesHold } from './retention.ts';
 
 type Principal = { kind: 'membership' | 'service_client'; id: string };
@@ -117,31 +117,28 @@ export async function readableAmong(
   );
 }
 
+/** The caller's reach over Contacts, as the list reads it: the Locations of `contacts.view` and the Contacts it treats now. */
+export function callerReach(grants: Grants, principal: Principal, clock: Clock): ContactReach {
+  const scope = grants.locations('contacts.view');
+  const own = treatingScopeOf(grants, principal, 'contacts.view');
+  return {
+    locations: scope === 'all' ? 'all' : scope === 'none' ? [] : scope.locationIds,
+    treating: own ? { membershipId: own.membershipId, now: clock.now() } : null,
+  };
+}
+
 /**
- * Which of these phones and e-mails does ANOTHER active Contact use that this caller may read (`readableAmong`)? The answer
- * is a test per Contact and point. A Contact on hold or outside the caller's reach never counts, so `shared` in an answer
- * does not tell that somebody they may not see has this number (M12-27).
+ * Of these Contacts' phones and e-mails, which does ANOTHER active Contact use that this caller may see, in a Location
+ * of `contacts.view` or as the treating doctor, and not on hold (also not for a caller who may see held Contacts: this read
+ * is not audited)? One statement with an EXISTS per (Contact, point), built from the same parts as the list (M12-27).
  */
 export async function pointsSharedInSight(
   tx: TenantTx,
   clock: Clock,
   grants: Grants,
   principal: Principal,
-  pointIds: readonly string[],
+  contactIds: readonly string[],
 ): Promise<(contactId: string, pointId: string) => boolean> {
-  if (pointIds.length === 0) return () => false;
-  const users = await tx.db
-    .selectFrom('contact.contact_point_link as l')
-    .innerJoin('contact.contact as c', (j) =>
-      j.onRef('c.id', '=', 'l.contact_id').onRef('c.tenant_id', '=', 'l.tenant_id'),
-    )
-    .select(['l.contact_point_id as pointId', 'c.id', 'c.location_id as locationId'])
-    .where('l.contact_point_id', 'in', [...new Set(pointIds)])
-    .where('c.status', '=', 'active')
-    .execute();
-  const readable = await readableAmong(tx, clock, grants, principal, users);
-  const seen = new Map<string, Set<string>>();
-  for (const u of users)
-    if (readable.has(u.id)) seen.set(u.pointId, (seen.get(u.pointId) ?? new Set()).add(u.id));
-  return (contactId, pointId) => [...(seen.get(pointId) ?? [])].some((id) => id !== contactId);
+  const shared = await pointsUsedByOthersInReach(tx, callerReach(grants, principal, clock), contactIds);
+  return (contactId, pointId) => shared.has(`${contactId}:${pointId}`);
 }

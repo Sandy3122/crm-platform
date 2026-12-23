@@ -82,14 +82,14 @@ export interface ContactPointView {
   display: string;
   isPrimary: boolean;
   /**
-   * More than one active Contact uses this point (derived), counted over the whole tenant: for the platform's own rules,
-   * never for an answer to a caller. Answers use `pointsSharedInSight` (reach.ts).
+   * More than one active Contact uses this point (derived), counted over the whole clinic: for the platform's own rules,
+   * never for an answer to a caller. Answers use `pointsSharedInSight` (reach.ts), which counts only what the caller may see.
    */
-  shared: boolean;
+  sharedInClinic: boolean;
 }
 
 /** A point as the page reads give it: without `shared`, which depends on who asks. */
-export type ContactPointRow = Omit<ContactPointView, 'shared'>;
+export type ContactPointRow = Omit<ContactPointView, 'sharedInClinic'>;
 
 export interface CustomFieldWrite {
   /** definition id -> value; null clears */
@@ -598,7 +598,7 @@ export async function listContactPoints(
     value: r.value,
     display: r.kind === 'phone' && country ? formatPhone(r.value, country) : r.value,
     isPrimary: r.is_primary,
-    shared: r.users > 1,
+    sharedInClinic: r.users > 1,
   }));
 }
 
@@ -834,15 +834,67 @@ export async function listContacts(
   // the tag tests go into this statement, next to the reach, so a page is never thinned out after it was counted
   if (q.tag) query = query.where(carriesTag(q.tag, 'contact.contact.id'));
   if (q.withoutTag) query = query.where(carriesNotTag(q.withoutTag, 'contact.contact.id'));
-  if (locations !== 'all') {
-    query = query.where((eb) =>
-      eb.or([
-        ...(locations.length > 0 ? [eb('location_id', 'in', locations)] : []),
-        ...(treating ? [eb('id', 'in', treatedContactIds(tx, treating.membershipId, treating.now))] : []),
-      ]),
-    );
-  }
+  if (locations !== 'all') query = query.where(inReach(tx, { locations, treating }, 'id', 'location_id'));
   return (await query.execute()).map((r) => toRecord(r as Row));
+}
+
+/** The caller's reach over Contacts: the Locations it lists (`'all'`: every one), and the Contacts it treats right now. */
+export interface ContactReach {
+  locations: 'all' | string[];
+  treating: { membershipId: string; now: Date } | null;
+}
+
+/**
+ * "This Contact is in the caller's reach" as a condition on a Contact's id and Location columns (names as the statement
+ * knows them, such as `c.id`). The one place the rule is written: the list, and the `shared` hint, both use it.
+ * Only for a reach that is not `'all'`.
+ */
+export function inReach(tx: TenantTx, reach: ContactReach, idColumn: string, locationColumn: string) {
+  const parts = [
+    ...(reach.locations !== 'all' && reach.locations.length > 0
+      ? [sql<boolean>`${sql.ref(locationColumn)} = any(${reach.locations}::uuid[])`]
+      : []),
+    ...(reach.treating
+      ? [
+          sql<boolean>`${sql.ref(idColumn)} in ${treatedContactIds(tx, reach.treating.membershipId, reach.treating.now)}`,
+        ]
+      : []),
+  ];
+  return parts.length > 0 ? sql<boolean>`(${sql.join(parts, sql` or `)})` : sql<boolean>`false`;
+}
+
+/**
+ * Of these Contacts' phones and e-mails, which does ANOTHER active Contact use that the caller may see (`inReach`, not on
+ * hold)? Keys are `contactId:pointId`. One statement, and each (Contact, point) stops at its first match, so a number
+ * that thousands of Contacts share costs no more than one that two do.
+ */
+export async function pointsUsedByOthersInReach(
+  tx: TenantTx,
+  reach: ContactReach,
+  contactIds: readonly string[],
+): Promise<Set<string>> {
+  if (contactIds.length === 0) return new Set();
+  const rows = await tx.db
+    .selectFrom('contact.contact_point_link as l')
+    .select(['l.contact_id', 'l.contact_point_id'])
+    .where(sql<boolean>`l.contact_id = any(${[...contactIds]}::uuid[])`)
+    .where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom('contact.contact_point_link as o')
+          .innerJoin('contact.contact as c', (j) =>
+            j.onRef('c.id', '=', 'o.contact_id').onRef('c.tenant_id', '=', 'o.tenant_id'),
+          )
+          .select(sql<number>`1`.as('one'))
+          .whereRef('o.contact_point_id', '=', 'l.contact_point_id')
+          .whereRef('o.contact_id', '<>', 'l.contact_id')
+          .where('c.status', '=', 'active')
+          .where(notHeld('contact', 'c.id'))
+          .$if(reach.locations !== 'all', (q) => q.where(inReach(tx, reach, 'c.id', 'c.location_id'))),
+      ),
+    )
+    .execute();
+  return new Set(rows.map((r) => `${r.contact_id}:${r.contact_point_id}`));
 }
 
 /** The points of several Contacts at once, with each Contact's own Location country deciding the phone display. */

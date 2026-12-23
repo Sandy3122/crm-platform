@@ -47,7 +47,8 @@ import {
   erasedProblem as sharedErasedProblem,
   updateContact,
 } from './commands.ts';
-import { contactReadable, pointsSharedInSight } from './reach.ts';
+import { callerReach, contactReadable, pointsSharedInSight } from './reach.ts';
+import { pointAnswerId } from './point-id.ts';
 import { minorStatus } from './relationships.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -178,8 +179,13 @@ export function registerContactRoutes(
     const grants = await p.access.grants();
     const catalogue = await catalogueFor(p.tx, permissions, 'contact');
     const points = await listContactPointsFor(p.tx, records);
-    const pointIds = [...points.values()].flatMap((list) => list.map((x) => x.id));
-    const shared = await pointsSharedInSight(p.tx, clock, grants, p.principal, pointIds);
+    const shared = await pointsSharedInSight(
+      p.tx,
+      clock,
+      grants,
+      p.principal,
+      records.map((r) => r.id),
+    );
     const minors = await minorStatus(p.tx, clock, records);
     return records.map((r) =>
       one(
@@ -209,7 +215,8 @@ export function registerContactRoutes(
       preferred_language: r.preferredLanguage,
       location_id: r.locationId,
       contact_points: points.map((x) => ({
-        id: x.id,
+        // one id per Contact and point: the point itself is the clinic's, and its id says when the clinic first knew the number
+        id: pointAnswerId(r.id, x.id),
         kind: x.kind,
         value: x.value,
         display: x.display,
@@ -331,17 +338,17 @@ export function registerContactRoutes(
       const limit = req.query.limit ?? DEFAULT_LIMIT;
       return pipeline.run(req, async (p) => {
         const grants = await p.access.grants();
-        const scope = grants.locations('contacts.view');
-        // the treating scope (M2-08): the Contacts of the Resources linked to this Membership, anywhere in the tenant
+        // the Locations of `contacts.view`, and the treating scope (M2-08): the Contacts of the Resources linked to this
+        // Membership, anywhere in the tenant. The same reach the `shared` hint of each point uses.
+        const reach = callerReach(grants, p.principal, clock);
         const own = treatingScopeOf(grants, p.principal, 'contacts.view');
-        const treating = own ? { membershipId: own.membershipId, now: clock.now() } : null;
-        if (scope === 'none' && !treating) throw new ProblemError('forbidden');
+        if (reach.locations !== 'all' && reach.locations.length === 0 && !reach.treating)
+          throw new ProblemError('forbidden');
         const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
         const rows = await listContacts(p.tx, {
           ...(after ? { after } : {}),
           limit: limit + 1,
-          locations: scope === 'all' ? 'all' : scope === 'none' ? [] : scope.locationIds,
-          treating,
+          ...reach,
           ...(req.query.tag ? { tag: req.query.tag } : {}),
           ...(req.query.without_tag ? { withoutTag: req.query.without_tag } : {}),
         });
