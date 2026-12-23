@@ -66,6 +66,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { fakeUnite } from './support/fake-unite.ts';
 import { testKeys } from './support/identity.ts';
+import { nothingToRelease } from './support/move.ts';
 import { recordLog } from './support/telemetry-capture.ts';
 
 const HOUR = 3_600_000;
@@ -1403,6 +1404,7 @@ describe('an erased person does not come back', () => {
     expect(await picture(other.tenantId)).toBe(bystander); // a third clinic is as it was
 
     const calls = fake.count('/gateway/getallappointments');
+    await nothingToRelease(t.db, clock, to);
     await reopen(to);
     // the read made the row of the widest window itself (nothing had): no window of the target calls its first poll a first load
     const window = await t.db.withTenant(to, (tx) =>
