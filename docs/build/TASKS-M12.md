@@ -124,7 +124,10 @@ of a real person who wrote on WhatsApp is not complete.
 | 7 | Jobs of one clinic start faster: a pool asks again as soon as a job finishes; the limit of 2 jobs at a time for one clinic stays, so no clinic can push out another | M12-24, **open**, blocks no task. Recommended: yes | After an empty round a pool waits 1 second, so one clinic gets about 2 job starts a second in a pool, however short the jobs are. Measured once with production settings on an idle Mac: 5 jobs had started after 2.5 s, 20 after 9.6 s. It changes how often the database is asked |
 | 8 | The 560 kB limit in `apps/web/package.json`, so that the register form of M12-25c can come back | M12-25c, **decided by the owner on 2026-12-23: "Yes, raise the JavaScript limit to 570 kB."** The all-JavaScript value is now 570 kB (the entry limit of 170 kB and the way of measuring are unchanged); M12-25c measured **566.04 kB** | Registering, a new key and a role are now on the screen; `tools/ops/register-client.mjs` stays for an operator |
 | 9 | The Contact's name in a list of conversations (`contact_display_name`) for partners: (a) leave it, with the warning in the contract and the guide; (b) a feed entry for each conversation of a Contact that gets another name; (c) no name for service clients | M12-20, first part, **open**, blocks no task. Recommended: (a), until a partner needs the name in conversations | A rename gives the conversation no entry, so a partner that saves the name keeps an old one. The coordinator chose (a) for now on 2026-12-23. (b) makes more entries and webhooks for every rename; (c) takes a field away from the API |
-| 10 | The shell's **Lock** button does nothing yet (`apps/web/src/components/layout/sidebar.tsx`: an empty handler, waiting for the PIN decision). A visible button that does nothing can make staff think the screen is locked. Suggested: hide it until lock-and-switch exists | M12-25c (found in the UI review; not changed in that task) | Sign-out, tenant switch and an ended session do empty what a sheet holds (the pasted key included); only Lock does not exist |
+| 10 | The note a person types when they open an emergency access is not in the export, so a deletion loses it. Recommended: leave it so | M12-06a, **open** | PADR-077 says the platform never returns the note. The export holds who, whom, when and the reason code, and the deletion names the notes and asks |
+| 11 | A restore can put two visits at one time without the permission `scheduling.overbook`. Recommended: accept | M12-06a, **open** | An exception to proof A8, criterion 3. Only when a lost visit comes back and its time was given away meanwhile: both visits are real, so it is kept, marked and listed |
+| 12 | Two acceptance criteria of M12-06a have other words than planned. Recommended: accept | M12-06a, **open** | The task entry shows the old and the new words and why |
+| 13 | The shell's **Lock** button does nothing yet (`apps/web/src/components/layout/sidebar.tsx`: an empty handler, waiting for the PIN decision). A visible button that does nothing can make staff think the screen is locked. Suggested: hide it until lock-and-switch exists | M12-25c (found in the UI review; not changed in that task) | Sign-out, tenant switch and an ended session do empty what a sheet holds (the pasted key included); only Lock does not exist |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -590,7 +593,7 @@ Found while building:
   send action stops without them (`no_location_locale`), at the time of the reminder. Only the whole real way (K) showed it. A Location a load
   brings now starts with the pack of its country, like a new Location; settings that are there stay. Nothing in the product changes these settings today, so nothing is
   lost. The step also asks the send action's own question: a Location without settings puts its visits on the call list (`no_location_settings`).
-  M12-06a, when it exports these settings: its load must win over the pack.
+  Since M12-06a the export holds these settings, and the clinic's own win over the pack.
 - **A gap in the opening, made by this task and closed in it.** The opening looks in one transaction and writes in a second. In a clinic where nothing was
   loaded the first left no row, so a waiting load or read of Unite could run in between. Every opening now leaves one (`tenant.reopening`,
   or `tenant.move_target_opening`), so an ordinary end of maintenance has two audit rows.
@@ -871,14 +874,75 @@ Known limit: a file that an export run is still writing when the clean-up looks 
 clinic is deleted. No list names it, and nobody can download it.
 
 ## M12-06a Export and restore 4: booking details, settings, access history
-Status: todo · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023
+Status: done 2026-12-23 (Claude Code; branch `m12-06a-export-booking-settings-access`; isolation audit: safe to merge; independent review: ready) · Depends on: M12-05 · Migration: no · Decisions: PADR-030, 031, 023
 Steps: sources and sinks for `booking_details` and `settings`; `access_history` is exported and never loaded (a new reason in the
 restore report). Sign-in and network rules of a live tenant are never overwritten.
-- [ ] After a move the doctor, room, opening hours and rules of every booking are equal, and no double booking appears.
-- [ ] An export with an open emergency grant, an approved operator request and an operator location gives no access after a restore
-  or move: the grant, the operator and the location are refused.
-- [ ] A restore in place does not loosen the live sign-in policy or IP list.
+Tests: B = `test/restore-booking-settings.test.ts` (real export, load, booking commands and HTTP), S = `test/restore-stopped.test.ts` (stops at every type).
+- [x] After a move the doctor, room, opening hours and rules of every booking are equal, and there is no double booking that nobody was told of.
+  (B "a move: the doctor, room, slot", "in place: a visit whose time was given away", "a load that stopped right after the visits"; S)
+- [x] An export with an open emergency grant, an approved operator request and an operator location gives no access after a restore or move: the grant and
+  the operator are refused, and loading never lets an operator in from more places than the live clinic allows. (B "the access history opens nothing")
+- [x] A restore in place does not loosen the live sign-in policy or IP list. (B "sign-in rule and IP list in place")
+- [x] What the clinic changed after the export stays: hours, a deleted view, a newer parameter. (B "hours and choices", "a parameter, a saved view")
 Reviewers: isolation-auditor.
+
+**Two criteria have other words than in the plan.** The coordinator's choice, not the owner's. Both are on the owner's list (`docs/status/PROJECT_STATUS.md`).
+- First criterion. Old: "... are equal, and no double booking appears." New: "... and there is no double booking that nobody was told of." Why: when a lost visit comes back
+  and its time was given to another patient meanwhile, both visits are real. The choice is to drop one in silence or to keep both, mark it and list it. A move into an
+  empty clinic makes none.
+- Second criterion. Old: "... gives no access after a restore or move: the grant, the operator and the location are refused." New: "the grant and the operator are refused, and
+  loading never lets an operator in from more places than the live clinic allows." Why: the list of places is a limit, not a permission. An empty list means "from
+  anywhere", so refusing to load it would open the clinic wider. A place gives nobody access: from a place on the list an operator can only ask, and is not in until the
+  clinic says yes. (B "a move: no grant, no request and no operator comes along")
+
+**Gap in older exports:** exports of format 1 to 4 hold no `resource_type`. A move from one drops every doctor or chair that has a type, and its visits
+have no doctor and no slot, so their time looks free. Two CHECK lines name them: `resource_type_missing` (each doctor or chair that is not here) and `visit_without_slot`
+(each coming visit). The runbook says what to do. (B "an export of format 4": a move, and a restore in place)
+
+Choices of the coordinator (not of the owner; all reversible):
+- The list of places operators may ask from is loaded like the IP list: only into a clinic that has none and did not empty it on purpose.
+- The note of an emergency grant is not exported. It is its own group in `NOT_EXPORTED` (`emergency_access_notes`), so a deletion asks. On the owner's list.
+- A lost visit whose time was given away meanwhile is kept, marked overbooked (`restored_slot_taken`) and listed on every run. A visit is never dropped in silence.
+- Saved views: in place yes, in a move no (a view needs an owner, and the old staff are not there). The report says so.
+
+How it works:
+- Export format 5. A link and its slot are written in the transaction of their visit. One that was lost alone comes back only when the visit has the same
+  version as in the export; a coming visit without it is listed (`booking_slot_not_restored`).
+- `bookable_resources` is read before `resource_types`. No screen or command removes a type today; if one were gone by then, its doctor is listed (`resource_type_missing`).
+- The files are read one after the other, not at one moment. `visit_resources` and `visit_slots` are read after `bookings`. A visit moved in between
+  then has a slot at another time; the load lists it with the same code.
+- Hours, breaks, days off, closures, rules and service choices come back only when their doctor, room, service or Location was not changed since the
+  export (by audit id, no clock). Otherwise `schedule_changed_since`.
+- An empty IP list means "from anywhere". So nothing is added to a list that is not empty. A lost list comes back without the entries the clinic took off after the export: a closed
+  branch must not get in again (the newest audit row about an entry decides). Only when that would leave it empty although the clinic did not empty it, all entries come back and are
+  listed (`ip_list_removed_back`). It stays empty when the newest audit row says that it was emptied; the operator then reads that it is EMPTY. Entries added after the
+  export are listed by id (the audit log holds no address). The same for the places operators may ask from. (isolation audit; B "a list that was changed after the export")
+- A list or sign-in rule that is not here and that the export does not hold is named (`ip_list_lost`, `operator_locations_lost`, `sign_in_policy_lost`), and so is a rule older than
+  the clinic's last choice (`sign_in_policy_older`). The loader asks these three types once also when the export has no row of them. In a move it also reads what the old
+  clinic's audit log says after the export; for an export of format 1 to 4 it reads the export's own audit entries. (isolation audit and independent review; B "a list made after an
+  export that held none", "made after an export that held none: no line while", "a sign-in rule chosen after the export", "an export with an older sign-in rule",
+  "a move: the sign-in rule and the lists it does not hold")
+- A Location's own language, holidays and business hours win over the pack of its country that a load gives a Location without settings (M12-02c): the pack is written only when the
+  export does not hold the clinic's own row, so for exports of format 1 to 4. (B "a Location's own language, holidays and hours")
+- A business parameter: a version above the live highest is written only when no person chose the live one after the export, and only
+  when its value is inside the limits of today (`assertInBounds`); what is outside, or has a key no code knows, is listed. (B "a parameter value outside the limits")
+- New text fields: a new clinic starts with "health data". A move keeps that and says when the old clinic had chosen otherwise. (B "a move into a clinic whose new text fields")
+- The reason text of a slot comes back as `erased` when everybody of the visit was erased.
+
+Measured with `tools/dev/measure-restore.ts 22700` (one busy machine; 22,700 threads and visits, about 499,000 rows; Node's heap limited to 2 GB): move 97
+seconds, the same move again 25 seconds, 1.2 GB at the peak. A visit now counts two rows more towards the limit of 500,000. The limit stays.
+A clinic that is mostly visits (`tools/dev/measure-restore.ts 1000 ascii 160 60`: 60,000 visits of 20 doctors, about 317,000 rows): the first try stopped with `waited_too_long`. The rebuild of
+"who treats whom" read all visits of a doctor for every patient of that doctor, which no load had to do before it brought the doctors of the visits. It now reads each visit once
+(`src/platform/relationship/index.ts`; the change after a single visit works as before; `test/service-relationship.test.ts` "a full rebuild reads each visit" counts the rows read). After that: move 65 seconds, the same move again 13 seconds, 0.8 GB at the peak.
+
+`test/restore-stopped.test.ts` still stops at every type, at its start and inside its second batch. The run after a stop loads all types of the same stage again, while the later
+types of that stage are missing. It leaves out the types of the stages before, because the time grew with the square of the number of types. The first run of each stage and the
+last two take every type. Every type of this task is also stopped inside its second batch, except `field_settings` and
+`sign_in_policy` (one row for each clinic); the test names them (`ONE_BATCH`). Many older types have one or two rows in the test clinic and are stopped at only, as before. After a stop inside a second batch the finished types are compared too, not only the type
+that was stopped, and after every stop no visit is without its slot. `bookable_resources` is stopped inside its second batch too. The two tests: 26 and 27 seconds on a calm Mac, 68 and 29 on a busy one; the limit is 180.
+
+Known limits: what happened to a list or a sign-in rule after the export is known from the audit log only; when that was lost too, no line can come (the runbook says so). The calendar does not show the mark of a visit whose time was taken; only the CHECK list and `GET /v1/reports/overbooking` do. If the other
+visit is cancelled, the time is offered again. Such a visit cannot be moved, only cancelled and booked again. M12-02c gives it no reminder and puts it on its call list.
 
 ## M12-06b Export and restore 5: connected systems and money
 Status: todo · Depends on: M12-06a · Migration: no · Decisions: PADR-030, 031, 046, 047
@@ -893,6 +957,8 @@ stops a reminder for an appointment that is gone in Unite. Closing them on load 
   no Unite write call is made, the poll of the Location runs, and a person sees every write that was open.
 - [ ] An open "missing" item is still open after the restore and still holds the reminder.
 - [ ] A moved clinic makes no call to Unite, Gallabox or Meta until a person connects it again.
+- [ ] After a move a Location that Unite ran is closed for our own bookings until Unite is connected again or a person decides otherwise. M12-02c builds the
+  gate; this task only checks that it holds. (criterion added by the coordinator in M12-06a)
 - [ ] A restore in place never overwrites a live month close.
 - [ ] No secret, secret reference or key is in any export file (a scan test over all sources).
 - [ ] `NOT_EXPORTED` is empty, or each line left has a written reason; the offboarding question asks only about those.
@@ -1660,7 +1726,7 @@ Built: the register sheet from the branch `m12-25b-full-form` (name, purpose, th
 - [x] An administrator registers a client with a public key and sees its client id; a private key in any form is refused before it is sent and the field is cleared. (browser tests 1, 2 and 5, unit `checkKey`)
 - [x] The role is given for the whole clinic or single Locations, and what it allows is shown first; "New key" and "Change roles" work with their warnings. (browser tests 1 to 5)
 - [x] All JS stays within the bundle limit (the owner raised it to 570 kB on 2026-12-23; 566.04 kB).
-Fix round after the UI review (2026-12-23): B1 a pasted private key is found in every form (any `BEGIN ... PRIVATE KEY` label, OpenSSH, PuTTY, private members at any depth and in lists, text that is not valid JSON, a private key beside a public one), the field is cleared and only the public members of the key type are sent; a public key in PEM form gets its own text. S1 "Change roles" opens after a fresh read, reads again right before saving and sends nothing when the roles are not what the rows started from ("Someone changed this client's roles. These are the current ones."). **Small gap left on purpose:** between that last read and the save another administrator can still change the roles, because `PUT .../grants` replaces the complete set and has no version. **Backend follow-up (not done): an ETag and `If-Match` on the roles of a client.** S2 words for `admin_role`, `client_disabled`, `same_key` come through as field errors. S3 a client registered while roles could not be read says it has no role yet and can do nothing; only a 403 on the roles means "you cannot give a role", any other error shows a retry and registers nothing; after an answer that never came the fields are locked so a retry is the same request and the sheet says to look at the list first. S4 the disable text and `getting-started.md` no longer send people to the operator. Polish: same words for role and place in both sheets, no default place, "Register a key" for an active client without a key, the "not allowed to give rights" text only on a change of roles. Lock is a stub in the shell today (an empty handler: owner item 10, hide it until lock-and-switch exists); sign-out, tenant switch and an ended session empty the pasted key text. Round two of the review: more spellings of a private-key block (spaces, SSH2, an END line alone), only the required public members of a fixed size are sent (no `kid`, `alg`, `use`), no crash on absurd nesting, the "roles changed meanwhile" note is read out at once, the locked fields are read-only and say so, and a backend test shows that an active client without a key gets its first key from the API.
+Fix round after the UI review (2026-12-23): B1 a pasted private key is found in every form (any `BEGIN ... PRIVATE KEY` label, OpenSSH, PuTTY, private members at any depth and in lists, text that is not valid JSON, a private key beside a public one), the field is cleared and only the public members of the key type are sent; a public key in PEM form gets its own text. S1 "Change roles" opens after a fresh read, reads again right before saving and sends nothing when the roles are not what the rows started from ("Someone changed this client's roles. These are the current ones."). **Small gap left on purpose:** between that last read and the save another administrator can still change the roles, because `PUT .../grants` replaces the complete set and has no version. **Backend follow-up (not done): an ETag and `If-Match` on the roles of a client.** S2 words for `admin_role`, `client_disabled`, `same_key` come through as field errors. S3 a client registered while roles could not be read says it has no role yet and can do nothing; only a 403 on the roles means "you cannot give a role", any other error shows a retry and registers nothing; after an answer that never came the fields are locked so a retry is the same request and the sheet says to look at the list first. S4 the disable text and `getting-started.md` no longer send people to the operator. Polish: same words for role and place in both sheets, no default place, "Register a key" for an active client without a key, the "not allowed to give rights" text only on a change of roles. Lock is a stub in the shell today (an empty handler: owner item 13, hide it until lock-and-switch exists); sign-out, tenant switch and an ended session empty the pasted key text. Round two of the review: more spellings of a private-key block (spaces, SSH2, an END line alone), only the required public members of a fixed size are sent (no `kid`, `alg`, `use`), no crash on absurd nesting, the "roles changed meanwhile" note is read out at once, the locked fields are read-only and say so, and a backend test shows that an active client without a key gets its first key from the API.
 Tests: unit `clients-rules.test.ts` (27); `tests/settings-clients.spec.ts` (10 browser tests, the most the screen may have; run once alone for this file: 10 passed, the suite waits for the milestone close).
 Reviewers: ui-reviewer.
 

@@ -31,7 +31,7 @@ import { STARTER_PREFIX } from '../src/platform/automation/starters.ts';
 import { createBooking } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
-import { type ExportManifest, requestExport } from '../src/platform/export/index.ts';
+import { EXPORT_FORMAT_VERSION, type ExportManifest, requestExport } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -510,7 +510,7 @@ describe('a move', () => {
     for (const [table, without] of Object.entries(EQUAL))
       expect(await rowsOf(table, to, without), table).toEqual(await rowsOf(table, w.tenantId, without));
     const manifest = await manifestOf(exportId);
-    expect(manifest.format_version).toBe(4);
+    expect(manifest.format_version).toBe(EXPORT_FORMAT_VERSION);
     for (const e of NEW_ENTITIES.filter((x) => x !== 'whatsapp_templates')) {
       expect(report.perEntity[e], e).toBe(manifest.files.find((f) => f.entity === e)?.rows);
       expect(report.missingReferences[e], e).toBe(0);
@@ -899,7 +899,7 @@ describe('an export of format 1', () => {
     await enter(w.tenantId);
     const to = await target();
     await resign(w.tenantId, exportId, (m) => {
-      m.format_version = 5;
+      m.format_version = EXPORT_FORMAT_VERSION + 1;
     });
     await expect(move(w, exportId, to)).rejects.toMatchObject({ code: 'export_mismatch' });
     await resign(w.tenantId, exportId, (m) => {

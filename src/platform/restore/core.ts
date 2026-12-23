@@ -199,6 +199,17 @@ export interface LoadCtx {
   now: Date;
   /** the run's correlation id, for the audit rows a sink writes */
   correlationId: string;
+  /** a move only: what the sink's `readSource` found in the old clinic */
+  sourceChanges?: readonly AuditChange[];
+}
+
+/** One audit row about a setting (see changed-since.ts). */
+export interface AuditChange {
+  id: string;
+  at: Date;
+  action: string;
+  entityId: string | null;
+  data: Record<string, unknown>;
 }
 
 /**
@@ -272,6 +283,13 @@ export interface RestoreSink {
    * there calls `stillAllowed` right before, and `lock` first inside the writing transaction.
    */
   before?(db: Database, c: BeforeCtx): Promise<void>;
+  /** M12-06a: `load` is called once also when the export has no row, because a setting that is missing then must be named */
+  evenWithoutRows?: boolean;
+  /**
+   * M12-06a, a move only: the changes the OLD clinic made after the export; `load` gets them as `ctx.sourceChanges`. Read before
+   * the first batch, in a transaction of the source.
+   */
+  readSource?(tx: TenantTx, exportRows: LoadCtx['exportRows']): Promise<readonly AuditChange[]>;
   /** inserts the rows (already filtered for erased ids) in the caller's tenant transaction */
   load(tx: TenantTx, rows: readonly Record<string, unknown>[], ctx: LoadCtx): Promise<LoadResult>;
 }
@@ -289,7 +307,7 @@ export interface Requirement {
 }
 
 /** Entity types with feed entries that are set-up, not records: an empty new clinic may already have them. */
-const SET_UP_FEEDS: readonly FeedEntityType[] = ['booking_service', 'bookable_resource'];
+const SET_UP_FEEDS: readonly FeedEntityType[] = ['booking_service', 'bookable_resource', 'resource_type'];
 
 /** The sink of one exported entity type, from its export source (table, columns and key as exported). */
 export function tableSink(
@@ -382,10 +400,15 @@ export function tableSink(
     : sql`null::jsonb`;
   const into = opts.onlyInto;
   /** whether the target holds a row with the key of `ok` (as it was when the statement began) */
-  const isHere = sql<boolean>`exists (select 1 from ${sql.table(table)} h where ${sql.join(
-    key.map((k) => sql`${sql.ref(`h.${k.column}`)} = ${sql.ref(`ok.${k.column}`)}`),
-    sql` and `,
-  )})`;
+  const isHere = sql<boolean>`exists (select 1 from ${sql.table(table)} h where ${
+    // no key: one row per tenant
+    key.length === 0
+      ? sql`true`
+      : sql.join(
+          key.map((k) => sql`${sql.ref(`h.${k.column}`)} = ${sql.ref(`ok.${k.column}`)}`),
+          sql` and `,
+        )
+  })`;
   // only the allow-listed columns of each row; tenant_id is never among them (tableSource refuses it)
   const pick = (rows: readonly Record<string, unknown>[], move: boolean): string => {
     const cleared = new Set(move ? clearOnMove : []);
@@ -580,5 +603,6 @@ export interface RebuildCtx {
  *  - `invite_again`: people. A Membership's identity link never leaves (the export), so it cannot be written back; on a
  *    move the role assignments and service clients of the source's people stay behind too. People are invited again.
  *  - `reconnect`: connections whose secrets never leave (WhatsApp connections; service client keys). Connected again.
+ *  - `history_only` (M12-06a): who was let in once. Kept in the export for the clinic; loading it could let somebody in again.
  */
-export type NotRestoredReason = 'invite_again' | 'reconnect';
+export type NotRestoredReason = 'invite_again' | 'reconnect' | 'history_only';
