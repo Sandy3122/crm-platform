@@ -911,7 +911,7 @@ function Result({ delivery }: { delivery: Delivery }) {
   return (
     <div className="flex max-w-60 flex-col gap-1 whitespace-normal">
       <span className="inline-flex flex-wrap items-center gap-2">
-        <Badge variant={STATE_VARIANT[delivery.state] ?? 'secondary'}>
+        <Badge variant={STATE_VARIANT[delivery.state] ?? 'secondary'} className="whitespace-nowrap">
           {deliveryStateWord(delivery.state)}
         </Badge>
         {delivery.last_status === null ? null : (
