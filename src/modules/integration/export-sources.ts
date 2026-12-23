@@ -19,7 +19,7 @@ import {
 } from '../../platform/restore/index.ts';
 import { noteWasOnUnite } from '../../platform/tenancy/unite-locations.ts';
 import { openAttention } from './attention.ts';
-import type { MovedUniteConnection } from './moved-connection.ts';
+import { type MovedUniteConnection, unlinkedSince } from './moved-connection.ts';
 
 type Row = Record<string, unknown>;
 
@@ -120,12 +120,13 @@ const src = (entity: string) => sourceOf(integrationExportSources, entity);
 /**
  * After a restore in place: the connections and Locations of the export that are lost here, to be made again under their old ids
  * (`connect-unite`). A Location whose row is still here was unbound by the clinic, and one that is served by another connection
- * now stays there.
+ * now stays there. `replaced`: a lost connection none of whose Locations is waiting for it any more: made again it would serve nothing.
  */
 export async function uniteConnectionsLost(
   tx: TenantTx,
   exportRows: ReadonlyMap<string, readonly Row[]>,
-): Promise<MovedUniteConnection[]> {
+  now: Date,
+): Promise<{ lost: MovedUniteConnection[]; replaced: string[] }> {
   const here = await connectionsHere(tx);
   const bound = await tx.db
     .selectFrom('platform.location_booking_connection')
@@ -135,15 +136,26 @@ export async function uniteConnectionsLost(
   const servedBy = new Map(
     bound.flatMap((b) => (b.state === 'active' ? [[b.location_id, b.unite_connection_id] as const] : [])),
   );
-  const lost = (exportRows.get(LOCATIONS) ?? []).filter((l) => {
+  const active = (exportRows.get(LOCATIONS) ?? []).filter((l) => l.state === 'active');
+  const waiting = active.filter((l) => {
     const now = servedBy.get(String(l.location_id));
-    return (
-      l.state === 'active' &&
-      (now === undefined ? !ids.has(String(l.id)) : now === l.unite_connection_id && !ids.has(String(l.id)))
-    );
+    return now === undefined
+      ? !ids.has(String(l.id))
+      : now === l.unite_connection_id && !ids.has(String(l.id));
   });
-  return (exportRows.get(CONNECTIONS) ?? []).flatMap((c) => {
-    const bindings = lost.flatMap((l) =>
+  const recent = new Set<unknown>(
+    (
+      await tx.db
+        .selectFrom('platform.booking')
+        .select('id')
+        .where('ends_at', '>', unlinkedSince(now))
+        .execute()
+    ).map((b) => b.id),
+  );
+  const links = (exportRows.get('booking_external_links') ?? []).filter((l) => recent.has(l.booking_id));
+  const replaced: string[] = [];
+  const lost = (exportRows.get(CONNECTIONS) ?? []).flatMap((c): MovedUniteConnection[] => {
+    const bindings = waiting.flatMap((l) =>
       l.unite_connection_id === c.id && typeof l.external_clinic_id === 'string'
         ? [
             {
@@ -154,7 +166,13 @@ export async function uniteConnectionsLost(
           ]
         : [],
     );
-    if (bindings.length === 0 && (here.has(c.id) || c.state !== 'active')) return [];
+    if (bindings.length === 0) {
+      if (here.has(c.id) || c.state !== 'active') return [];
+      if (active.some((l) => l.unite_connection_id === c.id)) {
+        replaced.push(String(c.id));
+        return [];
+      }
+    }
     return [
       {
         id: String(c.id),
@@ -169,9 +187,15 @@ export async function uniteConnectionsLost(
           days: c.sync_days as number[],
         },
         bindings,
+        links: links.flatMap((l) =>
+          l.unite_connection_id === c.id
+            ? [{ booking_id: String(l.booking_id), appointment_id: String(l.appointment_id) }]
+            : [],
+        ),
       },
     ];
   });
+  return { lost, replaced };
 }
 const CONNECTION = { column: 'unite_connection_id', table: 'platform.unite_connection' };
 const BOOKING = { column: 'booking_id', table: 'platform.booking' };
@@ -288,6 +312,7 @@ const SETTLED = 'restored_open';
 
 const writeWriter = tableSink(src(WRITES), {
   stage: 4,
+  // only the id can collide: one open change for each visit is a rule for open ones, and nothing is loaded as open
   skipAnyConflict: true,
   requires: [CONNECTION, BOOKING],
   erasedVia: OF_THE_VISIT,

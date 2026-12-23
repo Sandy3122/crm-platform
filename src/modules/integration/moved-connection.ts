@@ -2,7 +2,7 @@
 // sync times of the old one, because the links between visits and Unite name the connection by its id. Operator only
 // (tools/ops/move-connections.ts); the routes never choose an id. The credential is a new secret of the new tenant.
 import { audit } from '../../platform/audit/index.ts';
-import type { TenantTx } from '../../platform/db/index.ts';
+import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { activeBindingsOf, bindLocation, type IntegrationCtx } from './connections.ts';
@@ -16,10 +16,15 @@ export interface MovedUniteConnection {
   fallbackServiceId: string | null;
   sync: { mode: 'continuous' | 'scheduled' | 'manual'; times: string[]; days: number[] };
   bindings: { locationId: string; clinicId: string; financeClinicId: string | null }[];
+  /** its visits that Unite would still list, with their appointments: each must be tied here before a Location is bound */
+  links: { booking_id: string; appointment_id: string }[];
 }
 
+/** Unite is read 30 days back (windows.ts), by the days of the Location: one more, so none is missed. */
+export const unlinkedSince = (now: Date): Date => new Date(now.getTime() - 32 * 86_400_000);
+
 /** Every Unite connection of the old clinic with its bound Locations, never its credential reference. */
-export async function uniteConnectionsToMove(tx: TenantTx): Promise<MovedUniteConnection[]> {
+export async function uniteConnectionsToMove(tx: TenantTx, now: Date): Promise<MovedUniteConnection[]> {
   const rows = await tx.db
     .selectFrom('platform.unite_connection')
     .select([
@@ -56,6 +61,13 @@ export async function uniteConnectionsToMove(tx: TenantTx): Promise<MovedUniteCo
               },
             ],
       ),
+      links: await tx.db
+        .selectFrom('platform.booking_external_link as l')
+        .innerJoin('platform.booking as b', 'b.id', 'l.booking_id')
+        .select(['l.booking_id', 'l.appointment_id'])
+        .where('l.unite_connection_id', '=', r.id)
+        .where('b.ends_at', '>', unlinkedSince(now))
+        .execute(),
     });
   return out;
 }
@@ -74,13 +86,12 @@ export async function createMovedConnection(
       .executeTakeFirst();
     if (!service) return false;
   }
-  const named = await c.tx.db
-    .selectFrom('platform.unite_connection')
-    .select('id')
-    .where('name', '=', m.name)
-    .executeTakeFirst();
   // one that was made by hand since the loss keeps the name; the clinic can rename both later
-  const name = named ? `${m.name.slice(0, 80)} (${m.id.slice(-6)})` : m.name;
+  const taken = new Set(
+    (await c.tx.db.selectFrom('platform.unite_connection').select('name').execute()).map((r) => r.name),
+  );
+  let name = m.name;
+  for (let n = 2; taken.has(name); n++) name = `${m.name.slice(0, 80)} (${n})`;
   const row = await c.tx.db
     .insertInto('platform.unite_connection')
     .values({
@@ -125,13 +136,39 @@ export type MovedBinding =
   | 'clinic_taken';
 
 /**
+ * A visit of this Location is here without the link it had. Not counted, because the load never brings that link and Unite never brings
+ * the visit twice: a visit of an erased person (the sync leaves them out), and an appointment that is tied to another visit here.
+ */
+async function untied(
+  tx: TenantTx,
+  connectionId: string,
+  locationId: string,
+  links: MovedUniteConnection['links'],
+): Promise<boolean> {
+  if (links.length === 0) return false;
+  const r = await sql`
+    select 1 from jsonb_to_recordset(${JSON.stringify(links)}::jsonb) as x(booking_id uuid, appointment_id text)
+      join platform.booking k on k.id = x.booking_id and k.location_id = ${locationId}
+     where not exists (select 1 from platform.booking_external_link l
+                        where l.unite_connection_id = ${connectionId}
+                          and (l.booking_id = x.booking_id or l.appointment_id = x.appointment_id))
+       and exists (select 1 from platform.booking_attendee a where a.booking_id = k.id)
+       and not exists (select 1 from platform.booking_attendee a join contact.contact p on p.id = a.contact_id
+                        where a.booking_id = k.id and p.status = 'erased')
+     limit 1`.execute(tx.db);
+  return r.rows.length > 0;
+}
+
+/**
  * Binds one Location as it was bound in the old clinic. `live_bookings_exist`: its visits are here without their links to Unite,
- * so binding it now would load every one of them a second time. The same move or restore, run again, loads the links.
+ * so binding it now would load every one of them a second time, the visits of the last 30 days too. The same move or restore, run
+ * again, loads the links.
  */
 export async function bindMovedLocation(
   c: IntegrationCtx,
   connectionId: string,
   b: MovedUniteConnection['bindings'][number],
+  links: MovedUniteConnection['links'],
 ): Promise<MovedBinding> {
   const location = await c.tx.db
     .selectFrom('platform.location')
@@ -148,6 +185,7 @@ export async function bindMovedLocation(
     .executeTakeFirstOrThrow();
   if ((await activeBindingsOf(c.tx, connectionId)).some((x) => x.location_id === b.locationId))
     return 'already_bound';
+  if (await untied(c.tx, connectionId, b.locationId, links)) return 'live_bookings_exist';
   try {
     await bindLocation(c, connectionId, {
       locationId: b.locationId,
