@@ -27,12 +27,14 @@ npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> 
 4. `move-connections connect-unite` (2c, step 1), then `read-unite` (2b).
 5. `prepare-keys`, then outside clinic hours `release-connections` and at once `connect-target` (2c, steps 2 to 4). From the release on there are **48 hours** to open.
 6. Somebody looks for the messages of the gap; `confirm-gap` (2c, step 5).
-7. `set-up-reminders` (3), last of all before the opening. The clinic goes through its call list and the `CHECK` lists (2).
-8. `end-maintenance` of the new clinic: the dry run early, because it names the website entries and Meta leads that do not come by themselves (4).
-9. After the opening: wait one hour for the first lead sweep. Then check **every** Meta lead of that list, also those marked `COMES BY ITSELF`, and enter by hand what
+7. `end-maintenance` of the new clinic (4) as an early look, **without `--confirm`**. It is refused (`reminders_not_set_up`), and before that it names the website entries
+   and Meta leads that do not come by themselves. Before step 6 is done it does not print them: every lead would look as if it had to be typed in.
+8. `set-up-reminders` (3), last of all before the opening. The clinic goes through its call list and the `CHECK` lists (2).
+9. `end-maintenance` with `--confirm`, at once.
+10. After the opening: wait one hour for the first lead sweep. Then check **every** Meta lead of that list, also those marked `COMES BY ITSELF`, and enter by hand what
    is still missing (2, "Entries left behind"). Run
    `unite-changes` (2b). The clinic confirms its WhatsApp settings checklist again.
-10. When the clinic has confirmed its records: the offboarding of the old clinic (4).
+11. When the clinic has confirmed its records: the offboarding of the old clinic (4).
 
 ## 2. Load the export
 
@@ -292,10 +294,17 @@ What the step does by itself:
 - A reminder that was sent already, here or in the old clinic, is never sent again. Also not when it may have failed (`outcome_not_known`).
 - A reminder whose time is over is not sent late (`time_passed`). A later reminder of the same visit still goes out.
 - After a move it takes over the opt-outs the old clinic recorded after the export. One whose number is not in the new clinic is printed by id: enter it by hand.
-- `changed_in_old_clinic`: the visit was cancelled, moved or changed there after the export. `only_in_old_clinic`: it was made there after the export and must be entered by hand.
+- After a move it compares each person with the old clinic, because a number can belong to somebody else by now. **Read these three before anybody calls:**
+  - `person_erased_in_old_clinic`: do **not** contact that person, and have them erased in the new clinic too, after the opening.
+  - `number_changed_in_old_clinic`: do not use the number that is in the new clinic. Look the new one up in the old clinic (it can still be read).
+  - `person_changed_in_old_clinic`: merged with another record, or put on hold or off hold. Look there first.
+- **Known limit:** a first name that was corrected in the old clinic after the export is not compared. The reminder goes to the right number and greets with the old name.
+- `switched_off_in_old_clinic`: the old clinic paused this automation or switched the message type off after the export. Ask whether it is still wanted.
+- A reminder that already waits ends when its visit goes on the call list, so nobody is told twice.
+- `changed_in_old_clinic`: the visit was cancelled, moved, given to another person or another Location there after the export. `only_in_old_clinic`: it was made there after the export and must be entered by hand.
 - `slot_taken`: another patient has that time by now. Call, **cancel the visit and book it again**; it cannot be moved.
-- `no_location_settings`: the Location has no time zone and language settings, so no message about a visit can go out. A load gives a Location the settings of its
-  country; this appears only for a country without a pack. Ask a developer before you open.
+- `no_location_settings`: the Location has no settings row (language, currency, holidays, business hours), so no message about a visit can go out. Its time zone does come
+  with the export. A load gives a Location the settings row of its country; this appears only for a country without a pack. Ask a developer before you open.
 - `no_reminder_workflow`: no active automation reminds this visit. Switch it on before you run the step, if the clinic wants it.
 
 Running it twice sets nothing up twice. If it stopped, nothing was written: run it again. After another load, another `read-unite` or a cancelled move it must
@@ -304,13 +313,14 @@ be run again; the opening says so. The list a load prints itself is only "every 
 ## 4. Reopen
 
 **After a move, first finish section 2c.** The new tenant is refused (`connections_not_released`) until `release-connections` was run, also when the old clinic had
-no number and no Page. The first opening then asks about these things. A clinic restored in place, or whose move was cancelled, is asked only the two in the middle. Later maintenance asks none of them.
+no number and no Page. The first opening then asks about these things. A clinic restored in place, or whose move was cancelled, is asked only about `location_not_on_unite` and `reminders_not_set_up`. Later maintenance asks none of them.
 
 | Refusal | What it is about | What you add |
 |---|---|---|
 | `given_up_still_connected` | a **WhatsApp number or Page** you gave up and the old clinic still has. Better: release it first (2c) | `--accept-left-behind <connection id>`, one for each |
 | `location_not_on_unite` | a **Location that Unite ran** and that is not connected to it now. Staff could book over visits made in Unite. Better: connect it (2c, step 1), then `read-unite` and step 3 | `--accept-not-on-unite <location id>`, one for each, only when the Location has left Unite for good |
 | `reminders_not_set_up` | the **reminders** of the coming visits are held (3) | nothing: run `set-up-reminders` |
+| `messages_since_reminders` | **WhatsApp messages** reached the old clinic after step 3. One can be a STOP or "I cannot come" | nothing: look at them, run `set-up-reminders` again, open at once |
 | `entries_left_behind` | **website entries and Meta leads** in the old clinic that nothing brings here (2, "Entries left behind") | `--accept-entries-left-behind`, once, without an id |
 
 Reopen only after the clinic has checked its records, has gone through the call list and every `CHECK` list (step 2), and a staff member signed off in the ticket:
@@ -321,7 +331,8 @@ npm run ops:tenant-lifecycle -- end-maintenance --tenant <id> --reason <code> --
 
 `end-maintenance` prints `CALL NOW` with every reminder whose time passed between step 3 and the opening. Those are not sent late: the clinic calls. So open soon after step 3.
 
-If the opening stopped half way, run it again. Until then nothing can be loaded or read any more (`opening_begun`).
+If the opening stopped half way, run it again. Until then nothing can be loaded or read any more (`opening_begun`). Messages that reached the old clinic meanwhile no longer
+stop it: they are printed as `CHECK NOW`.
 
 Search, custom field filters and reports are rebuilt by the worker after maintenance ends.
 

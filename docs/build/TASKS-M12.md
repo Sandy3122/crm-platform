@@ -540,7 +540,7 @@ Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.
   never set up and is on the call list.
   (R "every case of the table"; one kind of open item is tested, the step asks for any)
 - [x] A time that passes between this step and the reopening is not sent late; the reopen command prints those bookings.
-  (R "two reminders"; that the command prints them is not tested, only that the opening answers them)
+  (R "two reminders"; K: the command prints `CALL NOW`)
 - [x] No business event is written; only reminder workflows start (no confirmation, no review request).
   (R "each patient is reminded once")
 - [x] Reopening a move's target, or a restored tenant, is refused until this step has finished; a stopped run prints "reminders of
@@ -553,7 +553,7 @@ Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.
   not in the export before M12-04). A contact who refused reminders there (a WhatsApp opt-out for transactional messages) gets
   none and is on the call list. A STOP refuses marketing only (PADR-048): the reminder still goes, and the STOP is in the target
   before it may open, so no marketing message is sent.
-  (R "what happened in the old clinic after the export")
+  (R "what happened in the old clinic after the export", "a STOP after the export")
 - [x] In a move, a contact with a message the source received but did not process (`inbound.inbox`, not processed) is never set up
   and is on the call list: the message may be a STOP or a cancellation. One that cannot be tied to a contact is counted. The tool
   prints the number of such messages, and the target cannot be opened before that was printed and accepted by the operator.
@@ -582,7 +582,7 @@ Tests: R = `test/reminders-set-up.test.ts`, K = `test/reminders-set-up-cli.test.
 
 The points still open are pull request 2.
 Found while building:
-- **After a move no reminder would have been sent.** A Location's time zone and language settings (`platform.location_locale`) are not in the export, and the
+- **After a move no reminder would have been sent.** A Location's settings row (`platform.location_locale`: language, currency, holidays, business hours) is not in the export (its time zone is), and the
   send action stops without them (`no_location_locale`), at the time of the reminder. Only the whole real way (K) showed it. A Location a load
   brings now starts with the pack of its country, like a new Location; settings that are there stay. Nothing in the product changes these settings today, so nothing is
   lost. The step also asks the send action's own question: a Location without settings puts its visits on the call list (`no_location_settings`).
@@ -590,6 +590,18 @@ Found while building:
 - **A gap in the opening, made by this task and closed in it.** The opening looks in one transaction and writes in a second. In a clinic where nothing was
   loaded the first left no row, so a waiting load or read of Unite could run in between. Every opening now leaves one (`tenant.reopening`,
   or `tenant.move_target_opening`), so an ordinary end of maintenance has two audit rows.
+- **From the isolation audit and the independent review of part 1** (each with a test, in R unless named):
+  - The people of a visit are compared with the old clinic: erased, merged, on hold, another number (also another main number, or none), another person,
+    another Location. No automatic reminder; the call list says whom not to contact and which number not to use ("people changed in the old clinic").
+    A reminder switched off there after the export is not sent by itself either ("switched off").
+  - A waiting run that counts from an old visit time is ended and judged anew; one whose visit goes on the call list ends ("a reminder that waits").
+    Through the real Unite read the run follows the visit by itself: `test/restore-unite-read.test.ts`, "changed in Unite after the reminders were set up".
+  - The done row names the messages of the old clinic by id. A message that arrives there later refuses the opening (`messages_since_reminders`).
+  - What the opening's write can refuse is asked before its mark ("a move cancelled while its target is being opened").
+  - Belongs to M12-02f, not built here: a person erased in the old clinic after the export is still a record in the new one. Here they get no automatic reminder and
+    the call list says so; M12-02f checks for late erasures before the opening.
+  - Not compared, on purpose: the doctor and the service (no message names them), a corrected first name, the template and times of a workflow edited there.
+  - What K does not run as a command: `prepare-keys`, `release-connections` and `connect-target` call the provider; they run as functions against the local fake.
 - The row of a finished step is written by one function (`recordRemindersSetUp`), also for tests about something else.
 - Measured: 3,001 coming visits, 4.4 seconds; a second run 0.8 seconds.
 Reviewers: isolation-auditor, independent-reviewer.
