@@ -128,6 +128,7 @@ of a real person who wrote on WhatsApp is not complete.
 | 11 | A restore can put two visits at one time without the permission `scheduling.overbook`. Recommended: accept | M12-06a, **open** | An exception to proof A8, criterion 3. Only when a lost visit comes back and its time was given away meanwhile: both visits are real, so it is kept, marked and listed |
 | 12 | Two acceptance criteria of M12-06a have other words than planned. Recommended: accept | M12-06a, **open** | The task entry shows the old and the new words and why |
 | 13 | A visit first found in Unite after a restored clinic reopened: (a) when all its reminders wait, no item for staff; it stands only in the operator's list `unite-changes`; (b) an item for each such visit | M12-02c, part 2, **open**, blocks no task. Recommended: (a), built so | The patient gets the reminder but no confirmation message. (b) tells the clinic of each one, but after a restore that can be many items that need nothing |
+| 16 | May a person who was erased be entered again on purpose with `POST /v1/contacts`? Recommended: staff yes, because the person may come back as a new patient; a partner program is refused | M12-02f review, **open**, blocks no task | The route has no erasure check, in every clinic. Unite, lead ads and forms are checked. Not built: a refusal for programs changes what the API answers |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -669,7 +670,7 @@ Tests: E = `test/move-erasures.test.ts` (real export, move, erasure and commands
   same clinic. (Unite: U "a move: not done until the new tenant is connected"; leads: E "a lead, a message and an address of theirs are recognised".)
 - [ ] The same for an **import**: not proven. No import of people exists; one that is built must ask `isErasedValue`, as the lead intake does.
   **Open, in every clinic, not caused by moves:** `POST /v1/contacts` (staff and partner programs) has no erasure check, so an erased person can be entered again. Not
-  built here; item 15 of "Needs the owner's yes".
+  built here; item 16 of "Needs the owner's yes".
 - [x] A person who writes on **WhatsApp** after their erasure is a new person, in the old and in the new clinic alike: the inbox is told the same date of erasure in
   both. (E, the same test, asks the function the inbox uses; what the inbox does with it is `test/erasure-raw-messages.test.ts`.) **Narrowed:** the sentence said
   "or fills in a form". Forms and Meta leads of an erased person are refused in every clinic since M5; see the open points.
@@ -698,7 +699,8 @@ How it works:
   saw the missing erasure (found while testing; E "erased while the move runs a second time").
 - **An erasure that was running when the maintenance began:** M12-02d closes it, and goes to `main` before this task (read on its
   branch, 1a84041b). With it every request that writes takes the lifecycle lock before it reads the
-  mode, so the start of maintenance waits for it, and an erasure is committed before that or refused with 503. The API route is the only way to erase, and a moved-out clinic
+  mode, so the start of maintenance waits for it, and an erasure is committed before that or refused with 503. The API route is the only way to erase, the record of it is written in that request (its
+  later job only deletes), and a moved-out clinic
   cannot leave maintenance or be offboarded before the new one was opened. So the list of erasures of the old clinic stands still from the start of its maintenance until the
   opening. The checks at the end of the move, in `read-unite` and at the opening are a second net; their tests call the erasing function itself, past the API.
   **The test of this for the erasure route is written when M12-02d is in `main`.**
@@ -727,7 +729,9 @@ comment says (check `not valid` first, index `concurrently`) before it is commit
 Dependency: the plan said M12-02d. The build began on M12-02c part 1 instead, because it changes that part's commands and 02d was still being built; it is merged after M12-02d, whose
 lock is what makes the old clinic's list of erasures stand still.
 Reviews of 8b738ad2 (2026-12-23): migration COMMIT; isolation SAFE TO MERGE; independent READY AFTER FIXES (no defect in the code; the points are worked in above).
-@@RUNS@@
+Runs, one suite at a time. Head 8100d974: 27 suites, green but one test each in `restore` and `restore-workflows`, which gave the move no erasure key; tests corrected in 1f5de45f, then green with
+proof A5. On 1f5de45f 13 of 13 deliberate breaks of the code were caught; one of them is the old order (copy first, look after), with which the ordering test fails. This round, on the code of
+f3862619: `retention`, `unite-sync`, `unite-poll`, `lead-processing`, `erasure-raw-messages`, `move-erasures`, `restore-unite-read` green; the four new no-key tests failed on the code before it.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
@@ -1569,7 +1573,6 @@ A5 = `test/proofs/a5-change-feed.test.ts`. "New" = written or tightened by this 
 | 12 | A filter on an unreadable field is 403 | `inquiry-api` "filters by one dropdown field", `contact-search-api`, `saved-views-api` | covered |
 | 13 | Feed: slow transaction, restore and migration entries, no personal data, old cursor 410 | A5 "a slow transaction", "restore- and migration-origin entries", "entries carry no personal data", "M1-17: an expired cursor" | covered |
 | 14 | Webhook signature against the published examples | `webhook-signature` "reproduces the published v2a example", "v1 example", "is verified by standardwebhooks, both schemes, both keys" | covered |
-| 15 | May a person who was erased be entered again on purpose with `POST /v1/contacts`? Recommended: staff yes, because the person may come back as a new patient; a partner program is refused | M12-02f review, **open**, blocks no task | The route has no erasure check, in every clinic. Unite, lead ads and forms are checked. Not built: a refusal for programs changes what the API answers |
 | 15 | Webhook key rotation overlap on a real endpoint | `test/webhook-delivery.test.ts` "during a rotation with the old and the new key" (M12-13) | covered |
 | 16 | A repeated `webhook-id` is ignored by the reference receiver | M12-20 (the receiver does not exist yet) | open |
 | 17 | A token of tenant A never reads tenant B | A1 | new |
