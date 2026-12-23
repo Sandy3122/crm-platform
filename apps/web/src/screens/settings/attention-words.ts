@@ -127,8 +127,12 @@ export function itemTitle(item: Titled): string {
   return kindTitle(item.kind);
 }
 
-/** What the item says. After a restore nobody was told of the change, so a person has to. */
+/** What the item says. After a restore nobody was told of the change, so a person has to. A clash of two changes stays visible. */
 export function itemSays(item: Titled): string {
+  if (item.after_restore === 'conflict_new' || item.after_restore === 'conflict_changed') {
+    const found = item.after_restore === 'conflict_new' ? 'new' : 'changed';
+    return `${kindSays(item.kind)} ${itemSays({ ...item, after_restore: found })}`;
+  }
   const booking = bookingWord();
   if (item.after_restore === 'new')
     return t(

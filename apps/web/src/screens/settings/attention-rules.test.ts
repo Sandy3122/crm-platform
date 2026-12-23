@@ -125,6 +125,9 @@ describe('an item found after a restore', () => {
     const kind = 'operation_conflict' as const;
     expect(itemTitle({ kind, after_restore: 'new' })).not.toBe(kindTitle(kind));
     expect(itemSays({ kind, after_restore: 'changed' })).not.toBe(itemSays({ kind, after_restore: 'new' }));
+    const both = itemSays({ kind, after_restore: 'conflict_new' });
+    expect(both).toContain(kindSays(kind));
+    expect(both).toContain(itemSays({ kind, after_restore: 'new' }));
     for (const item of [{ kind }, { kind, after_restore: 'from_a_newer_server' }]) {
       expect(itemTitle(item)).toBe(kindTitle(kind));
       expect(itemSays(item)).toBe(kindSays(kind));
