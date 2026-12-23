@@ -516,6 +516,7 @@ describe('H4 and M5: a half-configured process', () => {
       clock,
       logger,
       secrets,
+      gallaboxBaseUrl: fake.baseUrl, // it also takes other due work: the reply queued above for the second number
     });
     expect(
       logs.some((l) => l.includes('messaging.config_incomplete') && l.includes('public_base_url_missing')),

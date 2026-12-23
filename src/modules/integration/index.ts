@@ -14,6 +14,13 @@ export { type FormSubmissionDeps, registerFormSubmissionRoute } from './form-sub
 export { type PublicFormDeps, registerPublicFormRoutes } from './hosted-form-public-route.ts';
 export { type MetaPageRouteDeps, registerMetaPageRoutes } from './meta-page-routes.ts';
 export {
+  bindMovedLocation,
+  createMovedConnection,
+  type MovedBinding,
+  type MovedUniteConnection,
+  uniteConnectionsToMove,
+} from './moved-connection.ts';
+export {
   FORMS_SUBMIT,
   INTEGRATIONS_MANAGE,
   INTEGRATIONS_VIEW,

@@ -561,8 +561,9 @@ const sendable = (t: {
     effectiveCategory: t.effective_category,
   }).allowed;
 
-async function applyTemplates(
-  deps: MessagingCheckDeps,
+/** Writes the provider's list into the registry of one connection. The template sync uses it, and the move (M12-02e). */
+export async function applyTemplates(
+  deps: Pick<MessagingCheckDeps, 'clock' | 'affectedBookings' | 'tasks'>,
   tx: TenantTx,
   connectionId: string,
   list: readonly ProviderTemplate[],

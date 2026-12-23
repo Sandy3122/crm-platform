@@ -1238,7 +1238,19 @@ Owner decisions recorded:
     the caller's Locations too, so a client limited to a Location learns one bit (somebody else has this number) about records it cannot see
     (`listContactPoints`, `src/modules/contact/commands.ts`). Owner: limits per plan (PADR-013, 022) are not built. Owner's yes wanted before the first
     partner: seven lines in `api/oasdiff-ignore.txt`, so that the contract may say `keys` can be empty (`docs/build/TASKS-M12.md`, item 6). Recommended: yes.
-116. **M12-25 done 2026-12-23 (branch `m12-25-partner-role-and-client-screen`, no migration; isolation audit and its re-check passed).** Split: the
+116. **M12-02e done 2026-12-23 (branch `m12-02e-release-connections`, no migration; isolation audit and independent review passed).** `npm run ops:move-connections` takes the WhatsApp
+    number and the Meta Page from the old clinic of a move and connects them, and Unite, in the new one, in five steps. Between the release and the
+    connection nobody receives what patients write; the new clinic opens only when an operator confirmed that somebody looked for
+    those messages, gave the number and the Page up by name, or the tool recorded that there was nothing to release. What the old clinic
+    still has then must be named once more (`--accept-left-behind`). The clinic's
+    template purposes come from the export. Not verified with Gallabox: whether it shows the messages of that time.
+    **Incident, for the owner to know:** the first runs of its tests very probably called the live Gallabox address, with synthetic keys and ids
+    only. The traffic was not captured. Since then no Node test process can reach anything but this machine and the test database
+    (`test/support/network-guard.ts`; details in the task entry).
+    **An older case, also for the owner:** since 2026-11-23 the test `test/m4-composition.test.ts` very probably sent a WhatsApp send request with made-up keys
+    and a made-up recipient to the live address of the provider on every full run. Nobody saw the answers. Fixed, and the guard blocks it now.
+    Needs nothing from the owner: three more tests get the local fake (follow-up M12-02e-F1 in the task file); none makes a call today.
+117. **M12-25 done 2026-12-23 (branch `m12-25-partner-role-and-client-screen`, no migration; isolation audit and its re-check passed).** Split: the
     screen is the new task M12-25b, and M12-20 waits for both. A clinic can give a partner's program the ready role "Partner program": it reads Contacts,
     Companies, Inquiries, conversations (never a message text) and the feed, keeps its own webhook endpoints and changes nothing. The coordinator's choices, not the
     owner's: no Deals and no tasks; a program is not given a role with sensitive, health or clinical fields, and such a field is not switched on for a role it holds (one given earlier stays until it is taken away); a person never gets this

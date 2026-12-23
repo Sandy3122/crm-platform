@@ -68,14 +68,14 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - **After a restore in place, WhatsApp templates that were put back are blocked until a template sync has run.** The export can be older than
   Meta's last decision. The sync runs by itself within about an hour after the reopening. Until the template list in the WhatsApp settings shows
   a new sync time and "approved", messages with that template do not go out: check it, and call patients whose reminder was due in that time.
-- After a move the clinic has **no WhatsApp templates** until its number is connected again. Then it sets the purpose of each template;
-  until that is done, messages with that template are not sent.
+- After a move the clinic has **no WhatsApp templates** until its number is connected again (section 2c). A template without a purpose sends
+  nothing until the clinic sets it.
 - **Messages and threads** come back as history: nothing is sent and the 24-hour WhatsApp window is closed after a move. More `CHECK` lists:
   - messages that were still waiting: they were NOT sent and will not be. The clinic tells the patient another way if it still matters;
   - messages with an unknown outcome: they may have arrived. Never sent again from here; ask the patient if it matters;
   - senders with a STOP in the export and none here: the STOP was kept. Nothing to do, unless the patient says they want messages again.
   Pictures and voice notes are not in an export: those messages come back without a text.
-- After a move the old WhatsApp number stays as a removed connection that only holds the history. Connect the number again as a new one. Whoever
+- After a move the old WhatsApp number stays as a removed connection that only holds the history. The number is connected again as a new one (section 2c). Whoever
   said STOP on the old number still gets no marketing.
 - **Received but not yet processed.** Every run prints how many messages and leads the clinic had received and not processed when the export was
   made. They are not in it, and one may be a STOP. A move refuses to load (`messages_waiting`) until you add `--accept-waiting-left-behind`.
@@ -119,8 +119,7 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
   call list of step 3, which was printed earlier and can still show the old times. The clinic checks each one and calls where needed.
 - `PATIENT MAY NOT KNOW` is printed for every visit where we have no proof that a message about this very cancellation left. Call these first.
 - `Skipped`: the clinic does not use Unite. `not connected`: its visits came from Unite, but it is not connected now:
-  the clinic compares its coming visits with Unite **by hand**. After a move (from M12-02e on), connect Unite in the new tenant, run the same move again (it
-  loads the links between visits and Unite), then run this command.
+  the clinic compares its coming visits with Unite **by hand**. After a move, first do step 1 of section 2c (connect Unite in the new tenant).
 - `NOT DONE` for a Location: nothing was changed there. Fix the reason it prints and run the command again. If it stays, reopen only
   when the clinic has compared **every** coming visit of that Location with Unite by hand. The command prints per Location what happens after
   the reopening: see "Reopened without a complete read" below.
@@ -154,6 +153,76 @@ after a restore"; a new visit has **no reminder** until M12-02c is built. If a L
 `unite.quiet_after_restore` comes: look at its connection. It works at any time and changes nothing. A Location that is switched off or not
 connected gets no sync at all: the clinic compares its visits by hand.
 
+## 2c. After a move: Unite, the WhatsApp number and the Meta Page (M12-02e)
+
+The new tenant is closed and has no staff yet, so an operator connects it with `npm run ops:move-connections`. Five steps, always with
+`--from <old id> --to <new id> --operator <you> --ticket <OPS-1234>`. Without `--confirm` a step only checks and prints. Every step can be run again.
+Exit code 3 means "not complete": do what the lines say and run it again. Run it where the API's settings are (secret store, public address, Meta app).
+
+**Keys** go in through standard input with `--keys`, from a pipe or a file, never as an argument; a terminal is refused, because it would show them.
+The header of `tools/ops/move-connections.ts` shows the format. If you used a file, delete it afterwards. The ids are those of the **old** clinic's
+connections; the dry run prints them.
+
+1. `connect-unite --keys --confirm`: makes the Unite connection in the new tenant. When it says `NOT bound: its visits are here without their
+   links`, run the **same move** again and then this step again. The keys are stored but **not checked**: Unite has no call that only checks them.
+   Then run `read-unite` (2b). If that says the credential was refused, run this step again with `--keys --new-keys`.
+2. `prepare-keys --keys --confirm`: stores and checks the WhatsApp keys and the Page token of the new tenant. The old clinic keeps everything.
+   Do this well before step 3.
+3. `release-connections --confirm`: takes the number and the Page from the old clinic. **The gap starts: nobody receives what patients write.** Do it
+   outside clinic hours, and only when you can do step 4 at once. It is refused while the new keys do not work.
+   **Run it also when the old clinic has no number and no Page:** it records that, and the new tenant cannot be opened without a record.
+   `--give-up <id>`: takes this one from the old clinic too and connects it **nowhere**. Its patients reach nobody by it from then on, so tell the clinic.
+4. `connect-target --confirm`, **at once**: connects them, gives the number to the same Locations and sets each template's purpose as it was in the
+   export. It prints when the gap began and ended, templates without a purpose, and leads that need a person.
+5. Somebody looks for the messages of the gap: in the Gallabox inbox of that number between the two times. **Each STOP and each cancellation is handled
+   by hand.** Write in the ticket who looked. Then `confirm-gap --confirm`.
+
+- The new tenant opens for the first time only when one of these is recorded: step 5 was done; everything was given up by name; or step 3 found nothing to release.
+  Otherwise: `connections_not_released` (nobody ran step 3) or `connection_gap_open`. This is a check in the program, not in the database: never open
+  a tenant by SQL. A tenant opened without step 3 could never get the number, which would stay with the closed old clinic until its deletion.
+- `given_up_still_connected`: something was given up, but the old clinic still has it. **Before the opening**, run step 3 again until it says released: once the
+  new tenant is open, nothing can be released any more. If that never works, or the number is on Meta Cloud, name each one at the opening:
+  `end-maintenance --accept-left-behind <id>`. It then stays with the closed old clinic until its offboarding, and nobody reads what arrives there.
+- **Open the new tenant within 48 hours of step 3.** The first sweep then brings the Meta leads of the gap. Later ones must be fetched from Meta by hand.
+  Leads the old clinic held that are not in the new tenant are listed by id when they do not come by themselves. The 48 hours count from the **opening**, so
+  `end-maintenance` counts again and prints the list: do its dry run early.
+- `another clinic had a Page until ...`: a third clinic of this platform had the Page during the gap. The first sweep brings only leads made after that time,
+  because the ones before may be the other clinic's. Get your clinic's leads of the gap from Meta by hand.
+  `a Page was last held by another clinic that is itself being moved`: the same, but the time is when this tenant connected the Page.
+- `... matches nothing` at `--accept-left-behind`: the id is mistyped, or that connection was released after all. Compare it with the ids of the refusal.
+- `maybe a person who was erased`: such a lead has no Inquiry in the old clinic any more. The first sweep can bring that person back until M12-02f
+  is built. Check the new leads after the opening and erase that person again.
+- `NOT released: the provider did not confirm`: the number is still the old clinic's here, but **it may already have lost its webhook, and then nobody
+  receives its messages**. Run step 3 again until it says released. If you cancel the move instead, the old clinic must connect it again (section 5).
+  `did not confirm` for a Page: it is released here, but Meta may still hold the subscription; remove the app from the Page at Meta if step 4 fails too.
+- `Refused (busy)`: another run is using the keys, or one stopped a moment ago. Wait two minutes.
+- `Refused (meta_cloud_number)`: this tool cannot release such a number. Give it up by name and the move goes on without it. The opening asks for it once more
+  (`--accept-left-behind <id>`): it stays with the closed old clinic until its offboarding, and nobody reads what arrives there.
+- The clinic confirms its WhatsApp settings checklist again after the opening. It is not copied.
+
+**When it goes wrong in the gap** (you are alone, at night). While the gap lasts nobody receives the patients' messages, so do not wait for an answer:
+decide by this list, write it in the ticket, and tell the clinic in the morning.
+
+1. *The new keys are refused, or the provider does not answer* (step 4). Wait ten minutes and run step 4 again. Refused again: do you have other keys, or a
+   person at the clinic who can make them now? Then `prepare-keys --keys` and step 4.
+2. *Still not, or no other keys.* Go on without this one: `connect-target --leave <id> --confirm`. The rest is connected. Then step 5, open the new
+   tenant (section 4), and the clinic's administrator connects the number or the Page in the settings when the keys are there. Until then the
+   clinic tells its patients to call. Choose this in most cases: the clinic can work, and only this one channel is missing.
+3. *`another tenant of this platform holds this number` (or Page).* Nothing you do here takes it back, and a cancel does not either: the old clinic could not
+   connect it. Do 2, and write a ticket for the owner with both tenant ids: somebody must find out who really owns the number.
+4. *Cancel the move* (section 5) only when the clinic cannot work in the new tenant at all, for example when its records are wrong there, and only while the new
+   tenant was never opened. The number does **not** come back by itself: run `release-connections --side target`, open the old clinic, and
+   its administrator connects the number and the Page again, with keys that work. With refused keys a cancel does not help.
+
+After more than 48 hours the leads of the gap must also be fetched from Meta by hand, whichever way you chose.
+
+**Not verified with the providers** (their public documents do not say it, or we could not test it):
+- That Gallabox shows the messages of the gap in its own inbox. If it does not, they are lost: the clinic tells its patients to call in that time,
+  and goes through its coming visits by hand.
+- That Gallabox does not send the messages of the gap later to the new address. If it does, they arrive as ordinary messages: nothing to do.
+- That a Page token still works after the old clinic was disconnected. If step 4 says `the token was refused`, make a new one, then `prepare-keys`.
+- How long Meta keeps leads for fetching. Do not wait: the 48 hours above are the platform's own limit.
+
 ## 3. The call list (patient safety: do not skip)
 
 The confirmed run prints a warning and a call list: **every** booking of the clinic that is still to come, by booking id
@@ -181,6 +250,10 @@ first.
 
 ## 4. Reopen
 
+**After a move, first finish section 2c.** The new tenant is refused (`connections_not_released`) until `release-connections` was run, also when the old clinic had
+no number and no Page. The dry run of the command below prints the leads that will not come by themselves. What was given up and the old clinic
+still has must be released before this, or be named here with `--accept-left-behind <id>`. Later maintenance of the same tenant asks none of this.
+
 Reopen only after the clinic has checked its records, has gone through the call list and every `CHECK` list (step 2), and a staff member signed off in the ticket:
 
 ```
@@ -205,6 +278,10 @@ npm run ops:restore-tenant -- cancel-move --from <old id> --to <new id> --operat
 - The old clinic stays in maintenance. **The reminders and unsent messages the move ended do not come back.** Until M12-02c
   is built, the clinic must check every coming visit by hand before you reopen it (step 4).
 - The command prints the ids of those visits. A dry run, and running it again, print the same list.
+- **If the number or the Page was already released (section 2c, step 3), the old clinic has none.** The same when a release was only started: a number that is
+  still shown may have lost its webhook and receive nothing. `cancel-move` says so. First free what the new tenant holds:
+  `npm run ops:move-connections -- release-connections --side target ...` (same `--from` and `--to`). Then open the old clinic, and its administrator
+  removes what is still shown there and connects the same number and Page again in the settings.
 - `wrong_way_round`: `--from` is always the old clinic, `--to` the new tenant. The command prints where both stand.
 - `cancel_unfinished`: a cancel stopped half way. Finish it with `cancel-move`; do not make a new tenant.
 - If the command stops half way, neither tenant can be opened. Run the same command again.

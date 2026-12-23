@@ -24,6 +24,9 @@ import { join } from 'node:path';
 import { SMTPServer, type SMTPServerOptions } from 'smtp-server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSmtpMailer, SmtpSendError } from '../src/platform/mail/index.ts';
+import { expectRefused } from './support/network-guard.ts';
+
+expectRefused('127.0.0.1'); // the test's own mail server asks a name server who its client is; the answer does not matter
 
 const USER = 'smtp-user-synthetic';
 // Made at run time: a synthetic value, never a literal in the repository (secret scanners).
