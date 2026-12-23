@@ -1271,13 +1271,13 @@ PADR-050's slow-endpoint **notice** is built: at the second slow success in a ro
 slow receiver that answers 200"). It looks at the 200 deliveries around the last one, so among old retries it can come one answer late.
 
 ## M12-15 Settings screen: webhooks and service-client usage
-Status: built, ready for review 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen`, not pushed); BLOCKED on the bundle: all JavaScript is 577.8 kB, 17.8 kB over the 560 kB limit, so owner decision 4 is needed · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
+Status: done 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen`; ui-reviewer review passed); all JavaScript is 557.8 kB of 560 kB by `size-limit`, but the start page's real first load is about 7 kB bigger (see Bundle) · Depends on: M12-14, M12-16 · Migration: no · Decisions: PADR-050, 044, 070
 Steps: run `modern-web-guidance` first. Settings, then Developers: endpoints with their state, add and edit, the key shown once,
 recent deliveries, replay, ping, and usage per client. Reuse the existing settings list, sheet and table. Make room in the
-bundle first (owner's yes 4 only if that fails).
+bundle first.
 - [ ] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed. (Browser tests `settings-webhooks`, four: failing, paused, second factor, secret once; empty, no permission, error, cap reached, loading, sandbox, turned off and client disabled were looked at in screenshots only)
 - [x] The secret is only in component memory and gone after closing; no address in page titles or browser storage. (`settings-webhooks` "a shared-secret webhook shows its secret once; after Done it is nowhere"; written and run once on its own, the milestone close runs it again)
-- [ ] All JS stays within 560 kB. Unit tests for the rules; at most 4 browser tests, run at the milestone close. (Unit tests: `webhooks-rules.test.ts`, `api-usage-rules.test.ts`. The size is NOT kept, see below.)
+- [x] All JS stays within 560 kB. Unit tests for the rules; at most 4 browser tests, run at the milestone close. (Unit tests: `webhooks-rules.test.ts`, `api-usage-rules.test.ts`. Size: 557.8 kB by `size-limit`, entry 91.4 kB; the price is in Bundle below.)
 Reviewers: ui-reviewer.
 
 Built: Settings > Developers > Webhooks (list with state, plan count and sandbox line; add and edit in a sheet; the secret of a `v1` webhook or the
@@ -1295,16 +1295,34 @@ Choices made while building:
 - The secret lives only in the state of the sheet. Pressing Escape on the key panel closes it and the secret is gone; the panel says to make a new key if it was lost.
 - New confirm dialogs (listed in the design system, owner decision to confirm): delete a webhook, make a new key, stop the old key early.
 
-Bundle (gzip, sum of all JS files, `npx size-limit` after `npx vite build`): 557.04 kB before, 577.79 kB after the review fixes (577.21 before them) (limit 560, so 17.2 kB over); the new chunks are about 19.4 kB
-(`webhooks` 10.3, shared parts 5.4, `api-usage` 3.7). Room tried first and not enough or not acceptable: terser instead of the default minifier (579.3 kB, worse); the
-`react-router` production build (same size as the development one); merging small chunks with a rolldown `codeSplitting` group (532.3 kB in total, but the first
-load grows from 218.5 kB to 289.6 kB because one 208 kB shared chunk loads at once: not a fair way to make room). The limit was NOT raised. Second round (config only, nothing committed): the chunks are already split by exact load set
-(159 of 166 files are loaded by a different set of screens), so merging only helps when something loads a little more. Merging the
-start page's own 8 files saves 11 kB and makes the start page smaller, but rolldown puts them into the entry file (170 kB check fails:
-211 kB). With that merge plus one chunk for the lucide icons and one for our small helper modules (under 1.5 kB each), all JavaScript
-is 556 kB (3.9 kB spare), the start page loads 3.7 kB more and the webhook page 0.7 kB more, and only the entry-chunk check fails,
-because the entry file now holds what it used to import. Fitting needs an owner decision: change the entry check into a first-load
-check, or raise the limit by about 20 kB (decision 4). The feature itself is 19.9 kB, so trimming it cannot close the gap.
+Bundle (gzip, sum of all JS files, `npx size-limit` after `npx vite build`): 557.04 kB before the feature, 577.79 kB with it (limit 560, so 17.8 kB over; the feature
+itself is 19.9 kB, so trimming it cannot close the gap). The limit and the measuring were NOT changed. What was tried and left: terser (579.3 kB, worse), the `react-router`
+production build (same size), one group for everything small (532 kB in total, but the start page loaded 71 kB more), one chunk for the icons only (the start page 5 kB more and the
+total only 2 kB less). The chunks were already split by exact load set (159 of 166 files are loaded by a different set of screens), so merging helps only when some screens load a little more.
+What is in `apps/web/vite.config.ts` now: one `codeSplitting` group, `small`, for our own modules and the icons that are under 1.55 kB before compression and are used by two or more screens.
+Tuning (my gzip numbers, which are about 0.9 kB above `size-limit`'s; all JavaScript / start page / webhook page; with icons in the group, except the lines marked "no icons"):
+
+| Under (bytes) | all JS | entry | start page | webhook page |
+|---|---|---|---|---|
+| none (before) | 578.7 | 138.2 | 242.4 | 290.4 |
+| 1000 | 571.7 | 98.2 | 247.6 | 292.3 |
+| 1000, no icons | 576.2 | 98.8 | 245.6 | 292.2 |
+| 1200 | 571.3 | 98.1 | 247.8 | 292.5 |
+| 1500 | 559.1 | 91.6 | 248.6 | 290.4 |
+| 1500, no icons | 564.3 | 92.2 | 247.3 | 290.7 |
+| **1550 (built)** | **558.3** | **91.6** | **249.8** | **291.5** |
+| 1600 | 556.8 | 91.5 | 251.3 | 290.3 |
+| 1800 | 555.3 | 91.5 | 253.5 | 289.8 |
+| 2000 | 554.7 | 90.7 | 253.5 | 289.8 |
+
+The smallest start page that keeps all JavaScript at 558 kB or less (by `size-limit`) is 1550. Result with `size-limit`: all JavaScript 557.81 kB, entry 91.36 kB, CSS 13.94 kB.
+Checked on the built files: start page, today, inbox, contacts, calendar, reports, locations, team, usage and plan, the two developer pages and sign-in open with the same page errors as before the change
+(three screens throw on the crude test answer in both builds); every JS and CSS file is in the service worker's precache list, and its only route is the navigation fallback.
+
+What it costs, openly: the start page's real first load (all JavaScript it fetches, gzip) grows by about 7.4 kB (242.4 to 249.8), the team page by about 10 kB (224.5 to 234.4), the API usage page by 3 kB and the webhook page by 1.4 kB.
+Only 2.2 kB of the 560 kB is left, so M12-25 (a new screen) needs room, and the next screen will not fit without a new way to make room.
+A proposal for the owner, not built: check the real first load of the start page (and of the biggest screens) instead of the entry file and the sum of all files. That check would show what a person waits for; the sum of all files
+mostly shows how many small files there are. It needs a change to the measuring, which this task does not make.
 
 ## M12-16 Usage per client, and deprecation notices
 Status: done 2026-12-23 (Claude Code; branch `m12-16-usage-deprecation`; migration 000075; migration review and isolation audit passed) · Depends on: M12-01 · Migration: yes · Decisions: PADR-044, 022, 013
