@@ -76,7 +76,7 @@ import { LEASE_MARGIN_MS, WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease } from './support/move.ts';
+import { nothingToRelease, remindersDone } from './support/move.ts';
 import { recordLog } from './support/telemetry-capture.ts';
 
 const fpKeys = fingerprintKeys(randomBytes(32));
@@ -405,7 +405,11 @@ const audits = (tenantId: string, action: string) =>
 
 const command = (tenantId: string) => ({ tenantId, reason: 'move', ...OPS, clock, registry });
 const enter = (tenantId: string) => startMaintenance(t.db, command(tenantId));
-const reopen = (tenantId: string) => endMaintenance(t.db, command(tenantId));
+/** the reminders step is not what these tests are about: its record is written first */
+const reopen = async (tenantId: string) => {
+  await remindersDone(t.db, clock, tenantId);
+  return endMaintenance(t.db, command(tenantId));
+};
 async function target(): Promise<string> {
   const { tenantId } = await makeTenant(t.db, `Moved target ${++seq}`, 'AE');
   await enter(tenantId);
@@ -1031,6 +1035,7 @@ describe('cancelling a move', () => {
     await move(w, exportId, second);
     // opened, and back in maintenance "three hours before" the move began
     await nothingToRelease(t.db, clock, second);
+    await remindersDone(t.db, clock, second);
     await endMaintenance(t.db, { ...command(second), clock: host(-3) });
     await startMaintenance(t.db, { ...command(second), clock: host(-3) });
     expect(await codeOf(cancel(w.tenantId, second))).toBe('target_opened');

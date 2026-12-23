@@ -405,20 +405,29 @@ function call(
       return endMaintenance(t.db, input);
   }
 }
-/** the audit rows one command wrote: found by its ticket, which no other row carries */
+/** M12-02c: the first half of an opening leaves this row besides the command's own one, so that no load begins in between */
+const OPENING_MARK = 'tenant.reopening';
+const marksOf = async (tenantId: string) =>
+  (
+    await root.query(
+      `select data->>'ticket' as ticket from platform.audit_log where tenant_id = $1 and action = $2`,
+      [tenantId, OPENING_MARK],
+    )
+  ).rows.map((x) => x.ticket);
+/** the audit rows of the command itself: found by its ticket, which no other command carries */
 const auditsOf = async (tenantId: string, ticket: string) =>
   (
     await root.query(
-      `select action, actor_type, data from platform.audit_log where tenant_id = $1 and data->>'ticket' = $2`,
-      [tenantId, ticket],
+      `select action, actor_type, data from platform.audit_log where tenant_id = $1 and data->>'ticket' = $2 and action <> $3`,
+      [tenantId, ticket, OPENING_MARK],
     )
   ).rows as { action: string; actor_type: string; data: Record<string, unknown> }[];
 const allOpsAudits = async (tenantId: string) =>
   Number(
     (
       await root.query(
-        `select count(*)::int as n from platform.audit_log where tenant_id = $1 and data ? 'ticket'`,
-        [tenantId],
+        `select count(*)::int as n from platform.audit_log where tenant_id = $1 and data ? 'ticket' and action <> $2`,
+        [tenantId, OPENING_MARK],
       )
     ).rows[0].n,
   );
@@ -589,6 +598,7 @@ describe('criterion 1: the transition matrix', () => {
       // ids, numbers and short codes only (PADR-053): nothing with a space, a name or a phone
       for (const v of Object.values(rows[0]?.data ?? {}))
         if (typeof v === 'string') expect(v, s.command).toMatch(/^[A-Za-z0-9_.:-]{1,64}$/);
+      expect(await marksOf(w.tenantId), s.command).toEqual(s.command === 'endMaintenance' ? [ticket] : []);
       actions.add(rows[0]?.action ?? '');
     }
     expect(actions.size, 'each command has its own audit action').toBe(5);

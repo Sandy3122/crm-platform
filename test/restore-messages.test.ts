@@ -61,7 +61,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease } from './support/move.ts';
+import { nothingToRelease, remindersDone } from './support/move.ts';
 
 const HOUR = 3_600_000;
 const OPS = { operator: 'ops.handle', ticket: 'OPS-1204' };
@@ -311,7 +311,11 @@ async function drain(): Promise<void> {
 }
 const command = (tenantId: string) => ({ tenantId, reason: 'move', ...OPS, clock, registry });
 const enter = (tenantId: string) => startMaintenance(t.db, command(tenantId));
-const reopen = (tenantId: string) => endMaintenance(t.db, command(tenantId));
+/** the reminders step is not what these tests are about: its record is written first */
+const reopen = async (tenantId: string) => {
+  await remindersDone(t.db, clock, tenantId);
+  return endMaintenance(t.db, command(tenantId));
+};
 async function target(): Promise<string> {
   const { tenantId } = await makeTenant(t.db, `Messages target ${++seq}`, 'AE');
   await enter(tenantId);

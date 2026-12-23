@@ -11,6 +11,7 @@ import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createMessageErasure } from '../src/app/message-erasure.ts';
 import { connectUnite as connectMovedUnite } from '../src/app/restore-connections.ts';
+import { setUpRemindersDeps } from '../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../src/app/restore-unite.ts';
 import { createSendDeps } from '../src/app/send-ports.ts';
 import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
@@ -39,6 +40,7 @@ import {
   moveTenant,
   readUniteBeforeReopen,
   restoreTenant,
+  setUpReminders,
   type UniteReadDeps,
   unfinishedRestores,
   uniteChangesSinceRestore,
@@ -66,7 +68,7 @@ import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { fakeUnite } from './support/fake-unite.ts';
 import { testKeys } from './support/identity.ts';
-import { nothingToRelease } from './support/move.ts';
+import { nothingToRelease, remindersDone } from './support/move.ts';
 import { recordLog } from './support/telemetry-capture.ts';
 
 const HOUR = 3_600_000;
@@ -492,7 +494,18 @@ async function picture(tenantId: string, locationId?: string): Promise<string> {
 }
 const command = (tenantId: string) => ({ tenantId, reason: 'restore', ...OPS, clock, registry });
 const enter = (tenantId: string) => startMaintenance(t.db, command(tenantId));
-const reopen = (tenantId: string) => endMaintenance(t.db, command(tenantId));
+/** the reminders step is not what these tests are about: its record is written first */
+const reopen = async (tenantId: string) => {
+  await remindersDone(t.db, clock, tenantId);
+  return endMaintenance(t.db, command(tenantId));
+};
+/** the real step, for what a test says about reminders */
+const setUp = (tenantId: string) =>
+  setUpReminders(setUpRemindersDeps({ db: t.db, clock, registry: toolRuntime.registry }), {
+    tenantId,
+    confirm: true,
+    ...OPS,
+  });
 async function takeExport(w: World): Promise<string> {
   const { id } = await t.db.withTenant(w.tenantId, (tx) =>
     requestExport(tx, { registry, clock }, { membershipId: w.member.id, correlationId: uuidv7() }),
@@ -561,7 +574,7 @@ const MESSAGE_WORK = "kind in ('workflow.event', 'workflow.timer', 'messaging.se
 
 // ====================================================================================================================
 describe('a restored clinic is brought to what Unite says before it reopens', () => {
-  it('cancelled, moved, new and vanished visits are corrected and listed; no event, no run and no message comes from it, also after the reopening; a clinic reopened WITHOUT the read sends nothing either: its first polls are quiet, later changes are messaged again', async () => {
+  it('cancelled, moved, new and vanished visits are corrected and listed; no event, no run and no message comes from it, also after the reopening; a clinic whose read FAILED sends nothing either: its reminders are for a person, its first polls are quiet, later changes are messaged again', async () => {
     const w = await world('main');
     const without = await world('without');
     const place = w.locations[0] as Place;
@@ -661,8 +674,21 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
     expect(again.changes).toEqual(report.changes);
     expect((await visit(w.tenantId, a.gone)).sync_state).toBe('missing_in_external');
 
-    await reopen(w.tenantId);
-    await reopen(without.tenantId);
+    // the other clinic cannot be read, and the step gives all its Unite visits to a person
+    expect(await codeOf(setUp(without.tenantId))).toBe('unite_not_read');
+    onList = () => {
+      throw new TypeError('fetch failed');
+    };
+    expect((await read(without.tenantId)).locations.map((l) => l.outcome)).toEqual(['not_done']);
+    onList = undefined;
+    const byHand = (await setUp(without.tenantId)).lines;
+    for (const x of [b.told, b.later, b.kept, b.gone]) {
+      const { id } = await visit(without.tenantId, x);
+      const said = byHand.filter((l) => l.bookingId === id).map((l) => `${l.group} ${l.reason}`);
+      expect(said).toEqual(['call unite_not_read']);
+    }
+    await setUp(w.tenantId);
+    for (const x of [w, without]) await endMaintenance(t.db, command(x.tenantId));
     await live(2);
     // without the read: corrected by its first polls, said to nobody but staff
     expect((await visit(without.tenantId, b.told)).status).toBe('cancelled');
@@ -681,11 +707,11 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
     await live(78);
     expect(sentTo(without, b.told)).toEqual(['cancelled']); // no second message
     expect(sentTo(without, b.gone)).toEqual(['cancelled']);
-    expect(sentTo(without, b.later)).toEqual(['reminder']);
-    expect(sentTo(without, b.kept)).toEqual(['reminder']);
+    expect(sentTo(without, b.later)).toEqual([]); // on the call list: a person reminds them
+    expect(sentTo(without, b.kept)).toEqual([]);
     expect(await uniteChangesSinceRestore(t.db, without.tenantId)).toHaveLength(2);
     expect(sentTo(w, a.told)).toEqual(['cancelled']);
-    expect(sentTo(w, fresh)).toEqual([]); // no run was started for it (M12-02c sets its reminder up)
+    expect(sentTo(w, fresh)).toEqual(['reminder']); // the read started nothing for it, the step did
     expect(sentTo(w, a.kept)).toEqual(['cancelled']);
     expect(sentTo(w, a.gone)).toEqual([]); // it vanished: a person decides, no reminder goes out
     expect(sentTo(w, a.later)).toEqual(['reminder']);
@@ -710,6 +736,56 @@ describe('a restored clinic is brought to what Unite says before it reopens', ()
     expect(sentTo(w, early)).toEqual(['reminder']);
     await live(50);
     expect(sentTo(w, early)).toEqual(['reminder']);
+    expect(sentTo(w, off)).toEqual([]);
+  }, 180_000);
+
+  it('changed in Unite after the reminders were set up, seen by a second read: moved earlier or later, one reminder at the new time; cancelled, none; the clinic opens only after the step ran again', async () => {
+    const w = await world('after-step');
+    const { clinic } = w.locations[0] as Place;
+    const early = appoint(clinic, 72);
+    const later = appoint(clinic, 40);
+    const off = appoint(clinic, 30);
+    const same = appoint(clinic, 30);
+    await arrive(w, early, later, off, same);
+    const exportId = await takeExport(w);
+    await enter(w.tenantId);
+    await lose(w.tenantId);
+    // their automations are lost too, so the step starts new ones
+    const c = await t.raw('postgres');
+    await c.query('set session_replication_role = replica');
+    await c.query('delete from platform.workflow_run where tenant_id = $1', [w.tenantId]);
+    await restore(w, exportId);
+    await read(w.tenantId);
+    expect((await setUp(w.tenantId)).started).toBe(4);
+    moveInUnite(early, 26);
+    moveInUnite(later, 60);
+    cancelInUnite(off);
+    expect((await read(w.tenantId)).changes).toHaveLength(3);
+    expect(await codeOf(endMaintenance(t.db, command(w.tenantId)))).toBe('reminders_not_set_up');
+    const r = await setUp(w.tenantId);
+    const saidOf = async (a: UniteAppointment) => {
+      const { id } = await visit(w.tenantId, a);
+      return r.lines.filter((l) => l.bookingId === id).map((l) => l.group);
+    };
+    for (const a of [early, later, same]) expect(['set_up', 'nothing']).toContain((await saidOf(a)).join());
+    expect(await saidOf(off)).toEqual([]);
+    const waits = await rows<{ entity_id: string; anchor_value: Date }>(
+      "select entity_id, anchor_value from platform.workflow_run where tenant_id = $1 and state = 'waiting'",
+      [w.tenantId],
+    );
+    for (const a of [early, later, same]) {
+      const v = await visit(w.tenantId, a);
+      expect(waits.filter((x) => x.entity_id === v.id).map((x) => x.anchor_value)).toEqual([v.starts_at]);
+    }
+    await endMaintenance(t.db, command(w.tenantId));
+    await live(23);
+    expect(sentTo(w, early)).toEqual([]);
+    await live(2);
+    expect(sentTo(w, early)).toEqual(['reminder']);
+    await live(32);
+    expect(sentTo(w, later)).toEqual([]);
+    await live(10);
+    for (const a of [early, later, same]) expect(sentTo(w, a)).toEqual(['reminder']);
     expect(sentTo(w, off)).toEqual([]);
   }, 180_000);
 
@@ -1258,7 +1334,8 @@ describe('stopped, repeated, or crossed by another command', () => {
     await opening;
     expect(openedDuringApply).toBe(false);
     expect(opened).toBe(true);
-    expect(r).toBe('not_in_maintenance'); // the run could not be closed as finished
+    // the run could not be closed as finished: it comes after the first half of the opening, or after both
+    expect(['opening_begun', 'not_in_maintenance']).toContain(r);
     expect((await visit(w.tenantId, a)).status).toBe('cancelled');
   }, 60_000);
 

@@ -21,6 +21,7 @@ import { UniteSimulator } from '../src/platform/unite/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
 import { fakeUnite } from './support/fake-unite.ts';
+import { remindersDone } from './support/move.ts';
 
 const OPS = ['--operator', 'ops.handle', '--ticket', 'OPS-1203'];
 const sim = new UniteSimulator();
@@ -176,6 +177,7 @@ describe('restore-tenant read-unite, as an operator runs it', () => {
     const second = await run([...read, '--confirm']);
     expect(second.code, second.out).toBe(0);
     expect((await bookings()).map((x) => x.status)).toEqual(['cancelled']);
+    await remindersDone(t.db, clock, tenantId);
     await endMaintenance(t.db, command());
 
     const list = await run(['unite-changes', '--tenant', tenantId, ...OPS]);

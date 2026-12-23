@@ -5,7 +5,7 @@
 // A stop between them leaves both unable to open, so nobody sends; the same command goes on. The source's offboarding cannot
 // begin meanwhile: it needs a target that was opened, and a target that was opened cannot be sealed.
 // A move stopped after it claimed its target and before it marked the source is cancelled the same way: C1 only.
-// The reminders and queued messages the move ended do not come back by this (M12-02c): the answer lists their bookings.
+// The reminders and queued messages the move ended do not come back by this, but by the reminders step (reminders.ts, M12-02c): the answer lists their bookings.
 import type { Clock } from '../clock/index.ts';
 import type { Database } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';

@@ -8,7 +8,7 @@ import { type AuditValue, audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { lifecycleLock } from './lifecycle.ts';
+import { lifecycleLock } from './lifecycle-lock.ts';
 
 export type TenantStateName = 'provisioning' | 'active' | 'suspended' | 'offboarding' | 'deleted';
 

@@ -204,9 +204,10 @@ const recipientSetOf = (asked: string | undefined): RecipientSet =>
 
 /**
  * The template a `send_message` step names, on the connection that serves the Location, or the code it cannot be
- * used with. One function for the action and the `template_usable` guard, so the two can never disagree.
+ * used with. One function for the action, the `template_usable` guard and the reminders step
+ * after a restore (src/app/restore-reminders.ts), so they can never disagree.
  */
-async function stepTemplate(
+export async function stepTemplate(
   tx: TenantTx,
   locationId: string,
   params: Readonly<Record<string, string>>,
@@ -225,6 +226,22 @@ async function stepTemplate(
   if ((category === 'transactional') !== (t.effectiveCategory === 'transactional'))
     return { code: 'template_category_mismatch' };
   return { template: t };
+}
+
+/** The Location's zone and name, as a message about a visit tells them; null: one is missing, and no such message can go. */
+export async function visitPlace(
+  tx: TenantTx,
+  locationId: string,
+): Promise<{ timeZone: string; locationName: string } | null> {
+  const locale = await getLocationLocale(tx.db, locationId);
+  const row = await tx.db
+    .selectFrom('platform.location')
+    .select('name')
+    .where('id', '=', locationId)
+    .executeTakeFirst();
+  return locale?.settings.timeZone && row?.name
+    ? { timeZone: locale.settings.timeZone, locationName: row.name }
+    : null;
 }
 
 /** The one staff Task a visit gets when its transactional message cannot be sent (keyed by the step, once per reason). */
@@ -373,18 +390,9 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
 
     // The visit's time is told in the Location's own zone. With no zone or no name there is no safe value to send:
     // never a guess (UTC would tell a Dubai patient the wrong hour), so the step stops and the visit gets its Task.
-    const locale = await getLocationLocale(tx.db, booking.location_id);
-    const locationRow = await tx.db
-      .selectFrom('platform.location')
-      .select('name')
-      .where('id', '=', booking.location_id)
-      .executeTakeFirst();
-    if (!locale?.settings.timeZone || !locationRow?.name) return stop('no_location_locale');
-    const visit = {
-      startsAt: new Date(booking.starts_at),
-      timeZone: locale.settings.timeZone,
-      locationName: locationRow.name,
-    };
+    const place = await visitPlace(tx, booking.location_id);
+    if (!place) return stop('no_location_locale');
+    const visit = { startsAt: new Date(booking.starts_at), ...place };
     // only a transactional send carries them (`checkSendMessageParams`), and a cancellation notice never does: there
     // is nothing left to confirm
     const replyButtons = req.params.reply_buttons === 'yes' && transactional;
