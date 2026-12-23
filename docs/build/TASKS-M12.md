@@ -866,8 +866,9 @@ Choices made while building:
   place holds no database transaction while it waits. Not measured under the load of many clinics; no task plans that yet.
 - An attempt of 5 seconds or more, also a success, leaves its endpoint one request at a time for 10 minutes. (L "two clinics with
   three slow receivers each")
-- 429, 502, 503 and 504 only slow the endpoint down, as PADR-050 says: never `failing`, never `paused`. The delivery still ends after its
-  tenth attempt, with a notice. (R "only slows down")
+- 429, 502, 503 and 504 only slow the endpoint down, as PADR-050 says, and never make it `failing`. But when it gives nothing else for the
+  whole retry period (a delivery used its ten attempts, or 3 days without a success), it is `paused` and told like any other. A
+  `Retry-After` shorter than the attempt's own wait is raised to it, up to a minute. (R "answers that ask to slow down")
 - Time in which nothing could be tried moves the start of the 3 days. It is measured at the next request, under the endpoint's row
   lock, so it does not matter which work item wakes first. (R "a hold of more than 3 days")
 - Just before the request the endpoint, its client and the clinic are read again. If anything changed, nothing goes out, the attempt
@@ -895,7 +896,7 @@ Choices made while building:
 | normal, but the endpoint is paused or disabled | `dead` | can be replayed (M12-14) |
 | normal, but the client is disabled or the endpoint deleted | `dropped` | nothing |
 
-Limits: three clinics that each have three slow receivers can still fill the pool (9 for 8 places). A fourth clinic then waits until one
+Limits: three clinics that each have three slow receivers can still fill the pool of one worker process (9 for 8 places). A fourth clinic then waits until one
 place is free, at most about 20 seconds, because the clinic that was served longest ago goes first. An endpoint that was not slow in the
 last 10 minutes gets two places until its first slow answer. A request that is open when an address changes or an endpoint is deleted still ends. Order is not promised.
 Found, not changed (older code, now M12-22): a work item with a dedupe key that is tried again can meet a newer waiting item with the same key; the
@@ -1047,7 +1048,7 @@ missed ones come from the feed), using it from an integration platform (generic,
 Reviewers: independent-reviewer.
 
 ## M12-19 Sandbox tenant per partner
-Status: done 2026-12-23 with one criterion partly open (webhooks, M12-13) (Claude Code; branch `m12-19-sandbox-tenants`; migration 000078; migration review, isolation audit and UI review passed) · Depends on: M12-07 · Migration: yes · Decisions: PADR-044, 060, 021, 022
+Status: done 2026-12-23, its last criterion (webhooks) closed in M12-13 (Claude Code; branch `m12-19-sandbox-tenants`; migration 000078; migration review, isolation audit and UI review passed) · Depends on: M12-07 · Migration: yes · Decisions: PADR-044, 060, 021, 022
 Steps: `kind` (`standard` or `sandbox`, default `standard`) on `platform.tenant`, set only when the tenant is made and by nobody
 later; `npm run ops:create-sandbox` through the same provisioning command; a made-up data set built with the modules' own
 commands (not `tools/dev/seed.ts`, which is for local databases); reset as in owner decision 14, in a runbook; one check, which
@@ -1061,8 +1062,9 @@ field, checked against the breaking-change gate).
 - [x] An assertion for a client of tenant A never yields a token for tenant B, even with the same public key in both. A
   sandbox client's token gives 404 for every production record, and the other way round.
   (`test/sandbox-credentials.test.ts`: the first two tests)
-- [ ] Every connect route and every send path refuses in a sandbox, with no outside call. Webhooks do work.
-  Refusals proven: `test/sandbox-connect-api.test.ts`, `test/sandbox-outside.test.ts`. **Open: "webhooks do work" is proven in M12-13.**
+- [x] Every connect route and every send path refuses in a sandbox, with no outside call. Webhooks do work.
+  Refusals proven: `test/sandbox-connect-api.test.ts`, `test/sandbox-outside.test.ts`. "Webhooks do work":
+  `test/webhook-delivery-safety.test.ts` ("a sandbox gets its webhooks like a clinic", M12-13).
 - [x] Reset: a new sandbox works at once, the old one's clients are refused from the freeze on, and its normal wait applies.
   (`test/sandbox-credentials.test.ts`: "a reset"; the wait: offboarding is unchanged and does not know the kind)
 - [x] All names, numbers and addresses are from reserved or made-up ranges. (`test/sandbox-data.test.ts`)

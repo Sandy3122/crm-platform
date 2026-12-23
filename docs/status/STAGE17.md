@@ -1176,7 +1176,7 @@ Owner decisions recorded:
     connect Unite, WhatsApp or Facebook: the code and the database both refuse. Make no sandbox before every older copy of the application has
     stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
     The same question covers hosted forms: one published from a sandbox would collect real people's details (today the partner is told not to).
-    Open: that a sandbox sends webhooks is proven in M12-13.
+    That a sandbox sends webhooks is tested in M12-13 (entry 108).
 108. **M12-13 built 2026-12-23, in review (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
     only, checked against the client's rights at the moment of sending, signed, tried 10 times over about 3 days. A receiver that
     keeps failing is marked `failing`, then `paused`, and the administrators get a Task and an e-mail. A3's open part "outbound
