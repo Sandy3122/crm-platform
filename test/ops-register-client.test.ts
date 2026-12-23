@@ -57,6 +57,9 @@ async function run(
     /** M12-25b: `new-key` or `change-role` for the client with this id (sc1....) */
     action?: 'new-key' | 'change-role';
     client?: string;
+    /** change-role on a client that is limited to Locations: where, or the word that widens */
+    location?: string;
+    widen?: string;
     /** who signs in: the administrator unless given */
     as?: { email: string; secret: Buffer };
   } = {},
@@ -73,15 +76,20 @@ async function run(
       PURPOSE: 'Reads Contacts for the calendar',
       ROLE: o.role ?? 'Front desk',
       ...(o.action ? { ACTION: o.action, CLIENT: o.client ?? '' } : {}),
+      ...(o.location ? { LOCATION: o.location } : {}),
+      ...(o.widen ? { WIDEN: o.widen } : {}),
     },
   });
   const last = { 'new-key': 'Change the key? (yes/no): ', 'change-role': 'Change the role? (yes/no): ' };
-  const answers: [question: string, answer: () => string][] = [
+  const answers: [question: string | RegExp, answer: () => string][] = [
     ['the address we gave you? (yes/no): ', () => 'yes'],
     ['Your e-mail address: ', () => who.email],
     ['The code from the e-mail (not shown): ', () => mail.codeFor(who.email)],
     ['authenticator app (not shown): ', () => o.factor ?? codeAt(who.secret, w.clock.now())],
-    [o.action ? last[o.action] : 'Register it? (yes/no): ', () => 'yes'],
+    [
+      o.action === 'change-role' ? /\(yes\/no\): $/ : o.action ? last[o.action] : 'Register it? (yes/no): ',
+      () => 'yes',
+    ],
   ];
   let out = '';
   let err = '';
@@ -91,9 +99,9 @@ async function run(
   child.stdout.on('data', (d: Buffer) => {
     out += d;
     const next = answers[0];
-    if (!next || !out.endsWith(next[0])) return;
+    if (!next || !(typeof next[0] === 'string' ? out.endsWith(next[0]) : next[0].test(out))) return;
     answers.shift();
-    if (o.stopAt && next[0].includes(o.stopAt)) child.kill('SIGINT');
+    if (o.stopAt && typeof next[0] === 'string' && next[0].includes(o.stopAt)) child.kill('SIGINT');
     else child.stdin.write(`${next[1]()}\n`);
   });
   const status = await new Promise((r) => child.on('close', r));
@@ -198,6 +206,78 @@ describe('register-client.mjs', () => {
     const none = await run({ action: 'new-key', client: 'sc1.nobody', key: nextFile });
     expect(none.status).toBe(1);
     expect(none.err).toContain('no client sc1.nobody');
+  });
+
+  it('a client limited to Locations keeps that: refused without a choice, LOCATION keeps it to that place, WIDEN needs the word', async () => {
+    // a second Location, and the Contacts split between the two
+    const [{ id: first }] = (
+      await w.root.query(`select id from platform.location where tenant_id = $1`, [tenantId])
+    ).rows;
+    const second = uuidv7();
+    await w.root.query(
+      `insert into platform.location (tenant_id, id, name, country_code, time_zone, phone_country)
+       values ($1, $2, 'Second Clinic', 'AE', 'Asia/Dubai', 'AE')`,
+      [tenantId, second],
+    );
+    await w.root.query(
+      `update contact.contact set location_id = case when id in
+         (select id from contact.contact where tenant_id = $1 order by id limit 2) then $3::uuid else $2::uuid end
+        where tenant_id = $1`,
+      [tenantId, first, second],
+    );
+    const clientId = /partner: (sc1\.\S+)$/m.exec((await run()).out)?.[1] as string;
+    const key = { alg: 'ES256' as const, privateKey: createPrivateKey(privateKeyPem) };
+    const reads = async () => {
+      const granted = await postToken(w, tokenForm({ clientId, key }, w.clock.now()));
+      const { access_token } = (await granted.json()) as { access_token: string };
+      const headers = { authorization: `Bearer ${access_token}` };
+      const answer = (await (await fetch(`${w.base}/v1/contacts`, { headers })).json()) as {
+        data: { id: string }[];
+      };
+      return answer.data.map((c) => c.id);
+    };
+    const held = async () =>
+      (
+        await w.root.query(
+          `select scope_type, location_id from iam.role_assignment where tenant_id = $1
+            and service_client_id = (select id from iam.service_client where tenant_id = $1 and client_id = $2)
+            order by 1, 2`,
+          [tenantId, clientId],
+        )
+      ).rows;
+    const job = { action: 'change-role' as const, client: clientId, role: 'Partner program' };
+
+    expect((await reads()).length).toBe(6);
+    const there = await run({ ...job, location: 'Second Clinic' });
+    expect({ status: there.status, err: there.err }).toEqual({ status: 0, err: '' });
+    expect(there.out).toContain('"Partner program" at Second Clinic');
+    const kept = await held();
+    expect(kept).toEqual([{ scope_type: 'location', location_id: second }]);
+    expect((await reads()).length).toBe(2);
+
+    // no choice: refused, and the grant is as it was
+    const refused = await run(job);
+    expect(refused.status).toBe(1);
+    expect(refused.err).toContain('LOCATION=');
+    expect(refused.err).toContain('WIDEN=yes');
+    expect(refused.out).toContain('Signed out.');
+    expect(await held()).toEqual(kept);
+    // only the word yes widens
+    const wrong = await run({ ...job, widen: 'true' });
+    expect(wrong.status).toBe(1);
+    expect(wrong.err).toContain('the word yes');
+    expect(await held()).toEqual(kept);
+    // the other Location: the first Location's Contacts are not readable, only the other's
+    const moved = await run({ ...job, location: first });
+    expect(moved.status).toBe(0);
+    expect(await held()).toEqual([{ scope_type: 'location', location_id: first }]);
+    expect((await reads()).length).toBe(4);
+    // the whole clinic, with the word: the question says ALL locations
+    const wide = await run({ ...job, widen: 'yes' });
+    expect({ status: wide.status, err: wide.err }).toEqual({ status: 0, err: '' });
+    expect(wide.out).toContain('ALL locations');
+    expect(await held()).toEqual([{ scope_type: 'tenant', location_id: null }]);
+    expect((await reads()).length).toBe(6);
   });
 
   it('a signed-in person without the right to manage service clients changes nothing, and is signed out', async () => {
