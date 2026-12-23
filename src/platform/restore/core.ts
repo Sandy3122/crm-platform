@@ -72,6 +72,10 @@ export type RestoreRefusal =
   | 'fingerprint_key_missing'
   /** M12-04: the configured key is not the one that wrote these fingerprints (or nothing can prove that it is) */
   | 'fingerprint_key_wrong'
+  /** M12-04: the export has more rows than this command may hold in memory; nothing was read or written */
+  | 'export_too_large'
+  /** M12-04: a move, and the clinic had unprocessed messages at the export that nobody accepted to leave behind */
+  | 'messages_waiting'
   /** the database refused a batch (another unique key, a reference, a check): the SQLSTATE and the entity code only */
   | 'load_failed';
 

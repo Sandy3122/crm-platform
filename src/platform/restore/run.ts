@@ -46,6 +46,7 @@ import {
   exportPrefix,
   MANIFEST_NAME,
   readExport,
+  type WaitingMessages,
 } from '../export/core.ts';
 import { recordChanges } from '../feed/index.ts';
 import { type Files, FilesError } from '../files/index.ts';
@@ -70,6 +71,11 @@ import { closeMoveSource, type DiscardOutbox, refuseWorkInFlight, type SourceEnd
 import { rowsOfErasedSenders, sendersErasedIn } from './owners.ts';
 
 export const RESTORE_BATCH_SIZE = 500;
+/**
+ * M12-04: the whole export is held in memory. Measured with tools/dev/measure-restore.ts: 340,000 rows of a clinic need about
+ * 1 GB, and Node takes 2 GB or more by default. Above this the operator gives more memory and says so (`maxRows`).
+ */
+export const RESTORE_MAX_ROWS = 500_000;
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const ENTITY = /^[a-z][a-z0-9_]{0,62}$/;
 
@@ -130,6 +136,8 @@ export interface RestoreDeps {
 interface Actor {
   /** false: a dry run (checks and counts only) */
   confirm: boolean;
+  /** M12-04: more rows than RESTORE_MAX_ROWS, on a host with the memory for it */
+  maxRows?: number;
   /** the operator's handle and the ticket (short codes), stored in the audit row when given */
   operator?: string;
   ticket?: string;
@@ -153,6 +161,8 @@ export interface RestoreReport {
    * role assignment comes back only to an active member with no live role and no access change since the export.
    */
   heldForReview: Record<string, string[]>;
+  /** M12-04: what waited unprocessed at the export, counts by channel; null: this export did not count it */
+  waiting: WaitingMessages | null;
   /** M12-03: loaded, but a person must look at it (codes, counts and ids only); empty on a dry run */
   attention: Record<string, RestoreAttention>;
   /** M12-03: entity types this build loads that the export has no file for (an export of an older format) */
@@ -188,7 +198,13 @@ export function restoreTenant(
 /** Loads tenant `fromTenantId`'s export into the new tenant `toTenantId` (in maintenance; never the source itself). */
 export function moveTenant(
   deps: RestoreDeps,
-  input: Actor & { fromTenantId: string; exportId: string; toTenantId: string },
+  input: Actor & {
+    fromTenantId: string;
+    exportId: string;
+    toTenantId: string;
+    /** M12-04: what waited unprocessed at the export stays behind, and the operator knows */
+    acceptWaiting?: boolean;
+  },
 ): Promise<RestoreReport> {
   return run(deps, { ...input, mode: 'move', source: input.fromTenantId, target: input.toTenantId });
 }
@@ -198,6 +214,7 @@ interface Run extends Actor {
   source: string;
   target: string;
   exportId: string;
+  acceptWaiting?: boolean;
 }
 
 /** A move's checks give the target's count of maintenance changes, which the source remembers (M12-02a); a restore: null. */
@@ -416,6 +433,20 @@ const idsIn = (rows: readonly Record<string, unknown>[], columns: readonly strin
   return [...ids];
 };
 
+/**
+ * M12-04: from the manifest alone: refused when the export is too large for this command. Says what waited unprocessed. An
+ * unknown export is refused later, by checkExport, with its own code.
+ */
+async function checkSize(db: Database, r: Run): Promise<WaitingMessages | null> {
+  const manifest = isUuid(r.exportId)
+    ? (await db.withTenant(r.source, (tx) => readExport(tx, r.exportId)))?.manifest
+    : undefined;
+  if (!manifest) return null;
+  const rows = Array.isArray(manifest.files) ? manifest.files.reduce((n, f) => n + Number(f.rows), 0) : 0;
+  if (rows > (r.maxRows ?? RESTORE_MAX_ROWS)) throw new RestoreRefused('export_too_large');
+  return manifest.waiting ?? null;
+}
+
 async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const { db } = deps;
   if (!isUuid(r.source) || !isUuid(r.target)) throw new RestoreRefused('unknown_tenant');
@@ -430,10 +461,15 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const sinks = deps.sinks ? checkSinks(deps.sinks) : registeredSinks;
   if (sinks.length === 0) throw new Error('no restore sinks: the composition root calls useRestoreSinks');
 
+  // before anything else, so a dry run says it while the clinic still works
+  const waiting = await checkSize(db, r);
   const targetChanges = await checkTenants(db, deps.clock, r, sinks);
   if (!deps.files) throw new RestoreRefused('files_unavailable');
   const { rows, exportSchema, targetSchema } = await checkExport(db, deps.files, r);
   const move = r.mode === 'move';
+  // not counted (an older export) is not zero
+  if (move && r.confirm && !r.acceptWaiting && (!waiting || Object.values(waiting).some((n) => n > 0)))
+    throw new RestoreRefused('messages_waiting');
   const rebuilds = deps.rebuilds ? checkRebuilds(deps.rebuilds) : registeredRebuilds;
   const steps = dataMigrationsFor(exportSchema, targetSchema, deps.dataMigrations);
   // every kind a rebuild may queue, and every data step's entity, are checked before the first write: a run never
@@ -704,6 +740,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     mode: r.mode,
     dryRun: !r.confirm,
     perEntity,
+    waiting,
     skippedErasedIds: erasedRecords.size,
     leftOutErased,
     alreadyPresent,

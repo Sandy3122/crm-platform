@@ -21,6 +21,7 @@ export { type ErasedSenders, type OwnersOf, type Sender, senderId, useErasedSend
 export {
   moveTenant,
   RESTORE_BATCH_SIZE,
+  RESTORE_MAX_ROWS,
   type RestoreDeps,
   type RestoreReport,
   restoreTenant,
