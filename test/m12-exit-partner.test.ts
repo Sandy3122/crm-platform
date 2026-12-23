@@ -21,8 +21,8 @@
 // src/app/worker.ts). Pools a and d do not run: no messages, no mail to administrators.
 // Not as in production: `fetch` is replaced, so that a call to the one token address given to partners reaches this API; the endpoint's
 // address is a small server of this test (`front`) that notes each webhook and hands it to the partner's receiver; the settings for
-// service tokens (issuer, address, signing key) are made here, not read from the environment; and signup is an empty part, because the
-// API needs it to show the sign-in routes and nobody signs up. Secrets and mail are kept in memory.
+// service tokens (issuer, address, signing key) are made here, not read from the environment; and signup is an empty part, so that
+// its routes exist as in production, but nobody can sign up. Secrets and mail are kept in memory.
 // Not here: https on port 443 and public addresses (webhook-egress*.test.ts; this receiver is on this machine), three days of
 // retries and slow receivers (webhook-*.test.ts), key types and the `v1` signature (api-samples.test.ts). Synthetic data only.
 import { createPrivateKey, generateKeyPairSync, randomBytes } from 'node:crypto';
