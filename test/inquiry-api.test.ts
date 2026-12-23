@@ -906,6 +906,16 @@ describe('stages, Referrers, attendee links and the new problem codes', () => {
       await post(manager, `/v1/inquiries/${id}/stage`, { stage_id: stageId }),
       'inquiry_stage_retired',
     );
+    await problem(
+      await send(
+        'PATCH',
+        manager,
+        `/v1/inquiry-stages/${stageId}`,
+        { is_initial: true },
+        { 'if-match': '"1"' },
+      ),
+      'retired_stage_not_initial',
+    );
     // lost reasons and sources have their settings routes too
     expect((await read(manager, '/v1/inquiry-sources')).status).toBe(200);
     expect(
