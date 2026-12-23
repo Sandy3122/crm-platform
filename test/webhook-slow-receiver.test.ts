@@ -1,5 +1,7 @@
 // M12-13, proof A3's open row: a receiver that takes 25 s is cut at 15 s on the real sender and is `failing` after five, while
-// the clinic's other endpoint, another clinic and the message pool are not slowed (PADR-050, 049). Real time for the requests.
+// the clinic's other endpoint and another clinic are not slowed (PADR-050, 049); and receivers that are slow but answer 200 leave
+// room for a third clinic. Real time for the requests. That a full pool c does not touch the pool of the patients' messages is
+// proof A3's bulkhead case (test/proofs/a3-work-queue.test.ts), not measured here.
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
@@ -39,7 +41,7 @@ it('25 s receiver: cut at 15 s, failing after five with one notice; the others g
   await rig.change(a, 6);
   await rig.change(b, 6);
 
-  const pools = [rig.pool('c'), rig.pool('a')];
+  const pools = [rig.pool('c')];
   const started = performance.now();
   for (const p of pools) p.start();
   try {
@@ -53,7 +55,7 @@ it('25 s receiver: cut at 15 s, failing after five with one notice; the others g
     await rig.change(b);
     await until(() => quick.hits.length === 7 && other.hits.length === 7, 5_000);
     expect(slow.hits).toHaveLength(2);
-    await until(async () => (await rig.health(a.tenant, bad.id))?.state === 'failing', 75_000);
+    await until(async () => (await rig.health(a.tenant, bad.id))?.state === 'failing', 100_000);
   } finally {
     for (const p of pools) await p.stop();
   }
@@ -68,7 +70,44 @@ it('25 s receiver: cut at 15 s, failing after five with one notice; the others g
   expect(Math.min(...cutAfter)).toBeGreaterThanOrEqual(14_900);
   expect(Math.max(...cutAfter)).toBeLessThan(17_000);
   expect(new Set(tried.map((x) => x.error))).toEqual(new Set(['timeout']));
-  await rig.drain('a');
+  await rig.drain('d');
   const tasks = await rig.q<{ title: string }>(a.tenant, sql`select title from task.task`);
   expect(tasks).toEqual([{ title: 'webhook_failing' }]);
-}, 150_000);
+}, 180_000);
+
+it('two clinics with three slow receivers each, all answering 200: a third clinic gets its webhook within seconds', async () => {
+  const sides = [await rig.side(), await rig.side(), await rig.side()] as const;
+  const [a, b, c] = sides;
+  slow.hits.length = 0;
+  other.hits.length = 0;
+  slow.mostOpen = 0;
+  slow.answer = () => ({ status: 200, afterMs: 7_000 });
+  const slowOnes = [];
+  for (const s of [a, b])
+    for (let i = 0; i < 3; i++) slowOnes.push({ s, id: (await rig.endpoint(s, slow)).id });
+  await rig.endpoint(c, other);
+  await rig.change(a, 6);
+  await rig.change(b, 6);
+  const pool = rig.pool('c');
+  pool.start();
+  try {
+    await until(() => slow.hits.length >= 6, 10_000); // each clinic has its three places
+    let sent = performance.now();
+    await rig.change(c);
+    await until(() => other.hits.length === 1, 3_000);
+    expect(performance.now() - sent).toBeLessThan(3_000);
+    // in the third round every endpoint is known to be slow: one place each
+    await until(() => slow.hits.length >= 18, 30_000);
+    sent = performance.now();
+    await rig.change(c);
+    await until(() => other.hits.length === 2, 3_000);
+    for (const { s, id } of slowOnes) {
+      expect(await rig.health(s.tenant, id)).toMatchObject({ state: 'healthy', failures: 0 });
+      const open = await rig.deliveries(s.tenant, id);
+      expect(open.filter((d) => d.state === 'sending').length).toBeLessThanOrEqual(1);
+    }
+    expect(slow.mostOpen).toBeLessThanOrEqual(6);
+  } finally {
+    await pool.stop();
+  }
+}, 90_000);

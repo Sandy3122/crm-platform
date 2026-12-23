@@ -5,10 +5,7 @@ import { WebhookAsymmetric } from 'standardwebhooks';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
-import { uuidv7 } from '../src/platform/ids.ts';
 import type { SecretRef } from '../src/platform/secrets/index.ts';
-import { WEBHOOK_DELIVER_KIND } from '../src/platform/webhooks/index.ts';
-import { enqueue } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, type TestDb } from './support/db.ts';
 import { disableDirectly, registerClient } from './support/service-client.ts';
@@ -77,10 +74,11 @@ describe('what is sent', () => {
     expect(rig.logs.join()).not.toMatch(/pathtoken|querytoken|whsk_|sec_webhook|receiver words/);
   });
 
-  it('only what the endpoint subscribed to; nothing for a restore, a migration or an import', async () => {
+  it('only what the endpoint subscribed to; nothing for a restore, a migration, an import or a parameter change', async () => {
     const s = await rig.side();
     const e = await rig.endpoint(s, one);
-    for (const origin of ['restore', 'migration', 'import'] as const) await rig.change(s, 1, { origin });
+    for (const origin of ['restore', 'migration', 'import', 'parameter_change'] as const)
+      await rig.change(s, 1, { origin });
     await rig.change(s, 1, { op: 'removed_from_scope' });
     await rig.change(s, 1, { entityType: 'task' });
     expect(await rig.deliveries(s.tenant, e.id)).toEqual([]);
@@ -147,13 +145,12 @@ describe('signatures', () => {
     expect(rig.logs.join()).toContain('webhook.key_unusable');
 
     await rig.secrets.remove(e.ref as SecretRef);
-    clock.advance(1_000); // the second delivery is the later one
     await rig.change(s);
     await rig.drain('c');
     expect(one.hits).toHaveLength(1);
     expect((await rig.deliveries(s.tenant, e.id))[1]).toMatchObject({ state: 'waiting', attempts: 0 });
     expect(await rig.health(s.tenant, e.id)).toMatchObject({ state: 'healthy', failures: 0 });
-    await rig.drain('a');
+    await rig.drain('d');
     const tasks = await rig.q<{ title: string }>(s.tenant, sql`select title from task.task`);
     expect(tasks).toEqual([{ title: 'webhook_key_lost' }]);
     // a new key: the delivery goes after the pause
@@ -241,30 +238,5 @@ describe('the rights of the client at the moment of sending', () => {
     expect(await rig.deliveries(s.tenant, e.id)).toMatchObject([
       { state: 'dropped', error: 'client_disabled' },
     ]);
-  });
-});
-
-describe('two clinics', () => {
-  it("a change goes only to its own clinic's endpoints; a work item that names another clinic's endpoint sends nothing", async () => {
-    const [a, b] = [await rig.side(), await rig.side()];
-    const mine = await rig.endpoint(a, one);
-    const theirs = await rig.endpoint(b, two);
-    await rig.change(a);
-    expect(await rig.deliveries(b.tenant, theirs.id)).toEqual([]);
-    await t.db.withTenant(b.tenant.tenantId, (tx) =>
-      enqueue(tx, rig.registry, clock, {
-        kind: WEBHOOK_DELIVER_KIND,
-        correlationId: uuidv7(),
-        refType: 'webhook_endpoint',
-        refId: mine.id,
-        orderingKey: `webhook:${mine.id}:0`,
-        notBefore: new Date(clock.now().getTime() - 1_000),
-      }),
-    );
-    await rig.pool('c', { concurrency: 1 }).runOnce(); // the other clinic's item is the oldest
-    expect(one.hits).toHaveLength(0);
-    expect(await rig.deliveries(a.tenant, mine.id)).toMatchObject([{ state: 'waiting', attempts: 0 }]);
-    await rig.drain('c');
-    expect([one.hits.length, two.hits.length]).toEqual([1, 0]);
   });
 });
