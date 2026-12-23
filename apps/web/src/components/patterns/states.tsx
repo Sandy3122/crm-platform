@@ -5,6 +5,7 @@ import {
   Check,
   Clock,
   Copy,
+  FlaskConical,
   Lock,
   type LucideProps,
   RefreshCw,
@@ -432,6 +433,27 @@ export function MaintenanceBanner({ className }: { className?: string }) {
       className={className}
     >
       <p>{maintenanceWords()}</p>
+    </Banner>
+  );
+}
+
+/** A partner's sandbox (M12-19): on every page, so nobody takes it for a clinic. */
+export function SandboxBanner({ className }: { className?: string }) {
+  return (
+    <Banner
+      tone="info"
+      icon={FlaskConical}
+      iconName="FlaskConical"
+      role="status"
+      state="sandbox"
+      className={className}
+    >
+      <p>
+        {t(
+          'states.sandbox.description',
+          'This is a sandbox with made-up records. WhatsApp, Facebook and Unite cannot be connected here. Do not enter real patient details.',
+        )}
+      </p>
     </Banner>
   );
 }
