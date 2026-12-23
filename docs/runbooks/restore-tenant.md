@@ -126,6 +126,7 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
   a run that stopped can leave them without permissions. Then run `read-unite`: every earlier read no longer counts.
   The first load of a **move** cannot be given up: run the move again, or cancel it.
 - It covers visits from 30 days ago to 365 days ahead. Visits later than that stay on the call list only.
+- `fingerprint_key_missing` and `fingerprint_key_wrong`: as for the load (step 2), for this clinic or, after a move, the old one. Unite was not asked.
 - After a move it recognises people who were erased in the old clinic only when this read sees their mobile. Until M12-02f is built, a
   later appointment, lead sweep or import can bring an erased person back in the new clinic: **no move of a real clinic before that.**
 

@@ -356,6 +356,7 @@ Choices made while building:
 - Move: the mobiles of the appointments THIS read sees are looked up in the old tenant's erasures, and a match is carried into the new
   tenant: neither the read nor a later poll brings that person back. Everyone else who was erased there can still come back by a
   later appointment, a lead sweep or an import: M12-02f. Without the erasure key nothing is read.
+  Closed in M12-04: nor with a wrong or incomplete key, of this clinic or of the old one in a move (`fingerprintKeysFit`).
 - The ordinary poll no longer applies an answer when maintenance began while it was asking (P "maintenance begins during the call").
 - For M12-02e: links load only when the target's Unite connection has the SAME id as the source's, and binding a Location is refused while
   it has visits without a link. So: connect with the source's connection id, run the move again, bind, then read.
