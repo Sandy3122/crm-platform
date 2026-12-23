@@ -57,6 +57,7 @@ import { FEED_SEQUENCE_KIND, recordChanges } from '../feed/index.ts';
 import { type Files, FilesError } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
+import { type CommandAfterExport, commandsAfterExport } from '../tenancy/after-export.ts';
 import { openingBegun } from '../tenancy/connection-gap.ts';
 import { type EntryLeft, entriesSinceExport } from '../tenancy/entries-left.ts';
 import { lifecycleLock, loadLock } from '../tenancy/lifecycle-lock.ts';
@@ -201,6 +202,8 @@ export interface RestoreReport {
   waiting: WaitingMessages | null;
   /** M12-05, a move: what the old clinic received after the export or never processed, by id; null for a restore in place */
   entriesLeft: EntryLeft[] | null;
+  /** M12-02d, a move: operator commands that wrote into the old clinic after the export was asked for; null for a restore in place */
+  commandsAfterExport: CommandAfterExport[] | null;
   /** M12-03: loaded, but a person must look at it (codes, counts and ids only); empty on a dry run */
   attention: Record<string, RestoreAttention>;
   /** M12-03: entity types this build loads that the export has no file for (an export of an older format) */
@@ -871,6 +874,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   let marked = false;
   // counted again now: the old clinic's Page can bring a lead while the load runs
   const leftBehind = move ? await entriesLeft(db, r) : null;
+  const commands = move ? await db.withTenant(r.source, (tx) => commandsAfterExport(tx, r.exportId)) : null;
   if (runMark) {
     // a move: the source's ledger is read once more after the last batch (the source's ledger cannot be read inside the
     // target's transaction). An id erased in the source while the move ran, already loaded: refused, no marker.
@@ -933,6 +937,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     perEntity,
     waiting,
     entriesLeft: leftBehind,
+    commandsAfterExport: commands,
     skippedErasedIds: erasedRecords.size,
     leftOutErased,
     alreadyPresent,

@@ -97,6 +97,7 @@ import { leadsNotHere } from '../../src/platform/restore/leads-left.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
+import { commandLines } from '../../src/platform/tenancy/after-export.ts';
 import { entriesHeld, entriesSinceExport, entryLines } from '../../src/platform/tenancy/entries-left.ts';
 import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
 import { notHereLines } from './lead-lines.ts';
@@ -520,6 +521,7 @@ function print(r: RestoreReport): void {
   }
   console.log(waitingLine(r.waiting));
   if (r.entriesLeft) for (const line of entryLines(r.entriesLeft, 'the old clinic')) console.log(line);
+  for (const line of commandLines(r.commandsAfterExport ?? [])) console.log(line);
   console.log(`erased people skipped: ${r.skippedErasedIds}`);
   for (const [entity, why] of Object.entries(r.notRestored))
     console.log(`${entity}: not restored (${NOT_RESTORED[why]})`);
