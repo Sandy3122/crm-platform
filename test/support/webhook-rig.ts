@@ -11,7 +11,7 @@ import { createWebhookEgress } from '../../src/platform/egress/index.ts';
 import { FEED_SEQUENCE_KIND, recordChanges } from '../../src/platform/feed/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger, MetricsRegistry } from '../../src/platform/log/index.ts';
-import { buildRuntime } from '../../src/platform/runtime/index.ts';
+import { buildRuntime, POOL_CONCURRENCY, TENANT_CAP } from '../../src/platform/runtime/index.ts';
 import { InMemorySecretStore, newSecretRef } from '../../src/platform/secrets/index.ts';
 import { newWebhookKey, webhookDeliveryAlert } from '../../src/platform/webhooks/index.ts';
 import { type Pool, WorkerPool } from '../../src/platform/work/index.ts';
@@ -80,9 +80,16 @@ export function webhookRig(t: TestDb, clock: TestClock, receivers: Receiver[]) {
     mailer,
     keys: identityKeys,
   });
+  // as `startWorkers` makes them; only pool c is used with its real size, the others are not what these tests are about
   const pool = (letter: Pool, more: { concurrency?: number } = {}) =>
-    new WorkerPool(t.db, registry, clock, { pool: letter, workerId: uuidv7(), concurrency: 8, ...more });
-  const pools = { a: pool('a'), b: pool('b'), c: pool('c') };
+    new WorkerPool(t.db, registry, clock, {
+      pool: letter,
+      workerId: uuidv7(),
+      concurrency: letter === 'c' ? POOL_CONCURRENCY.c : 8,
+      ...(TENANT_CAP[letter] ? { inflightCapPerTenant: TENANT_CAP[letter] } : {}),
+      ...more,
+    });
+  const pools = { b: pool('b'), c: pool('c'), d: pool('d') };
   let seq = 0;
 
   const contactCtx = (tx: TenantTx, tenant: Tenant): ContactCtx => ({
@@ -156,7 +163,7 @@ export function webhookRig(t: TestDb, clock: TestClock, receivers: Receiver[]) {
       throw new Error('entries are still waiting for a number');
     },
     /** claims until nothing is due at the clock's time */
-    async drain(letter: 'a' | 'b' | 'c') {
+    async drain(letter: 'b' | 'c' | 'd') {
       for (let i = 0; i < 100; i++) if ((await pools[letter].runOnce()).length === 0) return;
       throw new Error(`pool ${letter} never came to rest`);
     },
@@ -215,8 +222,10 @@ function endpointsOf(t: TestDb, clock: TestClock, secrets: InMemorySecretStore) 
         next: Date;
       }>(
         tenant,
-        sql`select id, state, attempts, last_status as status, last_error as error, next_attempt_at as next
-              from platform.webhook_delivery where endpoint_id = ${id} order by created_at, id`,
+        // in the order of the feed
+        sql`select d.id, d.state, d.attempts, d.last_status as status, d.last_error as error, d.next_attempt_at as next
+              from platform.webhook_delivery d left join platform.change_entry c on c.id = d.change_entry_id
+             where d.endpoint_id = ${id} order by c.seq, d.id`,
       ),
   };
 }

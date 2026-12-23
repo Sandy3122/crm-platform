@@ -38,7 +38,7 @@ beforeEach(() => {
 
 /** the notices the admins got: the Tasks, and the mails by kind */
 async function notices(tenant: Tenant): Promise<string[]> {
-  await rig.drain('a');
+  await rig.drain('d');
   const r = await rig.q<{ title: string }>(tenant, sql`select title from task.task order by created_at, id`);
   return r.map((x) => x.title).sort(); // two that were mailed in one go have no order
 }
