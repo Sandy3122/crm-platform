@@ -9,8 +9,9 @@
 //     sample receiver AND the outside package `standardwebhooks` accept, and starts the next sync; no old name stays in the copy;
 //   3 the receiver answers 410: the endpoint is off. The clinic changes, merges and erases; the partner catches up from the feed;
 //   4 the endpoint is on again and one lost webhook is sent again with the same `webhook-id`; a repeat is dropped, an old one refused;
-//   5 the key is changed: for 24 hours the old and the new key both fit, after that only the new one;
-//   6 a second sandbox: nothing of it is in any answer, page, webhook or copy, and the partner's key opens nothing there;
+//   5 the key is changed: for 24 hours the old and the new key both fit, after that only the new one; the sample receiver refuses a
+//     changed body and a webhook that only the old key signed;
+//   6 a second sandbox: nothing of it is in any answer, page, webhook or copy, and the partner's key does not fit the client there;
 //   7 after 31 days the place in the feed is gone (410): a full read;
 //   8 the administrator disables the client: its token ends at once, no new one, a webhook that waits is not sent, the copy stands still.
 // After steps 2, 3, 6 and 7 the copy is equal to what the API shows the partner, and holds the same records as the clinic sees.
@@ -18,6 +19,10 @@
 // Done by hand, because no command or route exists: nothing is written to a table. The clock is moved, the worker's pools b and c
 // are run one round at a time, and the hourly call that starts the purge of the feed is made here (the process makes it in
 // src/app/worker.ts). Pools a and d do not run: no messages, no mail to administrators.
+// Not as in production: `fetch` is replaced, so that a call to the one token address given to partners reaches this API; the endpoint's
+// address is a small server of this test (`front`) that notes each webhook and hands it to the partner's receiver; the settings for
+// service tokens (issuer, address, signing key) are made here, not read from the environment; and signup is an empty part, because the
+// API needs it to show the sign-in routes and nobody signs up. Secrets and mail are kept in memory.
 // Not here: https on port 443 and public addresses (webhook-egress*.test.ts; this receiver is on this machine), three days of
 // retries and slow receivers (webhook-*.test.ts), key types and the `v1` signature (api-samples.test.ts). Synthetic data only.
 import { createPrivateKey, generateKeyPairSync, randomBytes } from 'node:crypto';
@@ -162,7 +167,8 @@ const drain = async (letter: 'b' | 'c') => {
 };
 /** Until every change has its number in the feed; a webhook for it then waits to be sent. */
 async function number(tenantId: string) {
-  for (let i = 0; i < 100; i++) {
+  const until = Date.now() + 20_000;
+  do {
     await drain('b');
     const left = await t.db.withTenant(tenantId, (tx) =>
       sql<{ n: number }>`select count(*)::int as n from platform.change_entry where seq is null`.execute(
@@ -171,9 +177,10 @@ async function number(tenantId: string) {
     );
     if (left.rows[0]?.n === 0) return;
     // a transaction that is still open somewhere on this server holds it up: the worker looks again a second later
-    await new Promise((r) => setTimeout(r, 25));
+    // (a second of the story for each look: few enough looks that a webhook does not grow too old meanwhile)
+    await new Promise((r) => setTimeout(r, 200));
     clock.advance(1_000);
-  }
+  } while (Date.now() < until);
   throw new Error('changes are still waiting for a number');
 }
 const work = async (tenantId: string) => {
@@ -247,6 +254,27 @@ async function sandbox(partner: string, email: string) {
   };
 }
 type Sandbox = Awaited<ReturnType<typeof sandbox>>;
+/** The administrator sets up the authenticator app and registers a client with the ready role. Gives the client's id. */
+async function register(at: Sandbox, jwk: object): Promise<string> {
+  const { secret } = await enrol({ base, clock }, await at.signIn());
+  clock.advance(4 * MINUTE); // an authenticator code works once
+  const publicKeyFile = join(dir, 'client-public.json');
+  writeFileSync(publicKeyFile, JSON.stringify(jwk));
+  const run = await runRegisterClient(
+    { email: at.email, secret, mail, clock },
+    { apiUrl: base, publicKeyFile, role: 'Partner program' },
+  );
+  expect({ status: run.status, err: run.err }).toEqual({ status: 0, err: '' });
+  const id = printedClientId(run.out);
+  expect(id).toContain(at.tenantId);
+  return id;
+}
+/** Asks for a token for this client, signed with this key. */
+const tokenFor = (id: string, pem: string) =>
+  postToken(
+    { base },
+    tokenForm({ clientId: id, key: { alg: 'ES256', privateKey: createPrivateKey(pem) } }, clock.now()),
+  );
 
 // ---- the partner's side --------------------------------------------------------------------------------------------------
 const store = new MemoryStore();
@@ -304,17 +332,7 @@ describe('M12-20: a partner in a sandbox, end to end', () => {
   it('step 1: the operator makes the sandbox, its administrator registers the partner with the ready role', async () => {
     A = await sandbox('exit-lab-one', 'admin.one@example.invalid');
     B = await sandbox('exit-lab-two', 'admin.two@example.invalid');
-    const { secret } = await enrol({ base, clock }, await A.signIn());
-    clock.advance(4 * MINUTE); // an authenticator code works once
-    const publicKeyFile = join(dir, 'client-public.json');
-    writeFileSync(publicKeyFile, JSON.stringify(publicJwk));
-    const run = await runRegisterClient(
-      { email: A.email, secret, mail, clock },
-      { apiUrl: base, publicKeyFile, role: 'Partner program' },
-    );
-    expect({ status: run.status, err: run.err }).toEqual({ status: 0, err: '' });
-    clientId = printedClientId(run.out);
-    expect(clientId).toContain(A.tenantId);
+    clientId = await register(A, publicJwk);
     const now = () => clock.now().getTime();
     // the usual limit of calls a minute holds here: told to wait, the program waits, on the clock of this story
     const wait = async (ms: number) => clock.advance(Math.ceil(ms));
@@ -327,7 +345,12 @@ describe('M12-20: a partner in a sandbox, end to end', () => {
       wait,
     });
     sync = new PartnerSync(partner, store, KEPT);
-  });
+    // the role is narrow: what it does not name stays closed
+    await expect(partner.request('GET', '/v1/deals')).rejects.toMatchObject({
+      status: 403,
+      code: 'forbidden',
+    });
+  }, 120_000);
 
   it('step 2: the first full read, the endpoint, and a change that arrives as a signed webhook', async () => {
     two = await A.contact('Sample Person Two');
@@ -474,13 +497,23 @@ describe('M12-20: a partner in a sandbox, end to end', () => {
     const during = await next('Sample Person Two, key one');
     expect([old, fresh].map((key) => outsideCheck(during, key))).toEqual([true, true]);
     trusted = [fresh];
+    // the partner's own receiver, not only the outside package: it takes this webhook with the new key, but not with another body,
+    // and not when only the old key has signed it
+    expect(await deliver(during)).toBe(204);
+    expect(await deliver({ ...during, body: during.body.replace('updated', 'erased') })).toBe(401);
+    const signatures = (during.headers['webhook-signature'] as string).split(' ');
+    expect(signatures).toHaveLength(2);
+    const [byOld] = signatures
+      .map((s): Hit => ({ ...during, headers: { ...during.headers, 'webhook-signature': s } }))
+      .filter((hit) => outsideCheck(hit, old)) as [Hit];
+    expect(await deliver(byOld)).toBe(401);
     clock.advance(24 * HOUR + MINUTE);
     const after = await next('Sample Person Two, key two');
     expect([old, fresh].map((key) => outsideCheck(after, key))).toEqual([false, true]);
     expect((await endpoint()).body.keys).toHaveLength(1);
   });
 
-  it('step 6: a second sandbox: nothing of it reaches the partner, and its key opens nothing there', async () => {
+  it('step 6: a second sandbox: nothing of it reaches the partner, and its key does not fit the client there', async () => {
     front.hits.length = 0;
     const theirs = (await B.records()).map((r) => r.split(' ')[0] as string);
     expect(theirs).toHaveLength(11);
@@ -504,12 +537,12 @@ describe('M12-20: a partner in a sandbox, end to end', () => {
     expect(seen).toContain(two);
     for (const key of theirs) expect(seen).not.toContain(key.split('/')[1]);
 
-    // the same key with an id in the other sandbox
-    const there = clientId.replace(A.tenantId, B.tenantId);
-    const key = { alg: 'ES256' as const, privateKey: createPrivateKey(privateKeyPem) };
-    const refused = await postToken({ base }, tokenForm({ clientId: there, key }, clock.now()));
-    expect(refused.status).toBe(401);
-  });
+    // the other sandbox has a client of its own: its key gets a token, the partner's key does not
+    const their = makeKeyPair();
+    const there = await register(B, their.publicJwk);
+    expect((await tokenFor(there, their.privateKeyPem)).status).toBe(200);
+    expect((await tokenFor(there, privateKeyPem)).status).toBe(401);
+  }, 120_000);
 
   it('step 7: after 31 days the place in the feed is gone: a full read makes the copy equal again', async () => {
     const cursor = store.cursor as string;
@@ -534,8 +567,7 @@ describe('M12-20: a partner in a sandbox, end to end', () => {
 
   it('step 8: the client is disabled: no call, no token, no webhook, and the copy stands still', async () => {
     front.hits.length = 0;
-    const key = { alg: 'ES256' as const, privateKey: createPrivateKey(privateKeyPem) };
-    const token = () => postToken({ base }, tokenForm({ clientId, key }, clock.now()));
+    const token = () => tokenFor(clientId, privateKeyPem);
     const { access_token } = (await (await token()).json()) as Json;
     const read = async () =>
       (await fetch(`${base}/v1/contacts`, { headers: { authorization: `Bearer ${access_token}` } })).status;
