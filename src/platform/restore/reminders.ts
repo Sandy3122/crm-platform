@@ -62,7 +62,7 @@ import {
   remindersSetUpAt,
 } from '../tenancy/reminders-gate.ts';
 import { lastRestoreStay } from '../tenancy/restore-marker.ts';
-import { boundToUnite, notOnUnite } from '../tenancy/unite-locations.ts';
+import { boundToUnite, lostFromUnite, notOnUnite } from '../tenancy/unite-locations.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { RestoreRefused } from './core.ts';
 import { refuseWorkInFlight } from './moved-source.ts';
@@ -533,7 +533,8 @@ interface JudgedBy {
   all: readonly ReminderWorkflow[];
   covers: Covers;
   waitingOf: ReadonlyMap<string, WaitingMessage[]>;
-  bound: ReadonlySet<string>;
+  /** on Unite now, or lost their connection to it: only Unite knows how their visits stand */
+  onUnite: ReadonlySet<string>;
 }
 
 /** Judges each reminder of each of these visits, starts the runs that are set up and ends those a person takes over. */
@@ -544,7 +545,7 @@ async function judgeVisits(
   by: JudgedBy,
 ): Promise<{ lines: ReminderLine[]; toEnd: Set<string>; tied: Set<string>; started: number }> {
   const { now, run, old, read, leftOut, places, contacts, attendees } = by;
-  const { taken, evidence, runs, workflows, all, covers, waitingOf, bound } = by;
+  const { taken, evidence, runs, workflows, all, covers, waitingOf, onUnite } = by;
 
   const templates = new Map<string, string | null>();
   const templateProblem = async (locationId: string, params: Readonly<Record<string, string>>) => {
@@ -622,7 +623,7 @@ async function judgeVisits(
     /** what keeps every reminder of the visit back, once it is known that it was not sent */
     const kept: CallReason | null = itemOpen
       ? 'unite_item_open'
-      : read?.get(v.locationId)?.outcome === 'not_done' && (v.fromUnite || bound.has(v.locationId))
+      : read?.get(v.locationId)?.outcome === 'not_done' && (v.fromUnite || onUnite.has(v.locationId))
         ? 'unite_not_read'
         : usable.length === 0
           ? 'contact_not_usable'
@@ -842,7 +843,7 @@ async function decide(
     all,
     covers,
     waitingOf,
-    bound,
+    onUnite: new Set([...bound, ...(await lostFromUnite(tx))]),
   });
 
   if (old) {
@@ -954,7 +955,7 @@ export async function remindNewVisits(
     all,
     covers: await notificationCoverage(tx),
     waitingOf: new Map(),
-    bound: new Set(),
+    onUnite: new Set(),
   });
   const forAPerson = new Set(lines.filter((l) => l.group === 'call').map((l) => l.bookingId));
   return new Set(

@@ -10,6 +10,7 @@ import { platformExportSources } from '../export/sources.ts';
 import { isUuid } from '../ids.ts';
 import { findPack, getLocationLocale, insertSeededLocale } from '../locale/index.ts';
 import { PROGRAM_ROLE_NAMES } from '../policy/index.ts';
+import { noteWasOnUnite } from '../tenancy/unite-locations.ts';
 import { bookingDetailSinks, listingLostTypes, listingWithoutSlot } from './booking-sinks.ts';
 import {
   type LoadCtx,
@@ -319,7 +320,7 @@ function rolePermissionSink(): RestoreSink {
  * connected again), so the links are counted as missing references. A link that collides with a live one under any key
  * (the appointment is linked to another booking now) is left as it is.
  */
-const bookingExternalLinkSink = tableSink(src('booking_external_links'), {
+const externalLinkWriter = tableSink(src('booking_external_links'), {
   // after the attendees (stage 3): a link loads only when its booking has an attendee in the target
   stage: 4,
   skipAnyConflict: true,
@@ -339,6 +340,26 @@ const bookingExternalLinkSink = tableSink(src('booking_external_links'), {
   },
   requiresRow: { column: 'booking_id', table: 'platform.booking_attendee', refColumn: 'booking_id' },
 });
+const bookingExternalLinkSink: RestoreSink = {
+  ...externalLinkWriter,
+  async load(tx, rows, ctx) {
+    // in place: a link whose connection is lost is not loaded, and then nothing else says that Unite runs the Location. An
+    // export made before M12-06b names the Locations nowhere but here
+    if (!ctx.move && rows.length > 0) {
+      const of = JSON.stringify(rows.map((r) => ({ b: r.booking_id, c: r.unite_connection_id })));
+      const lost = await sql<{ id: string }>`
+        select distinct k.location_id as id from jsonb_to_recordset(${of}::jsonb) as x(b uuid, c uuid)
+          join platform.booking k on k.id = x.b
+         where not exists (select 1 from platform.unite_connection u where u.id = x.c)`.execute(tx.db);
+      await noteWasOnUnite(
+        tx,
+        lost.rows.map((l) => l.id),
+        ctx.correlationId,
+      );
+    }
+    return externalLinkWriter.load(tx, rows, ctx);
+  },
+};
 
 export const platformRestoreSinks: readonly RestoreSink[] = [
   locationSink(),
