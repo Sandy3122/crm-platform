@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-23 (M11 released; M12 in progress, 27 of 34 build tasks done).
+Last updated: 2026-12-23 (M11 released; M12 in progress, 27 of 35 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 27 of 34 build tasks done (M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
+M12 is in progress: 27 of 35 build tasks done (M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -86,6 +86,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-25 | A ready role for partner programs, so a partner can use the change feed and webhooks | B | Done 2026-12-23 |
 | M12-25b | Settings: list of a partner's programs, stop an old key, disable (the registering form waits: M12-25c) | B | Done 2026-12-23 in a smaller cut. Registering, a new key and a role are done with our program until M12-25c |
 | M12-25c | Register a partner's program on the screen (needs room in the page-size limit) | B | To do; waits for the owner's answer on the 560 kB limit |
+| M12-26 | Two runs of the sandbox command at once: the second address is refused (a chance failure on main) | C | Built 2026-12-23, waits for review |
 | M12-20 | Exit: partner test end to end, proofs, review, release | — | To do |
 
 M11, the last released milestone: task file `docs/build/TASKS-M11.md`, close note `docs/status/M11-CLOSE.md`.
