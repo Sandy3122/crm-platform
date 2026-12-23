@@ -678,8 +678,9 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
   export as before. (F "a load and an export of the same clinic")
 - Found: a clinic whose offboarding was requested cannot be put in maintenance at all (the database refuses it). So "put it in maintenance first" was no way out for it.
 - Lock order where one transaction takes several: load lock, lifecycle lock, other advisory locks, rows. The freeze of an offboarding and a request that renews its session: tested in both orders, no deadlock.
-- **It also closes a part of the known limit of M12-02f** (an erasure already running when maintenance begins; the limit is written in the entry of M12-02f, on its branch, not in `main` yet).
-  Closed for the request itself: every write request takes the lock before it reads the mode. Not closed here: an erasure work item claimed before the freeze. That is pull request 2.
+- **It also closes the known limit of M12-02f** (an erasure already running when maintenance begins).
+  Closed for the request itself: every write request takes the lock before it reads the mode. The record of an erasure is written in that request; its later job
+  only deletes, so it adds nothing to what a move must copy.
 - [ ] **Follow-up, open** (found by the isolation audit, 2026-12-23): WhatsApp can report a failure of the old clinic's message only after `release-connections`. The old clinic does not get it any more, and the
   new one cannot match it, because an export does not hold `provider_message_id`. So nobody is told. Choose: export that id, or match the notices of moved messages. Until then the runbook says it.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -733,13 +734,12 @@ How it works:
 - The order at the end of a move: read the old clinic's erasures, look for loaded records of those people (then: refused), copy, ask the old clinic once more, marker.
   So an erasure is known here only when nothing of its person was loaded. The first version copied before it looked: a refused second run left a clinic whose opening no longer
   saw the missing erasure (found while testing; E "erased while the move runs a second time").
-- **An erasure that was running when the maintenance began:** M12-02d closes it, and goes to `main` before this task (read on its
-  branch, 1a84041b). With it every request that writes takes the lifecycle lock before it reads the
+- **An erasure that was running when the maintenance began:** M12-02d closes it (in `main`, #287). Every request that writes takes the lifecycle lock before it reads the
   mode, so the start of maintenance waits for it, and an erasure is committed before that or refused with 503. The API route is the only way to erase, the record of it is written in that request (its
   later job only deletes), and a moved-out clinic
   cannot leave maintenance or be offboarded before the new one was opened. So the list of erasures of the old clinic stands still from the start of its maintenance until the
   opening. The checks at the end of the move, in `read-unite` and at the opening are a second net; their tests call the erasing function itself, past the API.
-  **The test of this for the erasure route is written when M12-02d is in `main`.**
+  (E "an erasure request that is open when the maintenance of the old clinic begins", through the real route.)
 - **`read-unite` looks at the old clinic before its write, not after it.** A look after the write would find an erasure but not undo it: the person made from Unite has a new id,
   which no ledger entry names. It is not needed: the list stands still (the point above).
 - **No erasure key configured** (found in the review): the Unite sync and the lead intake skipped the check without a word. Now a clinic that erased somebody holds: a lead, a website form
@@ -773,8 +773,9 @@ Dependency: the plan said M12-02d. The build began on M12-02c part 1 instead, be
 lock is what makes the old clinic's list of erasures stand still.
 Reviews of 8b738ad2 (2026-12-23): migration COMMIT; isolation SAFE TO MERGE; independent READY AFTER FIXES (no defect in the code; the points are worked in above).
 Runs, one suite at a time. Head 8100d974: 27 suites, green but one test each in `restore` and `restore-workflows`, which gave the move no erasure key; tests corrected in 1f5de45f, then green with
-proof A5. On 1f5de45f 13 of 13 deliberate breaks of the code were caught; one of them is the old order (copy first, look after), with which the ordering test fails. This round, on the code of
-f3862619: `retention`, `unite-sync`, `unite-poll`, `lead-processing`, `erasure-raw-messages`, `move-erasures`, `restore-unite-read` green; the four new no-key tests failed on the code before it.
+proof A5. On 1f5de45f 13 of 13 deliberate breaks of the code were caught; one of them is the old order (copy first, look after), with which the ordering test fails. The next
+round: 28 files green on 4753f32f and 150577fb (`retention`, `unite-sync`, `unite-poll`, `lead-processing`, `form-submissions-api`, `erasure-raw-messages`, `move-erasures`, every `restore-*` file named above, the inbox and
+move commands), and 22 of 22 breaks caught. The new no-key tests and the test of a visit of two people failed on the code before them. With M12-02d (a trial merge, same code): `move-erasures` 15, `freeze-lock` 13.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates

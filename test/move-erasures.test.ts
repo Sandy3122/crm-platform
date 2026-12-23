@@ -882,3 +882,82 @@ describe('the first opening asks the old clinic once more', () => {
     expect(await known(second, 'phone', `+${phone}`)).toBe(true);
   }, 180_000);
 });
+
+describe('an erasure request that is open when the maintenance of the old clinic begins', () => {
+  it('the maintenance waits for it, and the move brings it; one sent afterwards is refused and erases nobody', async () => {
+    const c = await clinic('open request');
+    const phone = digits();
+    const [first, second] = [await person(c, { phone }), await person(c, { phone: digits() })];
+    let arrived = () => {};
+    let go = () => {};
+    const written = new Promise<void>((r) => {
+      arrived = r;
+    });
+    const wait = new Promise<void>((r) => {
+      go = r;
+    });
+    const api = await startApi(t.db, clock, {
+      registry,
+      permissions: catalogue,
+      configure: (server) =>
+        registerErasureRoutes(server.app, server.pipeline, {
+          clock,
+          registry,
+          keys: KEYS,
+          hooks: [
+            async () => {
+              arrived();
+              await wait;
+              return {};
+            },
+          ],
+        }),
+    });
+    try {
+      const cookie = await makeSession(t.db, c.tenantId, c.memberId, clock.now(), [
+        'contacts.view',
+        'retention.manage',
+        'retention_hold.view',
+      ]);
+      const post = (id: string) =>
+        fetch(`${api.base}/v1/contacts/${id}/erasure`, {
+          method: 'POST',
+          ...withSession(cookie, { 'idempotency-key': uuidv7() }),
+        });
+      const exportId = await takeExport(c);
+      const request = post(first);
+      await Promise.race([
+        written,
+        request.then((r) => Promise.reject(new Error(`answered ${r.status} too early`))),
+      ]);
+      let frozen = false;
+      const start = enter(c.tenantId).then(() => {
+        frozen = true;
+      });
+      for (let i = 0; !frozen && i < 100; i++) {
+        const waits = await root.query(
+          `select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid
+            where not l.granted and l.locktype = 'advisory' and a.datname = current_database()`,
+        );
+        if (waits.rows.length > 0) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(frozen).toBe(false);
+      go();
+      expect((await request).status).toBe(202);
+      await start;
+      expect(await n('platform.erasure_ledger', c.tenantId)).toBe(1);
+
+      expect((await post(second)).status).toBe(503);
+      expect(await n('platform.erasure_ledger', c.tenantId)).toBe(1);
+      const to = await target();
+      expect(await move(c.tenantId, exportId, to)).toMatchObject({ marked: true, skippedErasedIds: 1 });
+      expect(await known(to, 'phone', `+${phone}`)).toBe(true);
+      await readyToOpen(to);
+      await open(to);
+    } finally {
+      go();
+      await api.server.app.close(); // `stop` would close the database of the other tests too
+    }
+  }, 60_000);
+});
