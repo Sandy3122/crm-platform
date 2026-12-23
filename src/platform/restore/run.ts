@@ -50,7 +50,7 @@ import {
   WAITING_CHANNELS,
   type WaitingMessages,
 } from '../export/core.ts';
-import { recordChanges } from '../feed/index.ts';
+import { FEED_SEQUENCE_KIND, recordChanges } from '../feed/index.ts';
 import { type Files, FilesError } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
@@ -77,7 +77,7 @@ import {
 } from './core.ts';
 import { applyDataMigration, type DataMigrationStep, dataMigrationsFor } from './migrate.ts';
 import { closeMoveSource, type DiscardOutbox, refuseWorkInFlight, type SourceEnded } from './moved-source.ts';
-import { rowsOfErasedSenders, sendersErasedIn } from './owners.ts';
+import { refuseUnfitSenderKey, rowsOfErasedSenders, sendersErasedIn } from './owners.ts';
 
 export const RESTORE_BATCH_SIZE = 500;
 /**
@@ -90,6 +90,7 @@ export const RESTORE_MAX_ROWS = 500_000;
  * and the heap limited to 2 GB: Arabic, 490 MB of files, took 2.3 GB in all; Hindi, 640 MB, took 2.4 GB. Both ran.
  */
 export const RESTORE_MAX_BYTES = 400_000_000;
+const UNIQUE_VIOLATION = '23505';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const ENTITY = /^[a-z][a-z0-9_]{0,62}$/;
 
@@ -476,6 +477,38 @@ async function checkSize(db: Database, r: Run): Promise<WaitingMessages | null> 
   return manifest.waiting ?? null;
 }
 
+/**
+ * M12-04: what would refuse the load in one of its batches and can be known now. In a move the old clinic is closed before
+ * the first batch, so this is asked before that, in the dry run too.
+ */
+async function refuseKnownLater(
+  db: Database,
+  r: Run,
+  sinks: readonly RestoreSink[],
+  rows: ReadonlyMap<string, Record<string, unknown>[]>,
+): Promise<void> {
+  const loaded = sinks.filter((s) => !(r.mode === 'move' && s.inPlaceOnly));
+  const hasSenders = loaded.some((s) => {
+    const ownersOf = s.owners?.(rows);
+    return ownersOf && (rows.get(s.entity) ?? []).some((row) => ownersOf(row).senders.length > 0);
+  });
+  if (hasSenders)
+    for (const id of new Set([r.source, r.target])) await db.withTenant(id, refuseUnfitSenderKey);
+  await db.withTenant(r.target, async (tx) => {
+    for (const s of loaded) {
+      let state: string | undefined;
+      try {
+        if (await s.taken?.(tx, rows.get(s.entity) ?? [])) state = UNIQUE_VIOLATION;
+      } catch (e) {
+        // a value the column cannot hold: the code only, as in a batch
+        state = sqlstateOf(e);
+        if (!state) throw e;
+      }
+      if (state) throw new RestoreRefused('load_failed', s.entity, state);
+    }
+  });
+}
+
 async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const { db } = deps;
   if (!isUuid(r.source) || !isUuid(r.target)) throw new RestoreRefused('unknown_tenant');
@@ -504,6 +537,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   // every kind a rebuild may queue, and every data step's entity, are checked before the first write: a run never
   // stops between its last batch and its marker for something the composition root forgot
   for (const rb of rebuilds) for (const k of rb.kinds) deps.registry.get(k);
+  deps.registry.get(FEED_SEQUENCE_KIND); // every batch with a feed entry queues it
   for (const step of steps) {
     const sink = sinks.find((x) => x.entity === step.entity);
     if (!sink?.feed || sink.feed !== step.feed) throw new Error(`data step ${step.name}: entity not loaded`);
@@ -515,6 +549,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
     for (const row of rows.get(sink.entity) ?? [])
       for (const k of Object.keys(row)) if (!allowed.has(k)) throw new RestoreRefused('export_mismatch');
   }
+  await refuseKnownLater(db, r, sinks, rows);
 
   const correlationId = uuidv7();
   // M12-02a: the source is closed for good, and its coming reminders ended, before anything is written in the target

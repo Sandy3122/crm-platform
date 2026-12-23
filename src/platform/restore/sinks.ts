@@ -191,8 +191,8 @@ const bookingExternalLinkSink = tableSink(src('booking_external_links'), {
 });
 
 export const platformRestoreSinks: readonly RestoreSink[] = [
-  tableSink(src('locations'), { stage: 0 }),
-  tableSink(src('custom_field_definitions'), { stage: 0 }),
+  tableSink(src('locations'), { stage: 0, uniqueBy: ['name'] }),
+  tableSink(src('custom_field_definitions'), { stage: 0, uniqueBy: ['entity_type', 'key'] }),
   // a role whose name (or the one system role, "Tenant admin") already exists in the target stays the target's own; the
   // source role's permissions then have no role and are counted as missing references, never attached to another role
   tableSink(src('roles'), { stage: 0, skipAnyConflict: true }),
