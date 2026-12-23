@@ -17,7 +17,7 @@ import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
 import { newestMoveExport, recordMoveExport } from '../tenancy/move-export-mark.ts';
 import { moveMarkOf } from '../tenancy/moved-out.ts';
 import { restoreUnfinished } from '../tenancy/restore-marker.ts';
-import { firstLook, type WorkRegistry } from '../work/index.ts';
+import { heldWorkInHands, type WorkRegistry } from '../work/index.ts';
 import { RestoreRefused } from './core.ts';
 
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -93,7 +93,7 @@ export async function exportForMove(
       errorCode: of?.error_code ?? null,
       damaged: damaged && of?.id === seen?.id,
       requested,
-      workInFlight: (await firstLook(tx, registry, clock.now())).held,
+      workInFlight: await heldWorkInHands(tx, clock.now()),
       waiting: await countWaiting(tx),
     });
     if (!i.confirm) return report(seen, false);

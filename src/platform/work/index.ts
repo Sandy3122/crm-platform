@@ -19,7 +19,7 @@ import {
   type WorkRegistry,
 } from './registry.ts';
 
-export { type FirstLook, firstLook, LEASE_MARGIN_MS, sameSince } from './beside-export.ts';
+export { type FirstLook, firstLook, heldWorkInHands, LEASE_MARGIN_MS, sameSince } from './beside-export.ts';
 export type { ClaimOptions } from './claim-query.ts';
 export * from './registry.ts';
 export {

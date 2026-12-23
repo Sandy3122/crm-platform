@@ -45,6 +45,17 @@ export async function firstLook(tx: TenantTx, registry: WorkRegistry, now: Date)
 }
 
 /**
+ * For the operator's screen: a worker still holds work that maintenance holds back. Needs no list of kinds: an operator's program knows few
+ * of them, and would count the harmless ones it does not know.
+ */
+export async function heldWorkInHands(tx: TenantTx, now: Date): Promise<boolean> {
+  const r = await sql<{ held: boolean }>`
+    select exists (select 1 from platform.work_item w
+                    where not w.runs_in_maintenance and ${inAWorkersHands(now)}) as held`.execute(tx.db);
+  return r.rows[0]?.held === true;
+}
+
+/**
  * Whether no counted work ran since `first`: each item is still there with the same `attempt` (a missing one counts as changed), none
  * is in a worker's hands, and no new item that may run in maintenance was taken. A new item that is held was never taken.
  */
