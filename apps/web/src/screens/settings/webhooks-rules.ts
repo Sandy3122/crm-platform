@@ -14,27 +14,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isEndpointId = (value: string | null | undefined): value is string =>
   typeof value === 'string' && UUID.test(value);
 
-/** The contract's record types (`x-extensible-enum`: a type added later is still shown, in plain words). */
-export const RESOURCE_TYPES = [
-  'contact',
-  'consent',
-  'relationship',
-  'contact_merge',
-  'company',
-  'inquiry',
-  'referrer',
-  'task',
-  'deal',
-  'conversation',
-  'booking',
-  'booking_service',
-  'bookable_resource',
-  'resource_type',
-  'location_schedule',
-  'unite_connection',
-  'sync_attention_item',
-] as const;
-
 /** The change types, in the order people read them. */
 export const CHANGE_TYPES = ['created', 'updated', 'merged', 'erased', 'removed_from_scope'] as const;
 export type ChangeType = (typeof CHANGE_TYPES)[number];
@@ -176,15 +155,11 @@ export function checkPicked(picked: Picked): SubscriptionProblem | null {
   return types.some((t) => (picked[t]?.length ?? 0) === 0) ? 'empty_type' : null;
 }
 
-/** The body for the API: the contract's order of record types first, then any other type that came with the endpoint. */
-export function toSubscriptions(picked: Picked): Subscription[] {
-  const known = (RESOURCE_TYPES as readonly string[]).filter((r) => r in picked);
-  const rest = Object.keys(picked).filter((r) => !(RESOURCE_TYPES as readonly string[]).includes(r));
-  return [...known, ...rest].map((resource_type) => ({
-    resource_type,
-    change_types: [...(picked[resource_type] ?? [])],
-  }));
-}
+/** The body for the API, by record type, so the same choice always reads the same (what the form compares). */
+export const toSubscriptions = (picked: Picked): Subscription[] =>
+  Object.keys(picked)
+    .sort()
+    .map((resource_type) => ({ resource_type, change_types: [...(picked[resource_type] ?? [])] }));
 
 export const sameSubscriptions = (a: Picked, b: Picked): boolean =>
   JSON.stringify(toSubscriptions(a)) === JSON.stringify(toSubscriptions(b));

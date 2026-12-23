@@ -130,6 +130,8 @@ export function useEndpointWrite<B extends object, W extends Written>(opts: {
   inSheet?: boolean;
   /** the refusal is the ten-minute second-factor step-up: the screen offers the way to verify */
   onStepUp?: (stepUp: boolean) => void;
+  /** false where nothing was typed, so the step-up message does not say it is kept */
+  typed?: boolean;
 }) {
   return useWrite<B, W>({
     resource: ROOT,
@@ -143,7 +145,7 @@ export function useEndpointWrite<B extends object, W extends Written>(opts: {
     fieldWords,
     messageFor: (error) => {
       opts.onStepUp?.(error.status === 403 && error.code === 'second_factor_required');
-      return refusalWords(error);
+      return refusalWords(error, opts.typed ?? true);
     },
   });
 }
