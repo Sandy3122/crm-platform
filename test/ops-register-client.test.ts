@@ -190,7 +190,9 @@ describe('register-client.mjs', () => {
     expect(bare.out).toContain('Now it has: no role.');
     const again = await postToken(w, tokenForm({ clientId, key: fresh }, w.clock.now()));
     const given = (await again.json()) as { access_token: string };
-    const read = await fetch(`${w.base}/v1/contacts`, { headers: { authorization: `Bearer ${given.access_token}` } });
+    const read = await fetch(`${w.base}/v1/contacts`, {
+      headers: { authorization: `Bearer ${given.access_token}` },
+    });
     expect(read.status).toBe(200);
     // a client the clinic does not have is not changed, and nothing is made
     const none = await run({ action: 'new-key', client: 'sc1.nobody', key: nextFile });

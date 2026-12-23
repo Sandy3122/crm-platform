@@ -104,7 +104,13 @@ async function clinic() {
     },
     clock,
   );
-  const cookie = await makeSession(t.db, tenant.tenantId, tenant.adminMembershipId as string, clock.now(), []);
+  const cookie = await makeSession(
+    t.db,
+    tenant.tenantId,
+    tenant.adminMembershipId as string,
+    clock.now(),
+    [],
+  );
   await makeCookieSecondFactorFresh(t, cookie, clock.now());
   return {
     owner: tenant.adminMembershipId as string,
@@ -168,7 +174,10 @@ describe('the screen registers a client and gives it a role (M12-25b)', () => {
 
     // the second call never happened: the client exists, holds nothing, and its token reads nothing
     const token = async () => {
-      const answer = await postToken({ base }, tokenForm({ clientId: first.body.client_id, key }, clock.now()));
+      const answer = await postToken(
+        { base },
+        tokenForm({ clientId: first.body.client_id, key }, clock.now()),
+      );
       expect(answer.status).toBe(200);
       const access = ((await answer.json()) as Json).access_token as string;
       return caller((more) => ({ authorization: `Bearer ${access}`, ...more }));
@@ -180,7 +189,9 @@ describe('the screen registers a client and gives it a role (M12-25b)', () => {
     const role = ((await c.admin('GET', '/v1/roles')).body.data as Json[]).find(
       (r) => r.name === 'Partner program',
     );
-    const body = { role_assignments: [{ role_id: role?.id, scope_type: 'location', location_id: c.location }] };
+    const body = {
+      role_assignments: [{ role_id: role?.id, scope_type: 'location', location_id: c.location }],
+    };
     expect((await c.admin('PUT', `/v1/service-clients/${first.body.id}/grants`, body)).status).toBe(200);
     expect((await c.admin('PUT', `/v1/service-clients/${first.body.id}/grants`, body)).status).toBe(200);
     expect((await (await token())('GET', '/v1/contacts')).status).toBe(200);
