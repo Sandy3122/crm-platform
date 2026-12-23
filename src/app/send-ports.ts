@@ -276,7 +276,9 @@ export function staffTaskPort(clock: Clock, registry: WorkRegistry) {
 /** The channel of a stored connection, from the secret store (the Gallabox client is the only reader of the secret). */
 export function channelForPort(clock: Clock, secrets: SecretStore | undefined, gallaboxBaseUrl?: string) {
   return async (connectionId: string, tx: TenantTx): Promise<MessagingChannel> => {
-    await requireOutside(tx); // M12-19: never in a partner's sandbox, whatever connection row is there
+    // M12-19: never in a partner's sandbox, whatever connection row is there. Every work kind that comes here has dropped its
+    // item before (`sandbox_tenant`: outsideKind, and runSend for a send); this stops a caller that forgot
+    await requireOutside(tx);
     const c = await tx.db
       .selectFrom('inbound.whatsapp_connection')
       .select(['provider', 'status', 'secret_ref', 'provider_account_id', 'provider_channel_id'])
