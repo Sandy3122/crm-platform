@@ -153,16 +153,22 @@ try {
     );
   } else if (command === 'export') {
     const registry = new WorkRegistry();
-    registerTenantExport(registry, { db, clock, files: filesFromConfig(config) });
+    const files = filesFromConfig(config);
+    registerTenantExport(registry, { db, clock, files });
     const r = await exportForOffboarding(db, {
       ...actor,
       adminMembershipId: args.admin as string,
       registry,
       permissions: buildPermissionCatalogue(),
+      files,
     });
     console.log(`Step 3 recorded: export ${r.exportId}${r.repeated ? ' (already queued)' : ' queued'}.`);
   } else if (command === 'confirm') {
-    const r = await confirmReceipt(db, { ...actor, sha256: args.sha256 as string });
+    const r = await confirmReceipt(db, {
+      ...actor,
+      sha256: args.sha256 as string,
+      files: filesFromConfig(config),
+    });
     console.log(`Step 4 recorded: receipt confirmed; deletion allowed from ${r.waitUntil.toISOString()}.`);
   } else {
     const secrets = config.devSecrets
@@ -214,6 +220,10 @@ try {
         'Nothing was changed. This is only for a WhatsApp connection of this clinic that still names a webhook and whose keys the secret store no longer has.',
       );
     if (e.code === 'export_incomplete' || e.code === 'not_exported_unknown') await printNotExported();
+    if (e.code === 'export_damaged')
+      console.error(
+        'A file of the export is missing or is not what was written. Nothing was changed. See "export_damaged" in docs/runbooks/offboard-tenant.md.',
+      );
     if (e.code === 'move_cancelled')
       console.error(
         'A cancelled move is half done. Run cancel-move again (ops:restore-tenant), then this command.',

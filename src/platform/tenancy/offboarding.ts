@@ -7,9 +7,11 @@
 //   3 export   the PADR-030 export, queued for the tenant admin the operator names; the files reach the admin only
 //              through the API (the file gate)
 //   4 confirm  the admin's confirmation of receipt: the SHA-256 of the manifest they downloaded must equal the step 3
-//              export's; then the 30-day wait (platform clock)
+//              export's, and (M12-05) every file of the export is read back and must be as the manifest says; then the
+//              30-day wait (platform clock)
 //   5 delete   refused before the wait ends or while a hold is open, and (M11-18) until the operator accepts, by a
-//              separate flag, that the data the export does not carry is lost (export_incomplete); resumable and
+//              separate flag, that the data the export does not carry is lost (export_incomplete); before the first row
+//              goes, every file of the export is read back once more (export_damaged); resumable and
 //              idempotent: outside systems first
 //              (while their ids are still in rows), the tenant's files, every tenant table children first (one table per
 //              transaction, through the deletion role), identity rows of people with no other tenant, then the tombstone
@@ -32,6 +34,7 @@ import {
   type WaitingMessages,
 } from '../export/core.ts';
 import { type NotExportedCategory, notExportedIn } from '../export/not-exported.ts';
+import { exportIsWhole } from '../export/verify.ts';
 import type { Files } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import {
@@ -89,6 +92,8 @@ export type OffboardingRefusal =
   | 'not_export_admin'
   | 'export_not_ready'
   | 'checksum_mismatch'
+  /** M12-05: a file of the export is missing or is not what the manifest says: the clinic could be left with nothing */
+  | 'export_damaged'
   | 'waiting_period'
   | 'work_in_flight'
   | 'outside_failed'
@@ -365,7 +370,7 @@ export async function freezeTenant(
  * Step 3: the export, for the tenant admin the operator names (an active staff Membership holding every
  * EXPORT_PERMISSIONS entry tenant-wide: the delivery fence re-checks that person). The export runs on the worker (its
  * kinds run while offboarding); the admin downloads it through the API. A repeat at step 3 queues a new export only when
- * the recorded one failed.
+ * the recorded one failed, or (M12-05) when it is done and a file of it is missing or changed.
  */
 export async function exportForOffboarding(
   db: Database,
@@ -374,6 +379,8 @@ export async function exportForOffboarding(
     registry: WorkRegistry;
     /** the whole catalogue (the export needs a permission of the conversation module) */
     permissions: PermissionCatalogue;
+    /** the one files helper: needed to see that a finished export is damaged and must be made again */
+    files?: Files | undefined;
   },
 ): Promise<{ step: 3; exportId: string; repeated: boolean }> {
   checkActor(a);
@@ -385,7 +392,11 @@ export async function exportForOffboarding(
   if (s.step === 3 && s.exportId) {
     const id = s.exportId;
     const prior = await db.withTenant(a.tenantId, (tx) => readExport(tx, id));
-    if (prior && prior.state !== 'failed') return { step: 3, exportId: id, repeated: true };
+    const damaged =
+      prior?.state === 'done' &&
+      a.files !== undefined &&
+      !(prior.manifest && (await exportIsWhole(a.files, a.tenantId, id, prior.manifest)));
+    if (prior && prior.state !== 'failed' && !damaged) return { step: 3, exportId: id, repeated: true };
   }
   const correlationId = uuidv7();
   const exportId = await db.withTenant(a.tenantId, async (tx) => {
@@ -439,11 +450,12 @@ export async function exportForOffboarding(
 /**
  * Step 4: the admin confirmed receiving the export; `sha256` is the checksum of the manifest they downloaded (entered by
  * the operator from the admin's message). It must equal the step 3 export's manifest digest; then the deletion waits
- * OFFBOARDING_WAIT_DAYS. A mismatch is recorded and refused, nothing else changes.
+ * OFFBOARDING_WAIT_DAYS. A mismatch is recorded and refused, nothing else changes. The checksum only says that the clinic has
+ * the manifest; so every file it lists is read back here as well (`export_damaged`: nothing changes, take a new export).
  */
 export async function confirmReceipt(
   db: Database,
-  a: OffboardingActor & { sha256: string },
+  a: OffboardingActor & { sha256: string; files: Files | undefined },
 ): Promise<{ step: 4; waitUntil: Date; repeated: boolean }> {
   checkActor(a);
   const clock = a.clock ?? systemClock;
@@ -470,6 +482,9 @@ export async function confirmReceipt(
     );
     throw new OffboardingRefused('checksum_mismatch');
   }
+  if (!a.files) throw new OffboardingRefused('files_unavailable');
+  if (!(await exportIsWhole(a.files, a.tenantId, exportId, record.manifest)))
+    throw new OffboardingRefused('export_damaged');
   const waitUntil = new Date(now.getTime() + OFFBOARDING_WAIT_DAYS * DAY_MS);
   await db
     .withProvisioner(a.tenantId, async (tx) => {
@@ -849,6 +864,9 @@ export async function deleteTenant(
       : undefined;
     if (!exported?.manifest || manifestDigest(exported.manifest as ExportManifest) !== s.receiptSha256)
       throw new OffboardingRefused('checksum_mismatch');
+    // and its files are still there, byte for byte: after this the export is all the clinic has
+    if (!(await exportIsWhole(files, a.tenantId, s.exportId as string, exported.manifest)))
+      throw new OffboardingRefused('export_damaged');
     const waiting = exported.manifest.waiting ?? null;
     const identities = await identityCandidates(db, a.tenantId);
     await db
