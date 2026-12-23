@@ -22,7 +22,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { registerTenantExport, TENANT_EXPORT_KIND } from '../src/app/tenant-export.ts';
 import { createCompany } from '../src/modules/company/index.ts';
 import {
@@ -814,6 +814,91 @@ describe('an export that ends without being handed over leaves no files (PADR-07
     // control: the other export ran and kept its files (the cleanup is for a failed export only)
     expect((await row(good)).state).toBe('done');
     expect((await files.list(w.tenantId, `exports/${good}/`)).length).toBeGreaterThan(0);
+  });
+
+  // M12-22: the deletion follows the state the item really ends in, and only by the worker that holds the claim
+  const seen = async (w: World, id: string) => ({
+    ...(await root.query('select state, error_code from platform.tenant_export where id = $1', [id])).rows[0],
+    files: (await files.list(w.tenantId, `exports/${id}/`)).length > 0,
+    cleanups: (
+      await root.query(
+        "select state from platform.work_item where tenant_id = $1 and kind = 'tenant.export_cleanup' and ref_id = $2",
+        [w.tenantId, id],
+      )
+    ).rows.map((r) => r.state),
+  });
+  const UNTOUCHED = { state: 'running', error_code: null, files: true, cleanups: [] };
+  /** runs `hook` when the named file of the export has been written */
+  const afterFile = (id: string, name: string, hook: () => Promise<void>) => {
+    const put = files.put.bind(files);
+    return vi.spyOn(files, 'put').mockImplementation(async (tenantId, key, body) => {
+      await put(tenantId, key, body);
+      if (key === `exports/${id}/${name}`) await hook();
+    });
+  };
+  const requested = async (w: World) =>
+    ((await (await postExport(await w.cookieNow())).json()) as { id: string }).id;
+
+  it('retries: one with tries left deletes nothing; when the last fails the row is failed and the files go', async () => {
+    const w = await world('retries');
+    const id = await requested(w);
+    const spy = afterFile(id, 'manifest.json', async () => {
+      throw new Error('synthetic storage failure');
+    });
+    try {
+      for (let tries = 1; tries < 5; tries++) {
+        await drain();
+        expect(await seen(w, id)).toEqual(UNTOUCHED);
+        clock.advance(31 * 60_000);
+      }
+      await drain();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await seen(w, id)).toEqual({
+      state: 'failed',
+      error_code: 'not_delivered',
+      files: false,
+      cleanups: ['done'],
+    });
+  });
+
+  it('a worker that lost its claim deletes nothing, though its try would have been the last; the export still ends done', async () => {
+    const w = await world('stale');
+    const id = await requested(w);
+    await root.query('update platform.work_item set failures = 4 where ref_id = $1', [id]);
+    const spy = afterFile(id, 'manifest.json', async () => {
+      await root.query('update platform.work_item set attempt = attempt + 1 where ref_id = $1', [id]); // another took over
+      throw new Error('synthetic storage failure');
+    });
+    await drain().finally(() => spy.mockRestore());
+    expect(await seen(w, id)).toEqual(UNTOUCHED);
+    clock.advance(31 * 60_000); // that one's lease ends too
+    await drain();
+    expect(await seen(w, id)).toEqual({ state: 'done', error_code: null, files: true, cleanups: [] });
+  });
+
+  it('a file finished after its export failed and was cleaned up is removed by the late run itself', async () => {
+    const w = await world('late');
+    const id = await requested(w);
+    const spy = afterFile(id, 'contacts.jsonl', async () => {
+      await root.query("update platform.work_item set state = 'dead', lease_until = null where ref_id = $1", [
+        id,
+      ]);
+      await root.query(
+        "update platform.tenant_export set state = 'failed', finished_at = $2, error_code = 'not_delivered' where id = $1",
+        [id, clock.now()],
+      );
+      for (const key of await files.list(w.tenantId, `exports/${id}/`))
+        if (!key.endsWith('/contacts.jsonl')) await files.delete(w.tenantId, key);
+    });
+    await drain().finally(() => spy.mockRestore());
+    expect(await seen(w, id)).toEqual({
+      state: 'failed',
+      error_code: 'not_delivered',
+      files: false,
+      cleanups: [],
+    });
   });
 });
 
