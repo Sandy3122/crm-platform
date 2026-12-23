@@ -76,6 +76,7 @@ function scheduleSink(
   requires: readonly Requirement[],
 ): RestoreSink {
   const source = src(entity);
+  // the same line is here already: nothing is lost
   return keepingOut(tableSink(source, { stage: 2, skipAnyConflict: true, requires }), source, {
     async keepOut(tx, rows, ctx) {
       const changed = await changedSince(
@@ -96,6 +97,7 @@ function scheduleSink(
 
 const linkWriter = tableSink(src(LINKS), {
   stage: 3,
+  // the visit has this doctor, room or chair already
   skipAnyConflict: true,
   requires: [BOOKING, { column: 'resource_id', table: RESOURCE }],
 });
@@ -334,6 +336,7 @@ export const listingWithoutSlot = (base: RestoreSink): RestoreSink => ({
 
 export const bookingDetailSinks: readonly RestoreSink[] = [
   // before the doctors, rooms and chairs (stage 1), which name their type
+  // same name: the kind that is here stays, and what named the other one is listed
   tableSink(src('resource_types'), { stage: 0, skipAnyConflict: true, feed: 'resource_type' }),
   visitResourceSink,
   visitSlotSink,

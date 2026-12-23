@@ -61,6 +61,7 @@ const src = (entity: string) => sourceOf(dealExportSources, entity);
  * source's assignee Membership is not carried.
  */
 export const dealRestoreSinks: readonly RestoreSink[] = [
+  // same SKU: the product that is here stays
   tableSink(src('products'), { stage: 0, skipAnyConflict: true }),
   tableSink(src('deals'), {
     stage: 5,
@@ -95,6 +96,7 @@ export const dealRestoreSinks: readonly RestoreSink[] = [
       when: 'any',
     },
     requires: [{ column: 'deal_id', table: 'deal.deal' }],
+    // the Deal is tied to this subject here already
     skipAnyConflict: true,
   }),
 ];

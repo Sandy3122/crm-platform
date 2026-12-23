@@ -26,25 +26,6 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     tables: ['inbound.inbox', 'inbound.hosted_submission'],
   },
   {
-    code: 'connected_system_setup',
-    what: 'Unite connection, mappings and sync history, the visit type text of Unite appointments, Meta Page connections',
-    tables: [
-      'platform.unite_connection',
-      'platform.location_booking_connection',
-      'platform.unite_doctor_map',
-      'platform.unite_visit_type_map',
-      'platform.sync_attention_item',
-      'platform.external_operation',
-      'inbound.meta_page_connection',
-    ],
-    columns: ['platform.booking_external_link.visit_type_raw'],
-  },
-  {
-    code: 'money_and_referrals',
-    what: 'treatment invoices read from the connected system, referral month closes and corrections',
-    tables: ['platform.invoice', 'platform.referral_close', 'platform.referral_adjustment'],
-  },
-  {
     // M12-06a: PADR-077 says the note is never returned by the platform
     code: 'emergency_access_notes',
     what: 'what a person typed as the reason for an emergency access (who, whom, when and the reason code are exported)',
@@ -182,6 +163,27 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
       'platform.tenant_operator_access_location',
     ],
   },
+  {
+    since: 6,
+    code: 'connected_system_setup',
+    what: 'Unite connection, mappings and sync history, the visit type text of Unite appointments, Meta Page connections',
+    tables: [
+      'platform.unite_connection',
+      'platform.location_booking_connection',
+      'platform.unite_doctor_map',
+      'platform.unite_visit_type_map',
+      'platform.sync_attention_item',
+      'platform.external_operation',
+      'inbound.meta_page_connection',
+    ],
+    columns: ['platform.booking_external_link.visit_type_raw'],
+  },
+  {
+    since: 6,
+    code: 'money_and_referrals',
+    what: 'treatment invoices read from the connected system, referral month closes and corrections',
+    tables: ['platform.invoice', 'platform.referral_close', 'platform.referral_adjustment'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -235,6 +237,22 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'inbound.message_attempt.provider_message_id': "the provider's id of the message",
   'inbound.message_attempt.work_item_id': 'the queue entry that sends it',
   'inbound.message_attempt.last_status_read_at': 'when the provider was last asked about it',
+  'platform.unite_connection.credential_ref': 'a reference to a secret',
+  'platform.unite_connection.health': 'connection health',
+  'platform.unite_connection.consecutive_failures': 'connection health',
+  'platform.unite_connection.last_success_at': 'connection health',
+  'platform.unite_connection.last_failure_at': 'connection health',
+  'platform.unite_connection.last_contract_check_at': 'connection health',
+  'platform.unite_connection.last_contract_check_ok': 'connection health',
+  'platform.unite_connection.pacer_next_call_at': 'keeps the calls to Unite apart',
+  'platform.unite_connection.pacer_lease_until': 'keeps the calls to Unite apart',
+  'platform.unite_connection.last_manual_sync_at': 'stops a second manual sync right after the first',
+  'platform.external_operation.fresh_fingerprint':
+    "a hash over the patient's number in Unite, used only while the change is being sent",
+  'inbound.meta_page_connection.route_id': 'webhook routing inside this platform',
+  'inbound.meta_page_connection.secret_ref': 'a reference to a secret',
+  'inbound.meta_page_connection.health': 'connection health',
+  'inbound.meta_page_connection.last_success_at': 'connection health',
 };
 
 /**
