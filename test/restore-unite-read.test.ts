@@ -50,6 +50,7 @@ import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
+import { LifecycleLockBusy } from '../src/platform/tenancy/lifecycle-lock.ts';
 import { OutsideRefused } from '../src/platform/tenancy/outside.ts';
 import {
   beginRestoreRun,
@@ -886,6 +887,9 @@ describe('a read that cannot be trusted changes nothing for that Location', () =
       (await read(w.tenantId, { deps: deps({}, follow) })).locations[0]?.reason;
     // refused after the booking was already changed in the same transaction
     expect(await reason(() => Promise.reject(new Error('refused')))).toBe('apply_failed');
+    expect(await picture(w.tenantId, id)).toBe(before);
+    // M12-02d: other work held the clinic's lock through both tries
+    expect(await reason(() => Promise.reject(new LifecycleLockBusy()))).toBe('waited_too_long');
     expect(await picture(w.tenantId, id)).toBe(before);
     for (const a of all.slice(0, 6)) sim.deleteAppointment(a.AppointmentId);
     expect(await reason()).toBe('mass_absence');

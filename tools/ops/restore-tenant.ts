@@ -222,7 +222,7 @@ const HINTS: Readonly<Record<string, string>> = {
     'The database refused rows of the type named above. 23505 for locations, tag_definitions or custom_field_definitions: this tenant already has one with the same name or code under another id. For a move, make another new tenant whose Locations have other names, and move into that one. Anything else: ask a developer.',
   offboarding_started:
     command === 'move'
-      ? 'The offboarding of the old clinic was requested, so it cannot be moved any more. Nothing was loaded. An offboarding cannot be taken back with a command: ask a developer before you go on.'
+      ? 'The offboarding of the old clinic was requested, so it cannot be moved any more. Nothing was loaded, but the new clinic may already be claimed as the target of this move. An offboarding cannot be taken back with a command: ask a developer before you go on.'
       : 'The offboarding of the clinic has begun. Nothing was changed. After a move, the move stays.',
   export_running:
     'A worker is still writing an export of the clinic you load into, so nothing is loaded beside it. Wait until the export has ended, then run the same command again. If its worker died, that takes up to 45 minutes.',
@@ -245,7 +245,7 @@ const HINTS: Readonly<Record<string, string>> = {
     'Nothing was loaded into this clinic in this maintenance and no move of it was cancelled: its reminders are as they were.',
   unknown_booking: 'These are no bookings of this clinic. Nothing was written. Check each --leave-out id.',
   messages_not_accepted:
-    'The number above is how many WhatsApp messages wait unread in the old clinic and belong to nobody on the call list. Run the command without --confirm to see their ids, look at them (one may be a STOP or a cancelled visit), and add --accept-unprocessed-messages with exactly that number.',
+    'The number above is how many WhatsApp messages wait in the old clinic and belong to nobody on the call list. Run the command without --confirm to see their ids, look at them (one may be a STOP, a cancelled visit, or the notice that a message to a patient did not arrive), and add --accept-unprocessed-messages with exactly that number.',
 };
 
 /** The visits whose reminder or message the move ended: booking ids only, the same ids in both tenants. */
@@ -340,6 +340,8 @@ const NOT_DONE: Readonly<Record<string, string>> = {
   bookings_without_link:
     'it has visits without their link to Unite: finish the restore, or (after a move) connect Unite and run the same move again',
   mass_absence: 'too many visits were missing from the answer at once, so it was not believed',
+  waited_too_long:
+    'other work of this clinic stayed open too long, so none of the changes was stored; run the command again in a minute',
   apply_failed: 'the changes could not be stored, so none of them was kept',
 };
 
