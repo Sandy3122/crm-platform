@@ -437,17 +437,17 @@ describe('no erasure key configured, in a clinic that erased somebody', () => {
       clock,
       destination: { write: (l: string) => logs.push(l) > 0 } as never,
     });
-    const phone = '+971500000840';
+    const phone = '+971500000890';
     await t.db.withTenant(A.tenantId, (tx) =>
       recordErasure(
         { tx, clock, actor: { actorType: 'system', actorId: null, correlationId: uuidv7() } },
         keys,
-        { entityType: 'contact', recordId: uuidv7(), phones: ['+971500000841'] },
+        { entityType: 'contact', recordId: uuidv7(), phones: ['+971500000891'] },
       ),
     );
-    const r = await submit(tokenA, body('sub-0000040', phone));
+    const r = await submit(tokenA, body('sub-0000090', phone));
     expect(r.status, r.body).toBe(202);
-    const id = (await entries(A)).find((e) => e.vendor_event_id === hostedVendorEventId(formA, 'sub-0000040'))
+    const id = (await entries(A)).find((e) => e.vendor_event_id === hostedVendorEventId(formA, 'sub-0000090'))
       ?.id as string;
     const held = () =>
       t.db.withTenant(A.tenantId, async (tx) => ({
@@ -486,7 +486,7 @@ describe('no erasure key configured, in a clinic that erased somebody', () => {
       const said = logs.filter((l) => l.includes('inbound.held_without_erasure_key'));
       expect(said).toHaveLength(13);
       for (const l of said) expect(JSON.parse(l)).toMatchObject({ reason_code: 'fingerprint_key_missing' });
-      expect(logs.join()).not.toMatch(/971500000840|Synthetic Website Person/);
+      expect(logs.join()).not.toMatch(/971500000890|Synthetic Website Person/);
 
       runtime.inbound.leads = { ...saved, intake: createLeadIntake({ clock, keys }) };
       clock.advance(3 * 86_400_000);
