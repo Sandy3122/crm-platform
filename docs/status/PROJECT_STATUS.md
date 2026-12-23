@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-23 (M11 released; M12 in progress, 23 of 31 build tasks done).
+Last updated: 2026-12-23 (M11 released; M12 in progress, 24 of 31 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 23 of 31 build tasks done (M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
+M12 is in progress: 24 of 31 build tasks done (M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -75,7 +75,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-12b | Webhook endpoints: tables, permission, keys, routes | B | Done 2026-12-23 |
 | M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | Done 2026-12-23 (proof A3 re-run recorded) |
 | M12-14 | Webhook history, replay, test ping | B | Done 2026-12-23 |
-| M12-15 | Settings screen for webhooks and partner usage | B | To do |
+| M12-15 | Settings screen for webhooks and partner usage | B | Done 2026-12-23; the bundle fits (557.8 of 560 kB) but only 2 kB is left, and the start page loads about 7 kB more |
 | M12-16 | Usage per partner, deprecation notices | D | Done 2026-12-23 |
 | M12-17 | Partner API test list: map it and fill the gaps | D | Done 2026-12-23; two points wait for M12-20 and M15 |
 | M12-18 | API docs, style guide, partner guides, changelog | D | Done 2026-12-23 |

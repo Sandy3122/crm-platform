@@ -17,6 +17,7 @@ function SheetContent({
   className,
   children,
   isDismissable = true,
+  isKeyboardDismissDisabled,
   isOpen,
   onOpenChange,
   ...props
@@ -32,6 +33,7 @@ function SheetContent({
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       isDismissable={isDismissable}
+      isKeyboardDismissDisabled={isKeyboardDismissDisabled}
       className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm transition-opacity duration-[var(--duration-normal)] data-[entering]:opacity-0 data-[exiting]:opacity-0"
     >
       <Modal

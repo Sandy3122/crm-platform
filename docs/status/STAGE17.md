@@ -1259,3 +1259,8 @@ Owner decisions recorded:
     "not sent"), entries only the other clinic of a move has are named and must be accepted, and a Meta lead that is here makes no second Lead. Taken in with M12-02e: the first opening asks about the
     number and the Page first and then about the entries, with one list that says which leads come by themselves.
     Open, in M12-02c: the first lead sweep after an opening must look back from the opening, not from its own run; until then the operator checks each lead of the list.
+118. **M12-15 done 2026-12-23 (branch `m12-15-webhook-settings-screen`, no migration; ui-reviewer review passed).** Settings > Developers has two new screens: Webhooks (add and edit,
+    the key shown once, health, 30 days of deliveries, test message, replay of one dead delivery, new key, enable again, delete) and API usage (per client and day, errors in plain words, deprecation notice).
+    All JavaScript is 557.8 kB of the 560 kB limit (entry 91.4 kB); the limit and the measuring were not changed. To fit, `vite.config.ts` has one chunk group for small shared modules. **The price:** the start page's real first
+    load grows by about 7 kB (242.4 to 249.8 kB), the team page by about 10 kB, and only 2.2 kB of the 560 kB is left, so M12-25 (a new screen) needs room. **For the owner (a proposal, not built):** check the real first load
+    of the start page instead of the entry file. Recommended: yes, before M12-25.
