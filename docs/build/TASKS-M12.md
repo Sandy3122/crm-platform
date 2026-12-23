@@ -1114,7 +1114,7 @@ deletion makes it last, when no row names a secret any more and just before the 
 The same call covers a crash between the store and the commit in the WhatsApp, Meta and Unite routes. Tests: X = `test/offboarding-outside.test.ts`, S = `test/secrets.test.ts`.
 - [ ] After an offboarding the store holds nothing of the clinic, also when a secret had no row; another clinic keeps everything. (X "a secret no row names goes too"; S "everything of one tenant goes")
 - [ ] A store that fails at this last call stops the deletion as `secret_store`: no tombstone, nothing after it runs, the next run finishes. (X "a store that fails at this last call")
-- [ ] Without a secret store the deletion is refused (`secrets_unavailable`), a dry run too, and nothing is touched. (X "without a secret store the deletion is refused")
+- [ ] Without a secret store the deletion is refused (`secrets_unavailable`), a dry run too, and nothing is touched. (X "without a secret store the deletion is refused"; the command itself: `test/export-move-cli.test.ts` "offboard-tenant delete, dry run")
 - [ ] `delete` run again on a deleted clinic clears the store again. (X "a secret that reached the store after the last call")
 - [ ] The report and the offboarding record hold counts only, never a secret or a reference. (X "a secret no row names goes too")
 Choices of the coordinator (not of the owner; reversible):
@@ -1123,6 +1123,10 @@ Choices of the coordinator (not of the owner; reversible):
 - No secret store means no deletion, so **no clinic can be deleted in production before the AWS store exists** (runbook `offboard-tenant.md`; first-deployment list in `PROJECT_STATUS.md`).
 Known limits: a write that reaches the store after the last call is not seen by that run; the operator step is "run `delete` again" (runbook). A secret stored before this task has no clinic: it goes through the row that
 names it, as before, and one without a row stays. That can only be in a developer's file: the only store of today refuses production.
+**Follow-up M12-06c-F1, a WhatsApp connect that waited for a configured worker** (found by reading, not shown by a test; to do, blocks nothing): a worker without the provider settings
+keeps the key pair and asks for a retry, so that a configured worker can take it (`src/platform/messaging/settings.ts`, `connection_deps_unavailable`). Every claim raises `attempt`, so that worker
+takes the request for a crashed one, removes the pair and ends it as `provider_failed`. It fails visibly and nothing is left behind, but staff must connect again.
+- [ ] A connect that only waited for a configured worker is carried out by it; one that really crashed is still reconciled and never connected twice.
 Reviewers: isolation-auditor, independent-reviewer; part 2 also migration-reviewer.
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
