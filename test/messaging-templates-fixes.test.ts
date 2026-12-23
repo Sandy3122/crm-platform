@@ -827,11 +827,13 @@ describe('a rotation that goes on after its clinic was closed (M12-28)', () => {
     r.deps.alert = (e, tenant) => told.push({ ...e, tenant });
     const view = await connectGallabox(r.deps, tenantId, connectReq(`chan-closing-${seq}`));
     const oldId = await storedWebhookId(tenantId, view.id);
-    const actor = { tenantId, operator: 'ops@example.invalid', ticket: 'OPS-1', clock };
+    const actor = { tenantId, operator: 'ops-test', ticket: 'OPS-1', clock };
+    let closed = false;
     const closeAndRemove = async () => {
       await requestOffboarding(t.db, actor);
       await freezeTenant(t.db, actor);
       await removeConnection(r.deps, tenantId, view.id);
+      closed = true; // the rotation gives every error the same code, so an error in here would pass unseen
     };
     const channel = r.deps.openChannel('', { accountId: '', channelId: '' });
     let made = 0;
@@ -857,6 +859,7 @@ describe('a rotation that goes on after its clinic was closed (M12-28)', () => {
     if (at !== 'before') await channel.removeWebhook(oldId as string); // unknown to the provider: a new one is made
     const rotating = rotateWebhookToken({ ...r.deps, openChannel: () => watched }, tenantId, view.id);
     await expect(rotating).rejects.toMatchObject({ code: 'provider_failed' });
+    expect(closed).toBe(true);
     return { made, told, left: (await r.sim.channel.listWebhooks([])).length, tenantId, id: view.id };
   }
 
