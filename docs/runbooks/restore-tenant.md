@@ -342,6 +342,7 @@ What the step does by itself:
 - **Known limit:** a first name that was corrected in the old clinic after the export is not compared. The reminder goes to the right number and greets with the old name.
 - `message_failed_in_old_clinic`: a message to the patient about this visit (a confirmation, a new time, a reminder) did not arrive, and the clinic was never told. Call and
   tell the patient. This is about that one message: a later reminder of the visit still goes out.
+  **Known limit:** when WhatsApp reports such a failure only after the new clinic has opened, nobody is told. Ask the clinic to look, on the day of the opening, whether Gallabox shows a failed message (we have not checked that it does).
 - `switched_off_in_old_clinic`: the old clinic paused this automation or switched the message type off after the export. Ask whether it is still wanted.
 - A reminder that already waits ends when its visit goes on the call list, so nobody is told twice.
 - `changed_in_old_clinic`: the visit was cancelled, moved, given to another person or another Location there after the export. `only_in_old_clinic`: it was made there after the export and must be entered by hand.

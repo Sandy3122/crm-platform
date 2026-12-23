@@ -662,8 +662,8 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
 - **A WhatsApp notice that arrives in maintenance** ("delivered", "failed") was applied at once: a failed one made a staff Task in a clinic that, after a move, nobody opens again. Now it is kept as an inbox entry
   (ids, a status and a time; no number, no text), WhatsApp gets the same answer, and it is applied once when the maintenance ends, also after a restore in place. In a move a failed message that was promised to a
   patient puts its visit on the call list (`message_failed_in_old_clinic`); without a coming visit it is printed by id with its visit, and must be accepted like an unread message. One that comes after the reminders
-  step stops the opening (`messages_since_reminders`). It is no message of a patient, so an export does not count it as waiting. It is cleared after 30 days like a message; in a moved-out clinic also when it was never
-  processed. (`test/m4-composition.test.ts` "M12-02d", `test/reminders-set-up.test.ts` "a message of the clinic that did not arrive", `test/raw-message-purge.test.ts`)
+  step stops the opening (`messages_since_reminders`). It is no message of a patient, so an export does not count it as waiting. It is cleared after 30 days like a message. In a moved-out clinic one
+  that was never processed is cleared only after its offboarding was asked for, because that is refused until the new clinic has opened. (`test/m4-composition.test.ts` "M12-02d", `test/reminders-set-up.test.ts` "a message of the clinic that did not arrive", `test/raw-message-purge.test.ts`)
 - **The backfill of role templates** skips a clinic in maintenance and names it, in the dry run too. (`test/ops-backfill-role-templates.test.ts`)
 - **What the lock costs a write request**, measured 2026-12-23 on the development machine while other tests ran (small write through the real API and PostgreSQL 18, half with the lock and half without, mixed):
   on a busy Mac with the database on the same machine:
@@ -678,6 +678,9 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
   export as before. (F "a load and an export of the same clinic")
 - Found: a clinic whose offboarding was requested cannot be put in maintenance at all (the database refuses it). So "put it in maintenance first" was no way out for it.
 - Lock order where one transaction takes several: load lock, lifecycle lock, other advisory locks, rows. The freeze of an offboarding and a request that renews its session: tested in both orders, no deadlock.
+- **It also closes the known limit of M12-02f** (an erasure request already running when maintenance begins): every write request takes the lock before it reads the mode.
+- [ ] **Follow-up, open** (found by the isolation audit, 2026-12-23): WhatsApp can report a failure of the old clinic's message only after the new clinic has opened. The old clinic keeps the notice and the
+  new one cannot match it, because an export does not hold `provider_message_id`. So nobody is told. Choose: export that id, or match the notices of moved messages. Until then the runbook says it.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
