@@ -6,6 +6,8 @@ changed or deleted. They send no message and start no automation (workflows are 
 
 ## 1. Before you start
 
+- **No real clinic is moved before M12-23 is done.** Until then the new tenant does not know whom the old clinic erased, and a later import or
+  lead can bring such a person back.
 - A finished export of the clinic (its id), the tenant id, your operator handle and the ticket (`OPS-1234`). Run on an
   operations host with the API's `CRM_DB_*` and file storage settings.
 - Stop what caused the damage first. Then put the clinic in maintenance (for a move: both the old and the new tenant). A
@@ -72,12 +74,19 @@ Without `--confirm` it checks everything and prints how many records it would lo
   made. They are not in it, and one may be a STOP. A move refuses to load (`messages_waiting`) until you add `--accept-waiting-left-behind`.
   Better: let the old clinic process them first and make a new export. "Not known" means an older export that did not count them.
 - **Erased people:** the run prints how many records it left out because their sender was erased. Together with the loaded ones they fit the export.
-- `export_too_large`: more than 500,000 rows. Do the dry run **before** you start the maintenance: it says this first. Use a host with about 3 GB of
-  memory per million rows and run `NODE_OPTIONS=--max-old-space-size=<MB> npm run ops:restore-tenant -- ... --max-rows <n>`.
+- `export_too_large`: more than 500,000 rows, or more than 400 MB of files. Do the dry run **before** you start the maintenance: it says this first. Use a host with about 3 GB of
+  memory per million rows and 5 GB per 1,000 MB of files, and run
+  `NODE_OPTIONS=--max-old-space-size=<MB> npm run ops:restore-tenant -- ... --max-rows <n> --max-mb <n>`. One file above about 530 MB cannot be
+  loaded at all: ask a developer.
 - `fingerprint_key_missing`: this clinic erased people, and the host does not have the key that recognises their numbers
   (`CRM_ERASURE_FINGERPRINT_KEY`, the same as the API's). Set it and run the same command again. Never use another key.
-- `fingerprint_key_wrong`: the key on this host is not the one that made this clinic's fingerprints. Nothing was loaded with it. Set the right key. If you
-  are sure it is the right one, ask a developer: an erasure from before the check existed looks the same.
+- `fingerprint_key_wrong`: the key on this host is not the one that made this clinic's fingerprints. Nothing was loaded with it. Set the right key.
+  An erasure from before the check existed (M12-04) looks the same. Those exist only in development and staging. There:
+  1. Compare the key with the API's of the same environment. If it differs, set the API's key and run again.
+  2. If it is the same, the clinic has an erasure without a check. It cannot be repaired: use another test clinic, or build the test
+     database again (`npm run setup:dev` on an empty database).
+  3. In production, stop and ask a developer. Load nothing.
+  **Never add a check row by hand**, in any environment: it would say that a key was proven when nobody proved it, and erased people would come back.
 - People erased before fingerprints existed are known only by their contact id, not by their number: a thread without a contact can come back. Check by hand
   when the clinic had such erasures.
 - `this export does not hold`: the export was made before the system exported these. Nothing of them was loaded.

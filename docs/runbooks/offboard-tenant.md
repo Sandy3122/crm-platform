@@ -28,7 +28,7 @@ npm run ops:offboard-tenant -- export  --tenant <id> --admin <membership id> --o
 npm run ops:offboard-tenant -- confirm --tenant <id> --sha256 <hex> --operator <you> --ticket <OPS-1234> --confirm
 npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234>
     # prints what will be lost; nothing is deleted. Read step 5, get the clinic's written yes, and only then:
-npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234> --accept-data-not-in-export --confirm
+npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <OPS-1234> --accept-data-not-in-export <code,code,...> --confirm
 ```
 
 1. **request**: records the verified request. A clinic that was moved to another tenant starts here from maintenance; do
@@ -55,8 +55,9 @@ npm run ops:offboard-tenant -- delete  --tenant <id> --operator <you> --ticket <
      step deletes them for good. Pictures and voice notes come without their content, and so does the text of a pressed reply button. Messages
      and leads not processed yet at the export are not in it: the list says how many, and one may be a STOP. Run `delete` without `--confirm` first: it prints the list. The list is
      made for the export this clinic confirmed: an export from an older release holds less, so its list is longer. Send that list to the clinic
-     in the ticket and wait for a written yes. Only then run it with `--accept-data-not-in-export --confirm`;
-     without the first flag the command refuses (`export_incomplete`) and deletes nothing. What was accepted is kept in the offboarding record. To continue
+     in the ticket and wait for a written yes. Only then run it with `--accept-data-not-in-export <code,code,...> --confirm`
+     and name **every** code of the list the clinic agreed to. One missing (`export_incomplete`) or one not on the list (`not_exported_unknown`) is
+     refused and nothing is deleted. Never copy the codes from an earlier ticket. What was accepted is kept in the offboarding record. To continue
      a deletion that stopped half way you do not need the flag again, unless the list has grown since (a newer release):
      then it refuses until the clinic agreed to the new list too.
 
