@@ -5908,7 +5908,7 @@ export interface components {
              * @enum {string}
              */
             state: "healthy" | "failing" | "paused" | "disabled";
-            /** @description The current key first, then a replaced key that still signs. Empty when the service client is disabled. */
+            /** @description The current key first, then a replaced key that still signs. */
             keys: components["schemas"]["WebhookKey"][];
             /** Format: date-time */
             created_at: string;
