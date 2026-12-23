@@ -20,7 +20,7 @@ import { connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { enqueueInboxProcessing } from '../inbound/process.ts';
 import type { Logger } from '../log/index.ts';
 import { SecretError, type SecretStore } from '../secrets/index.ts';
-import { connectStandingIn, type StillClaimed } from '../tenancy/connect-guard.ts';
+import { connectStandingIn, goneForGoodIn, type StillClaimed } from '../tenancy/connect-guard.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
@@ -560,8 +560,9 @@ export async function rotateWebhookToken(
 
 /**
  * The new webhook of a rotation, instead of one the provider no longer knows (M12-28). It may be unknown because the clinic was closed or
- * moved and its webhook was just removed, so this asks as a connect does: before the new one is made, and again once its id is saved
- * (from then on a removal finds it). On a "no" it is taken back; if the provider does not take it back, the alert names the connection.
+ * moved and its webhook was just removed, so this asks before the new one is made, and again once its id is saved (from then on a
+ * removal finds it). A clinic that is gone for good, or a removed connection, keeps none: it is taken back, and if the provider does not take it
+ * back, the alert names the connection. A suspended clinic keeps it: without it, its customers' messages would be lost.
  */
 async function registerInstead(
   deps: ConnectDeps,
@@ -572,7 +573,7 @@ async function registerInstead(
 ): Promise<string> {
   const stillWanted = () =>
     deps.db.withTenant(tenantId, async (tx) => {
-      if ((await connectStandingIn(tx, undefined)) !== 'ok' || !(await loadStored(tx, connectionId)))
+      if ((await goneForGoodIn(tx)) || !(await loadStored(tx, connectionId)))
         throw new ConnectionError('provider_failed');
     });
   await stillWanted();

@@ -869,6 +869,33 @@ describe('a rotation that goes on after its clinic was closed (M12-28)', () => {
       { event: 'messaging.webhook_left_behind', connectionId: kept.id, tenant: kept.tenantId },
     ]);
   });
+
+  it('a clinic that is suspended, or put in an ordinary maintenance, at that moment keeps the new webhook', async () => {
+    const pg = await t.raw('postgres');
+    for (const [name, change] of [
+      ['suspended', "state = 'suspended'"],
+      ['maintenance', "mode = 'maintenance'"],
+    ] as const) {
+      const { tenantId } = await makeTenant(t.db, `Rotate ${name} ${++seq}`);
+      const r = rig();
+      const view = await connectGallabox(r.deps, tenantId, connectReq(`chan-${name}`));
+      const channel = r.deps.openChannel('', { accountId: '', channelId: '' });
+      await channel.removeWebhook((await storedWebhookId(tenantId, view.id)) as string);
+      const openChannel = () => ({
+        ...channel,
+        reRegisterWebhook: async (...a: Parameters<MessagingChannel['reRegisterWebhook']>) => {
+          await pg.query(`update platform.tenant set ${change} where id = $1`, [tenantId]);
+          return channel.reRegisterWebhook(...a);
+        },
+      });
+      await rotateWebhookToken({ ...r.deps, openChannel }, tenantId, view.id);
+      const left = await r.sim.channel.listWebhooks([]);
+      expect(
+        left.map((h) => h.providerWebhookId),
+        name,
+      ).toEqual([await storedWebhookId(tenantId, view.id)]);
+    }
+  });
 });
 
 // ====================================================================================================================
