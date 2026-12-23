@@ -9,6 +9,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { setUpRemindersDeps } from '../src/app/restore-reminders.ts';
+import { uniteReadDeps } from '../src/app/restore-unite.ts';
 import {
   EXPORT_SOURCES,
   RESTORE_REBUILDS,
@@ -38,11 +40,14 @@ import {
   moveTenant,
   type RestoreReport,
   type RestoreSink,
+  readUniteBeforeReopen,
   restoreTenant,
   screenOnlyLines,
+  setUpReminders,
   unfinishedRestores,
 } from '../src/platform/restore/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { endMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import {
   confirmReceipt,
   deleteTenant,
@@ -54,7 +59,9 @@ import {
 import { createTestDb, type TestDb } from './support/db.ts';
 import { exportFileKey } from './support/export-files.ts';
 import { testKeys } from './support/identity.ts';
+import { nothingToRelease } from './support/move.ts';
 import { type RestoreRig, restoreWorlds, type World } from './support/restore-world.ts';
+import { registerClient } from './support/service-client.ts';
 
 const clock = new TestClock('2026-12-22T09:00:00Z');
 const runtime = buildRuntime(clock);
@@ -214,9 +221,11 @@ let historyOf: string[] = [];
 const minus = (a: Held, before: Held): Held =>
   Object.fromEntries(Object.entries(a).map(([e, rows]) => [e, rows.filter((r) => !before[e]?.includes(r))]));
 
-/** of the types M12-06a added: one row for each clinic, so there is no second batch to stop in. Many older types have one batch too */
-const ONE_BATCH = ['field_settings', 'sign_in_policy'];
-const ADDED = EXPORTED_SINCE.filter((c) => c.since === 5).flatMap((c) => c.tables);
+/** of the types M12-06a and M12-06b added: one row for each clinic, so there is no second batch to stop in. Many older types have one batch too */
+const ONE_BATCH = ['field_settings', 'sign_in_policy', 'unite_connections'];
+/** in no load: they are only compared, because a load cannot make a connection (M12-06b). The disaster leaves them */
+const COMPARED = ['unite_connections', 'unite_locations'];
+const ADDED = EXPORTED_SINCE.filter((c) => c.since >= 5).flatMap((c) => c.tables);
 /** the rows of each file of the export; every entity type a restore loads must have some */
 async function rowsOfExport(tenantId: string, id: string, m: ExportManifest) {
   const without = SINKS.map((s) => s.entity).filter(
@@ -339,7 +348,8 @@ async function stopEverywhere(
       half.filter((row) => !loadedWhole[sink.entity]?.includes(row)),
       `half of ${sink.entity}`,
     ).toEqual([]);
-    expect(half.length, `half of ${sink.entity} has rows`).toBeGreaterThan(0);
+    if (nothingLoaded.includes(sink.entity)) expect(half).toEqual([]);
+    else expect(half.length, `half of ${sink.entity} has rows`).toBeGreaterThan(0);
     if (sink.entity === 'contacts') expect(half).toHaveLength(2);
   }
   await expect(run(SINKS, dyingInRebuild)).rejects.toThrow('stopped in a rebuild');
@@ -417,7 +427,15 @@ describe('stopped at every entity type in turn, then run again: the same as an u
       rows,
       (sinks, more) => to(two, sinks, more),
       // the new clinic keeps its own row; the others belong to the Unite connection, which is made again
-      ['field_settings', 'external_references', 'booking_external_links'],
+      [
+        'field_settings',
+        'unite_doctor_maps',
+        'unite_visit_type_maps',
+        'external_references',
+        'booking_external_links',
+        'unite_attention_items',
+        'unite_writes',
+      ],
     );
     expect(await everything(stranger.tenantId), 'another clinic').toEqual(strangerBefore);
     expect(minus(await held(two), beforeTwo)).toEqual(undisturbed);
@@ -439,7 +457,7 @@ describe('stopped at every entity type in turn, then run again: the same as an u
     await everyEntity(stranger);
     const strangerBefore = await everything(stranger.tenantId);
     const lose = async () => {
-      for (const { entity } of SINKS)
+      for (const { entity } of SINKS.filter((x) => !COMPARED.includes(x.entity)))
         await wipe.query(`delete from ${sourceFor(entity).table} where tenant_id = $1`, [s.tenantId]);
       await wipe.query('delete from platform.change_entry where tenant_id = $1', [s.tenantId]);
     };
@@ -459,7 +477,7 @@ describe('stopped at every entity type in turn, then run again: the same as an u
     const undisturbed = await held(s.tenantId);
     for (const { entity } of SINKS) expect(undisturbed[entity]?.length, entity).toBeGreaterThan(0);
     await lose();
-    const last = await stopEverywhere(SINKS, s.tenantId, nothing, loadedWhole, rows, run);
+    const last = await stopEverywhere(SINKS, s.tenantId, nothing, loadedWhole, rows, run, COMPARED);
     expect(await everything(stranger.tenantId), 'another clinic').toEqual(strangerBefore);
     expect(await held(s.tenantId)).toEqual(undisturbed);
     expectSum(last, rows, SINKS);
@@ -932,6 +950,180 @@ describe('the connections that only hold history (M12-04)', () => {
       root.query("update inbound.whatsapp_connection set status = 'active' where id = $1", [connectionId]),
     ).rejects.toThrow();
   });
+
+  it('M12-06b, the whole way of a clinic with every group filled: export, move, the new clinic opens, and the old one is deleted with nothing left', async () => {
+    const s = await world('whole-way');
+    await everyEntity(s);
+    // what no load writes, so everyEntity has none of it
+    const client = await registerClient(t.db, s.tenant, { permissions: ['webhooks.manage'] });
+    const endpoint = uuidv7();
+    await root.query(
+      `insert into platform.webhook_endpoint
+         (tenant_id, id, service_client_id, name, url, host, signature_scheme, state_changed_at, created_at, updated_at)
+       values ($1, $2, $3, 'n', 'https://hooks.example.com/', 'hooks.example.com', 'v2a', $4, $4, $4)`,
+      [s.tenantId, endpoint, client.id, clock.now()],
+    );
+    await root.query(
+      `insert into platform.webhook_subscription (tenant_id, endpoint_id, resource_type, change_type) values ($1, $2, 'contact', 'updated')`,
+      [s.tenantId, endpoint],
+    );
+    const { id, manifest } = await takeExport(s);
+    const filled = [...new Set(EXPORT_SOURCES.flatMap((x) => (x.table ? [x.table] : [])))];
+    type Row = { key: string; name: string | null };
+    /** each row by its key; the name only makes a failure readable */
+    const rowsIn = async (tenantId: string) => {
+      const out: Record<string, Row[]> = {};
+      for (const table of filled)
+        out[table] = (
+          await root.query<Row>(
+            `select (select coalesce(jsonb_object_agg(a.attname, to_jsonb(x) -> a.attname::text), '{}')::text
+                       from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any (i.indkey)
+                      where i.indrelid = '${table}'::regclass and i.indisprimary and a.attname <> 'tenant_id') as key,
+                    coalesce(to_jsonb(x) ->> 'name', to_jsonb(x) ->> 'label', to_jsonb(x) ->> 'key', to_jsonb(x) ->> 'code') as name
+               from ${table} x where x.tenant_id = $1 order by 1`,
+            [tenantId],
+          )
+        ).rows;
+      return out;
+    };
+    await rowsOfExport(s.tenantId, id, manifest);
+    const before = await rowsIn(s.tenantId);
+    expect(filled.filter((table) => before[table]?.length === 0)).toEqual([]);
+    const { tenantId: to } = await emptyTarget('whole-way');
+    // its first admin, the starter workflows and the like: not from the old clinic
+    const own = await rowsIn(to);
+    await maintenance(s.tenantId);
+    await maintenance(to);
+    const report = await moveTenant(deps(), {
+      fromTenantId: s.tenantId,
+      exportId: id,
+      toTenantId: to,
+      confirm: true,
+      ...OPS,
+    });
+    expect(report.marked).toBe(true);
+    // the opening as an operator does it: only the release of the number and the Page is a bare record (move-connections.test.ts has it)
+    const tools = buildRuntime(clock);
+    registerRestoreRebuildKinds(tools.registry);
+    await nothingToRelease(t.db, clock, to);
+    await readUniteBeforeReopen(
+      uniteReadDeps({
+        db: t.db,
+        clock,
+        runtime: tools,
+        config: {
+          unite: { sandboxUrl: 'https://unite.invalid', productionUrl: undefined },
+          retention: { fingerprintRootKey: undefined },
+        } as never,
+      }),
+      { tenantId: to, confirm: true, ...OPS },
+    );
+    await setUpReminders(setUpRemindersDeps({ db: t.db, clock, registry: tools.registry }), {
+      tenantId: to,
+      confirm: true,
+      ...OPS,
+    });
+    const open = (accept: { acceptNotOnUnite?: string[]; acceptEntriesLeft?: boolean }) =>
+      endMaintenance(t.db, { tenantId: to, reason: 'move', ...OPS, clock, registry, ...accept });
+    const refused = await open({ acceptEntriesLeft: true }).catch((e) => e);
+    expect(refused).toMatchObject({ code: 'location_not_on_unite' });
+    await open({ acceptEntriesLeft: true, acceptNotOnUnite: refused.ids });
+    const moved = await rowsIn(to);
+
+    // every group arrived, but for what the report says stays behind and what names the Unite connection, which nobody made here
+    const HISTORY = ['inbound.whatsapp_connection', 'inbound.route'];
+    const staysBehind = [
+      ...filled.filter(
+        (table) =>
+          !HISTORY.includes(table) &&
+          EXPORT_SOURCES.every((x) => x.table !== table || report.notRestored[x.entity] !== undefined),
+      ),
+      'platform.booking_external_link',
+      'platform.unite_doctor_map',
+      'platform.unite_visit_type_map',
+      'platform.sync_attention_item',
+      'platform.external_operation',
+      // a person's number in Unite
+      'contact.external_ref',
+      // one row, which the new clinic has from its first day and keeps: looked at below
+      'platform.field_settings',
+    ];
+    const missing = (from: Row[], here: Row[]) => {
+      const known = new Set(here.map((r) => r.key));
+      return from.filter((r) => !known.has(r.key));
+    };
+    const cameTo = (table: string) => missing(moved[table] ?? [], own[table] ?? []);
+    expect(filled.filter((table) => !HISTORY.includes(table) && cameTo(table).length === 0).sort()).toEqual(
+      staysBehind.sort(),
+    );
+    const freeText = await root.query<{ free_text_default: string }>(
+      'select free_text_default from platform.field_settings where tenant_id = any($1::uuid[])',
+      [[s.tenantId, to]],
+    );
+    expect(freeText.rows).toHaveLength(2);
+    expect(new Set(freeText.rows.map((r) => r.free_text_default)).size).toBe(
+      report.attention.field_default_differs || report.attention.field_default_stricter ? 2 : 1,
+    );
+    // no group arrived in part: every row of the old clinic is looked for by its key, without an exception for what the new one had.
+    // An audit row cannot keep its id in a move: the id alone is the key, across all tenants. So the load derives a new one from the new
+    // clinic and the old id (auditSink), and each old row is looked for by that. Only `tenant.moved_out` is left out: the move itself
+    // writes it in the old clinic, after the export
+    const auditRows = (
+      await root.query<Row>(
+        `select jsonb_build_object('id', md5($2::uuid::text || ':' || id::text)::uuid)::text as key, action as name
+           from platform.audit_log where tenant_id = $1 and action <> 'tenant.moved_out'`,
+        [s.tenantId, to],
+      )
+    ).rows;
+    expect(auditRows.length).toBe(before['platform.audit_log']?.length ?? 0);
+    const lost = filled
+      .filter((table) => !HISTORY.includes(table) && !staysBehind.includes(table))
+      .flatMap((table) =>
+        missing(table === 'platform.audit_log' ? auditRows : (before[table] ?? []), moved[table] ?? []).map(
+          (r) => `${table} ${r.key} ${r.name}`,
+        ),
+      );
+    expect(lost).toEqual([]);
+    // the number and the Page came only as the rows that hold the history of the threads and leads: nothing is connected
+    expect(HISTORY.filter((table) => cameTo(table).length === 0)).toEqual([]);
+    const live = await root.query(
+      `select 'route' as what from inbound.route where tenant_id = $1 and status <> 'disconnected'
+       union all select 'number' from inbound.whatsapp_connection where tenant_id = $1 and (status <> 'removed' or secret_ref is not null)
+       union all select 'page' from inbound.meta_page_connection where tenant_id = $1`,
+      [to],
+    );
+    expect(live.rows).toEqual([]);
+
+    const actor = { tenantId: s.tenantId, ...OPS, clock };
+    await requestOffboarding(t.db, actor);
+    await freezeTenant(t.db, actor);
+    const { exportId } = await exportForOffboarding(t.db, {
+      ...actor,
+      adminMembershipId: s.membershipId,
+      permissions: catalogue,
+      registry,
+    });
+    await drain();
+    const written = await t.db.withTenant(s.tenantId, (tx) => readExport(tx, exportId));
+    const { waitUntil } = await confirmReceipt(t.db, {
+      ...actor,
+      sha256: manifestDigest(written?.manifest as ExportManifest),
+      files: rig.files,
+    });
+    // an export of today leaves out two things only, and the clinic is asked about nothing else
+    const asked = (await notInConfirmedExport(t.db, s.tenantId)).map((c) => c.code);
+    expect(asked).toEqual(['message_contents', 'emergency_access_notes']);
+    await deleteTenant(t.db, {
+      ...actor,
+      clock: new TestClock(new Date(waitUntil.getTime() + 1000).toISOString()),
+      files: rig.files,
+      outside: [],
+      acceptNotExported: asked,
+    });
+    const after = await rowsIn(s.tenantId);
+    expect(filled.filter((table) => after[table]?.length !== 0)).toEqual([]);
+    expect(await rowsIn(to), 'the new clinic').toEqual(moved);
+  }, 120_000);
 
   it('a cancelled move: the target can only be offboarded, and its deletion removes them', async () => {
     const s = await world('history-cancelled');

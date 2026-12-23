@@ -5,7 +5,6 @@
 //    identity is platform-wide, not the tenant's record;
 //  * service clients: every key column (the public keys too; the thumbprint names the key without holding it);
 //  * WhatsApp connections: the webhook token digest, the secret reference, the routes and the provider webhook id;
-//  * Unite booking links: the free-text visit type (M11-13);
 //  * operational and derived tables (work items, idempotency, the change feed, rollups, search, the typed index).
 import { sql } from '../db/index.ts';
 import { accessSources } from './access-sources.ts';
@@ -215,6 +214,7 @@ export const platformExportSources: readonly ExportSource[] = [
       'raw_start',
       'raw_end',
       'raw_status',
+      'visit_type_raw',
       'fingerprint',
       'sync_state',
       'first_seen_at',

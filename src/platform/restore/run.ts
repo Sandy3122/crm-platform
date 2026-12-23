@@ -372,11 +372,20 @@ async function loadLocks(tx: TenantTx, tenantId: string): Promise<void> {
   await lifecycleLock(tx, tenantId, 'shared');
 }
 
+/** The rows of an export of this very clinic, read and verified as a restore does. */
+export const exportRowsOf = async (
+  db: Database,
+  files: Files,
+  tenantId: string,
+  exportId: string,
+): Promise<ReadonlyMap<string, readonly Record<string, unknown>[]>> =>
+  (await checkExport(db, files, { source: tenantId, target: tenantId, exportId })).rows;
+
 /** Reads and verifies the whole export before anything is written: the rows of each entity type. */
 async function checkExport(
   db: Database,
   files: Files,
-  r: Run,
+  r: Pick<Run, 'source' | 'target' | 'exportId'>,
 ): Promise<{ rows: Map<string, Record<string, unknown>[]>; exportSchema: number; targetSchema: number }> {
   const record = isUuid(r.exportId)
     ? await db.withTenant(r.source, (tx) => readExport(tx, r.exportId))
@@ -728,6 +737,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         for (const [id, root] of sourceErased) if (!erased.has(id)) erased.set(id, root);
         const ofErasedSender = await rowsOfErasedSenders(tx, owned, sendersInSource);
         const keep: Record<string, unknown>[] = [];
+        const ofErased: Record<string, unknown>[] = [];
         for (const [at, row] of batch.entries()) {
           const own = owned[at];
           let hit = own !== undefined && ofErasedSender.has(own);
@@ -757,7 +767,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
               for (const root of roots) erasedRecords.add(root);
             }
           }
-          if (!hit) keep.push(row);
+          (hit ? ofErased : keep).push(row);
         }
         erasedRows += batch.length - keep.length;
         if (!r.confirm) {
@@ -771,12 +781,16 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           exportRows: rows,
           now: deps.clock.now(),
           correlationId,
+          registry: deps.registry,
+          erasedRows: ofErased,
           ...(sourceChanges ? { sourceChanges } : {}),
         };
         // a refusal of the database: the SQLSTATE and the entity code only, never its message, detail or row
         const loaded = await loading(sink.entity, () => sink.load(tx, keep, ctx));
         if (move)
-          for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)]) loadedRefs.add(id);
+          // a visit of several people is kept for the others: one who was erased before is not loaded, so is no late erasure
+          for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)])
+            if (!erased.has(id)) loadedRefs.add(id);
         written += loaded.inserted;
         if (loaded.inserted > 0 && runMark) {
           runMark = await stillThisRun(tx, runMark);

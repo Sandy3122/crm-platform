@@ -1265,6 +1265,8 @@ describe('what the export does not carry is named (M11-18)', () => {
       'booking_details',
       'settings',
       'access_history',
+      'connected_system_setup',
+      'money_and_referrals',
     ]);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
@@ -1277,7 +1279,7 @@ describe('what the export does not carry is named (M11-18)', () => {
     expect(await codes(tenantId)).toEqual([...NOT_EXPORTED.map((c) => c.code), ...joined]);
     clock.advance(waitUntil.getTime() - clock.now().getTime() + 1000);
     const del = { tenantId, ...OPS, clock, files, outside: outside() };
-    // also when today's export leaves nothing out any more (after M12-06b)
+    // also when today's export leaves nothing out any more
     const list = NOT_EXPORTED as NotExportedCategory[];
     const all = list.splice(0);
     const rows = await rowsByTable(tenantId);
@@ -1324,7 +1326,7 @@ describe('what the export does not carry is named (M11-18)', () => {
         ),
       ]),
     );
-    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17, 5: 19 });
+    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17, 5: 19, 6: 11 });
     expect(Math.max(...EXPORTED_SINCE.map((c) => c.since))).toBe(EXPORT_FORMAT_VERSION);
     const carried = EXPORT_SOURCES.flatMap((s) => (s.columns ?? []).map((c) => `${s.table}.${c}`));
     for (const c of EXPORTED_SINCE.flatMap((x) => [...(x.columns ?? [])])) expect(carried).toContain(c);

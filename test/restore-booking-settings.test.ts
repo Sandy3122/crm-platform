@@ -891,6 +891,21 @@ describe('settings: what is live wins, and nothing gets looser', () => {
     expect(await rows(POLICY, to)).toEqual([]);
   }, 60_000);
 
+  it('the clinic went back to the code by e-mail, which needs no row: nothing is lost and nothing is said (M12-06b)', async () => {
+    const s = await world('rule-email');
+    await everyEntity(s);
+    await lose(s.tenantId, POLICY);
+    const without = await takeExport(s);
+    await audited(s, 'sign_in_policy.changed', 'sign_in_policy', null, {
+      previous: ['totp'],
+      selected: ['email_otp'],
+    });
+    await maintenance(s.tenantId);
+    const report = await restore(s, without);
+    expect(Object.keys(report.attention).filter((k) => k.startsWith('sign_in'))).toEqual([]);
+    expect(await methods(s)).toEqual([]);
+  }, 60_000);
+
   it('an export with an older sign-in rule brings that one back and says that the clinic chose another one since', async () => {
     const s = await world('rule-older');
     await everyEntity(s);

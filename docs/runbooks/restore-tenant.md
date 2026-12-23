@@ -27,7 +27,8 @@ give up: `waited_too_long`, nothing changed. Run it again. It is safe to repeat,
 1. Get the new keys (WhatsApp, Page token, Unite) from the clinic, so that nobody waits for them later. Make the export as late as you can.
 2. Maintenance for both clinics (above).
 3. `move` (2). From here the old clinic is closed for good and its website form takes nothing.
-4. `move-connections connect-unite` (2c, step 1), then `read-unite` (2b).
+4. Only for a clinic on Unite: `move-connections connect-unite`, the **same `move` again**, `connect-unite` again (2c, step 1). The second `move` brings the links of the visits, the
+   doctor and visit type maps, the open Unite items and the changes that were on their way. Then, for every clinic, `read-unite` (2b).
 5. `prepare-keys`, then outside clinic hours `release-connections` and at once `connect-target` (2c, steps 2 to 4). From the release on there are **48 hours** to open.
 6. Somebody looks for the messages of the gap; `confirm-gap` (2c, step 5).
 7. `end-maintenance` of the new clinic (4) as an early look, **without `--confirm`**. It is refused (`reminders_not_set_up`), and before that it names the website entries
@@ -114,6 +115,37 @@ Without `--confirm` it checks everything and prints how many records it would lo
   - `coming visits whose doctor, room or time slot is missing or does not fit`: somebody else can be booked at that time. Check each one in the calendar before
     the clinic reopens, and book it again with its doctor where that is missing (call the patient first, as above);
   - `opening hours, working hours, ... NOT here`: something about that Location, doctor, room or service was changed after the export, or they do not fit. Compare with the clinic.
+- **Unite.** A load never sends anything to Unite and never makes a connection. `CHECK` lists:
+  - `changes to visits that were on their way to Unite`: they will **not** be sent, and nobody knows whether Unite has them. Compare each visit with Unite. It also stands in the
+    clinic's attention list, and its reminder waits until staff close that item;
+  - `open items of the Unite attention list and changes ... NOT here yet`: normal after the first `move`. After `connect-unite` and the same `move` again the line must be gone. If the clinic
+    has left Unite, it stays: ask the patient about each of these visits. `set-up-reminders` puts them on its call list too;
+  - `Unite connections that the clinic had and that are NOT here`: only after a loss in place. See "A lost Unite connection" below;
+  - `Locations that were bound to a Unite clinic and are not bound here`: nothing is read from Unite for them until they are bound again. After a loss in place, the same steps;
+  - `changes ... whose visit is not here`: nobody can see them in the program. Compare with Unite by hand.
+- **A lost Unite connection** (restore in place only). The clinic does not open (`location_not_on_unite`), and its coming visits get no reminder and stand on the call
+  list. **Never make a new connection in the settings instead**: it has another id, so nothing would tie the visits here to their appointments in Unite. The settings
+  refuse it (`live_bookings_exist`) while a visit is still to come, but later it no longer does (see "Somebody made a new connection" below). Do this, still in the maintenance:
+  1. Get the clinic's Unite keys. Write them into a file as for a move (2c), with the connection's id from the `CHECK` line.
+  2. `npm run ops:move-connections -- connect-unite --from <id> --to <id> --operator <you> --ticket <OPS-1234> --keys --confirm < <keys file>`, with the **same clinic** twice.
+     It makes the connection again under its old id, from the export that was restored. Then read what it says about each Location:
+     - `bound`: every visit here is tied to Unite already (only the Location was lost; no keys are needed then), or it has no visit of the last 30 days and none ahead. Go on with
+       step 3 all the same: it brings the older links, the maps and the open items.
+     - `NOT bound: its visits are here without their links`: right so far. Bound now, Unite would bring these visits a second time. If step 4, after the second restore, still names
+       the same visits, no restore ties them: go on as under "Still NOT bound" in 2c, step 1.
+  3. The **same restore** again. It ties each visit to its appointment.
+  4. Was it `NOT bound`? The command of step 2 again. It must say that the Location is bound.
+  5. `read-unite` (2b), `set-up-reminders` (3), then the reopening.
+  **Somebody made a new connection** after the reopening, when no visit was ahead: the past visits of the last 30 days are then in the calendar twice, at the same time with
+  the same person. **No patient gets a message about them**, and Unite is not changed. One of the two follows Unite; the other stays as it was at the loss. Neither can be
+  taken away in the program. Tell the clinic: visit and no-show numbers of those 30 days are too high, and corrections are made in Unite. New visits come once.
+  `not made again: its Locations are on another connection now`: nothing to do for that one; do not type its keys.
+  `not_restored`: no restore of this clinic's own export has finished in this maintenance; do that first. `NOT bound: another Location here has this Unite clinic`: somebody bound it elsewhere since; ask the
+  clinic which Location is right. If the clinic has left Unite for good, skip all this and accept the Location at the reopening (section 4).
+- **Invoices and closed months.** `closed months ... not those of the export`: the numbers here were kept, because the clinic may have paid by them. Tell the clinic which months.
+  `invoices that are here without their visit`: they count in no report by visit.
+- **An export of format 1 to 5** (made before M12-06b) holds none of the Unite items, unsent changes, maps, invoices or closed months, and **no `CHECK` line can name them**. Make a new
+  export whenever the old clinic still exists.
 - **An export of format 1 to 4** (made before M12-06a) holds no doctor, room or slot of a visit, no hours and no kinds of doctor or room. In a move every doctor or chair
   that has a kind stays behind too. So make a new export whenever the old clinic still exists. If there is none, two `CHECK` lines say what to do by hand:
   `doctors, rooms or chairs that are NOT here` (add each one again, and the hours) and `coming visits without a time slot` (give each one its doctor before the clinic takes
@@ -206,7 +238,8 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
 - `NOT DONE` for a Location: nothing was changed there. Fix the reason it prints and run the command again. If it stays, reopen only
   when the clinic has compared **every** coming visit of that Location with Unite by hand. The command prints per Location what happens after
   the reopening: see "Reopened without a complete read" below.
-  - `write_open`: a change sent to Unite has no known result. That cannot be solved in maintenance: compare by hand.
+  - `write_open`: a change for Unite has no known result. The restore settles every such change that was open in the export and gives it to a person, also when the
+    patient was erased since. This one was made after the export, so it cannot be solved in maintenance: compare by hand.
   - `mass_absence`: too many visits were missing at once. Ask the clinic whether Unite is right before you do anything else.
   - `bookings_without_link`: run the restore (or the move) again until it says "Done".
 - Exit code 3 means that not every Location was read. If the run stopped, run it again: it changes nothing twice and prints the whole list.
@@ -255,6 +288,18 @@ connections; the dry run prints them.
 
 1. `connect-unite --keys --confirm`: makes the Unite connection in the new tenant. When it says `NOT bound: its visits are here without their
    links`, run the **same move** again and then this step again. The keys are stored but **not checked**: Unite has no call that only checks them.
+   Under each Location it prints the ids of visits:
+   - `NOT bound`: these visits hold the Location back. **Still NOT bound** after the second move, with the same visits? Do not go round again: no move ties
+     them. Go on without this Location: at the opening accept it with `--accept-not-on-unite <location id>`; its coming visits stand on the call list. When the
+     last of the printed visits is over, the clinic binds the Location in its settings. Visits that staff book there meanwhile hold the settings back in the
+     same way, until they are over too: so agree with the clinic that new visits of this Location are entered only in Unite; they come here once it is bound. Tell the clinic before that the printed
+     visits come a second time then, without a message to a patient.
+   - `bound`, with visits that `can come a second time`: one of the visit's people was erased, nobody is in it, or it got its link after the export. Give the
+     list to the clinic.
+
+   It reads the export that was loaded, so it works only after a move that said "Done" (`move_unfinished` before). `move_export_unknown`: run the same move again.
+   `export_mismatch`: the files of that export are damaged; get them back, or go on without Unite as under "Still NOT bound".
+
    Then run `read-unite` (2b). If that says the credential was refused, run this step again with `--keys --new-keys`.
 2. `prepare-keys --keys --confirm`: stores and checks the WhatsApp keys and the Page token of the new tenant. The old clinic keeps everything.
    Do this well before step 3.
@@ -366,7 +411,7 @@ no number and no Page. The first opening then asks about these things. A clinic 
 | Refusal | What it is about | What you add |
 |---|---|---|
 | `given_up_still_connected` | a **WhatsApp number or Page** you gave up and the old clinic still has. Better: release it first (2c) | `--accept-left-behind <connection id>`, one for each |
-| `location_not_on_unite` | a **Location that Unite ran** and that is not connected to it now. Staff could book over visits made in Unite. Better: connect it (2c, step 1), then `read-unite` and step 3 | `--accept-not-on-unite <location id>`, one for each, only when the Location has left Unite for good |
+| `location_not_on_unite` | a **Location that Unite ran** and that is not connected to it now. Staff could book over visits made in Unite. Better: connect it (after a move 2c, step 1; after a restore in place "A lost Unite connection" in section 2), then `read-unite` and step 3 | `--accept-not-on-unite <location id>`, one for each, only when the Location has left Unite for good |
 | `reminders_not_set_up` | the **reminders** of the coming visits are held (3) | nothing: run `set-up-reminders` |
 | `messages_since_reminders` | **WhatsApp messages** reached the old clinic after step 3. One can be a STOP or "I cannot come" | nothing: look at them, run `set-up-reminders` again, open at once |
 | `entries_left_behind` | **website entries and Meta leads** in the old clinic that nothing brings here (2, "Entries left behind") | `--accept-entries-left-behind`, once, without an id |

@@ -201,6 +201,10 @@ export interface LoadCtx {
   now: Date;
   /** the run's correlation id, for the audit rows a sink writes */
   correlationId: string;
+  /** for a sink that writes through its module's own function, which records the change */
+  registry: WorkRegistry;
+  /** the rows of this batch that are not loaded because of an erased person: nothing of them is ever written */
+  erasedRows?: readonly Record<string, unknown>[];
   /** a move only: what the sink's `readSource` found in the old clinic */
   sourceChanges?: readonly AuditChange[];
 }
@@ -321,9 +325,10 @@ export function tableSink(
     selfRef?: string;
     feed?: FeedEntityType;
     /**
-     * Configuration with a natural unique key besides the id (a role's name, the one system role): a row that collides
-     * with a live one under ANY unique key is left out (and counted so) instead of refusing the run; the
-     * rows that reference it are then left out as missing references. Never for records.
+     * A row that collides with a live one under ANY unique key, not only its id, is left out (and counted in `leftOut`) instead
+     * of refusing the run; the rows that reference it are then left out as missing references. For set-up with a natural key (a
+     * role's name), and for records where the live row says the same thing or something newer: each use says which. Never where
+     * the collision would lose something nobody hears of: list it then.
      */
     skipAnyConflict?: boolean;
     /** M12-04: the columns of its other unique key, when a collision refuses the load: see RestoreSink.taken */
