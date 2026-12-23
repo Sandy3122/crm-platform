@@ -1177,11 +1177,12 @@ Owner decisions recorded:
     stopped. **For the owner:** may a sandbox hold anything but made-up data? Recommended, not answered: no, and the partner confirms it first.
     The same question covers hosted forms: one published from a sandbox would collect real people's details (today the partner is told not to).
     That a sandbox sends webhooks is tested in M12-13 (entry 108).
-108. **M12-13 merged 2026-12-23, proof A3 to be re-run after M12-22 (branch `m12-13-webhook-delivery`, no migration; 9 of 10 criteria, the A3 re-run is open).** Webhooks are sent now: ids, types and times
+108. **M12-13 done 2026-12-23 (branches `m12-13-webhook-delivery` and `m12-13b-a3-full-pool`, no migration; 10 of 10 criteria).** Webhooks are sent now: ids, types and times
     only, checked against the client's rights at the moment of sending, signed, tried 10 times over about 3 days. A receiver that
     keeps failing is marked `failing`, then `paused`, and the administrators get a Task and an e-mail. A3's open part "outbound
-    webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner records
-    the result. Three choices are proposed in PADR-099, points 6 to 8; the owner has not answered them. Not proven here: a real receiver on
+    webhook endpoint marked failing after the 15 s timeout" has its test (`test/webhook-slow-receiver.test.ts`); proof-runner re-ran A3 and the result is in `PROOFS.md`. A second test
+    (`test/webhook-full-pool.test.ts`) holds all 8 places of the webhook pool with hanging receivers: a send in pool a starts at once and a
+    fourth clinic is served after about 16 s. Three choices are proposed in PADR-099, points 6 to 8; the owner has not answered them. Not proven here: a real receiver on
     the internet, and the load of many clinics (no task plans that yet).
 109. **M12-02b done 2026-12-23 (branch `m12-02b-unite-read-before-reopen`, no migration; last look of the reviewers before the merge).** `ops:restore-tenant --
     read-unite` reads Unite once per connected Location while the clinic is in maintenance, corrects what changed since the export
@@ -1203,7 +1204,24 @@ Owner decisions recorded:
     a webhook address is doing and its deliveries of the last 30 days, send a dead one again, send a signed test message, and turn a
     paused or disabled address on again. Old deliveries and rows of deleted addresses are removed every day. An address is now paused after at most 91 hours without a success,
     whatever the receiver answers (PADR-099 points 9 to 11, proposed). Administrators are also told about an address that answers well but slowly. The screen for it is M12-15.
-112. **M12-18 built 2026-12-23, independent review open (branch `m12-18-api-docs`, no migration; all 5 criteria have a test).** Partners
+112. **M12-04 done 2026-12-23 (branch `m12-04-export-messages`, no migration; isolation audit and independent review passed).** The export (format 3) now holds
+    WhatsApp threads, message texts, send attempts, consents and contact times, and a restore or move loads them as history: nothing is
+    sent, and what was not sent is listed. A STOP now also holds when the clinic connects its number again. Rows of an erased person are
+    recognised by the fingerprint of their number and stay out. An old connection is kept only as a removed row that holds the history.
+    After the first reviews: what was written after an erasure is kept, a wrong fingerprint key is refused, messages not processed at the
+    export are counted and must be accepted in a move and a deletion, an export needs `conversations.view`, and one with more than 500,000
+    rows or 400 MB is refused before anything is read (loading in a stream is a later task). A later poll or lead can still bring
+    back a person the old clinic erased: M12-02f, before any real move. What is sure to refuse a move (the erasure key, a Location name in
+    use) is now asked before the old clinic is closed.
+113. **M12-09 done 2026-12-23 (branch `m12-09-remove-unused-sign-ins`, migration 000079 committed, reviewed blob de65f331).** After a clinic is deleted, the
+    offboarding command removes the e-mail sign-ins of its people that nothing else uses, with address and second factors. A person who
+    belongs or belonged to another clinic, and every operator, is kept: the database itself refuses. For a clinic deleted before this version, run
+    `npm run ops:offboard-tenant -- identities` once (`docs/runbooks/offboard-tenant.md`, step 5). A new database role,
+    `crm_identity_remover`, must exist before the migration runs (`npm run db:bootstrap` or `setup:dev` makes it). It has a password of
+    its own, `CRM_DB_IDENTITY_REMOVER_PASSWORD`, which the API and the workers never get.
+    On its lines in `tools/checks/db-catalog.ts`: the owner decided on 2026-12-22 to build it; these lines were shown to the owner in the session chat on 2026-12-23, with no separate answer. **For the owner (a proposal):** hold the caller rule and
+    the foreign-key rule in `tools/checks` as release gates; today normal tests hold them. Recommended: yes.
+114. **M12-18 built 2026-12-23, independent review open (branch `m12-18-api-docs`, no migration; all 5 criteria have a test).** Partners
     have guides in `docs/api/` and one page made by `npm run api:docs` with the guides and the reference: no script, no outside address.
     The code in the guides is run by the tests against the real API. A change of the published contract needs a line in the
     changelog (`npm run api:changelog`). Open for the owner: the public address of the documentation; a placeholder stands in

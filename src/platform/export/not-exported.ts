@@ -17,22 +17,12 @@ export interface NotExportedCategory {
 /** The clinic's own records and settings that a deletion destroys and the export does not hold. */
 export const NOT_EXPORTED: readonly NotExportedCategory[] = [
   {
-    code: 'messages',
-    what: 'message bodies and history: what was sent and received on WhatsApp, and the advert a conversation came from',
-    tables: [
-      'conversation.message_stub',
-      'conversation.conversation_identifier',
-      'inbound.inbox',
-      'inbound.message_attempt',
-      'inbound.message_outbox',
-      'inbound.whatsapp_conversation',
-    ],
-    columns: ['conversation.conversation.first_touch'],
-  },
-  {
-    code: 'messaging_choices',
-    what: 'WhatsApp consent records and the contact times patients prefer',
-    tables: ['inbound.whatsapp_consent', 'inbound.contact_time_preference', 'inbound.contact_time_window'],
+    // M12-04, and it stays: the raw delivery is blanked within 30 days, and media is never downloaded
+    code: 'message_contents',
+    what:
+      'pictures and voice notes (their messages are exported without content), the text of a pressed reply button, ' +
+      'and messages and leads that were not processed yet when the export was made',
+    tables: ['inbound.inbox'],
   },
   {
     code: 'forms',
@@ -161,6 +151,24 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     what: 'the webhook addresses partners registered (the host name only) and what each one is sent',
     tables: ['platform.webhook_endpoint', 'platform.webhook_subscription'],
   },
+  {
+    since: 3,
+    code: 'messages',
+    what: 'message bodies and history: what was sent and received on WhatsApp, and the advert a conversation came from',
+    tables: [
+      'conversation.message_stub',
+      'conversation.conversation_identifier',
+      'inbound.message_attempt',
+      'inbound.whatsapp_conversation',
+    ],
+    columns: ['conversation.conversation.first_touch'],
+  },
+  {
+    since: 3,
+    code: 'messaging_choices',
+    what: 'WhatsApp consent records and the contact times patients prefer',
+    tables: ['inbound.whatsapp_consent', 'inbound.contact_time_preference', 'inbound.contact_time_window'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -172,8 +180,7 @@ export const notExportedIn = (formatVersion: number): readonly NotExportedCatego
 /** Columns the export leaves out of a table it carries that hold no clinic data, each with the reason. */
 export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'platform.location.schedule_version': 'a counter that orders changes to the opening hours',
-  'iam.membership.identity_id':
-    "the link to the person's platform-wide sign-in, which the deletion does not remove",
+  'iam.membership.identity_id': "the link to the person's platform-wide sign-in, which is not clinic data",
   'iam.service_client.public_jwk': 'key material',
   'iam.service_client.previous_public_jwk': 'key material',
   'iam.service_client.previous_key_thumbprint': 'names a replaced key',
@@ -203,6 +210,10 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
     "the provider's id of the template; the next template sync fills it in",
   'inbound.whatsapp_template.effective_category': 'computed by the database from the two categories',
   'task.task.execution_key': 'stops an automation step from making the same Task twice',
+  'conversation.message_stub.provider_message_id': "the provider's id of the message",
+  'inbound.message_attempt.provider_message_id': "the provider's id of the message",
+  'inbound.message_attempt.work_item_id': 'the queue entry that sends it',
+  'inbound.message_attempt.last_status_read_at': 'when the provider was last asked about it',
 };
 
 /**
@@ -220,6 +231,8 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'inbound.connection_request',
   'inbound.meta_page_request',
   'inbound.route',
+  // M12-04: the text of a message until it is sent; the thread holds the same text
+  'inbound.message_outbox',
   'platform.billing_notice',
   'platform.business_event',
   'platform.change_entry',

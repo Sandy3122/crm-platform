@@ -2839,7 +2839,7 @@ export interface paths {
         put?: never;
         /**
          * Start a tenant export
-         * @description Needs a staff session holding, tenant-wide, `export.run`, `health_data.view`, `sensitive_data.view` and `revenue.view` (the files carry every field); otherwise 403 `forbidden`, as for a service client. The caller's own tenant only. The plan's `exports_per_day` (a cap per UTC day) is checked first: past it the answer is 403 `plan_limit_reached` with errors[] field `exports_per_day`, and nothing is queued. The export runs in the background; follow it with `GET /v1/exports/{id}`. When it is handed over, the requester must still hold all four; otherwise it ends `failed` with `permission_revoked`. The files of an export that ends `failed` are removed. Allowed for a tenant admin while the tenant is suspended. 503 `database_unavailable` when this deployment has no file store. A repeat with the same `Idempotency-Key` returns the first answer. Audited (`export.requested`).
+         * @description Needs a staff session holding, tenant-wide, `export.run`, `health_data.view`, `sensitive_data.view`, `revenue.view` and `conversations.view` (the files carry every field and the message texts); otherwise 403 `forbidden`, as for a service client. The caller's own tenant only. The plan's `exports_per_day` (a cap per UTC day) is checked first: past it the answer is 403 `plan_limit_reached` with errors[] field `exports_per_day`, and nothing is queued. The export runs in the background; follow it with `GET /v1/exports/{id}`. When it is handed over, the requester must still hold all five; otherwise it ends `failed` with `permission_revoked`. The files of an export that ends `failed` are removed. Allowed for a tenant admin while the tenant is suspended. 503 `database_unavailable` when this deployment has no file store. A repeat with the same `Idempotency-Key` returns the first answer. Audited (`export.requested`).
          */
         post: operations["requestTenantExport"];
         delete?: never;
@@ -2877,7 +2877,7 @@ export interface paths {
         };
         /**
          * Download one file of a finished tenant export
-         * @description Needs the same four permissions as starting an export, tenant-wide, and a staff session. `name` is `manifest.json` (served from the stored manifest, as `GET /v1/exports/{id}` shows it) or a file the manifest lists (`<entity>.jsonl`); any other name, an export that is not `done`, an unknown id and another tenant's id all answer the same 404. The file's SHA-256 is checked against the manifest before it is sent. Served as an attachment, never cached. 503 `database_unavailable` when this deployment has no file store. Audited (`export.downloaded`).
+         * @description Needs the same five permissions as starting an export, tenant-wide, and a staff session. `name` is `manifest.json` (served from the stored manifest, as `GET /v1/exports/{id}` shows it) or a file the manifest lists (`<entity>.jsonl`); any other name, an export that is not `done`, an unknown id and another tenant's id all answer the same 404. The file's SHA-256 is checked against the manifest before it is sent. Served as an attachment, never cached. 503 `database_unavailable` when this deployment has no file store. Audited (`export.downloaded`).
          */
         get: operations["downloadTenantExportFile"];
         put?: never;
@@ -6213,6 +6213,12 @@ export interface components {
                 bytes: number;
                 sha256: string;
             }[];
+            /** @description What was received but not processed yet when the export was made, so it is in no file: counts by channel. Absent in an export made before this was counted. */
+            waiting?: {
+                whatsapp: number;
+                meta_leads: number;
+                website_forms: number;
+            };
         };
         Billing: {
             bundle: components["schemas"]["BillingBundle"] | null;

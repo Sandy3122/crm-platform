@@ -61,7 +61,9 @@
 // platform.webhook_endpoint, webhook_subscription and webhook_key, which schema 76 does not have (42P01 on 76).
 // M12-19: both move to 78. Connecting and sending (WhatsApp, Meta, Unite) and the move of a clinic read platform.tenant.kind,
 // which schema 77 does not have, so they would fail (42703) on 77.
-export const SUPPORTED_SCHEMA = { min: 78, latest: 78 } as const;
+// M12-09: only latest moves to 79. The API and the workers use nothing new; on 78 only the operator's removal of unused
+// sign-ins fails (its role has no rights there).
+export const SUPPORTED_SCHEMA = { min: 78, latest: 79 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

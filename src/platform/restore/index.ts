@@ -9,6 +9,7 @@ export { callListLines } from './call-list.ts';
 export { type CancelMoveInput, type CancelMoveResult, cancelMove } from './cancel-move.ts';
 export { checkLines } from './check-list.ts';
 export * from './core.ts';
+export { refuseUnfitKeys } from './key-fit.ts';
 export {
   applyDataMigration,
   type DataMigrationDeps,
@@ -17,9 +18,12 @@ export {
   useDataMigrations,
 } from './migrate.ts';
 export { closeMoveSource, type DiscardOutbox, type SourceEnded } from './moved-source.ts';
+export { type ErasedSenders, type OwnersOf, type Sender, senderId, useErasedSenders } from './owners.ts';
 export {
   moveTenant,
   RESTORE_BATCH_SIZE,
+  RESTORE_MAX_BYTES,
+  RESTORE_MAX_ROWS,
   type RestoreDeps,
   type RestoreReport,
   restoreTenant,
