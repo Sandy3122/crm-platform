@@ -115,22 +115,35 @@ export function kindSays(kind: Kind): string {
   }
 }
 
-/** What happened when the first sync after a restore opened the item: nobody was told, so a person has to. */
-export function afterRestoreSays(what: 'new' | 'changed'): string {
+type Titled = { kind: Kind; after_restore?: string };
+
+/** The heading of an item. A first sync after a restore says so; a value this client does not know falls back to the kind. */
+export function itemTitle(item: Titled): string {
   const booking = bookingWord();
-  return what === 'new'
-    ? t(
-        'attention.says.afterRestoreNew',
-        'This {booking} was found in Unite after the clinic was restored. No message was sent and no reminder is set up. Call the person.',
-        { booking },
-      )
-    : t(
-        'attention.says.afterRestoreChanged',
-        'This {booking} was changed in Unite, found after the clinic was restored. No message was sent. Check it, and call the person if they may not know.',
-        { booking },
-      );
+  if (item.after_restore === 'new')
+    return t('attention.kind.afterRestoreNew', 'New {booking} found after a restore', { booking });
+  if (item.after_restore === 'changed')
+    return t('attention.kind.afterRestoreChanged', 'Changed {booking} found after a restore', { booking });
+  return kindTitle(item.kind);
 }
-export const afterRestoreTitle = (): string => t('attention.kind.afterRestore', 'Found after a restore');
+
+/** What the item says. After a restore nobody was told of the change, so a person has to. */
+export function itemSays(item: Titled): string {
+  const booking = bookingWord();
+  if (item.after_restore === 'new')
+    return t(
+      'attention.says.afterRestoreNew',
+      'This {booking} was found in Unite after the clinic was restored. No message was sent and no reminder is set up. Call the person.',
+      { booking },
+    );
+  if (item.after_restore === 'changed')
+    return t(
+      'attention.says.afterRestoreChanged',
+      'This {booking} is different in Unite from the restored copy. No message was sent. Check it, and call the person if they may not know.',
+      { booking },
+    );
+  return kindSays(item.kind);
+}
 
 /** The button that resolves an item with this resolution, for this kind. */
 export function actionLabel(kind: Kind, resolution: Resolution): string {
