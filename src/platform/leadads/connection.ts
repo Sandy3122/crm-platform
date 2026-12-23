@@ -25,6 +25,7 @@ import { endSweep, ensureSweep } from '../inbound/sweep.ts';
 import type { Logger } from '../log/index.ts';
 import type { SecretStore } from '../secrets/index.ts';
 import { type ConnectStanding, connectStandingIn, type StillClaimed } from '../tenancy/connect-guard.ts';
+import { requireOutside, tenantKindIn } from '../tenancy/outside.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { LeadAdsError } from './errors.ts';
 import { enqueueQuestionRead } from './questions.ts';
@@ -695,8 +696,9 @@ export function createPageResolver(deps: {
   return async ({ tenantId, routeId, pageExternalId }) => {
     if (!isUuid(routeId) || typeof pageExternalId !== 'string' || !PAGE_ID.test(pageExternalId))
       throw new LeadAdsError('auth_failed');
-    const row = await deps.db.withTenant(tenantId, (tx) =>
-      tx.db
+    const row = await deps.db.withTenant(tenantId, async (tx) => {
+      await requireOutside(tx); // M12-19: never in a partner's sandbox
+      return tx.db
         .selectFrom('inbound.meta_page_connection as c')
         .innerJoin('inbound.route as r', 'r.id', 'c.route_id')
         .select(['c.secret_ref', 'c.page_id', 'r.external_id'])
@@ -704,8 +706,8 @@ export function createPageResolver(deps: {
         .where('c.status', '=', 'active')
         .where('r.status', '=', 'active')
         .where('r.system', '=', 'meta_leadgen')
-        .executeTakeFirst(),
-    );
+        .executeTakeFirst();
+    });
     if (!row || row.page_id !== pageExternalId || row.external_id !== pageExternalId)
       throw new LeadAdsError('auth_failed');
     return deps.openChannel(row.secret_ref);
@@ -738,8 +740,9 @@ export function createTenantAdChannel(deps: {
 }): (tenantId: string) => Promise<LeadAdsChannel | null> {
   return async (tenantId) => {
     if (!isUuid(tenantId)) return null;
-    const row = await deps.db.withTenant(tenantId, (tx) =>
-      tx.db
+    const row = await deps.db.withTenant(tenantId, async (tx) => {
+      if ((await tenantKindIn(tx)) !== 'standard') return undefined; // M12-19: a sandbox has no Page to ask
+      return tx.db
         .selectFrom('inbound.meta_page_connection as c')
         .innerJoin('inbound.route as r', 'r.id', 'c.route_id')
         .select(['c.secret_ref'])
@@ -749,8 +752,8 @@ export function createTenantAdChannel(deps: {
         .orderBy('c.created_at')
         .orderBy('c.route_id')
         .limit(1)
-        .executeTakeFirst(),
-    );
+        .executeTakeFirst();
+    });
     return row ? deps.openChannel(row.secret_ref) : null;
   };
 }

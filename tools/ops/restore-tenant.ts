@@ -138,6 +138,8 @@ if (!args.operator || !args.ticket || !CODE.test(args.operator) || !CODE.test(ar
 const HINTS: Readonly<Record<string, string>> = {
   source_suspended:
     'The old clinic is suspended, and a suspended clinic still sends reminders. Reactivate it, start maintenance, check that the export is not older than the last change, and run the move again.',
+  sandbox_tenant:
+    'One of the two tenants is a sandbox of a partner. A sandbox is never moved, and no clinic is moved into one. Check --from and --to.',
   source_live: 'Put the old clinic in maintenance first.',
   source_moved:
     'The old clinic was already moved to another tenant. Cancel that move first, if it may be cancelled.',

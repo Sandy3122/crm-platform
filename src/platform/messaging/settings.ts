@@ -25,6 +25,7 @@ import type { ChecklistItem, ConnectionRequestTable } from '../db/schema.ts';
 import { isUuid } from '../ids.ts';
 import type { Logger } from '../log/index.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
+import { outsideKind } from '../tenancy/outside.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import {
   type ConnectDeps,
@@ -989,7 +990,7 @@ export const endRequestWithoutSecret = (tx: TenantTx, clock: Clock, id: string):
 
 /** Register the request kind and its sweep (the composition root: the API enqueues them, the worker runs them). */
 export function registerConnectionRequestKind(registry: WorkRegistry, deps: ConnectionRequestDeps): void {
-  registry.register(connectionRequestKind(deps));
+  registry.register(outsideKind(connectionRequestKind(deps))); // M12-19: never in a sandbox
   registry.register(connectionRequestSweepKind(deps));
 }
 

@@ -216,6 +216,11 @@ async function checkTenants(
   const target = r.mode === 'move' ? await tenantStateAndMode(db, r.target) : source;
   if (!source || !target) throw new RestoreRefused('unknown_tenant');
   if (source.state === 'deleted' || target.state === 'deleted') throw new RestoreRefused('tenant_deleted');
+  const to = await moveMarkOf(db, r.target);
+  const from = r.mode === 'move' ? await moveMarkOf(db, r.source) : to;
+  // M12-19: made-up records never go into a clinic, and a clinic's records never into a partner's sandbox
+  if (r.mode === 'move' && (from?.kind !== 'standard' || to?.kind !== 'standard'))
+    throw new RestoreRefused('sandbox_tenant');
   // maintenance exists only while active (M11-08), and the provisioning role marks only an active tenant
   if (target.state !== 'active' || target.mode !== 'maintenance')
     throw new RestoreRefused('not_in_maintenance');
@@ -223,8 +228,6 @@ async function checkTenants(
   // still go out (PADR-098), so it is refused with its own code (M12-02a)
   if (r.mode === 'move' && source.state === 'suspended') throw new RestoreRefused('source_suspended');
   if (r.mode === 'move' && source.mode !== 'maintenance') throw new RestoreRefused('source_live');
-  const to = await moveMarkOf(db, r.target);
-  const from = r.mode === 'move' ? await moveMarkOf(db, r.source) : to;
   if (to?.movedTo)
     throw new RestoreRefused(
       r.mode === 'move' && to.movedTo === r.source && from?.movedTo === r.target

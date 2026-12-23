@@ -5,6 +5,7 @@ import type { Clock } from '../../platform/clock/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import type { FingerprintKeys } from '../../platform/retention/index.ts';
 import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
+import { outsideKind } from '../../platform/tenancy/outside.ts';
 import {
   createUniteHttpApi,
   hasOpenWrite,
@@ -17,7 +18,7 @@ import {
   uniteWriteKind,
   type WatchAlerts,
 } from '../../platform/unite/index.ts';
-import type { WorkRegistry } from '../../platform/work/index.ts';
+import type { WorkKind, WorkRegistry } from '../../platform/work/index.ts';
 import { openAttention } from './attention.ts';
 import { patientOf } from './unite-patient.ts';
 import { type AttentionItem, createUniteSyncApplier, mirrorAppliedWrite } from './unite-sync.ts';
@@ -81,8 +82,10 @@ export function uniteClients(
 }
 
 export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions): void {
+  // M12-19: in a partner's sandbox none of them runs, so no Unite client is ever built for one
+  const register = (kind: WorkKind) => registry.register(outsideKind(kind));
   const apiFor = uniteClients(o);
-  registry.register(
+  register(
     unitePollKind({
       clock: o.clock,
       apiFor,
@@ -100,7 +103,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
       }),
     }),
   );
-  registry.register(
+  register(
     uniteWriteKind({
       clock: o.clock,
       apiFor,
@@ -113,7 +116,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
       },
     }),
   );
-  registry.register(
+  register(
     uniteWatchKind({
       clock: o.clock,
       apiFor,

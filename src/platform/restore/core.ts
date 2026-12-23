@@ -27,6 +27,8 @@ export type RestoreRefusal =
   | 'tenant_deleted'
   /** the target is not active in maintenance mode */
   | 'not_in_maintenance'
+  /** M12-19: a move from or into a partner's sandbox (made-up records) */
+  | 'sandbox_tenant'
   /** a move onto the source itself */
   | 'same_tenant'
   /** the export id is not a done export of the source tenant (another tenant's id and an unknown one alike) */
