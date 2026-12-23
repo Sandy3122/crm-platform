@@ -17,6 +17,7 @@ export {
   useDataMigrations,
 } from './migrate.ts';
 export { closeMoveSource, type DiscardOutbox, type SourceEnded } from './moved-source.ts';
+export { type ErasedSenders, type OwnersOf, type Sender, senderId, useErasedSenders } from './owners.ts';
 export {
   moveTenant,
   RESTORE_BATCH_SIZE,

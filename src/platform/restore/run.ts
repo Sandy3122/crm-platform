@@ -67,6 +67,7 @@ import {
 } from './core.ts';
 import { applyDataMigration, type DataMigrationStep, dataMigrationsFor } from './migrate.ts';
 import { closeMoveSource, type DiscardOutbox, refuseWorkInFlight, type SourceEnded } from './moved-source.ts';
+import { rowsOfErasedSenders, sendersErasedIn } from './owners.ts';
 
 export const RESTORE_BATCH_SIZE = 500;
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -498,20 +499,43 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
       const v = via ? row[via.column] : undefined;
       return typeof v === 'string' ? (people.get(v) ?? []) : [];
     };
+    const ownersOf = sink.owners?.(rows);
+    if (r.confirm && all.length > 0)
+      await sink.before?.(db, { tenantId: r.target, exportRows: rows, clock: deps.clock });
     for (let i = 0; i < all.length; i += batchSize) {
       const batch = all.slice(i, i + batchSize);
-      const ids = [...new Set([...idsIn(batch, sink.erasedRefs), ...batch.flatMap(peopleOf)])];
+      const owned = ownersOf ? batch.map(ownersOf) : [];
+      const ids = [
+        ...new Set([
+          ...idsIn(batch, sink.erasedRefs),
+          ...batch.flatMap(peopleOf),
+          ...owned.flatMap((o) => o.people),
+        ]),
+      ];
       // the source's ledger first, in its own transaction (never one inside another)
       const sourceErased =
         move && ids.length > 0
           ? await db.withTenant(r.source, (tx) => erasedRootsAmong(tx, ids))
           : new Map<string, string>();
+      const sendersInSource =
+        move && owned.length > 0
+          ? await db.withTenant(r.source, (tx) => sendersErasedIn(tx, owned))
+          : new Map<string, Date>();
       await db.withTenant(r.target, async (tx) => {
         const erased = ids.length > 0 ? await erasedRootsAmong(tx, ids) : new Map<string, string>();
         for (const [id, root] of sourceErased) if (!erased.has(id)) erased.set(id, root);
+        const ofErasedSender = await rowsOfErasedSenders(tx, owned, sendersInSource);
         const keep: Record<string, unknown>[] = [];
-        for (const row of batch) {
-          let hit = false;
+        for (const [at, row] of batch.entries()) {
+          const own = owned[at];
+          let hit = own !== undefined && ofErasedSender.has(own);
+          for (const id of own?.people ?? []) {
+            const root = erased.get(id);
+            if (root !== undefined) {
+              hit = true;
+              erasedRecords.add(root);
+            }
+          }
           for (const c of sink.erasedRefs) {
             const v = row[c];
             const root = typeof v === 'string' ? erased.get(v) : undefined;
