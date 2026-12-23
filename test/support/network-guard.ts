@@ -134,18 +134,13 @@ function install(): void {
     if (host && !mayLookUp(host)) throw refuse('name lookup', host);
     return lookupAsync(host, ...rest);
   };
-  // these always ask a name server; a Resolver whose servers are all on this machine (a test's own) may be asked
+  // these always ask a name server; a Resolver whose servers are all on this machine with a port of their own (a test's) may be
+  // asked. Without a port it is the machine's own forwarder (Linux: 127.0.0.53), and that one asks the outside
   const asks = /^(resolve|reverse|lookupService)/;
   const ownServers = (o: Any) =>
     (o instanceof dns.Resolver || o instanceof dns.promises.Resolver) &&
     o.getServers().length > 0 &&
-    o
-      .getServers()
-      .every((x: string) =>
-        isLoopback(
-          x.startsWith('[') ? x.slice(0, x.indexOf(']') + 1) : net.isIP(x) ? x : x.replace(/:\d+$/, ''),
-        ),
-      );
+    o.getServers().every((x: string) => net.isIP(x) === 0 && isLoopback(x.replace(/:\d+$/, '')));
   for (const o of [dns, dns.Resolver.prototype] as Any[])
     for (const k of Object.getOwnPropertyNames(o).filter((x) => asks.test(x))) {
       const real = o[k];
