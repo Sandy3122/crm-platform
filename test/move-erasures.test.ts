@@ -392,7 +392,7 @@ const loadedAudit = async (tenantId: string) =>
 /** a form or a Meta lead with this phone, as the inbox processor hands it on */
 const leadWith = (tenantId: string, phone: string) =>
   t.db.withTenant(tenantId, (tx) =>
-    createLeadIntake({ clock, keys: KEYS }).createLead({
+    createLeadIntake({ clock, keys: KEYS, bus: runtime.bus }).createLead({
       tx,
       registry,
       correlationId: uuidv7(),
@@ -412,6 +412,13 @@ const leadWith = (tenantId: string, phone: string) =>
       submittedAt: clock.now(),
     }),
   );
+const madeByLeads = async (tenantId: string) => ({
+  people: await n('contact.contact', tenantId),
+  leads: await n('inquiry.inquiry', tenantId),
+  events: await n('platform.business_event', tenantId),
+  jobs: await n('platform.work_item', tenantId),
+  runs: await n('platform.workflow_run', tenantId),
+});
 const run = (tool: string, ...args: string[]) => runWith({}, tool, ...args);
 const runWith = (env: Record<string, string>, tool: string, ...args: string[]) =>
   new Promise<{ code: number; out: string }>((done) =>
@@ -479,9 +486,10 @@ describe('the new clinic knows who was erased in the old one', () => {
       expect(await known(tenantId, 'phone', phone)).toBe(true);
       expect(await known(tenantId, 'email', email)).toBe(true);
       expect(await known(tenantId, 'phone', `+${digits()}`)).toBe(false);
-      const people = await n('contact.contact', tenantId);
+      // nothing an automation starts from: no event of any kind, and no job
+      const before = await madeByLeads(tenantId);
       expect(await leadWith(tenantId, phone)).toEqual({ outcome: 'erased' });
-      expect(await n('contact.contact', tenantId)).toBe(people);
+      expect(await madeByLeads(tenantId)).toEqual(before);
       // what the inbox asks for a message: one sent before this moment is blanked, a later one is a new person
       const asked = await t.db.withTenant(tenantId, (tx) =>
         senderErasedAt(KEYS)(tx, { kind: 'phone', key: phone.slice(1) }),
@@ -491,7 +499,12 @@ describe('the new clinic knows who was erased in the old one', () => {
     await recognised(to);
     expect(await known(other.tenantId, 'phone', `+${elsewhere}`)).toBe(true);
     expect(await known(to, 'phone', `+${elsewhere}`)).toBe(false);
+    // (and a person who is let in does make them all, so the look above is not an empty one)
+    const had = await madeByLeads(to);
     expect((await leadWith(to, `+${elsewhere}`)).outcome).toBe('created');
+    const after = await madeByLeads(to);
+    expect([after.people, after.leads]).toEqual([had.people + 1, had.leads + 1]);
+    expect(after.events).toBeGreaterThan(had.events);
     expect(await known(other.tenantId, 'phone', phone)).toBe(false);
     expect((await leadWith(other.tenantId, phone)).outcome).toBe('created');
 

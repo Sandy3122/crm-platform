@@ -666,8 +666,9 @@ Two cases, kept apart:
   clinic too. The move changes nothing about it.
 - A system brings them back: a Unite poll, the sweep that fetches lead ads, an import. That must never happen, in either clinic.
 Tests: E = `test/move-erasures.test.ts` (real export, move, erasure and commands), U = `test/restore-unite-read.test.ts`, R = `test/retention.test.ts`.
-- [x] After a move, a person erased in the old clinic is not made again by a later Unite poll or a lead sweep; each does what it does for a person erased in the
-  same clinic. (Unite: U "a move: not done until the new tenant is connected"; leads: E "a lead, a message and an address of theirs are recognised".)
+- [x] After a move, a person erased in the old clinic is not made again by a later Unite poll or a lead sweep, and starts no automation; each does what it does for a person erased in the
+  same clinic. (Unite: U "a move: not done until the new tenant is connected"; leads: E "a lead, a message and an address of theirs are recognised": no Contact, no
+  Lead, no business event, no job and no workflow run.)
 - [ ] The same for an **import**: not proven. No import of people exists; one that is built must ask `isErasedValue`, as the lead intake does.
   **Open, in every clinic, not caused by moves:** `POST /v1/contacts` (staff and partner programs) has no erasure check, so an erased person can be entered again. Not
   built here; item 16 of "Needs the owner's yes".
@@ -713,7 +714,8 @@ How it works:
   "no erasure key for a first load".) Nothing of this ends in the dead letters: a wait is not counted as a failure, so it has no limit of tries, and it ends by itself when the key is set.
   Every line carries `reason_code` = `fingerprint_key_missing`, with ids and counts only: one alarm for all. A website gets its 202 as always, and the answers of a waiting entry are not
   deleted after 30 days; nor is an unprocessed WhatsApp message. Waiting leads stand in the list of leads that need attention. (`form-submissions-api` "no erasure key", 39 days;
-  `lead-processing`, 13 tries.) Limit: Meta keeps a lead for 90 days; one that waits longer cannot be read there any more. A WRONG key is not noticed by a look-up, only by a move. This reverses a tested choice of the hotfix before M9 (the sync went on without a key); its test was rewritten.
+  `lead-processing`, 13 tries.) Limit: Meta keeps a lead for 90 days; one that waits longer cannot be read there any more. **A wrong key** (not a missing one)
+  is noticed only by a move, not by a look-up; the check of the key is on the list for the first deployment. This reverses a tested choice of the hotfix before M9 (the sync went on without a key); its test was rewritten.
 - The old clinic is read in transactions that can only read.
 - The first opening and `read-unite` ask the old clinic too. Something is missing: `erasures_not_copied`, and the refusal prints the move to run again.
 - Somebody erased after they were loaded: every later run is refused, `source_erased_during_move`. Until now a second run went through, with the person inside
