@@ -611,7 +611,7 @@ Found while building:
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02d A move uses an export made after the source was frozen for the move
-Status: in progress 2026-12-23 (Claude Code; branch `m12-02d-freeze-lock`; pull request 1 of 2: a complete freeze) · Depends on: M12-02c · Migration: no · Decisions: PADR-021, 030, 074, 100 (pull request 2)
+Status: in progress 2026-12-23 (Claude Code; two pull requests: `m12-02d-freeze-lock`, a complete freeze; `m12-02d-export-after-freeze`, the export for a move) · Depends on: M12-02c · Migration: no · Decisions: PADR-021, 030, 074, 100
 Why: today an export can only run before maintenance starts, so every change between the export and the start of maintenance is
 lost in a move, in silence. Found while preparing M12-02a.
 Finding, checked in the code on 2026-12-22: `tenant.export` and its cleanup declare `maintenance: 'hold'` (`export/kind.ts` 105,
@@ -648,6 +648,17 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
   export as before. (F "a load and an export of the same clinic")
 - Found: a clinic whose offboarding was requested cannot be put in maintenance at all (the database refuses it). So "put it in maintenance first" was no way out for it.
 - Lock order where one transaction takes several: load lock, lifecycle lock, other advisory locks, rows. The freeze of an offboarding and a request that renews its session: tested in both orders, no deadlock.
+
+G = `test/move-export.test.ts`. **Pull request 2** (PADR-100, no migration, no change of the API contract): the export for a move.
+- `ops:restore-tenant -- export-for-move` asks for it while the old clinic is in maintenance. Only its work item gets the right to run then; the same command says how far it is. (G "the command")
+- The proof a move asks for is the audit row of that command: the same stay in maintenance and the same number of loads, by count. The time is a second look. A stay that ends and begins again
+  between the checks of a move and the closing of the old clinic is seen too. (G "what a move accepts")
+- The export waits for work taken before the maintenance. At its end each item must be as it was at the start, by its number of claims, one by one. (G "work a worker took before the maintenance")
+- An export and a load take the same lock, and each looks for the other when it begins. So the look before every batch of pull request 1 is now a look at each beginning of a load. (G "an export and a load")
+- The clean-up of export files runs in maintenance. Every kind that can run in maintenance says whether it changes what an export holds (`besideExport`); a kind that does not say it cannot be registered.
+- **About the older tests.** Tests of what a move does with an export still take the export first. `moveEarlierExport` (`test/support/move.ts`) writes the proof for them. The real order runs in G and in the
+  two command tests (`export-move-cli`, `reminders-set-up-cli`). No assertion was removed.
+- Reminders and opt-outs of the old clinic are still read live after a move (M12-02c). They should find nothing new now; they stay as the second guard.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
