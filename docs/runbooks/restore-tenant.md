@@ -104,8 +104,9 @@ Without `--confirm` it checks everything and prints how many records it would lo
     the clinic reopens, and book it again with its doctor where that is missing (call the patient first, as above);
   - `opening hours, working hours, ... NOT here`: something about that Location, doctor, room or service was changed after the export, or they do not fit. Compare with the clinic.
 - **An export of format 1 to 4** (made before M12-06a) holds no doctor, room or slot of a visit, no hours and no kinds of doctor or room. In a move every doctor or chair
-  that has a kind stays behind too (counted at `bookable_resources`, missing a reference). So make a new export whenever the old clinic still exists.
-  If there is none: work through the call list first, add the missing doctors and rooms and the hours, and give each coming visit its doctor before the clinic takes bookings.
+  that has a kind stays behind too. So make a new export whenever the old clinic still exists. If there is none, two `CHECK` lines say what to do by hand:
+  `doctors, rooms or chairs that are NOT here` (add each one again, and the hours) and `coming visits without a time slot` (give each one its doctor before the clinic takes
+  bookings). Work through the call list first.
 - **Settings:** what is live here always wins. What differs is a `CHECK` line, with ids only. Compare it with the clinic's administrator, who changes it in the settings.
   - The IP list and the places the operator may ask from: **an empty list means from anywhere**. A list that is not empty gets nothing added. A lost one comes back whole from the export,
     unless the audit log says that it was emptied after the export. Then it stays empty and a line says `EMPTY`: ask the clinic whether it wants that.
