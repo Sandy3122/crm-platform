@@ -141,10 +141,19 @@ tags:
       What the receiver does: verify `webhook-signature` against every key it trusts, answer 2xx within 15 seconds, and ignore a
       `webhook-id` it has seen, because a delivery can arrive twice. Deliveries can also arrive in another order: keep the newest `version` of a record. A redirect is not followed and counts as a
       failure. A failed delivery is tried 10 times over about 3 days with the same `webhook-id`. 429, 502, 503 and 504 only slow the
-      endpoint down (`Retry-After` is respected); they do not make it `failing`, but an endpoint that answers nothing else for about 3 days is `paused`. A receiver that needs 5 seconds or more gets one
+      endpoint down (`Retry-After` is respected); they do not make it `failing`, but an endpoint that answers nothing else for the whole retry period is `paused`. That period ends
+      when a delivery has used its 10 attempts, and at the latest 91 hours after the first failure since the last success (suspension and
+      maintenance not counted). A wait you ask for with `Retry-After` is followed for at most 3 days and never past that end: a last attempt is made then, and if it fails too, the endpoint is `paused`. A receiver that needs 5 seconds or more gets one
       request at a time. 410 turns it off. At most 2 requests at a time and about 5 a second go to one
       endpoint. While the clinic is suspended or in maintenance nothing is sent; it follows afterwards, and what is older than 30
       days is left out. After a gap, a pause or a long hold, read the feed from your last cursor.
+
+
+      A test ping has `type` `webhook.ping` and an empty `data`, and is signed like every other request. Answer it 2xx and do nothing.
+
+
+      What we keep: one row per delivery for 30 days, as long as the feed. It holds the number of attempts and the **last attempt only** (time,
+      status code, duration), not every attempt. It never holds the body, the id of the record or what the receiver answered.
   - name: Saved views
     description: >
       A name and a filter spec for one entity type, never materialized rows. Running a saved view means calling
@@ -6336,7 +6345,8 @@ paths:
       description: >
         Needs `webhooks.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as
         they are; `subscriptions` replaces the whole list. A staff member who changes `url` needs a second-factor verification
-        within the last 10 minutes; the new address is checked as when adding an endpoint. The client and the signature
+        within the last 10 minutes; the new address is checked as when adding an endpoint. The new address starts afresh: a `failing` endpoint is `healthy`,
+        and what waits is sent now with all its attempts; `paused` and `disabled` stay until enabled. The client and the signature
         scheme never change. An endpoint of a disabled client can only be deleted (400, errors[] code `client_disabled`). Audited as `webhook_endpoint.changed`, with the host name only.
       parameters:
         - name: id
@@ -6490,6 +6500,211 @@ paths:
         '412': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/webhook-endpoints/{id}/enable:
+    post:
+      operationId: enableWebhookEndpoint
+      tags: [Webhooks]
+      summary: Turn a paused or disabled endpoint on again
+      description: >
+        Needs `webhooks.manage` and `If-Match`. The endpoint is `healthy` again and its failures count from zero; a delivery that still
+        waits is sent now with all its attempts. Nothing else is sent for the time it was off: read the change feed, or replay single deliveries. An endpoint that is not `paused` or `disabled` is
+        answered unchanged. A disabled client: 400 `client_disabled`. No second factor. Audited as `webhook_endpoint.enabled`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The endpoint's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The endpoint after the change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpoint' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/webhook-endpoints/{id}/health:
+    get:
+      operationId: getWebhookEndpointHealth
+      tags: [Webhooks]
+      summary: How an endpoint is doing
+      description: >
+        Needs `webhooks.manage`. The state, since when, what waits, and how fast the receiver answers. An endpoint you may not see
+        answers 404, as `GET /v1/webhook-endpoints/{id}` does.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The health now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointHealth' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/webhook-endpoints/{id}/deliveries:
+    get:
+      operationId: listWebhookDeliveries
+      tags: [Webhooks]
+      summary: Recent deliveries of an endpoint
+      description: >
+        Needs `webhooks.manage`. Newest first, at most 30 days back. Time, status code and duration are those of the **last attempt
+        only**; earlier attempts are counted in `attempts` and not kept. No record id, body or address. An endpoint you may not see
+        answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: state
+          in: query
+          description: Only deliveries in this state.
+          schema: { type: string, enum: [waiting, sending, delivered, dead, dropped] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          description: Opaque `next_cursor` of the previous page.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: A page of deliveries.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDeliveryPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/webhook-endpoints/{id}/deliveries/{delivery_id}:
+    get:
+      operationId: getWebhookDelivery
+      tags: [Webhooks]
+      summary: One delivery
+      description: >
+        Needs `webhooks.manage`. Read it again to see how a replay or a ping ended. A delivery of another endpoint, an unknown and a
+        malformed id all answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: delivery_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDelivery' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/webhook-endpoints/{id}/deliveries/{delivery_id}/replay:
+    post:
+      operationId: replayWebhookDelivery
+      tags: [Webhooks]
+      summary: Send a dead delivery once more
+      description: >
+        Needs `webhooks.manage`. A `dead` delivery gets 10 new attempts with the **same `webhook-id`**, so a receiver that did get it can
+        ignore it. It goes behind what is already due, at the endpoint's own rate, and the client's rights are asked again. One
+        that is already waiting or being sent is answered as it is: asking twice sends once.
+
+
+        Refused with 400 and an errors[] code: `delivery_too_old` (its change is older than 30 days and has left the feed),
+        `not_replayable` (a ping, or a delivery that arrived or was `dropped`), `endpoint_paused` or `endpoint_disabled` (turn it
+        on first), `client_disabled`. At most 60 a minute for an endpoint and 120 for the tenant (429): for more, read the change feed.
+        Audited as `webhook_endpoint.delivery_replayed`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: delivery_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Queued. Read the delivery again for the result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDelivery' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/webhook-endpoints/{id}/ping:
+    post:
+      operationId: pingWebhookEndpoint
+      tags: [Webhooks]
+      summary: Send a test message
+      description: >
+        Needs `webhooks.manage`. Queues one message with `type` `webhook.ping` and an empty `data`, sent and signed like every other: the
+        address is checked again, and a private one is never reached. It is tried once, also when our worker
+        stops while sending, and does not count for or against the endpoint's health; a `Retry-After` is followed. While a ping is on its way, that one is the answer.
+
+
+        Refused with 400 and an errors[] code: `endpoint_paused` or `endpoint_disabled` (turn it on first), `client_disabled`. At most 6 a
+        minute for an endpoint and 20 for the tenant (429). Audited as `webhook_endpoint.pinged`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Queued. Read the delivery again for the result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDelivery' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
@@ -11355,7 +11570,7 @@ components:
         state:
           type: string
           enum: [healthy, failing, paused, disabled]
-          description: '`failing`: the last 5 attempts failed; one request at a time is tried until one succeeds. `paused`: they failed for about 3 days, nothing new is sent. `disabled`: the receiver answered 410. The administrators of the tenant are told about each.'
+          description: '`failing`: the last 5 attempts failed; one request at a time is tried until one succeeds. `paused`: nothing was taken for the whole retry period (at most 91 hours), nothing new is sent. `disabled`: the receiver answered 410. `POST /v1/webhook-endpoints/{id}/enable` turns both on again. The administrators of the tenant are told about each.'
         keys:
           type: array
           minItems: 1
@@ -11380,6 +11595,51 @@ components:
         signing_secret:
           type: [string, 'null']
           description: '`v1` only: `whsec_` and the base64 secret, in the first answer and never again. Null for `v2a` and on a repeat.'
+    WebhookEndpointHealth:
+      type: object
+      required: [state, state_changed_at, consecutive_failures, failing_since, last_success_at, waits_until, waiting, oldest_waiting_at, response_time_p95_ms, response_time_sample]
+      additionalProperties: false
+      properties:
+        state: { type: string, enum: [healthy, failing, paused, disabled], description: 'As in the endpoint.' }
+        state_changed_at: { type: string, format: date-time }
+        consecutive_failures: { type: integer, minimum: 0, description: 'Failed attempts in a row. 429, 502, 503 and 504 are not counted.' }
+        failing_since: { type: [string, 'null'], format: date-time, description: 'Start of the time without a success that leads to `paused` after at most 91 hours. Moved on when a suspension or maintenance kept us from sending. Null when no failed delivery is owed.' }
+        last_success_at: { type: [string, 'null'], format: date-time, description: 'The last change that was taken. A ping does not count.' }
+        waits_until: { type: [string, 'null'], format: date-time, description: 'Nothing is sent before this time: the receiver asked for it, or the endpoint is failing.' }
+        waiting: { type: integer, minimum: 0, description: 'Deliveries that wait for their first or next attempt.' }
+        oldest_waiting_at: { type: [string, 'null'], format: date-time, description: 'When the oldest of them was made.' }
+        response_time_p95_ms: { type: [integer, 'null'], minimum: 0, description: 'How slowly the receiver answers: 95 of 100 answers were this fast or faster. Taken from the last attempt of the newest deliveries (at most 200) that was made in the last 7 days and got an answer, of any status code. Left out: pings, and attempts without an answer (timeouts, connection failures). Answers of an earlier address are included. With fewer than 20 deliveries it is the slowest of them. After an answer of 5000 or more the endpoint gets one request at a time for 10 minutes. Null: no such answer.' }
+        response_time_sample: { type: integer, minimum: 0, maximum: 200, description: 'How many deliveries that value comes from.' }
+    WebhookDelivery:
+      type: object
+      required: [id, webhook_id, kind, type, state, attempts, replays, created_at, next_attempt_at, last_attempt_at, last_status, last_error, last_duration_ms, finished_at]
+      additionalProperties: false
+      description: One message to one endpoint. Only the last attempt is kept, not every attempt.
+      properties:
+        id: { type: string, format: uuid }
+        webhook_id: { type: string, description: 'The `webhook-id` header: the same on every attempt and every replay.' }
+        kind: { type: string, enum: [change, ping] }
+        type: { type: [string, 'null'], description: '`type` of the body, such as `contact.updated` or `webhook.ping`. Null for a change until a request went out.' }
+        state:
+          type: string
+          enum: [waiting, sending, delivered, dead, dropped]
+          description: '`dead`: the attempts are used up, or the endpoint was paused or disabled; it can be replayed, except a ping. `dropped`: not to be sent any more, for example because the client may not see the record.'
+        attempts: { type: integer, minimum: 0, description: 'Attempts since it was made, or since the last replay, the last new address or the last time the endpoint was enabled. A ping has one.' }
+        replays: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        next_attempt_at: { type: [string, 'null'], format: date-time, description: 'Not before this time. Null unless `waiting`.' }
+        last_attempt_at: { type: [string, 'null'], format: date-time }
+        last_status: { type: [integer, 'null'], description: 'The status code of the last attempt. Null when there was no answer.' }
+        last_error: { type: [string, 'null'], description: 'A code for why the last attempt failed or why nothing is sent any more, such as `http_error`, `redirect_refused`, `gone`, `timeout`, `interrupted` (our worker stopped while sending), `endpoint_paused`, `not_visible`. New codes can be added.' }
+        last_duration_ms: { type: [integer, 'null'], minimum: 0, description: 'How long the last attempt took.' }
+        finished_at: { type: [string, 'null'], format: date-time }
+    WebhookDeliveryPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WebhookDelivery' } }
+        next_cursor: { type: [string, 'null'], description: 'Null on the last page.' }
     WebhookEndpointDeleted:
       type: object
       required: [id]

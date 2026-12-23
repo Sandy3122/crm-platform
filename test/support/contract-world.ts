@@ -576,6 +576,13 @@ async function fill(
     secret_ref: `sec_webhook_key_${keyId.replaceAll('-', '')}`,
     created_at: now,
   });
+  const delivery = await insert('platform.webhook_delivery', {
+    id: uuidv7(),
+    endpoint_id: endpoint,
+    kind: 'ping',
+    next_attempt_at: now,
+    created_at: now,
+  });
 
   const requested = await fetch(`${w.base}/v1/exports`, {
     method: 'POST',
@@ -637,7 +644,7 @@ async function fill(
       ['/v1/workflows/', { id: workflow, version: '1', run_id: run }],
       ['/v1/exports/', { id: exported, name: 'manifest.json' }],
       ['/v1/service-clients/', { id: client.id }],
-      ['/v1/webhook-endpoints/', { id: endpoint }],
+      ['/v1/webhook-endpoints/', { id: endpoint, delivery_id: delivery }],
       ['/v1/saved-views/', { id: view }],
       ['/v1/scheduling/services/', { id: service }],
       ['/v1/scheduling/resources/', { id: resource }],
