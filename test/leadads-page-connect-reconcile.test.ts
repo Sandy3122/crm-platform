@@ -133,6 +133,7 @@ function ctxFor(
       await deliver();
     },
     stillClaimedIn: async () => true,
+    stopping: new AbortController().signal,
     heartbeat: async () => true,
   };
 }

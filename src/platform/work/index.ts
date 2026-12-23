@@ -375,6 +375,7 @@ export class WorkerPool {
   readonly #inFlight = new Set<Promise<void>>();
   #running = false;
   #abandoned = false;
+  readonly #stopping = new AbortController();
   #loop: Promise<void> | undefined;
 
   constructor(db: Database, registry: WorkRegistry, clock: Clock, o: WorkerPoolOptions) {
@@ -454,6 +455,7 @@ export class WorkerPool {
   /** Graceful stop: no new claims; in-flight items finish and record their outcome. */
   async stop(): Promise<void> {
     this.#running = false;
+    this.#stopping.abort();
     await this.#loop;
     await Promise.all(this.#inFlight);
   }
@@ -499,6 +501,7 @@ export class WorkerPool {
       item,
       clock: this.#clock,
       signal: ac.signal,
+      stopping: this.#stopping.signal,
       details: () => this.#details(item),
       inTenant: (fn) => this.#db.withTenant(item.tenantId, fn),
       completeIn: async (tx) => {

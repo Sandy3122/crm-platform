@@ -19,7 +19,7 @@
 import { type AuditInput, audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
-import type { Origin } from '../../platform/db/schema.ts';
+import type { FeedOrigin } from '../../platform/db/schema.ts';
 import { type EventBus, isEventOrigin } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import {
@@ -48,7 +48,8 @@ export interface ContactCtx {
   registry: WorkRegistry;
   /** who is acting; the correlation id ties the feed entry and the audit row together */
   actor: Actor;
-  origin: Origin;
+  /** the change-feed origin; `import`, `restore` and the like never publish an event */
+  origin: FeedOrigin;
   /**
    * Where a Contact command publishes the business event a workflow trigger can start from (M6-22; PADR-051 `05d`
    * 81-83), the same shape the booking commands use. Optional, so a caller that feeds no automation stays as it is;

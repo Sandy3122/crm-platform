@@ -51,6 +51,7 @@ const recording: WatchAlerts = {
   absenceOfSuccess: (i) => events.push({ kind: 'absence', info: i }),
   absenceCleared: (i) => events.push({ kind: 'cleared', info: i }),
   contractCheck: (i) => events.push({ kind: 'contract', info: i }),
+  quietTooLong: (i) => events.push({ kind: 'quiet', info: i }),
 };
 const countingApi = (): UniteApi =>
   new Proxy(simulatedUniteApi(sim), {

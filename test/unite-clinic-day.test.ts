@@ -60,6 +60,7 @@ const recording: UniteAlerts & WatchAlerts = {
   absenceOfSuccess: (i) => alerts.push({ kind: 'absence_of_success', info: i }),
   absenceCleared: (i) => alerts.push({ kind: 'absence_cleared', info: i }),
   contractCheck: (i) => alerts.push({ kind: i.ok ? 'contract_ok' : 'contract_failed', info: i }),
+  quietTooLong: (i) => alerts.push({ kind: 'quiet', info: i }),
 };
 
 const q = <T>(fn: (db: Parameters<Parameters<typeof t.db.withTenant>[1]>[0]['db']) => Promise<T>) =>
