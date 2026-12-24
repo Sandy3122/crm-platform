@@ -1179,6 +1179,9 @@ connection that appears a moment later. For Meta the next worker finds the Page 
 moment then, it deleted the token it had been given, although the Page was already using it. From then on nobody read the leads of that Page. Now a token the Page uses is never deleted. Two rarer faults of the
 same step are closed too: a worker that came back late could put its older, already deleted token over a newer one (now a token is replaced only if it is the one the reconnect started from); and a Page removed meanwhile was subscribed at Meta again without a word (now it is not, or an alert says so).
 - [x] A repeated reconnect keeps the token its Page uses; a late one changes nothing; a removed Page is not subscribed again, or it is said. (`test/leadads-page-connect-reconcile.test.ts`; each test was red before its repair.)
+**The same on the WhatsApp side:** a worker connected the number and died before it could tick off its request. If the person who had asked was no longer allowed to manage integrations by then, or the next worker had no way to
+reach Gallabox on its last try, that worker deleted the keys although the connection was using them. Now it looks first: a connection that works keeps its keys.
+- [x] A WhatsApp connection that works keeps its keys in both cases. (`test/connection-request-kind.test.ts`; red before the repair.)
 - [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
   new grants show `crm_connector` nothing of another clinic.
 Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
