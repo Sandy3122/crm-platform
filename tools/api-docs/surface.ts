@@ -46,6 +46,7 @@ export const LEFT_OUT_TAGS = [
   'Integrations',
   'Workflows',
   'Notification types',
+  'Tracking',
 ];
 /** One route of a tag that is otherwise left out, shown under a name of its own. */
 const MOVED: Record<string, string> = { 'POST /v1/form-submissions': 'Form entries' };
