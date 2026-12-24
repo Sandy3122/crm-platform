@@ -8,15 +8,21 @@
 // `erased_patient` attention item and creates no Contact, booking or link; in the same poll an appointment with a phone
 // nobody erased arrives normally (so the poll really ran: the test cannot pass by seeing nothing).
 // And (M12-02f) without the key: the worker's own poll leaves the new patient out and says so; the next poll with the key takes
-// them in. What it does not prove: the API process composition (it does not run the poll). Only Unite is simulated: a local HTTP server in front of the
+// them in. And the API, as `composeApi` builds it: without the key the list of bookings of a Location kept in Unite says that new
+// ones may be missing (`new_bookings_held`), and only then. Only Unite is simulated: a local HTTP server in front of the
 // simulator, because the worker has no fetch hook for Unite. Synthetic data only; no live endpoint.
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import addFormatsModule from 'ajv-formats';
+import yaml from 'js-yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { composeApi } from '../src/app/compose.ts';
 import { composeWorkerRuntime } from '../src/app/worker.ts';
 import { bindLocation, createConnection } from '../src/modules/integration/connections.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
-import { loadConfig } from '../src/platform/config/index.ts';
+import { type Config, loadConfig } from '../src/platform/config/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { createLogger } from '../src/platform/log/index.ts';
@@ -25,6 +31,7 @@ import type { Runtime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { type UniteAppointment, UniteSimulator } from '../src/platform/unite/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
+import { grantPermissions, makeSession, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { fakeUnite } from './support/fake-unite.ts';
 
@@ -41,6 +48,7 @@ let worker: Runtime;
 let keyless: Runtime;
 const keylessLogs: string[] = [];
 const sim = new UniteSimulator();
+let config: Config;
 let tenantId = '';
 let locationId = '';
 
@@ -90,7 +98,7 @@ beforeAll(async () => {
   const unite = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   // the worker, exactly as worker.ts builds it, with the erasure root key and the Unite host in its configuration
-  const config = loadConfig({
+  config = loadConfig({
     ...process.env,
     CRM_HTTP_PORT: '0',
     CRM_ERASURE_FINGERPRINT_KEY: ROOT_KEY.toString('base64'),
@@ -228,5 +236,129 @@ describe('the worker composition wires the erasure key to the Unite sync', () =>
 
     await polls(worker);
     expect(await arrived()).toEqual([1, 1]);
+  }, 120_000);
+});
+
+describe('the API composition says when new bookings may be missing', () => {
+  type Page = { data: unknown[]; next_cursor: string | null; new_bookings_held?: boolean };
+  const spec = yaml.load(readFileSync('api/openapi.yaml', 'utf8')) as {
+    components: { schemas: Record<string, Record<string, unknown>> };
+  };
+  const addFormats = addFormatsModule as unknown as typeof addFormatsModule.default;
+  const fits = addFormats(new Ajv2020({ strict: false })).compile({
+    ...spec.components.schemas.BookingPage,
+    components: spec.components,
+  });
+
+  it('only without the key, at a Location kept in Unite, after an erasure', async () => {
+    const actor = { actorType: 'system' as const, actorId: null, correlationId: uuidv7() };
+    /** a signed-in member; with `at` the permission is for that Location only */
+    const member = async (tenant: string, at?: string): Promise<string> => {
+      const identityId = uuidv7();
+      await t.db.withPlatform((tx) =>
+        tx.db
+          .insertInto('iam.identity')
+          .values({
+            id: identityId,
+            issuer: 'https://id.test.invalid/realms/crm',
+            subject: `s-${identityId}`,
+          })
+          .execute(),
+      );
+      const { id } = await t.db.withTenant(tenant, (tx) =>
+        tx.db
+          .insertInto('iam.membership')
+          .values({ identity_id: identityId })
+          .returning('id')
+          .executeTakeFirstOrThrow(),
+      );
+      const perms = ['bookings.view'];
+      const cookie = await makeSession(t.db, tenant, id, clock.now(), at ? [] : perms);
+      if (at) await grantPermissions(t.db, tenant, { kind: 'membership', id }, perms, at);
+      return cookie;
+    };
+    // a second Location with its own calendar, and a second business on Unite that erased nobody
+    const own = await t.db.withTenant(tenantId, async ({ db }) =>
+      db
+        .insertInto('platform.location')
+        .values({
+          name: 'Own calendar',
+          country_code: 'AE',
+          time_zone: 'Asia/Dubai',
+          phone_country: 'AE',
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow(),
+    );
+    const B = await makeTenant(t.db, 'Unite Nobody Erased', 'AE');
+    const locationB = B.locationIds[0] as string;
+    await t.db.withTenant(B.tenantId, async (tx) => {
+      const c = { tx, clock, registry: worker.registry, actor, origin: 'user' as const };
+      const conn = await createConnection(c, {
+        name: 'Nobody erased',
+        environment: 'sandbox',
+        credentialRef: 'none',
+      });
+      await bindLocation(c, conn.id, { locationId: locationB, externalClinicId: 'C-2' });
+    });
+    const staff = await member(tenantId);
+    const elsewhere = await member(tenantId, own.id);
+    const staffB = await member(B.tenantId);
+
+    const logger = createLogger({ clock, destination: { write: () => true } as never });
+    const log = logger.with({ tenantId: 'platform', correlationId: 'test' });
+    const api = (fingerprintRootKey: Config['retention']['fingerprintRootKey']) =>
+      composeApi({
+        db: t.db,
+        config: {
+          ...config,
+          http: { ...config.http, port: 0 },
+          retention: { ...config.retention, fingerprintRootKey },
+        },
+        log,
+        logger,
+        clock,
+      });
+    const withKey = api(config.retention.fingerprintRootKey);
+    const without = api(undefined);
+    try {
+      const keyed = `http://127.0.0.1:${await withKey.server.listen()}`;
+      const bare = `http://127.0.0.1:${await without.server.listen()}`;
+      const ask = async (base: string, cookie: string, locationId?: string, day = '2026-06-02') => {
+        const q = new URLSearchParams({
+          from: `${day}T00:00:00+04:00`,
+          to: `${day}T23:59:00+04:00`,
+          ...(locationId ? { location_id: locationId } : {}),
+        });
+        const res = await fetch(`${base}/v1/bookings?${q}`, withSession(cookie));
+        return { status: res.status, body: (await res.json()) as Page };
+      };
+
+      const held = await ask(bare, staff, locationId);
+      expect(held.status).toBe(200);
+      expect(held.body.new_bookings_held).toBe(true);
+      expect(fits(held.body), JSON.stringify(fits.errors)).toBe(true);
+      const emptyDay = await ask(bare, staff, locationId, '2026-06-20');
+      expect(emptyDay.body).toEqual({ data: [], next_cursor: null, new_bookings_held: true });
+
+      for (const [what, answer] of [
+        ['with the key', await ask(keyed, staff, locationId)],
+        ['no Location asked for', await ask(bare, staff)],
+        ['its own calendar', await ask(bare, staff, own.id)],
+        ['nobody erased', await ask(bare, staffB, locationB)],
+      ] as const) {
+        expect(answer.status, what).toBe(200);
+        expect(answer.body, what).not.toHaveProperty('new_bookings_held');
+      }
+
+      // somebody who may not see the Location learns nothing of it, and not that the key is missing
+      const refused = await ask(bare, elsewhere, locationId);
+      expect(refused.status).toBe(404);
+      expect(JSON.stringify(refused.body)).not.toContain('held');
+      expect((await ask(bare, elsewhere, own.id)).status).toBe(200); // the fixture: they may see the other one
+    } finally {
+      await withKey.server.shutdown();
+      await without.server.shutdown();
+    }
   }, 120_000);
 });
