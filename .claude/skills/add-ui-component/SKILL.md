@@ -24,4 +24,4 @@ Add a UI component for: $ARGUMENTS
 5. **Gallery and tests.** Add a gallery entry (light, dark, RTL, both densities, every state); keyboard test; axe test;
    screenshot baseline.
 6. **Record** in `apps/web/COMPONENTS.md` (format in COMPONENT_POLICY.md) and note the bundle cost.
-7. Run `npm run ci` and `/ui-check`, then ask `ui-reviewer` to review. Fix blockers before finishing.
+7. Run the static checks, the web build with its size limit, the touched tests and `/ui-check`, then ask `ui-reviewer` to review. Fix blockers before finishing.
