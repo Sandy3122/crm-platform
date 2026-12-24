@@ -417,6 +417,7 @@ Part 05b built 2026-12-25 (no migration; amendment 5 to PADR-101; tests: `test/l
 No screen or staff route can make a source yet, so no business can use it before part 05c. Left for 05c:
 - [ ] A staff route for webhook leads that could not be made: its count and its list agree; "Try again" and "Dismiss" for them.
 - [ ] A field name of only 7 to 15 digits is not shown in a test; staff can type its path by hand.
+- [ ] The guide for sending a lead to an incoming webhook, and its line in `docs/api/CHANGELOG.md` (the route is not in the partner documentation yet).
 - [ ] A test through the settings: the UTM values of a delivery reach the visit of the lead by a mapping staff made.
 
 ## M16-06 WhatsApp: join the click to the lead
