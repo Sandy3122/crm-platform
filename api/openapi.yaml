@@ -8688,7 +8688,8 @@ paths:
         chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published
         run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says
         when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first
-        month kept, and earlier months are pruned.
+        month kept, and earlier months are pruned. Runs are counted per Setup: an automation with several Setups has one
+        run for each Setup that started, so one event can count more than once.
       parameters:
         - name: from
           in: query
