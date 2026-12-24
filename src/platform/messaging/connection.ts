@@ -20,7 +20,13 @@ import { connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { enqueueInboxProcessing } from '../inbound/process.ts';
 import type { Logger } from '../log/index.ts';
 import { SecretError, type SecretStore } from '../secrets/index.ts';
-import { connectStandingIn, goneForGoodIn, type StillClaimed } from '../tenancy/connect-guard.ts';
+import {
+  type ConnectClaim,
+  type ConnectStanding,
+  connectStandingIn,
+  goneForGoodIn,
+  savingStandingIn,
+} from '../tenancy/connect-guard.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
@@ -167,7 +173,7 @@ export async function connectGallaboxStored(
   deps: ConnectDeps,
   tenantId: string,
   req: StoredConnectRequest,
-  opts: { stillClaimed?: StillClaimed } = {},
+  opts: { claim?: ConnectClaim } = {},
 ): Promise<ConnectionView> {
   const removeSecret = () =>
     deps.secrets.remove(req.secretRef as Parameters<SecretStore['remove']>[0]).catch(() => undefined);
@@ -196,7 +202,7 @@ export async function connectGallaboxStored(
     channel,
     req.secretRef,
     { accountId: req.accountId, channelId: req.channelId, displayPhone: req.displayPhone },
-    opts.stillClaimed,
+    opts.claim,
   );
 }
 
@@ -207,20 +213,20 @@ async function claimAndRegister(
   channel: MessagingChannel,
   secretRef: string,
   req: { accountId: string; channelId: string; displayPhone: string },
-  stillClaimed?: StillClaimed,
+  work?: ConnectClaim,
 ): Promise<ConnectionView> {
   const token = newWebhookToken();
   const digest = webhookTokenDigest(token);
-  const mayGoOn = () =>
-    deps.db.withTenant(tenantId, async (tx) => {
-      if ((await connectStandingIn(tx, stillClaimed)) !== 'ok') throw new ConnectionError('provider_failed');
-    });
+  const goOn = (standing: ConnectStanding) => {
+    if (standing !== 'ok') throw new ConnectionError('provider_failed');
+  };
 
   // 3. the claim
   let claim: { connectionId: string; routeId: string };
   try {
-    await mayGoOn();
     claim = await deps.db.withConnector(tenantId, async (tx) => {
+      // first and in here, so nothing is ever saved into a clinic that was closed meanwhile (M12-06d)
+      goOn(await savingStandingIn(tx, work));
       // the channel first: a channel another tenant holds clashes here, and only here
       await connectRoute(tx, 'gallabox_channel', req.channelId);
       const routeId = await connectRoute(tx, 'gallabox', digest);
@@ -255,12 +261,14 @@ async function claimAndRegister(
   let registeredWebhookId: string | undefined;
   try {
     // asked again now that the connection is saved: what changed while it was saved ends here, before any webhook exists
-    await mayGoOn();
+    goOn(await deps.db.withTenant(tenantId, (tx) => connectStandingIn(tx, work?.stillClaimedIn)));
     const { providerWebhookId } = await channel.registerWebhook({
       callbackUrl: callbackUrl(deps.callbackBase, token),
       events: WEBHOOK_EVENTS,
     });
     registeredWebhookId = providerWebhookId;
+    // no question here: this only updates a row, and the deletion of a clinic closed by now needs the id to find the webhook,
+    // should this worker die before it takes it back
     await deps.db.withConnector(tenantId, (tx) =>
       tx.db
         .updateTable('inbound.whatsapp_connection')
@@ -271,7 +279,7 @@ async function claimAndRegister(
     await deps.db.withTenant(tenantId, async (tx) => {
       // a claim lost only now changes nothing: the worker that took it finds a finished connection (reconcileConnect),
       // or has removed it, and then this worker removes its webhook below
-      if ((await connectStandingIn(tx, stillClaimed)) === 'tenant_closed')
+      if ((await connectStandingIn(tx, work?.stillClaimedIn)) === 'tenant_closed')
         throw new ConnectionError('provider_failed');
       if (!(await loadStored(tx, claim.connectionId))) throw new ConnectionError('not_found');
       const correlationId = uuidv7();

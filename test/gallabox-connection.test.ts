@@ -2,7 +2,10 @@
 // The provider is the simulator (PADR-081): no call is made to Gallabox.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
 import { GALLABOX_WEBHOOK_PATH } from '../src/platform/http/routes/gallabox-webhook.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { enqueueInboxProcessing } from '../src/platform/inbound/process.ts';
 import {
   type ConnectDeps,
   ConnectionError,
@@ -491,6 +494,77 @@ describe('who may write a route', () => {
     await expect(
       t.db.withConnector(A.tenantId, (tx) => tx.db.selectFrom('contact.contact').selectAll().execute()),
     ).rejects.toThrow(/permission denied/i);
+  });
+
+  it('the setup role reads three facts of its own tenant’s work and two of its own tenant, never lock or change them (M12-06d)', async () => {
+    for (const who of [A, B])
+      await t.db.withTenant(who.tenantId, (tx) =>
+        enqueueInboxProcessing(tx, connectRegistry, clock, uuidv7(), uuidv7()),
+      );
+    // the catalog check does not look at what this role may READ, so the whole list stands here: a wider grant is red
+    const raw = await t.raw('postgres');
+    try {
+      const readable = await raw.query(
+        `select c.relname as t, array_agg(a.attname::text order by a.attname) as cols
+           from pg_attribute a join pg_class c on c.oid = a.attrelid
+          where c.oid in ('platform.tenant'::regclass, 'platform.work_item'::regclass)
+            and a.attnum > 0 and not a.attisdropped and has_column_privilege('crm_connector', c.oid, a.attnum, 'SELECT')
+          group by 1 order by 1`,
+      );
+      expect(readable.rows).toEqual([
+        { t: 'tenant', cols: ['id', 'kind', 'moved_out_at', 'state'] },
+        { t: 'work_item', cols: ['attempt', 'id', 'state'] },
+      ]);
+    } finally {
+      await raw.end();
+    }
+    const own = (who: typeof A) =>
+      t.db.withTenant(who.tenantId, (tx) =>
+        tx.db.selectFrom('platform.work_item').select('id').orderBy('id').execute(),
+      );
+    const [ofA, ofB] = [await own(A), await own(B)];
+    expect(ofA.length > 0 && ofB.length > 0).toBe(true);
+    await t.db.withConnector(A.tenantId, async (tx) => {
+      const items = await tx.db
+        .selectFrom('platform.work_item')
+        .select(['id', 'state', 'attempt'])
+        .orderBy('id')
+        .execute();
+      expect(items.map((x) => x.id)).toEqual(ofA.map((x) => x.id));
+      const named = await tx.db
+        .selectFrom('platform.work_item')
+        .select('id')
+        .where(
+          'id',
+          'in',
+          ofB.map((x) => x.id),
+        )
+        .execute();
+      expect(named).toEqual([]);
+      const tenants = await tx.db
+        .selectFrom('platform.tenant')
+        .select(['id', 'state', 'moved_out_at'])
+        .execute();
+      expect(tenants).toEqual([{ id: A.tenantId, state: 'active', moved_out_at: null }]);
+    });
+    for (const refused of [
+      'select * from platform.work_item',
+      'select tenant_id from platform.work_item',
+      'select * from platform.tenant',
+      'select kind from platform.work_item',
+      'select ref_id from platform.work_item',
+      'select membership_id from platform.work_item',
+      'select id from platform.work_item for update',
+      'select id from platform.work_item for key share',
+      'select id from platform.tenant for share',
+      'select mode from platform.tenant',
+      "update platform.work_item set state = 'done'",
+      "update platform.tenant set state = 'active'",
+    ])
+      await expect(
+        t.db.withConnector(A.tenantId, (tx) => sql.raw(refused).execute(tx.db)),
+        refused,
+      ).rejects.toThrow(/permission denied/i);
   });
 
   it('the setup role sees only its own tenant’s routes', async () => {

@@ -67,7 +67,9 @@
 // the clinic had already confirmed.
 // M12-02f: both move to 81. Every look-up of an erased number or address reads platform.erasure_fingerprint.key_owner, which schema
 // 80 does not have, so leads, WhatsApp messages and the Unite poll would fail (42703) on 80.
-export const SUPPORTED_SCHEMA = { min: 81, latest: 81 } as const;
+// M12-06d: both move to 82. Saving a WhatsApp or Meta connection reads platform.tenant.state and the work item as crm_connector, which
+// has no right to on schema 81, so every connect and every new Page token would fail (42501) on 81.
+export const SUPPORTED_SCHEMA = { min: 82, latest: 82 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

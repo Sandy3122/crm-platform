@@ -28,6 +28,7 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import type { Logger } from '../log/index.ts';
 import { MOVE_REQUEST_KEY, MOVE_REQUEST_LEASE_MS, type MoveRequest } from '../messaging/settings.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
+import { savesDoneIn } from '../tenancy/connect-guard.ts';
 import { outsideKind } from '../tenancy/outside.ts';
 import { enqueue, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import {
@@ -287,7 +288,7 @@ export function pageRequestKind(deps: PageRequestDeps): WorkKind {
         } else if (req.kind === 'connect') {
           result = await runConnect(deps, ctx, tenantId, req);
         } else {
-          result = await run(deps, tenantId, req);
+          result = await run(deps, ctx, tenantId, req);
         }
       } catch (e) {
         // the item's time ran out: the pool has already recorded the attempt; the next one finishes or runs again
@@ -391,7 +392,7 @@ async function runConnect(
           pageName: req.page_name,
           defaultLocationId: req.default_location_id,
         },
-        { signal: ctx.signal, stillClaimed: (tx) => ctx.stillClaimedIn(tx) },
+        { signal: ctx.signal, claim: ctx },
       );
       return { status: 'done', connectionId: view.id };
     } catch (e) {
@@ -403,7 +404,7 @@ async function runConnect(
   try {
     await finishMetaPageConnect(deps, tenantId, held, {
       signal: ctx.signal,
-      stillClaimed: (tx) => ctx.stillClaimedIn(tx),
+      claim: ctx,
     });
     return { status: 'done', connectionId: held };
   } catch (e) {
@@ -419,6 +420,7 @@ async function runConnect(
 /** One request through the Page commands, outside any transaction. A MetaPageError is a result, not an error. */
 async function run(
   deps: PageDeps,
+  ctx: WorkContext,
   tenantId: string,
   req: {
     kind: PageRequestKind;
@@ -436,7 +438,7 @@ async function run(
       case 'reconnect':
         if (req.connection_id === null) return failed('not_found');
         if (req.secret_ref === null) return failed('invalid_input');
-        await reconnectMetaPage(deps, tenantId, req.connection_id, req.secret_ref);
+        await reconnectMetaPage(deps, tenantId, req.connection_id, req.secret_ref, { claim: ctx });
         return { status: 'done' };
       case 'pause':
       case 'resume':
@@ -477,6 +479,7 @@ export async function endRequestOfDeadItem(
       .executeTakeFirst();
     if (!r) return undefined;
     await endRequest(tx, deps.clock, r.id, failed('provider_failed'));
+    await savesDoneIn(tx, itemId); // its worker may be saving right now
     return {
       ref: r.secret_ref,
       keep: r.secret_ref !== null && (await heldIn(tx, r.secret_ref)) !== undefined,
@@ -511,6 +514,7 @@ async function undoAndEndRequestOfDeadItem(
       .where('status', '=', 'pending')
       .executeTakeFirst();
     if (r?.kind !== 'connect' || r.secret_ref === null) return undefined;
+    await savesDoneIn(tx, itemId); // its worker may be saving right now: that connection is undone too
     return heldIn(tx, r.secret_ref);
   });
   if (held !== undefined) {
@@ -580,8 +584,8 @@ export function pageRequestSweepKind(deps: PageRequestDeps): WorkKind {
       await ctx.inTenant(async (tx): Promise<void> => {
         if (!(await ctx.stillClaimedIn(tx))) return; // the pool records "fenced"
         const cutoff = new Date(deps.clock.now().getTime() - PAGE_REQUEST_STALE_MS);
-        const rows = await sql<{ id: string; secret_ref: string | null }>`
-          select r.id, r.secret_ref
+        const rows = await sql<{ id: string; secret_ref: string | null; work_item_id: string | null }>`
+          select r.id, r.secret_ref, r.work_item_id
             from inbound.meta_page_request r
             left join platform.work_item w on w.id = r.work_item_id
            where r.status = 'pending'
@@ -593,6 +597,7 @@ export function pageRequestSweepKind(deps: PageRequestDeps): WorkKind {
         for (const r of rows.rows) {
           await endRequest(tx, deps.clock, r.id, failed('provider_failed'));
           ended++;
+          if (r.work_item_id !== null) await savesDoneIn(tx, r.work_item_id); // its worker may be saving right now
           // a token a live connection holds is that connection's: never deleted here
           if (r.secret_ref !== null && (await heldIn(tx, r.secret_ref)) === undefined)
             refs.push(r.secret_ref);

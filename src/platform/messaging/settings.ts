@@ -25,6 +25,7 @@ import type { ChecklistItem, ConnectionRequestTable } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import type { Logger } from '../log/index.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
+import { type ConnectClaim, savesDoneIn } from '../tenancy/connect-guard.ts';
 import { outsideKind } from '../tenancy/outside.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import {
@@ -671,13 +672,14 @@ export function connectionRequestKind(deps: ConnectionRequestDeps): WorkKind {
       let result: Result;
       if (!loaded.permitted) {
         // the requester lost integrations.manage since asking: nothing is done; the answer is the one for a
-        // connection they cannot reach, and a connect's pair goes
+        // connection they cannot reach, and a connect's pair goes, unless an earlier run made a connection that uses it
+        if (req.secret_ref !== null) await reconcileConnect(deps, ctx, tenantId, req.secret_ref);
         result = failed('not_found');
-        if (req.secret_ref !== null) await dropSecret(deps, req.secret_ref);
       } else if (req.kind !== 'pause' && req.kind !== 'resume' && deps.connectDeps === undefined) {
         // this worker cannot reach the provider for a connection (no public base URL or no secret store): a
         // configuration fault, not the request's. Loud, and the key pair is kept while attempts remain (a worker
-        // started with the configuration takes the retry); only the last attempt ends it and removes the pair.
+        // started with the configuration takes the retry); only the last attempt ends it and removes the pair, unless an
+        // earlier run made a connection that uses it.
         const last = await isLastTry(ctx);
         log(tenantId, correlationId).warn('messaging.connection_deps_unavailable', {
           ref_type: 'connection_request',
@@ -685,13 +687,12 @@ export function connectionRequestKind(deps: ConnectionRequestDeps): WorkKind {
           reason_code: last ? 'request_failed' : 'retry_later',
         });
         if (!last) return { status: 'retry', errorCode: 'connection_deps_unavailable' };
-        if (req.secret_ref !== null) await dropSecret(deps, req.secret_ref);
-        result = failed('provider_failed');
+        result = await reconcileConnect(deps, ctx, tenantId, req.secret_ref);
       } else if (req.kind === 'connect' && ctx.item.attempt > 1) {
         result = await reconcileConnect(deps, ctx, tenantId, req.secret_ref);
       } else {
         try {
-          result = await run(deps, tenantId, req, (tx) => ctx.stillClaimedIn(tx));
+          result = await run(deps, tenantId, req, ctx);
         } catch {
           // an unexpected error (a database or secret store failure): a connect is never run again; the others are
           // safe to repeat, until the last attempt
@@ -786,18 +787,21 @@ async function reconcileConnect(
   secretRef: string | null,
 ): Promise<Result> {
   if (secretRef === null) return failed('provider_failed');
-  const held = await ctx.inTenant((tx) =>
-    tx.db
+  const held = await ctx.inTenant(async (tx) => {
+    // the earlier worker may be saving right now: its connection must be seen before its keys are removed below
+    await savesDoneIn(tx, ctx.item.id);
+    return tx.db
       .selectFrom('inbound.whatsapp_connection')
       .select(['id', 'provider_webhook_id'])
       .where('secret_ref', '=', secretRef)
       .where('status', '<>', 'removed')
-      .executeTakeFirst(),
-  );
+      .executeTakeFirst();
+  });
   if (held && held.provider_webhook_id !== null) return { status: 'done', connectionId: held.id };
-  if (held && deps.connectDeps) {
+  if (held) {
     try {
-      await removeConnection(deps.connectDeps, tenantId, held.id); // also deletes the secret
+      // also deletes the secret; without a way to the provider the keys stay, because removing its webhook needs them
+      if (deps.connectDeps) await removeConnection(deps.connectDeps, tenantId, held.id);
     } catch {
       // left for the operator: the claim stays, the request still fails (logged by the caller's done line)
     }
@@ -818,7 +822,7 @@ async function run(
     provider_account_id: string | null;
     provider_channel_id: string | null;
   },
-  stillClaimed: (tx: TenantTx) => Promise<boolean>,
+  claim: ConnectClaim,
 ): Promise<Result> {
   const c = deps.connectDeps;
   try {
@@ -841,7 +845,7 @@ async function run(
             channelId: req.provider_channel_id,
             displayPhone: displayPhone ?? '',
           },
-          { stillClaimed },
+          { claim },
         );
         return { status: 'done', connectionId: view.id };
       }
@@ -899,8 +903,8 @@ export function connectionRequestSweepKind(deps: ConnectionRequestDeps): WorkKin
       let ended = 0;
       await ctx.inTenant(async (tx): Promise<void> => {
         if (!(await ctx.stillClaimedIn(tx))) return; // the pool records "fenced"
-        const rows = await sql<{ id: string; secret_ref: string | null }>`
-          select r.id, r.secret_ref
+        const rows = await sql<{ id: string; secret_ref: string | null; work_item_id: string | null }>`
+          select r.id, r.secret_ref, r.work_item_id
             from inbound.connection_request r
             left join platform.work_item w on w.id = r.work_item_id
            where r.status = 'pending'
@@ -913,6 +917,7 @@ export function connectionRequestSweepKind(deps: ConnectionRequestDeps): WorkKin
           if (await endRequest(tx, deps.clock, r.id, failed('provider_failed'))) {
             ended++;
             if (r.secret_ref !== null) endedRefs.push(r.secret_ref);
+            if (r.work_item_id !== null) await savesDoneIn(tx, r.work_item_id); // its worker may be saving right now
           }
         }
         // a secret a live connection holds is that connection's (an earlier run got as far as the claim): never

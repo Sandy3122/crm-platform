@@ -23,6 +23,7 @@ import { connectionDeps } from '../src/app/template-ports.ts';
 import { registerTenantExport } from '../src/app/tenant-export.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import type { TenantTx } from '../src/platform/db/index.ts';
 import { createWebhookEgress } from '../src/platform/egress/index.ts';
 import { EXPORT_FORMAT_VERSION, notExportedIn } from '../src/platform/export/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
@@ -30,7 +31,11 @@ import { addStaffMember, type IdentityKeys } from '../src/platform/identity/inde
 import { connectRoute, createWhatsAppConnection } from '../src/platform/inbound/index.ts';
 import { connectMetaPage, createPageResolver, type PageDeps } from '../src/platform/leadads/connection.ts';
 import { graphLeadAdsFromSecret, registerLeadSweep, removeMetaPage } from '../src/platform/leadads/index.ts';
-import { createPageRequest, registerPageRequestKinds } from '../src/platform/leadads/requests.ts';
+import {
+  createPageRequest,
+  PAGE_REQUEST_KIND,
+  registerPageRequestKinds,
+} from '../src/platform/leadads/requests.ts';
 import { createLogger } from '../src/platform/log/index.ts';
 import {
   type ConnectDeps,
@@ -123,7 +128,7 @@ registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, reco
 const secrets = new FlakySecrets();
 let seq = 0;
 let lateWa: ConnectDeps | undefined;
-let latePage: PageDeps['openChannel'] | undefined;
+let latePage: Partial<PageDeps> | undefined;
 const alerts: { event: string; connectionId: string }[] = [];
 
 const graph = () =>
@@ -184,7 +189,10 @@ beforeAll(async () => {
   });
   registerPageRequestKinds(registry, {
     ...pageDeps(),
-    openChannel: (ref) => (latePage ?? pageDeps().openChannel)(ref),
+    get db() {
+      return latePage?.db ?? t.db;
+    },
+    openChannel: (ref) => (latePage?.openChannel ?? pageDeps().openChannel)(ref),
     alert: (e) => alerts.push(e),
   });
   dir = mkdtempSync(join(tmpdir(), 'crm-offboarding-outside-'));
@@ -1080,7 +1088,7 @@ describe('M12-07: a connect worker that comes back late', () => {
   async function startLate(
     kind: 'wa' | 'meta',
     tenantId: string,
-    at: 'check' | 'save' | 'provider',
+    at: 'check' | 'save' | 'commit' | 'provider',
   ): Promise<{ requestId: string; ref: string; target: string; finish(): Promise<void> }> {
     lateWa = undefined;
     latePage = undefined;
@@ -1103,7 +1111,8 @@ describe('M12-07: a connect worker that comes back late', () => {
       const base = waDeps();
       lateWa = {
         ...base,
-        db: at === 'save' ? stopAtSave(g) : base.db,
+        db: at === 'save' ? stopAtSave(g) : at === 'commit' ? dieAfterSave(g) : base.db,
+        ...(at === 'commit' ? { secrets: dead } : {}),
         openChannel: (r, to) => {
           const c = base.openChannel(r, to);
           return {
@@ -1137,20 +1146,23 @@ describe('M12-07: a connect worker that comes back late', () => {
       target = `17700${String(n).padStart(3, '0')}`;
       meta.harness(graph()).seedForm({ pageId: target, formId: `2${target}` });
       ref = await secrets.put(tenantId, 'meta_page_token', FAKE_TOKEN);
-      latePage = (r) => {
-        const c = pageDeps().openChannel(r);
-        return {
-          ...c,
-          checkLeadAccess: async (p) => {
-            const ok = await c.checkLeadAccess(p);
-            if (at === 'check') await g.stop();
-            return ok;
-          },
-          subscribePage: async (p) => {
-            await c.subscribePage(p);
-            if (at === 'provider') await g.stop();
-          },
-        };
+      latePage = {
+        db: at === 'save' ? stopAtSave(g) : at === 'commit' ? dieAfterSave(g) : t.db,
+        openChannel: (r) => {
+          const c = pageDeps().openChannel(r);
+          return {
+            ...c,
+            checkLeadAccess: async (p) => {
+              const ok = await c.checkLeadAccess(p);
+              if (at === 'check') await g.stop();
+              return ok;
+            },
+            subscribePage: async (p) => {
+              await c.subscribePage(p);
+              if (at === 'provider') await g.stop();
+            },
+          };
+        },
       };
       requestId = (
         await t.db.withTenant(tenantId, (tx) =>
@@ -1195,6 +1207,37 @@ describe('M12-07: a connect worker that comes back late', () => {
         return typeof v === 'function' ? v.bind(db) : v;
       },
     }) as typeof t.db;
+  /** The database of a worker that stands still inside its saving transaction and dies right after the commit. */
+  const dieAfterSave = (g: ReturnType<typeof gate>) => {
+    let saved = false;
+    const db: typeof t.db = new Proxy(t.db, {
+      get: (target, p) => {
+        const v = Reflect.get(target, p, target);
+        if (typeof v !== 'function') return v;
+        if (p !== 'withConnector')
+          return (...a: unknown[]) => (saved ? Promise.reject(new Error('dead')) : v.apply(target, a));
+        return async (tenantId: string, fn: (tx: TenantTx) => Promise<unknown>) => {
+          if (saved) throw new Error('dead');
+          const r = await target.withConnector(tenantId, async (tx) => {
+            const made = await fn(tx);
+            await g.stop();
+            return made;
+          });
+          saved = true;
+          return r;
+        };
+      },
+    });
+    return db;
+  };
+  /** The secret store of that worker: it removes nothing any more. */
+  const dead = new Proxy(secrets, {
+    get: (s, p) => {
+      if (p === 'remove') return () => Promise.reject(new Error('dead'));
+      const v = Reflect.get(s, p, s);
+      return typeof v === 'function' ? v.bind(s) : v;
+    },
+  });
   const rowsOf = async (tenantId: string) =>
     (
       await root.query(
@@ -1226,7 +1269,111 @@ describe('M12-07: a connect worker that comes back late', () => {
     },
   );
 
-  it('wa: it was told to go on and saved only after the outside systems were done: it undoes that itself, no webhook is made, the deletion is not stuck', async () => {
+  // M12-06d: the question stands in the transaction that saves. Before, the row was saved, then marked removed, and stayed in
+  // the deleted clinic for good.
+  it.each(['wa', 'meta'] as const)(
+    '%s: the clinic was deleted right before the save: no connection, no route, no secret, nothing at the provider',
+    async (kind) => {
+      const a = await active('Late Theta');
+      const w = await startLate(kind, a, 'save');
+      await toStepFive(a, true);
+      await del(a);
+      const hooks = gallabox.webhooks.size;
+      await w.finish();
+      expect(await rowsOf(a)).toEqual([]);
+      expect(await routes(a)).toEqual([]);
+      expect(gallabox.webhooks.size).toBe(hooks);
+      if (kind === 'meta') expect(await subscribed(w.target)).toBe(false);
+      expect(alive(w.ref)).toBe(false);
+      expect(await stateOf(a)).toBe('deleted');
+    },
+  );
+
+  it('its work was taken right before the save: wa saves nothing; meta leaves the token, and the next worker connects with it', async () => {
+    const a = await active('Late Iota');
+    const wa = await startLate('wa', a, 'save');
+    clock.advance(3_600_000);
+    lateWa = waDeps();
+    await drain();
+    lateWa = undefined;
+    await wa.finish();
+    expect(await rowsOf(a)).toEqual([]);
+    expect(await routes(a)).toEqual([]);
+
+    const page = await startLate('meta', a, 'save');
+    // another worker holds the work and has not saved yet
+    await root.query(
+      `update platform.work_item set attempt = attempt + 1
+        where id = (select work_item_id from inbound.meta_page_request where id = $1)`,
+      [page.requestId],
+    );
+    await page.finish();
+    expect(await rowsOf(a)).toEqual([]);
+    expect(alive(page.ref)).toBe(true);
+    clock.advance(3_600_000);
+    await drain();
+    expect(await request('meta_page_request', page.requestId)).toMatchObject({ status: 'done' });
+    expect(await rowsOf(a)).toEqual(['active']);
+  });
+
+  /** Until somebody waits for a save that is under way, or `over` says that nobody will. */
+  const waitingBehindSave = async (over: () => boolean) => {
+    const waiting = async () =>
+      (
+        await root.query(`select 1 from pg_locks where locktype = 'advisory' and not granted
+         and database = (select oid from pg_database where datname = current_database())`)
+      ).rows.length > 0;
+    for (let i = 0; i < 200 && !over() && !(await waiting()); i++)
+      await new Promise((r) => setTimeout(r, 25));
+  };
+
+  it('meta: its work is given up between its look and its commit, then it dies: the clean-up waits for the save and undoes it', async () => {
+    const a = await active('Late Lambda');
+    const w = await startLate('meta', a, 'commit');
+    const item = await root.query(
+      `update platform.work_item set state = 'dead'
+        where id = (select work_item_id from inbound.meta_page_request where id = $1) returning id`,
+      [w.requestId],
+    );
+    // what the pool calls when it gives an item up; it answers nothing, so the end of the request is waited for
+    registry.get(PAGE_REQUEST_KIND).onDeadLetter?.({ id: item.rows[0].id, tenantId: a } as never, 'timeout');
+    const ended = async () => (await request('meta_page_request', w.requestId))?.status !== 'pending';
+    let over = false;
+    const watch = (async () => {
+      for (let i = 0; i < 400 && !over; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        over = await ended();
+      }
+    })();
+    await waitingBehindSave(() => over);
+    await w.finish();
+    await watch;
+    expect(await request('meta_page_request', w.requestId)).toMatchObject({ status: 'failed' });
+    expect(await rowsOf(a)).toEqual(['removed']); // not an active one without a token
+    expect(alive(w.ref)).toBe(false);
+  });
+
+  it('wa: its work is taken between its look and its commit, then it dies: the next worker waits for the save and undoes it', async () => {
+    const a = await active('Late Kappa');
+    const w = await startLate('wa', a, 'commit');
+    clock.advance(3_600_000);
+    lateWa = waDeps();
+    let over = false;
+    const second = drain().then(() => {
+      over = true;
+    });
+    // it stands behind the save; without the lock it would be over by now, with the keys gone
+    await waitingBehindSave(() => over);
+    await w.finish();
+    await second;
+    lateWa = undefined;
+    expect(await rowsOf(a)).toEqual(['removed']); // not an active one without keys that blocks the number
+    expect((await routes(a)).every((r) => r.status === 'disconnected')).toBe(true);
+    expect(alive(w.ref)).toBe(false);
+    expect(await request('connection_request', w.requestId)).toMatchObject({ status: 'failed' });
+  });
+
+  it('wa: it comes back to the save after the outside systems were done: nothing is saved, no webhook is made, the deletion is not stuck', async () => {
     const a = await active('Late Beta');
     const w = await startLate('wa', a, 'save');
     await toStepFive(a, true);

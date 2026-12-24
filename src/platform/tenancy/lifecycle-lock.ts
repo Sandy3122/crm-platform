@@ -23,7 +23,8 @@ export class LifecycleLockBusy extends Error {
  * writes, and a batch never writes after a change it did not see. M12-02d: a write request takes it shared too (http/auth.ts).
  *
  * Exclusive waits WAIT_ALONE_MS at most, then `LifecycleLockBusy`: whoever asks for it shared meanwhile stands behind it. Order
- * where one transaction takes several: the load lock, this one, any other advisory lock, then rows.
+ * where one transaction takes several: the load lock, this one, any other advisory lock, then rows. One exception: the connect-save key
+ * (connect-guard.ts) may be taken after request rows, because no holder of it ever waits for those rows.
  */
 export async function lifecycleLock(
   tx: TenantTx,

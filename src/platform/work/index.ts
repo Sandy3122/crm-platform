@@ -557,6 +557,16 @@ export class WorkerPool {
           .executeTakeFirst();
         return r !== undefined;
       },
+      claimSeenIn: async (tx) => {
+        const r = await tx.db
+          .selectFrom('platform.work_item')
+          .select('id')
+          .where('id', '=', item.id)
+          .where('attempt', '=', item.attempt)
+          .where('state', '=', 'claimed')
+          .executeTakeFirst();
+        return r !== undefined;
+      },
       heartbeat: () =>
         this.#db.withTenant(item.tenantId, async (tx) => {
           const r = await tx.db

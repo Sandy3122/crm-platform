@@ -354,6 +354,7 @@ describe('isolation', () => {
         await deliver();
       },
       stillClaimedIn: async () => true,
+      claimSeenIn: async () => true,
       heartbeat: async () => true,
     };
     const result = await kind.handler(ctx);
@@ -405,6 +406,7 @@ describe('no request stays pending', () => {
         await deliver();
       },
       stillClaimedIn: async () => true,
+      claimSeenIn: async () => true,
       heartbeat: async () => true,
     });
     await kind.handler(attempt(1));
