@@ -136,7 +136,7 @@ owner's settings.
 | No move of a real clinic with partners' programs before M12-02f-F1 is merged | Nothing tells a partner of the last erasures but a step by hand in the runbook | Build, then operator |
 | Go-live settings: SMTP mail, identity keys, operator issuers | Set at deployment; production refuses to start without some of them | Owner |
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
-| Web bundle size | 566.73 of 570 kB after M12-02f (the owner raised the limit from 560 kB on 2026-12-23); only 4 kB is left | Build |
+| Web bundle size | 566.77 of 570 kB after M12-02f (the owner raised the limit from 560 kB on 2026-12-23); only 4 kB is left | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
 unowned failure. Details: `docs/status/PROOFS.md`.
