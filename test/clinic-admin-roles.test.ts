@@ -12,7 +12,7 @@ import { MAX_PINNED_BUCKETS, RateLimiter } from '../src/platform/http/rate-limit
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { createInviteService } from '../src/platform/identity/invite.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
-import { ensureTenantAdminRole } from '../src/platform/policy/index.ts';
+import { ensureTenantAdminRole, loadGrants } from '../src/platform/policy/index.ts';
 import {
   backfillRoleTemplates,
   ensureRoleTemplates,
@@ -278,7 +278,7 @@ describe('roles.assign is not roles.manage (PADR-096)', () => {
 });
 
 describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20)', () => {
-  /** a tenant shaped like one provisioned before M10-20: its Clinic admin lacks roles.assign and forms.submit */
+  /** a tenant shaped like one provisioned before M10-20: its Clinic admin lacks roles.assign, forms.submit and (M16-07) tracking.manage */
   async function oldShapeTenant(label: string) {
     const tenant = await makeTenant(t.db, `M10-20 old ${label} ${++seq}`);
     await ensureRoleTemplates(t.db, { tenantId: tenant.tenantId, catalogue });
@@ -288,8 +288,8 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
       tx.db
         .deleteFrom('iam.role_permission')
         .where('role_id', '=', clinicAdmin)
-        // the two M10-20 additions, plus a field-visibility tier the clinic itself switched off (M10-07 route)
-        .where('permission', 'in', ['roles.assign', 'forms.submit', 'sensitive_data.view'])
+        // the two M10-20 additions, the M16-07 one, plus a field-visibility tier the clinic itself switched off (M10-07 route)
+        .where('permission', 'in', ['roles.assign', 'forms.submit', 'tracking.manage', 'sensitive_data.view'])
         .execute(),
     );
     return { tenantId: tenant.tenantId, roles, clinicAdmin };
@@ -304,7 +304,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
         .execute(),
     );
 
-  it('dry run changes nothing; the real run adds exactly roles.assign and forms.submit (never what the clinic took away), audited; a second run is a no-op; other roles and other tenants are untouched', async () => {
+  it('dry run changes nothing; the real run adds exactly roles.assign, forms.submit and tracking.manage (never what the clinic took away), audited; a second run is a no-op; other roles and other tenants are untouched', async () => {
     const A = await oldShapeTenant('a');
     const B = await oldShapeTenant('b'); // not listed: must stay as it is
     const before = await permissionsOf(A.tenantId, A.clinicAdmin);
@@ -325,7 +325,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
       dryRun: true,
     });
     expect(dry[0]?.toppedUp).toEqual([
-      { name: 'Clinic admin', added: ['roles.assign', 'forms.submit'], holders: 0 },
+      { name: 'Clinic admin', added: ['roles.assign', 'forms.submit', 'tracking.manage'], holders: 0 },
     ]);
     expect(await permissionsOf(A.tenantId, A.clinicAdmin)).toEqual(before);
     expect(await audits(A.tenantId)).toHaveLength(0);
@@ -339,10 +339,10 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     expect(run[0]?.error).toBeUndefined();
     expect(run[0]?.created).toEqual([]);
     expect(run[0]?.toppedUp).toEqual([
-      { name: 'Clinic admin', added: ['roles.assign', 'forms.submit'], holders: 0 },
+      { name: 'Clinic admin', added: ['roles.assign', 'forms.submit', 'tracking.manage'], holders: 0 },
     ]);
     const after = await permissionsOf(A.tenantId, A.clinicAdmin);
-    expect(after).toEqual([...before, 'forms.submit', 'roles.assign'].sort());
+    expect(after).toEqual([...before, 'forms.submit', 'roles.assign', 'tracking.manage'].sort());
     expect(after).not.toContain('sensitive_data.view'); // what the clinic took away stays away
     expect(await others(A)).toEqual(othersBefore);
     expect(await permissionsOf(B.tenantId, B.clinicAdmin)).toEqual(bBefore);
@@ -444,6 +444,76 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     const freshAdmin = (await roleIds(fresh.tenantId)).get('Clinic admin') as string;
     const tpl = ROLE_TEMPLATES.find((r) => r.name === 'Clinic admin');
     expect(await permissionsOf(fresh.tenantId, freshAdmin)).toEqual([...(tpl?.permissions ?? [])].sort());
+  });
+});
+
+// M16-07 (P0): the right to manage tracking (websites, URL values, their meanings, source rules) belongs to Marketing and
+// Clinic admin. Proven where it counts, in the grants a person's session is built from, for a new business and for an
+// older one after the operator backfill.
+describe('tracking.manage reaches Marketing and Clinic admin, and nobody else (M16-07)', () => {
+  /** a person per template role, each holding only that role tenant-wide; role name -> whether their grants allow tracking */
+  async function whoMayTrack(tenantId: string, roles: Map<string, string>) {
+    const out: Record<string, boolean> = {};
+    for (const tpl of ROLE_TEMPLATES) {
+      const m = await addStaffMember(t.db, keys, {
+        tenantId,
+        email: `tracker-${++seq}@example.invalid`,
+      });
+      out[tpl.name] = await t.db.withTenant(tenantId, async (tx) => {
+        await tx.db
+          .insertInto('iam.role_assignment')
+          .values({
+            role_id: roles.get(tpl.name) as string,
+            membership_id: m.membershipId,
+            scope_type: 'tenant',
+            location_id: null,
+          })
+          .execute();
+        const grants = await loadGrants(
+          tx,
+          catalogue,
+          { kind: 'membership', id: m.membershipId },
+          clock.now(),
+        );
+        return grants.has('tracking.manage');
+      });
+    }
+    return out;
+  }
+  const only = (yes: string[]) =>
+    Object.fromEntries(ROLE_TEMPLATES.map((r) => [r.name, yes.includes(r.name)]));
+
+  it('a new business: a Marketing or Clinic admin person may manage tracking; every other role may not', async () => {
+    const tenant = await makeTenant(t.db, `M16-07 fresh ${++seq}`);
+    await ensureRoleTemplates(t.db, { tenantId: tenant.tenantId, catalogue });
+    expect(await whoMayTrack(tenant.tenantId, await roleIds(tenant.tenantId))).toEqual(
+      only(['Clinic admin', 'Marketing']),
+    );
+  });
+
+  it('an older business gains it only through the operator backfill, and then for the same two roles only', async () => {
+    const tenant = await makeTenant(t.db, `M16-07 older ${++seq}`);
+    await ensureRoleTemplates(t.db, { tenantId: tenant.tenantId, catalogue });
+    const roles = await roleIds(tenant.tenantId);
+    await t.db.withTenant(tenant.tenantId, (tx) =>
+      tx.db
+        .deleteFrom('iam.role_permission')
+        .where('role_id', 'in', [roles.get('Clinic admin') as string, roles.get('Marketing') as string])
+        .where('permission', '=', 'tracking.manage')
+        .execute(),
+    );
+    expect(await whoMayTrack(tenant.tenantId, roles)).toEqual(only([]));
+    const run = await backfillRoleTemplates(t.db, {
+      tenantIds: [tenant.tenantId],
+      operator: 'ops.handle',
+      ticket: 'OPS-1607',
+      catalogue,
+    });
+    expect(run[0]?.toppedUp.map((u) => [u.name, u.added])).toEqual([
+      ['Clinic admin', ['tracking.manage']],
+      ['Marketing', ['tracking.manage']],
+    ]);
+    expect(await whoMayTrack(tenant.tenantId, roles)).toEqual(only(['Clinic admin', 'Marketing']));
   });
 });
 

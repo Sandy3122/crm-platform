@@ -19,15 +19,18 @@ import {
   addPermissionToRole,
   CLIENT_FORBIDDEN_PERMISSIONS,
   ensureTenantAdminRole,
+  PermissionCatalogue,
   ROLE_SWITCH_PERMISSIONS,
   removePermissionFromRole,
   TENANT_ADMIN_ROLE,
 } from '../src/platform/policy/index.ts';
 import {
   backfillRoleTemplates,
+  earlierTemplateWave,
   ensureRoleTemplates,
   PARTNER_PROGRAM_ROLE,
   ROLE_TEMPLATES,
+  TEMPLATE_TOP_UPS,
 } from '../src/platform/policy/role-templates.ts';
 import { runnableTenantIds } from '../src/platform/tenancy/index.ts';
 import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
@@ -115,6 +118,7 @@ const MATRIX: Record<string, string[]> = {
     'integrations.view',
     'custom_fields.manage',
     'sensitive_data.view',
+    'tracking.manage', // M16-07 (P0): websites, URL values, their meanings, source rules
   ],
   Marketing: [
     'contacts.view',
@@ -130,6 +134,7 @@ const MATRIX: Record<string, string[]> = {
     'workflows.view',
     'workflows.manage',
     'workflows.publish',
+    'tracking.manage', // M16-07 (P0)
   ],
   // M12-25: for a partner's service client; it reads, keeps its own webhook endpoints and changes no record
   'Partner program': [
@@ -153,6 +158,8 @@ const FORBIDDEN = [
   'locations.manage',
 ];
 const ROLES_ASSIGN_ONLY = ['Clinic admin'];
+// M16-07 (orchestrator's decision 1, on the owner list): Marketing and Clinic admin, nobody else
+const TRACKING_ONLY = ['Clinic admin', 'Marketing'];
 const sorted = (a: readonly string[]) => [...a].sort();
 
 beforeAll(async () => {
@@ -695,5 +702,171 @@ describe('backfillRoleTemplates', () => {
     );
     for (const tn of [free1, free2, suspended, taken])
       expect(await templateAudits(tn.tenantId)).toHaveLength(1);
+  });
+});
+
+// M16-07 (P0): tracking.manage joins Marketing and Clinic admin. Older businesses get it through the same operator backfill,
+// whose additions now come in waves: a role that got an earlier wave (a Clinic admin topped up in M10-20) still gets the
+// new one, a role a person changed is only reported, and a right someone switched off by hand stays off.
+describe('top-ups in waves (M16-07 P0)', () => {
+  const op = { operator: 'ops.handle', ticket: 'OPS-1607' };
+  const template = (name: string) => ROLE_TEMPLATES.find((r) => r.name === name)?.permissions ?? [];
+  const without = (name: string, ...gone: string[]) =>
+    new Set(template(name).filter((p) => !gone.includes(p)));
+  const WAVE_1 = ['roles.assign', 'forms.submit'];
+
+  it('only Marketing and Clinic admin hold tracking.manage, and the top-ups add it to those two and to no other role', () => {
+    expect(
+      ROLE_TEMPLATES.filter((r) => r.permissions.includes('tracking.manage')).map((r) => r.name),
+    ).toEqual(TRACKING_ONLY);
+    expect(
+      TEMPLATE_TOP_UPS.filter((u) => u.permissions.includes('tracking.manage'))
+        .map((u) => u.name)
+        .sort(),
+    ).toEqual(TRACKING_ONLY);
+    // every addition is in its template, in exactly one wave, and the flat list is the waves in order
+    for (const u of TEMPLATE_TOP_UPS) {
+      expect(u.permissions, u.name).toEqual(u.waves.flat());
+      expect(new Set(u.permissions).size, u.name).toBe(u.permissions.length);
+      for (const p of u.permissions) expect(template(u.name), `${u.name}: ${p}`).toContain(p);
+    }
+  });
+
+  it('earlierTemplateWave: never topped up matches from the first wave, topped up once from the next, a changed role from none', () => {
+    // never topped up: neither wave
+    expect(earlierTemplateWave('Clinic admin', without('Clinic admin', ...WAVE_1, 'tracking.manage'))).toBe(
+      0,
+    );
+    expect(earlierTemplateWave('Marketing', without('Marketing', 'tracking.manage'))).toBe(0);
+    // topped up once (M10-20): only the new wave is missing
+    expect(earlierTemplateWave('Clinic admin', without('Clinic admin', 'tracking.manage'))).toBe(1);
+    // a field tier the business switched off does not count (it may switch those per role)
+    expect(
+      earlierTemplateWave('Clinic admin', without('Clinic admin', 'tracking.manage', 'sensitive_data.view')),
+    ).toBe(1);
+    // changed by a person: one right less, one right more, or the new wave without the earlier one
+    expect(
+      earlierTemplateWave('Clinic admin', without('Clinic admin', 'tracking.manage', 'export.run')),
+    ).toBe(undefined);
+    expect(
+      earlierTemplateWave(
+        'Marketing',
+        new Set([...without('Marketing', 'tracking.manage'), 'contacts.manage']),
+      ),
+    ).toBe(undefined);
+    expect(earlierTemplateWave('Clinic admin', without('Clinic admin', ...WAVE_1))).toBe(undefined);
+    // a role with only part of the first wave (one addition taken away on purpose) matches no shape
+    expect(
+      earlierTemplateWave('Clinic admin', without('Clinic admin', 'roles.assign', 'tracking.manage')),
+    ).toBe(undefined);
+    // a template without top-ups, and an unknown name, never match
+    expect(earlierTemplateWave('Front desk', new Set(template('Front desk')))).toBe(undefined);
+    expect(earlierTemplateWave('Nobody', new Set())).toBe(undefined);
+  });
+
+  it('backfill: never topped up and topped up once both gain what they miss; a changed role and a right switched off by hand are only reported; a second run changes nothing', async () => {
+    // the catalogue of the M10-20 build, before tracking.manage existed
+    const before = new PermissionCatalogue();
+    for (const p of catalogue.list()) if (p.key !== 'tracking.manage') before.register(p);
+    const prepare = async (label: string, gone: Record<string, string[]>) => {
+      const tn = await makeTenant(t.db, `Tpl waves ${label} ${++seq}`);
+      await ensureRoleTemplates(t.db, { tenantId: tn.tenantId, catalogue });
+      for (const [name, perms] of Object.entries(gone))
+        await t.db.withTenant(tn.tenantId, (tx) =>
+          tx.db
+            .deleteFrom('iam.role_permission')
+            .where('role_id', '=', roleIdOf(tx, name))
+            .where('permission', 'in', perms)
+            .execute(),
+        );
+      return tn;
+    };
+    const old = { 'Clinic admin': [...WAVE_1, 'tracking.manage'], Marketing: ['tracking.manage'] };
+
+    // (a) never topped up: a business from before M10-20
+    const never = await prepare('never', old);
+    // (b) topped up once: the same, then the M10-20 backfill ran (it wrote its own role_permission.changed rows)
+    const once = await prepare('once', old);
+    const m1020 = await backfillRoleTemplates(t.db, {
+      ...op,
+      tenantIds: [once.tenantId],
+      catalogue: before,
+    });
+    expect(m1020[0]?.toppedUp).toEqual([{ name: 'Clinic admin', added: WAVE_1, holders: 0 }]);
+    // (c) changed by a person: Marketing narrowed, Clinic admin given one right more
+    const changed = await prepare('changed', {
+      'Clinic admin': ['tracking.manage'],
+      Marketing: ['tracking.manage', 'workflows.publish'],
+    });
+    await t.db.withTenant(changed.tenantId, (tx) =>
+      tx.db
+        .insertInto('iam.role_permission')
+        .values({ role_id: roleIdOf(tx, 'Clinic admin'), permission: 'workflows.view' })
+        .execute(),
+    );
+    // (d) switched off by hand: a Tenant admin took tracking.manage away from both roles (audited)
+    const switched = await prepare('switched', {});
+    for (const name of TRACKING_ONLY) {
+      const roleId = (await rolesOf(switched.tenantId)).get(name)?.id as string;
+      const out = await t.db.withTenant(switched.tenantId, (tx) =>
+        removePermissionFromRole(
+          ctxOf(tx, switched.adminMembershipId as string, ['roles.manage', 'tracking.manage']),
+          roleId,
+          'tracking.manage',
+        ),
+      );
+      expect(out).toEqual({ ok: true });
+    }
+
+    const tenants = [never, once, changed, switched];
+    const ids = tenants.map((tn) => tn.tenantId);
+    const shapes = () => Promise.all(tenants.map((tn) => rolesOf(tn.tenantId)));
+    const start = await shapes();
+    const expected = {
+      toppedUp: [
+        [
+          { name: 'Clinic admin', added: [...WAVE_1, 'tracking.manage'], holders: 0 },
+          { name: 'Marketing', added: ['tracking.manage'], holders: 0 },
+        ],
+        [
+          { name: 'Clinic admin', added: ['tracking.manage'], holders: 0 },
+          { name: 'Marketing', added: ['tracking.manage'], holders: 0 },
+        ],
+        [],
+        [],
+      ],
+      differs: [[], [], TRACKING_ONLY, TRACKING_ONLY],
+    };
+
+    const dry = await backfillRoleTemplates(t.db, { ...op, tenantIds: ids, catalogue, dryRun: true });
+    expect(dry.map((r) => r.toppedUp)).toEqual(expected.toppedUp);
+    expect(dry.map((r) => r.differs)).toEqual(expected.differs);
+    expect(await shapes()).toEqual(start); // the dry run writes nothing
+
+    const run = await backfillRoleTemplates(t.db, { ...op, tenantIds: ids, catalogue });
+    for (const r of run) expect(r.error, r.tenantId).toBeUndefined();
+    expect(run.map((r) => r.toppedUp)).toEqual(expected.toppedUp);
+    expect(run.map((r) => r.differs)).toEqual(expected.differs);
+    const after = await shapes();
+    // (a) and (b) now hold exactly the templates of today
+    for (const i of [0, 1])
+      for (const name of TRACKING_ONLY)
+        expect(after[i]?.get(name)?.permissions, `${i} ${name}`).toEqual(sorted(template(name)));
+    // (c) and (d) are untouched; tracking.manage stays off where it was switched off
+    expect(after[2]).toEqual(start[2]);
+    expect(after[3]).toEqual(start[3]);
+    for (const name of TRACKING_ONLY)
+      expect(after[3]?.get(name)?.permissions).not.toContain('tracking.manage');
+    // the operator's audit row names role codes and counts, never a permission
+    const rows = (await templateAudits(once.tenantId)).filter((r) => r.actor_type === 'operator');
+    expect(rows).toHaveLength(2); // M10-20 run and this one
+    const text = JSON.stringify(rows.map((r) => r.data));
+    expect(text).not.toContain('tracking.manage');
+    expect(text).toContain('OPS-1607');
+
+    const again = await backfillRoleTemplates(t.db, { ...op, tenantIds: ids, catalogue });
+    expect(again.map((r) => r.toppedUp)).toEqual([[], [], [], []]);
+    expect(again.map((r) => r.differs)).toEqual(expected.differs);
+    expect(await shapes()).toEqual(after);
   });
 });
