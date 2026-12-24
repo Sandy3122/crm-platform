@@ -38,8 +38,8 @@ const SCREENS: { path: string; heading: string | RegExp }[] = [
   { path: '/calendar', heading: 'Calendar' },
   { path: '/reports', heading: 'Reports' },
   { path: '/settings/workspace/locations', heading: 'Locations' },
-  { path: '/settings/workspace/team', heading: 'Team' },
-  { path: '/settings/workspace/roles', heading: 'Roles' },
+  { path: '/team/people', heading: 'People' },
+  { path: '/team/roles', heading: 'Roles' },
   { path: '/settings/lead-settings/stages', heading: 'Stages' },
   { path: '/settings/lead-settings/sources', heading: 'Sources' },
   { path: '/settings/lead-settings/lost-reasons', heading: 'Lost reasons' },
@@ -180,7 +180,7 @@ test.describe('the phone can reach every Settings page through the More sheet', 
     await page.goto('/today');
     await page.getByRole('button', { name: 'More' }).click();
     const sheet = page.getByRole('dialog');
-    for (const name of ['Team', 'Roles', 'Stages', 'Sources', 'Lost reasons', 'Referrers', 'Inactivity rule', 'Locations', 'Saved views', 'Words', 'Profile', 'Overview', 'Unite']) {
+    for (const name of ['People', 'Roles', 'All automations', 'Standard messages', 'Products', 'Webhooks', 'API clients', 'Stages', 'Sources', 'Lost reasons', 'Referrers', 'Inactivity rule', 'Locations', 'Saved views', 'Words', 'Profile', 'Overview', 'Unite']) {
       await expect(sheet.getByRole('link', { name, exact: true })).toBeVisible();
     }
     await sheet.getByRole('link', { name: 'Stages', exact: true }).click();
