@@ -1274,7 +1274,7 @@ Done when: a connect that only waited for a configured worker is carried out by 
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-06d A late connection in a deleted clinic
-Status: in progress since 2026-12-24 (Claude Code; branch `m12-06d-late-connections`); the migration and the check inside the save wait for 000081 · Depends on: M12-06c, M12-02f · Migration: yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
+Status: in progress since 2026-12-24 (Claude Code; branch `m12-06d-late-connections`); ready for review, migration 000082 not committed yet · Depends on: M12-06c, M12-02f · Migration: yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
 Split off M12-06c on 2026-12-24, because it needs a migration that comes after the one of M12-02f.
 **M12-07-F1, a late connection row in a deleted clinic** (from M12-07): a worker process that dies right after it saved a WhatsApp or Meta
 connection, with the whole deletion finished between its two questions, leaves a connection row and its active route in a deleted clinic.
@@ -1303,8 +1303,8 @@ same step are closed too: a worker that came back late could put its older, alre
 **The same on the WhatsApp side:** a worker connected the number and died before it could tick off its request. If the person who had asked was no longer allowed to manage integrations by then, or the next worker had no way to
 reach Gallabox on its last try, that worker deleted the keys although the connection was using them. Now it looks first: a connection that works keeps its keys.
 - [x] A WhatsApp connection that works keeps its keys in both cases. (`test/connection-request-kind.test.ts`; red before the repair.)
-- [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
-  new grants show `crm_connector` nothing of another clinic.
+- [x] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
+  new grants show `crm_connector` nothing of another clinic. (`test/offboarding-outside.test.ts`, "a connect worker that comes back late"; `test/gallabox-connection.test.ts`, the exact columns)
 Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
 
 ## M12-07 Offboarding removes the secrets of pending setup requests

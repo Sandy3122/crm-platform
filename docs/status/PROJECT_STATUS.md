@@ -69,7 +69,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-06a-F1 | The second run of a move ends within the time limit (made-up data on a developer's Mac, up to 500,000 rows; production not measured) | A | Done 2026-12-23 |
 | M12-06b | Export and restore: connected systems and money | A | Done 2026-12-23 |
 | M12-06c | Deleting a clinic also removes keys that nothing points to any more | C | Done 2026-12-24 |
-| M12-06d | A late WhatsApp or Meta connection cannot be left in a deleted clinic (split off M12-06c). Also repaired here: giving a Facebook Page a new token could, after a crash and a short fault at Meta, leave the Page without a token, and its leads were not read; and a WhatsApp number that was just connected could, after a crash, lose its keys | C | In progress; both repairs are built, the rest needs a migration after M12-02f |
+| M12-06d | A late WhatsApp or Meta connection cannot be left in a deleted clinic (split off M12-06c). Also repaired here: giving a Facebook Page a new token could, after a crash and a short fault at Meta, leave the Page without a token, and its leads were not read; and a WhatsApp number that was just connected could, after a crash, lose its keys | C | In review; migration 000082 not committed yet |
 | M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups; old messages of a moved clinic are cleared | C | Done 2026-12-23 |
 | M12-08 | A new clinic can only be created in the first state | C | Done 2026-12-23 |
 | M12-09 | Remove sign-in identities nobody uses any more | C | Done 2026-12-23 |
