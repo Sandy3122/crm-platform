@@ -361,12 +361,25 @@ export class ErasureKeyMissing extends Error {
     this.lastErasedAt = lastErasedAt;
   }
 }
-async function refuseWithoutKey(tx: TenantTx): Promise<void> {
+/** The latest erasure in the caller's tenant that left a fingerprint; undefined when there is none. */
+async function lastErasedAt(tx: TenantTx): Promise<Date | undefined> {
   const r = await sql<{ at: Date | null }>`
     select max(l.erased_at) as at from platform.erasure_ledger l
      where exists (select 1 from platform.erasure_fingerprint f where f.ledger_id = l.id)`.execute(tx.db);
   const at = r.rows[0]?.at;
-  if (at) throw new ErasureKeyMissing(new Date(at));
+  return at ? new Date(at) : undefined;
+}
+async function refuseWithoutKey(tx: TenantTx): Promise<void> {
+  const at = await lastErasedAt(tx);
+  if (at) throw new ErasureKeyMissing(at);
+}
+
+/**
+ * Would a look-up in the caller's tenant be refused with `ErasureKeyMissing`? Then new people from outside wait. With a key: no,
+ * without a query.
+ */
+export async function erasureKeyMissing(tx: TenantTx, keys: FingerprintKeys | undefined): Promise<boolean> {
+  return !keys && (await lastErasedAt(tx)) !== undefined;
 }
 
 /**
