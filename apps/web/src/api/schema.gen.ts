@@ -232,6 +232,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workflow-condition-fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The fields and facts a condition may name, for this viewer
+         * @description Needs `workflows.view`. Tenant data, never cached: for the record types the triggers are about, the facts the platform declares (for a lead: stage, lost reason, Location, assigned person, source, source type, new or existing customer, repeated lead) and the tenant's custom fields that are active, filterable or unique and of the normal class, each only when this viewer can read it. Sensitive and health fields are never listed; the conditions possible on them before stay possible. `operators` are the ones the field offers; `options_from` says where a choice's choices come from. `condition_limits` are the rules of a typed value.
+         */
+        get: operations["listWorkflowConditionFields"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workflows": {
         parameters: {
             query?: never;
@@ -247,7 +267,7 @@ export interface paths {
         put?: never;
         /**
          * Create a workflow as a draft
-         * @description Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never free text and never personal data. A name already used in the tenant is 400 (`errors[].code` `duplicate`). Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard message is named - and are refused with 400 `errors[].code` `name_reserved`.
+         * @description Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never free text and never personal data. The one exception is a value typed into a condition on ordinary text (up to 200 characters, a list up to 50): one that looks like an e-mail address or a phone number is 400 `value_personal`, one on a field that does not take it (missing, sensitive, health, not text) is 400 `value_not_allowed`. A name already used in the tenant is 400 (`errors[].code` `duplicate`). Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard message is named - and are refused with 400 `errors[].code` `name_reserved`.
          */
         post: operations["createWorkflowDraft"];
         delete?: never;
@@ -445,7 +465,7 @@ export interface paths {
         };
         /**
          * One run, with its step history
-         * @description Needs `workflows.view`. `steps` is one line per step and outcome, oldest first, ids and codes only. A run of another workflow answers 404.
+         * @description Needs `workflows.view`. `steps` is one line per step and outcome, oldest first, ids and codes only. A run of another workflow answers 404, and so does a run whose Setup holds a condition on a field or fact this viewer may not read.
          */
         get: operations["getWorkflowRun"];
         put?: never;
@@ -4206,7 +4226,7 @@ export interface paths {
         };
         /**
          * Workflow runs by workflow, version, state and origin
-         * @description Needs `reports.view` and `workflows.view`, both for the whole tenant (a workflow has no Location). `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Runs counted per UTC month of their start, by workflow and version, state, reason code, who started them (`origin`: `user`, `integration`, `automation`) and chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first month kept, and earlier months are pruned.
+         * @description Needs `reports.view` and `workflows.view`, both for the whole tenant (a workflow has no Location). `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Runs counted per UTC month of their start, by workflow and version, state, reason code, who started them (`origin`: `user`, `integration`, `automation`) and chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first month kept, and earlier months are pruned. Runs are counted per Setup: an automation with several Setups has one run for each Setup that started, so one event can count more than once.
          */
         get: operations["getWorkflowRunReport"];
         put?: never;
@@ -8365,7 +8385,7 @@ export interface components {
             /** @description How many runs this call armed; 0 when it had already run. */
             armed?: number;
         };
-        /** @description The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a wait, a wait on an anchor, or a condition. No free text and no personal data ever enters a definition. */
+        /** @description The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a wait, a wait on an anchor, or a condition. No personal data ever enters a definition. The only text a person types is the value of a condition on an ordinary text field or fact (1 to 200 characters, never an e-mail address or a phone number look-alike; a list holds 1 to 50); sensitive and health fields never take one. */
         WorkflowDefinition: {
             steps: {
                 [key: string]: unknown;
@@ -8493,6 +8513,25 @@ export interface components {
         WorkflowRunPage: {
             data: components["schemas"]["WorkflowRun"][];
             next_cursor: string | null;
+            /** @description Present and true when runs of this automation were left out because their Setup holds a condition on a field or fact this viewer may not read. A yes only, never a number; such a run's own read answers 404. */
+            some_hidden?: boolean;
+        };
+        WorkflowConditionFields: {
+            condition_fields: {
+                /** @description What a condition names - `field` for a custom field (`<entity>.cf_<32 hex>`), `fact` otherwise. */
+                id: string;
+                entity_type: string;
+                /** @enum {string} */
+                type: "text" | "number" | "boolean" | "date" | "datetime" | "choice" | "reference";
+                label: string;
+                operators: ("eq" | "neq" | "gte" | "lte" | "gt" | "lt" | "contains" | "not_contains" | "in" | "not_in" | "is_set" | "is_empty")[];
+                /** @description For a choice, where its choices come from: a list (`field_definition`, `inquiry_stages`, `inquiry_lost_reasons`, `inquiry_sources`, `locations`, `memberships`) or a fixed set of codes (`source_categories`, `customer_kinds`). Null otherwise. */
+                options_from: string | null;
+            }[];
+            condition_limits: {
+                value_max_length: number;
+                values_max: number;
+            };
         };
         WorkflowCatalogue: {
             triggers: {
@@ -9228,6 +9267,33 @@ export interface operations {
                     "application/json": components["schemas"]["WorkflowCatalogue"];
                 };
             };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listWorkflowConditionFields: {
+        parameters: {
+            query?: {
+                entity_type?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The condition fields */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowConditionFields"];
+                };
+            };
+            400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];

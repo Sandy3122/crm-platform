@@ -64,6 +64,7 @@ import {
   registerRestoreRebuildKinds,
   registerTenantRestore,
 } from '../../src/app/tenant-export.ts';
+import { buildToolRuntime, setupsNotStartedLines } from '../../src/app/tool-runtime.ts';
 import { existingInquiries, inquiriesOfLeads } from '../../src/modules/inquiry/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
@@ -95,7 +96,6 @@ import {
 } from '../../src/platform/restore/index.ts';
 import { leadsNotHere } from '../../src/platform/restore/leads-left.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
-import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
 import { commandLines } from '../../src/platform/tenancy/after-export.ts';
 import { entriesHeld, entriesSinceExport, entryLines } from '../../src/platform/tenancy/entries-left.ts';
@@ -509,6 +509,7 @@ async function runSetUpReminders(): Promise<void> {
     ...(acceptMessages !== undefined ? { acceptUnprocessedMessages: acceptMessages } : {}),
   });
   for (const line of reminderLines(r, clock.now())) console.log(line);
+  for (const line of setupsNotStartedLines(tool.setupsNotStarted, r.dryRun)) console.log(line);
   console.log(
     r.dryRun
       ? 'Dry run: nothing was set up and nothing changed. Run again with --confirm.'
@@ -556,7 +557,9 @@ const db = new Database(config.db);
 const clock = systemClock;
 // the platform kinds (the feed sequencer, the reporting rebuild) and the kinds the derived-data rebuilds queue: this tool
 // only queues them; the worker runs them once the tenant leaves maintenance
-const runtime = buildRuntime(clock);
+// one runtime for operator tools (src/app/tool-runtime.ts): the workflow triggers, the engine's notices and its log
+const tool = buildToolRuntime(clock, 'restore-tenant-tool');
+const runtime = tool.runtime;
 const registry = runtime.registry;
 registerRestoreRebuildKinds(registry);
 registerTenantRestore(

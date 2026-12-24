@@ -793,6 +793,8 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 **M16-04 part 1 done 2026-12-24:** both form routes take the visit that led to the form, and a website can ask for its tracking settings with its public key; a visit never makes a form fail. The script for the website is part 2.
 **M16-08a1 done 2026-12-24:** the engine reads automations with several Setups through one function and checks every one of them; publishing more than one Setup stays refused until M16-08a2.
 **M16-08a2 part 1 done 2026-12-24 (migration 000084):** the engine runs the Setups of an automation in order, one run per Setup, handed on in one transaction. Publishing more than one Setup stays refused until part 3, together with the editor of M16-08d.
+**M16-08a2 part 2 done 2026-12-24:** reminders, restore, move and reports work with several Setups; no reminder is sent late when a restored business opens. Part 3 (publishing) comes with the editor of M16-08d. Open follow-up: resuming a paused automation can send an overdue reminder.
+**M16-08b part 1 done 2026-12-24:** a condition can use the ordinary fields of a lead, customer and visit, custom fields included, with six more ways to compare and with typed values; runs that would tell a hidden field are left out of the run list. URL values and click ids are part 2.
 **M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.
 
 ## Environment notes
@@ -1392,3 +1394,5 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
     automation's own name: shown to staff, never in logs, audit, notices or run history; no check refuses a title. Nothing waits for it.
 140. **Owner-decision list, for the owner to look at: amendment 2 to PADR-101 (`05f` §39), recorded 2026-12-24 under the owner's M16 instruction of the same day (recommended option taken).** Each Setup of an automation has its own run; a wait in one Setup
     does not delay the next; the same event never sends twice; publishing several Setups opens only with the new editor (M16-08d). Nothing waits for it.
+141. **Owner-decision list, for the owner to look at: amendment 3 to PADR-101 (`05f` §40), recorded 2026-12-24 under the owner's M16 instruction of the same day (recommended option taken).** A condition on a URL value may hold a long plain number,
+    because campaign ids are such numbers; sensitive and health fields keep the conditions they have today and get nothing new. Nothing waits for it.

@@ -8,6 +8,7 @@ import {
   definitionErrorWords,
   durationWords,
   guardWords,
+  hasSetups,
   moveStep,
   newStep,
   noticeWords,
@@ -19,6 +20,7 @@ import {
   stepLine,
   taskTypeWords,
   waitWords,
+  withSteps,
   writeSteps,
 } from './automations-steps';
 import { outcomeWord, readable, runLine, statusLine, statusWord, triggerWord } from './automations-words';
@@ -57,6 +59,42 @@ describe('reading and writing a definition', () => {
     const steps = readSteps(definition([WAIT, future]));
     expect(steps[1]?.type).toBe('raw');
     expect(writeSteps(steps)[1]).toEqual(future);
+  });
+
+  it('keeps a condition with an unknown key, comparison or kind as it came, and still edits the usual ones', () => {
+    const unknown = [
+      { id: 'a', type: 'condition', kind: 'field', field: 'source', op: 'in', values: ['x', 'y'] },
+      { id: 'b', type: 'condition', kind: 'field', field: 'source', op: 'eq', value: 'x', values: ['y'] },
+      { id: 'c', type: 'condition', kind: 'field', field: 'source', op: 'contains', value: 'x' },
+      { id: 'd', type: 'condition', kind: 'field', field: 'amount', op: 'gt', value: 5 },
+      { id: 'e', type: 'condition', kind: 'fact', fact: 'click_id_present', is: true },
+      { id: 'f', type: 'condition', kind: 'business_hours', when: 'open', extra: 1 },
+    ];
+    const steps = readSteps(definition(unknown));
+    expect(steps.map((s) => s.type)).toEqual(unknown.map(() => 'raw'));
+    expect(writeSteps(steps)).toEqual(unknown);
+    // control: the conditions of today are still read as fields the person can edit
+    const today = [
+      { id: 'g', type: 'condition', kind: 'field', field: 'source', op: 'eq', value: 'x' },
+      { id: 'h', type: 'condition', kind: 'field', field: 'source', op: 'is_set' },
+      { id: 'i', type: 'condition', kind: 'business_hours', when: 'closed' },
+      { id: 'j', type: 'condition', kind: 'contact_tag', tag: 'tag-1', has: false },
+    ];
+    const read = readSteps(definition(today));
+    expect(read.map((s) => s.type)).toEqual(today.map(() => 'condition'));
+    expect(writeSteps(read)).toEqual(today);
+  });
+
+  it('saving keeps what is stored next to the steps, and a definition made of Setups is known as one', () => {
+    const stored = { steps: [WAIT], triggerFilter: { field: 'stage' }, syncGraceMs: 5 };
+    expect(withSteps(stored, readSteps(definition([WAIT, TASK])))).toEqual({
+      triggerFilter: { field: 'stage' },
+      syncGraceMs: 5,
+      steps: [WAIT, TASK],
+    });
+    expect(withSteps(null, [])).toEqual({ steps: [] });
+    expect(hasSetups({ setups: [{ id: 's1', steps: [WAIT] }] })).toBe(true);
+    expect([hasSetups(stored), hasSetups(null), hasSetups(undefined)]).toEqual([false, false, false]);
   });
 
   it('an empty or broken definition reads as no steps, never as a crash', () => {
