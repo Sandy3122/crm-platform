@@ -3160,6 +3160,7 @@ at the clinic is watching; bounded by the transactional category and the templat
 
 Status: AMENDMENT, recorded 2026-12-23 under the owner's M12 instruction of 2026-12-22 (recommended option taken; not a
 separate owner answer). On the owner-decision list (`docs/status/STAGE17.md`, entry 95). Built in M12-21. The rest of PADR-042 stands.
+Amendment 2 (section 37, accepted 2026-12-24) says what a move does with these rows.
 
 ### Decision
 1. `platform.erasure_fingerprint` keeps one row for the first erasure of a value, and one further row each time the same value is
@@ -3608,9 +3609,10 @@ https://support.google.com/adspolicy/answer/9472930 , https://support.google.com
 https://developers.google.com/data-manager/api/devguides/events/google-ads/conversion-adjustments . Meta: https://www.facebook.com/business/help/1402913027039332 , https://www.facebook.com/business/help/361948878201809 ,
 https://developers.facebook.com/documentation/ads-commerce/conversions-api . The full table with dates is in `docs/build/TASKS-M16.md`, "Outside rules".
 
-## 37. Amendment 2 to PADR-042: a moved clinic holds the erasure records of its old tenant, each fingerprint with whose key made it (AMENDMENT)
+## 37. Amendment 2 to PADR-042: a moved clinic holds the erasure records of its old tenant, each fingerprint with whose key made it (AMENDMENT, ACCEPTED by the owner 2026-12-24)
 
-Status: **PROPOSED**, drafted 2026-12-23 in M12-02f. The owner has not answered. On the owner-decision list (`docs/status/STAGE17.md`, entry 127).
+Status: AMENDMENT, **ACCEPTED** by the owner on 2026-12-24: "Yes to all", to three questions asked together; this one was: a move copies the protected
+records of erased people, alongside the old ones until the old clinic is deleted. Drafted 2026-12-23 in M12-02f (`docs/status/STAGE17.md`, entry 127).
 The rest of PADR-042 and amendment 1 stand.
 **The accepted text it changes:** `05e` section 12 (`docs/knowledge/claude/05e_CRM_DECISIONS_STAGE15-16.md:318`, PADR-067 with PADR-042 and 029), which says of the
 fingerprints: made with a tenant-scoped secret, never used for export, erased with the tenant at offboarding, and existing only in the live ledger. After this
@@ -3645,8 +3647,6 @@ It keeps one key per tenant (`05e` section 12: a tenant-scoped secret; PADR-042 
 ### Risks
 An erasure in the old clinic after the copy is not known in the new one. The first opening checks it and is refused (`erasures_not_copied`). After the opening nobody
 asks the old clinic again: a person erased only there from then on is not erased in the new clinic.
-
-**If the owner says no:** no copy is made, so a person who was erased in the old clinic can come back in the new one through Unite or a lead, and nobody is told.
 
 ### Operational Impact
 The move needs the erasure key of the API whenever either clinic erased somebody. Two refusals with their way out are in `docs/runbooks/restore-tenant.md`.
