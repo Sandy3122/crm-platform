@@ -786,6 +786,8 @@ PADR-051 (results of single leads to Meta and Google, off until the business swi
 **Defect found while planning, repaired the same day (M16-01a, branch `m16-01a-new-lead-events`):** leads from Meta, website forms and the form API published no `inquiry.created`, so "new lead" automations never started for them
 (`src/app/lead-intake.ts`). Now they publish it once, the automations start and the reports count them at once (`test/lead-starts-automations.test.ts`).
 For the owner before the release: send the note in `docs/runbooks/note-new-lead-automations.md`.
+**M16-01 done 2026-12-24:** own-words check answered right (not scored, no reason written); the outside rules of Part A read again, with small additions to the plan (three more UTM names, upper and lower case, 63 days for hashed data).
+Next: M16-02, migration 000083.
 
 ## Environment notes
 
