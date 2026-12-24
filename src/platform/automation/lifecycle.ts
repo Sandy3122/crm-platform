@@ -15,12 +15,13 @@ import { enqueue, type WorkRegistry } from '../work/index.ts';
 import {
   assertNameAllowed,
   assertNoChainCycle,
+  type StoredDefinition,
   validateDefinition,
   WORKFLOW_TIMER_KIND,
-  type WorkflowDefinition,
 } from './engine.ts';
 import { assertNotOperator, assertPublisherMayPublish } from './publish-check.ts';
 import type { AutomationRegistry } from './registry.ts';
+import { assertDefinitionReadable, assertSetupsPublishable, stepCountOf } from './setups.ts';
 
 export interface LifecycleDeps {
   clock: Clock;
@@ -71,7 +72,7 @@ export async function createDraft(
   tx: TenantTx,
   deps: Pick<LifecycleDeps, 'access' | 'automation'>,
   clock: Clock,
-  input: { name: string; triggerEvent: string; definition: WorkflowDefinition; allowChained?: boolean },
+  input: { name: string; triggerEvent: string; definition: StoredDefinition; allowChained?: boolean },
 ): Promise<{ id: string }> {
   await deps.access.require('workflows.manage');
   assertNameAllowed(input.name);
@@ -115,7 +116,7 @@ export async function editDraft(
   deps: Pick<LifecycleDeps, 'access' | 'automation'>,
   clock: Clock,
   workflowId: string,
-  input: { triggerEvent: string; definition: WorkflowDefinition; allowChained?: boolean },
+  input: { triggerEvent: string; definition: StoredDefinition; allowChained?: boolean },
 ): Promise<void> {
   await deps.access.require('workflows.manage');
   await assertNotSystem(tx, workflowId);
@@ -170,7 +171,7 @@ export async function publishDraft(
   if (row.draft_definition === null || row.draft_trigger_event === null)
     throw new ProblemError('bad_request', { errors: [{ field: 'draft', code: 'empty' }] });
 
-  const definition = row.draft_definition as WorkflowDefinition;
+  const definition = row.draft_definition as StoredDefinition;
   const triggerEvent = row.draft_trigger_event;
   const chained = row.draft_allow_chained === true;
 
@@ -189,6 +190,8 @@ export async function publishDraft(
       { name: row.name, triggerEvent, definition },
       { id: workflowId },
     );
+  // M16-08a1: last, so a draft that is wrong in another way is told that first
+  assertSetupsPublishable(definition);
 
   const now = deps.clock.now();
   const serialized = JSON.stringify(definition);
@@ -254,7 +257,7 @@ export async function publishDraft(
     trigger_event: triggerEvent,
     chained,
     version: nextVersion,
-    steps: definition.steps.length,
+    steps: stepCountOf(definition),
     ...(opts.cancelInFlight === true ? { cancelled_runs: cancelledRuns } : {}),
   });
   return { id: workflowId, version: nextVersion, cancelledRuns };
@@ -306,11 +309,13 @@ export async function resumeWorkflow(
     .where('status', '=', 'paused')
     .executeTakeFirst();
   if (!live) throw new ProblemError('not_found');
+  // M16-08a1: a definition that cannot be read is refused before any check could pass on "no steps"
+  assertDefinitionReadable(live.definition);
   await assertPublisherMayPublish(
     tx,
     deps.access,
     deps.actor,
-    live.definition as WorkflowDefinition,
+    live.definition as StoredDefinition,
     deps.automation,
     live.trigger_event,
   );
@@ -324,10 +329,12 @@ export async function resumeWorkflow(
       {
         name: live.name,
         triggerEvent: live.trigger_event,
-        definition: live.definition as WorkflowDefinition,
+        definition: live.definition as StoredDefinition,
       },
       { id: workflowId },
     );
+  // M16-08a1: resuming is publishing in effect, so the Setups gate holds here too, last
+  assertSetupsPublishable(live.definition);
   const r = await tx.db
     .updateTable('platform.workflow')
     .set({ status: 'active', pause_reason: null })
