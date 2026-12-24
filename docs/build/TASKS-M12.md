@@ -1274,7 +1274,7 @@ Done when: a connect that only waited for a configured worker is carried out by 
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-06d A late connection in a deleted clinic
-Status: in progress since 2026-12-24 (Claude Code; branch `m12-06d-late-connections`); ready for review, migration 000082 not committed yet · Depends on: M12-06c, M12-02f · Migration: yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
+Status: done 2026-12-24 (Claude Code; branch `m12-06d-late-connections`; migration review: COMMIT; isolation audit of `8c359141` (a local trial branch with the same content): safe to merge, its last low point closed after it and read by the coordinator; independent review of `2f3c32a8` (the same trial branch): ready, its low points closed; the full run is GitHub's on the pull request, and if it is red this goes back to in progress) · Depends on: M12-06c, M12-02f · Migration: 000082 (committed 2026-12-24) · Decisions: PADR-031, 041
 Split off M12-06c on 2026-12-24, because it needs a migration that comes after the one of M12-02f.
 **M12-07-F1, a late connection row in a deleted clinic** (from M12-07): a worker process that dies right after it saved a WhatsApp or Meta
 connection, with the whole deletion finished between its two questions, leaves a connection row and its active route in a deleted clinic.
