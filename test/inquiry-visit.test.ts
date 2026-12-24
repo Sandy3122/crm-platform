@@ -31,7 +31,7 @@ import {
   registerInquiryPermissions,
   registerInquiryRoutes,
 } from '../src/modules/inquiry/index.ts';
-import { OTHER_CLICK_IDS, STANDARD_URL_VALUES } from '../src/modules/inquiry/visit.ts';
+import { OTHER_CLICK_IDS, parseVisit, STANDARD_URL_VALUES } from '../src/modules/inquiry/visit.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { EventBus } from '../src/platform/events/index.ts';
@@ -1349,5 +1349,52 @@ describe('click ids of other platforms', () => {
       expect(scanText('app-log', text, deny), name).toEqual([]);
     }
     expect(scanText('app-log', JSON.stringify({ msclkid: S.ms }), deny).length).toBeGreaterThan(0);
+  });
+});
+
+// M16-03a (isolation audit): the list of names a business has not yet chosen (the "names seen") is shown to staff and kept. A name that
+// carries a phone number, a card number, an ID number or an e-mail address is personal data and must never be listed: a visitor may
+// put anything into a link. All the names below are made up.
+describe('names that hold personal data are never listed as unknown names', () => {
+  const PERSONAL = [
+    'tel_971_50_123_4567',
+    'p_050_123_4567',
+    'card_4111_1111_1111_1111',
+    'aadhaar_1234_5678_9012',
+    'jane_doe_gmail_com',
+    'jane_doe_at_example_com',
+  ];
+  const ORDINARY = ['utm_source_platform', 'gad_campaignid', 'hsa_acc', 'ad_group_id', 'matchtype'];
+  const unknownOf = (names: string[]) =>
+    parseVisit(
+      {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: Object.fromEntries(names.map((n) => [n, 'x'])) },
+        keep: new Set<string>(),
+      },
+      clock.now(),
+    );
+
+  it.each([...PERSONAL.map((n) => [n, false] as const), ...ORDINARY.map((n) => [n, true] as const)])(
+    '%s is listed: %s',
+    (name, listed) => {
+      const r = unknownOf([name]);
+      expect(r.unknownNames, name).toEqual(listed ? [name] : []);
+      expect(r.touches[0]?.values, `${name} is not stored either`).toEqual([]);
+      expect(r.dropped, name).toBeGreaterThanOrEqual(1); // not kept: counted as dropped, whatever the list says
+    },
+  );
+
+  it('in one visit only the ordinary names are listed, in the order they came; the personal ones are in no table', async () => {
+    const mixed = PERSONAL.flatMap((p, i) => [p, ORDINARY[i % ORDINARY.length] as string]);
+    expect(unknownOf(mixed).unknownNames).toEqual([...new Set(mixed.filter((n) => ORDINARY.includes(n)))]);
+    await lead(A, 'Visit Unknown Names Quillane', {
+      visit: {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: Object.fromEntries(mixed.map((n) => [n, 'x'])) },
+        keep: new Set<string>(),
+      },
+    });
+    expect(await scan(PERSONAL)).toEqual({});
   });
 });

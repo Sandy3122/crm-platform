@@ -163,9 +163,74 @@ const CAMEL_WORDS = /^(?:[a-z]{2,})?(?:[A-Z][a-z]+)+$/;
 const isCamelWords = (piece: string): boolean =>
   CAMEL_WORDS.test(piece) && piece.length >= 4 * piece.replace(/[^A-Z]/g, '').length;
 
-/** A URL name that may carry a person or a session instead of naming a value: a long number or a token. */
-const looksPersonal = (name: string): boolean =>
-  NUMBER.test(name) || name.split(PIECE_SEPARATOR).some(isToken);
+/** a name with this many digits in all (separators ignored) may be a phone, card or id number: `tel_971_50_123_4567` */
+const NAME_DIGITS_MAX = 6;
+/** the pieces of a mail address's domain a name may end with (`jane_doe_gmail_com`); `id` is left out: `ad_group_id` */
+const MAIL_ENDINGS: ReadonlySet<string> = new Set([
+  'com',
+  'net',
+  'org',
+  'edu',
+  'gov',
+  'info',
+  'biz',
+  'co',
+  'io',
+  'me',
+  'in',
+  'ae',
+  'uk',
+  'us',
+  'de',
+  'fr',
+  'au',
+  'ca',
+  'sa',
+  'qa',
+  'om',
+  'kw',
+  'bh',
+  'pk',
+  'lk',
+  'bd',
+  'np',
+  'sg',
+  'my',
+]);
+/** mail providers: such a piece names an address, not a value */
+const MAIL_DOMAINS: ReadonlySet<string> = new Set([
+  'gmail',
+  'googlemail',
+  'yahoo',
+  'ymail',
+  'hotmail',
+  'outlook',
+  'live',
+  'msn',
+  'icloud',
+  'aol',
+  'proton',
+  'protonmail',
+  'rediffmail',
+  'zoho',
+  'gmx',
+  'yandex',
+]);
+
+/**
+ * A URL name that may carry a person or a session instead of naming a value: seven or more digits in all, a token, or the shape
+ * of a mail address (`_at_` before more pieces, a mail provider, or a domain ending after two or more pieces). When in doubt
+ * the name is only counted, never listed: the business can still type such a name itself.
+ */
+function looksPersonal(name: string): boolean {
+  if (name.replace(/\D/g, '').length > NAME_DIGITS_MAX) return true;
+  const pieces = name.split(PIECE_SEPARATOR);
+  if (pieces.some(isToken)) return true;
+  if (pieces.some((p) => MAIL_DOMAINS.has(p))) return true;
+  const at = pieces.indexOf('at');
+  if (at > 0 && at < pieces.length - 1) return true;
+  return pieces.length >= 3 && MAIL_ENDINGS.has(pieces[pieces.length - 1] as string);
+}
 
 /** Whether a piece of a segment (between `-`, `_`, `.` and `~`) is an opaque token. */
 function isToken(piece: string): boolean {
