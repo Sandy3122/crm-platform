@@ -17,7 +17,7 @@ A business without one needs no note. Sending it is the owner's step; nothing se
 > - A person who fills in a form again is a new lead, and starts the "new lead" automation again.
 > - Someone who only writes on WhatsApp, also after a click on an ad, is still not a new lead by itself, and starts no "new lead" automation.
 >
-> Please look at Settings > Automations before that day, at those that start "When a new inquiry arrives" (or your own word for
+> Please look at Automations before that day, at those that start "When a new inquiry arrives" (or your own word for
 > a lead). To stop one, open it and choose Pause.
 
 ## Which businesses

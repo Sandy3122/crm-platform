@@ -28,7 +28,7 @@ more). The kind of the registered key decides which one your signatures must use
 
 ## 3. Have the client registered
 
-The clinic's administrator registers your client in the staff app (Settings, Developers, API clients, "Register client"); in a sandbox this is your own admin. You cannot do it with your key.
+The clinic's administrator registers your client in the staff app (Developers, API clients, "Register client"); in a sandbox this is your own admin. You cannot do it with your key.
 The administrator gives it a name, pastes your public key and chooses a role and where it applies. They can give it a new key, change its roles and disable it there at any time.
 
 Give the administrator:
