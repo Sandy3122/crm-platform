@@ -43,9 +43,9 @@ export const EXPORT_FORMAT = 'crm-tenant-export';
  * 2 (M12-03), 3 (M12-04), 4 (M12-05), 5 (M12-06a), 6 (M12-06b), 7 (M16-02), 9 (M16-03a) and 10 (M16-05a): more entity types than
  * the one before. The files themselves did not change; 7 also has new columns in a file of 4, which an older export lacks and a
  * restore loads as empty; 10 as well (the lead source of a field map and of an unmapped answer). 8 (M16-08a2): new columns only,
- * the Setup of a run.
+ * the Setup of a run. 11 (M16-09): new columns only, a stage's "counts as qualified" mark (an older export's stages load unmarked).
  */
-export const EXPORT_FORMAT_VERSION = 10;
+export const EXPORT_FORMAT_VERSION = 11;
 /** what a restore reads (every format so far); it reports the entity types an older export does not hold */
 export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = Array.from(
   { length: EXPORT_FORMAT_VERSION },

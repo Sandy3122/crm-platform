@@ -4401,6 +4401,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/campaigns/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The fields the campaign report can group by
+         * @description Needs `reports.view` (403 without it anywhere). The fields the campaign report accepts, and no others: the choice fields of the leads that are filterable, have at least one mapping of a URL value (campaign, source, medium or any other name the business keeps), are of normal classification and have no field permission of their own. An archived field stays in the list. `url_names` are the names of the URL values mapped to the field: settings, never what a visitor sent. Only one option of a choice field can be set on a lead, so each lead falls in one group.
+         */
+        get: operations["listCampaignReportGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/campaigns/qualified-stages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The stages that count as qualified
+         * @description Needs `inquiries.view` or `inquiry_settings.manage`, as the stage list (403 without either). The stages marked `counts_as_qualified` (set with `POST /v1/inquiry-stages` and `PATCH /v1/inquiry-stages/{id}`), retired ones included, as a retired stage keeps its mark. Empty while no stage is marked. Only the business's own stages.
+         */
+        get: operations["listCampaignQualifiedStages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/campaigns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Leads, qualified, booked, visited and customers per campaign, source or medium
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those (403 without it anywhere). Counts the leads CREATED in the months `from` to `to` (first-of-month dates, months in each Location's time zone, at most 36 months), each lead once however often it changed stage, grouped by the option of ONE choice field (`field_id`, see `GET /v1/reports/campaigns/groups`). A lead belongs to the Location of its first booking, else its own, exactly as in `GET /v1/reports/funnel`, so `total.leads` equals the leads of the funnel report for the same months and Locations. Leads of a Contact on hold are counted in `total` too, as in the funnel report; only counts leave the server. `location_id` narrows it to one Location: a Location outside the caller's scope, of another tenant or unknown is 404, all alike. The five numbers: `leads`; `qualified`, the leads that are or ever were in a stage marked `counts_as_qualified` (see `GET /v1/reports/campaigns/qualified-stages`; `qualified_marked` is false while no stage is marked; changing the mark also changes past numbers); `booked` and `visited`, the leads booked or seen at any time since; `customers`, the leads won now (a reopened lead no longer counts). Each number counts on its own, so `booked` can be higher than `qualified`. Rows: one per option of the field in its order, 0 when it brought no lead (`kind` `option`; a retired option only when it has leads, under its own label), then `not_mapped` (no option, but a value for one of the URL names mapped to the field) and `no_value` (neither; an erased person's leads are here), always both. Then `held`: the leads of Contacts on hold that the caller may not see (no `retention_hold.view` at the Contact's Location), with all five numbers, never under an option, `not_mapped` or `no_value`. The `held` row is there, 0 or more, for every caller without `retention_hold.view` for the whole tenant. A caller who may see a held lead finds it under its option, and the read then writes one audit entry (`inquiry.held_breakdown_read`) with the field id and the number of such leads only. The rows add up to `total`. A field that `GET /v1/reports/campaigns/groups` does not list answers `omitted: true` with zero counts, exactly as a field that does not exist or belongs to another tenant. A field whose index is being rebuilt is 400 `index_building`, never wrong numbers. Read live under a 10 s limit, one live report per person at a time (shared with `GET /v1/reports/breakdown/inquiries`; a second one at once is 429); a read stopped at the limit is 503 `database_unavailable` with Retry-After. `data_as_of` is the moment of the read. Carries an `ETag`; `If-None-Match` answers 304 while the answer is unchanged; it differs per caller's permissions and Locations, so a caller with `retention_hold.view` and one without never share it. Never a click id, visitor id, page or URL value.
+         */
+        get: operations["getCampaignReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -8389,6 +8449,58 @@ export interface components {
             with_value: number;
             not_set: number;
             data: components["schemas"]["FieldBreakdownValue"][];
+        };
+        CampaignReportGroups: {
+            data: {
+                /** Format: uuid */
+                field_id: string;
+                label: string;
+                url_names: string[];
+            }[];
+        };
+        CampaignQualifiedStages: {
+            data: {
+                /** Format: uuid */
+                stage_id: string;
+            }[];
+        };
+        CampaignReportCounts: {
+            leads: number;
+            qualified: number;
+            booked: number;
+            visited: number;
+            customers: number;
+        };
+        CampaignReportRow: {
+            /**
+             * @description `option`: the leads with this option. `not_mapped`: no option, but a value for a URL name mapped to the field. `no_value`: neither. `held`: leads of Contacts on hold the caller may not see, whatever their option.
+             * @enum {string}
+             */
+            kind: "option" | "not_mapped" | "no_value" | "held";
+            /** @description The option; null on the other rows. */
+            option_id: string | null;
+            /** @description The option's label as the business wrote it; null on the three other rows. */
+            label: string | null;
+            retired: boolean;
+            leads: number;
+            qualified: number;
+            booked: number;
+            visited: number;
+            customers: number;
+        };
+        CampaignReport: {
+            /** Format: date-time */
+            data_as_of: string;
+            omitted: boolean;
+            field: {
+                /** Format: uuid */
+                id: string;
+                label: string;
+            } | null;
+            /** @description False while no stage counts as qualified; `qualified` is then 0. */
+            qualified_marked: boolean;
+            total: components["schemas"]["CampaignReportCounts"];
+            data: components["schemas"]["CampaignReportRow"][];
         };
         UniteCredentials: {
             app_id: string;
@@ -13375,6 +13487,8 @@ export interface operations {
                     position?: number;
                     is_initial?: boolean;
                     is_inactivity_target?: boolean;
+                    /** @description The stage counts as qualified in `GET /v1/reports/campaigns` (default false). Read the marked stages with `GET /v1/reports/campaigns/qualified-stages`. */
+                    counts_as_qualified?: boolean;
                 };
             };
         };
@@ -13423,6 +13537,8 @@ export interface operations {
                     position?: number;
                     is_initial?: boolean;
                     is_inactivity_target?: boolean;
+                    /** @description The stage counts as qualified in `GET /v1/reports/campaigns`. A lead that is or ever was in such a stage counts, so changing the mark also changes past numbers. A retired stage keeps its mark. Read the marked stages with `GET /v1/reports/campaigns/qualified-stages`. */
+                    counts_as_qualified?: boolean;
                     retired?: boolean;
                     /** @description Never changeable: 422 stage_category_immutable. */
                     category?: string;
@@ -18669,6 +18785,93 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listCampaignReportGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fields, by label. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignReportGroups"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listCampaignQualifiedStages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The marked stages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignQualifiedStages"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getCampaignReport: {
+        parameters: {
+            query: {
+                field_id: string;
+                from: string;
+                to: string;
+                location_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts, or `omitted`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignReport"];
+                };
+            };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
             503: components["responses"]["Problem"];

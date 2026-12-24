@@ -3782,6 +3782,49 @@ None needed: values stay in the definition as text.
 ### Sources (read 2026-12-24)
 Section 36; `src/platform/automation/conditions.ts`, `publish-check.ts`; `src/modules/inquiry/visit.ts`; `docs/build/TASKS-M16.md` (M16-08b).
 
+## 41. Amendment 4 to PADR-101: what the campaign report counts, and who sees leads on hold (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-24 under the owner's M16 instruction of the same day ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). It fills in the campaign report of PADR-101 (section 36); the rest stands.
+
+### Decision
+1. "Qualified" means: the lead is, or ever was, in a stage the business has marked "counts as qualified". No stage is marked until the business marks one. A retired stage keeps its mark. Changing a mark also changes past numbers.
+2. The report groups by one choice field that the business maps URL values to, that can be filtered, is of normal classification and has no right of its own. Every other field answers like an unknown one, for every viewer.
+3. Leads of people on hold count in the total. A viewer without `retention_hold.view` sees them only together, in one row `held`; a holder of the right sees them under their option, and that read is audited with the field and the number.
+4. The report is read live (limit 10 seconds, one live report per person at a time), not kept as a rollup.
+
+### Problem/Context
+The report has to answer "which campaign brings customers" and must agree with the funnel report. Comparing it with the breakdown of the same field could have told a viewer which option a lead on hold has.
+
+### Alternatives
+1. "Qualified" as the stage a lead is in now: a won or lost lead would no longer count.
+2. A date on every mark, so that past numbers stay: more to explain, and a mark set late would show nothing.
+3. Leave leads on hold out: the total would differ from the funnel report.
+4. **Chosen:** as above.
+
+### Reason
+One rule that can be said in one sentence, totals that agree between reports, and no way to learn more by comparing two of them.
+
+### Trade-offs
+A changed mark moves numbers people have already seen; the screen says so (M16-07). A field with a right of its own cannot be used for this report.
+The `held` row shows all five numbers, so that the rows add up: someone who may change the marks could mark one stage after the other and see whether a lead on hold passed it. It never names a lead, and every change of a mark is audited.
+As in the funnel report, a lead counts at the Location of its first booking: a viewer of that Location can work out the campaign of a lead they cannot open, never who it is.
+
+### Risks
+The time grows with the number of leads: 1.8 seconds measured for 100,000 leads over 36 months on the developer's Mac. When it gets slow on real data: an index on `inquiry.touch_value (tenant_id, name, inquiry_id)`.
+
+### Operational Impact
+Migration 000089; export format 11 (an older export loads its stages unmarked).
+
+### Security/Scalability Impact
+Only counts leave the server: no click id, visitor id, page or URL value. Rights and Locations are part of the ETag.
+
+### Future Migration Path
+A rollup can replace the live read without a change of the answer.
+
+### Sources (read 2026-12-24)
+Section 36; `src/modules/inquiry/campaign-report.ts`, `live-read.ts`; `test/reports-campaigns-api.test.ts`; `docs/build/TASKS-M16.md` (M16-09).
+
 ## 42. Amendment 5 to PADR-101: an incoming webhook has an address of its own, and how it answers (AMENDMENT)
 
 Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026-12-24 ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
