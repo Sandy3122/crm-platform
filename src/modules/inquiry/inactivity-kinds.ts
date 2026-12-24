@@ -37,6 +37,7 @@ import {
   sweepBatch,
 } from './inactivity.ts';
 import { inquirySearchRebuildKind } from './search-rebuild.ts';
+import { trackingSetupKind } from './tracking-setup.ts';
 
 export const SWEEP_EVERY_MS = 24 * 3_600_000;
 const BACKLOG_MAX_ATTEMPTS = 10;
@@ -204,6 +205,7 @@ export function registerInquiryKinds(
   registry.register(
     clickIdPurgeKind({ clock: deps.clock, registry: () => registry, alert: deps.clickIdAlert }),
   );
+  registry.register(trackingSetupKind({ clock: deps.clock }));
 }
 
 /**

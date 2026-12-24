@@ -118,4 +118,60 @@ export {
 } from './search-rebuild.ts';
 export { listLostReasons, listSources, listStages, updateStage } from './settings.ts';
 // M16-02: the visit a Lead is created with
-export { VISIT_CLICK_IDS, type VisitClickId, type VisitInput, type VisitTouchInput } from './visit.ts';
+// M16-03a part 2: what a visit means at intake, and the settings commands (routes in M16-03b)
+export {
+  addSourceRule,
+  addUrlValue,
+  addUrlValueMap,
+  isPersonalUrlName,
+  keptTrackingNames,
+  listSourceRules,
+  listUnknownUrlNames,
+  listUrlValueMaps,
+  listUrlValues,
+  loadTracking,
+  noteUnknownUrlNames,
+  orderSourceRules,
+  orderUrlValueMaps,
+  PERSONAL_URL_NAMES,
+  type ResolvedVisit,
+  removeSourceRule,
+  removeUrlValueMap,
+  resolveVisit,
+  resolveWith,
+  type Saved,
+  SOURCE_RULE_CATEGORIES,
+  SOURCE_RULES_MAX,
+  type SourceRuleInput,
+  type SourceRuleRecord,
+  setUrlValue,
+  type Tracking,
+  type TrackingCtx,
+  type TrackingWarning,
+  URL_NAMES_SEEN_MAX,
+  URL_VALUE_MAPS_MAX,
+  URL_VALUES_MAX,
+  type UrlNameSeenRecord,
+  type UrlValueMapInput,
+  type UrlValueMapRecord,
+  type UrlValueRecord,
+  updateSourceRule,
+  updateUrlValueMap,
+} from './tracking.ts';
+export {
+  ensureTrackingRows,
+  ensureTrackingSetup,
+  STANDARD_SOURCE_RULES,
+  STANDARD_TRACKING_NAMES,
+  TRACKING_SETUP_KIND,
+  type TrackingSetupActor,
+} from './tracking-setup.ts';
+export {
+  OTHER_CLICK_IDS,
+  type OtherClickId,
+  STANDARD_CLICK_NAMES,
+  VISIT_CLICK_IDS,
+  type VisitClickId,
+  type VisitInput,
+  type VisitTouchInput,
+} from './visit.ts';

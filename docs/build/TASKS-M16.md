@@ -328,19 +328,30 @@ Isolation cases: the new tables in the A1 catalogue test; another tenant's lead.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-03a URL values, mapping and source rules: tables and intake
-Status: todo · Depends on: M16-01a, M16-02 · Migration: **yes** · Decisions: PADR-017, 018, 037, 051, 101
+Status: done 2026-12-24 (Claude Code; part 1 merged as #305, part 2 on branch `m16-03a2-visit-meaning`; migration-reviewer, isolation-auditor) · Depends on: M16-01a, M16-02 · Migration: **yes** · Decisions: PADR-017, 018, 037, 051, 101
 Steps: (1) tenant tables for websites, kept URL values, value mappings and source rules; (2) the standard names as starting rows, editable: new tenants get them at set-up, existing tenants from a one-time job per tenant (origin `parameter_change`, safe to run twice); (3) optional: map a value to an option of a
 **choice** field, to group campaigns (many values to one option; exact or "starts with"; first match by position), through the one existing mapper; (4) the field is set in the lead's own transaction;
 (5) unknown URL names are recorded without content; (6) the intake is told the **channel** (Meta form, website, webhook) apart from the category, and a source rule changes only the category, at creation only, never for
 Meta form leads.
-- [ ] A business's own URL value is kept and mapped with no code change; a value without a mapping never blocks the lead.
-- [ ] A tenant made before M16 keeps UTM values from its first lead after the release.
-- [ ] An unknown URL name is listed, and its content is nowhere in the database.
-- [ ] A rule makes a lead with `gclid` count as Google Ads; it stores no Meta lead id and is never taken for a repeated Meta lead.
-- [ ] Click ids of other platforms that a business keeps (msclkid, ttclid, twclid, li_fat_id, dclid, yclid, srsltid, epik, sccid, irclickid, rdt_cid) are deleted after 90 days as well; one list for the code and the database check. For them the rules of our seven hold: an automation may copy one by its path, reports and API answers never show one.
-- [ ] A business that keeps a name like `email` or `phone` sees a warning and may go on; the value is erased with the person.
-- [ ] A mapping is refused unless its field is an active, filterable choice field without a special right, not unique and not owned by another system.
-Isolation cases: another tenant's website, value, field or option answers 404; the new tables in the A1 catalogue test.
+- [x] A business's own URL value is kept and mapped with no code change; a value without a mapping never blocks the lead.
+- [x] A tenant made before M16 keeps UTM values from its first lead after the release.
+- [x] An unknown URL name is listed, and its content is nowhere in the database.
+- [x] A rule makes a lead with `gclid` count as Google Ads; it stores no Meta lead id and is never taken for a repeated Meta lead.
+- [x] Click ids of other platforms that a business keeps (msclkid, ttclid, twclid, li_fat_id, dclid, yclid, srsltid, epik, sccid, irclickid, rdt_cid) are deleted after 90 days as well; one list for the code and the database check. (Copying one by its path, and that reports and API answers never show one, are boxes of M16-08c and M16-03b.)
+- [x] A business that keeps a name like `email` or `phone` sees a warning and may go on; the value is erased with the person.
+- [x] A mapping is refused unless its field is an active, filterable choice field without a special right, not unique and not owned by another system.
+- [x] A required lead field that is empty never stops a lead from outside (Meta form, website form, form API); staff still must fill it. (Defect found while planning: such a lead was refused, tried again and given up.)
+Two parts, each its own pull request: (1) storage and life cycle: migration 000085, set-up job, other platforms' click ids, erasure, export, restore, move, and the defect above; (2) meaning at intake: mapping, source rules, unknown names, commands.
+Part 1 built 2026-12-24 (tests: `test/lead-required-field.test.ts`, `tracking-setup.test.ts`, `click-id-purge.test.ts`, `inquiry-visit.test.ts`, `proofs/a1-m16-tracking.test.ts`). The boxes that stay open need part 2 or a later task; storing, deleting and
+erasing the other platforms' click ids is proven, copying one by its path comes with M16-08c. A name that looks like it holds personal data is only counted, never listed; a plain person's name cannot be recognised (accepted: only the business sees the list).
+The application may not change the URL name of a mapping or rule: a new name is a new row.
+Build choices: names are the key of a URL value, so mappings survive a move; other platforms' click ids have a table of their own, which reports and answers never read; starting source rules only for `gclid`, `gbraid`, `wbraid` (Google Ads), none for
+`fbclid`, because unpaid Facebook links carry it too; a form answer wins over a URL mapping for the same field; a mapping reads the first visit, and the latest only when the first has no such value.
+Used under the owner's "never stop for any kind of approvals" (2026-12-24): one more approved entry in `tools/checks/db-catalog.ts`. The router role may read five columns of `inbound.website` (id, tenant, public key, status, allowed origins),
+as it does for `inbound.hosted_form`, because a visitor's request names no tenant.
+Part 2 built 2026-12-24 (tests: `test/tracking-intake.test.ts`). A fault while a visit is read never loses the lead: it is made without its visit, and a code is logged. The warnings for names like `email` come from the commands; the
+screens show them in M16-07. Nothing passes a visit to the intake yet: the script and forms (M16-04) and the webhook (M16-05) do. The permission `tracking.manage` exists, but no role template has it before M16-07.
+Isolation cases: another tenant's website, value or field answers 404, and its option the same as an option that does not exist; the new tables in the A1 catalogue test.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-03b URL values: routes, new values and older leads
@@ -350,6 +361,7 @@ the affected reports are rebuilt.
 - [ ] Erasing the only lead with a value removes the value from the list.
 - [ ] Filling older leads changes only empty fields and starts no automation, and the report agrees afterwards.
 - [ ] A name reserved for a click id cannot be added as an ordinary value.
+- [ ] No API answer shows a click id, ours or another platform's; a mapping to a field the caller may not see is left out of the list.
 Isolation cases: every route with another tenant's id answers 404.
 Reviewers: isolation-auditor.
 
@@ -367,6 +379,7 @@ before a consent call from the page; (4) it adds the visit to our form and offer
 - [ ] The server drops every URL name the business does not keep, also when the browser sends it.
 - [ ] A visit never travels as form answers: no click id and no raw address in the stored answers a form's map does not use (the 90-day deletion does not reach them).
 - [ ] Nothing about a visitor reaches our server before a form is sent, except a tap on the WhatsApp button (M16-06); the script's own requests carry no page address.
+- [ ] After the move of a business two businesses hold the same website key until the old one is deleted: the look-up takes only the one that takes entries (`theOneThatTakesEntries` in `src/platform/inbound/hosted-form-public.ts`, shared with our forms), never the first row; with a test for a moved business.
 Isolation cases: a website key of another tenant, a wrong origin and a disabled website answer the same 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
@@ -510,6 +523,7 @@ person, beside today's "by role"; (6) a start "lead stage changed"; (7) every ch
 - [ ] Each action writes once when its step is repeated, and the lead's history says "automation".
 - [ ] `{{lead.utm_params.gclid}}` puts the click id of that lead in the chosen text field; a lead without one leaves the field as it was, and the run history says "no value".
 - [ ] An unknown path shows a warning at its row; publishing stays possible.
+- [ ] The same path works for the click ids of other platforms (`msclkid`, `ttclid` and the nine others).
 - [ ] A copied click id is erased with the person, and is not in logs, run history, change feed, webhooks or reports.
 - [ ] The first source is the same before and after; reports by first source do not change.
 - [ ] Name, phone, e-mail, consent, sensitive and health fields cannot be set.
@@ -524,6 +538,7 @@ Status: todo · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: 
 Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
 - [ ] An older automation opens without loss, and a part this screen does not know is kept as it is. Until this task the present editor reads only `steps`: a draft with Setups that arrives by a move would look empty and be overwritten by "Save" (found in M16-08a1).
+- [ ] A stage or option that a live automation names is retired: the business sees a warning which automations use it (found in the review of M16-08b: "is not Won" also matches leads in a new stage that replaces Won).
 - [ ] Contacts, bookings and tasks work in the same builder with the parts that fit them.
 - [ ] A copied Setup works on its own; changing it leaves the first one alone. A converted older automation keeps the Setup id `setup_1`; every new Setup or copy gets an id never used before in that automation.
 - [ ] Two marketing Setups that can run within an hour show a warning: the second message to the same chat is not sent (the cap of one an hour stays).

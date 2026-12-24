@@ -948,7 +948,7 @@ describe('the Setup of a run in an export (format 8)', () => {
     const exportId = await takeExport(w);
     const manifest = await manifestOf(exportId);
     expect(manifest.format_version).toBe(EXPORT_FORMAT_VERSION);
-    expect(EXPORT_FORMAT_VERSION).toBe(8);
+    expect(EXPORT_FORMAT_VERSION).toBeGreaterThanOrEqual(8);
     const lines = (await fileOf(w.tenantId, exportId, 'workflow_runs'))
       .split('\n')
       .filter(Boolean)

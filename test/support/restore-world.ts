@@ -549,6 +549,39 @@ export function restoreWorlds(
           [l, kind, `campaign_${s.tag}`],
         );
       }
+    // M16-03a: what a business keeps of a visit; three of each where a set-up can have them (more than one batch), two Leads x two
+    // click ids of other platforms. The map points at the world's field (the database only needs a field definition of the tenant)
+    const urlNames = [1, 2, 3].map((n) => `w_${s.tag}_${n}`);
+    for (const [i, name] of urlNames.entries()) {
+      await q(
+        `insert into inbound.website (tenant_id, id, name, public_key, allowed_origins, consent_mode, status) values ($1, $2, $3, $4, $5, 'immediate', 'active')`,
+        [uuidv7(), `Site ${s.tag} ${i}`, `${s.tag}${i}`.padEnd(32, 'k'), [`https://site${i}.example.com`]],
+      );
+      await q(
+        `insert into inquiry.url_value (tenant_id, name, label, state, standard) values ($1, $2, $3, 'kept', false)`,
+        [name, `Name ${i}`],
+      );
+      await q(
+        `insert into inquiry.url_name_seen (tenant_id, name, first_seen_at, last_seen_at) values ($1, $2, $3, $3)`,
+        [`seen_${s.tag}_${i}`, at],
+      );
+    }
+    for (const [i, name] of urlNames.entries()) {
+      await q(
+        `insert into inquiry.url_value_map (tenant_id, id, url_name, field_id, option_id, match, pattern, position) values ($1, $2, $3, $4, 'implants', 'exact', $5, $6)`,
+        [uuidv7(), name, s.fieldId, `pattern-${s.tag}-${i}`, i],
+      );
+      await q(
+        `insert into inquiry.source_rule (tenant_id, id, url_name, match, pattern, category, position, standard) values ($1, $2, $3, 'present', null, 'google_ads', $4, false)`,
+        [uuidv7(), name, i],
+      );
+    }
+    for (const l of leads)
+      for (const name of ['msclkid', 'ttclid'])
+        await q(
+          `insert into inquiry.touch_click_id (tenant_id, inquiry_id, name, value, clicked_at) values ($1, $2, $3, $4, $5)`,
+          [l, name, `${name}_${s.tag}`, at],
+        );
     await q(
       `insert into inquiry.attendee_link (tenant_id, id, inquiry_id, booking_attendee_id, method, linked_at) values ($1, $2, $3, $4, 'exact', $5)`,
       [uuidv7(), lead, attendee, at],

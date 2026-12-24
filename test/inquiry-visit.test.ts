@@ -31,6 +31,7 @@ import {
   registerInquiryPermissions,
   registerInquiryRoutes,
 } from '../src/modules/inquiry/index.ts';
+import { OTHER_CLICK_IDS, parseVisit, STANDARD_URL_VALUES } from '../src/modules/inquiry/visit.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { EventBus } from '../src/platform/events/index.ts';
@@ -1120,5 +1121,280 @@ describe('no click id, visitor id or page leaves the database', () => {
     }
     // the scan is trusted because it fails on a planted value
     expect(scanText('app-log', JSON.stringify({ gclid: S.gclid }), deny).length).toBeGreaterThan(0);
+  });
+});
+
+// M16-03a: the click ids of eleven other platforms (msclkid, ttclid, ...). A name of that list that the business keeps goes to
+// inquiry.touch_click_id with its click time; it is never a UTM-style value of a touch. The 90-day deletion is in
+// test/click-id-purge.test.ts, the tables' rows security in test/proofs/a1-m16-tracking.test.ts.
+describe('click ids of other platforms', () => {
+  const OTHER = 'inquiry.touch_click_id';
+  const withOthers = (...names: string[]) => new Set([...STANDARD_URL_VALUES, ...names]);
+  const stored = (tenant: T, id: string) =>
+    q<{ name: string; value: string; clicked_at: Date }>(
+      tenant,
+      sql`select name, value, clicked_at from inquiry.touch_click_id where inquiry_id = ${id} order by name`,
+    );
+  const MS = 'MsclkidPlantedQuillZq21';
+
+  it('a kept msclkid is only in touch_click_id, with the click time; the UTM values stay in their touch; an unlisted one is dropped and counted', async () => {
+    const d = drops();
+    const { i } = await lead(A, 'Visit Other Click Ferrowin', {
+      visit: {
+        visitorId: VISITOR,
+        first: {
+          at: FIRST_AT,
+          values: { utm_source: 'bing', msclkid: MS, ttclid: 'TtclidNotKeptZq22' },
+        },
+        keep: withOthers('msclkid'),
+        clickedAt: CLICKED_AT,
+        onDropped: d.onDropped,
+      },
+    });
+    expect(await stored(A, i.id)).toEqual([{ name: 'msclkid', value: MS, clicked_at: CLICKED_AT }]);
+    expect(await valuesOf(A, i.id, 'first')).toEqual({ utm_source: 'bing' });
+    expect(d.total()).toBe(1); // ttclid: not on the business's list
+    expect(await scan(['TtclidNotKeptZq22'])).toEqual({});
+    expect(await createdEvents(A, i.id)).toBe(1);
+  });
+
+  it('without a click time it takes the platform clock; the latest touch beats the first for the same name; one row per name', async () => {
+    const { i } = await lead(A, 'Visit Other Latest Ossel', {
+      visit: {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: { msclkid: 'ms-first-zq23', epik: 'ep-first-zq24' } },
+        latest: { at: LATEST_AT, values: { msclkid: 'ms-latest-zq25' } },
+        keep: withOthers('msclkid', 'epik'),
+      },
+    });
+    const rows = await stored(A, i.id);
+    expect(rows.map((r) => [r.name, r.value])).toEqual([
+      ['epik', 'ep-first-zq24'],
+      ['msclkid', 'ms-latest-zq25'],
+    ]);
+    for (const r of rows) expect(r.clicked_at.getTime()).toBe(clock.now().getTime());
+    expect(await valuesOf(A, i.id, 'first')).toEqual({});
+    expect(await valuesOf(A, i.id, 'latest')).toEqual({});
+  });
+
+  it('a name of the list given as a click id is stored too when the business keeps it, and every one of the eleven works', async () => {
+    const all = Object.fromEntries(OTHER_CLICK_IDS.map((n) => [n, `val-${n}`]));
+    const half = OTHER_CLICK_IDS.slice(0, 5);
+    const { i } = await lead(A, 'Visit Other Eleven', {
+      visit: {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: Object.fromEntries(half.map((n) => [n, all[n]])) },
+        clickIds: Object.fromEntries(OTHER_CLICK_IDS.slice(5).map((n) => [n, all[n]])),
+        keep: withOthers(...OTHER_CLICK_IDS),
+        clickedAt: CLICKED_AT,
+      },
+    });
+    expect((await stored(A, i.id)).map((r) => [r.name, r.value])).toEqual(
+      Object.entries(all).sort(([x], [y]) => (x < y ? -1 : 1)),
+    );
+    expect(await valuesOf(A, i.id, 'first')).toEqual({});
+  });
+
+  it('a value of 500 characters stays and 501 or a control character is dropped and counted; the lead is created', async () => {
+    const d = drops();
+    const { i } = await lead(A, 'Visit Other Limits', {
+      visit: {
+        visitorId: VISITOR,
+        first: {
+          at: FIRST_AT,
+          values: {
+            msclkid: 'm'.repeat(500),
+            ttclid: 't'.repeat(501),
+            twclid: 'tw\u0007x',
+            dclid: 'ok-dclid',
+          },
+        },
+        keep: withOthers('msclkid', 'ttclid', 'twclid', 'dclid'),
+        onDropped: d.onDropped,
+      },
+    });
+    expect((await stored(A, i.id)).map((r) => r.name)).toEqual(['dclid', 'msclkid']);
+    expect(d.total()).toBe(2);
+    expect(await createdEvents(A, i.id)).toBe(1);
+  });
+
+  it('a lead that was not told any of them has no row, and keeps working as before', async () => {
+    const { i } = await lead(A, 'Visit Other None', {
+      visit: {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: { utm_source: 'x' } },
+        keep: withOthers('msclkid'),
+      },
+    });
+    expect(await stored(A, i.id)).toEqual([]);
+    expect(await valuesOf(A, i.id, 'first')).toEqual({ utm_source: 'x' });
+  });
+
+  it('erasing the person removes it (a scan of every table finds none) and a merge keeps it with the lead', async () => {
+    const needle = 'MsclkidEraseQuillZq26';
+    const gone = await lead(A, 'Vexmoor Other Erase', {
+      visit: {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: { msclkid: needle } },
+        keep: withOthers('msclkid'),
+      },
+    });
+    expect(Object.keys(await scan([needle]))).toContain(OTHER); // the scan is trusted: it finds the value first
+    await run(A, (c) =>
+      eraseContact(c as ContactCtx, gone.p.id, {
+        keys,
+        grants: ALL,
+        hooks: [companyErasureHook, inquiryErasureHook],
+      }),
+    );
+    await drainD();
+    expect(await scan([needle])).toEqual({});
+    expect(await stored(A, gone.i.id)).toEqual([]);
+
+    const dup = await lead(A, 'Visit Other Merge Dup', {
+      visit: {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: { epik: 'ep-merge-zq27' } },
+        keep: withOthers('epik'),
+        clickedAt: CLICKED_AT,
+      },
+    });
+    const survivor = await lead(A, 'Visit Other Merge Keep');
+    const before = await stored(A, dup.i.id);
+    expect(before).toHaveLength(1);
+    const prop = await run(A, (c) =>
+      proposeMerge(c as ContactCtx, { loserId: dup.p.id, survivorId: survivor.p.id }),
+    );
+    await run(A, (c) => confirmMerge(c as ContactCtx, prop.id, { movers: [inquiryMergeMover] }));
+    expect(await stored(A, dup.i.id)).toEqual(before);
+  });
+
+  it("another business sees none of A's, cannot delete them, and has its own", async () => {
+    const a = await lead(A, 'Visit Other Iso A', {
+      visit: {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: { sccid: 'sc-a-zq28' } },
+        keep: withOthers('sccid'),
+      },
+    });
+    const b = await lead(B, 'Visit Other Iso B', {
+      visit: {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: { sccid: 'sc-b-zq29' } },
+        keep: withOthers('sccid'),
+      },
+    });
+    expect(await stored(B, b.i.id)).toHaveLength(1);
+    expect(await countOf(B, OTHER, sql`inquiry_id = ${a.i.id}`)).toBe(0);
+    expect(await countOf(B, OTHER, sql`tenant_id <> ${B.tenantId}`)).toBe(0);
+    const removed = await t.db.withTenant(
+      B.tenantId,
+      async (x) =>
+        (await sql`delete from inquiry.touch_click_id where inquiry_id = ${a.i.id} returning 1`.execute(x.db))
+          .rows.length,
+    );
+    expect(removed).toBe(0);
+    expect(await stored(A, a.i.id)).toHaveLength(1);
+  });
+
+  it('planted values are in no API answer, no log line, no change-feed row, no audit row and no event payload', async () => {
+    const S = { ms: 'MsclkidLeakQuillZq31', tt: 'TtclidLeakQuillZq32', tag: 'LeakTagQuillZq33' };
+    const deny: SyntheticSet = {
+      names: Object.values(S),
+      phones: [],
+      emails: [],
+      messages: [],
+      searches: [],
+    };
+    const { p, i } = await lead(A, 'Visit Other Privacy Lead', {
+      sourceCategory: 'website',
+      campaignId: 'cmp_other_privacy_1',
+      visit: {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: { utm_campaign: S.tag, msclkid: S.ms, ttclid: S.tt } },
+        keep: withOthers('msclkid', 'ttclid'),
+        clickedAt: CLICKED_AT,
+      },
+    });
+    expect((await stored(A, i.id)).map((r) => r.value)).toEqual([S.ms, S.tt]); // planted
+    const read = async (path: string) => (await fetch(`${api.base}${path}`, withSession(cookieA))).text();
+    const answers = [
+      await read(`/v1/inquiries/${i.id}`),
+      await read('/v1/inquiries?limit=200'),
+      await read(`/v1/contacts/${p.id}/inquiries`),
+      await read(`/v1/inquiries/${i.id}/stage-history`),
+    ];
+    expect(answers[0]).toContain('cmp_other_privacy_1');
+    await drainD();
+    const feed = (await q<{ j: string }>(A, sql`select to_jsonb(c)::text as j from platform.change_entry c`))
+      .map((r) => r.j)
+      .join('\n');
+    const audit = (await q<{ j: string }>(A, sql`select to_jsonb(a)::text as j from platform.audit_log a`))
+      .map((r) => r.j)
+      .join('\n');
+    const events = (
+      await q<{ j: string }>(A, sql`select to_jsonb(e)::text as j from platform.business_event e`)
+    )
+      .map((r) => r.j)
+      .join('\n');
+    expect(events).toContain(i.id);
+    for (const [name, text] of [
+      ['answers', answers.join('\n')],
+      ['log', logLines.join('\n')],
+      ['feed', feed],
+      ['audit', audit],
+      ['events', events],
+    ] as const) {
+      for (const secret of Object.values(S)) expect(text, `${name} holds ${secret}`).not.toContain(secret);
+      expect(scanText('app-log', text, deny), name).toEqual([]);
+    }
+    expect(scanText('app-log', JSON.stringify({ msclkid: S.ms }), deny).length).toBeGreaterThan(0);
+  });
+});
+
+// M16-03a (isolation audit): the list of names a business has not yet chosen (the "names seen") is shown to staff and kept. A name that
+// carries a phone number, a card number, an ID number or an e-mail address is personal data and must never be listed: a visitor may
+// put anything into a link. All the names below are made up.
+describe('names that hold personal data are never listed as unknown names', () => {
+  const PERSONAL = [
+    'tel_971_50_123_4567',
+    'p_050_123_4567',
+    'card_4111_1111_1111_1111',
+    'aadhaar_1234_5678_9012',
+    'jane_doe_gmail_com',
+    'jane_doe_at_example_com',
+  ];
+  const ORDINARY = ['utm_source_platform', 'gad_campaignid', 'hsa_acc', 'ad_group_id', 'matchtype'];
+  const unknownOf = (names: string[]) =>
+    parseVisit(
+      {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: Object.fromEntries(names.map((n) => [n, 'x'])) },
+        keep: new Set<string>(),
+      },
+      clock.now(),
+    );
+
+  it.each([...PERSONAL.map((n) => [n, false] as const), ...ORDINARY.map((n) => [n, true] as const)])(
+    '%s is listed: %s',
+    (name, listed) => {
+      const r = unknownOf([name]);
+      expect(r.unknownNames, name).toEqual(listed ? [name] : []);
+      expect(r.touches[0]?.values, `${name} is not stored either`).toEqual([]);
+      expect(r.dropped, name).toBeGreaterThanOrEqual(1); // not kept: counted as dropped, whatever the list says
+    },
+  );
+
+  it('in one visit only the ordinary names are listed, in the order they came; the personal ones are in no table', async () => {
+    const mixed = PERSONAL.flatMap((p, i) => [p, ORDINARY[i % ORDINARY.length] as string]);
+    expect(unknownOf(mixed).unknownNames).toEqual([...new Set(mixed.filter((n) => ORDINARY.includes(n)))]);
+    await lead(A, 'Visit Unknown Names Quillane', {
+      visit: {
+        visitorId: VISITOR,
+        first: { at: FIRST_AT, values: Object.fromEntries(mixed.map((n) => [n, 'x'])) },
+        keep: new Set<string>(),
+      },
+    });
+    expect(await scan(PERSONAL)).toEqual({});
   });
 });

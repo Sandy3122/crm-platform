@@ -12,6 +12,7 @@ import {
   ensureClickIdPurge,
   ensureInactivitySweep,
   ensureInquirySearchCurrent,
+  ensureTrackingSetup,
   registerInquiryKinds,
 } from '../modules/inquiry/index.ts';
 import { registerUniteKinds } from '../modules/integration/index.ts';
@@ -279,6 +280,11 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
       clock,
       bus: runtime.bus,
       permissions: buildPermissionCatalogue(),
+      // M16-03a: a visit that could not be used: the lead is made without it; ids and codes only
+      onVisitFault: (f) =>
+        rootLogger
+          .with({ tenantId: f.tenantId, correlationId: f.correlationId })
+          .warn('inquiry.visit_fault', { reason_code: f.step, error_code: f.errorCode }),
       ...(config.retention.fingerprintRootKey
         ? { keys: fingerprintKeys(config.retention.fingerprintRootKey) }
         : {}),
@@ -507,6 +513,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       }
       // M16-02: a tenant with a click id 90 days past its click gets the deletion, once a day
       await armClickIdPurge(db, registry, clock, t.id, correlationId, baseLog);
+      // M16-03a: a tenant made before M16 gets its starting URL values and source rules, once
+      try {
+        await db.withTenant(t.id, (tx) => ensureTrackingSetup(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('inquiry.tracking_setup_arm_failed', { error_code: errorCode(e) });
+      }
       // M12-16: a tenant with usage counts older than 90 days gets their purge
       try {
         await db.withTenant(t.id, (tx) => ensureClientUsagePurge(tx, registry, clock, correlationId));

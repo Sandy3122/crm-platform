@@ -18,6 +18,13 @@
 //    and only if that point is on this Contact: a matched Contact's other numbers are never opted in.
 //  * createInquiry locks the Contact shared and checks it is active; it runs before the caller keeps the unmapped
 //    answers, so an erasure cannot slip between (isolation review M5-05 M2).
+//  * M16-03a: the channel, not the category, says whether a lead is a Meta form lead (its lead id is kept and recognised
+//    again). A website or webhook lead's visit is read with the business's settings in this same transaction
+//    (tracking.ts): the kept names, the ignored click ids removed, the category of the first matching source rule (at
+//    creation only) and the options of its mappings, written by the one mapper below after the form's answers (an answer
+//    wins). Nothing of a visit refuses the lead: a mapping that cannot be written is dropped silently, and a database fault
+//    while the visit is read or its unknown names are listed is undone to a savepoint and reported by a code (`onVisitFault`):
+//    the lead is created without its visit (never with click ids the business may have ignored) or without the names.
 import {
   addContactPoint,
   type ContactCtx,
@@ -27,9 +34,15 @@ import {
   listContactPoints,
   recordConsent,
 } from '../modules/contact/index.ts';
-import { createInquiry, hasLeadOfMetaLead } from '../modules/inquiry/index.ts';
+import {
+  createInquiry,
+  hasLeadOfMetaLead,
+  noteUnknownUrlNames,
+  type ResolvedVisit,
+  resolveVisit,
+} from '../modules/inquiry/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
-import type { TenantTx } from '../platform/db/index.ts';
+import { type TenantTx, withSavepoint } from '../platform/db/index.ts';
 import type { EventBus } from '../platform/events/index.ts';
 import { catalogueFor, listFieldDefinitions, typed } from '../platform/fields/index.ts';
 import type { UnmappedAnswer } from '../platform/inbound/form-mapping.ts';
@@ -55,11 +68,13 @@ function nameOf(c: LeadIntakeRequest['intake']['contact']): string {
 async function customValuesOf(
   tx: TenantTx,
   fields: LeadIntakeRequest['intake']['inquiryFields'],
+  fromVisit: ResolvedVisit['fields'] = [],
 ): Promise<{ changes: Record<string, unknown>; unmapped: UnmappedAnswer[] }> {
   const changes: Record<string, unknown> = {};
   const unmapped: UnmappedAnswer[] = [];
-  if (fields.length === 0) return { changes, unmapped };
-  const defs = new Map((await listFieldDefinitions(tx, 'inquiry')).map((d) => [d.key, d]));
+  if (fields.length === 0 && fromVisit.length === 0) return { changes, unmapped };
+  const all = await listFieldDefinitions(tx, 'inquiry');
+  const defs = new Map(all.map((d) => [d.key, d]));
   for (const f of fields) {
     const def = defs.get(f.fieldKey);
     const fail = (reason: UnmappedAnswer['reason']) =>
@@ -103,7 +118,38 @@ async function customValuesOf(
       fail('no_mapping');
     }
   }
+  // M16-03a: the options a visit's URL values map to, by the same checks. An answer of the form wins for its field; what
+  // cannot be written (a field archived, an option retired since) is dropped silently: never listed as a form answer
+  const byId = new Map(all.map((d) => [d.id, d]));
+  for (const m of fromVisit) {
+    const def = byId.get(m.fieldId);
+    if (
+      def?.status !== 'active' ||
+      def.type !== 'choice' ||
+      def.permission !== null ||
+      def.unique ||
+      def.externalOwner !== null ||
+      Object.hasOwn(changes, def.id)
+    )
+      continue;
+    const opt = def.options.find((o) => !o.retired && o.id === m.optionId);
+    if (!opt) continue;
+    try {
+      typed(def, opt.id);
+      changes[def.id] = opt.id;
+    } catch {
+      // dropped: a mapping never stops the lead
+    }
+  }
   return { changes, unmapped };
+}
+
+/** A visit that could not be used (M16-03a): ids, a step and a database error code; never a value or a name. */
+export interface VisitFault {
+  tenantId: string;
+  correlationId: string;
+  step: 'resolve' | 'note_names';
+  errorCode: string;
 }
 
 export function createLeadIntake(deps: {
@@ -113,7 +159,18 @@ export function createLeadIntake(deps: {
   keys?: FingerprintKeys;
   /** the one permission catalogue (custom values are checked through the field catalogue); absent: none are written */
   permissions?: PermissionCatalogue;
+  /** M16-03a: told (ids and a fixed step only) when a visit could not be read or its names not listed; the lead goes on */
+  onVisitFault?: (fault: VisitFault) => void;
 }): LeadIntakePort {
+  const fault = (req: LeadIntakeRequest, step: VisitFault['step'], e: unknown) => {
+    const code = (e as { code?: unknown } | null)?.code;
+    deps.onVisitFault?.({
+      tenantId: req.tx.tenantId,
+      correlationId: req.correlationId,
+      step,
+      errorCode: typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : 'unexpected',
+    });
+  };
   return {
     async createLead(req: LeadIntakeRequest): Promise<LeadIntakeResult> {
       const { tx, intake } = req;
@@ -128,7 +185,7 @@ export function createLeadIntake(deps: {
       };
       // M12-05: the inbox entry is the dedupe, but a restore can lose it and keep the Lead. The sweep then brings the lead
       // again: a second Lead, and the clinic's own workflow could write to the patient twice
-      if (req.sourceCategory !== 'website' && (await hasLeadOfMetaLead(tx, req.leadRef)))
+      if (req.channel === 'meta_form' && (await hasLeadOfMetaLead(tx, req.leadRef)))
         return { outcome: 'already_here' };
       // one rule for the submit route and for processing (lead-identity.ts): a mapped Location must exist in this tenant
       const who = await leadIdentity(tx, intake);
@@ -141,6 +198,16 @@ export function createLeadIntake(deps: {
         return { outcome: 'erased' };
       if (email !== undefined && (await isErasedValue(tx, deps.keys, 'email', email)))
         return { outcome: 'erased' };
+      // M16-03a: what the visit means for this business (never for a Meta form lead, which has none)
+      let resolved: ResolvedVisit | undefined;
+      if (req.channel !== 'meta_form' && req.visit !== undefined) {
+        const raw = req.visit;
+        try {
+          resolved = await withSavepoint(tx, () => resolveVisit(tx, deps.clock, raw));
+        } catch (e) {
+          fault(req, 'resolve', e);
+        }
+      }
 
       const matches = new Set<string>();
       if (phone !== undefined)
@@ -177,7 +244,7 @@ export function createLeadIntake(deps: {
       }
 
       const custom = deps.permissions
-        ? await customValuesOf(tx, intake.inquiryFields)
+        ? await customValuesOf(tx, intake.inquiryFields, resolved?.fields)
         : {
             changes: {},
             unmapped: intake.inquiryFields.map(
@@ -194,12 +261,16 @@ export function createLeadIntake(deps: {
                 // an integration holds no field permission: only fields with none are written (checked above)
                 grants: new Grants([]),
                 catalogue: await catalogueFor(tx, deps.permissions, 'inquiry'),
+                // M16-03a: an empty required field never stops a lead from outside (nobody can fill it here); staff must
+                skipRequired: true,
               },
             }
           : {}),
         contactId,
         locationId,
-        sourceCategory: req.sourceCategory,
+        // a source rule changes the category at creation only
+        sourceCategory: resolved?.category ?? req.sourceCategory,
+        ...(resolved ? { visit: resolved.visit } : {}),
         ...(req.attribution.formId ? { formId: req.attribution.formId } : {}),
         ...(req.attribution.adId ? { adId: req.attribution.adId } : {}),
         ...(req.attribution.adsetId ? { adsetId: req.attribution.adsetId } : {}),
@@ -208,10 +279,20 @@ export function createLeadIntake(deps: {
         provenance: 'captured',
         firstTouchAt: req.submittedAt,
         // only a Meta lead id is kept as one; a website's submission id is the page's own (its entry is the dedupe)
-        ...(req.sourceCategory !== 'website' && REF.test(req.leadRef)
+        ...(req.channel === 'meta_form' && REF.test(req.leadRef)
           ? { identifiers: { metaLeadId: req.leadRef } }
           : {}),
       });
+
+      // names the business has not chosen: listed by name only, never waiting for another lead
+      if (resolved && resolved.unknownNames.length > 0) {
+        const names = resolved.unknownNames;
+        try {
+          await withSavepoint(tx, () => noteUnknownUrlNames(tx, deps.clock, names));
+        } catch (e) {
+          fault(req, 'note_names', e);
+        }
+      }
 
       if (intake.consents.length > 0) {
         const points = await listContactPoints(tx, contactId);

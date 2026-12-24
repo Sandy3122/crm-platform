@@ -97,6 +97,7 @@ export async function processHostedEntry(
     correlationId: deps.correlationId,
     intake,
     sourceCategory: 'website',
+    channel: 'website',
     attribution: { formId: null, adId: null, adsetId: null, campaignId: null, organic: false },
     leadRef: read.submissionId,
     consentSource: 'website_form',

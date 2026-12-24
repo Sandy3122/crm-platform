@@ -38,6 +38,8 @@ import {
   touchInquiry,
   updateInquiry,
 } from '../src/modules/inquiry/index.ts';
+import { ensureTrackingRows } from '../src/modules/inquiry/tracking-setup.ts';
+import { STANDARD_URL_VALUES } from '../src/modules/inquiry/visit.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { EventBus } from '../src/platform/events/index.ts';
@@ -960,11 +962,40 @@ describe('isolation', () => {
         // M16-02: a lead with a visit, so the two visit tables hold rows too
         visit: {
           visitorId: `v_iso_${tag}`,
-          first: { page: `https://example.com/iso-${tag}`, values: { utm_source: `iso${tag}` } },
+          first: {
+            page: `https://example.com/iso-${tag}`,
+            values: { utm_source: `iso${tag}`, msclkid: `MsclkidIso${tag}` },
+          },
           latest: { values: { utm_source: `iso${tag}` } },
           clickIds: { gclid: `GclidIso${tag}` },
+          // M16-03a: the click id of another platform is kept (a row of inquiry.touch_click_id)
+          keep: new Set([...STANDARD_URL_VALUES, 'msclkid']),
         },
       });
+      // M16-03a: the starting URL values and rules, a name seen and a map, so the five new tables hold rows too
+      const sys = { actorType: 'system' as const, actorId: null, correlationId: uuidv7() };
+      await t.db.withTenant(tenant.tenantId, (tx) => ensureTrackingRows(tx, clock, sys));
+      const interest = await t.db.withTenant(tenant.tenantId, (tx) =>
+        createFieldDefinition(tx, clock, perms, sys, {
+          entityType: 'inquiry',
+          key: `interest_${tag.toLowerCase()}`,
+          label: 'Interest',
+          type: 'choice',
+          options: [{ label: 'Implants' }],
+          permission: 'locations.view',
+          filterable: true,
+        }),
+      );
+      await q(
+        tenant,
+        sql`insert into inquiry.url_name_seen (name, first_seen_at, last_seen_at)
+            values (${`seen_${tag.toLowerCase()}`}, ${clock.now()}, ${clock.now()})`,
+      );
+      await q(
+        tenant,
+        sql`insert into inquiry.url_value_map (id, url_name, field_id, option_id, match, pattern, position)
+            values (${uuidv7()}, 'utm_content', ${interest.id}, 'implants', 'exact', ${`implants-${tag}`}, 0)`,
+      );
       await run(tenant, (c) => setReferrer(c, i.id, { referrerId: r.id }));
       const contactedId = await stage(tenant, 'contacted');
       await run(tenant, (c) => moveStage(c, i.id, { stageId: contactedId }));
@@ -1011,6 +1042,12 @@ describe('isolation', () => {
         'first_touch_identifier',
         'touch',
         'touch_value',
+        // M16-03a
+        'url_value',
+        'url_name_seen',
+        'url_value_map',
+        'source_rule',
+        'touch_click_id',
         'stage_change',
         'referrer_change',
         'attendee_link',
