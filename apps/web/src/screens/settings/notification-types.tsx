@@ -1,4 +1,4 @@
-// Settings > Automations > Standard messages (M6-18). API: /v1/notification-types... (`workflows.view` to read,
+// Automations > Standard messages (M6-18). API: /v1/notification-types... (`workflows.view` to read,
 // `workflows.manage` for the wording and the timing, `workflows.publish` to switch on, switch off and arm).
 //
 // These five messages are the platform's own: the clinic decides whether each one is sent, from when, with which
