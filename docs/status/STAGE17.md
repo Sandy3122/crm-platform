@@ -1390,3 +1390,5 @@ Next: M16-03a, migration 000085.
     automation's own name: shown to staff, never in logs, audit, notices or run history; no check refuses a title. Nothing waits for it.
 140. **Owner-decision list, for the owner to look at: amendment 2 to PADR-101 (`05f` §39), recorded 2026-12-24 under the owner's M16 instruction of the same day (recommended option taken).** Each Setup of an automation has its own run; a wait in one Setup
     does not delay the next; the same event never sends twice; publishing several Setups opens only with the new editor (M16-08d). Nothing waits for it.
+141. **Owner-decision list, for the owner to look at: amendment 3 to PADR-101 (`05f` §40), recorded 2026-12-24 under the owner's M16 instruction of the same day (recommended option taken).** A condition on a URL value may hold a long plain number,
+    because campaign ids are such numbers; sensitive and health fields keep the conditions they have today and get nothing new. Nothing waits for it.

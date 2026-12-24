@@ -481,15 +481,20 @@ Isolation cases: the changed table in the A1 catalogue test.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M16-08b Conditions on every ordinary field
-Status: todo · Depends on: M16-08a2, M16-02 · Migration: no · Decisions: PADR-004, 036, 051, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 on branch `m16-08b-conditions`) · Depends on: M16-08a2, M16-02 · Migration: no · Decisions: PADR-004, 036, 051, 101
 Steps: (0) URL values and lead facts are read through a port given at start-up, as visits are; without it the Setup is blocked; (1) UTM values and other kept URL values, directly, without a mapping: the first visit, or "latest visit" when chosen; (2) lead facts: stage, lost reason, Location, assigned person, source, new or existing customer, a repeated lead (the
 person had a lead before); (3) custom fields; (4) operators by type: equals, does not equal, contains, does not contain, is one of, is none of, greater, less, is filled in, is empty; text ignores
 capital letters and outer spaces; (5) typed values: at most 200 characters, only on allowed fields; (6) a value that looks like a phone number or e-mail address is refused; (7) office hours for leads too.
 - [ ] "UTM Source equals google and UTM Campaign contains implants" matches the right leads and no other.
 - [ ] A lead without UTM values matches "is empty" and never "contains".
-- [ ] Name, phone, e-mail, note, message, sensitive and health fields are not offered, and the API refuses them.
+- [ ] Name, phone, e-mail, note and message are not offered, and the API refuses them. Sensitive and health fields are not offered either; the API refuses typed values and new operators on them, and the conditions of today keep running with the right they need today (amendment 3 to PADR-101).
 - [ ] Click ids can only be asked "is there one"; their value is never compared or shown.
 - [ ] No typed value and no field value is in run history, logs or audit.
+- [ ] The run history shows `condition_hidden` instead of true or false for a condition on a field the viewer may not read (a gap that exists today).
+- [ ] After an erasure no condition of any kind reads "empty": the Setup is blocked.
+Two parts, each its own pull request: (1) operators, typed values, custom fields, lead facts, office hours for leads, a list of condition fields for the editor; (2) URL values and click ids, after M16-03a part 1.
+Build choices (plan checked by plan-approver, 2026-12-24): "existing customer" is the fact stored when the lead was created, as in the reports; first visit means first, with no fallback to the latest; an empty click id is only "empty" while none can have been deleted yet, else the Setup is blocked;
+URL names like `email` or `phone` offer only "is filled in" and "is empty"; a text field must be filterable. Two tests of `test/workflow-conditions.test.ts` that say "text takes no value" change, because typed values on ordinary text fields are the point of this task.
 Isolation cases: a field, stage, person, source or Location of another tenant is refused at publish.
 Reviewers: isolation-auditor.
 
