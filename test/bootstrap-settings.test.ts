@@ -162,7 +162,7 @@ describe('the bootstrap', () => {
       const before = await state();
       expectRefused(
         { NODE_ENV: 'development', ROOT_DATABASE_URL, CRM_DB_PASSWORD: DB_PASSWORD, CRM_DB_NAME: t.name },
-        /does not belong to crm_owner; .* and run this again/,
+        /does not belong to crm_owner; .* run this again/,
       );
       expect(await state()).toEqual(before);
       await expect(ensureDatabase(ROOT_DATABASE_URL, t.name)).rejects.toThrow(/does not belong to crm_owner/);

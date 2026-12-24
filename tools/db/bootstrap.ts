@@ -112,7 +112,7 @@ export async function prepareDatabase(rootUrl: string, name: string): Promise<vo
 }
 
 const FOREIGN_OWNER =
-  'CRM_DB_NAME or CRM_SHADOW_DB_NAME names a database that does not belong to crm_owner; give another name, or, if it is the right one and still empty, make crm_owner its owner (ALTER DATABASE ... OWNER TO crm_owner) and run this again';
+  'CRM_DB_NAME or CRM_SHADOW_DB_NAME names a database that does not belong to crm_owner; give another name, or, if that database is empty, let an administrator remove it, and run this again: it makes the database itself';
 
 async function hasForeignOwner(c: pg.Client, names: string[]): Promise<boolean> {
   const r = await c.query(
