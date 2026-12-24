@@ -234,6 +234,14 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     tables: ['inbound.lead_source'],
     columns: ['inbound.form_field_map.lead_source_id', 'inbound.unmapped_answer.lead_source_id'],
   },
+  {
+    // M16-09: one new column of a table format 1 holds
+    since: 11,
+    code: 'qualified_stages',
+    what: 'which stages count as qualified in the campaign report',
+    tables: [],
+    columns: ['inquiry.stage.counts_as_qualified'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
