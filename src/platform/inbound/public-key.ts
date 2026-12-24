@@ -36,19 +36,35 @@ export async function standingOf(tx: TenantTx): Promise<Standing> {
   };
 }
 
-/** Of the copies of one record in the tenants of a move, the one whose tenant takes entries; undefined unless exactly one. */
-export async function theOneThatTakesEntries<T extends { id: string; tenant_id: string }>(
+/**
+ * What the copies of one record in several tenants are (M16-05 N2): `one` the copy whose tenant takes entries; `moving` copies
+ * of one move of which none takes entries (a move in progress: try again later); `stranger` anything else (another id, too many
+ * rows, a tenant that belongs to no move with the others, or more than one copy that takes entries). Read from the router rows
+ * and each tenant's own standing only.
+ */
+export async function judgeCopies<T extends { id: string; tenant_id: string }>(
   db: Database,
   rows: readonly T[],
-): Promise<T | undefined> {
-  if (rows.length > MAX_COPIES || new Set(rows.map((r) => r.id)).size !== 1) return undefined;
+): Promise<{ kind: 'one'; row: T } | { kind: 'moving' } | { kind: 'stranger' }> {
+  if (rows.length > MAX_COPIES || new Set(rows.map((r) => r.id)).size !== 1) return { kind: 'stranger' };
   const copies: { row: T; s: Standing }[] = [];
   // each tenant's own row, read as that tenant
   for (const row of rows) copies.push({ row, s: await db.withTenant(row.tenant_id, standingOf) });
   // a copy in a tenant that belongs to no move with another copy's tenant: a stranger's, so nobody is picked
   const names = (a: (typeof copies)[number], b: (typeof copies)[number]) =>
     a !== b && a.s.others.includes(b.row.tenant_id);
-  if (!copies.every((a) => copies.some((b) => names(a, b) || names(b, a)))) return undefined;
+  if (!copies.every((a) => copies.some((b) => names(a, b) || names(b, a)))) return { kind: 'stranger' };
   const left = copies.filter((c) => c.s.takesEntries);
-  return left.length === 1 ? left[0]?.row : undefined;
+  const one = left[0];
+  if (left.length === 1 && one) return { kind: 'one', row: one.row };
+  return left.length === 0 ? { kind: 'moving' } : { kind: 'stranger' };
+}
+
+/** Of the copies of one record in the tenants of a move, the one whose tenant takes entries; undefined unless exactly one. */
+export async function theOneThatTakesEntries<T extends { id: string; tenant_id: string }>(
+  db: Database,
+  rows: readonly T[],
+): Promise<T | undefined> {
+  const judged = await judgeCopies(db, rows);
+  return judged.kind === 'one' ? judged.row : undefined;
 }
