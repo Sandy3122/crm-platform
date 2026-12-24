@@ -54,6 +54,11 @@ describe('who may reveal a secret', () => {
     expect(revealCallers({ 'src/platform/leadads/graph.ts': 'await secrets.reveal(ref)' })).toEqual([]);
     // webhook signing is the fifth (M12-13); no other webhook file may reveal a secret
     expect(revealCallers({ 'src/platform/webhooks/signing.ts': 'await secrets.reveal(ref)' })).toEqual([]);
+    // the proof of an incoming lead webhook is NOT a place (M16-05, review Q7): the secret cache offers checks and never
+    // hands out a value, so a file that calls `.reveal(` there is caught like any other
+    expect(revealCallers({ 'src/platform/inbound/lead-source-proof.ts': 'await cache.reveal(ref)' })).toEqual(
+      ['src/platform/inbound/lead-source-proof.ts'],
+    );
     expect(revealCallers({ 'src/platform/webhooks/deliver.ts': 'await secrets.reveal(ref)' })).toEqual([
       'src/platform/webhooks/deliver.ts',
     ]);
