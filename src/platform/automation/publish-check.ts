@@ -22,15 +22,16 @@ import {
   parseFieldRef,
 } from './conditions.ts';
 import type { AutomationRegistry } from './registry.ts';
+import { allStepsOf } from './setups.ts';
+
+/** A stored step as these checks read it; every step and condition of every Setup comes through `allStepsOf`. */
+type CheckedStep = { type: string; action?: string; params?: Record<string, string> };
 
 /** The distinct permissions the actions a definition uses declare, in a stable order. */
-export function permissionsNeeded(
-  definition: { steps: readonly { type: string; action?: string }[] },
-  automation: AutomationRegistry,
-): string[] {
+export function permissionsNeeded(definition: unknown, automation: AutomationRegistry): string[] {
   const needed = new Set<string>();
   const byName = new Map(automation.actions().map((a) => [a.name, a]));
-  for (const step of definition.steps) {
+  for (const step of allStepsOf<CheckedStep>(definition)) {
     if (step.type !== 'action' || step.action === undefined) continue;
     // a step names an action KIND (engine.ts Step); every registered action of that kind contributes
     for (const a of byName.values()) if (a.kind === step.action) for (const p of a.permissions) needed.add(p);
@@ -62,10 +63,7 @@ export async function assertPublisherMayPublish(
   tx: TenantTx,
   access: Access,
   actor: Actor,
-  definition: {
-    steps: readonly { type: string; action?: string }[];
-    triggerFilter?: { changedField: string };
-  },
+  definition: { triggerFilter?: { changedField: string } },
   automation: AutomationRegistry,
   triggerEvent: string,
 ): Promise<void> {
@@ -113,7 +111,7 @@ export async function assertTriggerFilterPublishable(
 export async function assertAnchorsPublishable(
   tx: TenantTx,
   access: Access,
-  definition: { steps: readonly { type: string }[] },
+  definition: unknown,
   automation: AutomationRegistry,
   triggerEvent: string,
 ): Promise<void> {
@@ -121,7 +119,7 @@ export async function assertAnchorsPublishable(
     throw new ProblemError('bad_request', { errors: [{ field: 'steps.anchor', code }] });
   };
   const trigger = automation.triggers().find((t) => t.eventType === triggerEvent);
-  for (const raw of definition.steps) {
+  for (const raw of allStepsOf<CheckedStep>(definition)) {
     if (raw.type !== 'wait_anchor') continue;
     const anchor = (raw as { anchor?: unknown }).anchor;
     const ref = typeof anchor === 'string' ? parseFieldRef(anchor) : null;
@@ -160,10 +158,10 @@ async function publishableField(
  */
 export async function assertActionParamsPublishable(
   tx: TenantTx,
-  definition: { steps: readonly { type: string; action?: string; params?: Record<string, string> }[] },
+  definition: unknown,
   automation: AutomationRegistry,
 ): Promise<void> {
-  for (const step of definition.steps) {
+  for (const step of allStepsOf<CheckedStep>(definition)) {
     if (step.type !== 'action' || step.action === undefined) continue;
     for (const def of automation.actions().filter((a) => a.kind === step.action)) {
       const why = await def.checkParamsLive?.(tx, step.params ?? {});
@@ -182,7 +180,7 @@ export async function assertActionParamsPublishable(
 export async function assertConditionsPublishable(
   tx: TenantTx,
   access: Access,
-  definition: { steps: readonly { type: string }[] },
+  definition: unknown,
   automation: AutomationRegistry,
   triggerEvent: string,
 ): Promise<void> {
@@ -190,7 +188,8 @@ export async function assertConditionsPublishable(
     throw new ProblemError('bad_request', { errors: [{ field: 'steps.condition', code }] });
   };
   const trigger = automation.triggers().find((t) => t.eventType === triggerEvent);
-  for (const raw of definition.steps) {
+  // the conditions of every Setup and the condition steps alike (M16-08a1): the same field, tag and rights rules
+  for (const raw of allStepsOf<CheckedStep>(definition)) {
     if (raw.type !== 'condition') continue;
     const step = raw as ConditionStep;
     if (step.kind === 'business_hours') {

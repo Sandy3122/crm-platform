@@ -46,6 +46,15 @@ import {
   type GuardStep,
 } from './registry.ts';
 import { armHistoryPrune, historyPruneKind, STEP_RETENTION_DAYS } from './retention.ts';
+import {
+  allStepsOf,
+  assertSetupsPublishable,
+  definitionFormatError,
+  type Setup,
+  setupsOf,
+  stepCountOf,
+  stepsOfOnlySetup,
+} from './setups.ts';
 import { AUTOMATION_ACTIONS, checkAutomationAllowance, periodOf, recordAutomationAction } from './usage.ts';
 
 export const MAX_CHAIN_DEPTH = 3;
@@ -54,6 +63,10 @@ const HELD_RECHECK_MS = 5 * 60_000;
 /** The Contact module's guard for an open merge proposal: a hold, not an end (see the timer). */
 const MERGE_GUARD = 'contact_not_merging';
 const MERGE_BLOCKED = 'blocked_merge_pending';
+/** The run reason of an automation that needs Setups (M16-08a1): it starts blocked, until M16-08a2 runs them. */
+export const NEEDS_SETUPS = 'blocked_needs_setups';
+/** Reason code of a run whose active definition cannot be read at all. */
+export const UNREADABLE = 'blocked_unreadable';
 /** How soon a step held by an exhausted plan allowance looks again (a new month, or a bigger plan, frees it). */
 const ALLOWANCE_RECHECK_MS = 60 * 60_000;
 /** Open sync attention kinds that hold a booking's message steps back: also an unknown outcome of a write to Unite. */
@@ -112,7 +125,8 @@ export type Step =
     }
   | ConditionStep;
 
-export interface WorkflowDefinition {
+/** What both forms of a definition carry next to their steps. */
+interface DefinitionSettings {
   /** sync-origin triggers wait this long, then exit if the record was rebooked (PADR-046) */
   syncGraceMs?: number;
   /** event types the actions cause; used by the publish-time cycle check */
@@ -123,8 +137,23 @@ export interface WorkflowDefinition {
    * other fields starts no run at all. Absent: every field change starts a run, as before.
    */
   triggerFilter?: { changedField: string };
+}
+
+/**
+ * The old form: one ordered list of steps (read as one Setup without conditions, setups.ts). It stays valid for good and
+ * a stored one is never rewritten.
+ */
+export interface WorkflowDefinition extends DefinitionSettings {
   steps: Step[];
 }
+
+/** The new form (M16-08a1, PADR-101): up to 10 Setups, each with a mode, its conditions and its steps. */
+export interface SetupsDefinition extends DefinitionSettings {
+  setups: Setup<Step>[];
+}
+
+/** A definition as it is stored or given, in either form. Only setups.ts reads its steps. */
+export type StoredDefinition = WorkflowDefinition | SetupsDefinition;
 
 export interface Breaker {
   /** fixed cap per hour: the limit for a workflow younger than 7 days, and the floor after that */
@@ -262,7 +291,7 @@ interface RunRow {
 interface WorkflowRow {
   id: string;
   trigger_event: string;
-  definition: WorkflowDefinition;
+  definition: StoredDefinition;
   allow_chained: boolean;
   status: 'draft' | 'active' | 'paused' | 'archived';
   version: number;
@@ -273,7 +302,7 @@ interface WorkflowRow {
 interface WorkflowVersionRow {
   workflow_id: string;
   version: number;
-  definition: WorkflowDefinition;
+  definition: StoredDefinition;
   trigger_event: string;
   allow_chained: boolean;
 }
@@ -345,11 +374,20 @@ const MAX_STEP_DROP_MS = 365 * DAY;
 export const MAX_STEPS = 20;
 
 /**
- * The definition is stored as jsonb, so every field is checked here: unknown keys and free text are refused. Params
- * are short codes from the platform catalogue (a template or event type), never message text or personal data.
+ * The steps a run walks: one Setup without conditions until M16-08a2 runs Setup by Setup. None when the definition needs
+ * Setups or cannot be read: such a definition never starts a run (`startRuns`), so a reader of a run finds nothing to move.
+ */
+const stepsOfRun = (definition: StoredDefinition): readonly Step[] =>
+  stepsOfOnlySetup<Step>(definition) ?? [];
+
+/**
+ * The definition is stored as jsonb, so every field is checked here: unknown keys are refused, and so is free text,
+ * with one exception: a Setup's title (setups.ts), a name the business writes like the automation's own name, stored and
+ * shown to staff only, never in logs, audit or run history. Params are short codes from the platform catalogue (a
+ * template or event type), never message text or personal data.
  */
 export function validateDefinition(
-  d: WorkflowDefinition,
+  d: StoredDefinition,
   triggerEvent: string,
   automation: AutomationRegistry,
 ): void {
@@ -357,11 +395,10 @@ export function validateDefinition(
     throw new ProblemError('bad_request', { errors: [{ field, code }] });
   };
   if (!automation.triggers().some((t) => t.eventType === triggerEvent)) bad('trigger_event', 'unknown');
-  if (typeof d !== 'object' || d === null) bad('definition', 'invalid');
-  const extra = Object.keys(d).filter((k) => !['steps', 'syncGraceMs', 'emits', 'triggerFilter'].includes(k));
-  if (extra.length) bad('definition', 'unknown_field');
-  if (!Array.isArray(d.steps) || d.steps.length === 0) bad('steps', 'required');
-  if (d.steps.length > MAX_STEPS) bad('steps', 'too_many');
+  if (typeof d !== 'object' || d === null || Array.isArray(d)) bad('definition', 'invalid');
+  // the keys, the form (old `steps` or `setups`), the limits, the modes and the ids: setups.ts (M16-08a1)
+  const format = definitionFormatError(d as unknown as Record<string, unknown>, MAX_STEPS);
+  if (format) bad(format.field, format.code);
   if (
     d.syncGraceMs !== undefined &&
     !(Number.isInteger(d.syncGraceMs) && d.syncGraceMs >= 0 && d.syncGraceMs <= DAY)
@@ -387,7 +424,8 @@ export function validateDefinition(
     if (field?.entityType !== triggerEntity) bad('triggerFilter.changedField', 'wrong_entity');
   }
   const ids = new Set<string>();
-  for (const s of d.steps) {
+  // every step and condition of every Setup is judged alike: a step in Setup 2 gets what a step of a straight one gets
+  for (const s of allStepsOf<Step>(d)) {
     if (typeof s.id !== 'string' || !CODE.test(s.id) || ids.has(s.id)) bad('steps.id', 'invalid');
     ids.add(s.id);
     if (s.type === 'wait_anchor') {
@@ -498,7 +536,7 @@ export function hasChainCycle(chained: { name: string; triggerEvent: string; emi
 export async function assertNoChainCycle(
   tx: TenantTx,
   automation: AutomationRegistry,
-  self: { name: string; triggerEvent: string; definition: Pick<WorkflowDefinition, 'steps' | 'emits'> },
+  self: { name: string; triggerEvent: string; definition: StoredDefinition },
   exclude: { id?: string; name?: string },
 ): Promise<void> {
   let q = tx.db
@@ -513,7 +551,7 @@ export async function assertNoChainCycle(
     ...others.map((w) => ({
       name: w.name,
       triggerEvent: w.trigger_event,
-      emits: emittedEventsOf(w.definition as WorkflowDefinition, automation),
+      emits: emittedEventsOf(w.definition as StoredDefinition, automation),
     })),
     { name: self.name, triggerEvent: self.triggerEvent, emits: emittedEventsOf(self.definition, automation) },
   ];
@@ -526,12 +564,9 @@ export async function assertNoChainCycle(
  * steps declare they emit (`ActionDef.emits`). A4 point (e): the cycle check must not trust the declared `emits`
  * alone, or a definition that leaves `emits` empty hides a loop between two workflows whose actions really do emit.
  */
-export function emittedEventsOf(
-  definition: Pick<WorkflowDefinition, 'steps' | 'emits'>,
-  automation: AutomationRegistry,
-): string[] {
+export function emittedEventsOf(definition: StoredDefinition, automation: AutomationRegistry): string[] {
   const out = new Set<string>(definition.emits ?? []);
-  for (const step of definition.steps ?? []) {
+  for (const step of allStepsOf<Step>(definition)) {
     if (step.type !== 'action') continue;
     for (const e of automation.emitsOfKind(step.action)) out.add(e);
   }
@@ -562,7 +597,7 @@ export async function publishWorkflow(
     actor: Actor;
     correlationId: string;
   },
-  input: { name: string; triggerEvent: string; definition: WorkflowDefinition; allowChained?: boolean },
+  input: { name: string; triggerEvent: string; definition: StoredDefinition; allowChained?: boolean },
 ): Promise<{ id: string }> {
   const chained = input.allowChained === true;
   // permission before validation, as publishDraft does: a person who may not publish gets a plain 403, not 400
@@ -589,6 +624,8 @@ export async function publishWorkflow(
       { name: input.name },
     );
   }
+  // M16-08a1: last, so a definition that is wrong in another way is told that first
+  assertSetupsPublishable(input.definition);
   try {
     const now = deps.clock.now();
     const serialized = JSON.stringify(input.definition);
@@ -627,7 +664,7 @@ export async function publishWorkflow(
       entityType: 'workflow',
       entityId: r.id,
       correlationId: deps.correlationId,
-      data: { trigger_event: input.triggerEvent, chained, steps: input.definition.steps.length },
+      data: { trigger_event: input.triggerEvent, chained, steps: stepCountOf(input.definition) },
     });
     return { id: r.id };
   } catch (e) {
@@ -977,7 +1014,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     const fieldChanged = ev.type === `${ev.entity_type}.field_changed`;
     if (!moved && !attendance && !fieldChanged) return;
     // the run's own pinned version (M6-04d change 7), every run locked once, in id order
-    const runs = await sql<RunRow & { definition: WorkflowDefinition; trigger_event: string }>`
+    const runs = await sql<RunRow & { definition: StoredDefinition; trigger_event: string }>`
       select r.*, ${PINNED_DEFINITION} as definition,
              (case when v.workflow_id is not null then v.trigger_event else w.trigger_event end) as trigger_event
       ${PINNED_FROM}
@@ -987,11 +1024,12 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     if (runs.rows.length === 0) return;
     const booking = moved ? await bookingOf(tx, ev.entity_id) : undefined;
     for (const run of runs.rows) {
-      const step = run.definition.steps[run.step_index];
+      const steps = stepsOfRun(run.definition);
+      const step = steps[run.step_index];
       // A fixed or event wait (or a held step after one) counts from when it was reached and does not follow the
       // record; but a visit moved EARLIER still cuts the deadline of a run past a reminder before it.
       if (step?.type !== 'wait_anchor') {
-        if (moved) await capToAnchor(tx, run, run.definition.steps, run.step_index, booking);
+        if (moved) await capToAnchor(tx, run, steps, run.step_index, booking);
         continue;
       }
       if (run.anchor_value === null) continue; // not reached yet: the timer reads the record when it gets there
@@ -1024,18 +1062,32 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
    * same rule as starting one.
    */
   async function wakeWaiters(tx: TenantTx, ev: EventRow, now: Date): Promise<void> {
-    const runs = await sql<RunRow & { definition: WorkflowDefinition; allow_chained: boolean }>`
+    // Which runs of this record wait for this event is read from each run's pinned definition through setups.ts (M16-08a1),
+    // without a lock; only those runs are then locked, as the SQL filter on the stored steps did before. Two queries per
+    // event whatever the number of runs; a record has at most one waiting run per automation (workflow_run_one_active).
+    const waiting = await sql<{ id: string; step_index: number; definition: StoredDefinition }>`
+      select r.id, r.step_index, ${PINNED_DEFINITION} as definition
+      ${PINNED_FROM}
+      where r.state = 'waiting' and r.entity_id = ${ev.entity_id} and r.entity_type = ${ev.entity_type}
+        and r.anchor_value is not null and ${PINNED_OK} and w.status <> 'archived'`.execute(tx.db);
+    const ids = waiting.rows
+      .filter((r) => {
+        const step = stepsOfRun(r.definition)[r.step_index];
+        return step?.type === 'wait_event' && step.event === ev.type;
+      })
+      .map((r) => r.id);
+    if (ids.length === 0) return;
+    const runs = await sql<RunRow & { definition: StoredDefinition; allow_chained: boolean }>`
       select r.*, ${PINNED_DEFINITION} as definition,
              (case when v.workflow_id is not null then v.allow_chained else w.allow_chained end) as allow_chained
       ${PINNED_FROM}
-      where r.state = 'waiting' and r.entity_id = ${ev.entity_id} and r.entity_type = ${ev.entity_type}
-        and r.anchor_value is not null and ${PINNED_OK} and w.status <> 'archived'
-        and ${PINNED_DEFINITION} -> 'steps' -> r.step_index ->> 'type' = 'wait_event'
-        and ${PINNED_DEFINITION} -> 'steps' -> r.step_index ->> 'event' = ${ev.type}
+      where r.id = any(${ids}::uuid[]) and r.state = 'waiting' and r.entity_id = ${ev.entity_id}
+        and r.entity_type = ${ev.entity_type} and r.anchor_value is not null and ${PINNED_OK} and w.status <> 'archived'
       order by r.id
       for update of r`.execute(tx.db);
     for (const run of runs.rows) {
-      const step = run.definition.steps[run.step_index];
+      // judged again under the lock: the run may have moved on between the two reads
+      const step = stepsOfRun(run.definition)[run.step_index];
       if (step?.type !== 'wait_event' || step.event !== ev.type || run.anchor_value === null) continue;
       if (ev.origin === 'automation' && (!run.allow_chained || ev.chain_depth > MAX_CHAIN_DEPTH)) continue;
       // the timeout has passed: the timer ends or continues the run, the late event changes nothing
@@ -1053,6 +1105,40 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 where id = ${run.id}`.execute(tx.db);
       await moveTimer(tx, run.id, now, ev.correlation_id);
     }
+  }
+
+  /**
+   * A run a workflow WOULD have started, stopped before its first step: on the run history as `blocked` with its reason,
+   * logged and noticed once a day per workflow and reason, never silent. One row per (version, event), as for a run.
+   */
+  async function startBlocked(
+    tx: TenantTx,
+    wf: WorkflowRow,
+    ev: EventRow,
+    now: Date,
+    reason: string,
+    count: number,
+    data: Record<string, number>,
+  ): Promise<void> {
+    const blocked = await sql<{ id: string }>`
+      insert into platform.workflow_run
+        (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
+         chain_depth, state, reason, correlation_id, created_at, updated_at)
+      values (${wf.id}, ${wf.version}, ${ev.entity_type}, ${ev.entity_id}, ${ev.id}, ${ev.entity_version}, ${ev.origin},
+              ${ev.chain_depth}, 'blocked', ${reason}, ${ev.correlation_id}, ${now}, ${now})
+      on conflict do nothing
+      returning id`.execute(tx.db);
+    if (!blocked.rows[0]) return;
+    await armPrune(tx, ev.correlation_id, now);
+    deps.log?.warn('automation.run_blocked', { reason_code: reason, ref_id: wf.id, count });
+    await deps.notify?.(tx, {
+      code: 'automation.run_blocked',
+      workflowId: wf.id,
+      runId: blocked.rows[0].id,
+      correlationId: ev.correlation_id,
+      key: `wf_run_blocked:${wf.id}:${reason}:${DAY_KEY(now)}`,
+      data: { reason, ...data },
+    });
   }
 
   async function startRuns(tx: TenantTx, ev: EventRow, now: Date): Promise<void> {
@@ -1101,30 +1187,19 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // The depth limit is different: a workflow that WOULD have run is stopped, so the stop is on the run history
       // (state exited, reason chain_depth_exceeded) and logged, never silent.
       if (ev.origin === 'automation' && ev.chain_depth > MAX_CHAIN_DEPTH) {
-        const blocked = await sql<{ id: string }>`
-          insert into platform.workflow_run
-            (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
-             chain_depth, state, reason, correlation_id, created_at, updated_at)
-          values (${wf.id}, ${wf.version}, ${ev.entity_type}, ${ev.entity_id}, ${ev.id}, ${ev.entity_version}, ${ev.origin},
-                  ${ev.chain_depth}, 'blocked', 'chain_depth_exceeded', ${ev.correlation_id}, ${now}, ${now})
-          on conflict do nothing
-          returning id`.execute(tx.db);
-        if (blocked.rows[0]) {
-          await armPrune(tx, ev.correlation_id, now);
-          deps.log?.warn('automation.run_blocked', {
-            reason_code: 'chain_depth_exceeded',
-            ref_id: wf.id,
-            count: ev.chain_depth,
-          });
-          await deps.notify?.(tx, {
-            code: 'automation.run_blocked',
-            workflowId: wf.id,
-            runId: blocked.rows[0].id,
-            correlationId: ev.correlation_id,
-            key: `wf_run_blocked:${wf.id}:chain_depth_exceeded:${DAY_KEY(now)}`,
-            data: { reason: 'chain_depth_exceeded', depth: ev.chain_depth },
-          });
-        }
+        await startBlocked(tx, wf, ev, now, 'chain_depth_exceeded', ev.chain_depth, {
+          depth: ev.chain_depth,
+        });
+        continue;
+      }
+      // M16-08a1: a definition with more than one Setup, or conditions on a Setup, is refused at every publish and
+      // resume until M16-08a2 runs Setup by Setup, and so is one that cannot be read. One that is active all the same
+      // (written below the application) must not run: it fails closed the way a chain past its depth does - a run row
+      // that is `blocked` from the start (no step, no message), the log line and the staff notice - and the other
+      // automations of this event still start. The reason is a code: never the Setups' titles.
+      if (stepsOfOnlySetup(wf.definition) === null) {
+        const reason = setupsOf(wf.definition).length === 0 ? UNREADABLE : NEEDS_SETUPS;
+        await startBlocked(tx, wf, ev, now, reason, 0, {});
         continue;
       }
       // PADR-046 (Stage 09 note): EVERY trigger of a sync-origin CANCELLATION waits out the grace hold, whatever the
@@ -1310,7 +1385,10 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           };
         }
         const wf = { id: wfRow.id, status: wfRow.status, created_at: wfRow.created_at, ...pinned };
-        const steps = wf.definition.steps;
+        // one Setup without conditions until M16-08a2 (setups.ts). A run of a definition that needs Setups is never
+        // started (`startRuns`); should one exist all the same, it takes no step and goes to the dead letters loudly.
+        const steps = stepsOfOnlySetup<Step>(wf.definition);
+        if (steps === null) return { status: 'dead' as const, errorCode: 'definition_not_runnable' };
         let anchor = run.anchor_value ? new Date(run.anchor_value) : null;
 
         if (run.grace_pending) {
@@ -1824,18 +1902,19 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     ).rows[0];
     if (!wf || wf.status === 'archived') return false;
     if (wf.status === 'paused') return 'held';
-    const vr = await sql<{ definition: WorkflowDefinition; trigger_event: string }>`
+    const vr = await sql<{ definition: StoredDefinition; trigger_event: string }>`
       select definition, trigger_event from platform.workflow_version
        where workflow_id = ${run.workflow_id} and version = ${run.workflow_version}`.execute(tx.db);
     const live = vr.rows[0]
       ? undefined
       : (
-          await sql<{ definition: WorkflowDefinition; trigger_event: string }>`
+          await sql<{ definition: StoredDefinition; trigger_event: string }>`
             select definition, trigger_event from platform.workflow where id = ${run.workflow_id}`.execute(
             tx.db,
           )
         ).rows[0];
-    const allSteps = (vr.rows[0] ?? live)?.definition.steps ?? [];
+    const pinnedDefinition = (vr.rows[0] ?? live)?.definition;
+    const allSteps = pinnedDefinition === undefined ? [] : stepsOfRun(pinnedDefinition);
     const stepAt = allSteps.findIndex((x) => x.id === stepId);
     const step = allSteps[stepAt];
     if (!step || step.type !== 'action') return false;

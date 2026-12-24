@@ -788,6 +788,7 @@ PADR-051 (results of single leads to Meta and Google, off until the business swi
 For the owner before the release: send the note in `docs/runbooks/note-new-lead-automations.md`.
 **M16-01 done 2026-12-24:** own-words check answered right (not scored, no reason written); the outside rules of Part A read again, with small additions to the plan (three more UTM names, upper and lower case, 63 days for hashed data).
 Next: M16-02, migration 000083.
+**M16-08a1 done 2026-12-24:** the engine reads automations with several Setups through one function and checks every one of them; publishing more than one Setup stays refused until M16-08a2.
 **M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.
 
 ## Environment notes
@@ -1383,3 +1384,5 @@ Next: M16-02, migration 000083.
     The last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag. `prod` and the tag follow that green run.
     Not proven: a real partner, live Unite, Meta and WhatsApp, a receiver on the internet, AWS. Before the first deployment: M12-29-F2, M12-20-F2, M12-06b-F1 and -F2.
     **Next: M16** (`docs/build/TASKS-M16.md`), first task M16-01. First free migration number: 000083. Next decision number: PADR-102.
+139. **Owner-decision list, for the owner to look at: amendment 1 to PADR-101 (`05f` §38), recorded 2026-12-24 under the owner's M16 instruction of the same day (recommended option taken).** A Setup of an automation has a title, treated like the
+    automation's own name: shown to staff, never in logs, audit, notices or run history; no check refuses a title. Nothing waits for it.

@@ -41,6 +41,7 @@ import {
   startReminderRun,
   waitsForOldTime,
 } from '../automation/reminders.ts';
+import { stepsOfOnlySetup } from '../automation/setups.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
@@ -362,14 +363,16 @@ async function reminderWorkflows(tx: TenantTx): Promise<ReminderWorkflow[]> {
     .execute();
   return r
     .map((w) => {
-      const { steps } = w.definition as { steps: Step[] };
+      // one Setup without conditions until M16-08a2 (setups.ts); one that needs Setups never started a run, and the
+      // restore does not know what it would send: it is listed, never re-armed
+      const steps = stepsOfOnlySetup<Step>(w.definition);
       return {
         id: w.id,
         version: w.version,
         active: w.status === 'active',
         systemType: w.system_type,
-        steps,
-        shape: reminderShape(steps),
+        steps: steps ?? [],
+        shape: steps === null ? { steps: [], other: true } : reminderShape(steps),
       };
     })
     .filter((w) => w.shape.other || w.shape.steps.length > 0);

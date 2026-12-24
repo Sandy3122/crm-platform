@@ -28,6 +28,7 @@ import { sql, type TenantTx } from '../db/index.ts';
 import { type FieldDefinition, getFieldDefinition } from '../fields/index.ts';
 import { getLocationLocale, isOpenAt } from '../locale/index.ts';
 import type { FieldDef } from '../policy/index.ts';
+import { allStepsOf } from './setups.ts';
 
 export type FieldOperator = 'eq' | 'neq' | 'gte' | 'lte' | 'is_set' | 'is_empty';
 export type FieldType = FieldDef['type'];
@@ -140,9 +141,9 @@ export function parseFieldRef(ref: string): { entityType: string; definitionId: 
 }
 
 /** Every field a definition's conditions name (for the publish check). */
-export function referencedFields(definition: { steps: readonly { type: string }[] }): string[] {
+export function referencedFields(definition: unknown): string[] {
   const out = new Set<string>();
-  for (const s of definition.steps) {
+  for (const s of allStepsOf(definition)) {
     const c = s as Partial<ConditionStep>;
     if (c.type === 'condition' && c.kind === 'field' && typeof c.field === 'string') out.add(c.field);
   }
@@ -150,9 +151,9 @@ export function referencedFields(definition: { steps: readonly { type: string }[
 }
 
 /** Every tag a definition's conditions name (for the publish check). */
-export function referencedTags(definition: { steps: readonly { type: string }[] }): string[] {
+export function referencedTags(definition: unknown): string[] {
   const out = new Set<string>();
-  for (const s of definition.steps) {
+  for (const s of allStepsOf(definition)) {
     const c = s as Partial<ConditionStep> & { tag?: unknown };
     if (c.type === 'condition' && c.kind === 'contact_tag' && typeof c.tag === 'string') out.add(c.tag);
   }

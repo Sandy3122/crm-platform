@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **12 of 15 milestones are built (M1 to M12, plus the M10.1 follow-ups).** M1 to M11 are released to `prod`; M12 is closed and is released with the tag `release/M12`, after one last green full run.
-Next comes M16 (ads), then M13 and M15; M14 when wanted. None of M13 to M15 has started. Of M16 one repair is done (M16-01a).
+M16 (ads) is being built, then come M13 and M15; M14 when wanted. None of M13 to M15 has started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -52,15 +52,17 @@ The first free migration number is 000083.
 
 | Task | What it does | Status |
 |---|---|---|
-| M16-01 | Own-words check, and the facts about Google and Meta read again | To do |
+| M16-01 | Own-words check, and the facts about Google and Meta read again | Done 2026-12-24 (#300) |
 | M16-01a | Repair: a lead from outside starts automations and counts in reports | Done 2026-12-23 (#288) |
 | M16-02 | The visit of a lead is stored (UTM values, click ids, page) | To do |
 | M16-03a, 03b | URL values, what they mean, and rules for the source | To do |
 | M16-04 | The tracking script and our forms | To do |
 | M16-05 | One incoming webhook for any website or tool | To do |
 | M16-06 | WhatsApp: the ad click is joined to the lead | To do |
-| M16-07a, 07 | Side menu with the work areas; screens for tracking and webhooks | To do |
-| M16-08a1 to 08e | The automation builder: several Setups, conditions on every ordinary field, actions that change the lead, try it | To do |
+| M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
+| M16-07 | Screens for tracking and webhooks | To do |
+| M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 |
+| M16-08a2 to 08e | The automation builder: runs several Setups, conditions on every ordinary field, actions that change the lead, try it | To do |
 | M16-09 | Campaign report | To do |
 | M16-10 | Exit of Part A | To do |
 | M16-11a to 12b | Opt-out from sharing, the sending engine, its screens (off by default) | To do |
@@ -122,9 +124,9 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 ## What comes next
 
 1. The release of M12: the last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.
-2. M16, first task M16-01 (`docs/build/TASKS-M16.md`).
+2. M16 (`docs/build/TASKS-M16.md`): M16-02 is in work, then M16-03a and M16-08a2.
 3. Before the first deployment: the database roles on AWS (M12-29-F2), no start without the erasure key (M12-20-F2) and the two privacy repairs M12-06b-F1 and -F2 (table above).
-4. Owner: M16-01 begins with the own-words check. Still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
+4. Owner: still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 5. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.
 
 ## How to update this file
