@@ -17,6 +17,7 @@ const ALLOWED = (rel: string) =>
   /^src\/platform\/unite\/http[^/]*\.ts$/.test(rel) ||
   rel === 'src/platform/messaging/gallabox.ts' ||
   rel === 'src/platform/leadads/graph.ts' ||
+  rel === 'src/platform/adresults/google-oauth.ts' ||
   rel === 'src/platform/webhooks/signing.ts';
 
 function revealCallers(files: Record<string, string>): string[] {
@@ -35,7 +36,7 @@ describe('M12-06c: who may remove everything of a tenant', () => {
 });
 
 describe('who may reveal a secret', () => {
-  it('only src/platform/secrets, the Unite HTTP client, the Gallabox client, the Meta Graph client and the webhook signer call `.reveal(`', () => {
+  it('only src/platform/secrets, the Unite HTTP client, the Gallabox client, the Meta Graph client, the Google sign-in client and the webhook signer call `.reveal(`', () => {
     const files = Object.fromEntries(
       walk(path.join(ROOT, 'src')).map((f) => [path.relative(ROOT, f), readFileSync(f, 'utf8')]),
     );
@@ -52,6 +53,13 @@ describe('who may reveal a secret', () => {
     expect(revealCallers({ 'src/platform/messaging/gallabox.ts': 'await secrets.reveal(ref)' })).toEqual([]);
     // the Meta Graph client is the fourth place (M5-02); no other lead ads file may reveal a secret
     expect(revealCallers({ 'src/platform/leadads/graph.ts': 'await secrets.reveal(ref)' })).toEqual([]);
+    // the Google sign-in client reads the refresh token (M16-14a); no other ad results file may reveal a secret
+    expect(revealCallers({ 'src/platform/adresults/google-oauth.ts': 'await secrets.reveal(ref)' })).toEqual(
+      [],
+    );
+    expect(revealCallers({ 'src/platform/adresults/google.ts': 'await secrets.reveal(ref)' })).toEqual([
+      'src/platform/adresults/google.ts',
+    ]);
     // webhook signing is the fifth (M12-13); no other webhook file may reveal a secret
     expect(revealCallers({ 'src/platform/webhooks/signing.ts': 'await secrets.reveal(ref)' })).toEqual([]);
     expect(revealCallers({ 'src/platform/webhooks/deliver.ts': 'await secrets.reveal(ref)' })).toEqual([
