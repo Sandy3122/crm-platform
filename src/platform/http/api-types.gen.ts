@@ -465,7 +465,7 @@ export interface paths {
         };
         /**
          * One run, with its step history
-         * @description Needs `workflows.view`. `steps` is one line per step and outcome, oldest first, ids and codes only. A condition on a field or fact this viewer may not read says `condition_hidden` instead of `condition_true` or `condition_false`. A run of another workflow answers 404.
+         * @description Needs `workflows.view`. `steps` is one line per step and outcome, oldest first, ids and codes only. A run of another workflow answers 404, and so does a run whose Setup holds a condition on a field or fact this viewer may not read.
          */
         get: operations["getWorkflowRun"];
         put?: never;
@@ -8460,12 +8460,12 @@ export interface components {
             entity_type: string;
             /**
              * Format: uuid
-             * @description The record the run is about. Its id only. Null when the run's Setup holds a condition on a field or fact this viewer may not read: its state and steps would tell that record's value.
+             * @description The record the run is about. Its id only.
              */
-            entity_id: string | null;
+            entity_id: string;
             /** @enum {string} */
             state: "waiting" | "completed" | "exited" | "dropped" | "blocked";
-            /** @description Why it ended or blocked, as a code. `condition_hidden` instead of `condition_false` or `setup_not_matched` when a condition of the run's Setup names a field or fact this viewer may not read. */
+            /** @description Why it ended or blocked, as a code. */
             reason: string | null;
             step_index: number;
             origin: string;
@@ -8490,6 +8490,8 @@ export interface components {
         WorkflowRunPage: {
             data: components["schemas"]["WorkflowRun"][];
             next_cursor: string | null;
+            /** @description Present and true when runs of this automation were left out because their Setup holds a condition on a field or fact this viewer may not read. A yes only, never a number; such a run's own read answers 404. */
+            some_hidden?: boolean;
         };
         WorkflowConditionFields: {
             condition_fields: {
