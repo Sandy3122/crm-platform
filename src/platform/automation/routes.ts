@@ -32,9 +32,12 @@ import {
 import { AUTOMATION_CAPS } from './limits.ts';
 import {
   catalogueOf,
+  conditionFieldsFor,
   getRun,
   getWorkflow,
   getWorkflowVersion,
+  hiddenConditionIds,
+  hiddenReasonRunIds,
   listRunSteps,
   listRuns,
   listWorkflows,
@@ -44,6 +47,7 @@ import {
   type WorkflowStatus,
 } from './reads.ts';
 import type { AutomationRegistry } from './registry.ts';
+import { TYPED_VALUE_MAX, VALUES_MAX } from './typed-value.ts';
 
 const DEFAULT_LIMIT = 50;
 const STATUSES = ['draft', 'active', 'paused', 'archived'] as const;
@@ -197,14 +201,15 @@ const presentSummary = (w: Awaited<ReturnType<typeof listWorkflows>>[number]) =>
   system_type: w.systemType,
 });
 
-const presentRun = (r: Awaited<ReturnType<typeof listRuns>>[number]) => ({
+/** `hide`: the runs whose reason this viewer may not see (`hiddenReasonRunIds`); their reason is `condition_hidden` */
+const presentRun = (r: Awaited<ReturnType<typeof listRuns>>[number], hide: ReadonlySet<string>) => ({
   id: r.id,
   workflow_id: r.workflowId,
   workflow_version: r.workflowVersion,
   entity_type: r.entityType,
   entity_id: r.entityId,
   state: r.state,
-  reason: r.reason,
+  reason: hide.has(r.id) ? 'condition_hidden' : r.reason,
   step_index: r.stepIndex,
   origin: r.origin,
   chain_depth: r.chainDepth,
@@ -581,8 +586,10 @@ export function registerWorkflowRoutes(
         });
         const page = rows.slice(0, limit);
         const last = page.at(-1);
+        // M16-08b: a reason that is the result of a condition on a field this viewer may not read is hidden
+        const hide = await hiddenReasonRunIds(p.tx, p.access, automation, page);
         return {
-          data: page.map(presentRun),
+          data: page.map((r) => presentRun(r, hide)),
           next_cursor: rows.length > limit && last ? encode(last.id) : null,
         };
       });
@@ -601,13 +608,88 @@ export function registerWorkflowRoutes(
         // a run of another workflow answers like an unknown one: the path says which workflow it belongs to
         if (!run || run.workflowId !== w.id) throw new ProblemError('not_found');
         const steps = await listRunSteps(p.tx, run.id);
+        // M16-08b: a condition on a field this viewer may not read says neither true nor false (that would tell its
+        // value); judged on the version the run was pinned to, through the one field-visibility point
+        const pinned = await getWorkflowVersion(p.tx, w.id, run.workflowVersion);
+        const hidden = pinned
+          ? await hiddenConditionIds(p.tx, p.access, automation, pinned.definition)
+          : undefined;
+        const RESULTS = ['condition_true', 'condition_false'];
+        const hide = await hiddenReasonRunIds(p.tx, p.access, automation, [run]);
         return {
-          ...presentRun(run),
+          ...presentRun(run, hide),
           steps: steps.map((s) => ({
             step_id: s.stepId,
-            outcome_code: s.outcomeCode,
+            outcome_code:
+              RESULTS.includes(s.outcomeCode) && (hidden === undefined || hidden.has(s.stepId))
+                ? 'condition_hidden'
+                : s.outcomeCode,
             created_at: s.createdAt.toISOString(),
           })),
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  // M16-08b: the fields and facts a condition may name, for THIS viewer. Tenant data (the tenant's own field labels and
+  // what this person may read), so it is its own route and never cached; `/v1/workflow-catalogue` stays the platform's.
+  app.get<{ Querystring: { entity_type?: string } }>(
+    '/v1/workflow-condition-fields',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { entity_type: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$' } },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['condition_fields', 'condition_limits'],
+            properties: {
+              condition_fields: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['id', 'entity_type', 'type', 'label', 'operators', 'options_from'],
+                  properties: {
+                    id: { type: 'string' },
+                    entity_type: { type: 'string' },
+                    type: { type: 'string' },
+                    label: { type: 'string' },
+                    operators: { type: 'array', items: { type: 'string' } },
+                    options_from: { type: ['string', 'null'] },
+                  },
+                },
+              },
+              condition_limits: {
+                type: 'object',
+                required: ['value_max_length', 'values_max'],
+                properties: {
+                  value_max_length: { type: 'integer' },
+                  values_max: { type: 'integer' },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const fields = await conditionFieldsFor(p.tx, p.access, automation, req.query.entity_type);
+        return {
+          condition_fields: fields.map((f) => ({
+            id: f.id,
+            entity_type: f.entityType,
+            type: f.type,
+            label: f.label,
+            operators: [...f.operators],
+            options_from: f.optionsFrom,
+          })),
+          condition_limits: { value_max_length: TYPED_VALUE_MAX, values_max: VALUES_MAX },
         };
       });
       return reply.header('cache-control', 'no-store').send(body);

@@ -6,7 +6,11 @@
 // Row level security does the tenant filter: another tenant's id simply finds nothing, which the routes turn into the
 // same 404 as an id that never existed.
 import { sql, type TenantTx } from '../db/index.ts';
+import { catalogueFor, catalogueId, listFieldDefinitions } from '../fields/index.ts';
+import type { Access, FieldCatalogue } from '../policy/index.ts';
+import { type ConditionStep, type FieldOperator, operatorsFor, parseFieldRef } from './conditions.ts';
 import type { ActionDef, AutomationRegistry, TriggerDef } from './registry.ts';
+import { allStepsOf, setupOfRun } from './setups.ts';
 
 export type WorkflowStatus = 'draft' | 'active' | 'paused' | 'archived';
 export type RunState = 'waiting' | 'completed' | 'exited' | 'dropped' | 'blocked';
@@ -361,4 +365,171 @@ export async function liveWorkflowsPublishedBy(tx: TenantTx, membershipId: strin
        and w.status in ('active', 'paused')
      order by w.id`.execute(tx.db);
   return r.rows.map((x) => x.id);
+}
+
+/** One field or fact a condition may name, as the editor lists it (M16-08b). */
+export interface ConditionField {
+  /** what a condition names: `<entity>.cf_<32 hex>` for a custom field, `<entity>.<name>` for a fact */
+  id: string;
+  entityType: string;
+  type: string;
+  /** the custom field's own label (the tenant's), or the fact's label */
+  label: string;
+  operators: readonly FieldOperator[];
+  /**
+   * for a choice: where its choices come from - a list route (`field_definition`, `inquiry_stages`, `memberships` ...)
+   * or a fixed set of codes the editor words itself (`source_categories`, `customer_kinds`); else null
+   */
+  optionsFrom: string | null;
+}
+
+/**
+ * The fields and facts a condition may name, for THIS viewer (M16-08b): of the record types the triggers are about,
+ * the custom fields that are active, indexed and of the normal class (a sensitive or health field is never offered,
+ * though today's conditions on one keep running), and the facts the modules' ports declare; each only when the viewer
+ * can read it tenant-wide, through the one field-visibility point (`catalogueFor` / `canRead`). Tenant data: no-store.
+ */
+export async function conditionFieldsFor(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  entityType?: string,
+): Promise<ConditionField[]> {
+  const grants = await access.grants();
+  const entities = [...new Set(automation.triggers().map((t) => t.entityType))]
+    .filter((e) => entityType === undefined || e === entityType)
+    .sort();
+  const out: ConditionField[] = [];
+  for (const entity of entities) {
+    const port = automation.recordFacts(entity);
+    const facts = port ? await port.facts(tx) : [];
+    const catalogue = await catalogueFor(
+      tx,
+      access.catalogue,
+      entity,
+      facts.map((f) => f.field),
+    );
+    for (const f of facts) {
+      if (!catalogue.canRead(grants, f.field.id)) continue;
+      out.push({
+        id: f.field.id,
+        entityType: entity,
+        type: f.field.type,
+        label: f.field.label,
+        operators: operatorsFor(f.field.type, f.field.classification, f.presenceOnly === true),
+        optionsFrom: f.optionsFrom ?? null,
+      });
+    }
+    for (const d of await listFieldDefinitions(tx, entity)) {
+      if (d.status !== 'active' || d.classification !== 'normal' || (!d.filterable && !d.unique)) continue;
+      const id = catalogueId(d);
+      if (!catalogue.canRead(grants, id)) continue;
+      out.push({
+        id,
+        entityType: entity,
+        type: d.type,
+        label: d.label,
+        operators: operatorsFor(d.type, d.classification),
+        optionsFrom: d.type === 'choice' ? 'field_definition' : null,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * The ids of the conditions of a definition that name a field or fact THIS viewer cannot read (M16-08b): their run
+ * history line says `condition_hidden` instead of true or false, because a true or false on a field the viewer may not
+ * see tells them its value. Read through the one field-visibility point; a field that is gone or archived counts as
+ * not readable.
+ */
+export async function hiddenConditionIds(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  definition: unknown,
+  /** catalogues already built, by record type, so several definitions cost one catalogue each */
+  catalogues: Map<string, FieldCatalogue> = new Map(),
+): Promise<Set<string>> {
+  const hidden = new Set<string>();
+  const grants = await access.grants();
+  for (const raw of allStepsOf(definition)) {
+    const c = raw as Partial<ConditionStep> & { fact?: unknown; field?: unknown };
+    if (c.type !== 'condition' || typeof c.id !== 'string') continue;
+    let ref: string | undefined;
+    let entity: string | undefined;
+    if (c.kind === 'field' && typeof c.field === 'string') {
+      ref = c.field;
+      entity = parseFieldRef(c.field)?.entityType;
+    } else if (c.kind === 'fact' && typeof c.fact === 'string') {
+      ref = c.fact;
+      entity = c.fact.split('.')[0];
+    } else continue;
+    if (!entity) {
+      hidden.add(c.id);
+      continue;
+    }
+    let catalogue = catalogues.get(entity);
+    if (!catalogue) {
+      const port = automation.recordFacts(entity);
+      const facts = port ? await port.facts(tx) : [];
+      catalogue = await catalogueFor(
+        tx,
+        access.catalogue,
+        entity,
+        facts.map((f) => f.field),
+      );
+      catalogues.set(entity, catalogue);
+    }
+    if (!catalogue.canRead(grants, ref)) hidden.add(c.id);
+  }
+  return hidden;
+}
+
+/** The run reasons that are a condition's result: they tell whether the record matched. */
+const DECIDED_BY_CONDITION: readonly string[] = ['condition_false', 'setup_not_matched'];
+
+/**
+ * The runs whose `reason` must read `condition_hidden` for THIS viewer (M16-08b, point A): a reason that is a
+ * condition's result (`condition_false`, `setup_not_matched`) where at least one condition of the run's own Setup (its
+ * Setup conditions and its condition steps, judged on the version the run was pinned to) names a field or fact the
+ * viewer may not read. With `any` / `all` the result of one hidden condition can decide it, so one is enough. A run
+ * whose version cannot be read is hidden too. Fixed cost: one query for all the versions of the page and one field
+ * catalogue per record type, never a query per run. What a viewer may still know is that the run ended.
+ */
+export async function hiddenReasonRunIds(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  runs: readonly Pick<RunSummary, 'id' | 'workflowId' | 'workflowVersion' | 'setupId' | 'reason'>[],
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  const decided = runs.filter((r) => r.reason !== null && DECIDED_BY_CONDITION.includes(r.reason));
+  if (decided.length === 0) return out;
+  const key = (workflowId: string, version: number) => `${workflowId}:${version}`;
+  const pairs = [...new Map(decided.map((r) => [key(r.workflowId, r.workflowVersion), r])).values()];
+  const rows = await sql<{ workflow_id: string; version: number; definition: unknown }>`
+    select v.workflow_id, v.version, v.definition
+      from platform.workflow_version v
+      join unnest(${pairs.map((r) => r.workflowId)}::uuid[], ${pairs.map((r) => r.workflowVersion)}::int[])
+           as p(workflow_id, version)
+        on p.workflow_id = v.workflow_id and p.version = v.version`.execute(tx.db);
+  const definitions = new Map(rows.rows.map((r) => [key(r.workflow_id, r.version), r.definition]));
+  const catalogues = new Map<string, FieldCatalogue>();
+  const hiddenOf = new Map<string, Set<string>>();
+  for (const [k, definition] of definitions)
+    hiddenOf.set(k, await hiddenConditionIds(tx, access, automation, definition, catalogues));
+  for (const r of decided) {
+    const k = key(r.workflowId, r.workflowVersion);
+    const definition = definitions.get(k);
+    const hidden = hiddenOf.get(k);
+    const setup = definition === undefined ? null : setupOfRun(definition, r.setupId);
+    if (!hidden || !setup) {
+      out.add(r.id); // cannot tell which conditions took part: hide
+      continue;
+    }
+    const ids = [...setup.conditions, ...setup.steps].filter((x) => x.type === 'condition').map((x) => x.id);
+    if (ids.some((id) => id !== undefined && hidden.has(id))) out.add(r.id);
+  }
+  return out;
 }
