@@ -39,6 +39,9 @@ interface Bucket {
 export const DEFAULT_INVITES_PER_INVITER_PER_HOUR = 30;
 export const DEFAULT_INVITES_PER_TENANT_PER_HOUR = 100;
 const HOUR_MS = 3_600_000;
+/** M16-04: database reads of one website's tracking settings, and page views from one source address, per minute. */
+export const WEBSITE_PER_MINUTE = 6000;
+export const WEBSITE_PER_SOURCE_PER_MINUTE = 120;
 /** What a person or a partner may ask an endpoint to be sent, per minute (M12-14, PADR-050): for one endpoint and for one tenant. */
 export const WEBHOOK_ASKED_PER_MINUTE = {
   ping: { endpoint: 6, tenant: 20 },
@@ -259,6 +262,28 @@ export class RateLimiter {
       [`form:${formId}`, perFormPerMinute, true],
       [`form:${formId}:${sourceKey(source)}`, perSourcePerMinute],
     ]);
+  }
+
+  /**
+   * One request for a website's tracking settings from one source (M16-04; PADR-045, 101), IPv6 by /64. Checked after the key
+   * and the origin. A 429 only means no tracking on that page: forms and sign-in have buckets of their own.
+   */
+  websiteSource(websiteId: string, source: string): void {
+    this.#take([[`website:${websiteId}:${sourceKey(source)}`, WEBSITE_PER_SOURCE_PER_MINUTE]]);
+  }
+
+  /**
+   * Whether a website's settings may be read from the database now (M16-04): a guard for the database, never a refusal of a
+   * visitor (the route answers from what it holds). The bucket is pinned, so a flood of new sources cannot evict it.
+   */
+  websiteRead(websiteId: string): boolean {
+    try {
+      this.#take([[`website:${websiteId}`, WEBSITE_PER_MINUTE, true]]);
+      return true;
+    } catch (e) {
+      if (e instanceof ProblemError) return false;
+      throw e;
+    }
   }
 
   /**
