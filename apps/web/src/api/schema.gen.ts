@@ -8460,9 +8460,9 @@ export interface components {
             entity_type: string;
             /**
              * Format: uuid
-             * @description The record the run is about. Its id only.
+             * @description The record the run is about. Its id only. Null when the run's Setup holds a condition on a field or fact this viewer may not read: its state and steps would tell that record's value.
              */
-            entity_id: string;
+            entity_id: string | null;
             /** @enum {string} */
             state: "waiting" | "completed" | "exited" | "dropped" | "blocked";
             /** @description Why it ended or blocked, as a code. `condition_hidden` instead of `condition_false` or `setup_not_matched` when a condition of the run's Setup names a field or fact this viewer may not read. */
