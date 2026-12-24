@@ -62,3 +62,5 @@ POST /v1/roles/{id}/field-visibility added the required property `for_programs` 
 GET /v1/bookings added the optional property `new_bookings_held` to the response with the `200` status
 GET /v1/workflows/{id}/runs added the optional property `data/items/setup_id` to the response with the `200` status
 GET /v1/workflows/{id}/runs/{run_id} added the optional property `setup_id` to the response with the `200` status
+GET /v1/workflows/{id}/runs the response property `data/items/entity_id` became nullable for the status `200`
+GET /v1/workflows/{id}/runs/{run_id} the response property `entity_id` became nullable for the status `200`
