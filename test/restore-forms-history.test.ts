@@ -2,7 +2,7 @@
 // the move. Written from the task's criteria (docs/build/TASKS-M12.md, M12-05). Real PostgreSQL 18, the real export, move,
 // erasure and worker pools; no provider is called and none is configured. The rows are written straight into the tables, so
 // each case is exact. Synthetic data only; time from the TestClock.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,6 +77,9 @@ const GROUPS: Record<string, { table: string; key?: string; changed?: string[] }
   unmapped_answers: { table: 'inbound.unmapped_answer', changed: ['route_id'] },
   inquiry_first_touches: { table: 'inquiry.first_touch', key: 'inquiry_id' },
   inquiry_first_touch_identifiers: { table: 'inquiry.first_touch_identifier', key: 'inquiry_id' },
+  // M16-02 (format 7): the visit of a Lead, and the click ids and the result seed on the identifier row above
+  inquiry_touches: { table: 'inquiry.touch', key: 'inquiry_id' },
+  inquiry_touch_values: { table: 'inquiry.touch_value', key: 'inquiry_id' },
   inquiry_attendee_links: { table: 'inquiry.attendee_link' },
   inquiry_referrer_changes: { table: 'inquiry.referrer_change', changed: ['membership_id'] },
   inquiry_bulk_jobs: {
@@ -135,7 +138,7 @@ const insert = async (table: string, row: Record<string, unknown>): Promise<stri
 type Person = { contact: string; lead: string };
 
 /** a clinic with rows in every group; two of the answers and pairs carry a word that can be searched for */
-async function clinic(label: string) {
+async function clinic(label: string, withVisit = false) {
   const n = ++seq;
   const { tenantId, locationIds } = await makeTenant(t.db, `Forms ${label} ${n}`, 'AE');
   const loc = locationIds[0] as string;
@@ -197,7 +200,37 @@ async function clinic(label: string) {
       first_touch_at: at,
       captured_at: at,
     });
-    await bare('inquiry.first_touch_identifier', { inquiry_id: lead, meta_lead_id: `lead-of-${contact}` });
+    await bare('inquiry.first_touch_identifier', {
+      inquiry_id: lead,
+      meta_lead_id: `lead-of-${contact}`,
+      // M16-02 (only where the case is about the visit: the others do not need the new tables)
+      ...(withVisit
+        ? {
+            gclid: `gclid-of-${contact}`,
+            fbclid: `fbclid-of-${contact}`,
+            fbp: `fbp-of-${contact}`,
+            clicked_at: at,
+            result_seed: randomBytes(32).toString('hex'),
+          }
+        : {}),
+    });
+    for (const kind of withVisit ? ['first', 'latest'] : []) {
+      await bare('inquiry.touch', {
+        inquiry_id: lead,
+        kind,
+        visitor_id: `visitor-of-${contact}`,
+        page: `https://shop.example.com/page-of-${contact}`,
+        referrer: 'https://www.google.example.com/search',
+        touched_at: at,
+        captured_at: at,
+      });
+      await bare('inquiry.touch_value', {
+        inquiry_id: lead,
+        kind,
+        name: 'utm_campaign',
+        value: `value-of-${contact}`,
+      });
+    }
     return { contact, lead };
   };
   const [a, b, c] = [await person(), await person(), await person()];
@@ -512,7 +545,7 @@ const work = async (tenantId: string) =>
 // ==========================================================================================================================
 describe('a move', () => {
   it('every group is equal, also when the load stopped before each of them; changes that were running are ended and listed; nothing starts', async () => {
-    const c = await clinic('move');
+    const c = await clinic('move', true);
     const other = await clinic('bystander');
     const third = await everything(other.tenantId);
     await c.preview(); // looked at, never used: a screen's working state
@@ -522,6 +555,9 @@ describe('a move', () => {
     for (const e of NEW_ENTITIES)
       expect(manifest.files.find((f) => f.entity === e)?.rows, e).toBeGreaterThan(0);
     expect(manifest.files.find((f) => f.entity === 'inquiry_inactivity_previews')?.rows).toBe(2);
+    // M16-02: the visit of each of the three Leads (two touches, one value each), carried by the export
+    expect(manifest.files.find((f) => f.entity === 'inquiry_touches')?.rows).toBe(6);
+    expect(manifest.files.find((f) => f.entity === 'inquiry_touch_values')?.rows).toBe(6);
 
     await enter(c.tenantId);
     const to = await target();
@@ -545,6 +581,11 @@ describe('a move', () => {
       expect(now.length, g.table).toBe(then.length - unused);
       expect(then, g.table).toEqual(expect.arrayContaining(now));
     }
+    // the click ids and the seed came across with their Leads (the group comparison above holds every column)
+    expect(
+      await count('inquiry.first_touch_identifier', to, "gclid like 'gclid-of-%' and fbp like 'fbp-of-%'"),
+    ).toBe(3);
+    expect(await count('inquiry.first_touch_identifier', to, "result_seed ~ '^[0-9a-f]{64}$'")).toBe(3);
     // running in the export: ended, listed, and no work goes on with them
     expect(await count('inquiry.bulk_job', to, "state = 'running'")).toBe(0);
     expect(await count('inquiry.inactivity_change', to, "state = 'running'")).toBe(0);
@@ -964,12 +1005,21 @@ describe('a move', () => {
 
 describe('an erased person', () => {
   it('is not in the export, and is not loaded back when the erasure came after it: neither by id nor through the Lead', async () => {
-    const c = await clinic('erased');
+    const c = await clinic('erased', true);
     await erase(c, c.a.contact);
     await drain();
     const exportId = await takeExport(c);
     const manifest = await manifestOf(exportId);
-    const words = (p: Person) => [`answer-of-${p.contact}`, `lead-of-${p.contact}`];
+    const words = (p: Person) => [
+      `answer-of-${p.contact}`,
+      `lead-of-${p.contact}`,
+      // M16-02: the click ids and the visit of the Lead of an erased person
+      `gclid-of-${p.contact}`,
+      `fbclid-of-${p.contact}`,
+      `visitor-of-${p.contact}`,
+      `page-of-${p.contact}`,
+      `value-of-${p.contact}`,
+    ];
     const read = async (e: string) =>
       (await files.get(c.tenantId, await exportFileKey(files, c.tenantId, exportId, `${e}.jsonl`))).toString(
         'utf8',
@@ -994,10 +1044,11 @@ describe('an erased person', () => {
     expect(await count('inquiry.bulk_job_item', to)).toBe(0);
     expect(await count('inquiry.inactivity_preview_item', to)).toBe(0);
     expect(all).toContain(`lead-of-${c.c.contact}`);
+    for (const w of ['gclid', 'visitor', 'page', 'value']) expect(all).toContain(`${w}-of-${c.c.contact}`);
   });
 
   it('in place too: what the erasure removed after the export stays away', async () => {
-    const c = await clinic('erased in place');
+    const c = await clinic('erased in place', true);
     const exportId = await takeExport(c);
     await erase(c, c.a.contact);
     await drain();
@@ -1007,14 +1058,17 @@ describe('an erased person', () => {
     const all = JSON.stringify(await everything(c.tenantId));
     expect(all).not.toContain(`answer-of-${c.a.contact}`);
     expect(all).not.toContain(`lead-of-${c.a.contact}`);
+    for (const w of ['gclid', 'visitor', 'page', 'value'])
+      expect(all).not.toContain(`${w}-of-${c.a.contact}`);
     expect(all).toContain(`answer-of-${c.b.contact}`);
+    expect(all).toContain(`gclid-of-${c.b.contact}`);
     expect(await count('contact.merge_request', c.tenantId)).toBe(0);
   });
 });
 
 describe('a restore in place', () => {
   it('brings lost rows back on their own routes with their own people, changes nothing the second time, and never replaces a live proposal', async () => {
-    const c = await clinic('place');
+    const c = await clinic('place', true);
     const before = await everything(c.tenantId);
     const exportId = await takeExport(c);
     await lose(c.tenantId, [...TABLES, 'inbound.inbox']);
@@ -1099,4 +1153,67 @@ describe('an export older than format 4', () => {
     // the stage change is the record: it comes without the change that made it
     expect(await count('inquiry.stage_change', to, 'inactivity_change_id is null')).toBe(1);
   });
+});
+
+describe('an export of format 6 (before the visit of a Lead)', () => {
+  it('still loads: the Leads stand without click ids, visit and seed, the report names what it does not hold, and nothing is published', async () => {
+    const c = await clinic('six', true);
+    const exportId = await takeExport(c);
+    const NEW_COLUMNS = ['gclid', 'gbraid', 'wbraid', 'fbclid', 'fbc', 'fbp', 'clicked_at', 'result_seed'];
+    const NEW_ENTITIES_7 = ['inquiry_touches', 'inquiry_touch_values'];
+    const m = await manifestOf(exportId);
+    m.format_version = 6;
+    m.files = m.files.filter((f) => !NEW_ENTITIES_7.includes(f.entity));
+    // the identifier file as format 6 wrote it: without the new columns (and so with another size and checksum)
+    const idKey = await exportFileKey(files, c.tenantId, exportId, 'inquiry_first_touch_identifiers.jsonl');
+    const lines = (await files.get(c.tenantId, idKey)).toString('utf8').split('\n').filter(Boolean);
+    expect(lines.join(), 'the export of today carries the click ids').toContain('gclid-of-');
+    const old = Buffer.from(
+      `${lines
+        .map((l) => {
+          const row = JSON.parse(l) as Record<string, unknown>;
+          for (const k of NEW_COLUMNS) delete row[k];
+          return JSON.stringify(row);
+        })
+        .join('\n')}\n`,
+    );
+    await files.delete(c.tenantId, idKey);
+    await files.put(c.tenantId, idKey, old);
+    const entry = m.files.find((f) => f.entity === 'inquiry_first_touch_identifiers');
+    if (!entry) throw new Error('no identifier file in the export');
+    entry.bytes = old.length;
+    entry.sha256 = createHash('sha256').update(old).digest('hex');
+    const key = await exportFileKey(files, c.tenantId, exportId, 'manifest.json');
+    await files.delete(c.tenantId, key);
+    await files.put(c.tenantId, key, Buffer.from(JSON.stringify(m)));
+    await root.query('update platform.tenant_export set manifest = $2::jsonb where id = $1', [
+      exportId,
+      JSON.stringify(m),
+    ]);
+    await enter(c.tenantId);
+    const to = await target();
+    const report = await move(c, exportId, to);
+    expect(report.marked).toBe(true);
+    expect(report.notInExport).toEqual(expect.arrayContaining(NEW_ENTITIES_7));
+    expect(report.notInExport).not.toContain('inquiry_first_touch_identifiers');
+    expect(await count('inquiry.inquiry', to)).toBe(3);
+    expect(await count('inquiry.first_touch_identifier', to, "meta_lead_id like 'lead-of-%'")).toBe(3);
+    expect(
+      await count('inquiry.first_touch_identifier', to, NEW_COLUMNS.map((k) => `${k} is null`).join(' and ')),
+    ).toBe(3);
+    expect(await count('inquiry.touch', to)).toBe(0);
+    expect(await count('inquiry.touch_value', to)).toBe(0);
+    expect(await count('platform.business_event', to)).toBe(0);
+    // the one item every restore arms is the clean-up of old run history (src/app/tenant-export.ts, 'workflow_history'): no
+    // automation run, no message and no other workflow or messaging work may start
+    expect(
+      await count(
+        'platform.work_item',
+        to,
+        "(kind like 'workflow%' or kind like 'messaging%') and kind <> 'workflow.history_prune'",
+      ),
+    ).toBe(0);
+    expect(await count('platform.workflow_run', to)).toBe(0);
+    expect(await count('inbound.message_outbox', to)).toBe(0);
+  }, 120_000);
 });

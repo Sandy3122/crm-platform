@@ -395,7 +395,10 @@ describe('setup and creation', () => {
 describe('attribution is written once', () => {
   it('the application role cannot update or delete a first touch, nor write a second one', async () => {
     const p = await person(A, 'Write Once Tester');
-    const i = await inquiry(A, p.id, { sourceCategory: 'website' });
+    const i = await inquiry(A, p.id, {
+      sourceCategory: 'website',
+      identifiers: { ctwaClid: 'ARAkWriteOnceClid01', metaLeadId: 'lead55500123' },
+    });
     expect(
       await pgCode(
         q(A, sql`update inquiry.first_touch set source_category = 'phone' where inquiry_id = ${i.id}`),
@@ -414,9 +417,42 @@ describe('attribution is written once', () => {
     // identifiers are erasable (delete) but never rewritten; history rows are append-only
     expect(
       await pgCode(
-        q(A, sql`update inquiry.first_touch_identifier set ctwa_clid = 'x' where inquiry_id = ${i.id}`),
+        q(A, sql`update inquiry.first_touch_identifier set meta_lead_id = 'x' where inquiry_id = ${i.id}`),
       ),
     ).toBe('42501');
+    // M16-02: the WhatsApp click id is a click id like the others: another value stays refused, emptying it is allowed
+    const clid = () =>
+      q<{ ctwa_clid: string | null }>(
+        A,
+        sql`select ctwa_clid from inquiry.first_touch_identifier where inquiry_id = ${i.id}`,
+      );
+    expect(await clid()).toEqual([{ ctwa_clid: 'ARAkWriteOnceClid01' }]);
+    expect(
+      await pgCode(
+        q(A, sql`update inquiry.first_touch_identifier set ctwa_clid = 'x' where inquiry_id = ${i.id}`),
+      ),
+    ).not.toBe('ok');
+    expect(await clid()).toEqual([{ ctwa_clid: 'ARAkWriteOnceClid01' }]);
+    expect(
+      await pgCode(
+        q(A, sql`update inquiry.first_touch_identifier set ctwa_clid = null where inquiry_id = ${i.id}`),
+      ),
+    ).toBe('ok');
+    expect(await clid()).toEqual([{ ctwa_clid: null }]);
+    expect(
+      await pgCode(
+        q(A, sql`update inquiry.first_touch_identifier set ctwa_clid = 'y' where inquiry_id = ${i.id}`),
+      ),
+    ).not.toBe('ok'); // an empty place is not filled either
+    expect(await clid()).toEqual([{ ctwa_clid: null }]);
+    expect(
+      (
+        await q<{ meta_lead_id: string }>(
+          A,
+          sql`select meta_lead_id from inquiry.first_touch_identifier where inquiry_id = ${i.id}`,
+        )
+      )[0]?.meta_lead_id,
+    ).toBe('lead55500123');
     expect(
       await pgCode(
         q(A, sql`update inquiry.stage_change set changed_at = changed_at where inquiry_id = ${i.id}`),
@@ -921,6 +957,13 @@ describe('isolation', () => {
       const i = await inquiry(tenant, p.id, {
         sourceCategory: 'meta_ads',
         identifiers: { ctwaClid: `ARAkIso${tag}` },
+        // M16-02: a lead with a visit, so the two visit tables hold rows too
+        visit: {
+          visitorId: `v_iso_${tag}`,
+          first: { page: `https://example.com/iso-${tag}`, values: { utm_source: `iso${tag}` } },
+          latest: { values: { utm_source: `iso${tag}` } },
+          clickIds: { gclid: `GclidIso${tag}` },
+        },
       });
       await run(tenant, (c) => setReferrer(c, i.id, { referrerId: r.id }));
       const contactedId = await stage(tenant, 'contacted');
@@ -966,6 +1009,8 @@ describe('isolation', () => {
         'inquiry',
         'first_touch',
         'first_touch_identifier',
+        'touch',
+        'touch_value',
         'stage_change',
         'referrer_change',
         'attendee_link',

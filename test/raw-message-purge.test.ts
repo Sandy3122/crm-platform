@@ -339,9 +339,12 @@ describe('the 30-day clearing of raw WhatsApp messages', () => {
     expect(await isRaw(old)).toBe(false);
   });
 
-  it('no other kind can be let into a moved-out clinic: the composed runtime has one that may, every other refuses the flag', async () => {
+  it('no other kind can be let into a moved-out clinic: the composed runtime has two that may (raw messages, click ids), every other refuses the flag', async () => {
     const all = composeRuntime(t.db, clock).registry;
-    const others = all.all().filter((k) => k.name !== RAW_MESSAGE_PURGE_KIND);
+    // M16-02: the click-id deletion is the second kind that may run in a moved-out clinic (test/click-id-purge.test.ts)
+    const others = all
+      .all()
+      .filter((k) => k.name !== RAW_MESSAGE_PURGE_KIND && k.name !== 'inquiry.purge_click_ids');
     expect(others.map((k) => k.name)).toContain('messaging.send');
     const a = await tenant('flag');
     for (const k of others)

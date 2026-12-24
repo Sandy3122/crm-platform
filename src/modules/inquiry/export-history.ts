@@ -1,5 +1,6 @@
 // The history around a Lead in the tenant export and its restore (M12-05; PADR-029, 030): where it came from, its links to
-// visits, its referrer changes, and what bulk and inactivity changes did.
+// visits, its referrer changes, and what bulk and inactivity changes did. M16-02 (format 7): the website visit that made the
+// Lead (its touches and URL values) and the click ids and result seed on its identifier row.
 //
 // Bulk and inactivity changes are history only. One that was still running in the export is stored as cancelled and listed: a
 // load queues no work item, so nothing would ever go on with it, and no Lead changes its stage. A preview goes out only when a
@@ -19,6 +20,10 @@ import {
 } from '../../platform/restore/index.ts';
 
 const BY_INQUIRY = [{ column: 'inquiry_id', type: 'uuid' }] as const;
+/** the row's Lead belongs to a person who is not erased (`alias` the row: `t` in the export, `r` in the load) */
+const NOT_ERASED = (alias: 't' | 'r') => sql<boolean>`exists (
+  select 1 from inquiry.inquiry i join contact.contact c on c.tenant_id = i.tenant_id and c.id = i.contact_id
+   where i.id = ${sql.ref(`${alias}.inquiry_id`)} and c.status <> 'erased')`;
 
 export const inquiryHistorySources: readonly ExportSource[] = [
   tableSource({
@@ -43,11 +48,40 @@ export const inquiryHistorySources: readonly ExportSource[] = [
   tableSource({
     entity: 'inquiry_first_touch_identifiers',
     table: 'inquiry.first_touch_identifier',
-    columns: ['inquiry_id', 'ctwa_clid', 'meta_lead_id', 'wa_source_url', 'wa_headline', 'raw_source_value'],
+    columns: [
+      'inquiry_id',
+      'ctwa_clid',
+      'meta_lead_id',
+      'wa_source_url',
+      'wa_headline',
+      'raw_source_value',
+      // M16-02 (format 7): the click ids of the visit, the click time and the result seed; an older export loads them as null
+      'gclid',
+      'gbraid',
+      'wbraid',
+      'fbclid',
+      'fbc',
+      'fbp',
+      'clicked_at',
+      'result_seed',
+    ],
     key: BY_INQUIRY,
-    where: sql<boolean>`exists (
-      select 1 from inquiry.inquiry i join contact.contact c on c.tenant_id = i.tenant_id and c.id = i.contact_id
-       where i.id = t.inquiry_id and c.status <> 'erased')`,
+    where: NOT_ERASED('t'),
+  }),
+  // M16-02 (format 7): the visit of a Lead. Pages and referrers have no query; erased people's are left out like their ids
+  tableSource({
+    entity: 'inquiry_touches',
+    table: 'inquiry.touch',
+    columns: ['inquiry_id', 'kind', 'visitor_id', 'page', 'referrer', 'touched_at', 'captured_at'],
+    key: [...BY_INQUIRY, { column: 'kind', type: 'text' }],
+    where: NOT_ERASED('t'),
+  }),
+  tableSource({
+    entity: 'inquiry_touch_values',
+    table: 'inquiry.touch_value',
+    columns: ['inquiry_id', 'kind', 'name', 'value'],
+    key: [...BY_INQUIRY, { column: 'kind', type: 'text' }, { column: 'name', type: 'text' }],
+    where: NOT_ERASED('t'),
   }),
   tableSource({
     entity: 'inquiry_attendee_links',
@@ -261,9 +295,20 @@ export const inquiryHistorySinks: readonly RestoreSink[] = [
   tableSink(src('inquiry_first_touch_identifiers'), {
     stage: 5,
     erasedVia: LEAD_PERSON,
-    where: sql<boolean>`exists (
-      select 1 from inquiry.inquiry i join contact.contact c on c.tenant_id = i.tenant_id and c.id = i.contact_id
-       where i.id = r.inquiry_id and c.status <> 'erased')`,
+    where: NOT_ERASED('r'),
+  }),
+  // M16-02: a touch with its Lead, its values after it (stage 6: they name the touch); nothing here starts or sends anything
+  tableSink(src('inquiry_touches'), {
+    stage: 5,
+    requires: [LEAD],
+    erasedVia: LEAD_PERSON,
+    where: NOT_ERASED('r'),
+  }),
+  tableSink(src('inquiry_touch_values'), {
+    stage: 6,
+    erasedVia: LEAD_PERSON,
+    where: sql<boolean>`${NOT_ERASED('r')} and exists (
+      select 1 from inquiry.touch x where x.inquiry_id = r.inquiry_id and x.kind = r.kind)`,
   }),
   // a visit that is linked to another Lead here keeps that link
   tableSink(src('inquiry_attendee_links'), {

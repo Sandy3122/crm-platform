@@ -69,7 +69,9 @@
 // 80 does not have, so leads, WhatsApp messages and the Unite poll would fail (42703) on 80.
 // M12-06d: both move to 82. Saving a WhatsApp or Meta connection reads platform.tenant.state and the work item as crm_connector, which
 // has no right to on schema 81, so every connect and every new Page token would fail (42501) on 81.
-export const SUPPORTED_SCHEMA = { min: 82, latest: 82 } as const;
+// M16-02: both move to 83. Every new Lead writes inquiry.first_touch_identifier.result_seed and a Lead with a visit inquiry.touch,
+// which schema 82 does not have, so every new Lead would fail (42703) on 82.
+export const SUPPORTED_SCHEMA = { min: 83, latest: 83 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

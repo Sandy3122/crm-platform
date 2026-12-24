@@ -19,6 +19,18 @@ export {
   startBulkStage,
 } from './bulk.ts';
 export { type BulkKindDeps, bulkStageKind } from './bulk-kinds.ts';
+// M16-02: the 90-day deletion of click ids
+export {
+  CLICK_ID_PURGE_BATCH,
+  CLICK_ID_PURGE_KIND,
+  CLICK_ID_PURGE_SOON_MS,
+  CLICK_ID_RETENTION_DAYS,
+  type ClickIdPurgeAlert,
+  clickIdPurgeAlert,
+  clickIdPurgeKind,
+  ensureClickIdPurge,
+  purgeClickIds,
+} from './click-id-purge.ts';
 export {
   type AttendeeLinkMethod,
   type CreateInquiryInput,
@@ -103,3 +115,5 @@ export {
   rebuildInquirySearchBatch,
 } from './search-rebuild.ts';
 export { listLostReasons, listSources, listStages } from './settings.ts';
+// M16-02: the visit a Lead is created with
+export { VISIT_CLICK_IDS, type VisitClickId, type VisitInput, type VisitTouchInput } from './visit.ts';
