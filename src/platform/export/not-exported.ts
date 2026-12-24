@@ -184,6 +184,17 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     what: 'treatment invoices read from the connected system, referral month closes and corrections',
     tables: ['platform.invoice', 'platform.referral_close', 'platform.referral_adjustment'],
   },
+  {
+    since: 8,
+    code: 'automation_setups',
+    what: 'which Setup of an automation each run belonged to, and which Setups after it had still to start',
+    tables: [],
+    columns: [
+      'platform.workflow_run.setup_id',
+      'platform.workflow_run.next_setup_id',
+      'platform.workflow_run.setup_checked_at',
+    ],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */

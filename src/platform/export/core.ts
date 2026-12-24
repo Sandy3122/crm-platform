@@ -39,10 +39,13 @@ export const EXPORT_PERMISSIONS: readonly string[] = [
   'conversations.view',
 ];
 export const EXPORT_FORMAT = 'crm-tenant-export';
-/** 2 (M12-03), 3 (M12-04), 4 (M12-05), 5 (M12-06a) and 6 (M12-06b): more entity types than the one before. The files themselves did not change. */
-export const EXPORT_FORMAT_VERSION = 6;
+/**
+ * 2 (M12-03), 3 (M12-04), 4 (M12-05), 5 (M12-06a) and 6 (M12-06b): more entity types than the one before. The files themselves
+ * did not change. 8 (M16-08a2): the runs carry their Setup (7 is M16-02's, which joins this list when that branch is merged).
+ */
+export const EXPORT_FORMAT_VERSION = 8;
 /** what a restore reads; it reports the entity types an older export does not hold */
-export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3, 4, 5, 6];
+export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3, 4, 5, 6, 8];
 export const MANIFEST_NAME = 'manifest.json';
 /** the files helper prefix of one export, all its runs (the tenant is the helper's own argument) */
 export const exportPrefix = (exportId: string): string => `exports/${exportId}/`;
