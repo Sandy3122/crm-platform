@@ -291,6 +291,8 @@ async function fill(
   );
   const task = await one('select id from task.task where tenant_id = $1 order by id');
   const stage = await one('select id from inquiry.stage where tenant_id = $1 order by position');
+  // M16-09: one stage of each clinic counts as qualified, so GET /v1/reports/campaigns/qualified-stages names a record of the clinic
+  await root.query('update inquiry.stage set counts_as_qualified = true where id = $1', [stage]);
   const booking = await one('select id from platform.booking where tenant_id = $1 order by id');
   const service = await one(
     'select service_id from platform.booking_service_eligibility where tenant_id = $1',

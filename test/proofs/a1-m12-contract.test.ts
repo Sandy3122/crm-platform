@@ -197,6 +197,8 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
         'revenue-by-source',
         'lifetime-value',
         'breakdown/inquiries',
+        'campaigns',
+        'campaigns/groups',
       ].map((r) => [`/v1/reports/${r}`, [M7, `path: '/v1/reports/${r}'`]]),
     ),
     // no case elsewhere: compared below, in this file
