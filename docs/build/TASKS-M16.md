@@ -494,7 +494,7 @@ Part 2 built 2026-12-24 (tests: `test/workflow-setups-reminders.test.ts`, `remin
 business was closed is never sent late at the opening, also when a later Setup starts there; the operator's check list names each later Setup that goes on and each one that will not start; the run list and the reports count runs per Setup.
 Follow-up, not part of this task: resuming a **paused** automation can still send an overdue reminder, up to the start of the visit (so with one Setup too). Recommended: do not send it late, show staff the missed ones.
 Known gaps, all low, accepted for part 2 (independent review, 2026-12-24), to close with part 3: for a visit that the first quiet poll finds after the opening, a Setup that is no reminder does not start and only the audit log says so (staff should get one Task per automation); the "call now" list can name
-a later Setup whose conditions would have been false; the operator tool can say "the administrators have a Task" after a first try that was undone; the mark of a passed reminder is safe only while a run always goes on from its wait step (`engine.ts`), so no code may leave a run on a send step.
+a later Setup whose conditions would have been false; the operator tool can say "the administrators have a Task" after a first try that was undone; the mark of a passed reminder is safe only while a run always goes on from its wait step (`engine.ts`), so no code may leave a run on a send step; the log lines of the operator tools name the tenant `platform` instead of the business.
 Isolation cases: the changed table in the A1 catalogue test.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
