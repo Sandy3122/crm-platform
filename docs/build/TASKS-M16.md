@@ -678,6 +678,8 @@ Steps: (1) read Google's facts again; (2) sign-in with the `datamanager` scope o
 - [ ] A forged, reused or other business's sign-in answer connects nothing.
 - [ ] No code or token is in an address we keep, a log or an API answer.
 - [ ] Expired or removed access shows "Reconnect".
+Part 1 built 2026-12-24 (branch `m16-14a1b-google-sign-in-client`): the client only (`src/platform/adresults/google-oauth.ts`: sign-in address with state and PKCE, exchange with a check of the granted scope, refresh), two optional platform settings and a local fake; `test/google-oauth-client.test.ts`, 15 tests. No request went to Google. No storage, no route, no screen, so no box is ticked.
+There is no revoke call on purpose: it would end the access of every business connected with the same Google person. Part 2 (after the connection storage) adds the return address, which also refuses a suspended, restoring or moving business, the state table, the cookie and the card.
 Isolation cases: the sign-in belongs to the business that started it; another tenant's connection answers 404.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
