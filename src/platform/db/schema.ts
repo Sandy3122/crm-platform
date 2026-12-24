@@ -337,6 +337,8 @@ export interface ErasureFingerprintTable {
   key_version: number;
   ledger_id: string;
   created_at: Timestamp;
+  /** M12-02f: the tenant whose key made it; empty = this tenant's own */
+  key_owner: ColumnType<string | null, string | null | undefined, never>;
 }
 
 export interface IdentityTable {

@@ -249,6 +249,18 @@ export async function erasedProblem(tx: TenantTx, clock: Clock, id: string): Pro
     : new ProblemError('not_found');
 }
 
+/**
+ * The answer for an id without a Contact row. A move copies the erasures but no row of an erased person (M12-02f), so the id answers
+ * as it did in the old clinic, but only to who may see every Contact: the ledger knows no Location and no treating relationship.
+ */
+export const absentProblem = async (
+  tx: TenantTx,
+  clock: Clock,
+  grants: Grants,
+  id: string,
+): Promise<ProblemError> =>
+  grants.has('contacts.view') ? erasedProblem(tx, clock, id) : new ProblemError('not_found');
+
 /** What a write to a Contact that is merged (409) or erased (410, then 404) answers; undefined for an active one. */
 export async function inactiveProblem(
   tx: TenantTx,

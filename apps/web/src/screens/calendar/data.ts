@@ -119,6 +119,8 @@ export function useClosures(locationId: string | null) {
  * Next) but ONLY for the same Location: another Location's bookings are never shown under this one. The grid places
  * each booking by its own date, so rows of another range do not land on the wrong day. The list is read again every
  * minute while the tab is visible (TanStack pauses it in a hidden tab), so a booking made at the front desk appears.
+ *
+ * `newHeld`: the API says that new bookings of this Location's outside system may be missing.
  */
 export function useBookings(opts: {
   locationId: string | null;
@@ -141,9 +143,10 @@ export function useBookings(opts: {
       const before = previousQuery?.queryKey[2] as { locationId?: string | null } | undefined;
       return before?.locationId === locationId ? keepPreviousData(previous) : undefined;
     },
-    queryFn: () =>
-      allPages<Booking>(async (cursor) =>
-        unwrap(
+    queryFn: async () => {
+      let newHeld = false;
+      const rows = await allPages<Booking>(async (cursor) => {
+        const page = await unwrap(
           await api().GET('/v1/bookings', {
             params: {
               query: {
@@ -157,8 +160,12 @@ export function useBookings(opts: {
               },
             },
           }),
-        ),
-      ),
+        );
+        if (page.new_bookings_held) newHeld = true;
+        return page;
+      });
+      return { ...rows, newHeld };
+    },
   });
 }
 

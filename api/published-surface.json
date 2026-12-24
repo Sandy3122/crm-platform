@@ -205,7 +205,7 @@
     "90b8717f5a3da3e1 BookingCancel",
     "b476e58043203c8d BookingCreate",
     "696a150a4f87ff7d BookingDetail",
-    "2a115dcea9e047c3 BookingPage",
+    "c6c932a052f54f48 BookingPage",
     "04e6411c0f347fca BookingReschedule",
     "20f5871e5c04ced5 BookingService",
     "7f9b6d65592133b1 BookingServiceCreate",
@@ -381,6 +381,7 @@
     "14d29fc01b7c1f71",
     "2ec31cddab8a5770",
     "95da2f168d71ca2d",
+    "eb05d77b388e95c8",
     "ef8fca2d598ceb18"
   ]
 }

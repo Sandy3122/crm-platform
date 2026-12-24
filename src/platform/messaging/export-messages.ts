@@ -14,6 +14,33 @@ import { RECIPIENT_ERASED } from './send.ts';
 /** The error code of an attempt that was still waiting in the export: it was not sent, and nothing sends it any more. */
 export const RESTORED_UNSENT = 'restored_unsent';
 
+/**
+ * The numbers erased people had alone and no Contact uses, each with the time of its last erasure. It names no column of the exported row, so
+ * PostgreSQL works it out once for a page: compared row by row, the time grew with the rows times the erasures. `offset 0` keeps the look-up
+ * of each id apart, by its key: joined, or with `kind = 'phone'`, a database without statistics read all points for every erasure. So
+ * e-mail addresses are in the list too, and match no key. A Contact's phone is always `+` and digits (check of contact.contact_point), a
+ * WhatsApp key the same without the `+`.
+ */
+const ERASED_NUMBERS = sql`(select jsonb_object_agg(g.value, g.erased_at) from (
+  select p.value, max(e.erased_at) as erased_at
+    from platform.erasure_ledger e
+   cross join lateral unnest(e.related_ids) as r(id)
+   cross join lateral (
+     select cp.value from contact.contact_point cp
+      where cp.id = r.id
+        and not exists (select 1 from contact.contact_point_link l where l.contact_point_id = r.id)
+     offset 0) p
+   where e.entity_type = 'contact'
+   group by p.value) g)`;
+
+/**
+ * M12-02f: not the number of an erased person whose deletion job has not run yet. The erasure ends in its request, but these two tables are
+ * keyed by the number and are emptied by that job, which waits in maintenance and in an offboarding. Left out is what the job
+ * will delete: rows from before the erasure, of a number that was the person's alone and that no Contact uses again.
+ */
+const notErased = (since: string) => sql<boolean>`coalesce(${sql.ref(`t.${since}`)} > (${ERASED_NUMBERS}
+  ->> ('+' || ltrim(t.contact_wa_id, '+')))::timestamptz, true)`;
+
 export const messageExportSources: readonly ExportSource[] = [
   tableSource({
     entity: 'whatsapp_conversations',
@@ -35,11 +62,13 @@ export const messageExportSources: readonly ExportSource[] = [
       'created_at',
       'updated_at',
     ],
+    where: notErased('created_at'),
   }),
   tableSource({
     entity: 'whatsapp_consents',
     table: 'inbound.whatsapp_consent',
     columns: ['id', 'connection_id', 'contact_wa_id', 'category', 'granted', 'evidence', 'recorded_at'],
+    where: notErased('recorded_at'),
   }),
   tableSource({
     entity: 'contact_time_preferences',

@@ -2,6 +2,10 @@
 
 What has changed for partners, newest first. A change of wording is not listed.
 
+## 2026-12-24
+
+- `GET /v1/bookings` with a `location_id` may send `new_bookings_held` (always `true` when it is there): new bookings from that Location's outside system may be missing here. Check that system before you offer a time.
+
 ## 2026-12-23
 
 - `shared` on a phone or e-mail of a `Contact` counts only the other Contacts you may see. A Contact on hold, or at a Location outside your role, no longer makes it `true`.

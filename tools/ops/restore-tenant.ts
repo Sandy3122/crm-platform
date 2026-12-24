@@ -254,6 +254,12 @@ const HINTS: Readonly<Record<string, string>> = {
     'This clinic or the old clinic erased people, and the key that recognises their numbers is not set here. Run the command with the settings of the API.',
   fingerprint_key_wrong:
     'This clinic or the old clinic erased people, and the key set here is not proven to be the one that recognises their numbers. Use the key of the API. If it is the same key, somebody was erased before release M12-04: ask a developer.',
+  source_erased_during_move:
+    'Somebody was erased in the old clinic after their records were loaded here. The records of a person who must be gone stand in this tenant, and running the move again cannot take them out: it is refused every time. This tenant is never opened.',
+  erasures_not_copied:
+    'The old clinic erased somebody this tenant does not know yet, so they could come back as a patient. Run the same move again: it copies the erasures.',
+  erasure_unfinished:
+    'Somebody was erased in the old clinic, and the job that deletes the rest of their data has not finished. It waits while the clinic is in maintenance, and after a move it would never run. First look at the job (runbook, 1a). If it failed for good, ask a developer. If it waits: open the old clinic (end-maintenance; the messages and reminders that waited go out), wait until the job is done, start maintenance again, and make a new export with export-for-move.',
   export_too_large: `This export has more than ${maxRows ?? RESTORE_MAX_ROWS} rows, or its files more than ${maxMb ?? RESTORE_MAX_BYTES / 1_000_000} MB. The command holds all of it in memory. Nothing was read or changed. Use a host with enough memory (about 3 GB per million rows, and 5 GB per 1,000 MB), give it to Node and raise the limit: NODE_OPTIONS=--max-old-space-size=<MB> ... --max-rows <n> --max-mb <n>. A single file above about 530 MB cannot be loaded at all: ask a developer.`,
   messages_waiting:
     'The clinic had messages or leads that were not processed yet when the export was made (or this export did not count them). They are not in it, and one may be a STOP. Run the command without --confirm to see how many. Better: let the old clinic process them and make a new export. Or add --accept-waiting-left-behind. If this move already began and stopped, the old clinic is closed: run the same command again with --accept-waiting-left-behind.',
@@ -319,7 +325,7 @@ async function printMarks(): Promise<void> {
 }
 
 /** After a move stopped: whether the old clinic is already closed, and the two ways out. */
-async function printClosed(): Promise<void> {
+async function printClosed(giveUp: boolean): Promise<void> {
   const from = await moveMarkOf(db, args.from as string);
   const to = await moveMarkOf(db, args.to as string);
   const sealed = to?.movedTo === args.from;
@@ -335,6 +341,14 @@ async function printClosed(): Promise<void> {
     );
     return;
   }
+  if (giveUp) {
+    console.error(
+      'The old clinic is CLOSED: it is marked as moved out. One way out: give this move up with\n' +
+        `  npm run ops:restore-tenant -- cancel-move --from ${args.from} --to ${args.to} --operator ${args.operator} --ticket ${args.ticket} --confirm\n` +
+        'then make a new tenant, put it in maintenance, and move into that one. The same export can be used: the erased person stays out.',
+    );
+    return;
+  }
   console.error(
     'The old clinic is now CLOSED: it is marked as moved out, cannot be reopened, and its reminders for coming visits are ended or held.\n' +
       'Two ways out: (1) fix the cause and run the same move again until it says Done; or (2) give up the move with\n' +
@@ -346,7 +360,7 @@ async function printClosed(): Promise<void> {
 /** Why an export for a move waits, failed, or must be made again. */
 const EXPORT_CODES: Readonly<Record<string, string>> = {
   work_in_flight:
-    'a worker still holds work of the clinic; it is looked at again every minute (after a worker died, for about 20 minutes; an ordinary export, up to 45 minutes)',
+    'a worker still holds work of the clinic; it is looked at again every minute (after a worker died: usually about 20 minutes, at most about half an hour; an ordinary export, up to 45 minutes)',
   restore_unfinished: 'a restore into this clinic has not finished; it is looked at again every minute',
   changed_meanwhile: 'the clinic changed while the export was written, so it does not hold everything',
   restored_meanwhile: 'something was restored into the clinic after the export was asked for',
@@ -643,6 +657,7 @@ try {
     console.error(`Failed (${e instanceof Error ? e.constructor.name : 'unknown'}).`);
     process.exitCode = 1;
   }
+  const late = e instanceof RestoreRefused && e.code === 'source_erased_during_move';
   // a second failure (the database is gone) must not hide the first
   try {
     if (e instanceof RestoreRefused && e.code === 'entries_left_behind')
@@ -653,7 +668,7 @@ try {
           )
         : entryLines(await db.withTenant(args.to as string, entriesHeld), 'the new tenant'))
         console.error(line);
-    if (command === 'move') await printClosed();
+    if (command === 'move') await printClosed(late);
     if (command === 'cancel-move') await printMarks();
     if (e instanceof RestoreRefused && ['restore_unfinished', 'run_not_found'].includes(e.code))
       for (const u of await unfinishedRestores(db, args.tenant as string))
@@ -661,7 +676,7 @@ try {
   } catch {
     console.error('The state of the two tenants could not be read. Check it before you do anything else.');
   }
-  if (actor.confirm && ['restore', 'move'].includes(command))
+  if (actor.confirm && !late && ['restore', 'move'].includes(command))
     console.error(
       'Rows may already be loaded, and restored bookings get no reminders until set-up-reminders was run. Fix the cause and run it again.',
     );

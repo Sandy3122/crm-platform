@@ -99,6 +99,8 @@ let files: Files;
 let dir: string;
 const clock = new TestClock('2026-12-22T09:00:00Z');
 const keys: IdentityKeys = testKeys();
+/** a move of a clinic that erased somebody needs the key of those erasures (M12-02f) */
+const ERASURE_KEYS = fingerprintKeys(randomBytes(32));
 const runtime = buildRuntime(clock);
 const registry = runtime.registry;
 const catalogue = registerConversationPermissions(platformPermissions());
@@ -113,7 +115,7 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'crm-restore-test-'));
   files = createFiles({ dir, encryptionKey: randomBytes(32) });
   registry.register(contactErasureKind(t.db)); // eraseContact queues its follow-up as work
-  registerTenantExport(registry, { db: t.db, clock, files });
+  registerTenantExport(registry, { db: t.db, clock, files, fingerprintKeys: ERASURE_KEYS });
   // M11-13: the kinds the restore's derived-data rebuilds queue (the restore checks them before it writes)
   registerRestoreRebuildKinds(registry);
 }, 90_000);
@@ -365,9 +367,7 @@ const ALL = new Grants(
   ].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
 );
 const erase = (tenantId: string, contactId: string) =>
-  t.db.withTenant(tenantId, (tx) =>
-    eraseContact(ctxOf(tx), contactId, { keys: fingerprintKeys(randomBytes(32)), grants: ALL }),
-  );
+  t.db.withTenant(tenantId, (tx) => eraseContact(ctxOf(tx), contactId, { keys: ERASURE_KEYS, grants: ALL }));
 
 async function refusedWith(p: Promise<unknown>): Promise<string> {
   try {

@@ -18,6 +18,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { assertSchedulingOwns } from '../../platform/booking/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
+import type { TenantTx } from '../../platform/db/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
@@ -282,11 +283,23 @@ class Stale extends Error {
 export function registerSchedulingRoutes(
   app: FastifyInstance,
   pipeline: Pipeline,
-  deps: { clock: Clock; registry: WorkRegistry; permissions: PermissionCatalogue; bus: EventBus },
+  deps: {
+    clock: Clock;
+    registry: WorkRegistry;
+    permissions: PermissionCatalogue;
+    bus: EventBus;
+    /** do new bookings from an outside system wait in this tenant? The list of bookings says so */
+    newBookingsHeld?: (tx: TenantTx) => Promise<boolean>;
+  },
 ): void {
   const { clock, registry } = deps;
   registerAvailabilityRoute(app, pipeline, { clock });
-  registerBookingRoutes(app, pipeline, { clock, registry, bus: deps.bus });
+  registerBookingRoutes(app, pipeline, {
+    clock,
+    registry,
+    bus: deps.bus,
+    newBookingsHeld: deps.newBookingsHeld,
+  });
   registerOverbookingReport(app, pipeline);
 
   const ctxOf = (req: FastifyRequest, p: PipelineContext): SchedulingCtx => ({

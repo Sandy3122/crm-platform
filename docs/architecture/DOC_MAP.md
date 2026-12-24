@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (367 KB, 3610 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (371 KB, 3664 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1358,52 +1358,63 @@
     - 3141: Sources (read 2026-12-22)
     - 3146: Amendment 1 (2026-12-22, M11-07 review) — ACCEPTED under the owner's instruction of 2026-12-22
   - 3159: 33. Amendment 1 to PADR-042: erasure fingerprints also record a repeated erasure and WhatsApp user ids, under kind `phone` (AMENDMENT)
-    - 3164: Decision
-    - 3173: Problem/Context
-    - 3179: Alternatives
-    - 3185: Reason
-    - 3189: Trade-offs
-    - 3192: Risks
-    - 3196: Operational Impact
-    - 3199: Security/Scalability Impact
-    - 3203: Future Migration Path
-    - 3207: Sources (read 2026-12-23)
-  - 3211: 34. PADR-099 — Partner API choices of M12: the sandbox mark, webhook signature `v2a`, an endpoint belongs to one service client, HTTPS on po
-    - 3218: Decision
-    - 3260: Problem/Context
-    - 3265: Alternatives
-    - 3285: Reason
-    - 3288: Trade-offs
-    - 3298: Risks
-    - 3311: Operational Impact
-    - 3317: Security/Scalability Impact
-    - 3321: Future Migration Path
-    - 3326: Sources (read 2026-12-23)
-  - 3333: 35. PADR-100 — Maintenance holds all of a clinic's work except a short named list; the export a move needs is made after the freeze and is o
-    - 3353: Exact text that changes
-    - 3374: Decision
-    - 3422: Problem/Context
-    - 3434: Alternatives (strongest case for each)
-    - 3452: Reason
-    - 3455: Trade-offs
-    - 3461: Risks
-    - 3473: Operational Impact
-    - 3487: Security/Scalability Impact
-    - 3495: Future Migration Path
-    - 3500: Classification
-    - 3503: Sources (read 2026-12-23)
-  - 3524: 36. PADR-101 — Ads: UTM values and click ids are captured by tenant setup; lead results may be sent to Google and Meta, off by default (NEW;
-    - 3529: Changes to accepted texts
-    - 3543: Decision
-    - 3559: Problem/Context
-    - 3563: Alternatives
-    - 3577: Reason
-    - 3580: Trade-offs
-    - 3588: Risks
-    - 3595: Operational Impact
-    - 3598: Security/Scalability Impact
-    - 3602: Future Migration Path
-    - 3605: Sources (read 2026-12-23)
+    - 3165: Decision
+    - 3174: Problem/Context
+    - 3180: Alternatives
+    - 3186: Reason
+    - 3190: Trade-offs
+    - 3193: Risks
+    - 3197: Operational Impact
+    - 3200: Security/Scalability Impact
+    - 3204: Future Migration Path
+    - 3208: Sources (read 2026-12-23)
+  - 3212: 34. PADR-099 — Partner API choices of M12: the sandbox mark, webhook signature `v2a`, an endpoint belongs to one service client, HTTPS on po
+    - 3219: Decision
+    - 3261: Problem/Context
+    - 3266: Alternatives
+    - 3286: Reason
+    - 3289: Trade-offs
+    - 3299: Risks
+    - 3312: Operational Impact
+    - 3318: Security/Scalability Impact
+    - 3322: Future Migration Path
+    - 3327: Sources (read 2026-12-23)
+  - 3334: 35. PADR-100 — Maintenance holds all of a clinic's work except a short named list; the export a move needs is made after the freeze and is o
+    - 3354: Exact text that changes
+    - 3375: Decision
+    - 3423: Problem/Context
+    - 3435: Alternatives (strongest case for each)
+    - 3453: Reason
+    - 3456: Trade-offs
+    - 3462: Risks
+    - 3474: Operational Impact
+    - 3488: Security/Scalability Impact
+    - 3496: Future Migration Path
+    - 3501: Classification
+    - 3504: Sources (read 2026-12-23)
+  - 3525: 36. PADR-101 — Ads: UTM values and click ids are captured by tenant setup; lead results may be sent to Google and Meta, off by default (NEW;
+    - 3530: Changes to accepted texts
+    - 3544: Decision
+    - 3560: Problem/Context
+    - 3564: Alternatives
+    - 3578: Reason
+    - 3581: Trade-offs
+    - 3589: Risks
+    - 3596: Operational Impact
+    - 3599: Security/Scalability Impact
+    - 3603: Future Migration Path
+    - 3606: Sources (read 2026-12-23)
+  - 3612: 37. Amendment 2 to PADR-042: a moved clinic holds the erasure records of its old tenant, each fingerprint with whose key made it (AMENDMENT,
+    - 3622: Decision
+    - 3628: Problem/Context
+    - 3632: Alternatives
+    - 3638: Reason
+    - 3641: Trade-offs
+    - 3647: Risks
+    - 3651: Operational Impact
+    - 3654: Security/Scalability Impact
+    - 3658: Future Migration Path
+    - 3661: Sources (read 2026-12-23)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

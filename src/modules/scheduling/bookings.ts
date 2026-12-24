@@ -268,9 +268,15 @@ export async function recordBookingWrite(
 export function registerBookingRoutes(
   app: FastifyInstance,
   pipeline: Pipeline,
-  deps: { clock: Clock; registry: WorkRegistry; bus: EventBus },
+  deps: {
+    clock: Clock;
+    registry: WorkRegistry;
+    bus: EventBus;
+    /** do new bookings from an outside system wait in this tenant? Absent: never */
+    newBookingsHeld?: ((tx: TenantTx) => Promise<boolean>) | undefined;
+  },
 ): void {
-  const { clock, registry, bus } = deps;
+  const { clock, registry, bus, newBookingsHeld } = deps;
 
   const eventsOf = (req: FastifyRequest, p: PipelineContext): BookingEvents => ({
     bus,
@@ -499,6 +505,7 @@ export function registerBookingRoutes(
           200: obj(['data', 'next_cursor'], {
             data: { type: 'array', items: summarySchema },
             next_cursor: { type: ['string', 'null'] },
+            new_bookings_held: { type: 'boolean' },
           }),
         },
       },
@@ -524,10 +531,14 @@ export function registerBookingRoutes(
           .orderBy('id')
           .limit(limit + 1);
         if (scope !== 'all') qb = qb.where('location_id', 'in', scope.locationIds);
+        let held = false;
         if (q.location_id !== undefined) {
           const loc = idOr404(q.location_id);
           if (!(await getLocation(p.tx, loc)) || !(await p.access.can(VIEW, loc))) return notFound();
           qb = qb.where('location_id', '=', loc);
+          held =
+            (await newBookingsHeld?.(p.tx)) === true &&
+            (await bookingSourceOfLocation(p.tx, loc)).kind === 'external';
         }
         if (q.status) qb = qb.where('status', '=', q.status);
         if (q.resource_id !== undefined)
@@ -553,6 +564,7 @@ export function registerBookingRoutes(
         return {
           data: await summaries(p.tx, kept),
           next_cursor: more && last ? encodeCursor(iso(last.starts_at), last.id) : null,
+          ...(held ? { new_bookings_held: true } : {}),
         };
       });
       return rep.header('cache-control', 'no-store').send(body);

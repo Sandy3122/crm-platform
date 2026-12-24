@@ -50,6 +50,7 @@ import {
   suspend,
   TransitionRefused,
 } from '../../src/platform/tenancy/lifecycle.ts';
+import { lastMoveInto } from '../../src/platform/tenancy/moved-out.ts';
 import { WorkRegistry } from '../../src/platform/work/index.ts';
 import { openBeforeLine } from './lead-lines.ts';
 
@@ -315,6 +316,14 @@ try {
       console.error(
         'Unite ran these Locations, and they are not connected to it now. Opened like this, staff could book over visits made in Unite. Connect each one (connect-unite), then read-unite and set-up-reminders. Only if the Location has left Unite for good: --accept-not-on-unite <location id> for each.',
       );
+    if (e.code === 'erasures_not_copied') {
+      const last = await lastMoveInto(db, tenantId);
+      console.error(
+        'The old clinic erased the people whose record ids are listed below, and this clinic does not know it yet. Opened now, Unite or a lead could make them patients again. Nobody can skip this. Run the same move again; it copies the erasures:\n' +
+          `  npm run ops:restore-tenant -- move --from ${last?.source ?? '<old clinic>'} --export ${last?.exportId ?? '<export>'} --to ${tenantId} --operator ${args.operator} --ticket ${args.ticket} --confirm\n` +
+          'Then run read-unite and set-up-reminders again, and this command. If the move answers source_erased_during_move, the records of such a person are already here: it prints how to go on.',
+      );
+    }
     for (const id of e.ids) console.error(`  ${id}`);
     process.exitCode = 2;
   } else throw e;

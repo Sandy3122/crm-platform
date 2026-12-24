@@ -17,7 +17,7 @@ approver and learner. This file is the operating model. Rules live in `AGENTS.md
 1. Open a terminal in the repository, `claude`, then `/next-task`. Name the session after the task: `/rename S17-03`.
 2. The loop in `/next-task`: gates green → claim → `context-scout` brief → own-words gate if the task has one →
    plan (plan mode: Shift+Tab until "plan mode on", or start with `claude --permission-mode plan`) → owner approves →
-   implement with tests → `npm run ci` → reviewers → record evidence → commit, pull request and merge into `main` (release rule in `AGENTS.md`).
+   implement with tests → static checks and the touched test files → reviewers → record evidence → commit, pull request, full run on GitHub and merge into `main` (release rule in `AGENTS.md`).
 3. `/clear` before the next task. A clean context per task beats a long session; after two failed corrections on
    the same problem, `/clear` and restart the task with a sharper prompt.
 4. Resume an interrupted task with `claude --continue` (or `--resume` to pick a session).
@@ -44,7 +44,7 @@ the checks; models are chosen by risk tier to keep usage low. Design, roles, too
 
 ## Verification is the agent's job, evidence is the output
 
-- Every task ends with `npm run ci` green and the evidence written into the task file (commands and summary lines).
+- Every task ends with every GitHub check green on the pull request's last commit (owner, 2026-12-24: the full run is on GitHub, not on the Mac), and the evidence written into the task file. Locally: the static checks and the touched test files. `npm run ci` may still be used.
 - Browser tests (Playwright) run only at a milestone close: `npm run ci -- --browser` or the dispatched GitHub run (owner, 2026-12-21).
 - Proofs: PASS only when each criterion has a passing test and `independent-reviewer` agrees; concurrency proofs run
   five times. Results go to `docs/status/PROOFS.md`.

@@ -72,7 +72,7 @@ Unite sync is an importer too (PADR-046) and currently does not ask. This is the
 
 | # | Decision | Recommendation |
 |---|---|---|
-| 1 | Missing `FingerprintKeys` (not configured for a tenant/environment) | Skip the check, keep today's behavior (recreate). Fail-open here, not fail-closed — the alternative is the sync job throwing on every unmatched appointment for that tenant, which is a worse outage than the bug being fixed. Flag it as a go-live gate instead (same list as items 44(b)/(c)): no tenant should go live without `FingerprintKeys` configured. |
+| 1 | Missing `FingerprintKeys` (not configured for a tenant/environment) | Skip the check, keep today's behavior (recreate). Fail-open here, not fail-closed — the alternative is the sync job throwing on every unmatched appointment for that tenant, which is a worse outage than the bug being fixed. Flag it as a go-live gate instead (same list as items 44(b)/(c)): no tenant should go live without `FingerprintKeys` configured. **Replaced on 2026-12-24 by the owner's yes to item 19 of `docs/build/TASKS-M12.md` (M12-02f):** without the key, a business that erased somebody holds new patients from Unite until the key is set; known visits go on, and the sync does not stop. |
 | 2 | What the clinic does once `erased_patient` is in the attention queue | Out of scope for this task — M3-08's existing attention-queue UI/workflow handles it; no new UI here. If the owner wants a different resolution (e.g. auto-notify a specific role), say so and it becomes its own task. |
 | 3 | Branching | One small branch off `main` (not part of `m9-*`), merged by its own PR the moment it is done and green — this is independent of M9's build order per STAGE17 item 44. |
 

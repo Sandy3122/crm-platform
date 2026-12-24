@@ -204,9 +204,10 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     alert: rawPurgeAlert(rootLogger, new MetricsRegistry()),
   });
   // M12-21: a message sent before its sender was erased and handled afterwards is blanked, never processed
-  if (config.retention.fingerprintRootKey) {
-    runtime.inbound.erasedAt = senderErasedAt(fingerprintKeys(config.retention.fingerprintRootKey));
-  } else log.warn('inbound.erasure_check_disabled', { reason_code: 'fingerprint_key_missing' });
+  // without the key: one that may be from before an erasure waits (M12-02f)
+  const erasureRoot = config.retention.fingerprintRootKey;
+  runtime.inbound.erasedAt = senderErasedAt(erasureRoot ? fingerprintKeys(erasureRoot) : undefined);
+  if (!erasureRoot) log.warn('inbound.erasure_check_disabled', { reason_code: 'fingerprint_key_missing' });
   // M12-10: feed entries older than 30 days are deleted; a client still behind them gets 410 and reads in full
   registerFeedPurge(runtime.registry, {
     clock,
@@ -311,7 +312,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     secrets: secrets !== undefined,
   }))
     log.warn('messaging.config_incomplete', { reason_code: code });
-  // no erasure key: the Unite sync cannot tell an erased patient returning on an unmatched appointment (go-live gate)
+  // no erasure key: the Unite sync makes no new patient in a clinic that erased somebody (M12-02f; go-live gate)
   if (!config.retention.fingerprintRootKey)
     log.warn('unite.erasure_check_disabled', { reason_code: 'fingerprint_key_missing' });
   // the Unite poll (the API registers the same kind to enqueue it)
@@ -322,7 +323,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     hosts: config.unite,
     followBooking: runtime.workflow.followBooking,
     remindNew: remindNew({ clock, registry: runtime.registry }),
-    // an erased person is not brought back by an unmatched appointment (PADR-042); no root key: the check is skipped
+    // an erased person is not brought back by an unmatched appointment (PADR-042); no root key: it is held
     ...(config.retention.fingerprintRootKey
       ? { keys: fingerprintKeys(config.retention.fingerprintRootKey) }
       : {}),
