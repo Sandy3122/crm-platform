@@ -29,6 +29,9 @@ are made by the role bootstrap (`npm run db:bootstrap`; `npm run setup:dev` in d
 environment the bootstrap runs before `migrate`: the migration stops with "role crm_deleter is missing" or "role
 crm_identity_remover is missing" otherwise, and nothing is changed.
 
+- In production the bootstrap needs `NODE_ENV=production`, `ROOT_DATABASE_URL`, `CRM_DB_NAME` and both passwords below. It stops before it changes anything when one is
+  missing or a password stands in this repository, and names the setting (M12-29).
+  Use `NODE_ENV=production` for every real database, also through a tunnel: a tunnel looks like your own machine, and nothing else protects you there.
 - `crm_deleter` gets its password like the other roles (`CRM_DB_PASSWORD`).
 - `crm_identity_remover` has a password of its own, `CRM_DB_IDENTITY_REMOVER_PASSWORD`, different from `CRM_DB_PASSWORD`. Give that
   variable to the bootstrap and to the operations host for `delete` and `identities`, and never to the API or the workers. In production
