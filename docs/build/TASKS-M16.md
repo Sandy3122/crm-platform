@@ -328,7 +328,7 @@ Isolation cases: the new tables in the A1 catalogue test; another tenant's lead.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-03a URL values, mapping and source rules: tables and intake
-Status: in progress 2026-12-24 (Claude Code; part 1 on branch `m16-03a-url-values-storage`) · Depends on: M16-01a, M16-02 · Migration: **yes** · Decisions: PADR-017, 018, 037, 051, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 merged as #305, part 2 on branch `m16-03a2-visit-meaning`) · Depends on: M16-01a, M16-02 · Migration: **yes** · Decisions: PADR-017, 018, 037, 051, 101
 Steps: (1) tenant tables for websites, kept URL values, value mappings and source rules; (2) the standard names as starting rows, editable: new tenants get them at set-up, existing tenants from a one-time job per tenant (origin `parameter_change`, safe to run twice); (3) optional: map a value to an option of a
 **choice** field, to group campaigns (many values to one option; exact or "starts with"; first match by position), through the one existing mapper; (4) the field is set in the lead's own transaction;
 (5) unknown URL names are recorded without content; (6) the intake is told the **channel** (Meta form, website, webhook) apart from the category, and a source rule changes only the category, at creation only, never for
