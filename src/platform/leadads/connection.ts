@@ -585,9 +585,13 @@ export async function reconnectMetaPage(
     throw e;
   }
   if (replaced !== secretRef) await dropSecret(deps, replaced);
-  // a reconnect also repairs a Page whose sweep chain ended (it is scheduled unless one is waiting or running)
+  // a reconnect also repairs a Page whose sweep chain ended (it is scheduled unless one is waiting or running); a clinic closed
+  // since the save gets no new work
   await deps.db
-    .withTenant(tenantId, (tx) => ensureSweep(tx, deps.registry, deps.clock, stored.routeId, uuidv7()))
+    .withTenant(tenantId, async (tx) => {
+      if ((await connectStandingIn(tx, undefined)) !== 'ok') return;
+      await ensureSweep(tx, deps.registry, deps.clock, stored.routeId, uuidv7());
+    })
     .catch(() => undefined);
   return viewOrNotFound(deps.db, tenantId, connectionId);
 }

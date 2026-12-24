@@ -448,6 +448,44 @@ describe('low items', () => {
     expect(await request(A, id)).toMatchObject({ status: 'failed', error_code: 'provider_failed' });
   });
 
+  it.each([
+    ['checkLeadAccess', 'before Meta is told: not subscribed, not saved', 0],
+    ['subscribePage', 'while Meta is told: not saved', 1],
+  ] as const)('a clinic suspended during %s of a reconnect, %s', async (at, _what, subscribes) => {
+    const { view, next, id } = await reconnecting();
+    const old = (await connection(A, view.id)).secret_ref;
+    const root = await t.raw('postgres');
+    const state = (s: string) =>
+      root.query('update platform.tenant set state = $2 where id = $1', [A.tenantId, s]);
+    let told = 0;
+    const deps = during(at, async () => {
+      await state('suspended');
+    });
+    try {
+      await pageRequestKind({
+        ...deps,
+        openChannel: (ref) => {
+          const c = deps.openChannel(ref);
+          return {
+            ...c,
+            subscribePage: async (p) => {
+              told++;
+              return c.subscribePage(p);
+            },
+          };
+        },
+      }).handler(ctxFor(A, id, 1));
+    } finally {
+      await state('active');
+      await root.end();
+    }
+    expect(told).toBe(subscribes);
+    expect((await connection(A, view.id)).secret_ref).toBe(old);
+    expect(await alive(old as string)).toBe(true);
+    expect(await alive(next.ref)).toBe(false);
+    expect(await request(A, id)).toMatchObject({ status: 'failed', error_code: 'provider_failed' });
+  });
+
   it.each(['checkLeadAccess', 'subscribePage'] as const)(
     'a Page removed during %s of a reconnect: not subscribed again, or it is said that it is',
     async (at) => {
