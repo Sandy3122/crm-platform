@@ -9,11 +9,12 @@ import { createHash } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { enqueue, type WorkRegistry } from '../work/index.ts';
-import { type Step, WORKFLOW_TIMER_KIND } from './engine.ts';
+import { type HandOn, type Step, WORKFLOW_TIMER_KIND } from './engine.ts';
 import { RUN_RESTORED } from './export-sources.ts';
 import { TENANT_MOVED } from './moved-out.ts';
+import { END_ROUNDS } from './records.ts';
 import { armHistoryPrune, STEP_RETENTION_DAYS } from './retention.ts';
-import { stepsOfOnlySetup } from './setups.ts';
+import { needsSetups, OLD_FORM_SETUP_ID, setupOfRun, setupsOf, stepsOfOnlySetup } from './setups.ts';
 
 /** The end reason of a run whose visit is on the call list instead: a person tells the patient. */
 export const REMINDER_BY_HAND = 'reminder_by_hand';
@@ -214,24 +215,110 @@ export const armReminderPrune = (
     new Date(deps.clock.now().getTime() + STEP_RETENTION_DAYS * DAY),
   );
 
-/** Ends waiting runs and drops their timers. Returns the runs that were still waiting. */
+/** Whether a run's own Setup reminds of the visit, by `reminderShape`. A Setup that cannot be found is not one. */
+function remindsOfVisit(definition: unknown, setupId: string | null): boolean {
+  const setup = setupId === null && needsSetups(definition) ? null : setupOfRun<Step>(definition, setupId);
+  return setup !== null && reminderShape(setup.steps).steps.length > 0;
+}
+/** The place of a Setup in the definition; an empty id is the first Setup's. */
+const setupAt = (definition: unknown, setupId: string | null): number =>
+  setupsOf(definition).findIndex((x) => x.id === (setupId ?? OLD_FORM_SETUP_ID));
+
+/**
+ * Ends waiting runs and drops their timers. Returns the runs that were still waiting, and those ended with them.
+ *
+ * M16-08a2: the visit no longer needs its reminders from these runs, but the pass of an automation may have more to do
+ * ("make a task the day after the visit"). So:
+ *   - a given run that still owes a Setup hands on, in this transaction, through the engine (`handOn`), as after a tick;
+ *   - a run of a LATER Setup of the same pass (same automation, visit and trigger event) is ended too only when its own Setup
+ *     is itself a reminder of the visit (`reminderShape`); then it hands on in its turn. Any other Setup simply runs;
+ *   - a run that is no longer waiting is never touched, not even its `next_setup_id`.
+ * Rounds, as `endWaitingRuns` (records.ts): a run handed on while this end waited for a lock is seen by the next look; still
+ * some after the last round: it throws, and the caller's transaction rolls back. An automation with one Setup: exactly
+ * the given runs that still wait, as before. `handOn` may be left out only by a caller whose runs owe no Setup (one Setup).
+ */
 export async function endReminderRuns(
   tx: TenantTx,
   now: Date,
   runIds: readonly string[],
   reason: string,
+  handOn?: HandOn,
 ): Promise<string[]> {
   if (runIds.length === 0) return [];
-  const r = await sql<{ id: string }>`
-    update platform.workflow_run set state = 'exited', reason = ${reason}, updated_at = ${now}
-     where id = any(${[...runIds]}::uuid[]) and state = 'waiting'
-    returning id`.execute(tx.db);
-  const ids = r.rows.map((x) => x.id);
-  await sql`
-    update platform.work_item
-       set state = 'dropped', finished_at = ${now}, lease_until = null, last_error_code = ${reason}
-     where kind = ${WORKFLOW_TIMER_KIND} and state = 'ready' and ref_id = any(${ids}::uuid[])`.execute(tx.db);
-  return ids;
+  const given = [...runIds];
+  // the passes of the given runs, whatever their state now, and the Setups they stand on
+  const passOf = (r: {
+    workflow_id: string;
+    entity_type: string;
+    entity_id: string;
+    trigger_event_id: string;
+  }) => `${r.workflow_id}|${r.entity_type}|${r.entity_id}|${r.trigger_event_id}`;
+  const givenRows = (
+    await sql<{
+      id: string;
+      workflow_id: string;
+      entity_type: string;
+      entity_id: string;
+      trigger_event_id: string;
+      setup_id: string | null;
+    }>`select id, workflow_id, entity_type, entity_id, trigger_event_id, setup_id from platform.workflow_run
+        where id = any(${given}::uuid[])`.execute(tx.db)
+  ).rows;
+  const givenSetups = new Map<string, (string | null)[]>();
+  for (const g of givenRows) givenSetups.set(passOf(g), [...(givenSetups.get(passOf(g)) ?? []), g.setup_id]);
+  const isGiven = new Set(given);
+  const ended: string[] = [];
+  for (let round = 0; round < END_ROUNDS; round++) {
+    const waiting = (
+      await sql<{
+        id: string;
+        workflow_id: string;
+        entity_type: string;
+        entity_id: string;
+        trigger_event_id: string;
+        setup_id: string | null;
+        next_setup_id: string | null;
+        definition: unknown;
+      }>`
+        select r.id, r.workflow_id, r.entity_type, r.entity_id, r.trigger_event_id, r.setup_id, r.next_setup_id,
+               coalesce(v.definition, case when w.version = r.workflow_version then w.definition end) as definition
+          from platform.workflow_run r
+          join platform.workflow w on w.id = r.workflow_id
+          left join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version
+         where r.state = 'waiting' and (r.id = any(${given}::uuid[]) or exists (
+                 select 1 from platform.workflow_run g
+                  where g.id = any(${given}::uuid[]) and g.workflow_id = r.workflow_id and g.entity_type = r.entity_type
+                    and g.entity_id = r.entity_id and g.trigger_event_id = r.trigger_event_id))
+         order by r.id
+           for update of r`.execute(tx.db)
+    ).rows;
+    const toEnd = waiting.filter((r) => {
+      if (isGiven.has(r.id)) return true;
+      if (!remindsOfVisit(r.definition, r.setup_id)) return false;
+      // later than a given run of its pass
+      const at = setupAt(r.definition, r.setup_id);
+      return (givenSetups.get(passOf(r)) ?? []).some((g) => setupAt(r.definition, g) < at);
+    });
+    if (toEnd.length === 0) return ended;
+    const ids = toEnd.map((r) => r.id);
+    await sql`
+      update platform.workflow_run set state = 'exited', reason = ${reason}, updated_at = ${now}
+       where id = any(${ids}::uuid[])`.execute(tx.db);
+    await sql`
+      update platform.work_item
+         set state = 'dropped', finished_at = ${now}, lease_until = null, last_error_code = ${reason}
+       where kind = ${WORKFLOW_TIMER_KIND} and state = 'ready' and ref_id = any(${ids}::uuid[])`.execute(
+      tx.db,
+    );
+    ended.push(...ids);
+    for (const r of toEnd) {
+      if (r.next_setup_id === null) continue;
+      // never emptied: the pass goes on with the Setup after it (the next round ends it when it is a reminder too)
+      if (!handOn) throw new Error('reminders: a run owes a Setup and nothing can start it');
+      await handOn(tx, r.id, now);
+    }
+  }
+  throw new Error('waiting_runs_left');
 }
 
 // ---- was it sent? ------------------------------------------------------------------------------------------------------------
