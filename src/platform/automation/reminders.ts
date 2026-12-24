@@ -13,6 +13,7 @@ import { type Step, WORKFLOW_TIMER_KIND } from './engine.ts';
 import { RUN_RESTORED } from './export-sources.ts';
 import { TENANT_MOVED } from './moved-out.ts';
 import { armHistoryPrune, STEP_RETENTION_DAYS } from './retention.ts';
+import { stepsOfOnlySetup } from './setups.ts';
 
 /** The end reason of a run whose visit is on the call list instead: a person tells the patient. */
 export const REMINDER_BY_HAND = 'reminder_by_hand';
@@ -110,17 +111,23 @@ export async function runsOfBookings(
       select 1 from platform.workflow_run
        where state = 'waiting' and entity_type = 'booking' and entity_id = any(${[...bookingIds]}::uuid[])
        order by id for update`.execute(tx.db);
-  const r = await sql<BookingRun>`
+  const r = await sql<Omit<BookingRun, 'steps'> & { definition: unknown }>`
     select r.id, r.workflow_id as "workflowId", r.workflow_version as version, r.entity_id as "bookingId", r.state, r.reason,
            r.step_index as "stepIndex", r.anchor_value as anchor, r.trigger_event_id as "triggerId",
            case when r.state = 'waiting' then
-             coalesce(v.definition, case when w.version = r.workflow_version then w.definition end) -> 'steps' end as steps
+             coalesce(v.definition, case when w.version = r.workflow_version then w.definition end) end as definition
       from platform.workflow_run r
       join platform.workflow w on w.id = r.workflow_id
       left join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version
      where r.entity_type = 'booking' and r.entity_id = any(${[...bookingIds]}::uuid[])
      order by r.id`.execute(tx.db);
-  return r.rows.map((x) => ({ ...x, anchor: x.anchor && new Date(x.anchor) }));
+  // the steps of its own version through setups.ts (M16-08a1): null when nothing says what they were, or when the
+  // version needs Setups (no run of one is ever started before M16-08a2)
+  return r.rows.map(({ definition, ...x }) => ({
+    ...x,
+    anchor: x.anchor && new Date(x.anchor),
+    steps: definition === null ? null : stepsOfOnlySetup<Step>(definition),
+  }));
 }
 
 /** It sleeps until a time counted from another start than the visit has now: it would wake at the wrong time. */

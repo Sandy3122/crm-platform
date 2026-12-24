@@ -196,6 +196,10 @@ const REASONS: Record<string, () => string> = {
   blocked_unknown_tag: () => t('automations.reason.blocked_unknown_tag', 'a tag a condition uses is gone'),
   blocked_wrong_entity: () =>
     t('automations.reason.blocked_wrong_entity', 'the condition does not fit this kind of record'),
+  blocked_unreadable: () =>
+    t('automations.reason.blocked_unreadable', 'the saved automation is damaged and cannot be read'),
+  blocked_needs_setups: () =>
+    t('automations.reason.blocked_needs_setups', 'this automation uses several Setups, which cannot run yet'),
 };
 
 /** One line for a run: its state, and why when the run says why. */

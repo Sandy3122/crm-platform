@@ -3661,3 +3661,42 @@ A root key is not dropped while rows of its version exist, copied ones included.
 ### Sources (read 2026-12-23)
 05c:192-215; 05e:318 (section 12, the accepted text changed here); section 33; `migrations/committed/000081-*.sql` (committed 2026-12-24); `src/platform/retention/index.ts`, `copied.ts`; `src/platform/restore/carry-erasures.ts`;
 `test/move-erasures.test.ts`, `test/retention.test.ts`.
+
+## 38. Amendment 1 to PADR-101: a Setup has a title, a name written by the business (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-24 under the owner's M16 instruction of the same day ("you no need to ask for any kind of approvals"); recommended option taken, not a separate answer of the owner. It is on the
+owner-decision list (`docs/status/STAGE17.md`). It adds to point 4 of PADR-101 (section 36); the rest stands.
+
+### Decision
+Each Setup of an automation has a title of at most 80 characters, written by the business; it may be empty. It is treated like the automation's own name: stored in the definition, carried by export and move, shown to staff who may see automations. It is
+never in a log line, an audit entry, a staff notice, an error, a metric or the run history; those name a Setup by its id. No check refuses a title for what it looks like.
+
+### Problem/Context
+PADR-101 allows typed text in a definition only for kept URL values and ordinary lead fields, and refuses there what looks like a phone number or an e-mail address. The Setup title is a third free text, which the record did not name (found
+by the independent review of M16-08a1).
+
+### Alternatives
+1. No title, "Setup 1", "Setup 2": nothing to leak, but a business with ten Setups cannot tell them apart.
+2. A title with the phone and e-mail refusal: the automation's own name has none, so the rule would be uneven and easy to go round.
+3. **Chosen:** the rule of the automation's own name.
+
+### Reason
+A title helps staff read their own automation, and one rule for both names is simple. The protection is where the text may go.
+
+### Trade-offs
+A person can type a customer's name into a title, as into the automation's name today.
+
+### Risks
+A later screen, log line or report could show the title where it does not belong. `test/workflow-setups.test.ts` looks for a planted title in logs, notices, audit and run rows.
+
+### Operational Impact
+Support sees a Setup's id, not its title.
+
+### Security/Scalability Impact
+Tenant data under the same row level security as the definition. No new table or column.
+
+### Future Migration Path
+A check on titles can be added at publish without changing stored definitions.
+
+### Sources (read 2026-12-24)
+Section 36, point 4; `src/platform/automation/setups.ts`, `engine.ts`; `docs/build/TASKS-M16.md` (M16-08a1).

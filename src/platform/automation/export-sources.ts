@@ -4,7 +4,7 @@
 // A restore puts history back as history. A run that was waiting when the export was made is stored as ended, with the
 // reason `restored`, and no timer is queued for it: the visit may have changed since, and in a move the step may already
 // have run in the old clinic. The report lists every one of these runs. A run that is still live in the tenant is never touched.
-import { sql } from '../db/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
 import { type ExportSource, tableSource } from '../export/core.ts';
 import {
   byDue,
@@ -15,7 +15,45 @@ import {
   sourceOf,
   tableSink,
 } from '../restore/core.ts';
-import { type Step, SYNC_CANCEL_GRACE_MS, type WorkflowDefinition } from './engine.ts';
+import { type Step, type StoredDefinition, SYNC_CANCEL_GRACE_MS } from './engine.ts';
+import { allStepsOf, stepsOfOnlySetup } from './setups.ts';
+
+/**
+ * The workflows of these that are not archived and name a role in a step of any Setup, live or draft, that is not in
+ * this tenant (M16-08a1: every Setup, not only an old-form list). Two queries for the whole batch, whatever its size.
+ */
+async function workflowsWithMissingRole(tx: TenantTx, ids: string[]): Promise<string[]> {
+  const rows = (
+    await sql<{ id: string; definition: unknown; draft_definition: unknown }>`
+      select id, definition, draft_definition from platform.workflow
+       where id = any(${ids}::uuid[]) and status <> 'archived'
+       order by id`.execute(tx.db)
+  ).rows;
+  // every `role_id` a step names; one that is not a string (a number, null) is no role here, as the jsonpath query had it
+  const NOT_A_ROLE = '';
+  const named = rows.map((w) => ({
+    id: w.id,
+    roles: [w.definition, w.draft_definition].flatMap((d) =>
+      allStepsOf<{ params?: unknown }>(d)
+        .map((s) => s.params)
+        .filter(
+          (p): p is Record<string, unknown> =>
+            typeof p === 'object' && p !== null && Object.hasOwn(p, 'role_id'),
+        )
+        .map((p) => (typeof p.role_id === 'string' ? p.role_id : NOT_A_ROLE)),
+    ),
+  }));
+  const all = [...new Set(named.flatMap((w) => w.roles))].filter((r) => r !== NOT_A_ROLE);
+  const present = new Set(
+    all.length === 0
+      ? []
+      : (
+          await sql<{ id: string }>`
+            select id::text as id from iam.role where id::text = any(${all}::text[])`.execute(tx.db)
+        ).rows.map((r) => r.id),
+  );
+  return named.filter((w) => w.roles.some((r) => !present.has(r))).map((w) => w.id);
+}
 
 /** The end reason of a run that was waiting in the export. M12-02c: such a run does not count as a reminder done. */
 export const RUN_RESTORED = 'restored';
@@ -126,15 +164,7 @@ function workflowSink(): RestoreSink {
         : [];
       const loaded = await base.load(tx, rows, ctx);
       // a step can name a role that is not here: on a move the source's "Tenant admin" role is the target's own role
-      const roles = await sql<{ id: string }>`
-        select w.id from platform.workflow w
-         where w.id = any(${idsOf(rows)}::uuid[]) and w.status <> 'archived'
-           and exists (
-             select 1 from (values (w.definition), (w.draft_definition)) d(def)
-             cross join lateral jsonb_path_query(d.def, '$.steps[*].params.role_id') x(role)
-             where not exists (select 1 from iam.role p where p.id::text = x.role #>> '{}'))
-         order by w.id`.execute(tx.db);
-      const ids = roles.rows.map((r) => r.id);
+      const ids = await workflowsWithMissingRole(tx, idsOf(rows));
       return {
         ...loaded,
         inserted: loaded.inserted + gaveWay.length,
@@ -160,10 +190,12 @@ function pinnedDefinitions(ctx: LoadCtx): (run: Record<string, unknown>) => Pinn
     byVersion.set(`${v.workflow_id}:${v.version}`, v);
   return (run) => {
     const row = byVersion.get(`${run.workflow_id}:${run.workflow_version}`);
-    const definition = row?.definition as WorkflowDefinition | undefined;
-    if (!row || !Array.isArray(definition?.steps)) return undefined;
+    const definition = row?.definition as StoredDefinition | undefined;
+    // one Setup without conditions until M16-08a2 (no run of any other is ever started): else nothing says the step
+    const steps = stepsOfOnlySetup<Step>(definition);
+    if (!row || !definition || steps === null) return undefined;
     return {
-      steps: definition.steps,
+      steps,
       syncGraceMs: definition.syncGraceMs ?? 0,
       triggerEvent: String(row.trigger_event),
     };
