@@ -3807,6 +3807,8 @@ One rule that can be said in one sentence, totals that agree between reports, an
 
 ### Trade-offs
 A changed mark moves numbers people have already seen; the screen says so (M16-07). A field with a right of its own cannot be used for this report.
+The `held` row shows all five numbers, so that the rows add up: someone who may change the marks could mark one stage after the other and see whether a lead on hold passed it. It never names a lead, and every change of a mark is audited.
+As in the funnel report, a lead counts at the Location of its first booking: a viewer of that Location can work out the campaign of a lead they cannot open, never who it is.
 
 ### Risks
 The time grows with the number of leads: 1.8 seconds measured for 100,000 leads over 36 months on the developer's Mac. When it gets slow on real data: an index on `inquiry.touch_value (tenant_id, name, inquiry_id)`.
