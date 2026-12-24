@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-24 (M11 released; M12 in progress, 36 of 38 build tasks done).
+Last updated: 2026-12-24 (M11 released; M12 in progress, 36 of 39 build tasks done).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 36 of 38 build tasks done (M12-28, M12-06c, M12-02d, M12-06b, M12-25c, M12-02c, M12-06a, M12-27, M12-26, M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
+M12 is in progress: 36 of 39 build tasks done (M12-28, M12-06c, M12-02d, M12-06b, M12-25c, M12-02c, M12-06a, M12-27, M12-26, M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -93,6 +93,7 @@ Tasks of different lanes can be built at the same time; inside a lane they go in
 | M12-26 | Two runs of the sandbox command at once: the second address is refused (a chance failure on main) | C | Done 2026-12-23 |
 | M12-27 | "Shared" on a phone number counts only the contacts you may see (privacy, found in a review) | B | Done 2026-12-23 (isolation audit: safe to merge) |
 | M12-28 | A clinic that is closing or in maintenance sends nothing more, also not a message a worker had already taken; its export waits for such work (found by a close test) | C | Done 2026-12-24 |
+| M12-29 | The command that makes the database roles stops when a password is missing or stands in our code, so a real database never gets it | C | Ready for review 2026-12-24 |
 | M12-20 | Exit: partner test end to end, proofs, review, release | — | In progress: the partner test is done (2026-12-23); the rest is to do |
 
 M11, the last released milestone: task file `docs/build/TASKS-M11.md`, close note `docs/status/M11-CLOSE.md`.
@@ -122,6 +123,7 @@ owner's settings.
 | Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
 | AWS accounts and the first deployment | Nothing runs on AWS yet; `prod` is only a git marker | Owner |
+| The database roles on AWS | The database user AWS gives us has fewer rights than ours here. Tried with such a user on a Mac: the command that makes the roles stops half-way. To be solved before the first deployment (M12-29) | Build, with the AWS accounts |
 | Indexes after the first deployment | Until now an index is made inside an ordinary migration, because nothing is live. Once a release is live, an index on a growing table gets its own no-transaction migration with `create index concurrently` (rule in migration 000043) | Build, from the first deployment on |
 | AWS proofs B1 to B13 | All NOT RUN: they need the AWS accounts (planned in M15) | Owner, then build |
 | Live Unite proofs (Q-046 B) | Unite sync is proven only on the simulator; required before go-live | Owner |
