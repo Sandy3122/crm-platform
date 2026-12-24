@@ -212,6 +212,20 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
       'platform.workflow_run.setup_checked_at',
     ],
   },
+  {
+    // M16-03a: new tables
+    since: 9,
+    code: 'tracking_setup',
+    what: "websites for the tracking script, the URL values kept and their mappings, source rules, URL names seen, and other platforms' click ids of each lead",
+    tables: [
+      'inbound.website',
+      'inquiry.url_value',
+      'inquiry.url_name_seen',
+      'inquiry.url_value_map',
+      'inquiry.source_rule',
+      'inquiry.touch_click_id',
+    ],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */

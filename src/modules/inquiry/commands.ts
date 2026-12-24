@@ -45,7 +45,14 @@ import {
   inactivityConfig,
 } from './inactivity.ts';
 import { INQUIRY_ENTITY, indexInquiry } from './search-index.ts';
-import { newResultSeed, type ParsedVisit, parseVisit, storeTouches, type VisitInput } from './visit.ts';
+import {
+  newResultSeed,
+  type ParsedVisit,
+  parseVisit,
+  storeOtherClickIds,
+  storeTouches,
+  type VisitInput,
+} from './visit.ts';
 
 /**
  * The Contact module's context plus the two platform services the Inquiry commands reach: the event bus (reporting
@@ -127,6 +134,11 @@ export interface InquiryCustomWrite {
   changes: Record<string, unknown>;
   grants: Grants;
   catalogue: FieldCatalogue;
+  /**
+   * M16-03a: a lead from outside (Meta form, website form, form API) is created even when a required field of the business
+   * is empty: nobody can be asked to fill it, and refusing would lose the person. Staff routes never set it.
+   */
+  skipRequired?: boolean;
 }
 
 /** The stages, lost reasons and sources a tenant starts with (configuration, injected; never a code path). */
@@ -551,7 +563,7 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
         changes: input.custom.changes,
         grants: input.custom.grants,
         catalogue: input.custom.catalogue,
-        isCreate: true,
+        isCreate: input.custom.skipRequired !== true,
       })
     : {};
   await c.tx.db
@@ -590,6 +602,7 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
   const visit = parseVisit(input.visit, now);
   await writeIdentifiers(c, id, input.identifiers ?? {}, visit);
   await storeTouches(c.tx, id, visit, now);
+  await storeOtherClickIds(c.tx, id, visit, now);
   await indexInquiry(c.tx, c.clock, id);
   await log(c, 'inquiry.created', id, 1, 'created');
   await emit(c, 'inquiry.created', id, 1);
@@ -1271,12 +1284,18 @@ export const inquiryMergeMover: MergeMover = (ctx, m) => mergeInquiries(ctx as I
 /**
  * The Inquiry module's part of an erasure (runs inside eraseContact, which holds the Contacts locked): the erased
  * Contacts' Inquiries lose their identifiers (click ids, lead ids, raw values, the result seed), their visit (touches and
- * URL values) and every custom value that is not "keep for counts". Source, campaign, ad, stage, outcome and dates stay
+ * URL values), the other platforms' click ids (M16-03a) and every custom value that is not "keep for counts". Source, campaign, ad, stage, outcome and dates stay
  * for the numbers.
  */
 export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
   const c = ctx as InquiryCtx;
-  const none = { inquiries: 0, inquiry_identifiers: 0, inquiry_touches: 0, inquiry_touch_values: 0 };
+  const none = {
+    inquiries: 0,
+    inquiry_identifiers: 0,
+    inquiry_touches: 0,
+    inquiry_touch_values: 0,
+    inquiry_other_click_ids: 0,
+  };
   if (e.erasedIds.length === 0) return { ...none, referrers_retired: 0 };
   // an erased person refers nobody any more: their Referrer row is retired (past credit stays as a count)
   const retired = await c.tx.db
@@ -1308,6 +1327,12 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
     .execute();
   const gone = await c.tx.db
     .deleteFrom('inquiry.first_touch_identifier')
+    .where('inquiry_id', 'in', ids)
+    .returning('inquiry_id')
+    .execute();
+  // M16-03a: after the identifier rows, in the order the 90-day deletion takes them (so neither waits for the other in a circle)
+  const others = await c.tx.db
+    .deleteFrom('inquiry.touch_click_id')
     .where('inquiry_id', 'in', ids)
     .returning('inquiry_id')
     .execute();
@@ -1343,6 +1368,7 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
     inquiry_identifiers: gone.length,
     inquiry_touches: touches.length,
     inquiry_touch_values: values.length,
+    inquiry_other_click_ids: others.length,
     referrers_retired: retired.length,
   };
 };

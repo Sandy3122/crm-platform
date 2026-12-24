@@ -788,7 +788,8 @@ PADR-051 (results of single leads to Meta and Google, off until the business swi
 For the owner before the release: send the note in `docs/runbooks/note-new-lead-automations.md`.
 **M16-01 done 2026-12-24:** own-words check answered right (not scored, no reason written); the outside rules of Part A read again, with small additions to the plan (three more UTM names, upper and lower case, 63 days for hashed data).
 **M16-02 done 2026-12-24 (migration 000083):** a lead can be stored with its first and latest visit, the UTM values the business keeps and the click ids, which are deleted after 90 days. No route takes a visit yet (M16-03a, M16-04).
-Next: M16-03a, migration 000085.
+**M16-03a part 1 done 2026-12-24 (migration 000085):** websites, URL names, mappings, source rules and other platforms' click ids have their tables, starting rows, deletion, export and restore. A lead from outside with an empty required field is saved.
+Next: M16-03a part 2 (no migration). First free migration number: 000086.
 **M16-08a1 done 2026-12-24:** the engine reads automations with several Setups through one function and checks every one of them; publishing more than one Setup stays refused until M16-08a2.
 **M16-08a2 part 1 done 2026-12-24 (migration 000084):** the engine runs the Setups of an automation in order, one run per Setup, handed on in one transaction. Publishing more than one Setup stays refused until part 3, together with the editor of M16-08d.
 **M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.

@@ -25,10 +25,12 @@ import {
   conversationErasureHook,
   registerConversationPermissions,
 } from '../src/modules/conversation/index.ts';
+import { ensureTrackingRows } from '../src/modules/inquiry/tracking-setup.ts';
 import { registerPublicFormRoutes } from '../src/modules/integration/hosted-form-public-route.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
 import { EXPORT_FORMAT_VERSION, type ExportManifest, requestExport } from '../src/platform/export/index.ts';
+import { createFieldDefinition } from '../src/platform/fields/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { RateLimiter } from '../src/platform/http/rate-limit.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
@@ -80,6 +82,13 @@ const GROUPS: Record<string, { table: string; key?: string; changed?: string[] }
   // M16-02 (format 7): the visit of a Lead, and the click ids and the result seed on the identifier row above
   inquiry_touches: { table: 'inquiry.touch', key: 'inquiry_id' },
   inquiry_touch_values: { table: 'inquiry.touch_value', key: 'inquiry_id' },
+  // M16-03a: what a business keeps of a visit (the plan names these entities; the export format is the next free one)
+  websites: { table: 'inbound.website' },
+  url_values: { table: 'inquiry.url_value' },
+  url_names_seen: { table: 'inquiry.url_name_seen' },
+  url_value_maps: { table: 'inquiry.url_value_map' },
+  source_rules: { table: 'inquiry.source_rule' },
+  inquiry_other_click_ids: { table: 'inquiry.touch_click_id', key: 'inquiry_id' },
   inquiry_attendee_links: { table: 'inquiry.attendee_link' },
   inquiry_referrer_changes: { table: 'inquiry.referrer_change', changed: ['membership_id'] },
   inquiry_bulk_jobs: {
@@ -91,6 +100,26 @@ const GROUPS: Record<string, { table: string; key?: string; changed?: string[] }
   deal_subject_links: { table: 'deal.subject_link' },
 };
 const NEW_ENTITIES = [...Object.keys(GROUPS), 'lead_form_pages'];
+const TRACKING_ENTITIES = [
+  'websites',
+  'url_values',
+  'url_names_seen',
+  'url_value_maps',
+  'source_rules',
+  'inquiry_other_click_ids',
+];
+const UTM = [
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'utm_id',
+  'utm_source_platform',
+  'utm_creative_format',
+  'utm_marketing_tactic',
+];
+const CLICK_NAMES = ['gclid', 'gbraid', 'wbraid', 'fbclid'];
 
 let t: TestDb;
 let root: Awaited<ReturnType<TestDb['raw']>>;
@@ -138,7 +167,7 @@ const insert = async (table: string, row: Record<string, unknown>): Promise<stri
 type Person = { contact: string; lead: string };
 
 /** a clinic with rows in every group; two of the answers and pairs carry a word that can be searched for */
-async function clinic(label: string, withVisit = false) {
+async function clinic(label: string, withVisit = false, withTracking = false) {
   const n = ++seq;
   const { tenantId, locationIds } = await makeTenant(t.db, `Forms ${label} ${n}`, 'AE');
   const loc = locationIds[0] as string;
@@ -234,6 +263,89 @@ async function clinic(label: string, withVisit = false) {
     return { contact, lead };
   };
   const [a, b, c] = [await person(), await person(), await person()];
+  // M16-03a (only where the case is about it): the click ids of other platforms, the websites and what the business keeps of a
+  // visit. The business ignored utm_term and gave utm_content a label (version 2 each), deleted its starting rule for gbraid, and
+  // made two names of its own, two maps from one of them to a choice, one rule of its own and two websites.
+  let field = '';
+  if (withTracking) {
+    field = (
+      await t.db.withTenant(tenantId, (tx) =>
+        createFieldDefinition(
+          tx,
+          clock,
+          catalogue,
+          { actorType: 'system', actorId: null, correlationId: uuidv7() },
+          {
+            entityType: 'inquiry',
+            key: 'treatment_interest',
+            label: 'Treatment interest',
+            type: 'choice',
+            permission: null,
+            filterable: true,
+            options: [{ label: 'Implants' }],
+          },
+        ),
+      )
+    ).id;
+    for (const p of [a, b, c])
+      await bare('inquiry.touch_click_id', {
+        inquiry_id: p.lead,
+        name: 'msclkid',
+        value: `msclkid-of-${p.contact}`,
+        clicked_at: at,
+      });
+    for (const [i, status] of ['active', 'paused'].entries())
+      await put('inbound.website', {
+        name: `Site ${i}`,
+        public_key: `${randomBytes(24).toString('base64url')}`,
+        allowed_origins: [`https://site${i}.example.com`],
+        consent_mode: i === 0 ? 'immediate' : 'wait',
+        status,
+      });
+    for (const name of [...UTM, ...CLICK_NAMES])
+      await bare('inquiry.url_value', {
+        name,
+        state: name === 'utm_term' ? 'ignored' : 'kept',
+        standard: true,
+        label: name === 'utm_content' ? 'Ad group' : null,
+        version: name === 'utm_term' || name === 'utm_content' ? 2 : 1,
+      });
+    await bare('inquiry.url_value', {
+      name: 'plan_code',
+      state: 'kept',
+      standard: false,
+      label: 'Plan code',
+    });
+    await bare('inquiry.url_value', { name: 'ad_group', state: 'ignored', standard: false });
+    for (const name of ['fresh_param', 'other_param'])
+      await bare('inquiry.url_name_seen', { name, first_seen_at: at, last_seen_at: at });
+    for (const [i, match] of ['exact', 'starts_with'].entries())
+      await put('inquiry.url_value_map', {
+        url_name: 'plan_code',
+        field_id: field,
+        option_id: 'implants',
+        match,
+        pattern: `implants-plan-${i}`,
+        position: i,
+      });
+    for (const [i, name] of ['gclid', 'wbraid'].entries())
+      await put('inquiry.source_rule', {
+        url_name: name,
+        match: 'present',
+        pattern: null,
+        category: 'google_ads',
+        position: i,
+        standard: true,
+      });
+    await put('inquiry.source_rule', {
+      url_name: 'plan_code',
+      match: 'exact',
+      pattern: 'gold',
+      category: 'meta_ads',
+      position: 3,
+      standard: false,
+    });
+  }
   const page = `17700${n}`;
   const route = await put('inbound.route', {
     system: 'meta_leadgen',
@@ -426,7 +538,23 @@ async function clinic(label: string, withVisit = false) {
     created_at: at,
   });
   return {
-    ...{ tenantId, loc, member, a, b, c, page, route, form, formKey, source, attendee, deal, referrer },
+    ...{
+      tenantId,
+      loc,
+      member,
+      a,
+      b,
+      c,
+      page,
+      route,
+      form,
+      formKey,
+      source,
+      attendee,
+      deal,
+      referrer,
+      field,
+    },
     ...{ runningJob, runningChange, doneChange, mergesOfB, put, bare, merge, preview },
   };
 }
@@ -545,7 +673,7 @@ const work = async (tenantId: string) =>
 // ==========================================================================================================================
 describe('a move', () => {
   it('every group is equal, also when the load stopped before each of them; changes that were running are ended and listed; nothing starts', async () => {
-    const c = await clinic('move', true);
+    const c = await clinic('move', true, true);
     const other = await clinic('bystander');
     const third = await everything(other.tenantId);
     await c.preview(); // looked at, never used: a screen's working state
@@ -558,6 +686,17 @@ describe('a move', () => {
     // M16-02: the visit of each of the three Leads (two touches, one value each), carried by the export
     expect(manifest.files.find((f) => f.entity === 'inquiry_touches')?.rows).toBe(6);
     expect(manifest.files.find((f) => f.entity === 'inquiry_touch_values')?.rows).toBe(6);
+    // M16-03a: the six groups of what a business keeps of a visit, each with its rows
+    expect(
+      Object.fromEntries(TRACKING_ENTITIES.map((e) => [e, manifest.files.find((f) => f.entity === e)?.rows])),
+    ).toEqual({
+      websites: 2,
+      url_values: 15,
+      url_names_seen: 2,
+      url_value_maps: 2,
+      source_rules: 3,
+      inquiry_other_click_ids: 3,
+    });
 
     await enter(c.tenantId);
     const to = await target();
@@ -586,6 +725,9 @@ describe('a move', () => {
       await count('inquiry.first_touch_identifier', to, "gclid like 'gclid-of-%' and fbp like 'fbp-of-%'"),
     ).toBe(3);
     expect(await count('inquiry.first_touch_identifier', to, "result_seed ~ '^[0-9a-f]{64}$'")).toBe(3);
+    expect(await count('inquiry.touch_click_id', to, "value like 'msclkid-of-%' and name = 'msclkid'")).toBe(
+      3,
+    );
     // running in the export: ended, listed, and no work goes on with them
     expect(await count('inquiry.bulk_job', to, "state = 'running'")).toBe(0);
     expect(await count('inquiry.inactivity_change', to, "state = 'running'")).toBe(0);
@@ -1005,7 +1147,7 @@ describe('a move', () => {
 
 describe('an erased person', () => {
   it('is not in the export, and is not loaded back when the erasure came after it: neither by id nor through the Lead', async () => {
-    const c = await clinic('erased', true);
+    const c = await clinic('erased', true, true);
     await erase(c, c.a.contact);
     await drain();
     const exportId = await takeExport(c);
@@ -1019,6 +1161,7 @@ describe('an erased person', () => {
       `visitor-of-${p.contact}`,
       `page-of-${p.contact}`,
       `value-of-${p.contact}`,
+      `msclkid-of-${p.contact}`, // M16-03a: the click id of another platform
     ];
     const read = async (e: string) =>
       (await files.get(c.tenantId, await exportFileKey(files, c.tenantId, exportId, `${e}.jsonl`))).toString(
@@ -1044,11 +1187,12 @@ describe('an erased person', () => {
     expect(await count('inquiry.bulk_job_item', to)).toBe(0);
     expect(await count('inquiry.inactivity_preview_item', to)).toBe(0);
     expect(all).toContain(`lead-of-${c.c.contact}`);
-    for (const w of ['gclid', 'visitor', 'page', 'value']) expect(all).toContain(`${w}-of-${c.c.contact}`);
+    for (const w of ['gclid', 'visitor', 'page', 'value', 'msclkid'])
+      expect(all).toContain(`${w}-of-${c.c.contact}`);
   });
 
   it('in place too: what the erasure removed after the export stays away', async () => {
-    const c = await clinic('erased in place', true);
+    const c = await clinic('erased in place', true, true);
     const exportId = await takeExport(c);
     await erase(c, c.a.contact);
     await drain();
@@ -1058,17 +1202,18 @@ describe('an erased person', () => {
     const all = JSON.stringify(await everything(c.tenantId));
     expect(all).not.toContain(`answer-of-${c.a.contact}`);
     expect(all).not.toContain(`lead-of-${c.a.contact}`);
-    for (const w of ['gclid', 'visitor', 'page', 'value'])
+    for (const w of ['gclid', 'visitor', 'page', 'value', 'msclkid'])
       expect(all).not.toContain(`${w}-of-${c.a.contact}`);
     expect(all).toContain(`answer-of-${c.b.contact}`);
     expect(all).toContain(`gclid-of-${c.b.contact}`);
+    expect(all).toContain(`msclkid-of-${c.b.contact}`);
     expect(await count('contact.merge_request', c.tenantId)).toBe(0);
   });
 });
 
 describe('a restore in place', () => {
   it('brings lost rows back on their own routes with their own people, changes nothing the second time, and never replaces a live proposal', async () => {
-    const c = await clinic('place', true);
+    const c = await clinic('place', true, true);
     const before = await everything(c.tenantId);
     const exportId = await takeExport(c);
     await lose(c.tenantId, [...TABLES, 'inbound.inbox']);
@@ -1215,5 +1360,185 @@ describe('an export of format 6 (before the visit of a Lead)', () => {
     ).toBe(0);
     expect(await count('platform.workflow_run', to)).toBe(0);
     expect(await count('inbound.message_outbox', to)).toBe(0);
+  }, 120_000);
+});
+
+// ==========================================================================================================================
+// M16-03a: what a business keeps of a visit (websites, URL values, names seen, maps, source rules, click ids of other platforms).
+// A business made the way an operator makes one already holds the starting rows (13 URL values, 3 rules): the export must not
+// double them, bring back a rule the old business deleted, or undo a name it ignored.
+describe('what a business keeps of a visit, in a move and a restore', () => {
+  const actor = () => ({ actorType: 'system' as const, actorId: null, correlationId: uuidv7() });
+  /** a business that has its starting rows (as a new one has), put in maintenance for the move */
+  async function targetWithStarters(): Promise<string> {
+    const { tenantId } = await makeTenant(t.db, `Forms target starters ${++seq}`, 'AE');
+    await t.db.withTenant(tenantId, (tx) => ensureTrackingRows(tx, clock, actor()));
+    expect(await count('inquiry.url_value', tenantId), 'the target starts with the 13 names').toBe(13);
+    expect(await count('inquiry.source_rule', tenantId), 'and its 3 starting rules').toBe(3);
+    await enter(tenantId);
+    return tenantId;
+  }
+  const names = async (table: string, tenantId: string, column = 'name') =>
+    (
+      await root.query(`select ${column} as n from ${table} where tenant_id = $1 order by 1`, [tenantId])
+    ).rows.map((r: { n: string }) => r.n);
+  const one = async (tenantId: string, name: string) =>
+    (
+      await root.query(
+        'select name, state, label, standard, version from inquiry.url_value where tenant_id = $1 and name = $2',
+        [tenantId, name],
+      )
+    ).rows[0];
+
+  it('a move into a business with the starting rows: the old business decided; its ignored name, its label and its deleted rule are kept, and nothing is doubled', async () => {
+    const c = await clinic('tracking move', false, true);
+    const other = await clinic('tracking bystander', false, true);
+    const bystander = await everything(other.tenantId);
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await targetWithStarters();
+    // the business at the new place had already made its own decision about one name (version 2): it wins over the export
+    await root.query(
+      `update inquiry.url_value set state = 'ignored', version = 2 where tenant_id = $1 and name = 'utm_id'`,
+      [to],
+    );
+    const report = await move(c, exportId, to);
+    expect(report.marked).toBe(true);
+    for (const e of TRACKING_ENTITIES) expect(report.missingReferences[e], e).toBe(0);
+
+    expect(await names('inquiry.url_value', to)).toEqual(
+      [...UTM, ...CLICK_NAMES, 'plan_code', 'ad_group'].sort(),
+    );
+    expect(await one(to, 'utm_term')).toMatchObject({ state: 'ignored', standard: true }); // a starting row takes the old state
+    expect(await one(to, 'utm_content')).toMatchObject({ label: 'Ad group' });
+    expect(await one(to, 'utm_id')).toMatchObject({ state: 'ignored' }); // the live decision stays
+    expect(await one(to, 'utm_source')).toMatchObject({ state: 'kept', label: null });
+    expect(await one(to, 'plan_code')).toMatchObject({ label: 'Plan code', standard: false });
+    expect(await one(to, 'ad_group')).toMatchObject({ state: 'ignored', standard: false });
+    // the rule the old business deleted (gbraid) does not come back, the other starting rules are there once, its own rule too
+    expect(await names('inquiry.source_rule', to, 'url_name')).toEqual(['gclid', 'plan_code', 'wbraid']);
+    expect(await rowsOf('inquiry.source_rule', to, ['id', 'created_at', 'updated_at'])).toEqual(
+      expect.arrayContaining(
+        await rowsOf('inquiry.source_rule', c.tenantId, ['id', 'created_at', 'updated_at']),
+      ),
+    );
+    // the maps, with a field that exists here, the names seen, the websites and the click ids
+    expect(await names('inquiry.url_value_map', to, 'pattern')).toEqual([
+      'implants-plan-0',
+      'implants-plan-1',
+    ]);
+    expect(
+      (
+        await root.query(
+          `select count(*)::int as n from inquiry.url_value_map m join platform.field_definition f
+             on f.tenant_id = m.tenant_id and f.id = m.field_id where m.tenant_id = $1`,
+          [to],
+        )
+      ).rows[0].n,
+    ).toBe(2);
+    expect(await names('inquiry.url_name_seen', to)).toEqual(['fresh_param', 'other_param']);
+    expect(await names('inbound.website', to, 'public_key')).toEqual(
+      await names('inbound.website', c.tenantId, 'public_key'),
+    );
+    expect(await count('inquiry.touch_click_id', to)).toBe(3);
+    // a move starts nothing and publishes nothing, and the other business is as it was
+    expect(await count('platform.business_event', to)).toBe(0);
+    expect(await count('inbound.message_outbox', to)).toBe(0);
+    expect(await everything(other.tenantId)).toEqual(bystander);
+  }, 120_000);
+
+  it('a website key that the new business already holds is not doubled, and the move goes on', async () => {
+    const c = await clinic('tracking key', false, true);
+    const exportId = await takeExport(c);
+    const keys = await names('inbound.website', c.tenantId, 'public_key');
+    await enter(c.tenantId);
+    const to = await target();
+    await root.query(
+      `insert into inbound.website (tenant_id, id, name, public_key, allowed_origins, consent_mode, status)
+       values ($1, $2, 'Live name', $3, '{https://live.example.com}', 'immediate', 'active')`,
+      [to, uuidv7(), keys[0]],
+    );
+    await move(c, exportId, to);
+    expect(await names('inbound.website', to, 'public_key')).toEqual(keys);
+    expect(await count('inbound.website', to, `public_key = '${keys[0]}'`)).toBe(1);
+  }, 120_000);
+
+  it('a restore in place: lost rows come back, a live decision is not undone, a starting row at version 1 takes what the export held, and a second restore changes nothing', async () => {
+    const c = await clinic('tracking place', false, true);
+    const exportId = await takeExport(c);
+    const before = await everything(c.tenantId);
+    // lost: the maps, the rules, the click ids, the names seen
+    await lose(c.tenantId, [
+      'inquiry.url_value_map',
+      'inquiry.source_rule',
+      'inquiry.touch_click_id',
+      'inquiry.url_name_seen',
+    ]);
+    // changed meanwhile: a name of its own (any live row wins), a starting row the business did decide about (version 3), and a
+    // starting row that is back to a new one (version 1, no label: it takes the old state)
+    await root.query(
+      `update inquiry.url_value set label = 'Live label', version = 3 where tenant_id = $1 and name = 'plan_code'`,
+      [c.tenantId],
+    );
+    await root.query(
+      `update inquiry.url_value set state = 'kept', version = 3 where tenant_id = $1 and name = 'utm_term'`,
+      [c.tenantId],
+    );
+    await root.query(
+      `update inquiry.url_value set label = null, version = 1 where tenant_id = $1 and name = 'utm_content'`,
+      [c.tenantId],
+    );
+    await enter(c.tenantId);
+    await restore(c, exportId);
+    expect(await one(c.tenantId, 'plan_code')).toMatchObject({ label: 'Live label' });
+    expect(await one(c.tenantId, 'utm_term')).toMatchObject({ state: 'kept' });
+    expect(await one(c.tenantId, 'utm_content')).toMatchObject({ label: 'Ad group' });
+    for (const table of [
+      'inquiry.url_value_map',
+      'inquiry.source_rule',
+      'inquiry.touch_click_id',
+      'inquiry.url_name_seen',
+    ])
+      expect(await rowsOf(table, c.tenantId), table).toEqual(before[table]);
+    const after = await everything(c.tenantId);
+    const again = await restore(c, exportId);
+    for (const e of TRACKING_ENTITIES) expect(again.perEntity[e], e).toBe(0);
+    expect(await everything(c.tenantId)).toEqual(after);
+  }, 120_000);
+});
+
+describe('an export from before the tracking groups', () => {
+  it('still loads: the report names the six groups it does not hold, and the new business keeps its starting rows untouched', async () => {
+    const c = await clinic('tracking older', false, true);
+    const exportId = await takeExport(c);
+    const m = await manifestOf(exportId);
+    // the format before this one: read from the constant, so the case follows the number the build gives the format
+    m.format_version = EXPORT_FORMAT_VERSION - 1;
+    m.files = m.files.filter((f) => !TRACKING_ENTITIES.includes(f.entity));
+    const key = await exportFileKey(files, c.tenantId, exportId, 'manifest.json');
+    await files.delete(c.tenantId, key);
+    await files.put(c.tenantId, key, Buffer.from(JSON.stringify(m)));
+    await root.query('update platform.tenant_export set manifest = $2::jsonb where id = $1', [
+      exportId,
+      JSON.stringify(m),
+    ]);
+    await enter(c.tenantId);
+    const { tenantId: to } = await makeTenant(t.db, `Forms target older ${++seq}`, 'AE');
+    await t.db.withTenant(to, (tx) =>
+      ensureTrackingRows(tx, clock, { actorType: 'system', actorId: null, correlationId: uuidv7() }),
+    );
+    await enter(to);
+    const rulesBefore = await rowsOf('inquiry.source_rule', to);
+    const valuesBefore = await rowsOf('inquiry.url_value', to);
+    const report = await move(c, exportId, to);
+    expect(report.marked).toBe(true);
+    expect(report.notInExport).toEqual(expect.arrayContaining(TRACKING_ENTITIES));
+    // an export that holds no standard names must not clear the starting rules or names of the business it is loaded into
+    expect(await rowsOf('inquiry.source_rule', to)).toEqual(rulesBefore);
+    expect(await rowsOf('inquiry.url_value', to)).toEqual(valuesBefore);
+    expect(await count('inquiry.url_value_map', to)).toBe(0);
+    expect(await count('inbound.website', to)).toBe(0);
+    expect(await count('inquiry.touch_click_id', to)).toBe(0);
+    expect(await count('platform.business_event', to)).toBe(0);
   }, 120_000);
 });

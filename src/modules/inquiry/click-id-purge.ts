@@ -5,6 +5,8 @@
 //    moment it was stored when none was told). Without one (older rows, an older export) the days count from when the Lead's
 //    first touch was stored (inquiry.first_touch.captured_at), which a restore and a move carry over unchanged, so a Lead loaded
 //    from an old export ages out from its first day, not from the day of the load. A row with neither is due at once.
+//  * M16-03a: the other platforms' click ids a business keeps (inquiry.touch_click_id, msclkid and ten more) are deleted 90
+//    days after their click time (always set; exactly 90 days old is due), in the same runs and batches.
 //  * The Meta lead id and the result seed stay: the lead id stops a Meta lead from coming in twice, the seed gives the same
 //    result ids again (M16-11b). The touches and URL values stay too; they go with the person.
 //  * One item per tenant and day, armed by the worker's hourly check when a row is due. A full batch comes back in a minute.
@@ -85,13 +87,22 @@ const byCapture = (cutoff: Date) => sql`
   from inquiry.first_touch_identifier x
   left join inquiry.first_touch f on f.tenant_id = x.tenant_id and f.inquiry_id = x.inquiry_id
   where x.clicked_at is null and ${ANY_ID} and (f.captured_at is null or f.captured_at <= ${cutoff})`;
+/** M16-03a: the other platforms' click ids (`o`), by their click time (index touch_click_id_clicked) */
+const byOther = (cutoff: Date) => sql`
+  from inquiry.touch_click_id o
+  where o.clicked_at <= ${cutoff}`;
 /** whether any row of the tenant is due */
 const anyDue = (cutoff: Date) =>
-  sql<boolean>`(exists (select 1 ${byClick(cutoff)}) or exists (select 1 ${byCapture(cutoff)}))`;
+  sql<boolean>`(exists (select 1 ${byClick(cutoff)}) or exists (select 1 ${byCapture(cutoff)})
+    or exists (select 1 ${byOther(cutoff)}))`;
 
 /**
- * Empty the click ids of at most `batch` due rows. A row another transaction holds (an erasure, a restore) is skipped, not
- * waited for. Answers how many, and whether more may be due: a full batch, or a due row left (skipped), comes back soon.
+ * Empty the click ids of at most `batch` due rows (identifier rows and other platforms' click ids together). Nothing is waited
+ * for, so this never waits in a circle with an erasure or a merge: an identifier row another transaction holds is skipped, and
+ * an other platform's click id is deleted only when its lead can be held (`for key share ... skip locked`). An erasure and a
+ * merge take their leads `for update` first, so their leads are skipped (the application may not lock a click id row itself: it
+ * may not update one). Answers how many, and whether more may be due: a full batch, or a due row left (skipped), comes back in a
+ * minute; the hourly check arms a new run while one is due, so a skipped row is never left for good.
  */
 export async function purgeClickIds(
   tx: TenantTx,
@@ -105,14 +116,28 @@ export async function purgeClickIds(
       select x.tenant_id, x.inquiry_id ${byCapture(cutoff)}
        limit greatest(${batch}::int - (select count(*)::int from by_click), 0) for update of x skip locked
     ), due as (select * from by_click union all select * from by_capture),
-    gone as (
+    by_other as (
+      select o.tenant_id, o.inquiry_id, o.name
+        from inquiry.touch_click_id o
+        join inquiry.inquiry i on i.tenant_id = o.tenant_id and i.id = o.inquiry_id
+       where o.clicked_at <= ${cutoff}
+       -- the oldest first, which also keeps the plan on index touch_click_id_clicked
+       order by o.clicked_at
+       limit greatest(${batch}::int - (select count(*)::int from due), 0)
+         for key share of i skip locked
+    ), gone as (
       update inquiry.first_touch_identifier t
          set ctwa_clid = null, gclid = null, gbraid = null, wbraid = null, fbclid = null, fbc = null, fbp = null,
              clicked_at = null
         from due
        where t.tenant_id = due.tenant_id and t.inquiry_id = due.inquiry_id
       returning 1
-    ) select count(*)::int as n from gone`.execute(tx.db);
+    ), other_gone as (
+      delete from inquiry.touch_click_id t
+       using by_other
+       where t.tenant_id = by_other.tenant_id and t.inquiry_id = by_other.inquiry_id and t.name = by_other.name
+      returning 1
+    ) select (select count(*)::int from gone) + (select count(*)::int from other_gone) as n`.execute(tx.db);
   const purged = r.rows[0]?.n ?? 0;
   if (purged === batch) return { purged, more: true };
   // this transaction sees its own rows emptied, so a row still due here is one that was skipped

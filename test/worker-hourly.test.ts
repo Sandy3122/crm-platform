@@ -19,6 +19,7 @@ const CHECKS = [
   'access.admin_role_topup_failed',
   CLICK_PURGE,
   'inquiry.inactivity_arm_failed',
+  'inquiry.tracking_setup_arm_failed', // M16-03a
   'task.overdue_arm_failed',
   'usage.daily_notice_arm_failed',
   'billing.renewal_arm_failed',
