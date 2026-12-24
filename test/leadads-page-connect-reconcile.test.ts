@@ -426,6 +426,28 @@ describe('low items', () => {
     expect(await alive(next.ref)).toBe(true); // the worker that has the request now decides about it
   });
 
+  it('a newer token saved right before the save of an older reconnect stays, and the older token goes', async () => {
+    const { sim, view, next, id } = await reconnecting();
+    const newer = await rig.token(sim);
+    let saves = 0;
+    // the last question is answered already: only the save itself can notice
+    const db = new Proxy(t.db, {
+      get: (target, p) => {
+        const v = Reflect.get(target, p, target);
+        if (p !== 'withConnector') return typeof v === 'function' ? v.bind(target) : v;
+        return async (...a: Parameters<typeof t.db.withConnector>) => {
+          if (++saves === 1) await reconnectMetaPage(rig.deps, A.tenantId, view.id, newer.ref);
+          return target.withConnector(...a);
+        };
+      },
+    }) as typeof t.db;
+    await pageRequestKind({ ...rig.deps, db }).handler(ctxFor(A, id, 1));
+    expect((await connection(A, view.id)).secret_ref).toBe(newer.ref);
+    expect(await alive(newer.ref)).toBe(true);
+    expect(await alive(next.ref)).toBe(false);
+    expect(await request(A, id)).toMatchObject({ status: 'failed', error_code: 'provider_failed' });
+  });
+
   it.each(['checkLeadAccess', 'subscribePage'] as const)(
     'a Page removed during %s of a reconnect: not subscribed again, or it is said that it is',
     async (at) => {

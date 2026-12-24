@@ -290,15 +290,16 @@ async function liveIn(
 }
 
 /** Locks the row for the rest of the connector transaction and checks it is still live and on the same route. */
-async function lockLive(tx: TenantTx, connectionId: string, routeId: string): Promise<void> {
+async function lockLive(tx: TenantTx, connectionId: string, routeId: string): Promise<{ secretRef: string }> {
   const row = await tx.db
     .selectFrom('inbound.meta_page_connection')
-    .select(['route_id', 'status'])
+    .select(['route_id', 'status', 'secret_ref'])
     .where('id', '=', connectionId)
     .forUpdate()
     .executeTakeFirst();
   if (!row || !LIVE.includes(row.status as PageStatus) || row.route_id !== routeId)
     throw new MetaPageError('not_found');
+  return { secretRef: row.secret_ref };
 }
 
 async function viewOrNotFound(db: Database, tenantId: string, id: string): Promise<PageView> {
@@ -560,15 +561,20 @@ export async function reconnectMetaPage(
     if (subscribed && e instanceof MetaPageError && e.code === 'not_found') leftSubscribed();
     return fail(fromMeta(e));
   }
+  let replaced: string;
   try {
-    await deps.db.withConnector(tenantId, async (tx) => {
-      await lockLive(tx, connectionId, stored.routeId);
-      await tx.db
+    replaced = await deps.db.withConnector(tenantId, async (tx) => {
+      const held = await lockLive(tx, connectionId, stored.routeId);
+      const updated = await tx.db
         .updateTable('inbound.meta_page_connection')
         // the new token passed the lead access check above: the Page is healthy again (the sweep stamps the next read)
         .set({ secret_ref: secretRef, health: 'ok' })
         .where('id', '=', connectionId)
-        .execute();
+        // only over the token this reconnect started from (or its own, saved by an earlier attempt): never over a newer one
+        .where('secret_ref', 'in', [stored.secretRef, secretRef])
+        .executeTakeFirst();
+      if (updated.numUpdatedRows !== 1n) throw new MetaPageError('provider_failed');
+      return held.secretRef;
     });
   } catch (e) {
     if (e instanceof MetaPageError) {
@@ -578,7 +584,7 @@ export async function reconnectMetaPage(
     await dropUnlessHeld(deps, tenantId, secretRef);
     throw e;
   }
-  if (stored.secretRef !== secretRef) await dropSecret(deps, stored.secretRef);
+  if (replaced !== secretRef) await dropSecret(deps, replaced);
   // a reconnect also repairs a Page whose sweep chain ended (it is scheduled unless one is waiting or running)
   await deps.db
     .withTenant(tenantId, (tx) => ensureSweep(tx, deps.registry, deps.clock, stored.routeId, uuidv7()))
