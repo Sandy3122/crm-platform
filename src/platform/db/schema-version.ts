@@ -75,7 +75,9 @@
 // platform.workflow_run.setup_id, next_setup_id and setup_checked_at on every run, which schema 83 does not have (42703 on 83).
 // M16-03a: both move to 85. The hourly sweep arms the tracking set-up (inquiry.url_value) and deletes from
 // inquiry.touch_click_id, which schema 84 does not have, so it would fail (42P01) on 84.
-export const SUPPORTED_SCHEMA = { min: 85, latest: 85 } as const;
+// M16-05a: both move to 86. The export reads inbound.lead_source and the lead_source_id of the field maps and unmapped answers,
+// which schema 85 does not have, so every export would fail (42P01) on 85.
+export const SUPPORTED_SCHEMA = { min: 86, latest: 88 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
