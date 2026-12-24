@@ -126,7 +126,7 @@ export class LeadSourceDoor {
 
   /**
    * The source a public id names, with its status and working keys, for a request from `address`. Throws `GateBusy` when the
-   * reads are full and `LookupsUsedUp` when this address used up its look-ups of ids with no row.
+   * reads are full and `LookupsUsedUp` when this address used up its look-ups that ended without a source.
    */
   async resolve(publicId: string, now: Date, address: string): Promise<DoorAnswer> {
     const at = now.getTime();
@@ -145,7 +145,7 @@ export class LeadSourceDoor {
       } else if (fresh !== undefined) {
         this.#found.delete(publicId);
         if (fresh.kind === 'moving') return { kind: 'moving' };
-        if (fresh.noRow) this.#unknown.set(publicId, true, at + UNKNOWN_KEPT_MS);
+        if (fresh.lasting) this.#unknown.set(publicId, true, at + UNKNOWN_KEPT_MS);
         return { kind: 'unknown' };
       }
     }
@@ -163,17 +163,20 @@ export class LeadSourceDoor {
     const wait = this.#limiter.leadSourceLookupWait(address);
     if (wait > 0) throw new LookupsUsedUp(wait);
     const found = await this.#lookUp(publicId);
-    if (found.kind === 'unknown') {
-      if (found.noRow) {
-        this.#unknown.set(publicId, true, at + UNKNOWN_KEPT_MS);
-        this.#limiter.leadSourceNoRow(address);
-      }
-      return { kind: 'unknown' };
+    // every look-up that ends without a source costs this address a token, a removed or moving one too: else someone with many
+    // ids of removed sources could keep the router gate full for free
+    if (found.kind !== 'found') {
+      this.#limiter.leadSourceNoRow(address);
+      if (found.kind === 'unknown' && found.lasting) this.#unknown.set(publicId, true, at + UNKNOWN_KEPT_MS);
+      return { kind: found.kind };
     }
-    if (found.kind === 'moving') return { kind: 'moving' };
     const gate = await this.#gateOf(found.tenantId, found.sourceId, now);
-    if (!gate || gate.status === 'removed') return { kind: 'unknown' };
-    if (!gate.takesEntries) return { kind: 'moving' };
+    if (!gate?.takesEntries || gate.status === 'removed') {
+      this.#limiter.leadSourceNoRow(address);
+      // removed is final, so it is remembered like an id with no row
+      if (gate?.status === 'removed') this.#unknown.set(publicId, true, at + UNKNOWN_KEPT_MS);
+      return { kind: !gate || gate.status === 'removed' ? 'unknown' : 'moving' };
+    }
     this.#found.set(
       publicId,
       { tenantId: found.tenantId, sourceId: found.sourceId, checkedAt: at },

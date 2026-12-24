@@ -377,7 +377,7 @@ export class RateLimiter {
     return Math.max(1, Math.ceil((1 - b.bucket.tokens) / b.ratePerMs / 1000));
   }
 
-  /** A look-up of this address found no row (M16-05 R1): one token of its bucket goes; never below zero, never a throw. */
+  /** A look-up of this address ended without a source (M16-05 R1): one token of its bucket goes; never below zero, never a throw. */
   leadSourceNoRow(source: string): void {
     const key = `lead-source-no-row:${sourceKey(source)}`;
     const { bucket } = this.#bucketNow(key, LEAD_SOURCE_NO_ROW_PER_ADDRESS);

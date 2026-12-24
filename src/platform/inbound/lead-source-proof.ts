@@ -30,8 +30,9 @@ const BEARER = /^Bearer ([\x21-\x7e]{1,200})$/;
 
 export type LeadSourceLookup =
   | { readonly kind: 'found'; readonly tenantId: string; readonly sourceId: string }
-  /** unknown, removed, ambiguous, or a stranger's copy: one answer for all; `noRow` when no row has the id at all */
-  | { readonly kind: 'unknown'; readonly noRow?: true }
+  /** unknown, removed, ambiguous, or a stranger's copy: one answer for all; `lasting` when no row has the id or its
+   * source was removed for good: only these may be remembered */
+  | { readonly kind: 'unknown'; readonly lasting?: true }
   /** the one business that has it is being moved: nothing it takes now could be processed */
   | { readonly kind: 'moving' };
 
@@ -53,10 +54,11 @@ export async function findLeadSource(db: Database, publicId: unknown): Promise<L
       .limit(MAX_COPIES + 1)
       .execute(),
   );
-  if (rows.length === 0) return { kind: 'unknown', noRow: true };
+  if (rows.length === 0) return { kind: 'unknown', lasting: true };
   if (rows.length === 1) {
     const row = rows[0];
-    if (!row || row.public_id !== publicId || row.status === 'removed') return { kind: 'unknown' };
+    if (!row || row.public_id !== publicId) return { kind: 'unknown' };
+    if (row.status === 'removed') return { kind: 'unknown', lasting: true };
     // whether its business takes entries is read with the source's status and keys (`leadSourceGate`), in one tenant call
     return { kind: 'found', tenantId: row.tenant_id, sourceId: row.id };
   }
@@ -64,7 +66,8 @@ export async function findLeadSource(db: Database, publicId: unknown): Promise<L
   const judged = await judgeCopies(db, rows);
   if (judged.kind === 'moving') return { kind: 'moving' };
   const one = judged.kind === 'one' ? judged.row : undefined;
-  if (!one || one.public_id !== publicId || one.status === 'removed') return { kind: 'unknown' };
+  if (!one || one.public_id !== publicId) return { kind: 'unknown' };
+  if (one.status === 'removed') return { kind: 'unknown', lasting: true };
   return { kind: 'found', tenantId: one.tenant_id, sourceId: one.id };
 }
 
