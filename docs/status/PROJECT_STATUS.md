@@ -39,7 +39,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M13 Import tooling | Bulk import, including the Ledsak data of the first clinic | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
 | M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Not started | — |
-| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | Plan approved 2026-12-23, built right after M12 (`docs/build/TASKS-M16.md`) | — |
+| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | Plan approved 2026-12-23, built right after M12 (`docs/build/TASKS-M16.md`) | — |
 
 Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after it in the original plan
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
