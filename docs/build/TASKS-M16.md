@@ -366,7 +366,7 @@ Isolation cases: every route with another tenant's id answers 404.
 Reviewers: isolation-auditor.
 
 ## M16-04 The tracking script and our forms
-Status: todo · Depends on: M16-03a · Migration: no · Decisions: PADR-045, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-04a-tracking-server`) · Depends on: M16-03a · Migration: no · Decisions: PADR-045, 101
 Steps: (1) a small static script served by us, with a public website key; it asks the server only for the names to keep; (2) a random visitor id and the first and
 latest visit in the visitor's browser, on that website only; (3) it starts at once; when the business chose "wait for cookie consent", it stores nothing
 before a consent call from the page; (4) it adds the visit to our form and offers `getVisit()` for the business's own form; (5) `POST /v1/public/forms/...` and
@@ -376,10 +376,14 @@ before a consent call from the page; (4) it adds the visit to our form and offer
 - [ ] A later visit with other UTM values keeps the first and replaces the latest.
 - [ ] In consent mode nothing is stored in the browser before the consent call.
 - [ ] A blocked, broken or missing script never stops the form.
-- [ ] The server drops every URL name the business does not keep, also when the browser sends it.
-- [ ] A visit never travels as form answers: no click id and no raw address in the stored answers a form's map does not use (the 90-day deletion does not reach them).
+- [x] The server drops every URL name the business does not keep, also when the browser sends it.
+- [x] A visit never travels as form answers: no click id and no raw address in the stored answers a form's map does not use (the 90-day deletion does not reach them).
 - [ ] Nothing about a visitor reaches our server before a form is sent, except a tap on the WhatsApp button (M16-06); the script's own requests carry no page address.
-- [ ] After the move of a business two businesses hold the same website key until the old one is deleted: the look-up takes only the one that takes entries (`theOneThatTakesEntries` in `src/platform/inbound/hosted-form-public.ts`, shared with our forms), never the first row; with a test for a moved business.
+- [x] After the move of a business two businesses hold the same website key until the old one is deleted: the look-up takes only the one that takes entries (`theOneThatTakesEntries` in `src/platform/inbound/hosted-form-public.ts`, shared with our forms), never the first row; with a test for a moved business.
+Two parts, each its own pull request: (1) the server: the public settings route of a website, `visit` on both form routes, hand-over to the lead intake; (2) the browser: the script, the copied form code, the guide.
+Part 1 built 2026-12-24 (tests: `test/tracking-public-route.test.ts`, `tracking-form-visit.test.ts`, `visit-envelope.test.ts`). A visit is an extra: broken, too large or too deep, it is left out and counted, and the form is answered as without it. From the third try the lead is made without its visit.
+A click id typed into a form field the business has mapped still fills that field, as before; an unmapped one is taken into the visit, or dropped when the business does not keep it. A NUL or half a character in an answer, which lost the lead before, is now repaired.
+Follow-up, older than this task: on the form API deeply nested `fields` or `consents` give 500 instead of 400; a form whose answers are exactly at the 64 KiB limit gives 500, because the stored row is larger than the database allows. For the owner's infrastructure list: the access logs of the host that serves `/t/` keep no address and no Referer.
 Isolation cases: a website key of another tenant, a wrong origin and a disabled website answer the same 404.
 Reviewers: isolation-auditor, ui-reviewer.
 

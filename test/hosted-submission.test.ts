@@ -26,6 +26,9 @@ describe('reading a submission', () => {
         { key: 'treatment', values: ['Implants', 'Whitening'] },
       ],
       checkboxes: [{ key: 'marketing_optin', checked: true }],
+      // M16-04: no visit came with it
+      visit: undefined,
+      visitRead: { visit: undefined, dropped: 0 },
     });
   });
 
