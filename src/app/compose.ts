@@ -115,7 +115,7 @@ import {
 } from '../platform/policy/index.ts';
 import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
 import { createAdNameLookup } from '../platform/reporting/index.ts';
-import { fingerprintKeys } from '../platform/retention/index.ts';
+import { erasureKeyMissing, fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
@@ -596,8 +596,18 @@ export function composeApi(deps: {
   registerDealRoutes(server.app, server.pipeline, { clock, registry, permissions });
   // The tenant's product list (M9-11): Deal module configuration, under the Deal permissions (no new keys)
   registerProductRoutes(server.app, server.pipeline, { clock, registry });
+  const keys = config.retention.fingerprintRootKey
+    ? fingerprintKeys(config.retention.fingerprintRootKey)
+    : undefined;
   // Scheduling configuration (M2-03): services, resources, hours, closures, time off, booking rules. Booking routes: M2-06.
-  registerSchedulingRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
+  // Without the erasure key new visits of unknown customers wait (M12-02f): the list of bookings of such a Location says so
+  registerSchedulingRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    permissions,
+    bus,
+    newBookingsHeld: (tx) => erasureKeyMissing(tx, keys),
+  });
   // Unite connections (M3-05): add, bind Locations, visit-type map, health; credentials only in the secret store
   registerIntegrationRoutes(server.app, server.pipeline, { clock, registry, secrets: deps.secrets, bus });
   // WhatsApp settings (M4-10): connections, the asynchronous admin requests, checklist, Location map, templates and the
@@ -657,9 +667,6 @@ export function composeApi(deps: {
     permissions,
     schemas: SAVED_VIEW_SCHEMAS,
   });
-  const keys = config.retention.fingerprintRootKey
-    ? fingerprintKeys(config.retention.fingerprintRootKey)
-    : undefined;
   // a lead of an erased person creates nothing (PADR-042): the intake compares with the erasure fingerprints
   runtime.inbound.leads = {
     // the Page's default Location for its leads (M5-04; M5 exit demo D1)

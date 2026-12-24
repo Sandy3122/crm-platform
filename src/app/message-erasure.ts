@@ -107,7 +107,7 @@ export function createMessageErasure(keys: FingerprintKeys | undefined): Message
 
 /** When this sender was last erased (the inbox processor's check of a message handled after the erasure). */
 export const senderErasedAt =
-  (keys: FingerprintKeys) =>
+  (keys: FingerprintKeys | undefined) =>
   (tx: TenantTx, sender: { kind: 'phone' | 'provider_user'; key: string }): Promise<Date | undefined> =>
     erasedValueAt(
       tx,

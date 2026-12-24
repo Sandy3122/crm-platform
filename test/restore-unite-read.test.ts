@@ -49,7 +49,7 @@ import {
   uniteChangesSinceRestore,
   uniteReadState,
 } from '../src/platform/restore/index.ts';
-import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import { fingerprintKeys, recordErasure } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
@@ -1740,8 +1740,26 @@ describe('an erased person does not come back', () => {
     expect(await codeOf(read(to))).toBe('not_the_source');
     await force.query('update platform.tenant set moved_to = $1 where id = $2', [to, w.tenantId]);
     const contacts = await count('contact.contact', to);
-    // the erasure is known only in the old clinic: its key is asked too
-    expect(await count('platform.erasure_ledger', to)).toBe(0);
+    // the move brought the erasure (M12-02f)
+    expect(await count('platform.erasure_ledger', to)).toBe(1);
+    // somebody erased in the old clinic since then, not known here: nothing is read, or they could come back from Unite
+    const late = uuidv7();
+    await t.db.withTenant(w.tenantId, (tx) =>
+      recordErasure(
+        { tx, clock, actor: { actorType: 'system', actorId: null, correlationId: uuidv7() } },
+        fpKeys,
+        {
+          entityType: 'contact',
+          recordId: late,
+        },
+      ),
+    );
+    const asked = fake.calls.length;
+    expect(await codeOf(read(to))).toBe('erasures_not_copied');
+    expect(fake.calls.length).toBe(asked);
+    clock.advance(1000);
+    await move();
+    expect(await count('platform.erasure_ledger', to)).toBe(2);
     await refusesUnfitKeys(to);
     const r = await read(to);
     expect(r.locations[0]).toEqual({
@@ -1770,7 +1788,7 @@ describe('an erased person does not come back', () => {
     expect(await visit(to, back)).toBeUndefined();
     expect(r.changes.map((c) => c.what)).toEqual(expect.arrayContaining(['changed', 'erased_patient']));
     expect(await count('platform.business_event', to)).toBe(0);
-    expect(await count('platform.erasure_ledger', to)).toBe(1);
+    expect(await count('platform.erasure_ledger', to)).toBe(2);
     expect(await picture(other.tenantId)).toBe(bystander); // a third clinic is as it was
 
     const calls = fake.count('/gateway/getallappointments');

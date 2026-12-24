@@ -29,7 +29,7 @@ import type { EventBus } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { uuidv7 } from '../../platform/ids.ts';
 import { enqueueRollupRebuild } from '../../platform/reporting/index.ts';
-import { type FingerprintKeys, isErasedValue } from '../../platform/retention/index.ts';
+import { ErasureKeyMissing, type FingerprintKeys, isErasedValue } from '../../platform/retention/index.ts';
 import {
   type ApplyInput,
   comparableMobile,
@@ -39,6 +39,7 @@ import {
   type StoredLink,
   type SyncApplier,
   UNASSIGNED_DOCTOR,
+  type UniteAlerts,
   type UniteAppointment,
   type WriteDeps,
 } from '../../platform/unite/index.ts';
@@ -89,9 +90,11 @@ export interface UniteSyncDeps {
   onAttention?: (tx: TenantTx, item: AttentionItem) => Promise<void>;
   /**
    * The erasure fingerprint keys (PADR-041/042): an unmatched appointment whose phone an erasure fingerprinted creates
-   * nothing. Left out (no root key configured), the check is skipped and today's behaviour stays (fail open).
+   * nothing. Left out (no root key configured) in a clinic that erased somebody, such an appointment is left out and `unchecked`
+   * says so: it has no link, so every poll meets it again. Known patients go on: a cancelled visit must not be reminded.
    */
   keys?: FingerprintKeys | undefined;
+  unchecked?: UniteAlerts['erasureUnchecked'];
   /**
    * The workflow engine's `followBooking` (M12-02b): with origin `restore` there is no event, so the runs that already wait about a
    * changed visit are moved to its new time here. Left out, such an apply fails (nothing is written): a reminder left at
@@ -150,6 +153,8 @@ class Applier {
   #fallbackServiceId = '';
   /** the bookings this run made or changed */
   readonly #written: { id: string; appointmentId: string; what: 'new' | 'changed' }[] = [];
+  /** new appointments left out: no key to tell whether the person was erased */
+  #unchecked = 0;
 
   constructor(tx: TenantTx, deps: UniteSyncDeps, input: ApplyInput) {
     this.#tx = tx;
@@ -233,6 +238,12 @@ class Applier {
     // changes first: a cancellation seen in this snapshot is what a new appointment of the same person may be linked to
     for (const c of change.changed) await this.#change(c.link, c.current);
     for (const appt of change.added) await this.#add(appt);
+    if (this.#unchecked > 0)
+      this.#deps.unchecked?.({
+        tenantId: this.#tx.tenantId,
+        connectionId: connection.id,
+        count: this.#unchecked,
+      });
 
     const touched = change.unchanged.map((u) => u.link.linkId);
     if (touched.length > 0)
@@ -440,25 +451,32 @@ class Applier {
 
   /**
    * Was the appointment's mobile fingerprinted by an erasure in this tenant (PADR-042)? The same check lead intake makes
-   * (`isErasedValue`), on the number as `addContactPoint` would keep it. No keys, or no readable number: nothing to ask.
+   * (`isErasedValue`), on the number as `addContactPoint` would keep it. No readable number: nothing to ask. `unknown`: no key.
    */
-  async #isErasedMobile(a: UniteAppointment): Promise<boolean> {
-    const keys = this.#deps.keys;
-    if (!keys) return false;
+  async #isErasedMobile(a: UniteAppointment): Promise<boolean | 'unknown'> {
     const loc = await this.#tx.db
       .selectFrom('platform.location')
       .select('phone_country')
       .where('id', '=', this.#in.locationId)
       .executeTakeFirst();
     const phone = comparableMobile(a.PatientMobile, loc?.phone_country);
-    return phone !== undefined && (await isErasedValue(this.#tx, keys, 'phone', phone));
+    if (phone === undefined) return false;
+    try {
+      return await isErasedValue(this.#tx, this.#deps.keys, 'phone', phone);
+    } catch (e) {
+      // A first load or a quiet poll after a restore is refused as a whole: left out there, these visits would come with a later
+      // ordinary poll as news, and patients would get messages about old visits.
+      if (!(e instanceof ErasureKeyMissing) || this.#origin !== 'sync') throw e;
+      return 'unknown';
+    }
   }
 
   /**
    * The Contact of a PIN at this clinic: by the External Reference only (a phone match never merges, PADR-079). Null
    * when there is no match and the mobile belongs to an erased person: nothing is created (PADR-042).
+   * `unknown`: nobody can tell, for want of the key.
    */
-  async #contactFor(a: UniteAppointment, cctx: ContactCtx): Promise<string | null> {
+  async #contactFor(a: UniteAppointment, cctx: ContactCtx): Promise<string | null | 'unknown'> {
     const key = {
       connectionId: this.#in.connection.id,
       kind: UNITE_PIN_KIND,
@@ -484,7 +502,8 @@ class Applier {
       }
     }
     if (id) return id;
-    if (await this.#isErasedMobile(a)) return null;
+    const erased = await this.#isErasedMobile(a);
+    if (erased) return erased === 'unknown' ? erased : null;
     const name = a.PatientName.trim().slice(0, 200) || 'Unknown patient';
     const created = await createContact(cctx, { name, locationId: this.#in.locationId });
     await addExternalRef(cctx, created.id, key);
@@ -524,6 +543,10 @@ class Applier {
       ...(this.#origin === 'sync' ? { events: { bus: this.#deps.bus } } : {}),
     };
     const contactId = await this.#contactFor(a, cctx);
+    if (contactId === 'unknown') {
+      this.#unchecked++;
+      return;
+    }
     // an erased person is never brought back by a sync: a person decides (no Contact, booking, link or event)
     if (contactId === null) return this.#attention('erased_patient', a);
     const state: ExternalBookingState = {

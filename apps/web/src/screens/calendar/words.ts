@@ -13,6 +13,12 @@ export const emptyDayWord = (): string =>
 export const emptyWeekWord = (): string =>
   t('calendar.empty.week', 'No {things} this week', { things: lower(bookingsWord()) });
 
+/** The Location's outside system may have new bookings that the CRM holds back (`new_bookings_held`, M12-02f). */
+export const newHeldWord = (): string =>
+  t('calendar.newHeld', 'New {things} may be missing here. Check Unite before you say that a time is free.', {
+    things: lower(bookingsWord()),
+  });
+
 function closureWord(category: string): string {
   switch (category) {
     case 'holiday':

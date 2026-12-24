@@ -20,7 +20,8 @@ This project is built mainly with Claude Code (Claude Max). Everything above app
 Session loop (details in `docs/build/WORKFLOW.md`):
 1. Start with `/next-task` (or `/plan-milestone <M>` when a milestone has no task file yet). For anything larger than
    a small fix, plan first in plan mode and get the owner's approval before editing.
-2. Implement one task with its tests; run `npm run ci` (or `/gates`).
+2. Implement one task with its tests; run the static checks and the touched test files
+   (the full run is on GitHub, on the pull request).
 3. Review with the subagents below; fix findings.
 4. Update the task file and status, commit, then clear the conversation before the next task so each task starts
    with a clean context.

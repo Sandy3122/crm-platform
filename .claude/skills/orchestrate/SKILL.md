@@ -46,10 +46,10 @@ The rules in `AGENTS.md` apply to every agent. Explain everything to the owner i
    do not edit `CLAUDE.md`, rules, skills, agents or settings, and do not change model or MCP servers, in the middle of a
    run; write subagent prompts with the fixed text first (role, rules, file paths) and the task specifics last; point
    at files instead of pasting; keep the main session to conclusions and paths; `/clear` between tasks.
-7. **Parallel where safe.** Start `npm run ci` in the background (stage 7) and run the read-only reviewers at the same
-   time (stage 8). Re-run CI only if the reviewers' fixes changed code.
-8. **Targeted first, full once.** Builders and test-writers run only the task's test files. Full `npm run ci` once at
-   stage 7 (and again only after code changes); concurrency proofs five times once.
+7. **Parallel where safe.** Run the read-only reviewers (stage 8) at the same time as the local checks of stage 7. The full
+   run is GitHub's, on the pull request (owner, 2026-12-24); every new commit there starts it again, so push when the reviews are closed.
+8. **Targeted first, full once.** Builders and test-writers run only the task's test files. The full run is on
+   GitHub, on the pull request (stage 10); concurrency proofs five times once.
 9. **Usage guard.** If the owner's message shows plan usage at 80% or more, say so and offer by multiple-choice:
    continue on the cheaper path (Tier M models everywhere except isolation review), pause, or stop after the plan.
 10. **No work for work's sake.** If a stage has nothing to do (no UI files, no migration), say "skipped: reason" in one
@@ -84,10 +84,11 @@ that import code that does not exist yet fail the type check until the builder h
 Playwright MCP servers). It may not edit tests: a test it calls wrong goes back to `test-writer` with the criterion.
 One agent only on `migrations/current.sql`. -> `06-build.md`.
 
-**7. VERIFY.** Run `npm run ci` once (background). Green, or only known reds named in `docs/status/STAGE17.md`. Red: back
+**7. VERIFY.** Locally: the static checks (lint, typecheck, boundaries, `check:repo`) and the touched test files. The full
+run is GitHub's, on the pull request, and every check must be green on its last commit before the merge. Red: back
 to stage 6 with the failure (rounds 1, 2). Never weaken a gate; `tools/checks/` changes need the owner.
 
-**8. REVIEW.** `node tools/orchestrate/run.ts reviewers <ID>`, then run exactly those, in parallel with the CI run:
+**8. REVIEW.** `node tools/orchestrate/run.ts reviewers <ID>`, then run exactly those, in parallel with stage 7:
 `isolation-auditor`, `migration-reviewer` (before any `graphile-migrate commit`), `ui-reviewer` (screenshots in light,
 dark, right-to-left), `independent-reviewer` (proof PASS, milestone or stage). -> `07-review.md`. Fix high and medium
 findings through stages 5-7; note the rest for the owner. A reviewer's "closed" must match what the tests prove: do not

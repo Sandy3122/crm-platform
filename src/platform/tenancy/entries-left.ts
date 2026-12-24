@@ -114,7 +114,7 @@ export function entryLines(
 const NEXT: Readonly<Record<EntryNext, string>> = {
   sweep: 'COMES BY ITSELF with the first sweep after the opening: do not type it in',
   maybe_erased:
-    'maybe a person who was erased; the first sweep may bring it back: check the new Leads after the opening',
+    'maybe a person who was erased: the first sweep leaves it out only when their number or e-mail is on record as erased; any other it brings: check the new Leads after the opening',
   by_hand: 'BY HAND: nothing brings it',
 };
 /** For the operator's screen, at the first opening. */

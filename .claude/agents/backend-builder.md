@@ -32,7 +32,7 @@ You may edit `src/`, `migrations/current.sql`, `api/openapi.yaml`, generated API
 `infra/`, `.claude/`, `migrations/committed/`, `docs/knowledge/`. If the task needs one of those, stop and report.
 
 Loop: run only the task's test files (`npx vitest run <files>`) until green, then `npm run lint`, `npm run typecheck`,
-`npm run boundaries`, `npm run check:repo`. Do not run `npm run ci` (the orchestrator runs it once). Never make a gate
+`npm run boundaries`, `npm run check:repo`. Do not run `npm run ci` (the full run is GitHub's). Never make a gate
 pass by weakening it.
 
 Report at most 30 lines, in simple words: files changed and why, test summary lines, anything not done, any plan step you

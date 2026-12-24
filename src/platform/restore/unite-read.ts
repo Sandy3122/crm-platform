@@ -12,16 +12,16 @@
 //  * The result is an audit row per Location (`unite.restore_read`) and one for the run (`tenant.unite_read`). It holds only
 //    for the same stay in maintenance, the same number of loads begun and the same binding (values compared for equality,
 //    never two clocks). Refused while a load is running or was stopped before its end. `uniteReadState` answers that for the reminders step (M12-02c).
-//  * The target of a move: the erasure ledger stays in the source. The mobiles of the appointments this read sees are looked
-//    up there first, and a match is recorded here too. Other ways back (a later poll, a message, a lead) are M12-02f.
+//  * The target of a move holds the erasures of the old clinic (the move copies them, M12-02f). One that is missing: nothing is read.
 // Lock order: lifecycle, Unite connection, binding, then what the applier takes, then waiting runs and their timers.
 import { type AuditValue, audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { carryErasure, erasureOfValue, type FingerprintKeys, type LedgerEntry } from '../retention/index.ts';
+import type { FingerprintKeys } from '../retention/index.ts';
 import { openingBegun } from '../tenancy/connection-gap.ts';
 import { LifecycleLockBusy, lifecycleLock, withSecondTry } from '../tenancy/lifecycle-lock.ts';
+import { moveBeingOpened } from '../tenancy/moved-out.ts';
 import { requireOutside } from '../tenancy/outside.ts';
 import {
   abandonRestoreRun,
@@ -39,7 +39,6 @@ import {
 import { parseZonedTime } from '../unite/adapter.ts';
 import { UNITE_RESTORE_POLL } from '../unite/after-restore.ts';
 import type { UniteReader } from '../unite/api.ts';
-import { comparableMobile } from '../unite/erased-mobile.ts';
 import {
   diffSnapshotOf,
   errorCode,
@@ -55,6 +54,7 @@ import type { UniteAppointment } from '../unite/types.ts';
 import { windowRange } from '../unite/windows.ts';
 import { hasOpenWrite } from '../unite/write.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import { refuseErasuresLeft, refuseOtherSource } from './carry-erasures.ts';
 import { RestoreRefused } from './core.ts';
 import { refuseUnfitKeys } from './key-fit.ts';
 import { refuseWorkInFlight } from './moved-source.ts';
@@ -410,7 +410,7 @@ async function readLocation(
   });
   if (before.reason !== null) return { reason: before.reason };
   // asked again: the connection may have been switched on since the check at the start
-  const keys = await fittingKeys(deps, tenantId, run.stay.moveSource);
+  await fittingKeys(deps, tenantId, run.stay.moveSource);
   const { b } = before;
   const conn = { id: b.connection_id, environment: b.environment, credentialRef: b.credential_ref };
 
@@ -434,7 +434,8 @@ async function readLocation(
     return { reason: (errorCode(e) as UniteNotDone | null) ?? 'read_failed' };
   }
 
-  const erased = await erasedInSource(db, keys, run.stay.moveSource, tenantId, b.phone_country, snapshot);
+  // somebody may have been erased there while Unite answered
+  await refuseNotCopied(db, tenantId);
   try {
     const apply = async (tx: TenantTx) => {
       const now = clock.now();
@@ -462,9 +463,6 @@ async function readLocation(
       });
       if (suspect) return { reason: 'mass_absence' as const };
 
-      const actor = { actorType: 'operator' as const, actorId: null, correlationId: run.correlationId };
-      for (const [mobile, entry] of erased)
-        await carryErasure({ tx, clock, actor }, keys, entry, { kind: 'phone', value: mobile });
       await deps.applier.apply(tx, {
         connection: conn,
         locationId: b.location_id,
@@ -517,7 +515,7 @@ async function fittingKeys(
   { db, keys }: UniteReadDeps,
   tenantId: string,
   source: string | null,
-): Promise<FingerprintKeys> {
+): Promise<void> {
   if (!keys) throw new RestoreRefused('erasure_key_missing');
   await db.withTenant(tenantId, (tx) => refuseUnfitKeys(tx, keys));
   if (source)
@@ -525,13 +523,16 @@ async function fittingKeys(
       await refuseOtherSource(tx, tenantId);
       await refuseUnfitKeys(tx, keys);
     });
-  return keys;
+  await refuseNotCopied(db, tenantId);
 }
 
-/** The source is read only while its own mark names this tenant as the target (the target's claim alone is not enough). */
-export async function refuseOtherSource(tx: TenantTx, target: string): Promise<void> {
-  const t = await tx.db.selectFrom('platform.tenant').select('moved_to').executeTakeFirst();
-  if (t?.moved_to !== target) throw new RestoreRefused('not_the_source');
+/**
+ * The target of a move, before its first opening: an erasure of the old clinic that is not known here (M12-02f) would let this read
+ * make the person a patient again. Later nobody can run the move again, and the polls do not ask the old clinic either.
+ */
+async function refuseNotCopied(db: Database, tenantId: string): Promise<void> {
+  const opening = await moveBeingOpened(db, tenantId);
+  if (opening) await refuseErasuresLeft(db, { source: opening.source, target: tenantId });
 }
 
 /** The Locations the source of the move had on Unite (a move keeps their ids). */
@@ -540,32 +541,6 @@ const boundInSource = (db: Database, source: string, target: string): Promise<st
     await refuseOtherSource(tx, target);
     return boundToUnite(tx);
   });
-
-/** The erasures in the source of a move that match a mobile of the answer (the source's own transaction, read only). */
-async function erasedInSource(
-  db: Database,
-  keys: FingerprintKeys,
-  source: string | null,
-  target: string,
-  country: string,
-  snapshot: readonly UniteAppointment[],
-): Promise<Map<string, LedgerEntry>> {
-  const found = new Map<string, LedgerEntry>();
-  if (!source) return found;
-  const mobiles = new Set<string>();
-  for (const a of snapshot) {
-    const m = comparableMobile(a.PatientMobile, country);
-    if (m) mobiles.add(m);
-  }
-  await db.withTenant(source, async (tx) => {
-    await refuseOtherSource(tx, target);
-    for (const m of mobiles) {
-      const entry = await erasureOfValue(tx, keys, 'phone', m);
-      if (entry) found.set(m, entry);
-    }
-  });
-  return found;
-}
 
 /**
  * Everything the reads and the quiet polls changed since the stay in maintenance in which something was last loaded (the audit

@@ -66,7 +66,14 @@ import { MoveDialog, type MovedTo } from './move-dialog';
 import { noSuchTimeWord, useReschedule } from './reschedule';
 import { syncKind, syncLabel } from './sync-state';
 import { clockText, clockTextOf, dateText, rangeTitle, timeRangeText } from './time-text';
-import { bookingWord, closedLabel, emptyDayWord, emptyWeekWord, unknownServiceWord } from './words';
+import {
+  bookingWord,
+  closedLabel,
+  emptyDayWord,
+  emptyWeekWord,
+  newHeldWord,
+  unknownServiceWord,
+} from './words';
 
 type View = 'day' | 'week';
 
@@ -343,6 +350,12 @@ export function Component() {
   const loaded =
     detail.every((q) => !q.isPending) &&
     (essential.every((q) => q.isSuccess) || (resourcesQ.isSuccess && resources.length === 0));
+
+  // the line above the grid is said by the one live region that is always on the page, and leaves it with the line
+  const newHeld = loaded && !!bookingsQ.data?.newHeld;
+  useEffect(() => {
+    setAnnouncement((said) => (newHeld ? newHeldWord() : said === newHeldWord() ? '' : said));
+  }, [newHeld]);
 
   const services = useMemo(
     () => new Map((servicesQ.data?.rows ?? []).map((s) => [s.id, s])),
@@ -738,6 +751,15 @@ export function Component() {
     <RecordPage>
       <ListHeader title={label({ id: 'nav.calendar', message: 'Calendar' })} />
       {toolbar}
+      {newHeld ? (
+        <p
+          data-state="new-held"
+          className="flex items-start gap-2 text-[length:var(--text-sm)] text-[color:var(--color-warning)]"
+        >
+          <Icon icon={TriangleAlert} name="TriangleAlert" className="mt-0.5 size-4 shrink-0" />
+          {newHeldWord()}
+        </p>
+      ) : null}
       {body}
       <BookingSheet
         open={sheetOpen && !!sheetBooking}
@@ -790,7 +812,7 @@ export function Component() {
           setFocusId(moved.bookingId);
         }}
       />
-      {/* what a screen reader hears after a move; always on the page so the first announcement is read */}
+      {/* what a screen reader hears after a move, and when new bookings may be missing; always on the page so the first announcement is read */}
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
       </p>
