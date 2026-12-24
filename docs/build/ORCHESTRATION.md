@@ -47,7 +47,7 @@ the one that approves the plan or checks that the task is done. A mistake has to
  4 APPROVE       plan-approver               -> 04-approval.md     [OWNER SIGNS OFF: approve / change / stop]
  5 TESTS FIRST   test-writer                 -> 05-tests.md        all tests red for the right reason
  6 BUILD         backend-builder / frontend-builder -> 06-build.md tests green, lint, types, boundaries
- 7 VERIFY        main runs npm run ci once, in the background      green or known reds only
+ 7 VERIFY        static checks + touched tests locally             green; the full run is GitHub's, at stage 10
  8 REVIEW        run.ts reviewers picks them from the changed files; they run in parallel with stage 7 -> 07-review.md
                                                                    [OWNER approves graphile-migrate commit if any]
  9 DONE-CHECK    run.ts done (script) [+ task-checker on tier L] -> 08-done.md         DONE-OK / NOT-DONE
@@ -83,7 +83,7 @@ The pipeline is built so that a model is paid for only where judgement is needed
 | Short, file-based handoffs | Stage files of at most 60 lines; agents get paths, not pasted text; every report is capped at 30-40 lines. The main session keeps conclusions only. |
 | Continue, don't restart | Fix rounds go to the same agent with `SendMessage`, so its loaded context is reused instead of rebuilt. |
 | Parallel where safe | CI runs in the background while the read-only reviewers work; CI is re-run only if their fixes changed code. |
-| Targeted first, full once | Builders run only the task's test files; full `npm run ci` once at stage 7; concurrency proofs five times once. |
+| Targeted first, full once | Builders run only the task's test files; the full run on GitHub, on the pull request; concurrency proofs five times once. |
 | Usage guard | If plan usage is 80% or more, the orchestrator offers: cheaper path, pause, or stop after the plan. |
 
 **About the cache, honestly.** Claude Code reuses ("caches") the repeated start of a conversation automatically, so

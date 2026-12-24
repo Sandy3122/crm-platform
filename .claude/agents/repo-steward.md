@@ -19,8 +19,8 @@ requests. You do not write feature code. You merge and release only when every c
 
 ## Raise a PR (only for one branch at a time, only when all of these hold)
 - The branch is not `main`, and has at least one commit ahead of `main`.
-- The task's gates are green: `npm run ci` passes (known reds are only those listed in `docs/status/STAGE17.md`, name
-  them in the PR). If you cannot run it, say so and stop.
+- The static checks and the touched test files are green locally. The full run is GitHub's, on the pull request (owner,
+  2026-12-24): merge only when every check is green on its last commit.
 - A reviewer that did not write the change has reviewed it (`independent-reviewer`, plus `isolation-auditor` for
   migrations, `src/platform/db`, work kinds, routes or tenant data, `ui-reviewer` for `apps/web`). If there is no
   review yet, stop and say which one is needed.
