@@ -172,7 +172,7 @@ function CollapsedGroup({ item }: { item: NavItem }) {
       </TooltipTrigger>
       {/* the pages are real links (a new tab, a copied address); React Aria hands the click to the router, here only */}
       <RouterProvider navigate={(to) => void navigate(to)} useHref={useHref}>
-        <DropdownMenuContent placement="end top" popoverClassName="min-w-48" header={text}>
+        <DropdownMenuContent placement="end top" popoverClassName="min-w-48" header={text} aria-label={text}>
           {pages.map((page) => {
             const to = `${toPath(item)}/${page.path}`;
             return (
