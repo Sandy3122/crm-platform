@@ -10,7 +10,7 @@
 import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { composeRuntime } from '../src/app/compose.ts';
-import { type ContactCtx, createContact } from '../src/modules/contact/index.ts';
+import { type ContactCtx, createContact, eraseContact } from '../src/modules/contact/index.ts';
 import {
   CLICK_ID_PURGE_BATCH,
   CLICK_ID_PURGE_SOON_MS,
@@ -18,11 +18,15 @@ import {
   ensureClickIdPurge,
   hasLeadOfMetaLead,
   type InquiryCtx,
+  inquiryErasureHook,
+  purgeClickIds,
 } from '../src/modules/inquiry/index.ts';
 import { OTHER_CLICK_IDS, STANDARD_URL_VALUES } from '../src/modules/inquiry/visit.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { Grants } from '../src/platform/policy/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { WorkerPool, type WorkRegistry } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
@@ -380,44 +384,45 @@ describe('a business that moved out', () => {
   });
 });
 
+const OTHER = 'inquiry.touch_click_id';
+/** a lead whose visit carries a kept `msclkid` (and a UTM value), clicked `ageMs` ago; `google` adds a gclid too */
+async function plantOther(tn: Tenant, ageMs: number, o: { google?: boolean; name?: string } = {}) {
+  const n = ++seq;
+  const name = o.name ?? 'msclkid';
+  return t.db.withTenant(tn.tenantId, async (tx) => {
+    const p = await createContact(ctx(tx) as ContactCtx, {
+      name: `Other Click ${n}`,
+      locationId: tn.locationIds[0] as string,
+    });
+    const i = await createInquiry(ctx(tx), {
+      contactId: p.id,
+      locationId: tn.locationIds[0] as string,
+      visit: {
+        visitorId: `v_other_${n}`,
+        first: {
+          at: clock.now(),
+          page: 'https://shop.example.com/other',
+          values: { utm_source: 'bing', [name]: `OtherClick${n}` },
+        },
+        keep: new Set([...STANDARD_URL_VALUES, ...OTHER_CLICK_IDS]),
+        ...(o.google ? { clickIds: { gclid: `GclidOther${n}` } } : {}),
+        clickedAt: new Date(clock.now().getTime() - ageMs),
+      },
+    } as never);
+    return { id: i.id, value: `OtherClick${n}` };
+  });
+}
+const others = async (id: string) =>
+  (await pg.query(`select name, value, clicked_at from ${OTHER} where inquiry_id = $1 order by name`, [id]))
+    .rows as {
+    name: string;
+    value: string;
+    clicked_at: Date;
+  }[];
+
 // M16-03a: the click ids of the eleven other platforms (msclkid, ttclid, ...) are kept in inquiry.touch_click_id with their click time and
 // deleted 90 days after the click, as the seven of M16-02 are. One list of the eleven names for the code and for both database checks.
 describe('the click ids of other platforms', () => {
-  const OTHER = 'inquiry.touch_click_id';
-  /** a lead whose visit carries a kept `msclkid` (and a UTM value), clicked `ageMs` ago; `google` adds a gclid too */
-  async function plantOther(tn: Tenant, ageMs: number, o: { google?: boolean; name?: string } = {}) {
-    const n = ++seq;
-    const name = o.name ?? 'msclkid';
-    return t.db.withTenant(tn.tenantId, async (tx) => {
-      const p = await createContact(ctx(tx) as ContactCtx, {
-        name: `Other Click ${n}`,
-        locationId: tn.locationIds[0] as string,
-      });
-      const i = await createInquiry(ctx(tx), {
-        contactId: p.id,
-        locationId: tn.locationIds[0] as string,
-        visit: {
-          visitorId: `v_other_${n}`,
-          first: {
-            at: clock.now(),
-            page: 'https://shop.example.com/other',
-            values: { utm_source: 'bing', [name]: `OtherClick${n}` },
-          },
-          keep: new Set([...STANDARD_URL_VALUES, ...OTHER_CLICK_IDS]),
-          ...(o.google ? { clickIds: { gclid: `GclidOther${n}` } } : {}),
-          clickedAt: new Date(clock.now().getTime() - ageMs),
-        },
-      } as never);
-      return { id: i.id, value: `OtherClick${n}` };
-    });
-  }
-  const others = async (id: string) =>
-    (await pg.query(`select name, value, clicked_at from ${OTHER} where inquiry_id = $1 order by name`, [id]))
-      .rows as {
-      name: string;
-      value: string;
-      clicked_at: Date;
-    }[];
   const utm = async (id: string) =>
     (
       await pg.query(`select value from inquiry.touch_value where inquiry_id = $1 and name = 'utm_source'`, [
@@ -462,19 +467,40 @@ describe('the click ids of other platforms', () => {
     expect(await cleared(both.id)).toBe(true);
   });
 
-  it('works in batches with the other kinds, and a full batch comes back in minutes', async () => {
+  it('works in batches with the other kinds, and a full batch comes back in minutes', {
+    timeout: 120_000,
+  }, async () => {
     const a = await tenant('other batches');
     const lead = await plantOther(a, 1 * DAY);
-    await pg.query('set session_replication_role = replica'); // the leads behind the rows are not what is tested here
-    await pg.query(
-      `insert into ${OTHER} (tenant_id, inquiry_id, name, value, clicked_at)
-       select $1, gen_random_uuid(), 'ttclid', 'bulk-' || g, $2 from generate_series(1, $3::int) g`,
-      [a.tenantId, new Date(clock.now().getTime() - 100 * DAY), CLICK_ID_PURGE_BATCH + 3],
-    );
-    await pg.query('set session_replication_role = default');
+    // real leads (a click id row needs its lead): 92 old leads x the 11 names = 1012 rows, a few more than one batch
+    const per = OTHER_CLICK_IDS.length;
+    const leadsNeeded = Math.ceil((CLICK_ID_PURGE_BATCH + 3) / per);
+    await t.db.withTenant(a.tenantId, async (tx) => {
+      for (let k = 0; k < leadsNeeded; k++) {
+        const p = await createContact(ctx(tx) as ContactCtx, {
+          name: `Bulk Click ${k}`,
+          locationId: a.locationIds[0] as string,
+        });
+        await createInquiry(ctx(tx), {
+          contactId: p.id,
+          locationId: a.locationIds[0] as string,
+          visit: {
+            visitorId: `v_bulk_${k}`,
+            first: {
+              at: clock.now(),
+              values: Object.fromEntries(OTHER_CLICK_IDS.map((n) => [n, `bulk-${n}-${k}`])),
+            },
+            keep: new Set([...STANDARD_URL_VALUES, ...OTHER_CLICK_IDS]),
+            clickedAt: new Date(clock.now().getTime() - 100 * DAY),
+          },
+        } as never);
+      }
+    });
+    const old = leadsNeeded * per;
+    expect(await left(a.tenantId)).toBe(old + 1);
     await arm(a.tenantId);
     await drain();
-    expect(await left(a.tenantId)).toBe(3 + 1); // a full batch went; 3 old ones and the young one are left
+    expect(await left(a.tenantId)).toBe(old - CLICK_ID_PURGE_BATCH + 1); // a full batch went; the rest of the old ones and the young one are left
     clock.advance(CLICK_ID_PURGE_SOON_MS + 1000);
     await drain();
     expect(await left(a.tenantId)).toBe(1);
@@ -550,4 +576,179 @@ describe('the click ids of other platforms', () => {
     for (const n of ['gclid', 'gbraid', 'wbraid', 'fbclid', 'fbc', 'fbp', 'ctwa_clid'])
       expect(OTHER_CLICK_IDS).not.toContain(n);
   });
+});
+
+// M16-03a (isolation audit): the 90-day deletion and an erasure take the same rows (the click ids of other platforms of one person's
+// leads). They must not wait for each other in a circle (40P01), and a lead that something else holds is skipped, not waited for.
+// Deterministic: a held lock stops the two where each has taken its first row, and the locks are released by the test. Real
+// connections, the real erasure and the real deletion function; nothing waits for luck.
+describe('the deletion and an erasure at the same moment', () => {
+  const KEYS = fingerprintKeys(Buffer.alloc(32, 9));
+  const ALL = new Grants(
+    ['locations.view', 'contacts.view', 'retention_hold.view', 'retention.manage', 'inquiries.view'].map(
+      (permission) => ({ permission, scope: { type: 'tenant' as const } }),
+    ),
+  );
+  const cutoff = () => new Date(clock.now().getTime() - 90 * DAY);
+  /** one person with two leads, each with an old msclkid (and the identifier row every lead with a visit has) */
+  async function twoLeads(tn: Tenant, reverse: boolean) {
+    const n = ++seq;
+    return t.db.withTenant(tn.tenantId, async (tx) => {
+      const p = await createContact(ctx(tx) as ContactCtx, {
+        name: `Two Leads ${n}`,
+        locationId: tn.locationIds[0] as string,
+      });
+      const leads: string[] = [];
+      for (const k of [1, 2]) {
+        const i = await createInquiry(ctx(tx), {
+          contactId: p.id,
+          locationId: tn.locationIds[0] as string,
+          visit: {
+            visitorId: `v_two_${n}_${k}`,
+            first: {
+              at: clock.now(),
+              page: 'https://shop.example.com/two',
+              values: { msclkid: `Two${n}Click${k}` },
+            },
+            keep: new Set([...STANDARD_URL_VALUES, ...OTHER_CLICK_IDS]),
+            // older than 90 days either way; `reverse` turns the click-time order of the two around
+            clickedAt: new Date(clock.now().getTime() - (reverse === (k === 1) ? 95 : 100) * DAY),
+          },
+        } as never);
+        leads.push(i.id);
+      }
+      return { contactId: p.id, leads };
+    });
+  }
+  /**
+   * Which of two rows a statement meets first depends on the plan (the order of the primary key, of the click time, or of the
+   * place in the table). So the same four stops are made with the rows laid out two ways: lead 1 first everywhere, and lead 1
+   * last in the table and by click time (its row is written again at the end of the table, with the later click). Whatever order
+   * each of the two follows, in one of the eight cases they follow different ones.
+   */
+  async function layOut(person: { leads: string[] }, reverse: boolean) {
+    if (!reverse) return;
+    await pg.query(
+      `with d as (delete from inquiry.touch_click_id where inquiry_id = $1 returning *)
+       insert into inquiry.touch_click_id select * from d`,
+      [person.leads[0]],
+    );
+  }
+  const rowsLeft = async (tenantId: string) =>
+    (await pg.query('select count(*)::int as n from inquiry.touch_click_id where tenant_id = $1', [tenantId]))
+      .rows[0].n as number;
+  /** backends of this database that wait for a lock */
+  const waiting = async () =>
+    (
+      await pg.query(
+        `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+      )
+    ).rows[0].n as number;
+  async function until(what: string, test: () => Promise<boolean>) {
+    for (let i = 0; i < 200; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`gave up waiting for ${what}`);
+  }
+  const erase = (tn: Tenant, contactId: string) =>
+    t.db.withTenant(tn.tenantId, (tx) =>
+      eraseContact(ctx(tx) as ContactCtx, contactId, {
+        keys: KEYS,
+        grants: ALL,
+        hooks: [inquiryErasureHook],
+      }),
+    );
+  const sweep = (tn: Tenant) => t.db.withTenant(tn.tenantId, (tx) => purgeClickIds(tx, cutoff()));
+  const code = (r: PromiseSettledResult<unknown>) =>
+    r.status === 'rejected' ? ((r.reason as { code?: string }).code ?? String(r.reason)) : 'ok';
+
+  // Any difference in the order the two take the two rows is a circle in one of these four: a held row stops whoever comes first at
+  // the other one, the second one takes its first row behind it, and the release lets the first one go on.
+  it.each([
+    ['the first lead held, the erasure first', 0, 'erase', false],
+    ['the first lead held, the deletion first', 0, 'sweep', false],
+    ['the second lead held, the erasure first', 1, 'erase', false],
+    ['the second lead held, the deletion first', 1, 'sweep', false],
+    ['rows laid out the other way: the first lead held, the erasure first', 0, 'erase', true],
+    ['rows laid out the other way: the first lead held, the deletion first', 0, 'sweep', true],
+    ['rows laid out the other way: the second lead held, the erasure first', 1, 'erase', true],
+    ['rows laid out the other way: the second lead held, the deletion first', 1, 'sweep', true],
+  ] as const)(
+    '%s: neither fails, the erasure ends and nothing is left after the next deletion',
+    async (_name, held, first, reverse) => {
+      const a = await tenant('circle');
+      const person = await twoLeads(a, reverse);
+      await layOut(person, reverse);
+      const bystander = await plantOther(a, 100 * DAY); // another person's old click id: the deletion has more than these two
+      expect(await rowsLeft(a.tenantId)).toBe(3);
+      const holder = await t.raw('postgres');
+      await holder.query('begin');
+      const one = await holder.query(
+        'select 1 from inquiry.touch_click_id where inquiry_id = $1 for update',
+        [person.leads[held]],
+      );
+      expect(one.rowCount, 'the held row is there').toBe(1);
+      const state: Record<string, boolean> = { erase: false, sweep: false };
+      const go = (what: 'erase' | 'sweep') => {
+        const run = what === 'erase' ? erase(a, person.contactId) : sweep(a);
+        return run.finally(() => {
+          state[what] = true;
+        });
+      };
+      const second = first === 'erase' ? 'sweep' : 'erase';
+      const results: Record<string, Promise<unknown>> = {};
+      results[first] = go(first);
+      await until(
+        `the ${first} to wait for the held row`,
+        async () => (await waiting()) >= 1 || state[first] === true,
+      );
+      results[second] = go(second);
+      await until(
+        `the ${second} to wait or end`,
+        async () => (await waiting()) >= 2 || state[second] === true,
+      );
+      await holder.query('commit'); // the held row is let go: whoever waits goes on
+      const [e, s] = await Promise.allSettled([results.erase, results.sweep]);
+      expect([code(e), code(s)], 'a circle ends one of them with 40P01').toEqual(['ok', 'ok']);
+      // the erasure ended: the person's lead rows and click ids are gone; the next deletion leaves nothing of anybody's
+      expect(
+        (
+          await pg.query(
+            'select count(*)::int as n from inquiry.first_touch_identifier where inquiry_id = any($1)',
+            [person.leads],
+          )
+        ).rows[0].n,
+      ).toBe(0);
+      for (let i = 0; i < 3; i++) if (!(await sweep(a)).more) break;
+      expect(await rowsLeft(a.tenantId)).toBe(0);
+      expect(await others(bystander.id)).toEqual([]);
+    },
+    60_000,
+  );
+
+  it('a lead that something holds while the deletion runs is skipped: the deletion ends normally, the rest goes, and the next one takes the held lead', async () => {
+    const a = await tenant('skip');
+    const held = await plantOther(a, 100 * DAY);
+    const free = await plantOther(a, 100 * DAY);
+    const holder = await t.raw('postgres');
+    await holder.query('begin');
+    // what an erasure or a merge holds of a lead while it works on it: the lead and its identifier row (not the click id rows
+    // themselves: the application may not lock those)
+    await holder.query('select 1 from inquiry.inquiry where id = $1 for update', [held.id]);
+    await holder.query('select 1 from inquiry.first_touch_identifier where inquiry_id = $1 for update', [
+      held.id,
+    ]);
+    const r = await Promise.race([
+      sweep(a).then((x) => ({ x })),
+      new Promise<{ x: 'waited' }>((done) => setTimeout(() => done({ x: 'waited' }), 15_000)),
+    ]);
+    expect(r.x, 'the deletion did not wait for the held lead').not.toBe('waited');
+    expect(r.x).toMatchObject({ purged: 1, more: true }); // only the free lead; the skipped one is still due, so it comes back soon
+    expect(await others(free.id)).toEqual([]);
+    expect(await others(held.id), 'the held lead was not touched').toHaveLength(1);
+    await holder.query('commit');
+    expect(await sweep(a)).toMatchObject({ purged: 1, more: false });
+    expect(await others(held.id)).toEqual([]);
+  }, 60_000);
 });

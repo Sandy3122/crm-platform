@@ -97,11 +97,12 @@ const anyDue = (cutoff: Date) =>
     or exists (select 1 ${byOther(cutoff)}))`;
 
 /**
- * Empty the click ids of at most `batch` due rows (identifier rows and other platforms' click ids together). An identifier row
- * another transaction holds (an erasure, a restore) is skipped, not waited for. An other platform's click id is deleted, and one
- * an erasure is deleting is waited for (the application may not lock rows it may not update; the feed purge does the same): the
- * erasure takes the identifier rows before those, so the two never wait for each other in a circle. Answers how many, and
- * whether more may be due: a full batch, or a due row left (skipped), comes back soon.
+ * Empty the click ids of at most `batch` due rows (identifier rows and other platforms' click ids together). Nothing is waited
+ * for, so this never waits in a circle with an erasure or a merge: an identifier row another transaction holds is skipped, and
+ * an other platform's click id is deleted only when its lead can be held (`for key share ... skip locked`). An erasure and a
+ * merge take their leads `for update` first, so their leads are skipped (the application may not lock a click id row itself: it
+ * may not update one). Answers how many, and whether more may be due: a full batch, or a due row left (skipped), comes back in a
+ * minute; the hourly check arms a new run while one is due, so a skipped row is never left for good.
  */
 export async function purgeClickIds(
   tx: TenantTx,
@@ -116,8 +117,14 @@ export async function purgeClickIds(
        limit greatest(${batch}::int - (select count(*)::int from by_click), 0) for update of x skip locked
     ), due as (select * from by_click union all select * from by_capture),
     by_other as (
-      select o.tenant_id, o.inquiry_id, o.name ${byOther(cutoff)}
+      select o.tenant_id, o.inquiry_id, o.name
+        from inquiry.touch_click_id o
+        join inquiry.inquiry i on i.tenant_id = o.tenant_id and i.id = o.inquiry_id
+       where o.clicked_at <= ${cutoff}
+       -- the oldest first, which also keeps the plan on index touch_click_id_clicked
+       order by o.clicked_at
        limit greatest(${batch}::int - (select count(*)::int from due), 0)
+         for key share of i skip locked
     ), gone as (
       update inquiry.first_touch_identifier t
          set ctwa_clid = null, gclid = null, gbraid = null, wbraid = null, fbclid = null, fbc = null, fbp = null,
