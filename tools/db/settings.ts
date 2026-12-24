@@ -33,9 +33,16 @@ function isLocal(rootUrl: string, env: NodeJS.ProcessEnv): boolean {
   }
 }
 
+function databaseName(setting: string, value: string): string {
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(value))
+    throw new BootstrapRefused(`${setting} may hold only a-z, 0-9 and _, no digit first, at most 63 signs`);
+  return value;
+}
+
 /**
- * The settings of one run, or a BootstrapRefused. `developmentCommand`: the caller is itself a development command (setup:dev),
- * which counts as saying it for a database on this machine, never for another host.
+ * The settings of one run, or a BootstrapRefused. `developmentCommand`: the caller is itself a development command (setup:dev,
+ * the test setup), which counts as saying it for a database on this machine, never for another host. A tunnel to a real database
+ * looks like this machine and cannot be told apart: only NODE_ENV=production protects there.
  */
 export function bootstrapSettings(
   env: NodeJS.ProcessEnv = process.env,
@@ -55,16 +62,19 @@ export function bootstrapSettings(
   // `test` is set by the test runner without anybody saying it, so it does not open another host either
   if (!production && env.NODE_ENV !== 'development' && !isLocal(rootUrl, env))
     throw new BootstrapRefused(
-      'NODE_ENV must be set: ROOT_DATABASE_URL names a database that is not on this machine',
+      'NODE_ENV must be production or development: ROOT_DATABASE_URL names a database that is not on this machine',
     );
 
-  const development = isDevelopmentEnv(env) || o.developmentCommand === true;
+  const development = env.NODE_ENV === 'development' || o.developmentCommand === true;
+  const help = production
+    ? ''
+    : '; on your own machine run "npm run setup:dev", or put NODE_ENV=development in front';
   const checked = (name: string, fallback?: string): string => {
     const value = env[name] || fallback;
-    if (value === undefined) throw new BootstrapRefused(`${name} must be set outside development`);
+    if (value === undefined) throw new BootstrapRefused(`${name} must be set outside development${help}`);
     if ((!development && value === DEVELOPMENT_PASSWORD) || (production && value === CI_PASSWORD))
       throw new BootstrapRefused(
-        `${name} must not be a password from this repository outside development (NODE_ENV)`,
+        `${name} must not be a password from this repository outside development${help}`,
       );
     // other characters are rewritten differently by different database clients
     if (!/^[\x21-\x7e]+$/.test(value))
@@ -80,11 +90,17 @@ export function bootstrapSettings(
     throw new BootstrapRefused('CRM_DB_IDENTITY_REMOVER_PASSWORD must differ from CRM_DB_PASSWORD');
 
   if (production && !env.CRM_DB_NAME) throw new BootstrapRefused('CRM_DB_NAME must be set in production');
+  const database = databaseName('CRM_DB_NAME', env.CRM_DB_NAME || 'crm_dev');
+  const shadowDatabase = production
+    ? undefined
+    : databaseName('CRM_SHADOW_DB_NAME', env.CRM_SHADOW_DB_NAME || 'crm_shadow');
+  if (database === shadowDatabase)
+    throw new BootstrapRefused('CRM_DB_NAME and CRM_SHADOW_DB_NAME must differ');
   return {
     rootUrl,
     password,
     identityRemoverPassword,
-    database: env.CRM_DB_NAME || 'crm_dev',
-    shadowDatabase: production ? undefined : env.CRM_SHADOW_DB_NAME || 'crm_shadow',
+    database,
+    shadowDatabase,
   };
 }

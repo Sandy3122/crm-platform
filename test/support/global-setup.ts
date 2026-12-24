@@ -12,7 +12,10 @@ import { CAPTURE_DIR } from './telemetry-capture.ts';
 export default async function setup(): Promise<() => void> {
   rmSync(CAPTURE_DIR, { recursive: true, force: true }); // the privacy scan reads only this run's output
   await bootstrapRoles(
-    bootstrapSettings({ ...process.env, ROOT_DATABASE_URL, CRM_DB_PASSWORD: DB_PASSWORD }),
+    bootstrapSettings(
+      { ...process.env, ROOT_DATABASE_URL, CRM_DB_PASSWORD: DB_PASSWORD },
+      { developmentCommand: true },
+    ),
   );
   await createDatabase(ROOT_DATABASE_URL, TEMPLATE_DB);
 
