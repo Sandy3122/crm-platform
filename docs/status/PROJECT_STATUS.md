@@ -124,7 +124,6 @@ owner's settings.
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
 | AWS accounts and the first deployment | Nothing runs on AWS yet; `prod` is only a git marker | Owner |
 | The database roles on AWS | The database user AWS gives us has fewer rights than ours here. Tried with a stand-in user on a container, not on AWS: the command that makes the roles stops half-way. To be solved before the first deployment (M12-29) | Build, with the AWS accounts |
-| First set-up of a production database, not before M12-29-F1 is merged | A set-up that was cut off is now finished by the next run, and a database somebody else made is refused. Built 2026-12-24, in review | Build |
 | Indexes after the first deployment | Until now an index is made inside an ordinary migration, because nothing is live. Once a release is live, an index on a growing table gets its own no-transaction migration with `create index concurrently` (rule in migration 000043) | Build, from the first deployment on |
 | AWS proofs B1 to B13 | All NOT RUN: they need the AWS accounts (planned in M15) | Owner, then build |
 | Live Unite proofs (Q-046 B) | Unite sync is proven only on the simulator; required before go-live | Owner |
@@ -142,7 +141,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 ## What comes next
 
 1. Build M12, going on with M12-02f (a safe move: erased people stay erased), then a small gap when a clinic is deleted (M12-06d).
-   Before the first deployment also M12-29-F1 and the database roles on AWS (table above).
+   Before the first deployment also the database roles on AWS (table above).
 2. Owner: no M12 task waits for an answer (the four questions were answered on 2026-12-22, `docs/build/TASKS-M12.md`). Still open:
    how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
