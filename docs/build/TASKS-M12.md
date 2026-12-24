@@ -2198,7 +2198,7 @@ the sandbox's message is dropped as before: a real item of a sandbox is not held
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-29 The database bootstrap refuses unsafe settings
-Status: ready for review 2026-12-24 (Claude Code; branch `m12-29-bootstrap-refuses`; no migration)
+Status: done 2026-12-24 (Claude Code; branch `m12-29-bootstrap-refuses`; isolation audit of `15cea9eb`: four findings (one medium, three low), all closed, second look at `2983cc0a`: safe to merge; independent review of `15cea9eb`: ready, its small points closed; full local run of `2983cc0a`: green, 7021 of 7021; the result for the last commit, documents only, stands in the pull request) · Migration: no
 Found while writing the runbook for a deployment: `npm run db:bootstrap` gives every database role its password. Without `CRM_DB_PASSWORD` it did not stop, also not in
 production: it used the development password that stands in this repository. It also always made two databases called `crm_dev` and `crm_shadow`.
 
@@ -2221,7 +2221,9 @@ production: it used the development password that stands in this repository. It 
 - [x] Refused without a password, with the known one, for `crm_identity_remover` too, and for another host with nothing said; nothing is changed.
 - [x] Production gets its own database name and no shadow database.
 - [x] A developer's `.env.local` never reaches a production run; a database that is there keeps its data.
-- [ ] Development and CI go on as before: tried by hand, the GitHub run is pending.
+- [x] Development goes on as before (full local run); CI's settings are tested and were tried by hand.
+
+GitHub's own run of this branch is the proof for CI; the branch is merged only when it is green.
 
 **Tests:** `test/bootstrap-settings.test.ts`: the real program refuses twelve settings; a checkout with its own made-up `.env.local`; a database that is there keeps its data; the settings of development, CI and production; a role
 signs in with its password, which proves the SCRAM verifier. That no password stands in the server's log has no test, it was looked at by hand (below). Three repairs were taken out once (the file read in production, `NODE_ENV` from the
@@ -2233,6 +2235,10 @@ server's log with every statement logged; `crm_identity_remover` is refused with
 **Not solved, only known: a master user without superuser** (as on RDS). AWS lists its rights: `NOSUPERUSER … CREATEDB CREATEROLE NOREPLICATION`
 ([Understanding the rds_superuser role](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Roles.rds_superuser.html), 2026-12-24; read, not tried). Tried with a stand-in user on a container: the nine roles are made, then it stops with `must be able to SET ROLE "crm_owner"`; a second
 run stops with `permission denied to alter role`. Nobody has run it on AWS. It goes into the deployment runbook (with M12-20).
+
+**M12-29-F1 The bootstrap finishes a database it finds, and only a named development run reads `.env.local`.** Status: to do. **Due before the first production bootstrap.** From the isolation audit (low).
+1. A database that is there and does not belong to `crm_owner` (for example one RDS made itself) stops with a clear line. One that does belong to it gets the set-up again: every statement in it is safe to repeat. That closes the exception above.
+2. `tools/env.ts` reads `.env.local` only when `NODE_ENV` is unset, `development` or `test`. Today only the exact word `production` stops it.
 
 **The same kind of default elsewhere, looked at and not changed:**
 
