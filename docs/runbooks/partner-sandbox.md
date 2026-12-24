@@ -32,7 +32,7 @@ npm run ops:create-sandbox -- --operator <your handle> --ticket <OPS-1234> --par
 
 Type the partner's address on standard input. This is a dry run. Run it again with `--yes` to make the sandbox. It prints the
 tenant id. The partner signs in with an e-mailed code and sees the notice "This is a sandbox" on every page. The partner's administrator
-registers the service client on the screen (Settings, Developers, API clients, "Register client"); our program (section 5) does the same for a clinic that wants it.
+registers the service client on the screen (Developers, API clients, "Register client"); our program (section 5) does the same for a clinic that wants it.
 
 | Exit | Meaning | What to do |
 |---|---|---|
@@ -58,7 +58,7 @@ A sandbox is not emptied. The partner gets a new one, and the old one is offboar
 read-only and cannot register a client. Never ask an administrator for a sign-in code, an authenticator code or a session cookie, and
 never tell them to copy a cookie out of a browser. Whoever asks for that, also in our name, is an attacker.
 
-The normal way is the screen (Settings, Developers, API clients): the administrator presses **"Register client"**, pastes the partner's
+The normal way is the screen (Developers, API clients): the administrator presses **"Register client"**, pastes the partner's
 PUBLIC key (a private key is refused before anything is sent), and chooses a role and where it applies. On the client's page they can give a
 **new key** and **change the roles** (several roles, a place each); each sheet says first what happens, and needs a second factor verified in
 the last 10 minutes. They also see each client with its state and its roles ("No role yet" when it has none: it can do nothing then), and

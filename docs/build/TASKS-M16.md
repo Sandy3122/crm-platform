@@ -385,7 +385,7 @@ Isolation cases: another tenant's code. Known limit: Gallabox's own ad data stay
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-07a Side menu: work areas come out of Settings
-Status: todo · Depends on: M16-01 · Migration: no · Decisions: PADR-070, 101
+Status: done 2026-12-24 (Claude Code; branch `m16-07a-side-menu`; ui-reviewer, two rounds) · Depends on: M16-01 · Migration: no · Decisions: PADR-070, 101
 Added on the owner's word of 2026-12-24: "We shouldn't put everything under the settings we should bring it to the side navbar properly visible."
 Comes before every new M16 screen, so that none is built in Settings and moved later. The grouping is the agent's proposal; the owner may change it.
 
@@ -403,11 +403,14 @@ Comes before every new M16 screen, so that none is built in Settings and moved l
 What stays in Settings is set up once and rarely opened. Automations, Ads and Products are in the section "Main", the others in "Admin".
 Steps: the one menu config `apps/web/src/nav/config.ts` (it also makes the routes, breadcrumbs and page titles); an icon for each new entry; the old addresses lead to the
 new ones; links inside the app, their browser specs and the guides; the sidebar text and drawing in `docs/ui/DESIGN_SYSTEM.md` section 3. **Ads** appears with its first page (M16-07), never empty.
-- [ ] Automations, Products, Team and Developers open from the side menu, on a computer and in "More" on a phone; they are no longer listed in Settings.
-- [ ] An old address (bookmark, link in a message) opens the same page, also with the id of an open item in it.
-- [ ] No permission changes: a page asks for the same right as before, and a person without it sees "not permitted".
-- [ ] A long menu scrolls, and the collapsed menu shows an icon with its name for every entry.
+- [x] Automations, Products, Team and Developers open from the side menu, on a computer and in "More" on a phone; they are no longer listed in Settings. (`apps/web/src/nav/config.test.ts`, `apps/web/tests/nav.spec.ts`)
+- [x] An old address (bookmark, link in a message) opens the same page, also with the id of an open item in it. (`apps/web/src/nav/legacy.ts`: one table, search and hash kept, Back works)
+- [x] No permission changes: a page asks for the same right as before, and a person without it sees "not permitted".
+- [x] A long menu scrolls, and the collapsed menu shows an icon with its name for every entry; an entry with pages opens them from its icon.
 Rule from now on: a new page a business works with goes into the side menu; only a page that is set up once goes into Settings.
+Found and repaired here: the "open" links in the usage and billing e-mails led to pages that do not exist (the old links work now as well); names never showed in the collapsed menu; the tab title and our e-mails said "Clinic CRM" and
+now say "CRM Platform", as the top bar does.
+Known: the whole browser suite runs at the milestone close; here only the changed specs and those that check titles ran. All JavaScript is about 567.7 of 570 kB: M16-07 raises the limit to 600 kB first (decision 5).
 Reviewers: ui-reviewer.
 
 ## M16-07 Screens for tracking and webhooks

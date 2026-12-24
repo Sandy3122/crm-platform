@@ -4,7 +4,7 @@
 //   - route /invite, outside the signed-in redirect; reads location.hash, clears it at once (history.replaceState), so
 //     neither the address bar, the title, browser storage nor any request URL ever holds the token;
 //   - POST /v1/auth/invite {token} (the fragment without the "#"); 201 -> clearClientState() and the normal post-sign-in
-//     page (the same as a code sign-in: "/", title "Today · Clinic CRM");
+//     page (the same as a code sign-in: "/", title "Today · CRM Platform");
 //   - any 401 -> ONE state with role=alert and the text "This link is not valid" and a way to the sign-in page; the
 //     screen never says whether the link was used, expired, voided or unknown.
 // Two tests, within the budget (10 per screen); no theme, direction or wording repeats. Synthetic token and ids only.
@@ -48,7 +48,7 @@ base.describe('invite page', () => {
     page.on('request', (r) => urls.push(r.url()));
     await page.goto(`/invite#${TOKEN}`);
     await expect(page).toHaveURL(/\/$/); // the normal post-sign-in page
-    await expect(page).toHaveTitle('Today · Clinic CRM');
+    await expect(page).toHaveTitle('Today · CRM Platform');
     expect(auth.posts).toHaveLength(1);
     expect(auth.posts[0]?.body).toEqual({ token: TOKEN });
     expect(page.url()).not.toContain('#');

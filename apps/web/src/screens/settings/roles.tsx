@@ -1,4 +1,4 @@
-// Settings > Workspace > Roles (UI1-13). API: GET /v1/roles (`roles.manage`). A READ-ONLY matrix: every permission the
+// Team > Roles (UI1-13). API: GET /v1/roles (`roles.manage`). A READ-ONLY matrix: every permission the
 // product defines, grouped by module, against every role of this workspace, with a tick where the role holds it.
 // Changing what a role holds is a later task; the platform defines the permissions and a workspace only combines them
 // (PADR-007), so there is no box for a new permission and none for a per-field permission (PADR-040).

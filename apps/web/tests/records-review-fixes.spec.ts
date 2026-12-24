@@ -119,7 +119,7 @@ test.describe('a Lead and a Deal say whose record they are', () => {
     await mockApi(page, { '/v1/inquiries/:id': json(inquiry(1)), [CONTACT]: json(contact(1)) });
     await page.goto(`/leads/${id('inquiry', 1)}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Lead · Test Contact One' })).toBeVisible();
-    await expect(page).toHaveTitle('Lead · Clinic CRM');
+    await expect(page).toHaveTitle('Lead · CRM Platform');
     expect(new URL(page.url()).pathname + new URL(page.url()).search).not.toContain('Test');
   });
 
@@ -131,7 +131,7 @@ test.describe('a Lead and a Deal say whose record they are', () => {
     });
     await page.goto(`/leads/${id('inquiry', 1)}/history`);
     await expect(page.getByRole('heading', { level: 1, name: 'Lead · Test Contact One' })).toBeVisible();
-    await expect(page).toHaveTitle('Lead · Stage history · Clinic CRM');
+    await expect(page).toHaveTitle('Lead · Stage history · CRM Platform');
   });
 
   test('Lead: a refused contact read falls back to the record word', async ({ page }) => {
@@ -164,7 +164,7 @@ test.describe('a Lead and a Deal say whose record they are', () => {
     });
     await page.goto(`/deals/${id('deal', 1)}`);
     await expect(page.getByRole('heading', { level: 1, name: /^AED\s1,200\.00 · Test Contact One$/ })).toBeVisible();
-    await expect(page).toHaveTitle('Deal · Clinic CRM');
+    await expect(page).toHaveTitle('Deal · CRM Platform');
     await page.goto(`/deals/${id('deal', 1)}/parties`);
     await expect(page.getByRole('heading', { level: 1, name: /^AED\s1,200\.00 · Test Contact One$/ })).toBeVisible();
   });

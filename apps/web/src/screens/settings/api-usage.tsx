@@ -1,4 +1,4 @@
-// Settings > Developers > API usage (M12-15). API: GET /v1/service-clients (the clients) and
+// Developers > API clients (M12-15). API: GET /v1/service-clients (the clients) and
 // GET /v1/service-clients/{id}/usage (per UTC day), both `service_clients.manage`. It answers: what did each partner's
 // software call, how often did it fail and why, and is it still using parts of the API that are being retired.
 // - The list names each client; "View usage" opens one in the same page (`?client=<id>`: an id and nothing else, so no
@@ -47,7 +47,7 @@ import { useServiceClients } from './webhooks-data';
 import { Fact, Note, QUIET } from './webhooks-parts';
 import { errorCodeWord, when } from './webhooks-words';
 
-const LIST_PATH = '/settings/developers/api-usage';
+const LIST_PATH = '/developers/api-clients';
 
 function useClientUsage(id: string, days: number) {
   return useQuery({

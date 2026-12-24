@@ -41,7 +41,7 @@ test.describe('contact list', () => {
     await expect(page.getByRole('link', { name: 'Test Contact Two' })).toBeVisible();
     await expect(page.getByText('2 loaded')).toBeVisible();
     await expect(page.locator('[data-state="loading"]')).toHaveCount(0);
-    await expect(page).toHaveTitle('Contacts · Clinic CRM');
+    await expect(page).toHaveTitle('Contacts · CRM Platform');
     await link.click();
     await expect(page).toHaveURL(new RegExp(`${ONE.id}$`));
     await expect(page.getByRole('heading', { name: 'Test Contact One', level: 1 })).toBeVisible();
@@ -148,7 +148,7 @@ test.describe('contact detail', () => {
     await expect(page.getByText('test.contact.1@example.invalid')).toBeVisible();
     await expect(page.getByText('Primary', { exact: true })).toBeVisible();
     await expect(page.getByText('Shared', { exact: true })).toBeVisible();
-    await expect(page).toHaveTitle('Contact · Clinic CRM'); // fixed, never the name on screen
+    await expect(page).toHaveTitle('Contact · CRM Platform'); // fixed, never the name on screen
   });
 
   test('omitted fields are not drawn at all; null shows "Not recorded"', async ({ page }) => {
@@ -271,7 +271,7 @@ test.describe('contact tabs', () => {
       await expect(page.getByRole('heading', { name: tab.name, level: 2 })).toBeVisible();
       const main = page.getByRole('main');
       await expect(main.locator(`a[href="${link[tab.path]}"]`)).toBeVisible();
-      await expect(page).toHaveTitle(`Contact · ${tab.name} · Clinic CRM`);
+      await expect(page).toHaveTitle(`Contact · ${tab.name} · CRM Platform`);
     });
 
     test(`${tab.name}: empty state says what the place is for`, async ({ page }) => {
@@ -363,7 +363,7 @@ test.describe('privacy and words', () => {
       expect(search).toBe('');
       expect(pathname).toMatch(/^\/(contacts(\/[0-9a-f-]{36}(\/deals)?)?)$/);
     }
-    await expect(page).toHaveTitle('Contact · Deals · Clinic CRM');
+    await expect(page).toHaveTitle('Contact · Deals · CRM Platform');
     const stored = await page.evaluate(() => ({
       local: Object.keys(localStorage).filter((k) => k !== 'crm-locale'),
       session: Object.keys(sessionStorage),

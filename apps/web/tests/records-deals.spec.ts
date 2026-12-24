@@ -79,7 +79,7 @@ test.describe('deal list', () => {
     await expect(row.getByText('Mar 11, 2030', { exact: true })).toBeVisible(); // 21:00 UTC on the 10th is the 11th in Dubai
     await expect(page.getByRole('row').filter({ has: link(page, 1) }).getByText('Open', { exact: true })).toBeVisible();
     await expect(page.getByText('2 loaded')).toBeVisible();
-    await expect(page).toHaveTitle('Deals · Clinic CRM');
+    await expect(page).toHaveTitle('Deals · CRM Platform');
     await link(page, 1).click();
     await expect(page).toHaveURL(new RegExp(`${ONE.id}$`));
     await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
@@ -249,7 +249,7 @@ test.describe('deal detail', () => {
     await expect(main.getByText('Test Location Marina')).toBeVisible();
     await expect(main.getByText(/Mar 11, 2030.*01:00/)).toBeVisible();
     await expect(main.getByText(/Mar 12, 2030.*12:00/)).toBeVisible();
-    await expect(page).toHaveTitle('Deal · Clinic CRM');
+    await expect(page).toHaveTitle('Deal · CRM Platform');
     expect(await page.getByText(/\b(null|undefined|NaN|Invalid Date)\b/i).allInnerTexts()).toEqual([]);
   });
 
@@ -365,7 +365,7 @@ test.describe('deal parties', () => {
     await expect(companyRow).toContainText('Company');
     await expect(companyRow).toContainText('Payer');
     await expect(main.getByText(/guarantor$|payer$/)).toHaveCount(0); // never the raw code
-    await expect(page).toHaveTitle('Deal · Parties · Clinic CRM');
+    await expect(page).toHaveTitle('Deal · Parties · CRM Platform');
   });
 
   test('empty: says what the place is for', async ({ page }) => {
@@ -424,7 +424,7 @@ test.describe('deal linked records', () => {
     await expect(main.getByText('Booked for')).toBeVisible();
     await expect(main.getByText(row.subject_id)).toHaveCount(0);
     await expect(main.locator('a[href*="treatment"], a[href*="dental"]')).toHaveCount(0);
-    await expect(page).toHaveTitle('Deal · Linked records · Clinic CRM');
+    await expect(page).toHaveTitle('Deal · Linked records · CRM Platform');
   });
 
   test('empty: says what the place is for', async ({ page }) => {
@@ -491,7 +491,7 @@ test.describe('privacy and words', () => {
       expect(search).toBe('');
       expect(pathname).toMatch(/^\/(deals(\/[0-9a-f-]{36}(\/(parties|subjects))?)?)$/);
     }
-    await expect(page).toHaveTitle('Deal · Linked records · Clinic CRM');
+    await expect(page).toHaveTitle('Deal · Linked records · CRM Platform');
     const stored = await page.evaluate(() => ({
       local: Object.keys(localStorage).filter((k) => k !== 'crm-locale'),
       session: Object.keys(sessionStorage),

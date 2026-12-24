@@ -23,7 +23,7 @@ import { appRoutes, type RouteHandle } from '@/nav/routes';
 
 export type { RouteHandle };
 
-const APP_NAME = { id: 'app.name', message: 'Clinic CRM' };
+const APP_NAME = { id: 'app.name', message: 'CRM Platform' };
 const title = (id: string, message: string): RouteHandle => ({ title: [{ id, message }] });
 
 function TitleSync() {

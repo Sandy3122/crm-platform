@@ -17,7 +17,7 @@ import {
 import { DIRS, expectNoSeriousViolations, SCHEMES, shot, themedPage } from './support/forms';
 import { type Answer, forbidden, json, list, mockApi, page1, refuse } from './support/synthetic';
 
-const LIST = '/settings/automations/workflows';
+const LIST = '/automations/workflows';
 const ONE = `${LIST}?workflow=${wid(1)}`;
 
 const OK: Answer = json({ version: 3, cancelled_runs: 0 });

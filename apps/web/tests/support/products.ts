@@ -6,7 +6,7 @@ import { byMethod, recordWrites, type Sent } from '../fixtures';
 import { fieldProblem } from './forms';
 import { type Answer, json, refuse } from './synthetic';
 
-export const PAGE = '/settings/customisation/products';
+export const PAGE = '/products';
 export const KEY = '/v1/products';
 
 export interface ProductRow {

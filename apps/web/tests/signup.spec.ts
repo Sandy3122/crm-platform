@@ -61,7 +61,7 @@ base.describe('signup pages', () => {
     const urls: string[] = [];
     page.on('request', (r) => urls.push(r.url()));
     await page.goto('/signup');
-    await expect(page).toHaveTitle('Create your workspace · Clinic CRM');
+    await expect(page).toHaveTitle('Create your workspace · CRM Platform');
     await expect(page.getByText('Your data is stored in India.')).toBeVisible();
     await page.getByRole('button', { name: /Country/ }).click();
     await expect(page.getByRole('option')).toHaveCount(3); // only what the server offered

@@ -9,8 +9,8 @@ import { openWa } from './whatsapp';
 
 type S = components['schemas'];
 
-export const PAGE = '/settings/developers/webhooks';
-export const USAGE_PAGE = '/settings/developers/api-usage';
+export const PAGE = '/developers/webhooks';
+export const USAGE_PAGE = '/developers/api-clients';
 export const NOW = '2030-03-11T08:00:00.000Z';
 
 export const endpointId = (n: number): string => `01900000-0000-7000-8000-d1${String(n).padStart(10, '0')}`;

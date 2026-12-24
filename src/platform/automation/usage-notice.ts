@@ -232,7 +232,7 @@ function noticeMailKind(deps: UsageNoticeDeps): WorkKind {
             limit,
             percent: level,
             ...(graceEndsOn ? { graceEndsOn } : {}),
-            link: `${new URL(deps.appOrigin).origin}/settings/usage`,
+            link: `${new URL(deps.appOrigin).origin}/settings/workspace/usage`,
           },
           to: [...addresses.values()].filter((a): a is string => a !== null),
         };

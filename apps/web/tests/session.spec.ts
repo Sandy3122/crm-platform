@@ -98,7 +98,7 @@ base.describe('sign-in', () => {
     await fakeAuth(context);
     await page.goto('/today');
     await expect(page).toHaveURL(/\/sign-in$/);
-    await expect(page).toHaveTitle('Sign in · Clinic CRM');
+    await expect(page).toHaveTitle('Sign in · CRM Platform');
   });
 
   base('the e-mailed code signs in; the address is never in the URL, title or browser storage', async ({
@@ -110,7 +110,7 @@ base.describe('sign-in', () => {
     page.on('request', (r) => urls.push(r.url()));
     await signInThroughUi(page);
     await expect(page).toHaveURL(/\/$/);
-    await expect(page).toHaveTitle('Today · Clinic CRM');
+    await expect(page).toHaveTitle('Today · CRM Platform');
     expect(urls.filter((u) => u.includes(EMAIL) || u.includes('123456'))).toEqual([]);
     const stored = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
     expect(stored).not.toContain(EMAIL);
@@ -189,7 +189,7 @@ test.describe('page titles', () => {
     test(`${path} has the fixed title "${name}" and nothing from the screen`, async ({ page }) => {
       await answerRecords(page);
       await page.goto(path, { waitUntil: 'networkidle' });
-      await expect(page).toHaveTitle(`${name} · Clinic CRM`);
+      await expect(page).toHaveTitle(`${name} · CRM Platform`);
     });
   }
 });

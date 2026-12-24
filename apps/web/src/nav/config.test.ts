@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { breadcrumbs, NAV, type NavItem, navDepth, navRoutes } from './config';
+import { LEGACY_PATHS, legacyTarget } from './legacy';
 
 const ID = '01900000-0000-7000-8000-00000000c001';
 
@@ -164,7 +165,7 @@ describe('navigation config rules', () => {
         '/settings',
         '/settings/workspace',
         '/settings/workspace/locations',
-        '/settings/workspace/team',
+        '/settings/workspace/billing',
       ]),
     );
     expect(by('/settings')?.redirectTo).toBe('/settings/workspace/locations');
@@ -177,5 +178,91 @@ describe('navigation config rules', () => {
     const crumbs = breadcrumbs('/settings/workspace/locations', NAV);
     expect(crumbs.map((c) => c.label.message)).toEqual(['Settings', 'Workspace', 'Locations']);
     expect(crumbs.map((c) => c.to)).toEqual([undefined, undefined, undefined]); // groups only redirect: no link
+  });
+
+  // M16-07a: the work areas came out of Settings into the side menu.
+  it('Automations, Products, Team and Developers are top-level entries; Settings no longer lists them', () => {
+    const by = (id: string) => NAV.find((i) => i.id === id);
+    expect(by('automations')?.section).toBe('main');
+    expect(by('products')?.section).toBe('main');
+    expect(by('team')?.section).toBe('admin');
+    expect(by('developers')?.section).toBe('admin');
+    expect(by('ads')).toBeUndefined(); // Ads comes with its first page (M16-07), never as an empty entry
+    expect(routes.map((r) => r.path)).toEqual(
+      expect.arrayContaining([
+        '/automations/workflows',
+        '/automations/standard-messages',
+        '/products',
+        '/team/people',
+        '/team/roles',
+        '/team/field-visibility',
+        '/developers/webhooks',
+        '/developers/api-clients',
+      ]),
+    );
+    const settingsPaths = routes.filter((r) => r.path.startsWith('/settings')).map((r) => r.path);
+    for (const gone of ['/settings/automations', '/settings/developers', '/settings/workspace/team'])
+      expect(settingsPaths, gone).not.toContain(gone);
+    const settings = JSON.stringify(by('settings'));
+    for (const id of ['people', 'roles', 'field-visibility', 'products', 'webhooks', 'api-clients'])
+      expect(settings, id).not.toContain(`"id":"${id}"`);
+  });
+
+  it('a page is listed once: no two pages share an id, a full address or a label message', () => {
+    const leaves: { item: NavItem; address: string }[] = [];
+    const walk = (items: NavItem[], base: string) => {
+      for (const i of items) {
+        const address = `${base}/${i.path}`;
+        if (i.children?.length) walk(i.children, address);
+        else leaves.push({ item: i, address });
+      }
+    };
+    walk(NAV, '');
+    for (const key of ['id', 'address', 'label'] as const) {
+      const values = leaves.map((l) =>
+        key === 'id' ? l.item.id : key === 'label' ? l.item.label.id : l.address,
+      );
+      expect(new Set(values).size, key).toBe(values.length);
+    }
+  });
+
+  it('every old Settings address leads to a live page, and is not a live route itself', () => {
+    const live = new Map(routes.map((r) => [r.path, r]));
+    for (const [from, to] of Object.entries(LEGACY_PATHS)) {
+      expect(live.has(from), `${from} is still a route`).toBe(false);
+      const target = live.get(to);
+      expect(target, `${from} -> ${to}`).toBeDefined();
+      expect(target?.redirectTo, `${to} redirects again`).toBeUndefined(); // one hop, so Back works
+    }
+  });
+
+  it('an old address keeps its search parameters and hash, and a trailing slash does not matter', () => {
+    expect(
+      legacyTarget(
+        '/settings/developers/webhooks',
+        '?endpoint=01900000-0000-7000-8000-00000000c001',
+        '#keys',
+      ),
+    ).toBe('/developers/webhooks?endpoint=01900000-0000-7000-8000-00000000c001#keys');
+    expect(legacyTarget('/settings/developers/api-usage', '?client=c1&days=30')).toBe(
+      '/developers/api-clients?client=c1&days=30',
+    );
+    expect(legacyTarget('/settings/workspace/team/')).toBe('/team/people');
+    expect(legacyTarget('/settings/workspace/locations')).toBeUndefined(); // a page that stayed
+    expect(legacyTarget('/Settings/Developers/API-usage', '?client=c1')).toBe(
+      '/developers/api-clients?client=c1',
+    ); // the router ignores case
+    expect(legacyTarget('/nowhere')).toBeUndefined();
+  });
+
+  it('the moved pages keep their permission keys', () => {
+    const by = (p: string) => routes.find((r) => r.path === p)?.permission;
+    expect(by('/team/people')).toBe('members.manage');
+    expect(by('/team/roles')).toBe('roles.manage');
+    expect(by('/team/field-visibility')).toBe('roles.manage');
+    expect(by('/products')).toBe('deals.manage');
+    expect(by('/automations/workflows')).toBe('workflows.view');
+    expect(by('/developers/webhooks')).toBe('webhooks.manage');
+    expect(by('/developers/api-clients')).toBe('service_clients.manage');
   });
 });

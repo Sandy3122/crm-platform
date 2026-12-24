@@ -15,11 +15,21 @@ import { effectiveTheme, setTheme } from '@/lib/theme';
 import { NAV, type NavItem } from '@/nav/config';
 import { label, msg } from '@/nav/labels';
 
+interface Destination {
+  id: string;
+  to: string;
+  item: NavItem;
+  /** the entry the page sits under (a page is found by its name too, and two pages of one name can be told apart) */
+  parent?: NavItem;
+}
+
 /** Every page you can open from the keyboard: each module, and the pages inside a group, from the one config. */
-function destinations(items: NavItem[], base = ''): { id: string; to: string; item: NavItem }[] {
+function destinations(items: NavItem[], base = '', parent?: NavItem): Destination[] {
   return items.flatMap((item) => {
     const to = `${base}/${item.path}`;
-    return item.children?.length ? destinations(item.children, to) : [{ id: item.id, to, item }];
+    return item.children?.length
+      ? destinations(item.children, to, parent ?? item)
+      : [{ id: item.id, to, item, ...(parent ? { parent } : {}) }];
   });
 }
 
@@ -53,19 +63,27 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
               )}
             >
               <CommandGroup heading={msg({ id: 'palette.navigation', message: 'Navigation' })}>
-                {DESTINATIONS.map(({ id, to, item }) => (
-                  <CommandItem
-                    key={id}
-                    textValue={label(item.label)}
-                    onAction={() => {
-                      onOpenChange(false);
-                      void navigate(to);
-                    }}
-                  >
-                    <Icon icon={item.icon} name={item.iconName} className="size-4" />
-                    <span>{label(item.label)}</span>
-                  </CommandItem>
-                ))}
+                {DESTINATIONS.map(({ id, to, item, parent }) => {
+                  // "Team, People": the entry first, so a search for either word finds the page
+                  const name = parent ? `${label(parent.label)}, ${label(item.label)}` : label(item.label);
+                  return (
+                    <CommandItem
+                      key={id}
+                      textValue={name}
+                      onAction={() => {
+                        onOpenChange(false);
+                        void navigate(to);
+                      }}
+                    >
+                      <Icon
+                        icon={(parent ?? item).icon}
+                        name={(parent ?? item).iconName}
+                        className="size-4"
+                      />
+                      <span>{name}</span>
+                    </CommandItem>
+                  );
+                })}
               </CommandGroup>
               <CommandGroup heading={msg({ id: 'palette.actions', message: 'Actions' })}>
                 <CommandItem

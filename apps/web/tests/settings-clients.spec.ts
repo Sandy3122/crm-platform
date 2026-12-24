@@ -235,7 +235,7 @@ test('without the right to manage service clients the page shows no data and no 
 
 test('the Team invite offers the roles for people and never the one made for programs', async ({ page }) => {
   await mockApi(page, { '/v1/members': page1([]), '/v1/roles': json({ data: ROLES, catalogue: [] }) });
-  await page.goto('/settings/workspace/team');
+  await page.goto('/team/people');
   await page.getByRole('button', { name: 'Invite someone' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite someone' });
   await dialog.getByRole('button', { name: 'Add a role' }).click();
@@ -256,7 +256,7 @@ test('a person who already holds the program role sees it, and can take it off',
   };
   const api = recordWrites(byMethod({ GET: page1([person]), PATCH: json({ ...person, etag: '"etag-2"', role_assignments: [] }) }));
   await mockApi(page, { '/v1/members': api, '/v1/members/:id': api, '/v1/roles': json({ data: ROLES, catalogue: [] }) });
-  await page.goto('/settings/workspace/team');
+  await page.goto('/team/people');
   await page.getByRole('row', { name: /test\.staff1@/ }).getByRole('button', { name: 'Roles' }).click();
   const sheet = page.getByRole('dialog', { name: 'Roles' });
   await expect(sheet.getByRole('button', { name: /Role$/ }).first()).toContainText('Partner program');

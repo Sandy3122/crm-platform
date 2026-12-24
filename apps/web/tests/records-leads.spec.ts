@@ -95,7 +95,7 @@ test.describe('lead list', () => {
     await expect(second.getByText('Won', { exact: true })).toBeVisible();
     await expect(second.getByText('WhatsApp ad')).toBeVisible();
     await expect(page.getByText('2 loaded')).toBeVisible();
-    await expect(page).toHaveTitle('Leads · Clinic CRM');
+    await expect(page).toHaveTitle('Leads · CRM Platform');
     await link.click();
     await expect(page).toHaveURL(new RegExp(`${ONE.id}$`));
     await expect(page.getByRole('heading', { name: 'Lead', level: 1 })).toBeVisible();
@@ -338,7 +338,7 @@ test.describe('lead detail', () => {
     await expect(main.getByText('Test Location Marina')).toBeVisible();
     await expect(main.getByText(/Mar 11, 2030.*01:00/)).toBeVisible();
     await expect(main.getByText(/Mar 12, 2030.*12:00/)).toBeVisible();
-    await expect(page).toHaveTitle('Lead · Clinic CRM'); // fixed, never data
+    await expect(page).toHaveTitle('Lead · CRM Platform'); // fixed, never data
     expect(await page.getByText(/\b(null|undefined|NaN|Invalid Date)\b/i).allInnerTexts()).toEqual([]);
   });
 
@@ -495,7 +495,7 @@ test.describe('lead stage history', () => {
     await expect(rows.nth(1)).toContainText(/Mar 12, 2030.*12:00/);
     await expect(rows.nth(2)).toContainText('Started in Test stage 1');
     await expect(rows.nth(2)).toContainText(/Mar 11, 2030.*01:00/); // 21:00 UTC on the 10th
-    await expect(page).toHaveTitle('Lead · Stage history · Clinic CRM');
+    await expect(page).toHaveTitle('Lead · Stage history · CRM Platform');
   });
 
   test('a lost move shows the lost reason by name; the column is absent when no move has one', async ({ page }) => {
@@ -609,7 +609,7 @@ test.describe('privacy and words', () => {
       expect(search).toBe('');
       expect(pathname).toMatch(/^\/(leads(\/[0-9a-f-]{36}(\/history)?)?)$/);
     }
-    await expect(page).toHaveTitle('Lead · Stage history · Clinic CRM');
+    await expect(page).toHaveTitle('Lead · Stage history · CRM Platform');
     const stored = await page.evaluate(() => ({
       local: Object.keys(localStorage).filter((k) => k !== 'crm-locale'),
       session: Object.keys(sessionStorage),

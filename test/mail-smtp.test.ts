@@ -9,7 +9,7 @@
 //   verified; without it the system roots are used and a self-signed certificate must be refused.
 //   Settings (config `smtp?: SmtpConfig`): CRM_SMTP_HOST, CRM_SMTP_PORT (default 587), CRM_SMTP_USER, CRM_SMTP_PASSWORD,
 //   CRM_SMTP_FROM, CRM_SMTP_TLS ('implicit' | 'starttls'; default by port: 465 implicit, else starttls).
-//   Product name in the mail: "Clinic CRM" (the web app's title, apps/web/index.html:12).
+//   Product name in the mail: "CRM Platform" (the web app's title, apps/web/index.html:12).
 //   A failed send rejects with an error whose message and fields hold no address, user name or password.
 //
 // Covered: a login-code mail over required STARTTLS; no plain-text fallback; an untrusted certificate refused.
@@ -143,7 +143,7 @@ describe('SMTP sender: login code over required STARTTLS (M10-13a-mail)', () => 
       expect(m.from).toBe(FROM);
       expect(m.to).toEqual([TO]);
       expect(m.raw).toContain(CODE);
-      expect(m.raw).toContain('Clinic CRM');
+      expect(m.raw).toContain('CRM Platform');
       // a login mail holds the code and the product name only (PADR-071): no credential, no other address
       expect(m.raw).not.toContain(PASSWORD);
       expect(m.raw).not.toContain(USER);

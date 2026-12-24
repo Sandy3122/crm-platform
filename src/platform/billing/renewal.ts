@@ -303,7 +303,10 @@ function mailKind(deps: BillingDeps): WorkKind {
         return {
           skip: false as const,
           kind: `renewal_${offset}` as RenewalNoticeKind,
-          facts: { endsOn: last.ends_on, link: `${new URL(deps.appOrigin).origin}/settings/billing` },
+          facts: {
+            endsOn: last.ends_on,
+            link: `${new URL(deps.appOrigin).origin}/settings/workspace/billing`,
+          },
           to: [...addresses.values()].filter((a): a is string => a !== null),
         };
       });
