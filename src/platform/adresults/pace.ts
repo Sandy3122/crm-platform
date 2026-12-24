@@ -109,3 +109,38 @@ export function isTooOld(o: {
     return true;
   return false;
 }
+
+/**
+ * When to ask for the result of a `taken` answer (Google, M16-14b; plan 12b-14 section 7): 30 minutes after the
+ * answer, then 1, 2, 4, 8, 16 and 24 hours after it. At most 7 questions; each moved up to 10 % earlier or later, never
+ * past 24 hours.
+ */
+export const CHECK_AFTER_MS: readonly number[] = [
+  30 * MINUTE,
+  HOUR,
+  2 * HOUR,
+  4 * HOUR,
+  8 * HOUR,
+  16 * HOUR,
+  24 * HOUR,
+];
+export const CHECK_MAX_QUESTIONS = CHECK_AFTER_MS.length;
+/** After the last question still answered `taken`, the row ends `unknown` with the reason `no_answer`. */
+export const CHECK_END_MS = 24 * HOUR;
+export const CHECK_SPREAD = 0.1;
+
+/**
+ * The moment of the next question after `asked` questions so far (0 before the first). null: no question is left,
+ * the row ends `unknown` (`no_answer`). `random` gives a number in [0, 1); tests pass a fixed one.
+ */
+export function nextCheckAt(
+  o: { takenAt: Date; asked: number },
+  random: () => number = Math.random,
+): Date | null {
+  const i = Math.max(0, Math.floor(o.asked));
+  const base = CHECK_AFTER_MS[i];
+  if (base === undefined) return null;
+  const r = Math.min(Math.max(random(), 0), 1);
+  const ms = Math.min(Math.round(base * (1 - CHECK_SPREAD + 2 * CHECK_SPREAD * r)), CHECK_END_MS);
+  return new Date(o.takenAt.getTime() + ms);
+}

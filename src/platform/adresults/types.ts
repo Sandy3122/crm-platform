@@ -42,6 +42,16 @@ type WithId<K extends PlatformIdKind> = MessageCore & { readonly [P in K]: strin
 /** One result for one platform: exactly one platform id, nothing else than the fields above. */
 export type AdResultMessage = { [K in PlatformIdKind]: WithId<K> }[PlatformIdKind];
 
+/**
+ * The channel of a message, derived from its platform id kind and never a field of the message: a WhatsApp ad lead
+ * (`ctwaClid`) goes over Meta's WhatsApp connection with its own health; everything else over the main connection.
+ */
+export type AdChannel = 'main' | 'whatsapp';
+
+export function channelOf(kind: PlatformIdKind): AdChannel {
+  return kind === 'ctwaClid' ? 'whatsapp' : 'main';
+}
+
 /** Every key a message may have. A test compares a sent message against this set. */
 export const AD_RESULT_MESSAGE_KEYS: readonly string[] = [
   'eventId',
@@ -85,6 +95,10 @@ export interface SendOptions {
   readonly signal: AbortSignal;
 }
 
+/** Why access ended, when the platform said it: a closed list, so the card can say what to do. */
+export const ACCESS_PROBLEMS = ['expired', 'no_permission', 'not_found'] as const;
+export type AccessProblem = (typeof ACCESS_PROBLEMS)[number];
+
 /** What the platform answered. Never an error: errors are only our own faults (errors.ts). */
 export type AdResultAnswer =
   | { readonly kind: 'accepted' }
@@ -92,8 +106,13 @@ export type AdResultAnswer =
   | { readonly kind: 'taken'; readonly requestId: string }
   /** Final, with the platform's code made safe by `safeRefusalCode`. */
   | { readonly kind: 'refused'; readonly code: string }
-  /** The token or access is no longer valid: nothing is taken until the business reconnects. */
-  | { readonly kind: 'access_expired' }
+  /** The platform says: too new (the click or the conversion action); ask again at `retryAt`, same event id. */
+  | { readonly kind: 'later'; readonly retryAt: Date }
+  /**
+   * The token or access is no longer valid: nothing is taken until the business reconnects. `code`, when the platform
+   * said which, tells the business what to do; never free text.
+   */
+  | { readonly kind: 'access_expired'; readonly code?: AccessProblem }
   /** The platform blocks this account or dataset. */
   | { readonly kind: 'blocked' }
   /** 429 or 5xx; `retryAt` from Retry-After when the platform gave one. */
@@ -110,7 +129,10 @@ export interface AdResultSender {
   readonly limits: Readonly<Partial<Record<PlatformIdKind, SenderLimits>>>;
   /** Sends one result. Throws only AdResultsError (`invalid_message`, `not_supported`, `unusable`). */
   send(m: AdResultMessage, o: SendOptions): Promise<AdResultAnswer>;
-  /** Asks for the result of a `taken` answer (Google, M16-14b). */
+  /**
+   * Asks for the result of a `taken` answer (Google, M16-14b). `taken` again means "still working, ask later" (the
+   * times are in pace.ts: `nextCheckAt`); `later` means "too new, send again at `retryAt` with the same event id".
+   */
   check?(requestId: string, o: SendOptions): Promise<AdResultAnswer>;
   /** Sends a correction to value 0 with the same id (Google, M16-14b). */
   correct?(m: AdResultMessage, o: SendOptions): Promise<AdResultAnswer>;
@@ -122,6 +144,7 @@ const CURRENCY = /^[A-Z]{3}$/;
 const MAX_TARGET = 200;
 const MAX_VALUE = 1e12;
 // Each id only in its own plain form: no spaces, no `@`, no `+`, so a name, an e-mail or a written phone cannot pass.
+// A Meta lead id is text from end to end: 17 digits and more do not fit a JavaScript number, so it is never one.
 const ID_FORM: Record<PlatformIdKind, RegExp> = {
   metaLeadId: /^\d{1,32}$/,
   gclid: /^[A-Za-z0-9_-]{1,512}$/,
