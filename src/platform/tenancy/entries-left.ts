@@ -14,7 +14,8 @@ import { moveBeingOpened } from './moved-out.ts';
 export interface EntryLeft {
   /** the inbox id, in the tenant that received it */
   id: string;
-  channel: 'meta_leads' | 'website_forms';
+  /** M16-05a: `lead_webhooks`, deliveries to a lead source (incoming webhook) */
+  channel: 'meta_leads' | 'website_forms' | 'lead_webhooks';
   receivedAt: Date;
   /** processed there: it is a Lead in that tenant. Otherwise it waits there and nothing happens with it */
   processed: boolean;
@@ -32,9 +33,9 @@ export type LeadFates = (
 ) => Promise<ReadonlyMap<string, Pick<EntryLeft, 'receivedAt' | 'processed'> & { next: EntryNext | 'none' }>>;
 
 const COLUMNS = sql`e.id, e.received_at as "receivedAt", e.processed,
-  case e.system when 'meta_leadgen' then 'meta_leads' else 'website_forms' end as channel`;
+  case e.system when 'meta_leadgen' then 'meta_leads' when 'lead_webhook' then 'lead_webhooks' else 'website_forms' end as channel`;
 // an entry with the event type `history` was made by a load to carry its answers (src/platform/inbound/export-sources.ts)
-const RECEIVED = sql<boolean>`e.system in ('meta_leadgen', 'hosted_form') and e.event_type <> 'history'`;
+const RECEIVED = sql<boolean>`e.system in ('meta_leadgen', 'hosted_form', 'lead_webhook') and e.event_type <> 'history'`;
 
 /** What the caller's tenant received or finished after this export of its own was asked for, and what still waits. */
 export async function entriesSinceExport(tx: TenantTx, exportId: string): Promise<EntryLeft[]> {
@@ -89,8 +90,13 @@ export async function entriesLeftAtOpening(
   );
 }
 
+const CHANNEL_NAME: Readonly<Record<EntryLeft['channel'], string>> = {
+  meta_leads: 'Meta lead',
+  website_forms: 'website form',
+  lead_webhooks: 'incoming webhook',
+};
 const named = (e: EntryLeft): string =>
-  `  ${e.id}  ${e.channel === 'meta_leads' ? 'Meta lead' : 'website form'}  received ${e.receivedAt.toISOString()}  ${e.processed ? 'processed there: a Lead in that tenant' : 'NOT processed'}`;
+  `  ${e.id}  ${CHANNEL_NAME[e.channel]}  received ${e.receivedAt.toISOString()}  ${e.processed ? 'processed there: a Lead in that tenant' : 'NOT processed'}`;
 
 /** For the operator's screen, at the move (`the old clinic`) and at a cancel (`the new tenant`). */
 export function entryLines(
