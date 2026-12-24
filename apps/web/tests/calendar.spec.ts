@@ -245,6 +245,7 @@ test.describe('calendar day view', () => {
     await page.getByRole('button', { name: 'Next day' }).click();
     await expect(line(page)).toHaveCount(0);
     await expect(said).toHaveCount(0);
+    await page.context().close();
   });
 
   test('Previous, Next and Today move the day', async ({ browser }) => {
