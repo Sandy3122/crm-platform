@@ -787,7 +787,8 @@ PADR-051 (results of single leads to Meta and Google, off until the business swi
 (`src/app/lead-intake.ts`). Now they publish it once, the automations start and the reports count them at once (`test/lead-starts-automations.test.ts`).
 For the owner before the release: send the note in `docs/runbooks/note-new-lead-automations.md`.
 **M16-01 done 2026-12-24:** own-words check answered right (not scored, no reason written); the outside rules of Part A read again, with small additions to the plan (three more UTM names, upper and lower case, 63 days for hashed data).
-Next: M16-02, migration 000083.
+**M16-02 done 2026-12-24 (migration 000083):** a lead can be stored with its first and latest visit, the UTM values the business keeps and the click ids, which are deleted after 90 days. No route takes a visit yet (M16-03a, M16-04).
+Next: M16-03a, migration 000084.
 **M16-08a1 done 2026-12-24:** the engine reads automations with several Setups through one function and checks every one of them; publishing more than one Setup stays refused until M16-08a2.
 **M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.
 

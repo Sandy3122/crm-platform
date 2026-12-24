@@ -39,7 +39,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M13 Import tooling | Bulk import, including the Ledsak data of the first clinic. An import must leave out people who were erased, with a test, before it is released (M12-02f-F4) | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
 | M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Not started | — |
-| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | In progress since 2026-12-24: M16-01, M16-01a and M16-07a (side menu) done; M16-02 and M16-08a1 in work (`docs/build/TASKS-M16.md`) | — |
+| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | In progress since 2026-12-24: M16-01, M16-01a, M16-02, M16-07a (side menu) and M16-08a1 done; M16-03a and M16-08a2 next (`docs/build/TASKS-M16.md`) | — |
 
 Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after it in the original plan
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
@@ -48,20 +48,20 @@ Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are me
 ## Current milestone: M16 Ads (plan approved 2026-12-23)
 
 UTM values and click ids are saved with each lead, automations become one flexible builder, and later lead results can go back to Meta and Google. Task file: `docs/build/TASKS-M16.md`.
-The first free migration number is 000083.
+The first free migration number is 000084.
 
 | Task | What it does | Status |
 |---|---|---|
 | M16-01 | Own-words check, and the facts about Google and Meta read again | Done 2026-12-24 (#300) |
 | M16-01a | Repair: a lead from outside starts automations and counts in reports | Done 2026-12-23 (#288) |
-| M16-02 | The visit of a lead is stored (UTM values, click ids, page) | To do |
+| M16-02 | The visit of a lead is stored (UTM values, click ids, page) | Done 2026-12-24 (#303) |
 | M16-03a, 03b | URL values, what they mean, and rules for the source | To do |
 | M16-04 | The tracking script and our forms | To do |
 | M16-05 | One incoming webhook for any website or tool | To do |
 | M16-06 | WhatsApp: the ad click is joined to the lead | To do |
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
 | M16-07 | Screens for tracking and webhooks | To do |
-| M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 |
+| M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
 | M16-08a2 to 08e | The automation builder: runs several Setups, conditions on every ordinary field, actions that change the lead, try it | To do |
 | M16-09 | Campaign report | To do |
 | M16-10 | Exit of Part A | To do |
@@ -124,7 +124,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 ## What comes next
 
 1. The release of M12: the last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.
-2. M16 (`docs/build/TASKS-M16.md`): M16-02 is in work, then M16-03a and M16-08a2.
+2. M16 (`docs/build/TASKS-M16.md`): M16-03a and M16-08a2 are next.
 3. Before the first deployment: the database roles on AWS (M12-29-F2), no start without the erasure key (M12-20-F2) and the two privacy repairs M12-06b-F1 and -F2 (table above).
 4. Owner: still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 5. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.
