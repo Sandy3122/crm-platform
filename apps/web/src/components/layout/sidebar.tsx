@@ -1,10 +1,11 @@
 import { ChevronLeft, ChevronRight, Lock, MoreHorizontal } from 'lucide-react';
-import { useState } from 'react';
-import { Button } from 'react-aria-components';
-import { NavLink, useLocation } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Focusable, RouterProvider } from 'react-aria-components';
+import { NavLink, useHref, useLocation, useNavigate } from 'react-router';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/ui/icon';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
-import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
+import { NAME_ONLY, Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { NAV, type NavItem } from '@/nav/config';
 import { label, msg } from '@/nav/labels';
@@ -33,8 +34,28 @@ const toPath = (item: NavItem) => `/${item.path}`;
 const INDENT = ['ps-2.5', 'ps-6', 'ps-9'] as const;
 const indent = (depth: number) => INDENT[Math.min(depth, INDENT.length - 1)];
 
+/**
+ * After a route change the current link is brought into view inside the menu (the long menu scrolls). Only the menu's
+ * own scroll moves, never the page, and not with motion for a person who asked for none.
+ */
+function scrollCurrentIntoView(box: HTMLElement | null) {
+  const current = box?.querySelectorAll('a[aria-current="page"], button[data-current="true"]');
+  const link = current?.item(current.length - 1);
+  if (!box || !link) return;
+  const b = box.getBoundingClientRect();
+  const l = link.getBoundingClientRect();
+  const by = l.top < b.top ? l.top - b.top : l.bottom > b.bottom ? l.bottom - b.bottom : 0;
+  if (by === 0) return;
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  box.scrollBy({ top: by, behavior: calm ? 'auto' : 'smooth' });
+}
+
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
+  const navRef = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the address or the width of the menu changes
+  useEffect(() => scrollCurrentIntoView(navRef.current), [pathname, collapsed]);
 
   return (
     <aside
@@ -44,6 +65,7 @@ export function Sidebar() {
       )}
     >
       <nav
+        ref={navRef}
         className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-2"
         aria-label={msg({ id: 'nav.main', message: 'Main' })}
       >
@@ -113,11 +135,65 @@ function SidebarItem({ item, collapsed }: { item: NavItem; collapsed: boolean })
     item.subNav !== 'sidebar' &&
     (item.children?.length ?? 0) > 0 &&
     pathname.startsWith(`${toPath(item)}/`);
+  if (collapsed && item.subNav !== 'sidebar' && (item.children?.length ?? 0) > 0) {
+    return <CollapsedGroup item={item} />;
+  }
   return (
     <>
       <SidebarLink item={item} collapsed={collapsed} />
       {open ? <SubNav items={item.children ?? []} base={toPath(item)} depth={1} /> : null}
     </>
+  );
+}
+
+/**
+ * A module with pages, in the collapsed menu: its icon opens a small menu beside it with the module's name and its
+ * pages, the open page marked (a tick and a heavier word, not colour alone). Arrow keys, Enter and Escape are React
+ * Aria's; Escape returns focus to the icon. The name also shows on hover and focus, as on a plain icon.
+ */
+function CollapsedGroup({ item }: { item: NavItem }) {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const text = label(item.label);
+  const pages = (item.children ?? []).filter((c) => !c.children?.length);
+  const active = pathname === toPath(item) || pathname.startsWith(`${toPath(item)}/`);
+  return (
+    <DropdownMenu>
+      <TooltipTrigger delay={300}>
+        <Button
+          {...NAME_ONLY}
+          data-current={active ? 'true' : undefined}
+          className={cn(ITEM_BASE, 'w-full justify-center px-0', active ? ITEM_ACTIVE : ITEM_IDLE)}
+        >
+          <Icon icon={item.icon} name={item.iconName} className="size-4 shrink-0" />
+          <span className="sr-only">{text}</span>
+        </Button>
+        <Tooltip placement="end">{text}</Tooltip>
+      </TooltipTrigger>
+      {/* the pages are real links (a new tab, a copied address); React Aria hands the click to the router, here only */}
+      <RouterProvider navigate={(to) => void navigate(to)} useHref={useHref}>
+        <DropdownMenuContent placement="end top" popoverClassName="min-w-48" header={text}>
+          {pages.map((page) => {
+            const to = `${toPath(item)}/${page.path}`;
+            return (
+              <DropdownMenuItem
+                key={page.id}
+                id={page.id}
+                href={to}
+                current={pathname === to}
+                textValue={label(page.label)}
+                className={cn(
+                  'data-[focused]:bg-[color-mix(in_srgb,var(--color-ink)_8%,transparent)] data-[focused]:text-[var(--color-ink)] data-[hovered]:bg-[color-mix(in_srgb,var(--color-ink)_8%,transparent)] data-[hovered]:text-[var(--color-ink)]',
+                  pathname === to && 'font-semibold',
+                )}
+              >
+                {label(page.label)}
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuContent>
+      </RouterProvider>
+    </DropdownMenu>
   );
 }
 
@@ -275,6 +351,7 @@ function SidebarLink({ item, collapsed }: { item: NavItem; collapsed: boolean })
   const link = (
     <NavLink
       to={toPath(item)}
+      {...(collapsed ? NAME_ONLY : {})}
       className={({ isActive }) =>
         cn(ITEM_BASE, isActive ? ITEM_ACTIVE : ITEM_IDLE, collapsed && 'justify-center px-0')
       }
@@ -287,7 +364,8 @@ function SidebarLink({ item, collapsed }: { item: NavItem; collapsed: boolean })
   if (collapsed) {
     return (
       <TooltipTrigger delay={300}>
-        {link}
+        {/* a router link is not a React Aria component: Focusable hands it the hover and focus handlers the tooltip needs */}
+        <Focusable>{link}</Focusable>
         <Tooltip placement="end">{text}</Tooltip>
       </TooltipTrigger>
     );
@@ -312,6 +390,7 @@ function SidebarButton({
     <button
       type="button"
       onClick={onClick}
+      {...(collapsed ? NAME_ONLY : {})}
       className={cn(ITEM_BASE, ITEM_IDLE, collapsed && 'justify-center px-0')}
     >
       <Icon icon={icon} name={iconName} className="size-4 shrink-0" />
@@ -322,7 +401,7 @@ function SidebarButton({
   if (collapsed) {
     return (
       <TooltipTrigger delay={300}>
-        {btn}
+        <Focusable>{btn}</Focusable>
         <Tooltip placement="end">{text}</Tooltip>
       </TooltipTrigger>
     );
