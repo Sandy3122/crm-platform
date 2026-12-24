@@ -2204,22 +2204,34 @@ production: it used the development password that stands in this repository. It 
 
 **Now one helper decides before a connection is opened** (`bootstrapSettings`, `tools/db/settings.ts`; used by the command, `npm run setup:dev` and the test setup):
 - "Development" is what the app calls it (`isDevelopmentEnv`: `NODE_ENV` is `development` or `test`). Unset is not development. A word it does not know (`prod`) is refused.
+- **`NODE_ENV` comes from the real environment only, never from `.env.local`.** With `production` the file is not read at all, and a file that says `production` is refused (`loadLocalEnv`, `tools/env.ts`). Before, a
+  production run from a checkout could quietly give every role a developer's local password.
 - Outside development `CRM_DB_PASSWORD` must be given, and neither password may be the known development one. In production both must be given, differ, and not be the one of CI.
+  The known password is accepted only with `NODE_ENV=development`, from `setup:dev` and from the test setup; `NODE_ENV=test` alone is not enough.
 - A database on another host needs `NODE_ENV=development` or `production` in words. `setup:dev` counts as saying it only for a database on this machine; it refuses `production`. `test` never opens another host.
+- **A tunnel or a socket proxy to a real database looks like this machine, and no program can tell. Use `NODE_ENV=production` for every real database.**
 - `CRM_DB_NAME` is the name (default `crm_dev`), `CRM_SHADOW_DB_NAME` the shadow (default `crm_shadow`). In production the name must be given and no shadow database is made.
-- A refusal is one line that names the setting, never a value or a host. The roles get a password the server cannot read back (a SCRAM verifier made here), so it is not in the server's log either.
+  Only a-z, 0-9 and _, at most 63 signs, and the two must differ. `setup:dev` also refuses when `DATABASE_URL` or `SHADOW_DATABASE_URL` names another one.
+- A database that is there is never replaced: "already exists" is the server's answer to the attempt to make it, not an earlier look (`ensureDatabase`).
+- A refusal is one line that names the setting, never a value or a host. The line `stopped` (the database said no, or no connection) shows the server's or the network's message, and that can hold a host name.
+  It says that some roles may already be changed and that the command can be run again. One exception: if it stopped between making a new database and setting it up (extensions, who may connect), the next run says
+  `kept` and does not finish the set-up. That was so before; on a new, empty database remove it by hand and run again. The roles get a password the server cannot read back (a SCRAM verifier made here), so it is not in the server's log either.
   For that a password may hold only ASCII letters, digits and signs, no space.
 
 - [x] Refused without a password, with the known one, for `crm_identity_remover` too, and for another host with nothing said; nothing is changed.
 - [x] Production gets its own database name and no shadow database.
-- [x] Development and CI go on as before.
+- [x] A developer's `.env.local` never reaches a production run; a database that is there keeps its data.
+- [ ] Development and CI go on as before: tried by hand, the GitHub run is pending.
 
-**Tests:** `test/bootstrap-settings.test.ts`: the real program refuses nine settings; the settings of development, CI and production; a role signs in with its password.
+**Tests:** `test/bootstrap-settings.test.ts`: the real program refuses twelve settings; a checkout with its own made-up `.env.local`; a database that is there keeps its data; the settings of development, CI and production; a role
+signs in with its password, which proves the SCRAM verifier. That no password stands in the server's log has no test, it was looked at by hand (below). Three repairs were taken out once (the file read in production, `NODE_ENV` from the
+file, making a database without replacing one): each time the test meant for it turned red.
 **Tried by hand on empty PostgreSQL 18 containers (2026-12-24):** the step of `ci.yml` with its own settings and no `NODE_ENV`, then `migrate`; `setup:dev` twice; production, then `migrate`: no password in the
 server's log with every statement logged; `crm_identity_remover` is refused with the password of the others.
 **What changes for a developer:** `npm run db:bootstrap` alone now stops when the password is the development one; use `npm run setup:dev`, or put `NODE_ENV=development` in front. `tools/ci-local.ts` does so.
 
-**Not solved, only known: a master user without superuser** (as on RDS). Tried on a container with such a user: the nine roles are made, then it stops with `must be able to SET ROLE "crm_owner"`; a second
+**Not solved, only known: a master user without superuser** (as on RDS). AWS lists its rights: `NOSUPERUSER … CREATEDB CREATEROLE NOREPLICATION`
+([Understanding the rds_superuser role](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Roles.rds_superuser.html), 2026-12-24; read, not tried). Tried with a stand-in user on a container: the nine roles are made, then it stops with `must be able to SET ROLE "crm_owner"`; a second
 run stops with `permission denied to alter role`. Nobody has run it on AWS. It goes into the deployment runbook (with M12-20).
 
 **The same kind of default elsewhere, looked at and not changed:**
@@ -2229,7 +2241,16 @@ run stops with `permission denied to alter role`. Nobody has run it on AWS. It g
 | API, worker, operator commands (`src/platform/config/index.ts`) | in production the known development password is accepted, and without `CRM_DB_NAME` the name is `crm_dev`; a missing password is not named | low once the bootstrap refuses to set that password; the wrong name shows at the first connection |
 | `crm_identity_remover` in the same file | refuses a missing or an equal password, not the known one | low, same reason |
 | `compose.yaml` | PostgreSQL and Keycloak with the known password, on every network address of the developer's machine | made-up data only; publishing on `127.0.0.1` would close it |
-| `tools/db/migrate.ts`, `tools/dev-seed.ts` | no password of their own; the seed already refuses another host | none |
+| `tools/dev-seed.ts` | no password of its own; refuses another host | none |
+
+**Which operator commands could work with a developer's settings in production without a word?**
+
+| Command | Before | Now |
+|---|---|---|
+| `db:bootstrap` | yes, from `.env.local` | no |
+| `db:migrate` (also `db:watch`, `db:commit`) | yes: without `DATABASE_URL` it migrated the database of `.env.local` | no, with `NODE_ENV=production`: it stops and names `DATABASE_URL` (same repair, `loadLocalEnv`). **Without `NODE_ENV` it still reads the file**, as development needs |
+| `check:db` | yes, read only | the same as `db:migrate`; it looks at `crm_dev` unless `CATALOG_DATABASE_URL` is given |
+| every command in `tools/ops`, `start:api`, `start:worker` | no: none reads the file by itself, only when somebody writes `--env-file=.env.local` in the command | the same. Without `CRM_DB_HOST` and `CRM_DB_NAME` they try `localhost` and `crm_dev` (first row of the table above) |
 
 Reviewers: isolation-auditor, independent-reviewer.
 
