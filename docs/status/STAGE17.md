@@ -1386,3 +1386,5 @@ Next: M16-02, migration 000083.
     **Next: M16** (`docs/build/TASKS-M16.md`), first task M16-01. First free migration number: 000083. Next decision number: PADR-102.
 139. **Owner-decision list, for the owner to look at: amendment 1 to PADR-101 (`05f` §38), recorded 2026-12-24 under the owner's M16 instruction of the same day (recommended option taken).** A Setup of an automation has a title, treated like the
     automation's own name: shown to staff, never in logs, audit, notices or run history; no check refuses a title. Nothing waits for it.
+140. **Owner-decision list, for the owner to look at: amendment 2 to PADR-101 (`05f` §39), recorded 2026-12-24 under the owner's M16 instruction of the same day (recommended option taken).** Each Setup of an automation has its own run; a wait in one Setup
+    does not delay the next; the same event never sends twice; publishing several Setups opens only with the new editor (M16-08d). Nothing waits for it.
