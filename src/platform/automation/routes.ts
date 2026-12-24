@@ -36,8 +36,9 @@ import {
   getRun,
   getWorkflow,
   getWorkflowVersion,
+  type HiddenRunFacts,
   hiddenConditionIds,
-  hiddenReasonRunIds,
+  hiddenRunFacts,
   listRunSteps,
   listRuns,
   listWorkflows,
@@ -141,7 +142,7 @@ const runSchema = {
     workflow_id: { type: 'string' },
     workflow_version: { type: 'integer' },
     entity_type: { type: 'string' },
-    entity_id: { type: 'string' },
+    entity_id: { type: ['string', 'null'] },
     state: { type: 'string' },
     reason: { type: ['string', 'null'] },
     step_index: { type: 'integer' },
@@ -201,15 +202,18 @@ const presentSummary = (w: Awaited<ReturnType<typeof listWorkflows>>[number]) =>
   system_type: w.systemType,
 });
 
-/** `hide`: the runs whose reason this viewer may not see (`hiddenReasonRunIds`); their reason is `condition_hidden` */
-const presentRun = (r: Awaited<ReturnType<typeof listRuns>>[number], hide: ReadonlySet<string>) => ({
+/**
+ * `hide` (`hiddenRunFacts`): a run with a condition this viewer may not read is not tied to a record for them
+ * (`entity_id: null`), and a reason that is that condition's result reads `condition_hidden`.
+ */
+const presentRun = (r: Awaited<ReturnType<typeof listRuns>>[number], hide: HiddenRunFacts) => ({
   id: r.id,
   workflow_id: r.workflowId,
   workflow_version: r.workflowVersion,
   entity_type: r.entityType,
-  entity_id: r.entityId,
+  entity_id: hide.entity.has(r.id) ? null : r.entityId,
   state: r.state,
-  reason: hide.has(r.id) ? 'condition_hidden' : r.reason,
+  reason: hide.reason.has(r.id) ? 'condition_hidden' : r.reason,
   step_index: r.stepIndex,
   origin: r.origin,
   chain_depth: r.chainDepth,
@@ -587,7 +591,7 @@ export function registerWorkflowRoutes(
         const page = rows.slice(0, limit);
         const last = page.at(-1);
         // M16-08b: a reason that is the result of a condition on a field this viewer may not read is hidden
-        const hide = await hiddenReasonRunIds(p.tx, p.access, automation, page);
+        const hide = await hiddenRunFacts(p.tx, p.access, automation, page);
         return {
           data: page.map((r) => presentRun(r, hide)),
           next_cursor: rows.length > limit && last ? encode(last.id) : null,
@@ -615,7 +619,7 @@ export function registerWorkflowRoutes(
           ? await hiddenConditionIds(p.tx, p.access, automation, pinned.definition)
           : undefined;
         const RESULTS = ['condition_true', 'condition_false'];
-        const hide = await hiddenReasonRunIds(p.tx, p.access, automation, [run]);
+        const hide = await hiddenRunFacts(p.tx, p.access, automation, [run]);
         return {
           ...presentRun(run, hide),
           steps: steps.map((s) => ({

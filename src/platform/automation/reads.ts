@@ -489,25 +489,32 @@ export async function hiddenConditionIds(
 /** The run reasons that are a condition's result: they tell whether the record matched. */
 const DECIDED_BY_CONDITION: readonly string[] = ['condition_false', 'setup_not_matched'];
 
+/** What a viewer may not learn about each run of a page (`hiddenRunFacts`). */
+export interface HiddenRunFacts {
+  /** runs whose Setup holds a condition on a field or fact this viewer may not read: no record id (`entity_id: null`) */
+  entity: Set<string>;
+  /** of those, the ones whose reason is that condition's result: `reason` reads `condition_hidden` */
+  reason: Set<string>;
+}
+
 /**
- * The runs whose `reason` must read `condition_hidden` for THIS viewer (M16-08b, point A): a reason that is a
- * condition's result (`condition_false`, `setup_not_matched`) where at least one condition of the run's own Setup (its
- * Setup conditions and its condition steps, judged on the version the run was pinned to) names a field or fact the
- * viewer may not read. With `any` / `all` the result of one hidden condition can decide it, so one is enough. A run
- * whose version cannot be read is hidden too. Fixed cost: one query for all the versions of the page and one field
- * catalogue per record type, never a query per run. What a viewer may still know is that the run ended.
+ * What THIS viewer may not learn about each run (M16-08b, point A and the isolation review). A run whose own Setup
+ * (its Setup conditions and its condition steps, on the version the run was pinned to) names a field or fact the viewer
+ * may not read is not tied to a record for them: state, step and time tell whether the condition was true, so the
+ * record id goes, whatever the state or the reason. Its reason is also hidden when it is the condition's result
+ * (`condition_false`, `setup_not_matched`). A run whose version or Setup cannot be read is treated as hidden. Fixed
+ * cost: one query for all the versions of the page and one field catalogue per record type, never a query per run.
  */
-export async function hiddenReasonRunIds(
+export async function hiddenRunFacts(
   tx: TenantTx,
   access: Access,
   automation: AutomationRegistry,
   runs: readonly Pick<RunSummary, 'id' | 'workflowId' | 'workflowVersion' | 'setupId' | 'reason'>[],
-): Promise<Set<string>> {
-  const out = new Set<string>();
-  const decided = runs.filter((r) => r.reason !== null && DECIDED_BY_CONDITION.includes(r.reason));
-  if (decided.length === 0) return out;
+): Promise<HiddenRunFacts> {
+  const out: HiddenRunFacts = { entity: new Set(), reason: new Set() };
+  if (runs.length === 0) return out;
   const key = (workflowId: string, version: number) => `${workflowId}:${version}`;
-  const pairs = [...new Map(decided.map((r) => [key(r.workflowId, r.workflowVersion), r])).values()];
+  const pairs = [...new Map(runs.map((r) => [key(r.workflowId, r.workflowVersion), r])).values()];
   const rows = await sql<{ workflow_id: string; version: number; definition: unknown }>`
     select v.workflow_id, v.version, v.definition
       from platform.workflow_version v
@@ -519,17 +526,19 @@ export async function hiddenReasonRunIds(
   const hiddenOf = new Map<string, Set<string>>();
   for (const [k, definition] of definitions)
     hiddenOf.set(k, await hiddenConditionIds(tx, access, automation, definition, catalogues));
-  for (const r of decided) {
+  for (const r of runs) {
     const k = key(r.workflowId, r.workflowVersion);
     const definition = definitions.get(k);
     const hidden = hiddenOf.get(k);
     const setup = definition === undefined ? null : setupOfRun(definition, r.setupId);
-    if (!hidden || !setup) {
-      out.add(r.id); // cannot tell which conditions took part: hide
-      continue;
+    const ids = setup
+      ? [...setup.conditions, ...setup.steps].filter((x) => x.type === 'condition').map((x) => x.id)
+      : [];
+    // cannot tell which conditions the run holds: hide (fail closed)
+    if (!hidden || !setup || ids.some((id) => id !== undefined && hidden.has(id))) {
+      out.entity.add(r.id);
+      if (r.reason !== null && DECIDED_BY_CONDITION.includes(r.reason)) out.reason.add(r.id);
     }
-    const ids = [...setup.conditions, ...setup.steps].filter((x) => x.type === 'condition').map((x) => x.id);
-    if (ids.some((id) => id !== undefined && hidden.has(id))) out.add(r.id);
   }
   return out;
 }
