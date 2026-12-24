@@ -1,4 +1,4 @@
-// Settings > Workspace > Team (UI1-13). API: GET /v1/members (`members.manage`), PATCH /v1/members/{id}: one change per
+// Team > People (UI1-13). API: GET /v1/members (`members.manage`), PATCH /v1/members/{id}: one change per
 // request, either `status` (Deactivate ends the person's sessions and drops their roles at once; Reactivate brings them
 // back with NO roles) or `role_assignments` (the whole new set, each a role for the whole workspace or for one
 // Location; also needs `roles.manage`). Everything the API refuses is said in words: nobody can give out more than they
@@ -447,7 +447,7 @@ export function Component() {
   );
   return (
     <SettingsPage
-      title={t('settings.team.title', 'Team')}
+      title={t('settings.team.title', 'People')}
       description={t(
         'settings.team.description',
         'The staff who can sign in to this workspace, and what each can do.',
@@ -477,7 +477,7 @@ export function Component() {
       >
         <div className="flex flex-col">
           <DataTable
-            aria-label={t('settings.team.title', 'Team')}
+            aria-label={t('settings.team.title', 'People')}
             columns={columns}
             data={rows}
             getRowId={(m) => m.id}

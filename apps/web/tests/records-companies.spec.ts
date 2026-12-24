@@ -50,7 +50,7 @@ test.describe('company list', () => {
     await expect(page.getByRole('main').getByText('Active', { exact: true })).toBeVisible();
     await expect(page.getByText('1 loaded')).toBeVisible();
     await expect(page.locator('[data-state="loading"]')).toHaveCount(0);
-    await expect(page).toHaveTitle('Companies · Clinic CRM');
+    await expect(page).toHaveTitle('Companies · CRM Platform');
     await link.click();
     await expect(page).toHaveURL(new RegExp(`${ONE.id}$`));
     await expect(page.getByRole('heading', { name: 'Test Company 1', level: 1 })).toBeVisible();
@@ -186,7 +186,7 @@ test.describe('company detail', () => {
     await expect(page.getByRole('main').getByText('Active', { exact: true })).toBeVisible();
     await expect(page.getByText('account_tier')).toBeVisible();
     await expect(page.getByText('Synthetic gold')).toBeVisible();
-    await expect(page).toHaveTitle('Company · Clinic CRM');
+    await expect(page).toHaveTitle('Company · CRM Platform');
     expect(await page.getByText(/\b(hidden|undefined|NaN|Invalid Date)\b/i).allInnerTexts()).toEqual([]);
   });
 
@@ -262,7 +262,7 @@ test.describe('company contacts tab', () => {
     await expect(main.locator(`a[href="/contacts/${id('contact', 2)}"]`)).toBeVisible();
     await expect(main.getByText('Billing contact')).toBeVisible();
     await expect(main.getByText(id('contact', 1))).toHaveCount(0); // ids stay in the address only
-    await expect(page).toHaveTitle('Company · Contacts · Clinic CRM');
+    await expect(page).toHaveTitle('Company · Contacts · CRM Platform');
     await expect(
       page.getByRole('navigation', { name: 'Sections of this record' }).getByRole('link', { name: 'Contacts' }),
     ).toHaveAttribute('aria-current', 'page');
@@ -345,7 +345,7 @@ test.describe('privacy and words', () => {
       expect(search).toBe('');
       expect(pathname).toMatch(/^\/(companies(\/[0-9a-f-]{36}(\/contacts)?)?)$/);
     }
-    await expect(page).toHaveTitle('Company · Contacts · Clinic CRM');
+    await expect(page).toHaveTitle('Company · Contacts · CRM Platform');
     const stored = await page.evaluate(() => ({
       local: Object.keys(localStorage).filter((k) => k !== 'crm-locale'),
       session: Object.keys(sessionStorage),

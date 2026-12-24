@@ -98,7 +98,7 @@ test.describe('workspace standing and first run', () => {
     });
     await page.goto('/today');
     const card = page.locator('[data-checklist="first-run"]');
-    await expect(card.getByRole('link', { name: 'Open Team' })).toHaveAttribute('href', '/settings/workspace/team');
+    await expect(card.getByRole('link', { name: 'Open Team' })).toHaveAttribute('href', '/team/people');
     await expect(card.getByRole('link', { name: 'Open WhatsApp' })).toHaveAttribute('href', '/integrations/whatsapp');
     await expect(card.getByRole('link', { name: 'Open Inbox' })).toHaveAttribute('href', '/inbox');
     await expect(card.locator('[data-step="location"]')).toContainText('(to do)'); // one Location is where every workspace starts

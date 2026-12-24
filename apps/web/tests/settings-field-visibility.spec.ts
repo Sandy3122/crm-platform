@@ -7,7 +7,7 @@ import { DIRS, expectNoSeriousViolations, SCHEMES, shot, themedPage } from './su
 import { forbidden, id, json, mockApi, refuse } from './support/synthetic';
 import type { Answer } from './support/synthetic';
 
-const PATH = '/settings/workspace/field-visibility';
+const PATH = '/team/field-visibility';
 const ADMIN = id('stage', 40);
 const FRONT = id('stage', 41);
 const DOCTOR = id('stage', 42);

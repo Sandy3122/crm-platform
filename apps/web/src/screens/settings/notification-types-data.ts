@@ -19,7 +19,7 @@ export type NotificationBackfill = S['NotificationBackfill'];
 export type TypeCode = NotificationType['code'];
 
 export const ROOT = 'notification-types';
-export const LIST_PATH = '/settings/automations/standard-messages';
+export const LIST_PATH = '/automations/standard-messages';
 
 /** The five codes the platform owns; anything else in the address is treated as "no message asked for". */
 export const TYPE_CODES = [

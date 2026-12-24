@@ -18,8 +18,8 @@ import { byMethod, expect, expectWrite, recordWrites, SESSION, test } from './fi
 import { chooseOption, DIRS, expectNoSeriousViolations, SCHEMES, themedPage } from './support/forms';
 import { forbidden, id, json, mockApi, page1, refuse } from './support/synthetic';
 
-const TEAM = '/settings/workspace/team';
-const ROLES = '/settings/workspace/roles';
+const TEAM = '/team/people';
+const ROLES = '/team/roles';
 const ADMIN = id('stage', 40);
 const FRONT = id('stage', 41);
 const MARINA = id('location', 1);
@@ -62,8 +62,8 @@ test.describe('team', () => {
   test('lists staff with e-mail, status and roles with their place; deactivated last; an Invite button', async ({ page }) => {
     await mockApi(page, { '/v1/members': membersApi() });
     await page.goto(TEAM);
-    await expect(page.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
-    const rows = page.getByRole('table', { name: 'Team' }).getByRole('row');
+    await expect(page.getByRole('heading', { name: 'People', level: 1 })).toBeVisible();
+    const rows = page.getByRole('table', { name: 'People' }).getByRole('row');
     await expect(rows).toHaveCount(5);
     await expect(rows.nth(1)).toContainText('test.staff1@example.test');
     await expect(rows.nth(1)).toContainText('Test admin');
@@ -355,7 +355,7 @@ test.describe('team', () => {
     await expect(sheet).toBeVisible();
   });
 
-  test('without permission the Team page shows the not-permitted state', async ({ page }) => {
+  test('without permission the People page shows the not-permitted state', async ({ page }) => {
     await mockApi(page, { '/v1/members': forbidden });
     await page.goto(TEAM);
     await expect(page.locator('[data-state="forbidden"], [data-state="not-permitted"]').first()).toBeVisible();
@@ -398,7 +398,7 @@ for (const scheme of SCHEMES) {
       const { context, page } = await themedPage(browser, scheme, dir);
       await mockApi(page, { '/v1/members': membersApi(), '/v1/roles': roleList });
       await page.goto(TEAM);
-      await expect(page.getByRole('table', { name: 'Team' })).toBeVisible();
+      await expect(page.getByRole('table', { name: 'People' })).toBeVisible();
       await expectNoSeriousViolations(page);
       await page.getByRole('row', { name: /test\.staff1@/ }).getByRole('button', { name: 'Roles' }).click();
       await expect(page.getByRole('dialog')).toBeVisible();

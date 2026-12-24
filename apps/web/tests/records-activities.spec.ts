@@ -65,7 +65,7 @@ test.describe('activity list', () => {
     await expect(row.getByText('Test Location Marina')).toBeVisible();
     await expect(page.getByRole('row').filter({ has: page.getByRole('link', { name: 'Test activity 2' }) }).getByText('Done', { exact: true })).toBeVisible();
     await expect(page.getByText('2 loaded')).toBeVisible();
-    await expect(page).toHaveTitle('Activities · Clinic CRM');
+    await expect(page).toHaveTitle('Activities · CRM Platform');
     await link.click();
     await expect(page).toHaveURL(new RegExp(`${ONE.id}$`));
     await expect(page.getByRole('heading', { name: 'Test activity 1', level: 1 })).toBeVisible();
@@ -240,7 +240,7 @@ test.describe('activity detail', () => {
     await expect(main.getByRole('link', { name: 'Open lead' })).toHaveAttribute('href', `/leads/${id('inquiry', 1)}`);
     await expect(main.getByText(/Mar 2, 2030.*01:30/)).toBeVisible(); // 21:30 UTC on the 1st is 01:30 on the 2nd
     await expect(main.getByText(/Mar 2, 2030.*12:00/)).toBeVisible();
-    await expect(page).toHaveTitle('Activity · Clinic CRM'); // fixed, never the title on screen
+    await expect(page).toHaveTitle('Activity · CRM Platform'); // fixed, never the title on screen
     expect(await page.getByText(/\b(null|undefined|NaN|Invalid Date)\b/i).allInnerTexts()).toEqual([]);
   });
 
@@ -371,7 +371,7 @@ test.describe('privacy and words', () => {
       expect(search).toBe('');
       expect(pathname).toMatch(/^\/(activities(\/[0-9a-f-]{36})?)$/);
     }
-    await expect(page).toHaveTitle('Activity · Clinic CRM');
+    await expect(page).toHaveTitle('Activity · CRM Platform');
     const stored = await page.evaluate(() => ({
       local: Object.keys(localStorage).filter((k) => k !== 'crm-locale'),
       session: Object.keys(sessionStorage),

@@ -13,15 +13,19 @@ import {
   BarChart3,
   Building2,
   CalendarDays,
+  CodeXml,
   Handshake,
   Inbox,
   LayoutDashboard,
   ListChecks,
   type LucideIcon,
+  Package,
   Plug,
   Settings,
   Target,
+  UserCog,
   Users,
+  Workflow,
 } from 'lucide-react';
 import { ENTITY_DEFAULTS, type EntityKey, type Msg } from './entities';
 
@@ -184,6 +188,108 @@ export const NAV: NavItem[] = [
     section: 'main',
   },
   {
+    id: 'automations',
+    label: m('nav.automations', 'Automations'),
+    icon: Workflow,
+    iconName: 'Workflow',
+    path: 'automations',
+    section: 'main',
+    children: [
+      page(
+        'automations-workflows',
+        'workflows',
+        m('nav.automationsWorkflows', 'All automations'),
+        'workflows.view',
+      ),
+      page(
+        'automations-notifications',
+        'standard-messages',
+        m('nav.automationsStandardMessages', 'Standard messages'),
+        'workflows.view',
+      ),
+    ],
+  },
+  {
+    id: 'products',
+    label: m('nav.products', 'Products'),
+    icon: Package,
+    iconName: 'Package',
+    path: 'products',
+    permission: 'deals.manage',
+    section: 'main',
+  },
+  {
+    id: 'team',
+    label: m('nav.team', 'Team'),
+    icon: UserCog,
+    iconName: 'UserCog',
+    path: 'team',
+    section: 'admin',
+    children: [
+      page('people', 'people', m('nav.people', 'People'), 'members.manage'),
+      page('roles', 'roles', m('nav.roles', 'Roles'), 'roles.manage'),
+      page(
+        'field-visibility',
+        'field-visibility',
+        m('nav.fieldVisibility', 'Field visibility'),
+        'roles.manage',
+      ),
+    ],
+  },
+  {
+    id: 'integrations',
+    label: m('nav.integrations', 'Integrations'),
+    icon: Plug,
+    iconName: 'Plug',
+    path: 'integrations',
+    section: 'admin',
+    children: [
+      page(
+        'integrations-overview',
+        'overview',
+        m('nav.integrationsOverview', 'Overview'),
+        'integrations.manage',
+      ),
+      page('integrations-unite', 'unite', m('nav.integrationsUnite', 'Unite'), 'integrations.view'),
+      page(
+        'integrations-whatsapp',
+        'whatsapp',
+        m('nav.integrationsWhatsapp', 'WhatsApp'),
+        'integrations.view',
+      ),
+      page(
+        'integrations-lead-forms',
+        'lead-forms',
+        m('nav.integrationsLeadForms', 'Lead forms'),
+        'integrations.view',
+      ),
+      page(
+        'integrations-attention',
+        'attention',
+        m('nav.integrationsAttention', 'Needs attention'),
+        'integrations.view',
+      ),
+    ],
+  },
+  {
+    id: 'developers',
+    label: m('nav.developers', 'Developers'),
+    icon: CodeXml,
+    iconName: 'CodeXml',
+    path: 'developers',
+    section: 'admin',
+    children: [
+      {
+        ...page('webhooks', 'webhooks', m('nav.webhooks', 'Webhooks'), 'webhooks.manage'),
+        inPlace: 'endpoint',
+      },
+      {
+        ...page('api-clients', 'api-clients', m('nav.apiClients', 'API clients'), 'service_clients.manage'),
+        inPlace: 'client',
+      },
+    ],
+  },
+  {
     id: 'settings',
     label: m('nav.settings', 'Settings'),
     icon: Settings,
@@ -200,14 +306,6 @@ export const NAV: NavItem[] = [
         path: 'workspace',
         children: [
           page('locations', 'locations', m('nav.locations', 'Locations'), 'locations.view'),
-          page('team', 'team', m('nav.team', 'Team'), 'members.manage'),
-          page('roles', 'roles', m('nav.roles', 'Roles'), 'roles.manage'),
-          page(
-            'field-visibility',
-            'field-visibility',
-            m('nav.fieldVisibility', 'Field visibility'),
-            'roles.manage',
-          ),
           page(
             'operator-access',
             'operator-access',
@@ -263,7 +361,6 @@ export const NAV: NavItem[] = [
             m('nav.customFields', 'Custom fields'),
             'custom_fields.manage',
           ),
-          page('products', 'products', m('nav.products', 'Products'), 'deals.manage'),
         ],
       },
       {
@@ -289,79 +386,6 @@ export const NAV: NavItem[] = [
           ),
         ],
       },
-      {
-        id: 'automations',
-        label: m('nav.automations', 'Automations'),
-        icon: Settings,
-        iconName: 'Settings',
-        path: 'automations',
-        children: [
-          page(
-            'automations-workflows',
-            'workflows',
-            m('nav.automationsWorkflows', 'All automations'),
-            'workflows.view',
-          ),
-          page(
-            'automations-notifications',
-            'standard-messages',
-            m('nav.automationsStandardMessages', 'Standard messages'),
-            'workflows.view',
-          ),
-        ],
-      },
-      {
-        id: 'developers',
-        label: m('nav.developers', 'Developers'),
-        icon: Settings,
-        iconName: 'Settings',
-        path: 'developers',
-        children: [
-          {
-            ...page('webhooks', 'webhooks', m('nav.webhooks', 'Webhooks'), 'webhooks.manage'),
-            inPlace: 'endpoint',
-          },
-          {
-            ...page('api-usage', 'api-usage', m('nav.apiUsage', 'API clients'), 'service_clients.manage'),
-            inPlace: 'client',
-          },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'integrations',
-    label: m('nav.integrations', 'Integrations'),
-    icon: Plug,
-    iconName: 'Plug',
-    path: 'integrations',
-    section: 'admin',
-    children: [
-      page(
-        'integrations-overview',
-        'overview',
-        m('nav.integrationsOverview', 'Overview'),
-        'integrations.manage',
-      ),
-      page('integrations-unite', 'unite', m('nav.integrationsUnite', 'Unite'), 'integrations.view'),
-      page(
-        'integrations-whatsapp',
-        'whatsapp',
-        m('nav.integrationsWhatsapp', 'WhatsApp'),
-        'integrations.view',
-      ),
-      page(
-        'integrations-lead-forms',
-        'lead-forms',
-        m('nav.integrationsLeadForms', 'Lead forms'),
-        'integrations.view',
-      ),
-      page(
-        'integrations-attention',
-        'attention',
-        m('nav.integrationsAttention', 'Needs attention'),
-        'integrations.view',
-      ),
     ],
   },
 ];

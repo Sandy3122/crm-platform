@@ -51,7 +51,7 @@ const useLocal = () =>
     () => snapshot,
   );
 
-const PATHS = { staff: '/settings/workspace/team', whatsapp: '/integrations/whatsapp', message: '/inbox' };
+const PATHS = { staff: '/team/people', whatsapp: '/integrations/whatsapp', message: '/inbox' };
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const LINK =
   'inline-flex h-8 items-center justify-center rounded-[var(--radius-control)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] px-3 text-[length:var(--text-sm)] font-medium text-[color:var(--color-ink)] outline-none hover:border-[color:var(--color-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';

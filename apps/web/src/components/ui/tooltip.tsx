@@ -23,4 +23,11 @@ function Tooltip({
   );
 }
 
-export { Tooltip, TooltipTrigger };
+/**
+ * The visible name of an icon-only control (the collapsed menu). The control already has that name, so the trigger must
+ * not also carry it as a description: a screen reader would say it twice. `aria-describedby=""` on the control keeps
+ * React Aria from pointing it at the tooltip. Every other tooltip keeps its description.
+ */
+const NAME_ONLY = { 'aria-describedby': '' } as const;
+
+export { NAME_ONLY, Tooltip, TooltipTrigger };

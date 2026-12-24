@@ -4,9 +4,6 @@
 import type { RouteObject } from 'react-router';
 
 export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
-  '/settings/workspace/team': () => import('./team.tsx'),
-  '/settings/workspace/roles': () => import('./roles.tsx'),
-  '/settings/workspace/field-visibility': () => import('./field-visibility.tsx'),
   '/settings/workspace/operator-access': () => import('./operator-access.tsx'),
   '/settings/workspace/usage': () => import('./usage.tsx'),
   '/settings/workspace/billing': () => import('./billing.tsx'),
@@ -16,7 +13,6 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/lead-settings/lost-reasons': () => import('./lost-reasons.tsx'),
   '/settings/customisation/custom-fields': () => import('./custom-fields.tsx'),
   '/settings/customisation/words': () => import('./words.tsx'),
-  '/settings/customisation/products': () => import('./products.tsx'),
   '/settings/account/profile': () => import('./profile.tsx'),
   '/settings/account/second-factor': () => import('./second-factor.tsx'),
   '/settings/account/sign-in-policy': () => import('./sign-in-policy.tsx'),
@@ -26,10 +22,19 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/data/erasure-review': () => import('./erasure-review.tsx'),
   '/settings/lead-settings/referrers': () => import('./referrers.tsx'),
   '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
-  '/settings/automations/workflows': () => import('./automations.tsx'),
-  '/settings/automations/standard-messages': () => import('./notification-types.tsx'),
-  '/settings/developers/webhooks': () => import('./webhooks.tsx'),
-  '/settings/developers/api-usage': () => import('./api-usage.tsx'),
+};
+
+// Pages that came out of Settings into the side menu (M16-07a); the files stay here, the routes answer at the new
+// addresses. The old addresses are redirected by nav/legacy.ts.
+export const movedRoutes: Record<string, NonNullable<RouteObject['lazy']>> = {
+  '/team/people': () => import('./team.tsx'),
+  '/team/roles': () => import('./roles.tsx'),
+  '/team/field-visibility': () => import('./field-visibility.tsx'),
+  '/products': () => import('./products.tsx'),
+  '/automations/workflows': () => import('./automations.tsx'),
+  '/automations/standard-messages': () => import('./notification-types.tsx'),
+  '/developers/webhooks': () => import('./webhooks.tsx'),
+  '/developers/api-clients': () => import('./api-usage.tsx'),
 };
 
 // Integrations (UI1-11) moved out of Settings to its own top-level module (owner decision, 2026-12-08); the

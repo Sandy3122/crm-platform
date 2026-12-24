@@ -1,4 +1,4 @@
-// Settings > Automations (M6-16). API: /v1/workflows... (`workflows.view` to read, `workflows.manage` to edit,
+// Automations > All automations (M6-16). API: /v1/workflows... (`workflows.view` to read, `workflows.manage` to edit,
 // `workflows.publish` to turn on, pause, resume or archive). The buttons show for everyone and a refusal is said in
 // words, like the other Settings pages, because the client has no permissions source yet.
 //

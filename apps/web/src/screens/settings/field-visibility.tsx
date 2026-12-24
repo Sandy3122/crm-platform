@@ -1,4 +1,4 @@
-// Settings > Workspace > Field visibility (M10-07, PADR-040). API: GET /v1/roles and POST /v1/roles/{id}/field-visibility
+// Team > Field visibility (M10-07, PADR-040). API: GET /v1/roles and POST /v1/roles/{id}/field-visibility
 // (both `roles.manage`). One row per role, one column per field-visibility permission (the three the platform
 // defines: sensitive data, health data, clinical record), a box where the role meets the permission. A box flips at
 // once; if the server refuses, it flips back and the screen says why. The Tenant admin role is locked for everyone

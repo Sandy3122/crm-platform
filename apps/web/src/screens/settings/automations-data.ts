@@ -23,7 +23,7 @@ export type Catalogue = S['WorkflowCatalogue'];
 export type Definition = S['WorkflowDefinition'];
 
 export const ROOT = 'automations';
-export const LIST_PATH = '/settings/automations/workflows';
+export const LIST_PATH = '/automations/workflows';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The address carries a workflow id and nothing else; anything else is treated as "no workflow asked for". */

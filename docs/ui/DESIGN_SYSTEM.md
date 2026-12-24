@@ -74,8 +74,19 @@ motion. No entrance animations, parallax or decorative motion.
 └──────────┴────────────────────────────────────┴─────────────────────────┘
 ```
 
-- **Sidebar**: work areas in a fixed order, counts only where someone must act (unread inbox, needs-attention queue).
-  Collapses to icons; on phones it becomes a bottom bar with five items.
+- **Sidebar** (M16-07a): two sections, "Main" (Today, Inbox, Calendar, Contacts, Companies, Leads, Deals, Activities,
+  Reports, Automations, Products; Ads joins with its first page) and "Admin" (Team, Integrations, Developers, Settings).
+  A fixed order, counts only where someone must act (unread inbox, needs-attention queue). Each entry is one line of
+  36 px with one Lucide icon (16 px) and a short name; the open entry is tinted with the accent. An entry with pages
+  (Automations, Team, Integrations, Developers) opens its pages under it while one of them is open; Settings keeps its
+  pages in a panel beside the screen. The list scrolls inside the menu on a short screen, while Lock and the collapse
+  button stay fixed at the bottom. Collapsed, it shows only the icons (64 px) and each one shows its name on hover and
+  on keyboard focus; the icon of an entry with pages opens a small menu beside it with the entry's name and its pages,
+  the open page ticked (Escape closes it and returns focus to the icon). The open page is scrolled into view in the menu. On phones it becomes a bottom bar with five items; every other entry, with its pages, is in "More".
+  Right-to-left mirrors it with logical properties only. The text and icon come from `apps/web/src/nav/config.ts`.
+- **Where a page goes** (owner, 2026-12-24): a page a business works with goes into the side menu; only what is set up
+  once and rarely opened goes into Settings. A page that moves leaves its old address behind as a redirect
+  (`nav/legacy.ts`) that keeps the search parameters and the hash.
 - **Top bar**: one search (the command palette), Location switcher, tenant switcher (only for people with several
   Memberships), user menu with density, theme and lock.
 - **Patient context panel** — the one memorable thing: the same panel opens beside the inbox, calendar, enquiries and
@@ -124,7 +135,7 @@ motion. No entrance animations, parallax or decorative motion.
     shown once), and stop the old key early (a receiver that has not changed yet starts to refuse messages at once; the red
     button) (M12-15), stop a service client's old key now (the old key and the tokens it made stop at once; the red button), and disable a service client (final: no way back, its webhooks stop and their keys are removed; the red button) (M12-25b);
   - the actions that start real messages to patients: "Switch on from this time" and "Cover these {bookings} too" in
-    Settings > Standard messages (owner decision 2026-12-07), and "Publish and turn on" for an automation (it acts by
+    Automations > Standard messages (owner decision 2026-12-07), and "Publish and turn on" for an automation (it acts by
     itself from then on). The dialog says in plain words that the CRM will send messages, and from when or to how many
     people; nothing is sent until the main button is pressed. "Cover these {bookings} too" cannot be undone, so its
     main button is the red one, and it names the count ("Cover 17 bookings"). The record word ({bookings}) is the

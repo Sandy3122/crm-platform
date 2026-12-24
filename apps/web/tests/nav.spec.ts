@@ -18,7 +18,7 @@ test.describe('sidebar', () => {
   test('shows the generic record words and none of the old healthcare ones', async ({ page }) => {
     await page.goto('/today', { waitUntil: 'networkidle' });
     const nav = page.getByRole('navigation', { name: 'Main' }).first();
-    for (const name of ['Today', 'Inbox', 'Calendar', 'Contacts', 'Companies', 'Leads', 'Deals', 'Activities', 'Reports', 'Settings']) {
+    for (const name of ['Today', 'Inbox', 'Calendar', 'Contacts', 'Companies', 'Leads', 'Deals', 'Activities', 'Reports', 'Automations', 'Products', 'Team', 'Integrations', 'Developers', 'Settings']) {
       await expect(nav.getByRole('link', { name, exact: true }), name).toBeVisible();
     }
     await expect(nav.getByRole('link', { name: /patients|enquiries|roles/i })).toHaveCount(0);
@@ -40,8 +40,8 @@ test.describe('sidebar', () => {
     await expect(nav.getByText('Workspace', { exact: true })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Locations', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('navigation', { name: 'Main' }).first().getByRole('link', { name: 'Locations', exact: true })).toHaveCount(0);
-    await nav.getByRole('link', { name: 'Team', exact: true }).click();
-    await expect(page).toHaveURL(/\/settings\/workspace\/team$/);
+    await nav.getByRole('link', { name: 'Operator access', exact: true }).click();
+    await expect(page).toHaveURL(/\/settings\/workspace\/operator-access$/);
     await page.goto('/settings/workspace', { waitUntil: 'networkidle' });
     await expect(page).toHaveURL(/\/settings\/workspace\/locations$/);
   });
@@ -52,6 +52,104 @@ test.describe('sidebar', () => {
     const nav = page.getByRole('navigation', { name: 'Main' }).first();
     await expect(nav.getByRole('link', { name: 'Leads', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+  });
+});
+
+test.describe('work areas outside Settings (M16-07a)', () => {
+  test('the new entries open and show their pages; the collapsed menu names each one on focus', async ({ page }) => {
+    await page.goto('/today', { waitUntil: 'networkidle' });
+    const nav = page.getByRole('navigation', { name: 'Main' }).first();
+    await nav.getByRole('link', { name: 'Automations', exact: true }).click();
+    await expect(page).toHaveURL(/\/automations\/workflows$/);
+    await expect(nav.getByRole('link', { name: 'Standard messages', exact: true })).toBeVisible();
+    await nav.getByRole('link', { name: 'Team', exact: true }).click();
+    await expect(page).toHaveURL(/\/team\/people$/);
+    await expect(nav.getByRole('link', { name: 'Roles', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+    // a plain entry is a link, an entry with pages is a button that opens its menu; each shows its name on keyboard focus
+    for (const [role, name] of [['link', 'Products'], ['button', 'Automations'], ['button', 'Team'], ['button', 'Developers']] as const) {
+      const entry = nav.getByRole(role, { name, exact: true });
+      await entry.focus();
+      await page.keyboard.press('Shift+Tab'); // a key press, so the focus counts as keyboard focus and shows the name
+      await page.keyboard.press('Tab');
+      await expect(entry).toBeFocused();
+      await expect(page.getByRole('tooltip').filter({ hasText: name }), name).toBeVisible();
+      await expect(entry, `${name}: the name is not also its description`).not.toHaveAttribute('aria-describedby', /.+/);
+    }
+  });
+
+  test('the collapsed menu reaches a page by keyboard, marks the open one, and Escape returns focus to the icon', async ({ page }) => {
+    await page.goto('/team/roles', { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+    const nav = page.getByRole('navigation', { name: 'Main' }).first();
+    const team = nav.getByRole('button', { name: 'Team', exact: true });
+    await team.focus();
+    await page.keyboard.press('Enter');
+    const menu = page.getByRole('menu', { name: 'Team' });
+    await expect(menu).toBeVisible();
+    // the pages are real links; the open one is the current page (not "checked"); the visible heading is not read again
+    const roles = menu.getByRole('menuitem', { name: 'Roles' });
+    await expect(roles).toHaveAttribute('href', '/team/roles');
+    await expect(roles).toHaveAttribute('aria-current', 'page');
+    await expect(menu.getByRole('menuitem', { name: 'People' })).not.toHaveAttribute('aria-current', 'page');
+    await expect(menu.getByRole('menuitemradio')).toHaveCount(0);
+    await expect(page.getByRole('dialog').locator('[aria-hidden="true"]', { hasText: 'Team' })).toHaveCount(1); // the heading is drawn, hidden from the tree
+    // Ctrl or Cmd click opens the page in a new tab and leaves this one where it is
+    const [tab] = await Promise.all([
+      page.context().waitForEvent('page'),
+      menu.getByRole('menuitem', { name: 'People' }).click({ modifiers: ['ControlOrMeta'] }),
+    ]);
+    expect(new URL(tab.url()).pathname).toBe('/team/people');
+    await tab.close();
+    await expect(page).toHaveURL(/\/team\/roles$/);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(team).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(menu.getByRole('menuitem', { name: 'People' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/team\/field-visibility$/);
+    await expect(menu).toBeHidden();
+  });
+
+  test('a short screen scrolls the menu and keeps Lock and the collapse button in view', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await page.goto('/today', { waitUntil: 'networkidle' });
+    const nav = page.getByRole('navigation', { name: 'Main' }).first();
+    expect(await nav.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await expect(page.getByRole('button', { name: 'Lock' })).toBeInViewport();
+    await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeInViewport();
+  });
+
+  test('after a route change the current link is scrolled into view in the menu, and the page does not move', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await page.goto('/developers/api-clients', { waitUntil: 'networkidle' });
+    const nav = page.getByRole('navigation', { name: 'Main' }).first();
+    const current = nav.getByRole('link', { name: 'API clients', exact: true });
+    await expect(current).toHaveAttribute('aria-current', 'page');
+    await expect(async () => {
+      const inside = await current.evaluate((el) => {
+        const link = el.getBoundingClientRect();
+        const box = el.closest('nav')?.getBoundingClientRect();
+        return !!box && link.top >= box.top - 1 && link.bottom <= box.bottom + 1;
+      });
+      expect(inside).toBe(true);
+    }).toPass();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test('an old Settings address opens the new page with its search and hash, and Back skips it', async ({ page }) => {
+    await page.goto('/today', { waitUntil: 'networkidle' });
+    await page.goto(`/settings/developers/webhooks?endpoint=${ID}#keys`, { waitUntil: 'networkidle' });
+    await expect(page).toHaveURL(new RegExp(`/developers/webhooks\\?endpoint=${ID}#keys$`));
+    await page.goto('/settings/developers/api-usage?client=c1&days=30', { waitUntil: 'networkidle' });
+    await expect(page).toHaveURL(/\/developers\/api-clients\?client=c1&days=30$/);
+    await page.goto('/settings/workspace/team', { waitUntil: 'networkidle' });
+    await expect(page).toHaveURL(/\/team\/people$/);
+    await page.goBack();
+    await expect(page).not.toHaveURL(/\/settings\//);
   });
 });
 
@@ -97,7 +195,7 @@ test.describe('unknown addresses', () => {
     await page.goto('/no-such-page-for-zzname', { waitUntil: 'networkidle' });
     await expect(page.getByRole('heading', { name: 'This page does not exist' })).toBeVisible();
     await expect(page.getByText(/zzname|no-such-page/i)).toHaveCount(0);
-    await expect(page).toHaveTitle('Page not found · Clinic CRM');
+    await expect(page).toHaveTitle('Page not found · CRM Platform');
     await page.getByRole('link', { name: 'Go to Today' }).click();
     await expect(page).toHaveURL(/\/today$/);
   });
@@ -125,7 +223,7 @@ test.describe('phone width', () => {
     await expect(bar.getByRole('link', { name: 'Contacts' })).toBeVisible();
     await bar.getByRole('button', { name: 'More' }).click();
     const sheet = page.getByRole('dialog', { name: 'More' });
-    for (const name of ['Calendar', 'Companies', 'Deals', 'Activities', 'Reports', 'Locations', 'Team']) {
+    for (const name of ['Calendar', 'Companies', 'Deals', 'Activities', 'Reports', 'Locations', 'People']) {
       await expect(sheet.getByRole('link', { name, exact: true }), name).toBeVisible();
     }
     await sheet.getByRole('link', { name: 'Companies', exact: true }).click();
@@ -157,12 +255,15 @@ test.describe('phone width: nested pages, overlays and keyboard', () => {
     const bar = page.getByRole('navigation', { name: 'Main' }).last();
     await bar.getByRole('button', { name: 'More' }).click();
     const sheet = page.getByRole('dialog', { name: 'More' });
-    await sheet.getByRole('link', { name: 'Team', exact: true }).click();
-    await expect(page).toHaveURL(/\/settings\/workspace\/team$/);
+    for (const name of ['All automations', 'Products', 'People', 'Webhooks', 'API clients']) {
+      await expect(sheet.getByRole('link', { name, exact: true }), name).toBeVisible(); // the new entries are in More
+    }
+    await sheet.getByRole('link', { name: 'People', exact: true }).click();
+    await expect(page).toHaveURL(/\/team\/people$/);
     await expect(sheet).toBeHidden();
     await expect(bar.getByRole('button', { name: 'More' })).toHaveClass(/text-\[var\(--color-accent\)\]/);
     await bar.getByRole('button', { name: 'More' }).click();
-    await expect(page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Team', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'People', exact: true })).toHaveAttribute('aria-current', 'page');
   });
 
   test('the More sheet has no serious violations, holds focus and closes with Escape, returning focus', async ({ page }) => {
@@ -221,11 +322,11 @@ test.describe('desktop overlays and the collapsed sidebar', () => {
   });
 
   test('a group crumb is plain text (the group only redirects), the page crumb is current', async ({ page }) => {
-    await page.goto('/settings/workspace/team', { waitUntil: 'networkidle' });
+    await page.goto('/team/people', { waitUntil: 'networkidle' });
     const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
-    await expect(crumbs.getByText('Workspace')).toBeVisible();
+    await expect(crumbs.getByText('Team')).toBeVisible();
     await expect(crumbs.getByRole('link')).toHaveCount(0);
-    await expect(crumbs.locator('[aria-current="page"]')).toHaveText('Team');
+    await expect(crumbs.locator('[aria-current="page"]')).toHaveText('People');
   });
 });
 

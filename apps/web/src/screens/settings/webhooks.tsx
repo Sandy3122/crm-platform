@@ -1,4 +1,4 @@
-// Settings > Developers > Webhooks (M12-15). API: /v1/webhook-endpoints (`webhooks.manage`). A webhook sends a short
+// Developers > Webhooks (M12-15). API: /v1/webhook-endpoints (`webhooks.manage`). A webhook sends a short
 // message (ids and codes only) to a clinic's own software when records change; each belongs to one service client,
 // whose access decides what it gets.
 //

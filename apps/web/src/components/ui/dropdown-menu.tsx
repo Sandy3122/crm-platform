@@ -17,10 +17,13 @@ function DropdownMenuContent<T extends object>({
   className,
   popoverClassName,
   placement,
+  header,
   ...props
 }: ComponentProps<typeof Menu<T>> & {
   className?: string;
   popoverClassName?: string;
+  /** a visible heading that only repeats the name the menu already has from its trigger: drawn, not read again */
+  header?: React.ReactNode;
   placement?: ComponentProps<typeof Popover>['placement'];
 }) {
   return (
@@ -31,6 +34,14 @@ function DropdownMenuContent<T extends object>({
         popoverClassName,
       )}
     >
+      {header ? (
+        <div
+          aria-hidden
+          className="px-3 pt-2 pb-0.5 text-[length:var(--text-xs)] font-medium text-[var(--color-muted)]"
+        >
+          {header}
+        </div>
+      ) : null}
       <Menu className={cn('max-h-[inherit] overflow-auto p-1 outline-none', className)} {...props} />
     </Popover>
   );
@@ -39,11 +50,14 @@ function DropdownMenuContent<T extends object>({
 function DropdownMenuItem({
   className,
   destructive,
+  current,
   children,
   ...props
-}: Omit<ComponentProps<typeof MenuItem>, 'className' | 'children'> & {
+}: Omit<ComponentProps<typeof MenuItem>, 'className' | 'children' | 'render'> & {
   className?: string;
   destructive?: boolean;
+  /** the item is the page that is open (a link item): announced as the current page and drawn with a tick */
+  current?: boolean;
   children?: React.ReactNode;
 }) {
   return (
@@ -55,12 +69,18 @@ function DropdownMenuItem({
         destructive ? 'text-[var(--color-danger)]' : 'text-[var(--color-ink)]',
         className,
       )}
+      {...(current
+        ? {
+            // a link item (it has an `href`) renders as <a>: the open page is the current page, not "checked"
+            render: (domProps: object) => <a {...(domProps as ComponentProps<'a'>)} aria-current="page" />,
+          }
+        : {})}
       {...props}
     >
       {({ isSelected, hasSubmenu }) => (
         <>
           <span className="flex-1">{children}</span>
-          {isSelected ? <Icon icon={Check} name="Check" className="size-4" /> : null}
+          {isSelected || current ? <Icon icon={Check} name="Check" className="size-4" /> : null}
           {hasSubmenu ? <Icon icon={ChevronRight} name="ChevronRight" className="size-4" /> : null}
         </>
       )}

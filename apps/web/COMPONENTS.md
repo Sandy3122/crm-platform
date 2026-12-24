@@ -557,3 +557,12 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Operator program: `tools/ops/register-client.mjs` stays for an operator who is asked to (`ACTION=new-key`, `ACTION=change-role`).
 - Bundle cost (gzip, production build): all JavaScript 566.64 kB of the 570 kB limit (559.51 kB before M12-25c; the owner raised the limit from 560 kB on 2026-12-23); entry chunk 91.52 kB of 170 kB.
 - Tests: `clients-rules.test.ts` (17, unit); `tests/settings-clients.spec.ts` (10 browser tests, run at the milestone close) with `tests/support/clients.ts`; `test/role-marks-client-register.test.ts` and `test/ops-register-client.test.ts` (backend).
+
+## Side menu: work areas out of Settings (M16-07a)
+
+- New file: `src/nav/legacy.ts` (`LEGACY_PATHS`, `legacyTarget()`: the old Settings addresses and where they lead, keeping the search parameters and the hash). `src/nav/routes.tsx` adds one `MovedPage` route per old address (`<Navigate replace>`, so Back works). Changed: `nav/config.ts` (new top entries Automations and Products in Main, Team and Developers in Admin; pages leave Settings), `screens/settings/routes.ts` (`movedRoutes` at the new addresses, the files stay).
+- Addresses: `/automations/workflows`, `/automations/standard-messages`, `/products`, `/team/people`, `/team/roles`, `/team/field-visibility`, `/developers/webhooks`, `/developers/api-clients`.
+- Icons (Lucide, ISC): `Workflow`, `Package`, `UserCog`, `CodeXml`. No new component and no new dependency; the sidebar draws the new entries like Integrations.
+- Source: project code. Licence: project code. Dependencies added: none. Bundle cost: 0.5 kB gzip (all JavaScript 567.29 kB of 570 kB; 566.77 kB before).
+- Tests: `src/nav/config.test.ts` (the new places, the old addresses, no page twice, permissions unchanged); three browser tests in `tests/nav.spec.ts`.
+- Fix round 1: collapsed menu (`CollapsedGroup` in `components/layout/sidebar.tsx`, on the existing `DropdownMenu`, React Aria `Menu`/`Popover`; links wrapped in `Focusable` so the tooltip works); current link scrolled into view in the menu only; command palette shows "Entry, Page" and the entry's icon; the People heading; the tab title and `index.html` say "CRM Platform".

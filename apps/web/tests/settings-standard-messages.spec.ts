@@ -24,7 +24,7 @@ import {
 import { inboxScene, openInbox } from './support/inbox';
 import { conversation, forbidden, inboxId, json, mockApi, refuse } from './support/synthetic';
 
-const LIST = '/settings/automations/standard-messages';
+const LIST = '/automations/standard-messages';
 const ONE = `${LIST}?message=reminder`;
 
 /** A section of the page, found by its own heading (a `<section>` carries no landmark name here). */

@@ -8,7 +8,7 @@ import type { components } from '@/api/schema.gen';
 export type Usage = components['schemas']['Usage'];
 
 export const ROOT = 'usage';
-export const AUTOMATIONS_PATH = '/settings/automations/workflows';
+export const AUTOMATIONS_PATH = '/automations/workflows';
 
 export function useUsage() {
   return useQuery({

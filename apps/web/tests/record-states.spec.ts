@@ -200,7 +200,7 @@ test.describe('privacy', () => {
     for (const url of urls) {
       expect(url).not.toMatch(/Test|Contact%20One|opaque-cursor|\?/i);
     }
-    await expect(page).toHaveTitle('Records · Clinic CRM'); // a fixed title, never the name on screen
+    await expect(page).toHaveTitle('Records · CRM Platform'); // a fixed title, never the name on screen
     const stored = await page.evaluate(() => ({
       local: Object.keys(localStorage).filter((k) => k !== 'crm-locale'),
       session: Object.keys(sessionStorage),
