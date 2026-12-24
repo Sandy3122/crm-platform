@@ -48,6 +48,18 @@ export async function lifecycleLock(
   await limit(before.rows[0]?.v ?? '0');
 }
 
+/**
+ * The lifecycle lock shared, without waiting (M16-03b): for a page view that would write only to fill in rows the code can
+ * also show without them. False: a lifecycle command holds or waits for it, so the caller writes nothing now.
+ */
+export async function tryLifecycleLockShared(tx: TenantTx, tenantId: string): Promise<boolean> {
+  const key = sql`hashtextextended(${`tenant-lifecycle:${tenantId}`}, 0)`;
+  const r = await sql<{ got: boolean }>`select pg_try_advisory_xact_lock_shared(${key}) as got`.execute(
+    tx.db,
+  );
+  return r.rows[0]?.got === true;
+}
+
 const loadKey = (tenantId: string) => sql`hashtextextended(${`tenant-load:${tenantId}`}, 0)`;
 
 /**
