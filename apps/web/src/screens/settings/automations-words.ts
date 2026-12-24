@@ -198,6 +198,11 @@ const REASONS: Record<string, () => string> = {
     t('automations.reason.blocked_wrong_entity', 'the condition does not fit this kind of record'),
   blocked_unreadable: () =>
     t('automations.reason.blocked_unreadable', 'the saved automation is damaged and cannot be read'),
+  blocked_value_expired: () =>
+    t(
+      'automations.reason.blocked_value_expired',
+      'the click id was already deleted, so nobody can say whether there was one',
+    ),
   blocked_needs_setups: () =>
     t('automations.reason.blocked_needs_setups', 'this automation uses several Setups, which cannot run yet'),
 };

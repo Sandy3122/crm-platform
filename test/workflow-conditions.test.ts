@@ -9,7 +9,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   conditionShapeError,
   evaluateCondition,
-  OPERATORS_BY_TYPE,
   operandError,
   parseFieldRef,
   referencedFields,
@@ -267,7 +266,7 @@ describe('the condition model (no database)', () => {
     ],
     [
       'an unknown operator',
-      { id: 'c', type: 'condition', kind: 'field', field: f, op: 'contains', value: 'x' },
+      { id: 'c', type: 'condition', kind: 'field', field: f, op: 'matches', value: 'x' }, // M16-08b: `contains` is an operator now
       'unknown_operator',
     ],
     [
@@ -294,13 +293,14 @@ describe('the condition model (no database)', () => {
     ],
     [
       'an over-long text value',
-      { id: 'c', type: 'condition', kind: 'field', field: f, op: 'eq', value: 'x'.repeat(65) },
-      'value_invalid',
+      { id: 'c', type: 'condition', kind: 'field', field: f, op: 'eq', value: 'x'.repeat(201) }, // M16-08b: 200 characters
+      'value_too_long',
     ],
     [
       'a name as an operand',
+      // M16-08b: a text field takes typed text, so the SHAPE no longer decides; the field's type does, at publish (below)
       { id: 'c', type: 'condition', kind: 'field', field: f, op: 'eq', value: 'Jane Doe 2020' },
-      'value_invalid',
+      null,
     ],
     [
       'a name with a date in it',
@@ -309,8 +309,9 @@ describe('the condition model (no database)', () => {
     ],
     [
       'an impossible day',
+      // M16-08b: plain typed text at the shape; a DATE field refuses it at publish ("a date field refuses ..." below)
       { id: 'c', type: 'condition', kind: 'field', field: f, op: 'eq', value: '2026-13-45' },
-      'value_invalid',
+      null,
     ],
     [
       'an instant with no zone',
@@ -343,13 +344,20 @@ describe('the condition model (no database)', () => {
     expect(conditionShapeError(step as Record<string, unknown>)).toBe(code);
   });
 
-  it('offers each field type only the operators that mean something for it; free text is only tested for presence', () => {
-    expect(OPERATORS_BY_TYPE.text).toEqual(['is_set', 'is_empty']);
-    expect(OPERATORS_BY_TYPE.reference).toEqual(['is_set', 'is_empty']);
-    expect(OPERATORS_BY_TYPE.boolean).not.toContain('gte');
-    expect(OPERATORS_BY_TYPE.choice).not.toContain('lte');
-    expect(OPERATORS_BY_TYPE.number).toContain('gte');
-    expect(OPERATORS_BY_TYPE.datetime).not.toContain('eq');
+  // M16-08b changed this test on purpose: it said "free text is only tested for presence", the rule the task replaces. Ordinary text
+  // now takes typed values; sensitive and health fields, and references, keep exactly the presence tests of today.
+  it('offers each field type only the operators that mean something for it; ordinary text takes typed values, sensitive and health text only "is there one"', async () => {
+    const { operatorsFor } = await import('../src/platform/automation/conditions.ts');
+    expect([...operatorsFor('text', 'normal', false)].sort()).toEqual(
+      ['contains', 'eq', 'in', 'is_empty', 'is_set', 'neq', 'not_contains', 'not_in'].sort(),
+    );
+    for (const cls of ['sensitive', 'health'] as const)
+      expect([...operatorsFor('text', cls, false)].sort()).toEqual(['is_empty', 'is_set']);
+    expect([...operatorsFor('reference', 'normal', false)].sort()).toEqual(['is_empty', 'is_set']);
+    expect(operatorsFor('boolean', 'normal', false)).not.toContain('gte');
+    expect(operatorsFor('choice', 'normal', false)).not.toContain('lte');
+    expect(operatorsFor('number', 'normal', false)).toContain('gte');
+    expect(operatorsFor('datetime', 'normal', false)).not.toContain('eq');
   });
 
   it('checks the operand against the field type (a choice must be one of its live options)', () => {
@@ -371,7 +379,8 @@ describe('the condition model (no database)', () => {
     expect(operandError('choice', hot, opts)).toBeNull();
     expect(operandError('choice', old, opts)).toBe('value_invalid'); // retired
     expect(operandError('choice', 'nope', opts)).toBe('value_invalid');
-    expect(operandError('text', 'anything', [])).toBe('value_invalid'); // text takes no operand
+    expect(operandError('text', 'anything', [])).toBeNull(); // M16-08b: text takes a typed operand (was: "text takes no operand")
+    expect(operandError('date', 'Jane Doe 2020', [])).toBe('value_invalid'); // the field's type still decides for a date
   });
 
   it('lists the fields a definition names, once each', () => {
@@ -538,7 +547,7 @@ describe('M6-04 criterion 1: refused at publish when the publisher cannot read t
     const cases: [string, Record<string, unknown>][] = [
       ['wrong_entity', { field: ref(contactField), op: 'is_set' }],
       ['not_indexed', { field: ref(unindexed), op: 'is_set' }],
-      ['operator_not_allowed', { field: ref(text), op: 'eq', value: '2026-06-01' }], // a text field is only tested for presence
+      ['operator_not_allowed', { field: ref(text), op: 'gte', value: '2026-06-01' }], // M16-08b: text takes eq/contains/in, never an order
       ['value_invalid', { field: ref(choice), op: 'eq', value: uuidv7() }],
     ];
     for (const [code, c] of cases) {

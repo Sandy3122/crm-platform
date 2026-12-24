@@ -1628,10 +1628,22 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         { entityType: run.entity_type, entityId: run.entity_id },
         {
           clock,
-          locationId: async () =>
-            run.entity_type === 'booking' ? (await bookingOf(tx, run.entity_id)).locationId : null,
+          locationId: async () => {
+            if (run.entity_type === 'booking') return (await bookingOf(tx, run.entity_id)).locationId;
+            // M16-08b: office hours for another record type whose facts port names its Location (a lead)
+            const facts = automation.recordFacts(run.entity_type);
+            if (!facts?.locationFact) return null;
+            const at = await facts.read(
+              tx,
+              { entityType: run.entity_type, entityId: run.entity_id },
+              facts.locationFact,
+            );
+            return typeof at === 'string' ? at : null;
+          },
           contactTags: automation.contactTags(),
           visits: automation.visits(),
+          facts: automation.recordFacts(run.entity_type),
+          people: automation.recordPeople(),
           // a booking run's people are the seats its trigger is about: a no-show or a cancellation run asks
           // about the person whose seat moved, not only the ones still coming
           seatStates:

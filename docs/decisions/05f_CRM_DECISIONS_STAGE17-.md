@@ -3743,3 +3743,41 @@ None needed: an empty Setup id stays valid for good.
 
 ### Sources (read 2026-12-24)
 Section 36, point 4, and section 38; `src/platform/automation/engine.ts`, `setups.ts`; `docs/build/TASKS-M16.md` (M16-08a2).
+
+## 40. Amendment 3 to PADR-101: long plain numbers in conditions on URL values; sensitive fields keep the conditions of today (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-24 under the owner's M16 instruction of the same day ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). It narrows two sentences around conditions in PADR-101 (section 36); the rest stands.
+
+### Decision
+1. A typed value in a condition is refused when it looks like an e-mail address or a phone number. One exception: in a condition on a **URL value** a plain run of digits is allowed. Digits with a leading `+` or `00`, or written with phone separators, stay refused there too.
+2. Sensitive and health custom fields are not offered for conditions, and typed values and the new operators are refused on them. The conditions possible on them today stay possible for a publisher who holds the field's right, so running automations go on.
+
+### Problem/Context
+Campaign, ad group and ad ids of Google and Meta are plain numbers of 10 to 18 digits. Refusing them would stop "campaign equals 22345678901", the most ordinary condition on ads. And the first text of M16-08b said that the API refuses sensitive and health fields, which would stop automations that run today.
+
+### Alternatives
+1. Refuse every long number: campaign ids cannot be used.
+2. Allow everything: phone numbers of customers would land in automation definitions, which many staff can read.
+3. **Chosen:** allow plain digits only where they are normally ids.
+
+### Reason
+The exception is as small as the need. Today's automations are not broken by a rule made for new ones.
+
+### Trade-offs
+A phone number typed as plain digits into a condition on a URL value is not recognised.
+
+### Risks
+As above; the editor shows a note beside such a value (M16-08d).
+
+### Operational Impact
+None for automations that exist.
+
+### Security/Scalability Impact
+Definitions are read by every holder of `workflows.view`. Typed values never reach run history, logs, notices or audit.
+
+### Future Migration Path
+None needed: values stay in the definition as text.
+
+### Sources (read 2026-12-24)
+Section 36; `src/platform/automation/conditions.ts`, `publish-check.ts`; `src/modules/inquiry/visit.ts`; `docs/build/TASKS-M16.md` (M16-08b).
