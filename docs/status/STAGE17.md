@@ -1344,5 +1344,5 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
     **Open before the first real move:** what Gallabox does with two webhooks for the same events (`docs/runbooks/restore-tenant.md`).
     **Open, with a due date: M12-28-F1** (Unite changes ask for the clinic's state), before `writesEnabled` is switched on for any clinic. It belongs in the close by hand: the milestone check does not see it.
 134. **M12-29 ready for review 2026-12-24 (branch `m12-29-bootstrap-refuses`; no migration).** The command that makes the database roles stops before it connects when a setting is unsafe: no password or the known one outside development,
-    another host without `NODE_ENV` in words, production without a database name. In production it makes no shadow database. CI and `setup:dev` go on as before; `npm run db:bootstrap` alone on a developer's machine now needs `NODE_ENV=development`.
-    **Open:** a master user without superuser (as on RDS) is stopped half-way, seen on a container; to be solved before the first deployment.
+    another host without `NODE_ENV` in words, production without a database name. In production it makes no shadow database and never reads `.env.local`. CI and `setup:dev` go on as before (tried by hand, GitHub run pending); `npm run db:bootstrap` alone on a developer's machine now needs `NODE_ENV=development`.
+    **Open:** a master user without superuser (as on RDS) is stopped half-way, tried with a stand-in user on a container; to be solved before the first deployment.
