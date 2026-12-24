@@ -1,6 +1,6 @@
 # Tasks — M16 Ads: UTM and click ids in, lead results out
 
-Status: **CREATED 2026-12-23 on the owner's word ("Yes, please create the milestone"). The plan, its 12 decisions and PADR-101 were APPROVED by the owner the same day.** **M12 is closed since 2026-12-24 (`docs/status/M12-CLOSE.md`), so building can start: M16-01a is done, M16-01 is next.** First free migration number: 000083. Next decision number: PADR-102. One task = one branch from the latest
+Status: **CREATED 2026-12-23 on the owner's word ("Yes, please create the milestone"). The plan, its 12 decisions and PADR-101 were APPROVED by the owner the same day.** **M12 is closed since 2026-12-24 (`docs/status/M12-CLOSE.md`), so building can start: M16-01 and M16-01a are done, M16-02 is next.** First free migration number: 000083. Next decision number: PADR-102. One task = one branch from the latest
 `main` = one pull request. Format follows `docs/build/TASKS-M12.md`. M16 is a new milestone; it is not in
 `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`. Decision record: **PADR-101 (accepted)**, `docs/decisions/05f_*.md` section 36.
 
@@ -220,11 +220,11 @@ Each screen has: loading, empty, error with "Try again", no right to view (403),
 
 1. **Tracking: websites.** The list of websites, the script to copy, "start at once" (default) or "wait for cookie consent". States: never seen,
    working (last seen), paused.
-2. **Tracking: URL values.** The standard names (`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `utm_id`, the click ids) are
+2. **Tracking: URL values.** The standard names (`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `utm_id`, `utm_source_platform`, `utm_creative_format`, `utm_marketing_tactic`, the click ids) are
    there from the start; "Add a value" for the business's own. A new name is listed by name only, with "Start saving" or "Ignore".
    Click ids are marked "private: never shown".
 3. **Tracking: meaning of values.** For each value: keep it only, or map it to a lead field. `implants_dubai` and `implants-uae` can both become
-   "Implants campaign". Match: exactly, or starts with. New values wait in a list with a count. "Also fill older leads" shows how many first.
+   "Implants campaign". Match: exactly, or starts with; upper and lower case are the same unless the business switches that off. New values wait in a list with a count. "Also fill older leads" shows how many first.
    Source rules sit here ("`gclid` present: Google Ads") and can be reordered.
 4. **Incoming webhooks.** Add a source: name, Location, address, secret shown once. Send a test, see its fields, map them, switch it on. States:
    waiting for a test, needs mapping, active, failing, paused. Actions: new secret, pause, remove. Failed leads are listed with "Try again".
@@ -259,10 +259,29 @@ Reasons a result was not sent: `no_click_id`, `opted_out`, `switched_off`, `too_
 # Part A — tracking in
 
 ## M16-01 Own-words check and facts read again
-Status: todo · Depends on: the owner's yes · Migration: no · gate: own-words "how a UTM value travels from the link to an automation"
+Status: done 2026-12-24 (branch `m16-01-facts`) · Depends on: the owner's yes · Migration: no · gate: own-words "how a UTM value travels from the link to an automation"
 Steps: one multiple-choice question to the owner, scored; read again every outside rule Part A uses, with date.
-- [ ] The score and the explanation are recorded here.
-- [ ] Each fact Part A uses has a page and a date of that day.
+- [x] The score and the explanation are recorded here. (Asked 2026-12-24 as one multiple-choice question. The owner chose the right answer, "The browser keeps it". No score 0-4: only the owner's own words
+  are scored, and no reason was written, as in M10-01.) Explanation: the script keeps the value in the visitor's own browser and sends it with the form; the CRM saves it with the lead; the automation reads it from the
+  lead. Google and Meta send us nothing at the click, our server stores no visitor who never contacts the business (decision 7), and the link is gone when the automation runs.
+- [x] Each fact Part A uses has a page and a date of that day. (Table below. The help pages of Google and Meta were read through a page reader that shortens them, not word for word.)
+
+Read again 2026-12-24:
+
+| Fact | What it means for us | Page |
+|---|---|---|
+| Google click ids are case sensitive; Google's example keeps them 90 days in a cookie or local storage | Stored exactly as they came, never in lower case; the browser keeps them 90 days | https://support.google.com/google-ads/answer/7012522 |
+| `wbraid`: a tap in an iOS app that opens the website. `gbraid`: a tap on the web that opens an iOS app | All three names stay in the standard list | https://developers.google.com/google-ads/api/docs/conversions/upload-offline |
+| Nine UTM names, three more than in our list: `utm_source_platform`, `utm_creative_format`, `utm_marketing_tactic` | Added to the standard list (M16-03a) | https://support.google.com/analytics/answer/10917952 |
+| Google Analytics counts `Meta` and `meta` as two values | We store the value as it came; the "meaning of values" list ignores upper and lower case unless the business switches that off (M16-03a) | same page |
+| `fbc` is `fb.<index>.<time in milliseconds>.<fbclid>`; the click id is case sensitive and never changed; without a cookie the time is when it was first seen; the newest `fbclid` counts; 90 days | The click time is stored to the millisecond (M16-02); the script replaces an older `fbclid` (M16-04) | https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/fbp-and-fbc |
+| The WhatsApp click id comes with the first message from the ad, and **is missing for ads in WhatsApp Status** | Such a chat still counts as an ad lead, with the ad's own id; its results are "not sent, no click id" (M16-06, M16-13b) | https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/text |
+
+Found on the way, for Part D (M16-14a and M16-14b settle them; nothing in Part A changes):
+- Results matched by hashed phone or e-mail only are refused 63 days after the click, not 90 (https://support.google.com/google-ads/answer/15081888). "Too old" needs both limits.
+- The Google Ads API page advises to send every click id we have (used in the order `gclid`, `wbraid`, `gbraid`); our field table sends one. The guide of the Data Manager API, which we use, says only "`gbraid` or `wbraid`".
+  To be tried with validate-only before the table is changed.
+- Google now also takes "session attributes", a text its own script makes in the browser. Not in our plan; it would put Google's script on the page. A possible later addition, the owner's choice.
 Reviewers: none.
 
 ## M16-01a Repair: a lead from outside starts automations and counts in reports
@@ -609,7 +628,7 @@ Status: todo · Depends on: M16-14a · Migration: no · Decisions: PADR-049, 101
 Steps: (1) the exact fields of the table; (2) keep `request_id`, ask for the result after 30 minutes and up to 24 hours; (3) "test" uses validate-only; (4) value 0 for a wrong event; (5) simulator.
 - [ ] The request holds exactly the fields of the table: no phone or e-mail unless the business switched it on, and then only hashed.
 - [ ] "Accepted" is shown only after Google's result, not after its first answer.
-- [ ] A click older than 90 days is `too_old`; expired access loses no result that is still young enough.
+- [ ] A click older than 90 days is `too_old` (63 days when only a hashed phone or e-mail is sent); expired access loses no result that is still young enough.
 Isolation cases: one business per request; the token of one business is never used for another.
 Reviewers: isolation-auditor, independent-reviewer.
 
