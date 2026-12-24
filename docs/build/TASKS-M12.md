@@ -728,7 +728,7 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-02f People erased in the old clinic stay erased in the new one
-Status: in review 2026-12-23 (Claude Code; branch `m12-02f-late-erasures`) · Depends on: M12-02c part 1, M12-02d · Migration: 000081 (in `current.sql`, not committed) · Decisions: PADR-042, 031, 021
+Status: done 2026-12-24 (Claude Code; branch `m12-02f-late-erasures`; migration review: COMMIT; isolation audit of `a76e6ec5`: safe to merge, no finding; independent review of `a76e6ec5`: ready, its low points closed; ui review of `f0fd3623`: ship; the full run is GitHub's on the pull request, and if it is red this goes back to in progress) · Depends on: M12-02c part 1, M12-02d · Migration: 000081 (committed 2026-12-24) · Decisions: PADR-042, 031, 021
 Why: a move leaves the erasure ledger and the fingerprints of erased numbers and addresses in the old tenant. The export skips the
 erased person, but the new tenant does not know them: a later Unite poll, a lead sweep or an import can make
 them a patient again. M12-02b carries over only the mobiles its one read of Unite sees. Found in the review of M12-02b.
@@ -848,12 +848,12 @@ Choices of the coordinator (1 and 2 **not answered by the owner**; 3 accepted):
 2. Forms and Meta leads of an erased person **stay refused**, for ever, as in the old clinic. So a person who came back by WhatsApp and is a patient again is still
    refused when they fill in a form. Whether a form counts as "comes by themselves" is a question about every clinic, not about moves.
 3. Amendment 2 to PADR-042 (`05f` section 37): accepted by the owner on 2026-12-24.
-**Deployment:** when 000081 is not committed before the first deployment, its locks matter (migration review, L1): the check and the index are made under
-a lock that stops the reads of `platform.erasure_fingerprint` too, so the Unite sync, leads and messages wait. It gives up after 5 seconds without its lock. Then split it as its own
-comment says (check `not valid` first, index `concurrently`) before it is committed.
+**Deployment:** 000081 was committed on 2026-12-24, before any deployment, so its locks (migration review, L1) stop nobody: it runs with the first set-up of a database, on an empty table.
 Dependency: the plan said M12-02d. The build began on M12-02c part 1 instead, because it changes that part's commands and 02d was still being built; it is merged after M12-02d, whose
 lock is what makes the old clinic's list of erasures stand still.
 Reviews of 8b738ad2 (2026-12-23): migration COMMIT; isolation SAFE TO MERGE; independent READY AFTER FIXES (no defect in the code; the points are worked in above).
+Reviews of the calendar line and the last texts (2026-12-24): isolation audit of a76e6ec5: SAFE TO MERGE, no finding; independent review of a76e6ec5: READY, low points only, closed; ui review of a76e6ec5: SHIP AFTER FIXES,
+of f0fd3623: SHIP, no blocker, high or medium.
 Runs, one suite at a time. Head 8100d974: 27 suites, green but one test each in `restore` and `restore-workflows`, which gave the move no erasure key; tests corrected in 1f5de45f, then green with
 proof A5. On 1f5de45f 13 of 13 deliberate breaks of the code were caught; one of them is the old order (copy first, look after), with which the ordering test fails. The next
 round: 30 files green on 4753f32f and 150577fb (`retention`, `unite-sync`, `unite-poll`, `lead-processing`, `form-submissions-api`, `erasure-raw-messages`, `move-erasures`, eight `restore*` files, the inbox and
@@ -863,8 +863,9 @@ Last round, 2026-12-24, on 6940a466 (with #289 and #290 in it): 41 files, 607 te
 `unite-poll`, `lead-processing`, `form-submissions-api` and the hosted-form files.
 An early full run on the Mac by the coordinator, on 15cc8a9b (with #291 in it): 7,011 of 7,011 tests, every gate, A5 16 of 16. On fb2b09a1 (with #292 and #293 in it): the 28 files both sides touch, 490 tests, green, and the static checks.
 The line above the calendar, 2026-12-24, on 4bf5a463: 25 files, 455 tests, green (every file that asks for bookings or mounts the scheduling routes, `unite-sync`, `unite-poll`, `move-erasures`, `retention`, the API guides) and its one browser test.
+On the committed schema 81 (f8202ce4), 2026-12-24: 18 files, 378 tests, green: the migration tests, the catalog check in `proofs/a1-tenant-isolation`, every move and offboarding file, `retention`, `unite-sync`, `unite-poll`, `unite-erasure-composition`, `lead-processing`.
 The full run that counts for the merge is the one on GitHub, on the pull request's last commit, after the migration is committed.
-Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+Reviewers: migration-reviewer, isolation-auditor, independent-reviewer, ui-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
 Status: done 2026-12-23 (Claude Code; branch `m12-03-export-workflows-settings-templates`; no migration; isolation audit and independent review passed; the reminder once: M12-02c; templates in a move: M12-02e, in narrower words) · Depends on: M12-02d · Decisions: PADR-030, 021, 058 D

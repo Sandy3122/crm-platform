@@ -1313,7 +1313,7 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
     each visit, hours and rules, the settings, and who had emergency or operator access. A load brings a visit back together with its slot, never makes
     the sign-in rule or the IP list looser, and never loads an old access. A visit whose time was given away meanwhile is kept, marked and listed.
     Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 10 to 12 in the task file).
-127. **M12-02f in review 2026-12-23 (branch `m12-02f-late-erasures`, migration 000081 not committed).** A move now copies the record of erased people (ids, dates and
+127. **M12-02f done 2026-12-24 (branch `m12-02f-late-erasures`, migration 000081 committed 2026-12-24; migration review: commit; isolation audit: safe to merge; independent review: ready; ui review: ship).** A move now copies the record of erased people (ids, dates and
     keyed hashes, no number) into the new clinic, so a Unite poll or a lead does not make them a patient again. Found on the way and closed: when somebody was erased in the old clinic after they were
     loaded, the move was refused, but the second run went through with that person inside. **Answered by the owner on 2026-12-24 ("Yes to all"):** amendment 2 to PADR-042 (`05f` section 37) is accepted, and item 19
     of `docs/build/TASKS-M12.md`: without the erasure key a business that erased somebody holds new leads and new visits of unknown patients instead of going on (this replaces owner decision 1 of the hotfix before

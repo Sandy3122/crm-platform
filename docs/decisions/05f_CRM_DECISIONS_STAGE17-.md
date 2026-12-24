@@ -3659,5 +3659,5 @@ read in its own transaction, the old one only while its own mark names the new t
 A root key is not dropped while rows of its version exist, copied ones included. The column can stay empty for ever in a clinic that never moved.
 
 ### Sources (read 2026-12-23)
-05c:192-215; 05e:318 (section 12, the accepted text changed here); section 33; `migrations/current.sql` (000081); `src/platform/retention/index.ts`, `copied.ts`; `src/platform/restore/carry-erasures.ts`;
+05c:192-215; 05e:318 (section 12, the accepted text changed here); section 33; `migrations/committed/000081-*.sql` (committed 2026-12-24); `src/platform/retention/index.ts`, `copied.ts`; `src/platform/restore/carry-erasures.ts`;
 `test/move-erasures.test.ts`, `test/retention.test.ts`.
