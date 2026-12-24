@@ -147,6 +147,7 @@ const runSchema = {
     deadline: { type: ['string', 'null'] },
     created_at: { type: 'string' },
     updated_at: { type: 'string' },
+    setup_id: { type: ['string', 'null'] },
     steps: {
       type: 'array',
       items: {
@@ -211,6 +212,7 @@ const presentRun = (r: Awaited<ReturnType<typeof listRuns>>[number]) => ({
   deadline: r.deadline?.toISOString() ?? null,
   created_at: r.createdAt.toISOString(),
   updated_at: r.updatedAt.toISOString(),
+  setup_id: r.setupId,
 });
 
 export function registerWorkflowRoutes(

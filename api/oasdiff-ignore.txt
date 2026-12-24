@@ -60,3 +60,5 @@ GET /v1/roles added the required property `data/items/for_programs` to the respo
 POST /v1/roles/{id}/field-visibility added the required property `client_allowed` to the response with the `200` status
 POST /v1/roles/{id}/field-visibility added the required property `for_programs` to the response with the `200` status
 GET /v1/bookings added the optional property `new_bookings_held` to the response with the `200` status
+GET /v1/workflows/{id}/runs added the optional property `data/items/setup_id` to the response with the `200` status
+GET /v1/workflows/{id}/runs/{run_id} added the optional property `setup_id` to the response with the `200` status

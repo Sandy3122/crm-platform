@@ -50,7 +50,7 @@ export const formExportSources: readonly ExportSource[] = [
       'created_at',
     ],
   }),
-  // M16-03a (format 8): the websites of the tracking script, with their public key, so the script on the site goes on working
+  // M16-03a (format 9): the websites of the tracking script, with their public key, so the script on the site goes on working
   tableSource({
     entity: 'websites',
     table: 'inbound.website',

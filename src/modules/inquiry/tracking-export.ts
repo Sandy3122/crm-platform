@@ -1,4 +1,4 @@
-// What a business keeps of a visit, in the tenant export and its restore (M16-03a, format 8; PADR-029, 030): the URL value
+// What a business keeps of a visit, in the tenant export and its restore (M16-03a, format 9; PADR-029, 030): the URL value
 // names it keeps or ignores, their mappings to a choice field, the source rules and the names seen (names only). Set-up, no
 // personal data; nothing here starts, sends or emits anything.
 //
@@ -83,7 +83,7 @@ const rules = tableSink(src('source_rules'), {
   stage: 1,
   requiresRow: { column: 'url_name', table: 'inquiry.url_value', refColumn: 'name' },
 });
-/** whether the export holds the business's starting names (format 8 or later, from a business that had them) */
+/** whether the export holds the business's starting names (format 9 or later, from a business that had them) */
 const holdsStandard = (ctx: LoadCtx): boolean =>
   (ctx.exportRows.get('url_values') ?? []).some((r) => r.standard === true);
 /**

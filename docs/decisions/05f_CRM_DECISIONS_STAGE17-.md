@@ -3700,3 +3700,46 @@ A check on titles can be added at publish without changing stored definitions.
 
 ### Sources (read 2026-12-24)
 Section 36, point 4; `src/platform/automation/setups.ts`, `engine.ts`; `docs/build/TASKS-M16.md` (M16-08a1).
+
+## 39. Amendment 2 to PADR-101: a run belongs to a Setup by its id, and hands on to the next one (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-24 under the owner's M16 instruction of the same day ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). It says how point 4 of PADR-101 (section 36) is built; the rest stands.
+
+### Decision
+1. Each Setup of an automation has its own run. A run stores the **id** of its Setup, not its position. Empty means the first Setup: every run made before migration 000084.
+2. The run that reaches its first pause or its end starts the next Setup in the same transaction. A wait or a hold in one Setup never delays a later one. A pause of the automation and the circuit breaker stop the whole pass; resuming goes on in order.
+3. Conditions of a Setup are judged once, when it starts. Not true: the run ends as `setup_not_matched` and the pass goes on. One that cannot be read blocks that Setup only.
+4. The same event delivered again ends the pass, whatever version of the automation the earlier run has. A Setup that fails on every attempt hands on once and stays a dead letter.
+5. A converted older automation keeps the Setup id `setup_1`; a new Setup or a copy gets an id never used before in that automation.
+6. Publishing several Setups opens only with the editor that reads them (M16-08d).
+
+### Problem/Context
+PADR-101 says Setups run in order, at most one waiting run per automation, Setup and record. It does not say how a run knows its Setup, what a wait does to the Setups after it, or what happens at a repeated event.
+
+### Alternatives
+1. The position of the Setup on the run (first text of the task): after a Setup is inserted or moved, position 1 means another Setup, so a waiting recall no longer blocks a second one.
+2. One run with a place (Setup and step): a run cannot wait in Setup 1 and work in Setup 2.
+3. All runs created at the event: a later Setup would not see the change an earlier one made.
+4. **Chosen:** one run per Setup, by id, handed on in one transaction.
+
+### Reason
+It keeps today's keys, holds and waits for each Setup, and a crash leaves either both the end of one Setup and the start of the next, or neither.
+
+### Trade-offs
+One event can write up to ten run rows. The last Setup starts after up to ten steps of the work queue.
+
+### Risks
+The first Setup of a new-form automation on a development database may have another id than `setup_1`; a run without an id is not compared with it. No released version could publish such an automation.
+
+### Operational Impact
+Staff see in the run history which Setup ran and why one did not. The old uniqueness rules cannot come back after several Setups have run: roll back code, not the schema.
+
+### Security/Scalability Impact
+Ids only; the same row level security. The breaker counts all Setups of an automation together.
+
+### Future Migration Path
+None needed: an empty Setup id stays valid for good.
+
+### Sources (read 2026-12-24)
+Section 36, point 4, and section 38; `src/platform/automation/engine.ts`, `setups.ts`; `docs/build/TASKS-M16.md` (M16-08a2).

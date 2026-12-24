@@ -4,6 +4,8 @@
 // A restore puts history back as history. A run that was waiting when the export was made is stored as ended, with the
 // reason `restored`, and no timer is queued for it: the visit may have changed since, and in a move the step may already
 // have run in the old clinic. The report lists every one of these runs. A run that is still live in the tenant is never touched.
+// M16-08a2 (export format 8): a run carries its Setup; a run stored as ended starts no later Setup, and the report says
+// when Setups after it had not started yet. An older export has no Setup on its runs: each is the first Setup's.
 import { sql, type TenantTx } from '../db/index.ts';
 import { type ExportSource, tableSource } from '../export/core.ts';
 import {
@@ -16,7 +18,7 @@ import {
   tableSink,
 } from '../restore/core.ts';
 import { type Step, type StoredDefinition, SYNC_CANCEL_GRACE_MS } from './engine.ts';
-import { allStepsOf, stepsOfOnlySetup } from './setups.ts';
+import { allStepsOf, needsSetups, setupOfRun } from './setups.ts';
 
 /**
  * The workflows of these that are not archived and name a role in a step of any Setup, live or draft, that is not in
@@ -116,6 +118,10 @@ export const automationExportSources: readonly ExportSource[] = [
       'correlation_id',
       'created_at',
       'updated_at',
+      // M16-08a2, format 8
+      'setup_id',
+      'next_setup_id',
+      'setup_checked_at',
     ],
   }),
   tableSource({
@@ -191,11 +197,16 @@ function pinnedDefinitions(ctx: LoadCtx): (run: Record<string, unknown>) => Pinn
   return (run) => {
     const row = byVersion.get(`${run.workflow_id}:${run.workflow_version}`);
     const definition = row?.definition as StoredDefinition | undefined;
-    // one Setup without conditions until M16-08a2 (no run of any other is ever started): else nothing says the step
-    const steps = stepsOfOnlySetup<Step>(definition);
-    if (!row || !definition || steps === null) return undefined;
+    // the steps of the run's own Setup (M16-08a2), by the engine's rule: a run without a Setup is the first Setup's,
+    // unless its version needs Setups (then nothing says which step it stood on)
+    const setupId = typeof run.setup_id === 'string' ? run.setup_id : null;
+    const setup =
+      !definition || (setupId === null && needsSetups(definition))
+        ? null
+        : setupOfRun<Step>(definition, setupId);
+    if (!row || !definition || setup === null) return undefined;
     return {
-      steps,
+      steps: setup.steps,
       syncGraceMs: definition.syncGraceMs ?? 0,
       triggerEvent: String(row.trigger_event),
     };
@@ -228,9 +239,11 @@ function endedRun(
     workflowId: String(run.workflow_id),
     recordType: String(run.entity_type),
     recordId: String(run.entity_id),
+    setupId: typeof run.setup_id === 'string' ? run.setup_id : null,
     stepId: step?.id ?? null,
     dueAt,
     alreadyDue: dueAt !== null && dueAt <= now,
+    laterSetupsNotStarted: typeof run.next_setup_id === 'string',
   };
 }
 
@@ -268,7 +281,14 @@ function runSink(): RestoreSink {
         tx,
         rows.map((r) =>
           r.state === 'waiting'
-            ? { ...r, state: 'exited', reason: RUN_RESTORED, updated_at: ctx.now.toISOString() }
+            ? // ended, and its pass with it: no later Setup is started from it here (M16-08a2)
+              {
+                ...r,
+                state: 'exited',
+                reason: RUN_RESTORED,
+                updated_at: ctx.now.toISOString(),
+                next_setup_id: null,
+              }
             : r,
         ),
         ctx,
@@ -285,7 +305,8 @@ function runSink(): RestoreSink {
             or (w.id is null and not exists (
                   select 1 from platform.workflow_run o
                    where o.workflow_id = r.workflow_id and o.workflow_version = r.workflow_version
-                     and o.trigger_event_id = r.trigger_event_id))`.execute(tx.db);
+                     and o.trigger_event_id = r.trigger_event_id
+                     and coalesce(o.setup_id, 'setup_1') = coalesce(r.setup_id, 'setup_1')))`.execute(tx.db);
       const here = new Map(found.rows.map((r) => [r.id, r.here]));
       const definitionOf = pinnedDefinitions(ctx);
       const runs = waiting

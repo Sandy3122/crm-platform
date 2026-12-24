@@ -71,10 +71,11 @@
 // has no right to on schema 81, so every connect and every new Page token would fail (42501) on 81.
 // M16-02: both move to 83. Every new Lead writes inquiry.first_touch_identifier.result_seed and a Lead with a visit inquiry.touch,
 // which schema 82 does not have, so every new Lead would fail (42703) on 82.
-// M16-03a: both move to 84. The hourly sweep arms the tracking set-up (inquiry.url_value) and deletes from
-// inquiry.touch_click_id, which schema 83 does not have, so it would fail (42P01) on 83. (M16-08a2 takes 84 in its own
-// branch: whichever merges second raises this line and the number in migrations/current.sql to 85.)
-export const SUPPORTED_SCHEMA = { min: 84, latest: 84 } as const;
+// M16-08a2: both move to 84 (000084 sits on top of 000083 of M16-02). The workflow engine writes and reads
+// platform.workflow_run.setup_id, next_setup_id and setup_checked_at on every run, which schema 83 does not have (42703 on 83).
+// M16-03a: both move to 85. The hourly sweep arms the tracking set-up (inquiry.url_value) and deletes from
+// inquiry.touch_click_id, which schema 84 does not have, so it would fail (42P01) on 84.
+export const SUPPORTED_SCHEMA = { min: 85, latest: 85 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

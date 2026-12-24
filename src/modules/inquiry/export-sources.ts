@@ -86,7 +86,7 @@ export const inquiryExportSources: readonly ExportSource[] = [
     ],
   }),
   ...inquiryHistorySources,
-  // M16-03a (format 8): the URL values kept, their mappings, source rules and names seen
+  // M16-03a (format 9): the URL values kept, their mappings, source rules and names seen
   ...trackingExportSources,
 ];
 

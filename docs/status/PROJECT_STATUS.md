@@ -48,7 +48,7 @@ Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are me
 ## Current milestone: M16 Ads (plan approved 2026-12-23)
 
 UTM values and click ids are saved with each lead, automations become one flexible builder, and later lead results can go back to Meta and Google. Task file: `docs/build/TASKS-M16.md`.
-The first free migration number is 000084.
+The first free migration number is 000085.
 
 | Task | What it does | Status |
 |---|---|---|
@@ -62,7 +62,8 @@ The first free migration number is 000084.
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
 | M16-07 | Screens for tracking and webhooks | To do |
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
-| M16-08a2 to 08e | The automation builder: runs several Setups, conditions on every ordinary field, actions that change the lead, try it | To do |
+| M16-08a2 | The engine runs the Setups of an automation in order, each once | Part 1 of 3 (the engine) done 2026-12-24; part 2 (reminders, reports) and part 3 (publishing) to do |
+| M16-08b to 08e | The automation builder: conditions on every ordinary field, actions that change the lead, the new screen, try it | To do |
 | M16-09 | Campaign report | To do |
 | M16-10 | Exit of Part A | To do |
 | M16-11a to 12b | Opt-out from sharing, the sending engine, its screens (off by default) | To do |
@@ -124,7 +125,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 ## What comes next
 
 1. The release of M12: the last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.
-2. M16 (`docs/build/TASKS-M16.md`): M16-03a and M16-08a2 are next.
+2. M16 (`docs/build/TASKS-M16.md`): M16-03a and part 2 of M16-08a2 are in work.
 3. Before the first deployment: the database roles on AWS (M12-29-F2), no start without the erasure key (M12-20-F2) and the two privacy repairs M12-06b-F1 and -F2 (table above).
 4. Owner: still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 5. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.

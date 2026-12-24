@@ -40,11 +40,11 @@ export const EXPORT_PERMISSIONS: readonly string[] = [
 ];
 export const EXPORT_FORMAT = 'crm-tenant-export';
 /**
- * 2 (M12-03), 3 (M12-04), 4 (M12-05), 5 (M12-06a), 6 (M12-06b), 7 (M16-02) and 8 (M16-03a): more entity types than the one
+ * 2 (M12-03), 3 (M12-04), 4 (M12-05), 5 (M12-06a), 6 (M12-06b), 7 (M16-02) and 9 (M16-03a): more entity types than the one
  * before. The files themselves did not change; 7 also has new columns in a file of 4, which an older export lacks and a restore
- * loads as empty. (M16-08a2 also takes 8 in its own branch: the one merged second raises this line and its EXPORTED_SINCE entry.)
+ * loads as empty. 8 (M16-08a2): new columns only, the Setup of a run.
  */
-export const EXPORT_FORMAT_VERSION = 8;
+export const EXPORT_FORMAT_VERSION = 9;
 /** what a restore reads (every format so far); it reports the entity types an older export does not hold */
 export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = Array.from(
   { length: EXPORT_FORMAT_VERSION },

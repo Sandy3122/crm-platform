@@ -8458,6 +8458,8 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /** @description The Setup this run belongs to, by its id (an automation runs Setup by Setup, one run each). Null for a run made before Setups existed: it belongs to the first Setup. Never the Setup's title. */
+            setup_id?: string | null;
             steps?: {
                 step_id: string;
                 outcome_code: string;

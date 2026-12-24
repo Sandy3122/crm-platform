@@ -202,8 +202,19 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     ],
   },
   {
-    // M16-03a: new tables (the format number moves with EXPORT_FORMAT_VERSION if M16-08a2 is merged first)
     since: 8,
+    code: 'automation_setups',
+    what: 'which Setup of an automation each run belonged to, and which Setups after it had still to start',
+    tables: [],
+    columns: [
+      'platform.workflow_run.setup_id',
+      'platform.workflow_run.next_setup_id',
+      'platform.workflow_run.setup_checked_at',
+    ],
+  },
+  {
+    // M16-03a: new tables
+    since: 9,
     code: 'tracking_setup',
     what: "websites for the tracking script, the URL values kept and their mappings, source rules, URL names seen, and other platforms' click ids of each lead",
     tables: [

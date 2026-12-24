@@ -14,7 +14,7 @@
 //  * Its audit row is what lets the clinic open (src/platform/tenancy/reminders-gate.ts).
 // Lock order: lifecycle, runs, timers: that of the timer and of moved-source.ts. Ids, codes, counts and times only leave this file.
 import { audit } from '../audit/index.ts';
-import { ATTENTION_HOLD_KINDS, type Step } from '../automation/engine.ts';
+import { ATTENTION_HOLD_KINDS, type HandOn, type Step } from '../automation/engine.ts';
 import {
   armReminderPrune,
   type BookingRun,
@@ -103,6 +103,12 @@ export interface SetUpRemindersDeps {
   db: Database;
   clock: Clock;
   registry: WorkRegistry;
+  /**
+   * M16-08a2: the workflow engine's hand-on (`Engine.handOn`). A run this step ends may owe a later Setup of its automation;
+   * that Setup is started, not lost (reminders.ts `endReminderRuns`). Wired by the app and the restore tool; left out only
+   * where no automation has more than one Setup: a run that owes one then stops the step loudly, it is never emptied.
+   */
+  handOn?: HandOn;
   // biome-ignore lint/suspicious/noExplicitAny: the row type is the Contact module's own; it only passes through here
   ports: ReminderPorts<any>;
 }
@@ -523,7 +529,7 @@ export function setUpReminders(
 /** What `judgeVisits` goes by, all read in the same transaction. */
 interface JudgedBy {
   now: Date;
-  run: { registry: WorkRegistry; clock: Clock; correlationId: string };
+  run: { registry: WorkRegistry; clock: Clock; correlationId: string; handOn: HandOn | undefined };
   /** the old clinic of a move, and what the read of Unite says per Location; null: neither has anything to say */
   old: OldClinicFacts | null;
   read: Awaited<ReturnType<typeof uniteReadState>>;
@@ -772,7 +778,8 @@ async function judgeVisits(
       mine.push(...(judged as ReminderLine[]));
       if (starts.length > 0) {
         // the waiting run of this workflow ends first: only one may wait
-        if (waiting && toEnd.has(waiting.id)) await endReminderRuns(tx, now, [waiting.id], REMINDER_BY_HAND);
+        if (waiting && toEnd.has(waiting.id))
+          await endReminderRuns(tx, now, [waiting.id], REMINDER_BY_HAND, run.handOn);
         for (const s of starts) {
           // nothing else can start a run now; a key that is taken all the same must not pass in silence
           if (!(await startReminderRun(tx, run, s)))
@@ -798,7 +805,7 @@ async function judgeVisits(
       add('call', 'some_contacts_not_usable', null, null);
     lines.push(...mine);
   }
-  await endReminderRuns(tx, now, [...toEnd], REMINDER_BY_HAND);
+  await endReminderRuns(tx, now, [...toEnd], REMINDER_BY_HAND, run.handOn);
   if (started > 0) await armReminderPrune(tx, run);
   return { lines, toEnd, tied, started };
 }
@@ -810,10 +817,10 @@ async function decide(
   old: OldClinicFacts | null,
   exportId: string | null,
 ): Promise<SetUpRemindersReport> {
-  const { clock, registry, ports } = deps;
+  const { clock, registry, ports, handOn } = deps;
   const now = clock.now();
   const correlationId = uuidv7();
-  const run = { registry, clock, correlationId };
+  const run = { registry, clock, correlationId, handOn };
   const basis = await reminderBasis(tx);
   if (!old && !(await remindersConcerned(tx, basis)) && !(await remindersEverSetUp(tx)))
     throw new RestoreRefused('nothing_to_set_up');
@@ -962,7 +969,7 @@ export async function remindNewVisits(
   bookingIds: readonly string[],
   correlationId: string,
 ): Promise<Set<string>> {
-  const { clock, registry, ports } = deps;
+  const { clock, registry, ports, handOn } = deps;
   const now = clock.now();
   const visits = await comingVisits(tx, now, bookingIds);
   if (visits.length === 0) return new Set();
@@ -971,7 +978,7 @@ export async function remindNewVisits(
   const all = await reminderWorkflows(tx);
   const { lines } = await judgeVisits(tx, ports, visits, {
     now,
-    run: { registry, clock, correlationId },
+    run: { registry, clock, correlationId, handOn },
     old: null,
     read: null,
     leftOut: new Set(),

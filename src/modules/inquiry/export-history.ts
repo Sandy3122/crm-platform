@@ -1,6 +1,6 @@
 // The history around a Lead in the tenant export and its restore (M12-05; PADR-029, 030): where it came from, its links to
 // visits, its referrer changes, and what bulk and inactivity changes did. M16-02 (format 7): the website visit that made the
-// Lead (its touches and URL values) and the click ids and result seed on its identifier row. M16-03a (format 8): the other
+// Lead (its touches and URL values) and the click ids and result seed on its identifier row. M16-03a (format 9): the other
 // platforms' click ids a business keeps.
 //
 // Bulk and inactivity changes are history only. One that was still running in the export is stored as cancelled and listed: a
@@ -84,7 +84,7 @@ export const inquiryHistorySources: readonly ExportSource[] = [
     key: [...BY_INQUIRY, { column: 'kind', type: 'text' }, { column: 'name', type: 'text' }],
     where: NOT_ERASED('t'),
   }),
-  // M16-03a (format 8): the other platforms' click ids a business keeps, with their click time (they age from it after a load)
+  // M16-03a (format 9): the other platforms' click ids a business keeps, with their click time (they age from it after a load)
   tableSource({
     entity: 'inquiry_other_click_ids',
     table: 'inquiry.touch_click_id',

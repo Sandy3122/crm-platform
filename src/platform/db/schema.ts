@@ -1124,6 +1124,8 @@ export interface WorkflowRunFactView {
   reason: string | null;
   created_at: Timestamp;
   updated_at: Timestamp;
+  /** M16-08a2: the run's Setup by its id; null = the first Setup (a run made before 000084) or none */
+  setup_id: string | null;
 }
 
 export interface WorkflowRunTable {
@@ -1146,6 +1148,15 @@ export interface WorkflowRunTable {
   correlation_id: string;
   created_at: Timestamp;
   updated_at: Timestamp;
+  /**
+   * M16-08a2 (PADR-101 amendment 2): the Setup of this run, by its id. Null = the first Setup of the run's version (a run
+   * made before 000084), or a run stopped before any Setup. Never a title.
+   */
+  setup_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** the Setup this run must still start (the place its pass reached); null = nothing to hand on */
+  next_setup_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** when the Setup's conditions were judged, once, as it started */
+  setup_checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 /** M12-16: calls per service client, UTC day and measure; written, read and purged by http/client-usage-store.ts */

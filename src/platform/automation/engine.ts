@@ -27,7 +27,7 @@ import { PLANS, type PlanLimits } from '../limits/index.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import { tenantStandingIn } from '../tenancy/suspension.ts';
-import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { enqueue, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import {
   type ConditionStep,
   conditionShapeError,
@@ -49,11 +49,15 @@ import { armHistoryPrune, historyPruneKind, STEP_RETENTION_DAYS } from './retent
 import {
   allStepsOf,
   assertSetupsPublishable,
+  type ConditionVerdict,
   definitionFormatError,
+  judgeSetup,
+  needsSetups,
   type Setup,
+  setupAfter,
+  setupOfRun,
   setupsOf,
   stepCountOf,
-  stepsOfOnlySetup,
 } from './setups.ts';
 import { AUTOMATION_ACTIONS, checkAutomationAllowance, periodOf, recordAutomationAction } from './usage.ts';
 
@@ -63,8 +67,22 @@ const HELD_RECHECK_MS = 5 * 60_000;
 /** The Contact module's guard for an open merge proposal: a hold, not an end (see the timer). */
 const MERGE_GUARD = 'contact_not_merging';
 const MERGE_BLOCKED = 'blocked_merge_pending';
-/** The run reason of an automation that needs Setups (M16-08a1): it starts blocked, until M16-08a2 runs them. */
+/**
+ * The run reason M16-08a1 wrote for an automation that needed Setups. Since M16-08a2 runs them, this code no longer writes
+ * it; runs that carry it stay readable, and so do their words.
+ */
 export const NEEDS_SETUPS = 'blocked_needs_setups';
+/** M16-08a2: a Setup whose conditions are not true ends with this reason, and the pass goes on to the next Setup. */
+export const SETUP_NOT_MATCHED = 'setup_not_matched';
+/**
+ * M16-08a2: the notice (and log line) when the later Setups of a pass cannot start, and its reasons: the Setup to start is
+ * not in the version the run is pinned to; the last attempt of a run's timer failed and the hand-on failed with it.
+ */
+export const SETUPS_NOT_STARTED = 'automation.setups_not_started';
+export const SETUP_NOT_FOUND = 'setup_not_found';
+export const HAND_ON_FAILED = 'hand_on_failed';
+/** How often the run of a Setup is tried again when the one in its way is gone by the time it is looked up. */
+const SETUP_START_TRIES = 3;
 /** Reason code of a run whose active definition cannot be read at all. */
 export const UNREADABLE = 'blocked_unreadable';
 /** How soon a step held by an exhausted plan allowance looks again (a new month, or a bigger plan, frees it). */
@@ -287,6 +305,12 @@ interface RunRow {
   correlation_id: string;
   created_at: Date;
   origin: string;
+  trigger_entity_version: string;
+  /** M16-08a2: the run's Setup by its id; null = the first Setup (a run made before 000084) */
+  setup_id: string | null;
+  /** the Setup this run must still start; null = nothing to hand on */
+  next_setup_id: string | null;
+  setup_checked_at: Date | null;
 }
 interface WorkflowRow {
   id: string;
@@ -374,11 +398,16 @@ const MAX_STEP_DROP_MS = 365 * DAY;
 export const MAX_STEPS = 20;
 
 /**
- * The steps a run walks: one Setup without conditions until M16-08a2 runs Setup by Setup. None when the definition needs
- * Setups or cannot be read: such a definition never starts a run (`startRuns`), so a reader of a run finds nothing to move.
+ * The Setup a run walks (M16-08a2): the one its id names, or the first when it has none. A run without an id on a
+ * definition that needs Setups was made by older code on a definition this one did not run then: it is not guessed, and the
+ * timer dead-letters it (`definition_not_runnable`). Null too when the definition cannot be read or lost that Setup.
  */
-const stepsOfRun = (definition: StoredDefinition): readonly Step[] =>
-  stepsOfOnlySetup<Step>(definition) ?? [];
+const runSetup = (definition: StoredDefinition, setupId: string | null): Setup<Step> | null =>
+  setupId === null && needsSetups(definition) ? null : setupOfRun<Step>(definition, setupId);
+
+/** The steps of the run's own Setup; none when `runSetup` finds none, so a reader of a run finds nothing to move. */
+const stepsOfRun = (definition: StoredDefinition, setupId: string | null): readonly Step[] =>
+  runSetup(definition, setupId)?.steps ?? [];
 
 /**
  * The definition is stored as jsonb, so every field is checked here: unknown keys are refused, and so is free text,
@@ -692,7 +721,16 @@ export interface Engine {
    * the old time, which is too late.
    */
   followBooking(tx: TenantTx, bookingId: string, correlationId: string): Promise<void>;
+  /**
+   * M16-08a2: the run hands its pass on now, in the caller's transaction, as it would after its own tick: the Setup it
+   * still owes is started (with its timer), once. For a caller that ends a run from outside and must not lose the Setups
+   * after it (the restore's reminder step, reminders.ts `endReminderRuns`). Answers the run started, or null when the run
+   * owes nothing, or the Setup could not start (then the reason is on the run and staff are told).
+   */
+  handOn: HandOn;
 }
+/** See `Engine.handOn`. */
+export type HandOn = (tx: TenantTx, runId: string, now: Date) => Promise<string | null>;
 
 export function createWorkflowEngine(deps: EngineDeps): Engine {
   const { clock, registry, bus, automation } = deps;
@@ -1024,7 +1062,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     if (runs.rows.length === 0) return;
     const booking = moved ? await bookingOf(tx, ev.entity_id) : undefined;
     for (const run of runs.rows) {
-      const steps = stepsOfRun(run.definition);
+      const steps = stepsOfRun(run.definition, run.setup_id);
       const step = steps[run.step_index];
       // A fixed or event wait (or a held step after one) counts from when it was reached and does not follow the
       // record; but a visit moved EARLIER still cuts the deadline of a run past a reminder before it.
@@ -1062,17 +1100,23 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
    * same rule as starting one.
    */
   async function wakeWaiters(tx: TenantTx, ev: EventRow, now: Date): Promise<void> {
-    // Which runs of this record wait for this event is read from each run's pinned definition through setups.ts (M16-08a1),
-    // without a lock; only those runs are then locked, as the SQL filter on the stored steps did before. Two queries per
-    // event whatever the number of runs; a record has at most one waiting run per automation (workflow_run_one_active).
-    const waiting = await sql<{ id: string; step_index: number; definition: StoredDefinition }>`
-      select r.id, r.step_index, ${PINNED_DEFINITION} as definition
+    // Which runs of this record wait for this event is read from each run's pinned definition, in the run's own Setup,
+    // through setups.ts (M16-08a1, M16-08a2), without a lock; only those runs are then locked, as the SQL filter on the
+    // stored steps did before. Two queries per event whatever the number of runs; a record has at most one waiting run
+    // per automation and Setup (workflow_run_one_active_setup), and an automation has at most ten Setups.
+    const waiting = await sql<{
+      id: string;
+      step_index: number;
+      setup_id: string | null;
+      definition: StoredDefinition;
+    }>`
+      select r.id, r.step_index, r.setup_id, ${PINNED_DEFINITION} as definition
       ${PINNED_FROM}
       where r.state = 'waiting' and r.entity_id = ${ev.entity_id} and r.entity_type = ${ev.entity_type}
         and r.anchor_value is not null and ${PINNED_OK} and w.status <> 'archived'`.execute(tx.db);
     const ids = waiting.rows
       .filter((r) => {
-        const step = stepsOfRun(r.definition)[r.step_index];
+        const step = stepsOfRun(r.definition, r.setup_id)[r.step_index];
         return step?.type === 'wait_event' && step.event === ev.type;
       })
       .map((r) => r.id);
@@ -1087,7 +1131,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       for update of r`.execute(tx.db);
     for (const run of runs.rows) {
       // judged again under the lock: the run may have moved on between the two reads
-      const step = stepsOfRun(run.definition)[run.step_index];
+      const step = stepsOfRun(run.definition, run.setup_id)[run.step_index];
       if (step?.type !== 'wait_event' || step.event !== ev.type || run.anchor_value === null) continue;
       if (ev.origin === 'automation' && (!run.allow_chained || ev.chain_depth > MAX_CHAIN_DEPTH)) continue;
       // the timeout has passed: the timer ends or continues the run, the late event changes nothing
@@ -1144,7 +1188,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   async function startRuns(tx: TenantTx, ev: EventRow, now: Date): Promise<void> {
     const wfs = await sql<WorkflowRow>`
       select id, trigger_event, definition, allow_chained, status, version, created_at from platform.workflow
-      where trigger_event = ${ev.type} and status = 'active'`.execute(tx.db);
+      where trigger_event = ${ev.type} and status = 'active'
+      order by id`.execute(tx.db);
     const trigger = automation.triggers().find((t) => t.eventType === ev.type);
     // A late event of a transition trigger starts nothing (PADR-051 `05d` 88, M6-05). "Late" = another event for the
     // same record already reports a higher record version. That is a lower bound of the record's real version (a write
@@ -1192,57 +1237,48 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         });
         continue;
       }
-      // M16-08a1: a definition with more than one Setup, or conditions on a Setup, is refused at every publish and
-      // resume until M16-08a2 runs Setup by Setup, and so is one that cannot be read. One that is active all the same
-      // (written below the application) must not run: it fails closed the way a chain past its depth does - a run row
-      // that is `blocked` from the start (no step, no message), the log line and the staff notice - and the other
-      // automations of this event still start. The reason is a code: never the Setups' titles.
-      if (stepsOfOnlySetup(wf.definition) === null) {
-        const reason = setupsOf(wf.definition).length === 0 ? UNREADABLE : NEEDS_SETUPS;
-        await startBlocked(tx, wf, ev, now, reason, 0, {});
+      // A definition that cannot be read at all must not run: it fails closed the way a chain past its depth does - a run
+      // row that is `blocked` from the start (no step, no message), the log line and the staff notice - and the other
+      // automations of this event still start. The reason is a code: never a Setup's title.
+      const first = setupsOf<Step>(wf.definition)[0];
+      if (first === undefined) {
+        await startBlocked(tx, wf, ev, now, UNREADABLE, 0, {});
         continue;
       }
       // PADR-046 (Stage 09 note): EVERY trigger of a sync-origin CANCELLATION waits out the grace hold, whatever the
       // workflow says: the clinic may be re-booking the patient in Unite (cancel and recreate); a workflow may lengthen
       // it, never shorten it
-      const grace =
-        ev.origin === 'sync'
-          ? Math.max(
-              wf.definition.syncGraceMs ?? 0,
-              ev.type === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0,
-            )
-          : 0;
-      // Two unique indexes decide whether this run is made, and `on conflict do nothing` leans on both (isolation
-      // audit of M6, 2026-12-04, finding L2):
-      //   workflow_run_tenant_id_workflow_id_workflow_version_trigger_key (tenant, workflow, version, event id)
-      //     - the same business event delivered twice starts one run, not two. This is the dedupe that makes the
-      //       consumer safe to retry: the work queue may hand the same event over again after a crash or a lease
-      //       that ran out, and nothing in here is idempotent by accident. It is keyed on the event's own id, so it
-      //       holds however late the second delivery is.
-      //   workflow_run_one_active (tenant, workflow, entity) where state = 'waiting'
-      //     - one live run of a workflow per record: a second event about the same booking does not start a second
-      //       chase while the first is still waiting.
-      // Both are per TENANT, so another tenant's event with a copied id is its own business. The version is part of
-      // the first key on purpose: a re-published workflow is a new version with its own runs, so an event delivered
-      // again after a re-publish would start a run on the new version - the second index then refuses it while the
-      // first run is still waiting, which is the behaviour M6-05 wants (runs stay on their own version).
-      const ins = await sql<{ id: string }>`
-        insert into platform.workflow_run
-          (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
-           chain_depth, grace_pending, deadline, correlation_id, created_at, updated_at)
-        values (${wf.id}, ${wf.version}, ${ev.entity_type}, ${ev.entity_id}, ${ev.id}, ${ev.entity_version}, ${ev.origin}, ${ev.chain_depth},
-                ${grace > 0}, ${new Date(now.getTime() + (trigger?.expiry.dropAfterMs ?? DAY) + grace)},
-                ${ev.correlation_id}, ${now}, ${now})
-        on conflict do nothing
-        returning id`.execute(tx.db);
-      const runId = ins.rows[0]?.id;
-      if (runId) await armPrune(tx, ev.correlation_id, now);
-      if (!runId) continue; // one of the two indexes above refused it: nothing more to do, and nothing lost
+      const grace = graceOf(wf.definition, ev.origin, ev.type);
+      // M16-08a2: the event starts the run of the FIRST Setup only (`startSetup`, which also says what happens when one of
+      // the two uniqueness rules refuses it). That run, at its first pause or its end, starts the next Setup.
+      const started = await startSetup(
+        tx,
+        {
+          workflowId: wf.id,
+          version: wf.version,
+          definition: wf.definition,
+          triggerEvent: ev.type,
+          entityType: ev.entity_type,
+          entityId: ev.entity_id,
+          triggerEventId: ev.id,
+          triggerEntityVersion: ev.entity_version,
+          origin: ev.origin,
+          chainDepth: ev.chain_depth,
+          correlationId: ev.correlation_id,
+          createdAt: now,
+          grace,
+        },
+        first,
+        now,
+      );
+      if (!started) continue; // refused: nothing more to do, and nothing lost (see `startSetup`)
+      const runId = started.id;
       // M9-03 fast path: a run started by `booking.created` judges its trigger's own booking guards now, so a booking
       // cancelled or rebooked while its event waited in the queue ends the run at once and no wait is ever scheduled.
       // Only the built-in booking guards: a module guard may hold or act on failure, which only the timer does. Same
       // exit codes as the timer's guard check. A booking that cannot be found is not judged here: the run is made and
       // the timer fails it loudly at wake-up, as before, so the fast path never fails the event for every workflow.
+      // Judged once for the event, for all Setups: the pass ends with this run (M16-08a2).
       if (ev.type === 'booking.created') {
         const failed = await failedGuard(
           tx,
@@ -1254,19 +1290,214 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         });
         if (failed !== null) {
           await finish(tx, runId, 'exited', failed === 'not_rebooked' ? 'rebooked' : 'guard_failed');
+          if (started.next !== null) await endPass(tx, runId);
           deps.log?.info('automation.run_exited_at_start', { reason_code: failed, ref_id: wf.id });
           continue;
         }
       }
-      await enqueue(tx, registry, clock, {
-        kind: WORKFLOW_TIMER_KIND,
-        correlationId: ev.correlation_id,
-        refType: 'workflow_run',
-        refId: runId,
-        notBefore: new Date(now.getTime() + grace),
-        dedupeKey: `run:${runId}`,
-      });
+      await queueRun(tx, runId, ev.correlation_id, new Date(now.getTime() + grace));
     }
+  }
+
+  /** The grace hold of a sync-origin trigger (PADR-046): the workflow's own, and at least SYNC_CANCEL_GRACE_MS for a cancel. */
+  const graceOf = (definition: StoredDefinition, origin: string, triggerEvent: string): number =>
+    origin === 'sync'
+      ? Math.max(definition.syncGraceMs ?? 0, triggerEvent === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0)
+      : 0;
+
+  /** The timer of a run, once per run (its dedupe key). */
+  const queueRun = (tx: TenantTx, runId: string, correlationId: string, notBefore: Date) =>
+    enqueue(tx, registry, clock, {
+      kind: WORKFLOW_TIMER_KIND,
+      correlationId,
+      refType: 'workflow_run',
+      refId: runId,
+      notBefore,
+      dedupeKey: `run:${runId}`,
+    });
+
+  /** The pass of this run goes no further: no later Setup is started by it. */
+  const endPass = async (tx: TenantTx, runId: string): Promise<void> => {
+    await sql`update platform.workflow_run set next_setup_id = null
+              where id = ${runId} and next_setup_id is not null`.execute(tx.db);
+  };
+
+  /**
+   * Inserts the run of one Setup: the only insert of an ordinary run (M16-08a2). `startRuns` calls it for the first Setup of
+   * an event, `handOn` for the next one. The run carries its Setup's id and the id of the Setup after it, which it must
+   * start at its first pause or its end. A later Setup's run copies the event's facts from the run before it, also its
+   * start time: its deadline and every step's `drop_after` count from the event, so a held pass never sends late.
+   *
+   * Two unique indexes decide whether the run is made, and `on conflict do nothing` leans on both (isolation audit of M6,
+   * 2026-12-04, finding L2; both per Setup since 000084, an empty Setup id counting as `setup_1`):
+   *   workflow_run_start_once (tenant, workflow, version, event id, Setup)
+   *     - the same business event delivered twice starts one run of each Setup, not two. This is the dedupe that makes the
+   *       consumer safe to retry: the work queue may hand the same event over again after a crash or a lease that ran out.
+   *       It is keyed on the event's own id, so it holds however late the second delivery is.
+   *   workflow_run_one_active_setup (tenant, workflow, record, Setup) where state = 'waiting'
+   *     - one live run of a Setup per record: a second event about the same booking does not start a second chase while
+   *       the first is still waiting.
+   * Both are per TENANT. The version is part of the first key on purpose: a re-published workflow is a new version with its
+   * own runs, so an event delivered again after a re-publish would start a run on the new version - the second index then
+   * refuses it while the first run is still waiting, which is the behaviour M6-05 wants (runs stay on their own version).
+   *
+   * When one refuses, the run in the way decides (decided with amendment 2 to PADR-101):
+   *   - it has the same trigger event, whatever its version: the event came again, and the pass ends here;
+   *   - it still has to hand on: its own pass will look at the later Setups, on the record as it is then, so this ends here;
+   *   - it is another event's waiting run that has handed on already: this Setup is busy for the record, so the next one
+   *     is tried;
+   *   - it is gone by the time it is looked up: the same Setup is tried again (a few times, then it fails loudly).
+   * Answers the run made, with the Setup it must still start, or null when none was made.
+   */
+  async function startSetup(
+    tx: TenantTx,
+    p: {
+      workflowId: string;
+      version: number;
+      definition: StoredDefinition;
+      triggerEvent: string;
+      entityType: string;
+      entityId: string;
+      triggerEventId: string;
+      triggerEntityVersion: string | number;
+      origin: string;
+      chainDepth: number;
+      correlationId: string;
+      createdAt: Date;
+      grace: number;
+    },
+    setup: Setup<Step>,
+    now: Date,
+  ): Promise<{ id: string; next: string | null } | null> {
+    const expiry =
+      automation.triggers().find((t) => t.eventType === p.triggerEvent)?.expiry.dropAfterMs ?? DAY;
+    const deadline = new Date(p.createdAt.getTime() + expiry + p.grace);
+    let current: Setup<Step> | null = setup;
+    let tries = 0;
+    while (current !== null) {
+      const next = setupAfter<Step>(p.definition, current.id)?.id ?? null;
+      const ins = await sql<{ id: string }>`
+        insert into platform.workflow_run
+          (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
+           chain_depth, grace_pending, deadline, correlation_id, created_at, updated_at, setup_id, next_setup_id)
+        values (${p.workflowId}, ${p.version}, ${p.entityType}, ${p.entityId}, ${p.triggerEventId}, ${p.triggerEntityVersion},
+                ${p.origin}, ${p.chainDepth}, ${p.grace > 0}, ${deadline}, ${p.correlationId}, ${p.createdAt}, ${now},
+                ${current.id}, ${next})
+        on conflict do nothing
+        returning id`.execute(tx.db);
+      const id = ins.rows[0]?.id;
+      if (id) {
+        await armPrune(tx, p.correlationId, now);
+        return { id, next };
+      }
+      const occupant = (
+        await sql<{ trigger_event_id: string; next_setup_id: string | null }>`
+          select trigger_event_id, next_setup_id from platform.workflow_run
+           where workflow_id = ${p.workflowId} and coalesce(setup_id, 'setup_1') = ${current.id}
+             and (trigger_event_id = ${p.triggerEventId} or (entity_id = ${p.entityId} and state = 'waiting'))
+           order by (trigger_event_id = ${p.triggerEventId}) desc
+           limit 1`.execute(tx.db)
+      ).rows[0];
+      if (!occupant) {
+        tries++;
+        if (tries >= SETUP_START_TRIES) throw new Error('setup_start_conflict');
+        continue;
+      }
+      if (occupant.trigger_event_id === p.triggerEventId || occupant.next_setup_id !== null) return null;
+      current = setupAfter<Step>(p.definition, current.id);
+      tries = 0;
+    }
+    return null;
+  }
+
+  /**
+   * The definition a run is pinned to (M6-03): its version's row, or the live row while the run is on the live version.
+   * Null when nothing says any more what that version was.
+   */
+  const pinnedOf = async (
+    tx: TenantTx,
+    runId: string,
+  ): Promise<{ definition: StoredDefinition; trigger_event: string } | null> =>
+    (
+      await sql<{ definition: StoredDefinition; trigger_event: string }>`
+        select ${PINNED_DEFINITION} as definition,
+               (case when v.workflow_id is not null then v.trigger_event else w.trigger_event end) as trigger_event
+        ${PINNED_FROM}
+        where r.id = ${runId} and ${PINNED_OK}`.execute(tx.db)
+    ).rows[0] ?? null;
+
+  /**
+   * The later Setups of a run's pass do not start (M16-08a2): written on the run's history (the Setup's id and a code),
+   * logged, and staff are told the way a run blocked at its start is (`startBlocked`): once a day per automation and
+   * reason. Codes and ids only: never a Setup's title.
+   */
+  async function setupsNotStarted(
+    tx: TenantTx,
+    run: Pick<RunRow, 'id' | 'workflow_id' | 'correlation_id'>,
+    setupId: string,
+    reason: string,
+    now: Date,
+  ): Promise<void> {
+    await recordStep(tx, run.id, setupId, reason, now);
+    deps.log?.warn(SETUPS_NOT_STARTED, { reason_code: reason, ref_id: run.workflow_id });
+    await deps.notify?.(tx, {
+      code: SETUPS_NOT_STARTED,
+      workflowId: run.workflow_id,
+      runId: run.id,
+      correlationId: run.correlation_id,
+      key: `wf_setups_not_started:${run.workflow_id}:${reason}:${DAY_KEY(now)}`,
+      data: { reason },
+    });
+  }
+
+  /**
+   * The run hands its pass on (M16-08a2): it takes the Setup it must still start (once: the update answers it to one
+   * caller only) and starts that Setup's run in the same transaction, so a crash keeps both or neither. Called after a tick
+   * that reached a wait, a hold or an end, and on a last failed attempt (the timer handler).
+   */
+  async function handOn(tx: TenantTx, run: RunRow, now: Date): Promise<string | null> {
+    const taken = (
+      await sql<{ next: string }>`
+        update platform.workflow_run r set next_setup_id = null
+          from (select id, next_setup_id from platform.workflow_run
+                 where id = ${run.id} and next_setup_id is not null for update) prev
+         where r.id = prev.id
+        returning prev.next_setup_id as next`.execute(tx.db)
+    ).rows[0]?.next;
+    if (taken === undefined) return null;
+    const pinned = await pinnedOf(tx, run.id);
+    const setup = pinned ? setupOfRun<Step>(pinned.definition, taken) : null;
+    if (!pinned || !setup) {
+      // the version the run is pinned to is gone, or has no such Setup: nothing is guessed, and it is not silent
+      await setupsNotStarted(tx, run, taken, SETUP_NOT_FOUND, now);
+      return null;
+    }
+    const grace = graceOf(pinned.definition, run.origin, pinned.trigger_event);
+    const createdAt = new Date(run.created_at);
+    const started = await startSetup(
+      tx,
+      {
+        workflowId: run.workflow_id,
+        version: run.workflow_version,
+        definition: pinned.definition,
+        triggerEvent: pinned.trigger_event,
+        entityType: run.entity_type,
+        entityId: run.entity_id,
+        triggerEventId: run.trigger_event_id,
+        triggerEntityVersion: run.trigger_entity_version,
+        origin: run.origin,
+        chainDepth: run.chain_depth,
+        correlationId: run.correlation_id,
+        createdAt,
+        grace,
+      },
+      setup,
+      now,
+    );
+    if (!started) return null;
+    const holdEnds = new Date(createdAt.getTime() + grace);
+    await queueRun(tx, started.id, run.correlation_id, holdEnds > now ? holdEnds : now);
+    return started.id;
   }
 
   const eventKind: WorkKind = {
@@ -1303,6 +1534,597 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     },
   };
 
+  /**
+   * What one look at a run ends with. `done`: the work item is completed in the same transaction, by the one place after the
+   * tick. `passEnds`: the run stopped for a reason that is the whole pass's (the automation archived, a sync cancel
+   * rebooked within its grace hold): no later Setup is started.
+   */
+  type TickOutcome =
+    | { status: 'done'; passEnds?: true }
+    | { status: 'reschedule'; notBefore: Date }
+    | { status: 'dead'; errorCode: string };
+  const DONE: TickOutcome = { status: 'done' };
+  const PASS_ENDS: TickOutcome = { status: 'done', passEnds: true };
+
+  /**
+   * One look at a waiting run, its row locked by the caller: re-reads the workflow and the record, then walks the run's
+   * steps until it waits, is held, or ends. It never completes the work item itself: the one place after it does.
+   */
+  async function tick(tx: TenantTx, run: RunRow, now: Date): Promise<TickOutcome> {
+    if (run.state !== 'waiting') return DONE;
+    // The workflow's own id and status (a pause stops in-flight runs regardless of version — a
+    // workflow-level switch, PADR-051). The step itself runs on the version it was PINNED to at run
+    // creation (run.workflow_version), never the workflow's current live definition: a republish must
+    // not change what an in-flight run does (M6-03, the version-pinning criterion).
+    const wr = await sql<
+      WorkflowRow & { id: string } // the live row also carries this run's fallback (see below)
+    >`
+      select id, trigger_event, definition, allow_chained, status, version, created_at
+      from platform.workflow where id = ${run.workflow_id}`.execute(tx.db);
+    const wfRow = wr.rows[0];
+    if (!wfRow) return { status: 'dead' as const, errorCode: 'workflow_not_found' };
+    if (wfRow.status === 'paused') {
+      // HOLD, never exit (PADR-051 `05d` 83): the run stays `waiting` and this tick ends without rescheduling, so
+      // a held run is not a poll. `resumeWorkflow` wakes every waiting run of the workflow; each then re-reads
+      // its record, drops a step whose deadline passed meanwhile (logged on the run) and sleeps again if it is
+      // not due. Exiting here (the old behaviour) killed every scheduled reminder on any pause or breaker trip.
+      return DONE;
+    }
+    // M6-03 (isolation-auditor, 2026-11-28): archive is terminal (no un-archive), so an archived
+    // workflow's in-flight runs stop too, the same as paused — never left to keep sending. The full
+    // "cancel in-flight" option (a deliberate choice at pause/republish time) is M6-05.
+    if (wfRow.status === 'archived') {
+      await finish(tx, run.id, 'exited', 'workflow_archived');
+      return PASS_ENDS;
+    }
+    const vr = await sql<WorkflowVersionRow>`
+      select workflow_id, version, definition, trigger_event, allow_chained
+      from platform.workflow_version
+      where workflow_id = ${run.workflow_id} and version = ${run.workflow_version}`.execute(tx.db);
+    let pinned = vr.rows[0];
+    if (!pinned) {
+      // No workflow_version row for this run's pinned version. Two real causes, both legitimate, not
+      // corruption: (a) a workflow published before M6-03 (migrations run as crm_owner under FORCE RLS
+      // with no tenant context, so a migration-time backfill cannot see any rows to backfill — this is
+      // a genuine platform constraint, not an oversight: migration-reviewer, 2026-11-28); (b) a rolling
+      // deploy where an older copy's publishWorkflow (pre-M6-03) created a run with no version row. In
+      // both cases, if the run is still pinned to exactly the workflow's CURRENT live version, the live
+      // row IS that version's content (nothing has republished since), so it is correct, not a pinning
+      // violation, to run the step from it. Only a run pinned to an OLDER version than the live one,
+      // with no row to prove what that version was, is a genuine inconsistency — dead-letter only that.
+      if (run.workflow_version !== wfRow.version)
+        return { status: 'dead' as const, errorCode: 'workflow_version_not_found' };
+      pinned = {
+        workflow_id: wfRow.id,
+        version: wfRow.version,
+        definition: wfRow.definition,
+        trigger_event: wfRow.trigger_event,
+        allow_chained: wfRow.allow_chained,
+      };
+    }
+    const wf = { id: wfRow.id, status: wfRow.status, created_at: wfRow.created_at, ...pinned };
+    // M16-08a2: the run walks its own Setup (`runSetup`). One it cannot find takes no step and goes to the dead letters
+    // loudly: never a guess at "the first Setup".
+    const setup = runSetup(wf.definition, run.setup_id);
+    if (setup === null) return { status: 'dead' as const, errorCode: 'definition_not_runnable' };
+    const steps = setup.steps;
+    let anchor = run.anchor_value ? new Date(run.anchor_value) : null;
+
+    if (run.grace_pending) {
+      // PADR-046: the external system's cancel was held; a rebooking in the meantime means nobody cancelled
+      if ((await bookingOf(tx, run.entity_id)).rebooked) {
+        await finish(tx, run.id, 'exited', 'rebooked');
+        return PASS_ENDS; // nobody cancelled: no Setup of this event has anything to do
+      }
+      await sql`update platform.workflow_run set grace_pending = false where id = ${run.id}`.execute(tx.db);
+    }
+
+    // A condition, of a condition step or of a Setup, judged on the record as it is now (`05d` 90): true, false, or
+    // why it cannot be judged.
+    const judge = (step: ConditionStep): Promise<ConditionVerdict> =>
+      evaluateCondition(
+        tx,
+        step,
+        { entityType: run.entity_type, entityId: run.entity_id },
+        {
+          clock,
+          locationId: async () =>
+            run.entity_type === 'booking' ? (await bookingOf(tx, run.entity_id)).locationId : null,
+          contactTags: automation.contactTags(),
+          visits: automation.visits(),
+          // a booking run's people are the seats its trigger is about: a no-show or a cancellation run asks
+          // about the person whose seat moved, not only the ones still coming
+          seatStates:
+            automation.triggers().find((t) => t.eventType === wf.trigger_event)?.seatStates ??
+            SEAT_STATES_BOOKED,
+        },
+      );
+
+    // M16-08a2: a Setup's conditions are judged ONCE, in the first look at its run, after the grace hold and before its
+    // first step; never again (the Setup's own action may change the field). Every condition is judged: one that cannot
+    // be read blocks the Setup, also with `any`; not true ends the run as `setup_not_matched`. Either way the pass goes on
+    // to the next Setup. History lines carry the condition's id and a code, never a title.
+    if (setup.conditions.length > 0 && run.setup_checked_at === null) {
+      const verdicts: ConditionVerdict[] = [];
+      for (const c of setup.conditions)
+        verdicts.push(c.type === 'condition' ? await judge(c) : { blocked: UNREADABLE });
+      const result = judgeSetup(setup.mode, verdicts);
+      if (typeof result === 'object') {
+        const at = verdicts.findIndex((v) => typeof v === 'object');
+        await blockRun(tx, run, wf.id, setup.conditions[at]?.id ?? setup.id, result.blocked, 0, now);
+        return DONE;
+      }
+      for (const [k, c] of setup.conditions.entries())
+        await recordStep(tx, run.id, c.id, verdicts[k] === 'true' ? 'condition_true' : 'condition_false');
+      // judged: the time says so on the run, whether the Setup goes on or ends here
+      await sql`update platform.workflow_run set setup_checked_at = ${now} where id = ${run.id}`.execute(
+        tx.db,
+      );
+      if (result === 'no_match') {
+        await finish(tx, run.id, 'exited', SETUP_NOT_MATCHED);
+        return DONE;
+      }
+    }
+
+    // When the step in hand became due: the end of the wait before it, else the start of the run. A step's own
+    // `drop_after` counts from here, so a step held for hours (breaker, allowance, an open attention item) keeps
+    // its original window instead of getting a fresh one at every look.
+    // a sync-origin run waited out its grace hold first (PADR-046): the step's window starts when that ended
+    const graceMs =
+      run.origin === 'sync'
+        ? Math.max(
+            wf.definition.syncGraceMs ?? 0,
+            wf.trigger_event === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0,
+          )
+        : 0;
+    let dueAt = new Date(new Date(run.created_at).getTime() + graceMs);
+    // a run moved past an event wait (by its event, or by its timeout before a later step held it) resumes on the
+    // step after it: that step became due when the wait ended, not when the run started (M6-04d change 6)
+    const passedWait = run.step_index > 0 ? steps[run.step_index - 1] : undefined;
+    if (passedWait?.type === 'wait_event') {
+      const ended = await sql<{ created_at: Date }>`
+        select created_at from platform.workflow_run_step
+         where run_id = ${run.id} and step_id = ${passedWait.id}
+           and outcome_code in ('event_received', 'wait_timeout')
+         order by created_at limit 1`.execute(tx.db);
+      if (ended.rows[0]) dueAt = new Date(ended.rows[0].created_at);
+    }
+    for (let i = run.step_index; i < steps.length; i++) {
+      const step = steps[i] as Step;
+      if (step.type === 'wait_anchor') {
+        // an anchor with no value or one that cannot be read (a date field cleared, archived or unreadable; a
+        // visit nobody attended) blocks the run with its reason: never counted from now, never fired early
+        const at = await anchorOf(tx, run, step.anchor);
+        if (!(at instanceof Date)) {
+          await blockRun(tx, run, wf.id, step.id, at.blocked, i, now);
+          return DONE;
+        }
+        anchor = at;
+        const due = new Date(anchor.getTime() + step.offsetMs);
+        dueAt = due;
+        await sql`update platform.workflow_run set step_index = ${i}, anchor_value = ${anchor},
+                  deadline = ${deadlineFor(anchor, step.offsetMs, wf.trigger_event)}, updated_at = ${now}
+                  where id = ${run.id}`.execute(tx.db);
+        if (now < due) return { status: 'reschedule' as const, notBefore: due };
+        await recordStep(tx, run.id, step.id, 'wait_over');
+        continue;
+      }
+      if (step.type === 'wait' || step.type === 'wait_event') {
+        // The moment the run reached this wait is stored the first time and reused at every wake-up (the run is
+        // still on this step and the moment is set), so a retried, moved or extra timer never restarts the wait
+        // and an extra wake-up never pushes a timeout out.
+        const reached = run.step_index === i && run.anchor_value !== null;
+        const start = reached ? new Date(run.anchor_value as Date) : now;
+        const lengthMs = step.type === 'wait' ? step.durationMs : step.timeoutMs;
+        const end = new Date(start.getTime() + lengthMs);
+        const deadline = await waitDeadline(tx, run, steps, i, start, lengthMs, wf.trigger_event);
+        await sql`update platform.workflow_run set step_index = ${i}, anchor_value = ${start},
+                  deadline = ${deadline}, updated_at = ${now} where id = ${run.id}`.execute(tx.db);
+        // the line's database-made id is what an event is ordered against (see `wakeWaiters`)
+        if (step.type === 'wait_event' && !reached) await recordStep(tx, run.id, step.id, WAIT_STARTED);
+        dueAt = end;
+        if (now < end) return { status: 'reschedule' as const, notBefore: end };
+        if (step.type === 'wait') {
+          // the steps after it carry the wait's start in their execution key: the same on every wake-up
+          anchor = start;
+          await recordStep(tx, run.id, step.id, 'wait_over');
+          continue;
+        }
+        // Before giving up: an event that committed after the step was reached but has not been consumed yet
+        // (consumer lag; or an id made at insert, before a commit that landed around the step) is the event path,
+        // not a timeout (isolation review of M6-04d, finding 3). Same record, same origin and chain rule as the
+        // consumer; the window starts at the `wait_started` line. It is dated at the wait's start, the earliest it
+        // can have arrived, so a later step's own `drop_after` is never lengthened by the lag.
+        const pending = await sql<{ chain_depth: number }>`
+          select e.chain_depth from platform.business_event e
+           where e.entity_type = ${run.entity_type} and e.entity_id = ${run.entity_id} and e.type = ${step.event}
+             and exists (
+               select 1 from platform.workflow_run_step s
+                where s.run_id = ${run.id} and s.step_id = ${step.id} and s.outcome_code = ${WAIT_STARTED}
+                  and e.id > s.id
+                  -- and before the timeout ended, on the same (database) clock: an event committed after it is
+                  -- late, as the consumer would judge it, even when this timer runs late (re-review, medium 1)
+                  and uuid_extract_timestamp(e.id)
+                      < uuid_extract_timestamp(s.id) + ${step.timeoutMs}::bigint * interval '1 millisecond')
+             and (e.origin <> 'automation' or (${wf.allow_chained} and e.chain_depth <= ${MAX_CHAIN_DEPTH}))
+           order by e.id limit 1`.execute(tx.db);
+        const arrived = pending.rows[0];
+        if (arrived) {
+          await recordStep(tx, run.id, step.id, 'event_received', start);
+          run.chain_depth = Math.max(run.chain_depth, arrived.chain_depth);
+          await sql`update platform.workflow_run set step_index = ${i + 1}, anchor_value = null,
+                    chain_depth = ${run.chain_depth}, updated_at = ${now} where id = ${run.id}`.execute(
+            tx.db,
+          );
+          anchor = null;
+          dueAt = start;
+          continue;
+        }
+        // the event did not come in time (it would have moved the run past this step under the same row lock)
+        await recordStep(tx, run.id, step.id, 'wait_timeout', end);
+        if (step.onTimeout === 'exit') {
+          await finish(tx, run.id, 'exited', 'wait_timeout');
+          return DONE;
+        }
+        // passed in this transaction: a late event finds the run on the next step and changes nothing
+        await sql`update platform.workflow_run set step_index = ${i + 1}, anchor_value = null, updated_at = ${now}
+                  where id = ${run.id}`.execute(tx.db);
+        anchor = null; // the same key the steps after it get when the run resumes on them
+        continue;
+      }
+      if (step.type === 'condition') {
+        // A condition lets the run go on only while it is true. It never sends: a false one ends the run
+        // (`condition_false`), and one that cannot be evaluated BLOCKS it: state `blocked` with the reason code
+        // (`blocked_*`), the same as a chain stopped at its depth. Fail closed, audited, logged, never read as
+        // empty (`05d` 90).
+        const verdict = await judge(step);
+        if (verdict === 'true') {
+          await recordStep(tx, run.id, step.id, 'condition_true');
+          continue;
+        }
+        if (verdict === 'false') {
+          await recordStep(tx, run.id, step.id, 'condition_false');
+          await finish(tx, run.id, 'exited', 'condition_false');
+          return DONE;
+        }
+        await blockRun(tx, run, wf.id, step.id, verdict.blocked, i, now);
+        return DONE;
+      }
+      // a visit moved earlier while the run waited (or held this step) is followed before the deadline is read
+      if (run.entity_type === 'booking') await capToAnchor(tx, run, steps, i);
+      const runDeadline = (
+        await sql<{ deadline: Date | null }>`
+        select deadline from platform.workflow_run where id = ${run.id}`.execute(tx.db)
+      ).rows[0]?.deadline;
+      // the step's own window can only shorten the run's deadline (A4 (d))
+      const ownEnd = step.dropAfterMs !== undefined ? new Date(dueAt.getTime() + step.dropAfterMs) : null;
+      const deadline =
+        runDeadline && ownEnd
+          ? new Date(Math.min(new Date(runDeadline).getTime(), ownEnd.getTime()))
+          : runDeadline
+            ? new Date(runDeadline)
+            : ownEnd;
+      // A run that was holding for a merge and reaches its deadline (also when the worker came back late) is
+      // blocked with a notice, never dropped silently.
+      const mergeBlock = async () => {
+        await recordStep(tx, run.id, step.id, MERGE_BLOCKED);
+        await finish(tx, run.id, 'blocked', MERGE_BLOCKED);
+        deps.log?.warn('automation.run_blocked', { reason_code: MERGE_BLOCKED, ref_id: wf.id, count: i });
+        await deps.notify?.(tx, {
+          code: 'automation.run_blocked',
+          workflowId: wf.id,
+          runId: run.id,
+          correlationId: run.correlation_id,
+          // one notice per run: each held run is about its own Contact
+          key: `wf_run_blocked:${run.id}:${MERGE_BLOCKED}`,
+          data: { reason: MERGE_BLOCKED },
+        });
+        return DONE;
+      };
+      if (deadline && now >= deadline) {
+        const heldForMerge = await sql`
+          select 1 from platform.workflow_run_step
+           where run_id = ${run.id} and step_id = ${step.id} and outcome_code = 'held_merge'`.execute(tx.db);
+        if (heldForMerge.rows.length > 0) return mergeBlock();
+        await recordStep(tx, run.id, step.id, 'expired');
+        await finish(tx, run.id, 'dropped', 'expired');
+        return DONE;
+      }
+      const guardStep: GuardStep = { action: step.action, params: step.params ?? {} };
+      const failed = await failedGuard(
+        tx,
+        { type: run.entity_type, id: run.entity_id },
+        guardsOf(wf.trigger_event, step.guards),
+        guardStep,
+      );
+      // An open merge proposal is not the end of the matter: it is resolved in days, and a run it ended would
+      // silently lose the staff Task its workflow exists for. The run waits and looks again, like an attention
+      // hold, until its deadline; still merging at the last look, it is blocked and staff get one notice.
+      // Only an open proposal is worth waiting for: a Contact already merged away (or otherwise gone) is final,
+      // and the run exits at once (the module's read-only `waitFor` answers which of the two it is).
+      if (
+        failed === MERGE_GUARD &&
+        (await automation.guard(MERGE_GUARD)?.waitFor?.(tx, { type: run.entity_type, id: run.entity_id }))
+      ) {
+        const next = new Date(now.getTime() + HELD_RECHECK_MS);
+        if (!deadline || next < deadline) {
+          await recordStep(tx, run.id, step.id, 'held_merge');
+          return { status: 'reschedule' as const, notBefore: next };
+        }
+        return mergeBlock();
+      }
+      if (failed !== null) {
+        const mod = GUARDS.includes(failed) ? undefined : automation.guard(failed);
+        const code = failed === 'not_rebooked' ? 'rebooked' : (mod?.failCode ?? 'guard_failed');
+        await mod?.onFail?.(tx, {
+          entity: { type: run.entity_type, id: run.entity_id },
+          step: guardStep,
+          key: `${run.id}|${step.id}|${anchor ? ISO(anchor) : '-'}`,
+          run: { id: run.id, workflowId: wf.id, correlationId: run.correlation_id },
+        });
+        await recordStep(tx, run.id, step.id, code);
+        // A message guard (one that judges only some actions) on a step that is NOT transactional skips that step
+        // and the run goes on, exactly as the action itself skips a marketing message nobody consented to: a
+        // missing marketing consent must not cost the patient every later reminder of the same run.
+        const transactionalStep = automation
+          .actions()
+          .filter((a) => a.kind === step.action)
+          .some((a) =>
+            typeof a.transactional === 'function'
+              ? a.transactional(step.params ?? {})
+              : a.transactional === true,
+          );
+        if (mod?.actions !== undefined && !transactionalStep) {
+          deps.log?.info('automation.step_skipped', { reason_code: code, ref_id: wf.id });
+          continue;
+        }
+        await finish(tx, run.id, 'exited', code);
+        return DONE;
+      }
+      // PADR-046 (absence handling): while an open "missing" or "needs attention" item holds a booking that came from
+      // an external system, a MESSAGE step waits (the appointment may be gone in Unite, and the patient must not be
+      // reminded of a visit nobody has confirmed). The run keeps its deadline: if nobody looks in time it expires.
+      if (
+        run.entity_type === 'booking' &&
+        step.type === 'action' &&
+        (step.action.startsWith('send_') || (step.guards ?? []).includes('missing_in_external'))
+      ) {
+        if (await attentionHeld(tx, run.entity_id)) {
+          await recordStep(tx, run.id, step.id, 'held_attention');
+          return { status: 'reschedule' as const, notBefore: new Date(now.getTime() + HELD_RECHECK_MS) };
+        }
+      }
+      const key = `${run.id}|${step.id}|${anchor ? ISO(anchor) : '-'}`;
+      const seen = await sql`select 1 from platform.workflow_action_log where execution_key = ${key}`.execute(
+        tx.db,
+      );
+      if (seen.rows.length === 0) {
+        const kindDefs = automation.actions().filter((a) => a.kind === step.action);
+        // Patient safety first: a kind with ANY transactional action registered is never held, so a reminder cannot
+        // be held (and then expire unsent) because a marketing action shares its kind. The send action (M6-10)
+        // decides per template category; until then the budget still counts these, it just never stops them.
+        const transactional = kindDefs.some((a) =>
+          typeof a.transactional === 'function'
+            ? a.transactional(step.params ?? {})
+            : a.transactional === true,
+        );
+        // PADR-098: while the tenant is suspended only transactional steps run (a reminder, a confirmation); any
+        // other step is skipped with `tenant_suspended`, like a message guard on a non-transactional step, and the
+        // run goes on to its next step (the send path re-checks the effective category itself). Checked BEFORE the
+        // circuit breaker, so a skipped step never counts towards, trips or warns about it.
+        if (!transactional && (await tenantStandingIn(tx)).suspended) {
+          await recordStep(tx, run.id, step.id, 'tenant_suspended');
+          deps.log?.info('automation.step_skipped', { reason_code: 'tenant_suspended', ref_id: wf.id });
+          continue;
+        }
+        const used = await sql<{ n: number }>`
+          select count(*)::int as n from platform.workflow_action_log
+          where workflow_id = ${wf.id} and created_at > ${new Date(now.getTime() - HOUR)}`.execute(tx.db);
+        const limit = await limitFor(tx, wf, now);
+        if ((used.rows[0]?.n ?? 0) >= limit) {
+          // Several runs can see the trip at once (the limit is soft): only the one that pauses it reports it.
+          const paused = await sql<{ id: string }>`
+            update platform.workflow set status = 'paused', pause_reason = 'circuit_breaker'
+            where id = ${wf.id} and status = 'active' returning id`.execute(tx.db);
+          if (paused.rows[0]) {
+            await audit(tx, {
+              actorType: 'automation',
+              actorId: wf.id,
+              action: 'workflow.breaker_tripped',
+              entityType: 'workflow',
+              entityId: wf.id,
+              correlationId: run.correlation_id,
+              data: { limit, used: used.rows[0]?.n ?? 0 },
+            });
+            deps.log?.warn('automation.breaker_tripped', {
+              reason_code: 'circuit_breaker',
+              ref_id: wf.id,
+              count: used.rows[0]?.n ?? 0,
+            });
+            // the tenant admin and platform operations are told the workflow is paused (`05e` §12.1 point 1)
+            await deps.notify?.(tx, {
+              code: 'automation.breaker_tripped',
+              workflowId: wf.id,
+              runId: run.id,
+              correlationId: run.correlation_id,
+              // one notice per trip: only the run that paused the workflow gets here, and a replay of that
+              // same step finds the Task already made
+              key: `wf_breaker_trip:${wf.id}:${ISO(now)}`,
+              data: { limit, used: used.rows[0]?.n ?? 0 },
+            });
+          }
+          // HOLD this run too (M6-05): it stays `waiting`, exactly like the runs the pause finds. Exiting it here
+          // lost its reminder for good; resume wakes it, it re-reads its record and goes if still valid in time.
+          await recordStep(tx, run.id, step.id, 'held_breaker');
+          return DONE;
+        }
+        // The SOFT limit (`05e` §12.1 point 1, M6-07): the action goes through, and the tenant admin and
+        // platform operations are told BEFORE the hard cap pauses the workflow. The hourly count is a rolling
+        // window and stays above the threshold once crossed, so `soft_warned_at` makes this once an hour
+        // instead of once per action.
+        const soft = Math.floor(limit * breaker.softFraction);
+        if (soft > 0 && (used.rows[0]?.n ?? 0) >= soft) {
+          const warned = await sql<{ id: string }>`
+            update platform.workflow set soft_warned_at = ${now}
+            where id = ${wf.id}
+              and (soft_warned_at is null or soft_warned_at <= ${new Date(now.getTime() - HOUR)})
+            returning id`.execute(tx.db);
+          if (warned.rows[0]) {
+            await audit(tx, {
+              actorType: 'automation',
+              actorId: wf.id,
+              action: 'workflow.breaker_warning',
+              entityType: 'workflow',
+              entityId: wf.id,
+              correlationId: run.correlation_id,
+              data: { limit, soft, used: used.rows[0]?.n ?? 0 },
+            });
+            deps.log?.warn('automation.breaker_soft_limit', {
+              reason_code: 'circuit_breaker_soft',
+              ref_id: wf.id,
+              count: used.rows[0]?.n ?? 0,
+            });
+            await deps.notify?.(tx, {
+              code: 'automation.breaker_soft_limit',
+              workflowId: wf.id,
+              runId: run.id,
+              correlationId: run.correlation_id,
+              // at most one notice an hour, like the warning itself
+              key: `wf_breaker_soft:${wf.id}:${ISO(new Date(Math.floor(now.getTime() / HOUR) * HOUR))}`,
+              data: { limit, soft, used: used.rows[0]?.n ?? 0 },
+            });
+          }
+        }
+        // The plan allowance (PADR-022, M6-09). A transactional action (a reminder or a confirmation) is never
+        // refused. Any other waits once the month's budget is used up AND its 7-day grace is over: the run keeps
+        // its deadline, so it goes when the allowance returns (a new month, a bigger plan) before it expires, and
+        // is dropped as `expired` when it does not. Held, never failed and never lost.
+        const plan = await planFor(tx);
+        const allowance = await checkAutomationAllowance(tx, plan, now, transactional);
+        if (!allowance.ok) {
+          // logged once per held step (the history line is written once), not at every hourly look
+          if (await recordStep(tx, run.id, step.id, 'held_allowance'))
+            deps.log?.warn('automation.allowance_held', {
+              reason_code: 'allowance_exhausted',
+              ref_id: wf.id,
+              count: allowance.used,
+            });
+          return {
+            status: 'reschedule' as const,
+            notBefore: new Date(now.getTime() + ALLOWANCE_RECHECK_MS),
+          };
+        }
+        // the owning module's implementation of the kind, else the engine's executor (B2). A pool-a action (an
+        // external effect, A4 (g)) has NO fallback: with no implementation it would run inline here, in pool b, which
+        // is exactly what its declaration forbids, so it fails loudly instead.
+        const poolA = kindDefs.some((a) => a.pool === 'a');
+        const impl = automation.actionImpl(step.action);
+        if (poolA && !impl) throw new Error(`action ${step.action} runs in pool a and has no implementation`);
+        const act = impl ?? deps.executor;
+        // what the work in pool a may wait: the step's own deadline, and never longer than the action's own expiry
+        // counted from now (a step with no wait before it would otherwise inherit the trigger's window, weeks)
+        const actionEnd = new Date(
+          now.getTime() + Math.min(...kindDefs.map((a) => a.expiry.dropAfterMs), 365 * DAY),
+        );
+        const handOffBy = deadline && deadline < actionEnd ? deadline : actionEnd;
+        const outcome = await act(tx, {
+          key,
+          stepId: step.id,
+          dropAfter: poolA ? handOffBy : deadline,
+          action: step.action,
+          params: step.params ?? {},
+          run: {
+            id: run.id,
+            workflowId: wf.id,
+            entityType: run.entity_type,
+            entityId: run.entity_id,
+            chainDepth: run.chain_depth,
+            correlationId: run.correlation_id,
+          },
+          // What an action actually publishes is NOT checked against its declared `emits` here (independent
+          // review, 2026-12-03). The declaration is a publish-time promise used by the cycle check; at run time
+          // the chain-depth limit (3) and the breaker are what bound a chain, so an action that emitted an
+          // undeclared event could lengthen a chain but never run away. Enforcing it here would also break the
+          // A4 fixture, whose event comes from the step's own parameter.
+          emit: (etx, e) =>
+            bus.emit(etx, {
+              type: e.type,
+              origin: 'automation',
+              entityType: e.entityType,
+              entityId: e.entityId,
+              entityVersion: e.entityVersion,
+              correlationId: run.correlation_id,
+              causationId: run.trigger_event_id,
+              chainDepth: run.chain_depth + 1,
+            }),
+        });
+        // the step did not act (a template that cannot be used, a consent that is missing): the run ends with the
+        // action's code; nothing is logged as done and nothing counts against the allowance
+        if (typeof outcome === 'object' && outcome !== null) {
+          const skipped = 'skipped' in outcome;
+          const code = skipped ? outcome.skipped : outcome.stopped;
+          // run history and logs take codes only: an action that returns anything else is a bug, never free text
+          if (!CODE.test(code)) throw new Error(`action ${step.action} returned a result that is not a code`);
+          await recordStep(tx, run.id, step.id, code);
+          deps.log?.info(skipped ? 'automation.step_skipped' : 'automation.step_stopped', {
+            reason_code: code,
+            ref_id: wf.id,
+          });
+          if (skipped) continue; // the run goes on to its next step
+          await finish(tx, run.id, 'exited', code);
+          return DONE;
+        }
+        await sql`insert into platform.workflow_action_log
+                  (workflow_id, run_id, step_id, action, execution_key, created_at)
+                  values (${wf.id}, ${run.id}, ${step.id}, ${step.action}, ${key}, ${now})`.execute(tx.db);
+        if (poolA && outcome !== 'handed_off')
+          throw new Error(`action ${step.action} runs in pool a and must hand its effect off`);
+        // a pool-a action only QUEUED its effect (it may still be dropped or end unknown there): the line says so,
+        // so run history never claims a message went out
+        await recordStep(tx, run.id, step.id, outcome === 'handed_off' ? 'handed_off' : 'done');
+        // counted in the action's own transaction; each warning level is raised once a month, by the action
+        // that crosses it. The notice now reaches people too (M6-07 wired `notify` to the admin-alert Task),
+        // which closes M6-09's open half: it was an audit row and a log line nobody sees.
+        const crossed = await recordAutomationAction(tx, plan, now);
+        if (crossed !== null) {
+          await audit(tx, {
+            actorType: 'automation',
+            actorId: wf.id,
+            action: 'usage.allowance_warning',
+            entityType: 'workflow',
+            entityId: wf.id,
+            correlationId: run.correlation_id,
+            data: { limit: 'automation_actions_month', level: crossed },
+          });
+          deps.log?.warn('automation.allowance_warning', {
+            reason_code: `level_${crossed}`,
+            ref_id: wf.id,
+          });
+          await deps.notify?.(tx, {
+            code: 'automation.allowance_warning',
+            workflowId: wf.id,
+            runId: run.id,
+            correlationId: run.correlation_id,
+            // one notice per level per month: the same guard the audit row has
+            key: `usage_allowance:${AUTOMATION_ACTIONS}:${periodOf(now)}:${crossed}`,
+            data: { limit: AUTOMATION_ACTIONS, level: crossed },
+          });
+          // M11-04: and by e-mail, through the outbox work item queued in this transaction
+          await deps.usageCrossed?.(tx, {
+            limit: AUTOMATION_ACTIONS,
+            level: crossed,
+            period: periodOf(now),
+            correlationId: run.correlation_id,
+          });
+        }
+      } else {
+        await recordStep(tx, run.id, step.id, 'already_done');
+      }
+    }
+    await finish(tx, run.id, 'completed', null);
+    return DONE;
+  }
+
   // ---- timer: one work item per run, re-reads the record at wake-up ---------------------------------------------------
   const timerKind: WorkKind = {
     name: WORKFLOW_TIMER_KIND,
@@ -1318,571 +2140,100 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     timeoutMs: 20_000,
     deadLetterOwner: 'clinic_needs_attention',
     handler: async (ctx) => {
-      const d = await ctx.details();
-      if (d.refType !== 'workflow_run' || !d.refId) return { status: 'dead', errorCode: 'bad_work_item' };
-      const runId = d.refId;
-      return ctx.inTenant(async (tx) => {
-        const now = clock.now();
-        const rr =
-          await sql<RunRow>`select * from platform.workflow_run where id = ${runId} for update`.execute(
-            tx.db,
-          );
-        const run = rr.rows[0];
-        if (!run) return { status: 'dead' as const, errorCode: 'run_not_found' };
-        const done = async () => {
-          await ctx.completeIn(tx);
-          return { status: 'done' as const };
-        };
-        if (run.state !== 'waiting') return done();
-        // The workflow's own id and status (a pause stops in-flight runs regardless of version — a
-        // workflow-level switch, PADR-051). The step itself runs on the version it was PINNED to at run
-        // creation (run.workflow_version), never the workflow's current live definition: a republish must
-        // not change what an in-flight run does (M6-03, the version-pinning criterion).
-        const wr = await sql<
-          WorkflowRow & { id: string } // the live row also carries this run's fallback (see below)
-        >`
-          select id, trigger_event, definition, allow_chained, status, version, created_at
-          from platform.workflow where id = ${run.workflow_id}`.execute(tx.db);
-        const wfRow = wr.rows[0];
-        if (!wfRow) return { status: 'dead' as const, errorCode: 'workflow_not_found' };
-        if (wfRow.status === 'paused') {
-          // HOLD, never exit (PADR-051 `05d` 83): the run stays `waiting` and this tick ends without rescheduling, so
-          // a held run is not a poll. `resumeWorkflow` wakes every waiting run of the workflow; each then re-reads
-          // its record, drops a step whose deadline passed meanwhile (logged on the run) and sleeps again if it is
-          // not due. Exiting here (the old behaviour) killed every scheduled reminder on any pause or breaker trip.
-          return done();
-        }
-        // M6-03 (isolation-auditor, 2026-11-28): archive is terminal (no un-archive), so an archived
-        // workflow's in-flight runs stop too, the same as paused — never left to keep sending. The full
-        // "cancel in-flight" option (a deliberate choice at pause/republish time) is M6-05.
-        if (wfRow.status === 'archived') {
-          await finish(tx, run.id, 'exited', 'workflow_archived');
-          return done();
-        }
-        const vr = await sql<WorkflowVersionRow>`
-          select workflow_id, version, definition, trigger_event, allow_chained
-          from platform.workflow_version
-          where workflow_id = ${run.workflow_id} and version = ${run.workflow_version}`.execute(tx.db);
-        let pinned = vr.rows[0];
-        if (!pinned) {
-          // No workflow_version row for this run's pinned version. Two real causes, both legitimate, not
-          // corruption: (a) a workflow published before M6-03 (migrations run as crm_owner under FORCE RLS
-          // with no tenant context, so a migration-time backfill cannot see any rows to backfill — this is
-          // a genuine platform constraint, not an oversight: migration-reviewer, 2026-11-28); (b) a rolling
-          // deploy where an older copy's publishWorkflow (pre-M6-03) created a run with no version row. In
-          // both cases, if the run is still pinned to exactly the workflow's CURRENT live version, the live
-          // row IS that version's content (nothing has republished since), so it is correct, not a pinning
-          // violation, to run the step from it. Only a run pinned to an OLDER version than the live one,
-          // with no row to prove what that version was, is a genuine inconsistency — dead-letter only that.
-          if (run.workflow_version !== wfRow.version)
-            return { status: 'dead' as const, errorCode: 'workflow_version_not_found' };
-          pinned = {
-            workflow_id: wfRow.id,
-            version: wfRow.version,
-            definition: wfRow.definition,
-            trigger_event: wfRow.trigger_event,
-            allow_chained: wfRow.allow_chained,
-          };
-        }
-        const wf = { id: wfRow.id, status: wfRow.status, created_at: wfRow.created_at, ...pinned };
-        // one Setup without conditions until M16-08a2 (setups.ts). A run of a definition that needs Setups is never
-        // started (`startRuns`); should one exist all the same, it takes no step and goes to the dead letters loudly.
-        const steps = stepsOfOnlySetup<Step>(wf.definition);
-        if (steps === null) return { status: 'dead' as const, errorCode: 'definition_not_runnable' };
-        let anchor = run.anchor_value ? new Date(run.anchor_value) : null;
-
-        if (run.grace_pending) {
-          // PADR-046: the external system's cancel was held; a rebooking in the meantime means nobody cancelled
-          if ((await bookingOf(tx, run.entity_id)).rebooked) {
-            await finish(tx, run.id, 'exited', 'rebooked');
-            return done();
-          }
-          await sql`update platform.workflow_run set grace_pending = false where id = ${run.id}`.execute(
-            tx.db,
-          );
-        }
-
-        // When the step in hand became due: the end of the wait before it, else the start of the run. A step's own
-        // `drop_after` counts from here, so a step held for hours (breaker, allowance, an open attention item) keeps
-        // its original window instead of getting a fresh one at every look.
-        // a sync-origin run waited out its grace hold first (PADR-046): the step's window starts when that ended
-        const graceMs =
-          run.origin === 'sync'
-            ? Math.max(
-                wf.definition.syncGraceMs ?? 0,
-                wf.trigger_event === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0,
-              )
-            : 0;
-        let dueAt = new Date(new Date(run.created_at).getTime() + graceMs);
-        // a run moved past an event wait (by its event, or by its timeout before a later step held it) resumes on the
-        // step after it: that step became due when the wait ended, not when the run started (M6-04d change 6)
-        const passedWait = run.step_index > 0 ? steps[run.step_index - 1] : undefined;
-        if (passedWait?.type === 'wait_event') {
-          const ended = await sql<{ created_at: Date }>`
-            select created_at from platform.workflow_run_step
-             where run_id = ${run.id} and step_id = ${passedWait.id}
-               and outcome_code in ('event_received', 'wait_timeout')
-             order by created_at limit 1`.execute(tx.db);
-          if (ended.rows[0]) dueAt = new Date(ended.rows[0].created_at);
-        }
-        for (let i = run.step_index; i < steps.length; i++) {
-          const step = steps[i] as Step;
-          if (step.type === 'wait_anchor') {
-            // an anchor with no value or one that cannot be read (a date field cleared, archived or unreadable; a
-            // visit nobody attended) blocks the run with its reason: never counted from now, never fired early
-            const at = await anchorOf(tx, run, step.anchor);
-            if (!(at instanceof Date)) {
-              await blockRun(tx, run, wf.id, step.id, at.blocked, i, now);
-              return done();
-            }
-            anchor = at;
-            const due = new Date(anchor.getTime() + step.offsetMs);
-            dueAt = due;
-            await sql`update platform.workflow_run set step_index = ${i}, anchor_value = ${anchor},
-                      deadline = ${deadlineFor(anchor, step.offsetMs, wf.trigger_event)}, updated_at = ${now}
-                      where id = ${run.id}`.execute(tx.db);
-            if (now < due) return { status: 'reschedule' as const, notBefore: due };
-            await recordStep(tx, run.id, step.id, 'wait_over');
-            continue;
-          }
-          if (step.type === 'wait' || step.type === 'wait_event') {
-            // The moment the run reached this wait is stored the first time and reused at every wake-up (the run is
-            // still on this step and the moment is set), so a retried, moved or extra timer never restarts the wait
-            // and an extra wake-up never pushes a timeout out.
-            const reached = run.step_index === i && run.anchor_value !== null;
-            const start = reached ? new Date(run.anchor_value as Date) : now;
-            const lengthMs = step.type === 'wait' ? step.durationMs : step.timeoutMs;
-            const end = new Date(start.getTime() + lengthMs);
-            const deadline = await waitDeadline(tx, run, steps, i, start, lengthMs, wf.trigger_event);
-            await sql`update platform.workflow_run set step_index = ${i}, anchor_value = ${start},
-                      deadline = ${deadline}, updated_at = ${now} where id = ${run.id}`.execute(tx.db);
-            // the line's database-made id is what an event is ordered against (see `wakeWaiters`)
-            if (step.type === 'wait_event' && !reached) await recordStep(tx, run.id, step.id, WAIT_STARTED);
-            dueAt = end;
-            if (now < end) return { status: 'reschedule' as const, notBefore: end };
-            if (step.type === 'wait') {
-              // the steps after it carry the wait's start in their execution key: the same on every wake-up
-              anchor = start;
-              await recordStep(tx, run.id, step.id, 'wait_over');
-              continue;
-            }
-            // Before giving up: an event that committed after the step was reached but has not been consumed yet
-            // (consumer lag; or an id made at insert, before a commit that landed around the step) is the event path,
-            // not a timeout (isolation review of M6-04d, finding 3). Same record, same origin and chain rule as the
-            // consumer; the window starts at the `wait_started` line. It is dated at the wait's start, the earliest it
-            // can have arrived, so a later step's own `drop_after` is never lengthened by the lag.
-            const pending = await sql<{ chain_depth: number }>`
-              select e.chain_depth from platform.business_event e
-               where e.entity_type = ${run.entity_type} and e.entity_id = ${run.entity_id} and e.type = ${step.event}
-                 and exists (
-                   select 1 from platform.workflow_run_step s
-                    where s.run_id = ${run.id} and s.step_id = ${step.id} and s.outcome_code = ${WAIT_STARTED}
-                      and e.id > s.id
-                      -- and before the timeout ended, on the same (database) clock: an event committed after it is
-                      -- late, as the consumer would judge it, even when this timer runs late (re-review, medium 1)
-                      and uuid_extract_timestamp(e.id)
-                          < uuid_extract_timestamp(s.id) + ${step.timeoutMs}::bigint * interval '1 millisecond')
-                 and (e.origin <> 'automation' or (${wf.allow_chained} and e.chain_depth <= ${MAX_CHAIN_DEPTH}))
-               order by e.id limit 1`.execute(tx.db);
-            const arrived = pending.rows[0];
-            if (arrived) {
-              await recordStep(tx, run.id, step.id, 'event_received', start);
-              run.chain_depth = Math.max(run.chain_depth, arrived.chain_depth);
-              await sql`update platform.workflow_run set step_index = ${i + 1}, anchor_value = null,
-                        chain_depth = ${run.chain_depth}, updated_at = ${now} where id = ${run.id}`.execute(
-                tx.db,
-              );
-              anchor = null;
-              dueAt = start;
-              continue;
-            }
-            // the event did not come in time (it would have moved the run past this step under the same row lock)
-            await recordStep(tx, run.id, step.id, 'wait_timeout', end);
-            if (step.onTimeout === 'exit') {
-              await finish(tx, run.id, 'exited', 'wait_timeout');
-              return done();
-            }
-            // passed in this transaction: a late event finds the run on the next step and changes nothing
-            await sql`update platform.workflow_run set step_index = ${i + 1}, anchor_value = null, updated_at = ${now}
-                      where id = ${run.id}`.execute(tx.db);
-            anchor = null; // the same key the steps after it get when the run resumes on them
-            continue;
-          }
-          if (step.type === 'condition') {
-            // A condition lets the run go on only while it is true. It never sends: a false one ends the run
-            // (`condition_false`), and one that cannot be evaluated BLOCKS it: state `blocked` with the reason code
-            // (`blocked_*`), the same as a chain stopped at its depth. Fail closed, audited, logged, never read as
-            // empty (`05d` 90).
-            const verdict = await evaluateCondition(
-              tx,
-              step,
-              { entityType: run.entity_type, entityId: run.entity_id },
-              {
-                clock,
-                locationId: async () =>
-                  run.entity_type === 'booking' ? (await bookingOf(tx, run.entity_id)).locationId : null,
-                contactTags: automation.contactTags(),
-                visits: automation.visits(),
-                // a booking run's people are the seats its trigger is about: a no-show or a cancellation run asks
-                // about the person whose seat moved, not only the ones still coming
-                seatStates:
-                  automation.triggers().find((t) => t.eventType === wf.trigger_event)?.seatStates ??
-                  SEAT_STATES_BOOKED,
-              },
-            );
-            if (verdict === 'true') {
-              await recordStep(tx, run.id, step.id, 'condition_true');
-              continue;
-            }
-            if (verdict === 'false') {
-              await recordStep(tx, run.id, step.id, 'condition_false');
-              await finish(tx, run.id, 'exited', 'condition_false');
-              return done();
-            }
-            await blockRun(tx, run, wf.id, step.id, verdict.blocked, i, now);
-            return done();
-          }
-          // a visit moved earlier while the run waited (or held this step) is followed before the deadline is read
-          if (run.entity_type === 'booking') await capToAnchor(tx, run, steps, i);
-          const runDeadline = (
-            await sql<{ deadline: Date | null }>`
-            select deadline from platform.workflow_run where id = ${run.id}`.execute(tx.db)
-          ).rows[0]?.deadline;
-          // the step's own window can only shorten the run's deadline (A4 (d))
-          const ownEnd = step.dropAfterMs !== undefined ? new Date(dueAt.getTime() + step.dropAfterMs) : null;
-          const deadline =
-            runDeadline && ownEnd
-              ? new Date(Math.min(new Date(runDeadline).getTime(), ownEnd.getTime()))
-              : runDeadline
-                ? new Date(runDeadline)
-                : ownEnd;
-          // A run that was holding for a merge and reaches its deadline (also when the worker came back late) is
-          // blocked with a notice, never dropped silently.
-          const mergeBlock = async () => {
-            await recordStep(tx, run.id, step.id, MERGE_BLOCKED);
-            await finish(tx, run.id, 'blocked', MERGE_BLOCKED);
-            deps.log?.warn('automation.run_blocked', { reason_code: MERGE_BLOCKED, ref_id: wf.id, count: i });
-            await deps.notify?.(tx, {
-              code: 'automation.run_blocked',
-              workflowId: wf.id,
-              runId: run.id,
-              correlationId: run.correlation_id,
-              // one notice per run: each held run is about its own Contact
-              key: `wf_run_blocked:${run.id}:${MERGE_BLOCKED}`,
-              data: { reason: MERGE_BLOCKED },
-            });
-            return done();
-          };
-          if (deadline && now >= deadline) {
-            const heldForMerge = await sql`
-              select 1 from platform.workflow_run_step
-               where run_id = ${run.id} and step_id = ${step.id} and outcome_code = 'held_merge'`.execute(
+      try {
+        const d = await ctx.details();
+        if (d.refType !== 'workflow_run' || !d.refId) return { status: 'dead', errorCode: 'bad_work_item' };
+        const runId = d.refId;
+        return await ctx.inTenant(async (tx) => {
+          const now = clock.now();
+          const rr =
+            await sql<RunRow>`select * from platform.workflow_run where id = ${runId} for update`.execute(
               tx.db,
             );
-            if (heldForMerge.rows.length > 0) return mergeBlock();
-            await recordStep(tx, run.id, step.id, 'expired');
-            await finish(tx, run.id, 'dropped', 'expired');
-            return done();
+          const run = rr.rows[0];
+          if (!run) return { status: 'dead' as const, errorCode: 'run_not_found' };
+          const outcome = await tick(tx, run, now);
+          // the one place after a tick: what every look at a run ends with
+          if (run.state === 'waiting' && run.next_setup_id !== null && outcome.status !== 'dead') {
+            // M16-08a2: a run that reached a wait, a hold or an end starts the next Setup, in this transaction. Not when the
+            // automation is paused or its breaker tripped (the run still waits and goes on in order after the resume),
+            // and not when the whole pass ended (archived, rebooked within the grace hold).
+            const after = (
+              await sql<{
+                state: string;
+              }>`select state from platform.workflow_run where id = ${run.id}`.execute(tx.db)
+            ).rows[0];
+            if (outcome.status === 'done' && outcome.passEnds) await endPass(tx, run.id);
+            else if (outcome.status === 'reschedule' || (after !== undefined && after.state !== 'waiting'))
+              await handOn(tx, run, now);
           }
-          const guardStep: GuardStep = { action: step.action, params: step.params ?? {} };
-          const failed = await failedGuard(
-            tx,
-            { type: run.entity_type, id: run.entity_id },
-            guardsOf(wf.trigger_event, step.guards),
-            guardStep,
-          );
-          // An open merge proposal is not the end of the matter: it is resolved in days, and a run it ended would
-          // silently lose the staff Task its workflow exists for. The run waits and looks again, like an attention
-          // hold, until its deadline; still merging at the last look, it is blocked and staff get one notice.
-          // Only an open proposal is worth waiting for: a Contact already merged away (or otherwise gone) is final,
-          // and the run exits at once (the module's read-only `waitFor` answers which of the two it is).
-          if (
-            failed === MERGE_GUARD &&
-            (await automation.guard(MERGE_GUARD)?.waitFor?.(tx, { type: run.entity_type, id: run.entity_id }))
-          ) {
-            const next = new Date(now.getTime() + HELD_RECHECK_MS);
-            if (!deadline || next < deadline) {
-              await recordStep(tx, run.id, step.id, 'held_merge');
-              return { status: 'reschedule' as const, notBefore: next };
-            }
-            return mergeBlock();
+          if (outcome.status === 'done') {
+            await ctx.completeIn(tx);
+            return { status: 'done' as const };
           }
-          if (failed !== null) {
-            const mod = GUARDS.includes(failed) ? undefined : automation.guard(failed);
-            const code = failed === 'not_rebooked' ? 'rebooked' : (mod?.failCode ?? 'guard_failed');
-            await mod?.onFail?.(tx, {
-              entity: { type: run.entity_type, id: run.entity_id },
-              step: guardStep,
-              key: `${run.id}|${step.id}|${anchor ? ISO(anchor) : '-'}`,
-              run: { id: run.id, workflowId: wf.id, correlationId: run.correlation_id },
-            });
-            await recordStep(tx, run.id, step.id, code);
-            // A message guard (one that judges only some actions) on a step that is NOT transactional skips that step
-            // and the run goes on, exactly as the action itself skips a marketing message nobody consented to: a
-            // missing marketing consent must not cost the patient every later reminder of the same run.
-            const transactionalStep = automation
-              .actions()
-              .filter((a) => a.kind === step.action)
-              .some((a) =>
-                typeof a.transactional === 'function'
-                  ? a.transactional(step.params ?? {})
-                  : a.transactional === true,
-              );
-            if (mod?.actions !== undefined && !transactionalStep) {
-              deps.log?.info('automation.step_skipped', { reason_code: code, ref_id: wf.id });
-              continue;
-            }
-            await finish(tx, run.id, 'exited', code);
-            return done();
-          }
-          // PADR-046 (absence handling): while an open "missing" or "needs attention" item holds a booking that came from
-          // an external system, a MESSAGE step waits (the appointment may be gone in Unite, and the patient must not be
-          // reminded of a visit nobody has confirmed). The run keeps its deadline: if nobody looks in time it expires.
-          if (
-            run.entity_type === 'booking' &&
-            step.type === 'action' &&
-            (step.action.startsWith('send_') || (step.guards ?? []).includes('missing_in_external'))
-          ) {
-            if (await attentionHeld(tx, run.entity_id)) {
-              await recordStep(tx, run.id, step.id, 'held_attention');
-              return { status: 'reschedule' as const, notBefore: new Date(now.getTime() + HELD_RECHECK_MS) };
-            }
-          }
-          const key = `${run.id}|${step.id}|${anchor ? ISO(anchor) : '-'}`;
-          const seen =
-            await sql`select 1 from platform.workflow_action_log where execution_key = ${key}`.execute(tx.db);
-          if (seen.rows.length === 0) {
-            const kindDefs = automation.actions().filter((a) => a.kind === step.action);
-            // Patient safety first: a kind with ANY transactional action registered is never held, so a reminder cannot
-            // be held (and then expire unsent) because a marketing action shares its kind. The send action (M6-10)
-            // decides per template category; until then the budget still counts these, it just never stops them.
-            const transactional = kindDefs.some((a) =>
-              typeof a.transactional === 'function'
-                ? a.transactional(step.params ?? {})
-                : a.transactional === true,
-            );
-            // PADR-098: while the tenant is suspended only transactional steps run (a reminder, a confirmation); any
-            // other step is skipped with `tenant_suspended`, like a message guard on a non-transactional step, and the
-            // run goes on to its next step (the send path re-checks the effective category itself). Checked BEFORE the
-            // circuit breaker, so a skipped step never counts towards, trips or warns about it.
-            if (!transactional && (await tenantStandingIn(tx)).suspended) {
-              await recordStep(tx, run.id, step.id, 'tenant_suspended');
-              deps.log?.info('automation.step_skipped', { reason_code: 'tenant_suspended', ref_id: wf.id });
-              continue;
-            }
-            const used = await sql<{ n: number }>`
-              select count(*)::int as n from platform.workflow_action_log
-              where workflow_id = ${wf.id} and created_at > ${new Date(now.getTime() - HOUR)}`.execute(tx.db);
-            const limit = await limitFor(tx, wf, now);
-            if ((used.rows[0]?.n ?? 0) >= limit) {
-              // Several runs can see the trip at once (the limit is soft): only the one that pauses it reports it.
-              const paused = await sql<{ id: string }>`
-                update platform.workflow set status = 'paused', pause_reason = 'circuit_breaker'
-                where id = ${wf.id} and status = 'active' returning id`.execute(tx.db);
-              if (paused.rows[0]) {
-                await audit(tx, {
-                  actorType: 'automation',
-                  actorId: wf.id,
-                  action: 'workflow.breaker_tripped',
-                  entityType: 'workflow',
-                  entityId: wf.id,
-                  correlationId: run.correlation_id,
-                  data: { limit, used: used.rows[0]?.n ?? 0 },
-                });
-                deps.log?.warn('automation.breaker_tripped', {
-                  reason_code: 'circuit_breaker',
-                  ref_id: wf.id,
-                  count: used.rows[0]?.n ?? 0,
-                });
-                // the tenant admin and platform operations are told the workflow is paused (`05e` §12.1 point 1)
-                await deps.notify?.(tx, {
-                  code: 'automation.breaker_tripped',
-                  workflowId: wf.id,
-                  runId: run.id,
-                  correlationId: run.correlation_id,
-                  // one notice per trip: only the run that paused the workflow gets here, and a replay of that
-                  // same step finds the Task already made
-                  key: `wf_breaker_trip:${wf.id}:${ISO(now)}`,
-                  data: { limit, used: used.rows[0]?.n ?? 0 },
-                });
-              }
-              // HOLD this run too (M6-05): it stays `waiting`, exactly like the runs the pause finds. Exiting it here
-              // lost its reminder for good; resume wakes it, it re-reads its record and goes if still valid in time.
-              await recordStep(tx, run.id, step.id, 'held_breaker');
-              return done();
-            }
-            // The SOFT limit (`05e` §12.1 point 1, M6-07): the action goes through, and the tenant admin and
-            // platform operations are told BEFORE the hard cap pauses the workflow. The hourly count is a rolling
-            // window and stays above the threshold once crossed, so `soft_warned_at` makes this once an hour
-            // instead of once per action.
-            const soft = Math.floor(limit * breaker.softFraction);
-            if (soft > 0 && (used.rows[0]?.n ?? 0) >= soft) {
-              const warned = await sql<{ id: string }>`
-                update platform.workflow set soft_warned_at = ${now}
-                where id = ${wf.id}
-                  and (soft_warned_at is null or soft_warned_at <= ${new Date(now.getTime() - HOUR)})
-                returning id`.execute(tx.db);
-              if (warned.rows[0]) {
-                await audit(tx, {
-                  actorType: 'automation',
-                  actorId: wf.id,
-                  action: 'workflow.breaker_warning',
-                  entityType: 'workflow',
-                  entityId: wf.id,
-                  correlationId: run.correlation_id,
-                  data: { limit, soft, used: used.rows[0]?.n ?? 0 },
-                });
-                deps.log?.warn('automation.breaker_soft_limit', {
-                  reason_code: 'circuit_breaker_soft',
-                  ref_id: wf.id,
-                  count: used.rows[0]?.n ?? 0,
-                });
-                await deps.notify?.(tx, {
-                  code: 'automation.breaker_soft_limit',
-                  workflowId: wf.id,
-                  runId: run.id,
-                  correlationId: run.correlation_id,
-                  // at most one notice an hour, like the warning itself
-                  key: `wf_breaker_soft:${wf.id}:${ISO(new Date(Math.floor(now.getTime() / HOUR) * HOUR))}`,
-                  data: { limit, soft, used: used.rows[0]?.n ?? 0 },
-                });
-              }
-            }
-            // The plan allowance (PADR-022, M6-09). A transactional action (a reminder or a confirmation) is never
-            // refused. Any other waits once the month's budget is used up AND its 7-day grace is over: the run keeps
-            // its deadline, so it goes when the allowance returns (a new month, a bigger plan) before it expires, and
-            // is dropped as `expired` when it does not. Held, never failed and never lost.
-            const plan = await planFor(tx);
-            const allowance = await checkAutomationAllowance(tx, plan, now, transactional);
-            if (!allowance.ok) {
-              // logged once per held step (the history line is written once), not at every hourly look
-              if (await recordStep(tx, run.id, step.id, 'held_allowance'))
-                deps.log?.warn('automation.allowance_held', {
-                  reason_code: 'allowance_exhausted',
-                  ref_id: wf.id,
-                  count: allowance.used,
-                });
-              return {
-                status: 'reschedule' as const,
-                notBefore: new Date(now.getTime() + ALLOWANCE_RECHECK_MS),
-              };
-            }
-            // the owning module's implementation of the kind, else the engine's executor (B2). A pool-a action (an
-            // external effect, A4 (g)) has NO fallback: with no implementation it would run inline here, in pool b, which
-            // is exactly what its declaration forbids, so it fails loudly instead.
-            const poolA = kindDefs.some((a) => a.pool === 'a');
-            const impl = automation.actionImpl(step.action);
-            if (poolA && !impl)
-              throw new Error(`action ${step.action} runs in pool a and has no implementation`);
-            const act = impl ?? deps.executor;
-            // what the work in pool a may wait: the step's own deadline, and never longer than the action's own expiry
-            // counted from now (a step with no wait before it would otherwise inherit the trigger's window, weeks)
-            const actionEnd = new Date(
-              now.getTime() + Math.min(...kindDefs.map((a) => a.expiry.dropAfterMs), 365 * DAY),
-            );
-            const handOffBy = deadline && deadline < actionEnd ? deadline : actionEnd;
-            const outcome = await act(tx, {
-              key,
-              stepId: step.id,
-              dropAfter: poolA ? handOffBy : deadline,
-              action: step.action,
-              params: step.params ?? {},
-              run: {
-                id: run.id,
-                workflowId: wf.id,
-                entityType: run.entity_type,
-                entityId: run.entity_id,
-                chainDepth: run.chain_depth,
-                correlationId: run.correlation_id,
-              },
-              // What an action actually publishes is NOT checked against its declared `emits` here (independent
-              // review, 2026-12-03). The declaration is a publish-time promise used by the cycle check; at run time
-              // the chain-depth limit (3) and the breaker are what bound a chain, so an action that emitted an
-              // undeclared event could lengthen a chain but never run away. Enforcing it here would also break the
-              // A4 fixture, whose event comes from the step's own parameter.
-              emit: (etx, e) =>
-                bus.emit(etx, {
-                  type: e.type,
-                  origin: 'automation',
-                  entityType: e.entityType,
-                  entityId: e.entityId,
-                  entityVersion: e.entityVersion,
-                  correlationId: run.correlation_id,
-                  causationId: run.trigger_event_id,
-                  chainDepth: run.chain_depth + 1,
-                }),
-            });
-            // the step did not act (a template that cannot be used, a consent that is missing): the run ends with the
-            // action's code; nothing is logged as done and nothing counts against the allowance
-            if (typeof outcome === 'object' && outcome !== null) {
-              const skipped = 'skipped' in outcome;
-              const code = skipped ? outcome.skipped : outcome.stopped;
-              // run history and logs take codes only: an action that returns anything else is a bug, never free text
-              if (!CODE.test(code))
-                throw new Error(`action ${step.action} returned a result that is not a code`);
-              await recordStep(tx, run.id, step.id, code);
-              deps.log?.info(skipped ? 'automation.step_skipped' : 'automation.step_stopped', {
-                reason_code: code,
-                ref_id: wf.id,
-              });
-              if (skipped) continue; // the run goes on to its next step
-              await finish(tx, run.id, 'exited', code);
-              return done();
-            }
-            await sql`insert into platform.workflow_action_log
-                      (workflow_id, run_id, step_id, action, execution_key, created_at)
-                      values (${wf.id}, ${run.id}, ${step.id}, ${step.action}, ${key}, ${now})`.execute(
-              tx.db,
-            );
-            if (poolA && outcome !== 'handed_off')
-              throw new Error(`action ${step.action} runs in pool a and must hand its effect off`);
-            // a pool-a action only QUEUED its effect (it may still be dropped or end unknown there): the line says so,
-            // so run history never claims a message went out
-            await recordStep(tx, run.id, step.id, outcome === 'handed_off' ? 'handed_off' : 'done');
-            // counted in the action's own transaction; each warning level is raised once a month, by the action
-            // that crosses it. The notice now reaches people too (M6-07 wired `notify` to the admin-alert Task),
-            // which closes M6-09's open half: it was an audit row and a log line nobody sees.
-            const crossed = await recordAutomationAction(tx, plan, now);
-            if (crossed !== null) {
-              await audit(tx, {
-                actorType: 'automation',
-                actorId: wf.id,
-                action: 'usage.allowance_warning',
-                entityType: 'workflow',
-                entityId: wf.id,
-                correlationId: run.correlation_id,
-                data: { limit: 'automation_actions_month', level: crossed },
-              });
-              deps.log?.warn('automation.allowance_warning', {
-                reason_code: `level_${crossed}`,
-                ref_id: wf.id,
-              });
-              await deps.notify?.(tx, {
-                code: 'automation.allowance_warning',
-                workflowId: wf.id,
-                runId: run.id,
-                correlationId: run.correlation_id,
-                // one notice per level per month: the same guard the audit row has
-                key: `usage_allowance:${AUTOMATION_ACTIONS}:${periodOf(now)}:${crossed}`,
-                data: { limit: AUTOMATION_ACTIONS, level: crossed },
-              });
-              // M11-04: and by e-mail, through the outbox work item queued in this transaction
-              await deps.usageCrossed?.(tx, {
-                limit: AUTOMATION_ACTIONS,
-                level: crossed,
-                period: periodOf(now),
-                correlationId: run.correlation_id,
-              });
-            }
-          } else {
-            await recordStep(tx, run.id, step.id, 'already_done');
-          }
-        }
-        await finish(tx, run.id, 'completed', null);
-        return done();
-      });
+          return outcome;
+        });
+      } catch (e) {
+        // M16-08a2: a Setup that fails on every attempt must not lose the Setups after it. On the LAST attempt the next
+        // Setup is started in a transaction of its own, and the error goes on to the dead letters as before. Also after a
+        // timeout and a failure before the tick (see `handOnAtLastAttempt`). A tick that returns `dead` hands nothing on:
+        // its item stays with staff, who retry it, and the retry hands on.
+        await handOnAtLastAttempt(ctx);
+        throw e;
+      }
     },
   };
+
+  /**
+   * The last-attempt hand-on of the timer (see its handler). It runs only once the tick's own transaction is over (the
+   * handler is in its `catch`), and it is fenced by the item's row, locked here:
+   *   - still claimed by this attempt, with this failure its last (the pool will record it dead), or
+   *   - already recorded dead by the pool for this attempt: after a timeout the pool does not wait for the handler. No
+   *     other attempt of this item runs then; a staff retry is a new attempt, and the hand-on itself is taken once (`handOn`).
+   * The run is found from the item, so a failure before the tick (reading the item's details) is covered too. Never
+   * throws: the handler's own error is what counts. When the hand-on fails as well, staff are told in a second try.
+   */
+  async function handOnAtLastAttempt(ctx: WorkContext): Promise<void> {
+    let run: RunRow | undefined;
+    try {
+      await ctx.inTenant(async (tx) => {
+        const item = (
+          await sql<{
+            state: string;
+            attempt: number;
+            failures: number;
+            ref_type: string | null;
+            ref_id: string | null;
+          }>`
+            select state, attempt, failures, ref_type, ref_id from platform.work_item
+             where id = ${ctx.item.id} for update`.execute(tx.db)
+        ).rows[0];
+        if (!item || item.attempt !== ctx.item.attempt || item.ref_type !== 'workflow_run' || !item.ref_id)
+          return;
+        const last =
+          (item.state === 'claimed' && item.failures + 1 >= timerKind.retry.maxAttempts) ||
+          item.state === 'dead';
+        if (!last) return;
+        run = (
+          await sql<RunRow>`select * from platform.workflow_run where id = ${item.ref_id} for update`.execute(
+            tx.db,
+          )
+        ).rows[0];
+        if (!run || run.state !== 'waiting' || run.next_setup_id === null) return;
+        await handOn(tx, run, clock.now());
+      });
+    } catch {
+      const stuck = run;
+      if (!stuck?.next_setup_id) return;
+      try {
+        await ctx.inTenant((tx) =>
+          setupsNotStarted(tx, stuck, stuck.next_setup_id as string, HAND_ON_FAILED, clock.now()),
+        );
+      } catch {
+        deps.log?.warn(SETUPS_NOT_STARTED, { reason_code: HAND_ON_FAILED, ref_id: stuck.workflow_id });
+      }
+    }
+  }
 
   const stepStillValid = async (tx: TenantTx, key: string): Promise<boolean | 'visit_moved' | 'held'> => {
     const [runId, stepId, anchorIso, attendeePart] = key.split('|');
@@ -1914,7 +2265,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           )
         ).rows[0];
     const pinnedDefinition = (vr.rows[0] ?? live)?.definition;
-    const allSteps = pinnedDefinition === undefined ? [] : stepsOfRun(pinnedDefinition);
+    // M16-08a2: the step and the wait before it inside the run's own Setup
+    const allSteps = pinnedDefinition === undefined ? [] : stepsOfRun(pinnedDefinition, run.setup_id);
     const stepAt = allSteps.findIndex((x) => x.id === stepId);
     const step = allSteps[stepAt];
     if (!step || step.type !== 'action') return false;
@@ -2031,5 +2383,12 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   automation.onTriggerRegistered((t) => {
     if (!eventTypes.includes(t.eventType)) eventTypes.push(t.eventType);
   });
-  return { eventKind, timerKind, stepStillValid, followBooking };
+  const handOnRun: HandOn = async (tx, runId, now) => {
+    const run = (
+      await sql<RunRow>`select * from platform.workflow_run where id = ${runId} for update`.execute(tx.db)
+    ).rows[0];
+    return run && run.next_setup_id !== null ? handOn(tx, run, now) : null;
+  };
+
+  return { eventKind, timerKind, stepStillValid, followBooking, handOn: handOnRun };
 }

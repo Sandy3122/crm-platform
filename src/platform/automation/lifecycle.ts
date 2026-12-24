@@ -20,6 +20,7 @@ import {
   WORKFLOW_TIMER_KIND,
 } from './engine.ts';
 import { assertNotOperator, assertPublisherMayPublish } from './publish-check.ts';
+import { endWaitingRuns } from './records.ts';
 import type { AutomationRegistry } from './registry.ts';
 import { assertDefinitionReadable, assertSetupsPublishable, stepCountOf } from './setups.ts';
 
@@ -243,14 +244,13 @@ export async function publishDraft(
   // on its own version. Moving a run onto the new version is not offered.
   let cancelledRuns = 0;
   if (opts.cancelInFlight === true) {
-    const cancelled = await tx.db
-      .updateTable('platform.workflow_run')
-      .set({ state: 'exited', reason: 'cancelled_by_publish', updated_at: now })
-      .where('workflow_id', '=', workflowId)
-      .where('state', '=', 'waiting')
-      .where('workflow_version', '<', nextVersion)
-      .executeTakeFirst();
-    cancelledRuns = Number(cancelled.numUpdatedRows ?? 0n);
+    // M16-08a2: with every Setup of their passes, also one a worker starts at this very moment (records.ts)
+    cancelledRuns = await endWaitingRuns(
+      tx,
+      { workflowId, versionBelow: nextVersion },
+      'cancelled_by_publish',
+      now,
+    );
   }
 
   await auditWorkflow(tx, deps, 'workflow.published', workflowId, {
@@ -393,11 +393,7 @@ export async function archiveWorkflow(
   // transaction, rather than leaving the step executor's own archived-status check (engine.ts) as the only
   // thing that stops them — belt and braces for a rolling deploy where an older copy has not learned about
   // `archived` yet (migration-reviewer, 2026-11-28).
-  await tx.db
-    .updateTable('platform.workflow_run')
-    .set({ state: 'exited', reason: 'workflow_archived', updated_at: deps.clock.now() })
-    .where('workflow_id', '=', workflowId)
-    .where('state', '=', 'waiting')
-    .execute();
+  // M16-08a2: with every Setup of their passes, also one a worker starts at this very moment (records.ts)
+  await endWaitingRuns(tx, { workflowId }, 'workflow_archived', deps.clock.now());
   await auditWorkflow(tx, deps, 'workflow.archived', workflowId, {});
 }

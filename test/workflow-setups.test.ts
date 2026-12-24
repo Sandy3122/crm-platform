@@ -7,22 +7,22 @@
 //   Limits   1-10 Setups, 1-20 steps each, 50 in all, 0-20 conditions each, title at most 80 characters; mode all/any needs
 //            a condition, mode none takes none; ids of Setups, steps and conditions are unique over the whole definition.
 //   Gate     more than one Setup, or a Setup with conditions, is refused LAST (after rights, params, fields, anchors, tags,
-//            loop) with field `setups`, code `not_yet`, on publishWorkflow, publishDraft and resumeWorkflow (until M16-08a2).
+//            loop) with field `setups`, code `not_yet`, on publishWorkflow, publishDraft and resumeWorkflow (until part 3 of M16-08a2, the gate).
 //
 // Criteria and where they are proved:
 //   C1 "a message, field or anchor only in Setup 2 gets the same refusals as in a straight automation (rights, consent,
 //      anchor, loop)"                                   -> describe "the same refusals ... only in Setup 2"
 //   C2 "no code reads a definition's steps past the one function"  -> test/workflow-steps-reader.test.ts
 //   C3 "every automation test that exists today passes unchanged"  -> not a new test: the existing files run unchanged
-//   Step 4 "publishing more than one Setup stays refused until M16-08a2" -> describe "the gate"
+//   Step 4 "publishing more than one Setup stays refused until part 3 of M16-08a2" -> describe "the gate"
 //   Step 3 "export and restore of the new format"                  -> test/workflow-setups-move.test.ts
 //   Isolation: another tenant's draft in the new form answers 404, and tenant B's own draft works -> last describe.
 //
 // What the exact error field and code of a refused FORMAT (a limit, a double id, a mode) are is not fixed by the plan, so
 // those tests assert a 400 `bad_request` whose first error is about `setups`, `steps` or `definition` and is NOT the gate's
 // `not_yet`. Everything the plan or an existing rule fixes (`setups` / `not_yet`, `steps.params` / `template_required` ...)
-// is asserted exactly. NOT covered here: the executor running several Setups (M16-08a2), the HTTP contract (M16-08d), a
-// definition with two Setups starting a run (the plan names no behaviour for it), the real message send.
+// is asserted exactly. NOT covered here: the executor running several Setups (test/workflow-setups-run.test.ts), the HTTP contract (M16-08d),
+// the real message send.
 // Synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerWorkflowMessaging } from '../src/app/workflow-messaging.ts';
@@ -938,7 +938,7 @@ describe('isolation: a draft in the new form belongs to its tenant', () => {
 // ====================================================================================================================
 // Added after the build: the engine's own guards for a definition that needs Setups before M16-08a2 can run them. The
 // application refuses to publish one (the gate above), so these are written below it, as a later release or a repair could.
-describe('a definition that needs Setups never runs without them', () => {
+describe('a stored definition that cannot be read, and a waiting run with no Setup of its own, never act', () => {
   const TITLE = 'Okapi Quartz Title'; // tenant text: it must not reach a log line, an audit row, a notice or a run
   async function drain(workerId = 'm16s-g') {
     for (let i = 0; i < 60; i++) {
@@ -988,106 +988,10 @@ describe('a definition that needs Setups never runs without them', () => {
     ).rows;
   const count = async (query: string, args: unknown[]) => Number((await root.query(query, args)).rows[0]?.n);
 
-  it('fail closed at the start: a blocked run with its reason, no step, no message, no task; staff told once; the other automation acts; no title anywhere; the same event again adds nothing', async () => {
-    for (const [what, make] of [
-      [
-        'two Setups',
-        () => ({
-          setups: [
-            setup('s1', [act('a_act')], { title: TITLE }),
-            setup('s2', [act('b_act')], { title: `${TITLE} two` }),
-          ],
-        }),
-      ],
-      [
-        'one Setup with a condition',
-        () => ({
-          setups: [setup('s1', [act('a_act')], { title: TITLE, conditions: [fieldCondition('only_if')] })],
-        }),
-      ],
-    ] as const) {
-      const fx = await fixture('closed');
-      const needing = (await publishStraight(fx, [act('a_act')])).id;
-      const ordinary = (await publishStraight(fx, [act('o_act')])).id;
-      await storeBelow(needing, make()); // active, with a definition the application would have refused
-      const noticesBefore = notices.length;
-      const logsBefore = logLines.length;
-      const rec = uuidv7();
-      const eventId = await emitNow(fx, INQ, rec, 1);
-      await drain();
-
-      const blocked = await runsOf(fx, needing, rec);
-      expect(blocked, what).toHaveLength(1);
-      expect(blocked[0], what).toMatchObject({ state: 'blocked', reason: 'blocked_needs_setups' });
-      expect(actedFor(needing, rec), `${what}: no step ran`).toBe(0);
-      const runId = blocked[0]?.id as string;
-      expect(
-        await count('select count(*) as n from platform.workflow_run_step where run_id = $1', [runId]),
-        what,
-      ).toBe(0);
-      expect(
-        await count('select count(*) as n from platform.work_item where ref_id = $1', [runId]),
-        `${what}: nothing queued for it`,
-      ).toBe(0);
-      expect(
-        await count('select count(*) as n from platform.workflow_action_log where workflow_id = $1', [
-          needing,
-        ]),
-        what,
-      ).toBe(0);
-      // the other automation of the same event still acts, once
-      expect(actedFor(ordinary, rec), what).toBe(1);
-      // staff are told once, with a code and no text of the tenant
-      const told = notices.slice(noticesBefore).filter((n) => n.workflowId === needing);
-      expect(told, what).toHaveLength(1);
-      expect(told[0]).toMatchObject({
-        code: 'automation.run_blocked',
-        runId,
-        data: { reason: 'blocked_needs_setups' },
-      });
-      expect(
-        logLines
-          .slice(logsBefore)
-          .filter((l) => l.includes('automation.run_blocked') && l.includes('blocked_needs_setups')),
-        what,
-      ).toHaveLength(1);
-
-      // the same event delivered again: its work item once more, and once more with its "seen" mark gone
-      for (const forgetSeen of [false, true]) {
-        if (forgetSeen)
-          await root.query(
-            "delete from platform.processed_event where consumer = 'workflow' and event_id = $1",
-            [eventId],
-          );
-        await root.query(
-          'update platform.work_item set state = $3, finished_at = null, not_before = $2 where kind = $4 and ref_id = $1',
-          [eventId, clock.now(), 'ready', WORKFLOW_EVENT_KIND],
-        );
-        await drain();
-      }
-      expect(await runsOf(fx, needing, rec), `${what}: still one run`).toHaveLength(1);
-      expect(
-        notices.slice(noticesBefore).filter((n) => n.workflowId === needing),
-        `${what}: still one notice`,
-      ).toHaveLength(1);
-      expect(actedFor(needing, rec), what).toBe(0);
-      expect(actedFor(ordinary, rec), `${what}: the other one did not act twice`).toBe(1);
-
-      // no Setup title in what people or logs see
-      const seen = JSON.stringify([
-        notices.slice(noticesBefore),
-        logLines.slice(logsBefore),
-        (
-          await root.query('select data, action from platform.audit_log where tenant_id = $1', [
-            fx.tenant.tenantId,
-          ])
-        ).rows,
-        (await root.query('select * from platform.workflow_run where tenant_id = $1', [fx.tenant.tenantId]))
-          .rows,
-      ]);
-      expect(seen, what).not.toContain('Okapi');
-    }
-  });
+  // M16-08a2: the test that stood here ("a definition that needs Setups is blocked at the start with `blocked_needs_setups`")
+  // is gone with that behaviour: a definition with several Setups, or conditions, now RUNS, Setup by Setup, and is proved in
+  // test/workflow-setups-run.test.ts. What stays is a stored definition that cannot be read at all, and a run that is already
+  // waiting on a version whose definition needs Setups and has no Setup of its own (the second guard).
 
   // a stored definition that cannot be read: a Setup with no title, holding a step that needs a right the person lacks (so a
   // reader that sees "no steps" would let it through), and an old form whose steps are not a list

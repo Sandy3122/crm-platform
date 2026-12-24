@@ -3,7 +3,7 @@
 // pools, workflow engine and send path; only the WhatsApp provider is the simulator. Synthetic data only; time from the
 // TestClock. "Nothing was sent" is never asserted alone: an ordinary clinic with the same set-up, on the same clock and the
 // same drain, does send. Reminders set up again in the target: M12-02c, not here.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -543,6 +543,8 @@ describe('a move', () => {
             workflowId: w.reminder,
             recordType: 'booking',
             recordId: coming,
+            setupId: 'setup_1', // a workflow of the old form is one Setup, `setup_1` (M16-08a2)
+            laterSetupsNotStarted: false,
             stepId: 'wait',
             dueAt: at(28 * HOUR),
             alreadyDue: false,
@@ -908,5 +910,122 @@ describe('an export of format 1', () => {
     expect(report.perEntity.contacts).toBe(1);
     expect([...report.notInExport].sort()).toEqual([...NEW_ENTITIES, ...FORMAT_THREE].sort());
     expect(await count('platform.workflow_version', to)).toBe(0);
+  });
+});
+
+// ====================================================================================================================
+// M16-08a2 (export format 8): a run carries its Setup. Proved: the export holds the three columns; a load keeps the Setup of
+// a run, and a waiting run is ended with nothing left to hand on; an export of an older format loads with the columns empty.
+// NOT proved here: a restore of a run whose later Setups were already started (their runs are separate rows, each loaded by
+// the same rule).
+describe('the Setup of a run in an export (format 8)', () => {
+  /** the one waiting run of the booking, made to look like the middle of a pass: Setup 2, with Setup 3 still to start */
+  async function inMiddleOfPass(w: World, booking: string): Promise<string> {
+    const run = (
+      await root.query(
+        "select id from platform.workflow_run where tenant_id = $1 and entity_id = $2 and state = 'waiting'",
+        [w.tenantId, booking],
+      )
+    ).rows[0].id as string;
+    await root.query(
+      `update platform.workflow_run set setup_id = 'setup_2', next_setup_id = 'setup_3', setup_checked_at = $2 where id = $1`,
+      [run, at(-HOUR)],
+    );
+    return run;
+  }
+  const setupColumns = (tenantId: string, id: string) =>
+    root
+      .query(
+        'select setup_id, next_setup_id, setup_checked_at, state, reason from platform.workflow_run where tenant_id = $1 and id = $2',
+        [tenantId, id],
+      )
+      .then((r) => r.rows[0]);
+
+  it('the export holds setup_id, next_setup_id and setup_checked_at of every run; a move keeps the Setup and the check time, ends the waiting run, and hands nothing on; the report says so', async () => {
+    const w = await world('setups-move');
+    const booking = await book(w, w.member, 30);
+    const run = await inMiddleOfPass(w, booking);
+    const exportId = await takeExport(w);
+    const manifest = await manifestOf(exportId);
+    expect(manifest.format_version).toBe(EXPORT_FORMAT_VERSION);
+    expect(EXPORT_FORMAT_VERSION).toBeGreaterThanOrEqual(8);
+    const lines = (await fileOf(w.tenantId, exportId, 'workflow_runs'))
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const mine = lines.find((l) => l.id === run);
+    expect(mine, 'the run is in the file').toBeDefined();
+    expect(mine).toMatchObject({ setup_id: 'setup_2', next_setup_id: 'setup_3' });
+    expect(new Date(String(mine?.setup_checked_at)).getTime()).toBe(at(-HOUR).getTime());
+    for (const l of lines)
+      for (const k of ['setup_id', 'next_setup_id', 'setup_checked_at']) expect(k in l, k).toBe(true);
+
+    await enter(w.tenantId);
+    const to = await target();
+    const report = await move(w, exportId, to);
+    const moved = await setupColumns(to, run);
+    expect(moved).toMatchObject({
+      setup_id: 'setup_2',
+      next_setup_id: null,
+      state: 'exited',
+      reason: 'restored',
+    });
+    expect(new Date(moved.setup_checked_at).getTime()).toBe(at(-HOUR).getTime());
+    // nothing starts in the new tenant on the strength of it: no run of Setup 3, no timer
+    expect(await count('platform.workflow_run', to, "setup_id = 'setup_3'")).toBe(0);
+    expect(await count('platform.workflow_run', to, "state = 'waiting'")).toBe(0);
+    expect(
+      await count('platform.work_item', to, "kind like 'workflow.%' and kind <> 'workflow.history_prune'"),
+    ).toBe(0);
+    const ended = report.attention.waiting_runs_ended;
+    expect(ended?.runs).toEqual([
+      expect.objectContaining({ runId: run, setupId: 'setup_2', laterSetupsNotStarted: true }),
+    ]);
+    // control: the source tenant is not touched by the load (its own run is ended by the move itself, and keeps its columns)
+    const source = await setupColumns(w.tenantId, run);
+    expect(source).toMatchObject({ setup_id: 'setup_2' });
+  });
+
+  it('an export of format 6 (no Setup keys on its runs) loads: the columns are empty, which reads as the first Setup', async () => {
+    const w = await world('setups-old');
+    const booking = await book(w, w.member, 30);
+    const run = await inMiddleOfPass(w, booking);
+    const exportId = await takeExport(w);
+    // rewrite the file as an older export wrote it: no Setup keys; fix the manifest so the file still checks out
+    const key = await exportFileKey(files, w.tenantId, exportId, 'workflow_runs.jsonl');
+    const rewritten = (await fileOf(w.tenantId, exportId, 'workflow_runs'))
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const o = JSON.parse(l) as Record<string, unknown>;
+        delete o.setup_id;
+        delete o.next_setup_id;
+        delete o.setup_checked_at;
+        return JSON.stringify(o);
+      })
+      .join('\n');
+    const body = Buffer.from(`${rewritten}\n`);
+    await files.delete(w.tenantId, key);
+    await files.put(w.tenantId, key, body);
+    await resign(w.tenantId, exportId, (m) => {
+      m.format_version = 6;
+      const f = m.files.find((x) => x.entity === 'workflow_runs');
+      if (!f) throw new Error('workflow_runs is not in the manifest');
+      f.bytes = body.length;
+      f.sha256 = createHash('sha256').update(body).digest('hex');
+    });
+    await enter(w.tenantId);
+    const to = await target();
+    const report = await move(w, exportId, to);
+    expect(report.marked).toBe(true);
+    const moved = await setupColumns(to, run);
+    expect(moved).toMatchObject({
+      setup_id: null,
+      next_setup_id: null,
+      setup_checked_at: null,
+      state: 'exited',
+      reason: 'restored',
+    });
+    // an export of an older format is not refused (the format-1 test above covers the refusal of a newer number)
   });
 });
