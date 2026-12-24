@@ -9,7 +9,7 @@ import { openWa } from './whatsapp';
 
 type S = components['schemas'];
 
-export const CLIENTS_PAGE = '/settings/developers/api-usage';
+export const CLIENTS_PAGE = '/developers/api-clients';
 export const ME = '01900000-0000-7000-8000-d900000000aa';
 export const PROGRAM = '01900000-0000-7000-8000-d800000000a1';
 export const REPORTS = '01900000-0000-7000-8000-d800000000a2';
