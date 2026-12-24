@@ -1,14 +1,20 @@
 // Loads `.env.local` (git-ignored) from the repository root into process.env, so every tool and the test
 // run use the same database settings on a developer machine. Variables already set in the environment win
-// (CI sets them explicitly and has no .env.local).
+// (CI sets them explicitly and has no .env.local). It holds a developer's settings, so a production process never gets them.
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const ENV_FILE = fileURLToPath(new URL('../.env.local', import.meta.url));
 
+export class EnvFileRefused extends Error {}
+
+/**
+ * NODE_ENV comes from the real environment only (M12-29): with `production` there the file is not read, and the file cannot say
+ * "development" for a command that was started without it.
+ */
 export function loadLocalEnv(path: string = ENV_FILE): boolean {
-  if (!existsSync(path)) return false;
+  if (process.env.NODE_ENV === 'production' || !existsSync(path)) return false;
   for (const raw of readFileSync(path, 'utf8').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
@@ -18,6 +24,11 @@ export function loadLocalEnv(path: string = ENV_FILE): boolean {
     let value = line.slice(eq + 1).trim();
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);
+    }
+    if (key === 'NODE_ENV') {
+      if (value === 'production')
+        throw new EnvFileRefused('NODE_ENV is production in .env.local: that file is for development only');
+      continue;
     }
     if (process.env[key] === undefined) process.env[key] = value;
   }

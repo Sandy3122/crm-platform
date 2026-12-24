@@ -8,7 +8,14 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { checkCatalog } from './checks/db-catalog.ts';
 import { bootstrapRoles, ensureDatabase } from './db/bootstrap.ts';
-import { ENV_FILE, ensureDevSignInSettings, ensureDevWhatsAppSettings, loadLocalEnv } from './env.ts';
+import { BootstrapRefused, type BootstrapSettings, bootstrapSettings } from './db/settings.ts';
+import {
+  ENV_FILE,
+  EnvFileRefused,
+  ensureDevSignInSettings,
+  ensureDevWhatsAppSettings,
+  loadLocalEnv,
+} from './env.ts';
 
 const ok = (m: string) => console.log(`  ok   ${m}`);
 const fail = (m: string, fix: string): never => {
@@ -17,6 +24,8 @@ const fail = (m: string, fix: string): never => {
 };
 
 console.log('Developer setup');
+if (process.env.NODE_ENV === 'production')
+  fail('NODE_ENV is production: this command is for development only', 'nothing was changed');
 
 const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
 if (major < 22 || (major === 22 && minor < 18)) {
@@ -37,11 +46,30 @@ const added = ensureDevSignInSettings();
 if (added.length) ok(`added dev sign-in settings to .env.local (${added.join(', ')})`);
 const whatsapp = ensureDevWhatsAppSettings();
 if (whatsapp.length) ok(`added WhatsApp dev settings to .env.local (${whatsapp.join(', ')})`);
-loadLocalEnv();
 
-const root = process.env.ROOT_DATABASE_URL;
-if (!root) fail('ROOT_DATABASE_URL is not set', 'add it to .env.local (see .env.docker.example)');
-const rootUrl = root as string;
+let settings: BootstrapSettings;
+try {
+  loadLocalEnv();
+  if (!process.env.ROOT_DATABASE_URL)
+    fail('ROOT_DATABASE_URL is not set', 'add it to .env.local (see .env.docker.example)');
+  settings = bootstrapSettings(process.env, { developmentCommand: true });
+} catch (e) {
+  if (!(e instanceof BootstrapRefused || e instanceof EnvFileRefused)) throw e;
+  settings = fail(e.message, 'the database was not changed; correct the setting and run this again');
+}
+const { rootUrl } = settings;
+// graphile-migrate takes the database from its own address: both must mean the same one
+for (const [address, setting, name] of [
+  ['DATABASE_URL', 'CRM_DB_NAME', settings.database],
+  ['SHADOW_DATABASE_URL', 'CRM_SHADOW_DB_NAME', settings.shadowDatabase],
+] as const) {
+  const url = process.env[address];
+  if (url && URL.canParse(url) && new URL(url).pathname !== `/${name}`)
+    fail(
+      `${address} and ${setting} name different databases`,
+      'correct .env.local; the database was not changed',
+    );
+}
 const probe = new pg.Client({ connectionString: rootUrl, connectionTimeoutMillis: 5000 });
 try {
   await probe.connect();
@@ -64,12 +92,13 @@ try {
   await probe.end().catch(() => undefined);
 }
 
-await bootstrapRoles(rootUrl, process.env.CRM_DB_PASSWORD ?? 'dev-only-not-secret');
+await bootstrapRoles(settings);
 ok(
   'database roles (crm_owner, crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser, crm_connector, crm_deleter, crm_identity_remover)',
 );
 
-for (const name of ['crm_dev', 'crm_shadow']) {
+for (const name of [settings.database, settings.shadowDatabase]) {
+  if (name === undefined) continue;
   const created = await ensureDatabase(rootUrl, name);
   ok(`database ${name}${created ? ' (created)' : ' (kept)'}`);
 }
@@ -83,10 +112,10 @@ for (const args of [['migrate'], ['watch', '--once']]) {
   if (r.status !== 0)
     fail(`graphile-migrate ${args.join(' ')}`, 'read the error above; ask Claude Code to fix it');
 }
-ok('migrations applied to crm_dev');
+ok(`migrations applied to ${settings.database}`);
 
 const devUrl = new URL(rootUrl);
-devUrl.pathname = '/crm_dev';
+devUrl.pathname = `/${encodeURIComponent(settings.database)}`;
 const problems = await checkCatalog(devUrl.toString());
 if (problems.length)
   fail(`isolation catalog check: ${problems.join('; ')}`, 'do not continue; ask Claude Code to investigate');
