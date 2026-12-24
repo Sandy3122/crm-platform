@@ -2,7 +2,7 @@
 // (workflow-visits.ts) and by the erasure check the engine makes before every condition of every kind. The composition
 // root registers it in the API AND the worker, so the platform engine imports no module.
 //
-//  * a Contact run: its own record;
+//  * a Contact run: its own record; a Contact or a booking that is not there answers `undefined` (the record is gone);
 //  * an Inquiry run (a lead): its Contact; a lead that is not there answers `undefined` (the record is gone);
 //  * a booking run: the attendees whose seat is in the state the run's TRIGGER is about (its `seatStates`, default
 //    booked or confirmed), so a no-show run asks about the person who did not come;
@@ -19,7 +19,15 @@ export async function contactsOfRun(
   seatStates: readonly string[],
 ): Promise<string[] | undefined> {
   if (!isUuid(run.entityId)) return undefined;
-  if (run.entityType === 'contact') return [run.entityId];
+  if (run.entityType === 'contact') {
+    // any status: a merged or erased Contact is still a record here (the erasure ledger decides); only a missing one is not
+    const r = await tx.db
+      .selectFrom('contact.contact')
+      .select('id')
+      .where('id', '=', run.entityId)
+      .executeTakeFirst();
+    return r ? [run.entityId] : undefined;
+  }
   if (run.entityType === 'inquiry') {
     const r = await tx.db
       .selectFrom('inquiry.inquiry')
@@ -29,6 +37,12 @@ export async function contactsOfRun(
     return r ? [r.contact_id] : undefined;
   }
   if (run.entityType === 'booking') {
+    const b = await tx.db
+      .selectFrom('platform.booking')
+      .select('id')
+      .where('id', '=', run.entityId)
+      .executeTakeFirst();
+    if (!b) return undefined;
     if (seatStates.length === 0) return [];
     const rows = await tx.db
       .selectFrom('platform.rv_contact_visit')

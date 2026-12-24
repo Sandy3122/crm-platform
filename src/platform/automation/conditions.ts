@@ -452,6 +452,12 @@ interface IndexRow {
   value_ts: Date | string | null;
 }
 
+/**
+ * A `date` value as `YYYY-MM-DD`, the form the field index and a condition's operand use. A calendar date carries no
+ * zone: a Date object stands for that day at UTC midnight (as `typed()` and the index store it), so it is read in UTC.
+ */
+const dateText = (v: unknown): string => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v));
+
 /** The index row as one value (null: no value), so a custom field and a fact are compared by the same rules. */
 function valueOfRow(type: FieldType, row: IndexRow | undefined): FactValue | null {
   if (!row) return null;
@@ -461,10 +467,7 @@ function valueOfRow(type: FieldType, row: IndexRow | undefined): FactValue | nul
     case 'boolean':
       return row.value_bool;
     case 'date':
-      if (row.value_date === null) return null;
-      return row.value_date instanceof Date
-        ? row.value_date.toISOString().slice(0, 10)
-        : String(row.value_date);
+      return row.value_date === null ? null : dateText(row.value_date);
     case 'datetime':
       return row.value_ts === null ? null : new Date(row.value_ts as Date | string);
     default:
@@ -489,7 +492,8 @@ function compareValue(
   if (op === 'is_set') return !empty;
   if (op === 'is_empty') return empty;
   if (empty) return op === 'neq' || op === 'not_contains' || op === 'not_in';
-  const text = (v: unknown) => (type === 'text' ? normalizeText(String(v)) : String(v));
+  const text = (v: unknown) =>
+    type === 'text' ? normalizeText(String(v)) : type === 'date' ? dateText(v) : String(v);
   if (op === 'in' || op === 'not_in') {
     const hit = (values ?? []).some((v) => text(v) === text(actual));
     return op === 'in' ? hit : !hit;
@@ -507,7 +511,8 @@ function compareValue(
       cmp = actual === operand ? 0 : 1;
       break;
     case 'date': {
-      const v = String(actual);
+      // a fact may hand over a Date: compared as its calendar day, never as the Date's long text
+      const v = dateText(actual);
       cmp = v < String(operand) ? -1 : v > String(operand) ? 1 : 0;
       break;
     }
@@ -609,7 +614,8 @@ export async function evaluateCondition(
 }
 
 /**
- * The one erasure check before every condition (M16-08b, point B). A record type the people port does not answer for
+ * The one erasure check before every condition (M16-08b, point B): `blocked_record_gone` when the record is not there,
+ * is itself erased, or when EVERY person the run is about is erased. A record type the people port does not answer for
  * (or no port: a test, a process without it) goes on as before, where each kind keeps its own check.
  */
 async function recordGone(
@@ -620,9 +626,15 @@ async function recordGone(
   const port = ctx.people;
   if (!port?.entityTypes.includes(run.entityType)) return null;
   const people = await port.contactsOf(tx, run, { seatStates: ctx.seatStates ?? SEATS_COMING });
+  // the record itself not there: nothing to judge (never "empty")
   if (people === undefined) return { blocked: 'blocked_record_gone' };
   const erased = await erasedAmong(tx, [run.entityId, ...people]);
-  return erased.size > 0 ? { blocked: 'blocked_record_gone' } : null;
+  if (erased.has(run.entityId)) return { blocked: 'blocked_record_gone' };
+  // every person of the run erased: nobody is left to act for. One erased person among several does NOT stop the
+  // others: the `visit` and `contact_tag` conditions check each person, and every action that acts per person skips
+  // the erased one (message, tag)
+  if (people.length > 0 && people.every((p) => erased.has(p))) return { blocked: 'blocked_record_gone' };
+  return null;
 }
 
 /**
