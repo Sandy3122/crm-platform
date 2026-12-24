@@ -169,8 +169,20 @@ export type LeadChannel = 'meta_form' | 'website' | 'webhook';
 export interface LeadIntakeRequest extends InboundCall {
   /** the tenant's map applied to the answers (form-mapping.ts); personal data, never logged */
   readonly intake: FormIntake;
-  /** first-touch source (PADR-052): an ad, an organic Meta form, a website form */
-  readonly sourceCategory: 'meta_ads' | 'organic_social' | 'website';
+  /**
+   * first-touch source (PADR-052): an ad, an organic Meta form, a website form; M16-05: an incoming webhook carries its
+   * source's category (any of these but `unknown`)
+   */
+  readonly sourceCategory:
+    | 'meta_ads'
+    | 'whatsapp_ad'
+    | 'google_ads'
+    | 'website'
+    | 'referral'
+    | 'walk_in'
+    | 'phone'
+    | 'organic_social'
+    | 'other';
   /**
    * M16-03a: the way the lead came. A Meta form lead keeps its lead id and is recognised when it comes again; a source rule
    * never touches it. Every other lead may carry a visit, and the business's source rules may change its category.
@@ -185,10 +197,13 @@ export interface LeadIntakeRequest extends InboundCall {
     readonly campaignId: string | null;
     readonly organic: boolean;
   };
-  /** the vendor's lead id (Meta) or the submission id (website): kept apart as an erasable identifier and evidence */
+  /**
+   * the vendor's lead id (Meta), the submission id (website) or the inbox entry's id (incoming webhook): kept apart as an
+   * erasable identifier and evidence
+   */
   readonly leadRef: string;
-  /** the consent record's source code */
-  readonly consentSource: 'meta_lead_form' | 'website_form';
+  /** the consent record's source code (M16-05: `webhook` for an incoming webhook) */
+  readonly consentSource: 'meta_lead_form' | 'website_form' | 'webhook';
   /** when the person sent the form (the vendor's time), the first-touch time and the consent time */
   readonly submittedAt: Date;
 }
