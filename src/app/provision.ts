@@ -6,6 +6,8 @@
 // M10-13a: `provisionTenantForEmailAdmin` is the supported path (tools/ops/create-tenant.ts): the admin is added by e-mail
 // address (`addStaffMember`, the same path an invite uses) and signs in with the e-mailed code (PADR-071). The tenant's
 // sign-in policy is left at its default, e-mail code only (PADR-095): no policy row is written here.
+
+import { ensureTrackingRows } from '../modules/inquiry/index.ts';
 import { audit } from '../platform/audit/index.ts';
 import { seedStarterWorkflows } from '../platform/automation/starters.ts';
 import type { Clock } from '../platform/clock/index.ts';
@@ -18,7 +20,7 @@ import {
   identityIdByEmail,
   joinTenant,
 } from '../platform/identity/index.ts';
-import { isUuid } from '../platform/ids.ts';
+import { isUuid, uuidv7 } from '../platform/ids.ts';
 import { ensureRoleTemplates, ensureTenantAdminRole, TENANT_ADMIN_ROLE } from '../platform/policy/index.ts';
 import { type Provisioned, type ProvisionInput, provisionTenant } from '../platform/tenancy/index.ts';
 import { buildPermissionCatalogue, composeRuntime } from './compose.ts';
@@ -296,5 +298,9 @@ export async function finishTenant(
   const automation = composeRuntime(db, clock).automation;
   await db.withTenant(input.tenantId, async (tx) => {
     await seedStarterWorkflows(tx, { clock, automation });
+  });
+  // M16-03a: the starting URL values and source rules (its own transaction too; safe to run again, `--resume` repairs it)
+  await db.withTenant(input.tenantId, async (tx) => {
+    await ensureTrackingRows(tx, clock, { actorType: 'system', actorId: null, correlationId: uuidv7() });
   });
 }
