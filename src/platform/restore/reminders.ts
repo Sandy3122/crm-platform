@@ -14,7 +14,7 @@
 //  * Its audit row is what lets the clinic open (src/platform/tenancy/reminders-gate.ts).
 // Lock order: lifecycle, runs, timers: that of the timer and of moved-source.ts. Ids, codes, counts and times only leave this file.
 import { audit } from '../audit/index.ts';
-import { ATTENTION_HOLD_KINDS, type HandOn, type Step } from '../automation/engine.ts';
+import { ATTENTION_HOLD_KINDS, type HandOn, SETUP_NOT_MATCHED, type Step } from '../automation/engine.ts';
 import {
   armReminderPrune,
   type BookingRun,
@@ -36,12 +36,14 @@ import {
   runsOfBookings,
   SENT_IN_OLD_CLINIC,
   type SentVerdict,
+  type SetupGoingOn,
   sendEvidence,
+  setupsGoingOn,
   slotTakenAmong,
   startReminderRun,
   waitsForOldTime,
 } from '../automation/reminders.ts';
-import { stepsOfOnlySetup } from '../automation/setups.ts';
+import { allStepsOf, OLD_FORM_SETUP_ID, setupsOf } from '../automation/setups.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
@@ -113,6 +115,12 @@ export interface SetUpRemindersDeps {
   ports: ReminderPorts<any>;
 }
 
+/**
+ * Audit row per automation (M16-08a2): visits a quiet poll made after the opening, whose Setups that are not reminders will not
+ * start (no event tells the engine of these visits). The Setup ids and how many visits; never a visit's details.
+ */
+export const SETUPS_NOT_STARTED_FOR_NEW_VISITS = 'workflow.setups_not_started_for_new_visits';
+
 /** Why a reminder is on the call list. The first one that holds, in this order (`no_reminder_workflow` last but the message itself). */
 export type CallReason =
   /** these three come first: they say whom not to call, or not at the number that is here */
@@ -154,7 +162,8 @@ export interface ReminderLine {
   workflowId: string | null;
   stepId: string | null;
   group: 'set_up' | 'call' | 'nothing';
-  reason: 'set_up' | 'already_sent' | 'already_waiting' | 'rebooked' | CallReason;
+  /** `setup_not_matched` (M16-08a2): the Setup's conditions were not true for this visit, so it reminds nobody */
+  reason: 'set_up' | 'already_sent' | 'already_waiting' | 'rebooked' | typeof SETUP_NOT_MATCHED | CallReason;
 }
 
 export interface SetUpRemindersReport {
@@ -163,6 +172,10 @@ export interface SetUpRemindersReport {
   started: number;
   /** waiting reminders that were ended, because their visit is on the call list */
   ended: number;
+  /** M16-08a2: later Setups of those automations that are not reminders and go on (a task after the visit, for example) */
+  goesOn: SetupGoingOn[];
+  /** M16-08a2: Setups of those automations that are not reminders, had not started for the visit, and will not start */
+  notStarted: SetupGoingOn[];
   /** ids of messages waiting in the old clinic, and of failed messages of ours, that no line of the list stands for */
   untied: string[];
   /** those of `untied` that are a failed message of ours, with the visit it was about */
@@ -349,16 +362,24 @@ const sendsBeforeVisit = (r: BookingRun): boolean => {
   return shape.other || shape.steps.length > 0;
 };
 
+/** One Setup of a workflow (M16-08a2): an automation with one Setup is one entry, as before. */
 interface ReminderWorkflow {
   id: string;
   version: number;
   active: boolean;
   systemType: string | null;
+  setupId: string;
+  /** the Setup has conditions: they are judged by the engine at an event, so a reminder is never set up without one */
+  conditional: boolean;
   steps: Step[];
   shape: ReminderShape;
+  /** the ids of every step of every Setup: a message of another Setup is not taken for one of an earlier version */
+  allStepIds: string[];
+  /** the Setups of the same automation that are not reminders (none with one Setup): never set up here, so named when not started */
+  otherSetupIds: string[];
 }
 
-/** The workflows that start on a new booking and send something before the visit, whatever their status. */
+/** The Setups of the workflows that start on a new booking and send something before the visit, whatever their status. */
 async function reminderWorkflows(tx: TenantTx): Promise<ReminderWorkflow[]> {
   const r = await tx.db
     .selectFrom('platform.workflow')
@@ -368,18 +389,38 @@ async function reminderWorkflows(tx: TenantTx): Promise<ReminderWorkflow[]> {
     .orderBy('id')
     .execute();
   return r
-    .map((w) => {
-      // one Setup without conditions until M16-08a2 (setups.ts); one that needs Setups never started a run, and the
-      // restore does not know what it would send: it is listed, never re-armed
-      const steps = stepsOfOnlySetup<Step>(w.definition);
-      return {
+    .flatMap((w): ReminderWorkflow[] => {
+      const setups = setupsOf<Step>(w.definition);
+      const isOther = (steps: Step[]) => {
+        const shape = reminderShape(steps);
+        return !shape.other && shape.steps.length === 0;
+      };
+      const base = {
         id: w.id,
         version: w.version,
         active: w.status === 'active',
         systemType: w.system_type,
-        steps: steps ?? [],
-        shape: steps === null ? { steps: [], other: true } : reminderShape(steps),
+        allStepIds: allStepsOf<Step>(w.definition).map((s) => s.id),
+        otherSetupIds: setups.length > 1 ? setups.filter((x) => isOther(x.steps)).map((x) => x.id) : [],
       };
+      // a definition that cannot be read: nobody knows what it would send, so it is listed, never re-armed
+      if (setups.length === 0)
+        return [
+          {
+            ...base,
+            setupId: OLD_FORM_SETUP_ID,
+            conditional: false,
+            steps: [],
+            shape: { steps: [], other: true },
+          },
+        ];
+      return setups.map((x) => ({
+        ...base,
+        setupId: x.id,
+        conditional: x.conditions.length > 0,
+        steps: x.steps,
+        shape: reminderShape(x.steps),
+      }));
     })
     .filter((w) => w.shape.other || w.shape.steps.length > 0);
 }
@@ -577,7 +618,16 @@ async function judgeVisits(
   ports: Pick<SetUpRemindersDeps['ports'], 'templateProblem'>,
   visits: readonly Visit[],
   by: JudgedBy,
-): Promise<{ lines: ReminderLine[]; toEnd: Set<string>; tied: Set<string>; started: number }> {
+): Promise<{
+  lines: ReminderLine[];
+  toEnd: Set<string>;
+  tied: Set<string>;
+  started: number;
+  /** how many waiting runs this judgement really ended */
+  ended: number;
+  goesOn: SetupGoingOn[];
+  notStarted: SetupGoingOn[];
+}> {
   const { now, run, old, read, leftOut, places, contacts, attendees } = by;
   const { taken, evidence, runs, workflows, all, covers, waitingOf, onUnite } = by;
 
@@ -595,6 +645,12 @@ async function judgeVisits(
   const lines: ReminderLine[] = [];
   const toEnd = new Set<string>();
   const tied = new Set<string>();
+  const ended: string[] = [];
+  /** ended because the visit is given to a person: with every later reminder of their passes */
+  const byPerson = new Set<string>();
+  /** the runs this judgement saw: a later reminder among them was judged on its own and is not ended with an earlier one */
+  const known = new Set([...runs.values()].flat().map((r) => r.id));
+  const notStarted: SetupGoingOn[] = [];
   let started = 0;
 
   for (const v of visits) {
@@ -607,7 +663,11 @@ async function judgeVisits(
     const myRuns = runs.get(v.id) ?? [];
     /** ends every waiting run that would still send before the visit, also of a paused workflow: that one is resumed one day */
     const endAll = () => {
-      for (const r of myRuns) if (r.state === 'waiting' && sendsBeforeVisit(r)) toEnd.add(r.id);
+      for (const r of myRuns)
+        if (r.state === 'waiting' && sendsBeforeVisit(r)) {
+          toEnd.add(r.id);
+          byPerson.add(r.id);
+        }
     };
     const people = attendees.get(v.id) ?? [];
 
@@ -616,6 +676,13 @@ async function judgeVisits(
       endAll();
       continue;
     }
+    // a Setup that is not a reminder, has no run for this visit and is owed by no waiting run: nothing here starts it
+    const ran = new Set(myRuns.map((r) => `${r.workflowId}|${r.setupId ?? OLD_FORM_SETUP_ID}`));
+    for (const r of myRuns)
+      if (r.state === 'waiting') for (const o of r.owed) ran.add(`${r.workflowId}|${o.setupId}`);
+    for (const w of new Map(workflows.map((x) => [x.id, x])).values())
+      for (const setupId of w.otherSetupIds)
+        if (!ran.has(`${w.id}|${setupId}`)) notStarted.push({ bookingId: v.id, workflowId: w.id, setupId });
     const was = old?.visits.get(v.id);
     const changed =
       old !== null &&
@@ -665,7 +732,7 @@ async function judgeVisits(
           : wrote.length > 0
             ? 'message_waiting'
             : null;
-    const told = (workflowId: string, step: ReminderStep, known: readonly Step[]) =>
+    const told = (workflowId: string, step: ReminderStep, known: readonly string[]) =>
       judgeSent(
         evidence,
         {
@@ -675,7 +742,7 @@ async function judgeVisits(
           startsAt: v.startsAt,
           attendeeIds: people.map((a) => a.id),
         },
-        known.map((s) => s.id),
+        known,
       );
 
     const mine: ReminderLine[] = [];
@@ -703,8 +770,18 @@ async function judgeVisits(
         (old?.active.get(w.id) === false || (s && old?.active.has(w.id) && !coveredBy(old.covers, s))
           ? 'switched_off_in_old_clinic'
           : null);
-      const own = myRuns.filter((r) => r.workflowId === w.id);
+      // the runs of this workflow and Setup; a run without a Setup id is of the first one, as the engine counts it
+      const own = myRuns.filter(
+        (r) => r.workflowId === w.id && (r.setupId ?? OLD_FORM_SETUP_ID) === w.setupId,
+      );
       const waiting = own.find((r) => r.state === 'waiting' && !toEnd.has(r.id));
+      if (!waiting && own.some((r) => r.state === 'exited' && r.reason === SETUP_NOT_MATCHED)) {
+        // the engine judged this Setup at the visit's event and it did not run: it reminds nobody, as it would not have
+        const steps = w.shape.steps.filter(covered);
+        if (steps.length === 0) add('nothing', SETUP_NOT_MATCHED, w.id, null);
+        for (const s of steps) add('nothing', SETUP_NOT_MATCHED, w.id, s.stepId);
+        continue;
+      }
       const starts: NewReminderRun[] = [];
       // a waiting run goes by the version it was started with
       const judgeWith = async (r: BookingRun | undefined): Promise<ReminderLine[] | 'end_run'> => {
@@ -716,7 +793,7 @@ async function judgeVisits(
         const setUp: ReminderStep[] = [];
         for (const s of shape.steps.filter(covered)) {
           const ahead = r !== undefined && r.stepIndex <= s.waitIndex + 1;
-          const sent = told(w.id, s, w.steps);
+          const sent = told(w.id, s, w.allStepIds);
           const back = keptBack(s);
           if (sent || back) {
             // a run waiting for something that went out already, or that a person takes over: the patient is not told twice
@@ -754,7 +831,13 @@ async function judgeVisits(
           own.map((x) => (toEnd.has(x.id) ? { ...x, state: 'exited', reason: REMINDER_BY_HAND } : x)),
         );
         let reason: ReminderLine['reason'] = 'set_up';
-        if (shape.other || !canStartAt(steps, start.waitIndex) || last.length !== setUp.length)
+        // a Setup with conditions is judged by the engine at an event only: in doubt, a phone call
+        if (
+          shape.other ||
+          w.conditional ||
+          !canStartAt(steps, start.waitIndex) ||
+          last.length !== setUp.length
+        )
           reason = 'cannot_be_set_up';
         else if (own.some((x) => x.triggerId === triggerId)) reason = 'run_ended_before';
         for (const s of setUp) line(reason === 'set_up' ? 'set_up' : 'call', reason, s.stepId);
@@ -762,6 +845,7 @@ async function judgeVisits(
           starts.push({
             workflowId: w.id,
             version: w.version,
+            setupId: w.setupId,
             bookingId: v.id,
             triggerId,
             waitIndex: start.waitIndex,
@@ -779,7 +863,7 @@ async function judgeVisits(
       if (starts.length > 0) {
         // the waiting run of this workflow ends first: only one may wait
         if (waiting && toEnd.has(waiting.id))
-          await endReminderRuns(tx, now, [waiting.id], REMINDER_BY_HAND, run.handOn);
+          ended.push(...(await endReminderRuns(tx, now, [waiting.id], REMINDER_BY_HAND, run.handOn, known)));
         for (const s of starts) {
           // nothing else can start a run now; a key that is taken all the same must not pass in silence
           if (!(await startReminderRun(tx, run, s)))
@@ -792,7 +876,7 @@ async function judgeVisits(
     if (mine.length === 0) {
       // no active workflow reminds this visit; one that did before it was paused or archived counts
       const gone = all.filter((w) => !workflows.includes(w));
-      if (gone.some((w) => w.shape.steps.some((s) => told(w.id, s, w.steps) === 'already_sent')))
+      if (gone.some((w) => w.shape.steps.some((s) => told(w.id, s, w.allStepIds) === 'already_sent')))
         add('nothing', 'already_sent', null, null);
       else {
         add('call', kept ?? 'no_reminder_workflow', null, null);
@@ -805,9 +889,21 @@ async function judgeVisits(
       add('call', 'some_contacts_not_usable', null, null);
     lines.push(...mine);
   }
-  await endReminderRuns(tx, now, [...toEnd], REMINDER_BY_HAND, run.handOn);
+  // given to a person: every reminder of the pass ends. Judged anew (a stale wait, a reminder sent already): only this run, and
+  // a later reminder a hand-on starts now; one the snapshot judged on its own keeps its run and its line
+  ended.push(...(await endReminderRuns(tx, now, [...byPerson], REMINDER_BY_HAND, run.handOn)));
+  const judged = [...toEnd].filter((id) => !byPerson.has(id));
+  ended.push(...(await endReminderRuns(tx, now, judged, REMINDER_BY_HAND, run.handOn, known)));
   if (started > 0) await armReminderPrune(tx, run);
-  return { lines, toEnd, tied, started };
+  return {
+    lines,
+    toEnd,
+    tied,
+    started,
+    ended: new Set(ended).size,
+    goesOn: await setupsGoingOn(tx, ended),
+    notStarted,
+  };
 }
 
 async function decide(
@@ -841,7 +937,7 @@ async function decide(
   const optOuts = await takeOver(tx, deps, old, correlationId);
 
   // a reminder that fell due in the maintenance is not sent late
-  await passOverdueReminders(tx, now, REMINDER_TIME_PASSED);
+  await passOverdueReminders(tx, now, REMINDER_TIME_PASSED, handOn);
 
   const visits = await comingVisits(tx, now);
   const ids = visits.map((v) => v.id);
@@ -863,7 +959,7 @@ async function decide(
 
   const bound = new Set(await boundToUnite(tx));
 
-  const { lines, toEnd, tied, started } = await judgeVisits(tx, ports, visits, {
+  const { lines, tied, started, ended, goesOn, notStarted } = await judgeVisits(tx, ports, visits, {
     now,
     run,
     old,
@@ -933,7 +1029,7 @@ async function decide(
       n_call: count('call'),
       n_nothing: count('nothing'),
       n_started: started,
-      n_ended: toEnd.size,
+      n_ended: ended,
       n_opt_outs: optOuts.copied,
       n_opt_outs_unmatched: optOuts.unmatched.length,
       n_messages_accepted: untied.length,
@@ -949,7 +1045,9 @@ async function decide(
     dryRun: !i.confirm,
     lines,
     started,
-    ended: toEnd.size,
+    ended,
+    goesOn,
+    notStarted,
     untied,
     untiedFailed: notOnList.flatMap((m) => (m.failed ? [{ id: m.id, bookingId: m.failed.bookingId }] : [])),
     optOuts,
@@ -976,7 +1074,7 @@ export async function remindNewVisits(
   const ids = visits.map((v) => v.id);
   const attendees = await comingAttendees(tx, ids);
   const all = await reminderWorkflows(tx);
-  const { lines } = await judgeVisits(tx, ports, visits, {
+  const { lines, notStarted } = await judgeVisits(tx, ports, visits, {
     now,
     run: { registry, clock, correlationId, handOn },
     old: null,
@@ -998,6 +1096,25 @@ export async function remindNewVisits(
     waitingOf: new Map(),
     onUnite: new Set(),
   });
+  // a Setup that is not a reminder and will not start (no event here): said once per automation, ids and a count only. The
+  // visit's reminders are set up all the same, so it stays in the answer, and staff get no item per visit for it
+  const lost = new Map<string, { setups: Set<string>; visits: Set<string> }>();
+  for (const x of notStarted) {
+    const l = lost.get(x.workflowId) ?? { setups: new Set(), visits: new Set() };
+    lost.set(x.workflowId, l);
+    l.setups.add(x.setupId);
+    l.visits.add(x.bookingId);
+  }
+  for (const [workflowId, l] of lost)
+    await audit(tx, {
+      actorType: 'system',
+      actorId: null,
+      action: SETUPS_NOT_STARTED_FOR_NEW_VISITS,
+      entityType: 'workflow',
+      entityId: workflowId,
+      correlationId,
+      data: { setups: [...l.setups].sort(), visits: l.visits.size },
+    });
   const forAPerson = new Set(lines.filter((l) => l.group === 'call').map((l) => l.bookingId));
   return new Set(
     lines.filter((l) => l.group === 'set_up' && !forAPerson.has(l.bookingId)).map((l) => l.bookingId),

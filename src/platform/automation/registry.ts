@@ -5,7 +5,7 @@
 // and NO HTTP action.
 import type { TenantTx } from '../db/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import type { ContactTagPort, VisitPort } from './conditions.ts';
+import type { ContactTagPort, RecordFactsPort, RecordPeoplePort, VisitPort } from './conditions.ts';
 
 export const NON_EVENT_ORIGINS = ['restore', 'migration', 'import', 'parameter_change'] as const;
 
@@ -205,6 +205,8 @@ export class AutomationRegistry {
   readonly #triggerListeners: ((def: TriggerDef) => void)[] = [];
   #contactTags: ContactTagPort | undefined;
   #visits: VisitPort | undefined;
+  readonly #facts = new Map<string, RecordFactsPort>();
+  #people: RecordPeoplePort | undefined;
 
   /**
    * The Contact module's answer to "does this person carry tag X" (PADR-086 point 7), for the `contact_tag` condition.
@@ -233,6 +235,42 @@ export class AutomationRegistry {
 
   visits(): VisitPort | undefined {
     return this.#visits;
+  }
+
+  /**
+   * A module's facts about its record type (M16-08b), for the `fact` condition: one port per record type. Registered by
+   * the composition root in the API and the worker; left out, every `fact` condition blocks and none can be published.
+   */
+  registerRecordFacts(port: RecordFactsPort): this {
+    if (!/^[a-z][a-z0-9_]*$/.test(port.entityType))
+      throw new Error(`record facts need a record type, not "${port.entityType}"`);
+    if (this.#facts.has(port.entityType))
+      throw new Error(`the facts of "${port.entityType}" are already registered`);
+    this.#facts.set(port.entityType, port);
+    return this;
+  }
+
+  /**
+   * Which Contacts a run is about (M16-08b, point B), for the erasure check before every condition. Registered by the
+   * composition root in the API and the worker; left out, each condition kind keeps only its own check.
+   */
+  registerRecordPeople(port: RecordPeoplePort): this {
+    if (this.#people) throw new Error('the record-people port is already registered');
+    this.#people = port;
+    return this;
+  }
+
+  recordPeople(): RecordPeoplePort | undefined {
+    return this.#people;
+  }
+
+  recordFacts(entityType: string): RecordFactsPort | undefined {
+    return this.#facts.get(entityType);
+  }
+
+  /** Every registered facts port, sorted by record type (the list of condition fields). */
+  allRecordFacts(): RecordFactsPort[] {
+    return [...this.#facts.values()].sort((a, b) => a.entityType.localeCompare(b.entityType));
   }
 
   /**

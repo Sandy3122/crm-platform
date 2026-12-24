@@ -76,6 +76,17 @@ export type EditorStep = WaitStep | ActionStep | ConditionStep | RawStep;
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
+/** The comparisons this screen can hold: those from before M16-08b. The server knows more; any other one stays `raw`. */
+const KNOWN_OPERATORS: readonly string[] = ['eq', 'neq', 'gte', 'lte', 'is_set', 'is_empty'];
+/** The keys each condition kind carries today. A condition with any other key is kept as it came (`raw`). */
+const CONDITION_KEYS: Record<string, readonly string[]> = {
+  business_hours: ['id', 'type', 'kind', 'when'],
+  contact_tag: ['id', 'type', 'kind', 'tag', 'has'],
+  field: ['id', 'type', 'kind', 'field', 'op', 'value'],
+};
+const onlyKnownKeys = (raw: Record<string, unknown>, kind: string): boolean =>
+  Object.keys(raw).every((k) => CONDITION_KEYS[kind]?.includes(k));
+
 /** One step of a stored definition, as the editor holds it. Anything unexpected becomes a `raw` step. */
 export function readStep(raw: Record<string, unknown>, index: number): EditorStep {
   const id = str(raw.id) ?? `step_${index + 1}`;
@@ -99,14 +110,21 @@ export function readStep(raw: Record<string, unknown>, index: number): EditorSte
       ...(typeof raw.dropAfterMs === 'number' ? { dropAfterMs: raw.dropAfterMs } : {}),
     };
   }
-  if (raw.type === 'condition') {
+  // a condition with a key, a comparison or a kind this screen does not know is kept whole: reading it into the
+  // fields above and writing it back would drop the part that decides who gets a message
+  if (raw.type === 'condition' && typeof raw.kind === 'string' && onlyKnownKeys(raw, raw.kind)) {
     if (raw.kind === 'business_hours' && (raw.when === 'open' || raw.when === 'closed')) {
       return { id, type: 'condition', kind: 'business_hours', when: raw.when };
     }
     if (raw.kind === 'contact_tag' && str(raw.tag) !== undefined) {
       return { id, type: 'condition', kind: 'contact_tag', tag: str(raw.tag) ?? '', has: raw.has !== false };
     }
-    if (raw.kind === 'field' && str(raw.field) !== undefined && str(raw.op) !== undefined) {
+    if (
+      raw.kind === 'field' &&
+      str(raw.field) !== undefined &&
+      KNOWN_OPERATORS.includes(str(raw.op) ?? '') &&
+      (raw.value === undefined || ['string', 'number', 'boolean'].includes(typeof raw.value))
+    ) {
       const value = raw.value;
       return {
         id,
@@ -127,6 +145,19 @@ export function readSteps(definition: { steps: Record<string, unknown>[] } | nul
   const steps = definition?.steps;
   // a server that answered something other than a list must not empty the screen or throw
   return Array.isArray(steps) ? steps.map((s, i) => readStep(s, i)) : [];
+}
+
+/** A definition made of Setups (M16-08a1): this screen reads only `steps`, so it must not offer to change it (M16-08d will). */
+export function hasSetups(definition: object | null | undefined): boolean {
+  return definition != null && 'setups' in definition;
+}
+
+/** The stored definition with its steps replaced: every other part of it (a filter on the start, for example) stays. */
+export function withSteps(
+  stored: object | null | undefined,
+  steps: EditorStep[],
+): { steps: Record<string, unknown>[] } {
+  return { ...stored, steps: writeSteps(steps) };
 }
 
 /** Back to what the API stores. A `raw` step goes back byte for byte; nothing is added to any step. */
@@ -433,8 +464,25 @@ export function definitionErrorWords(field: string, code: string): string {
       t('automations.invalid.dueHours', 'The hours until it is due are outside what is allowed.'),
     'steps.params:due_in_working_days_invalid': () =>
       t('automations.invalid.dueDays', 'The working days until it is due are outside what is allowed.'),
-    'steps.condition:field_unknown': () =>
+    'steps.condition:value_personal': () =>
+      t(
+        'automations.invalid.valuePersonal',
+        'A value in a condition looks like an e-mail address or a phone number. Personal details cannot be saved here.',
+      ),
+    'steps.condition:value_too_long': () =>
+      t('automations.invalid.valueTooLong', 'A value in a condition is longer than 200 characters.'),
+    'steps.condition:values_invalid': () =>
+      t('automations.invalid.valuesInvalid', 'A condition needs 1 to 50 different values.'),
+    'steps.condition:value_not_allowed': () =>
+      t('automations.invalid.valueNotAllowed', 'This field cannot be compared with a typed value.'),
+    'steps.condition:unknown_option': () =>
+      t('automations.invalid.unknownOption', 'A condition uses a choice that does not exist any more.'),
+    'steps.condition:unknown_field': () =>
       t('automations.invalid.conditionField', 'A condition names a field that cannot be used.'),
+    'steps.condition:operator_not_allowed': () =>
+      t('automations.invalid.operator', 'A condition compares a field in a way that field does not offer.'),
+    'steps.condition:value_invalid': () =>
+      t('automations.invalid.value', 'A condition has a value that does not fit its field.'),
     'trigger_event:unknown': () =>
       t('automations.invalid.trigger', 'What starts this automation is not something the system knows.'),
   };
