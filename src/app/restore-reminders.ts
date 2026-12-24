@@ -6,6 +6,7 @@ import {
   type StoredOptOut,
   takeOverOptOuts,
 } from '../modules/contact/index.ts';
+import type { HandOn } from '../platform/automation/engine.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database, TenantTx } from '../platform/db/index.ts';
 import { type ReminderPorts, remindNewVisits, type SetUpRemindersDeps } from '../platform/restore/index.ts';
@@ -35,10 +36,18 @@ export const setUpRemindersDeps = (o: {
   db: Database;
   clock: Clock;
   registry: WorkRegistry;
-}): SetUpRemindersDeps => ({ db: o.db, clock: o.clock, registry: o.registry, ports });
+  /** the workflow engine's hand-on (M16-08a2): a reminder run ended here starts the later Setups it owes */
+  handOn?: HandOn;
+}): SetUpRemindersDeps => ({
+  db: o.db,
+  clock: o.clock,
+  registry: o.registry,
+  ports,
+  ...(o.handOn ? { handOn: o.handOn } : {}),
+});
 
 /** The same parts for the first polls after the opening: the reminders of the visits such a poll has just made. */
 export const remindNew =
-  (o: { clock: Clock; registry: WorkRegistry }) =>
+  (o: { clock: Clock; registry: WorkRegistry; handOn?: HandOn }) =>
   (tx: TenantTx, bookingIds: readonly string[], correlationId: string): Promise<Set<string>> =>
     remindNewVisits(tx, { ...o, ports }, bookingIds, correlationId);

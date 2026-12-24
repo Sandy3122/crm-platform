@@ -42,10 +42,11 @@ export const EXPORT_FORMAT = 'crm-tenant-export';
 /**
  * 2 (M12-03), 3 (M12-04), 4 (M12-05), 5 (M12-06a), 6 (M12-06b) and 7 (M16-02): more entity types than the one before. The files
  * themselves did not change; 7 also has new columns in a file of 4, which an older export lacks and a restore loads as empty.
+ * 8 (M16-08a2): new columns only, the Setup of a run.
  */
-export const EXPORT_FORMAT_VERSION = 7;
+export const EXPORT_FORMAT_VERSION = 8;
 /** what a restore reads; it reports the entity types an older export does not hold */
-export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3, 4, 5, 6, 7];
+export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8];
 export const MANIFEST_NAME = 'manifest.json';
 /** the files helper prefix of one export, all its runs (the tenant is the helper's own argument) */
 export const exportPrefix = (exportId: string): string => `exports/${exportId}/`;

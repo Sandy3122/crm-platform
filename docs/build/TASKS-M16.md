@@ -461,16 +461,22 @@ Note for M16-08a2: every reader of `stepsOfOnlySetup` moves to "Setup and step";
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-08a2 Engine: one run per Setup
-Status: todo · Depends on: M16-08a1, M12 has released the migration file · Migration: **yes** · Decisions: PADR-005, 034, 049, 051, 083, 101
-Migration: `setup_index` on the run, default 0; both uniqueness rules count per Setup; new rules are added before the old ones go, with a lock time limit; old code that still runs writes 0. The run-facts view gets the column at its end.
+Status: in progress 2026-12-24 (Claude Code; part 1 on branch `m16-08a2-setups-run`) · Depends on: M16-08a1, M12 has released the migration file · Migration: **yes** · Decisions: PADR-005, 034, 049, 051, 083, 101
+Migration (000084): the **id** of the Setup on the run (`setup_id`, empty means the first Setup), the Setup still to start (`next_setup_id`) and the time its conditions were judged; both uniqueness rules count per Setup; new rules are added before the old ones go, with a lock time limit; old code that still runs writes nothing there. The run-facts view gets the column at its end.
 Steps: (1) the order above; (2) erasure, merge and pause stop all Setups of a record; the circuit breaker counts all Setups of an automation together and pauses the whole automation; the caps per conversation stay; (3) run reports count
 runs per Setup and say so.
-- [ ] Two matching Setups both run, in order, and the second sees the first one's field change.
-- [ ] A wait in Setup 1 does not delay Setup 2.
-- [ ] "Any" runs once when several conditions are true; "all" needs every one.
-- [ ] A stop between two Setups is finished by the next try, with nothing done twice.
-- [ ] The same event twice, or two workers at once, start each Setup once.
-- [ ] A six-month recall that waits since before the migration ends after it, once.
+- [x] Two matching Setups both run, in order, and the second sees the first one's field change.
+- [x] A wait in Setup 1 does not delay Setup 2.
+- [x] "Any" runs once when several conditions are true; "all" needs every one.
+- [x] A stop between two Setups is finished by the next try, with nothing done twice.
+- [x] The same event twice, or two workers at once, start each Setup once.
+- [x] A six-month recall that waits since before the migration ends after it, once.
+Three parts, each its own pull request: (1) the engine; (2) reminders, restore and reports; (3) the publish gate, opened only when the editor of M16-08d reads Setups, because today's editor would save them away.
+Build choices (plan checked by plan-approver, 2026-12-24; amendment 2 to PADR-101): one run per Setup; a run that reaches its first pause or its end starts the next Setup in the same transaction; a Setup whose conditions are not true ends with `setup_not_matched`; a Setup
+that keeps failing does not stop the later ones; pause and the circuit breaker stop the whole pass; the same event delivered again never goes on to a later Setup.
+Part 1 built 2026-12-24 (tests: `test/workflow-setups-run.test.ts`, `workflow-setups-run-visits.test.ts`, `workflow-setups-ends.test.ts`); the boxes above are proven in the engine, with definitions stored below the application, because the publish gate is closed.
+Also decided in part 1: a last attempt that fails or times out still starts the next Setup, once; staff get a notice when later Setups could not start; when a visit is given to a person to call, its reminders end in every Setup and any other Setup goes on.
+Not proven by a test: the item's details failing on the very last attempt. For part 2: name a later Setup that goes on in the restore check list; reports count runs per Setup. For M16-08d: staff words for the notice titles, which still show a code.
 Isolation cases: the changed table in the A1 catalogue test.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
@@ -510,7 +516,9 @@ Steps: screen 5 with all its states; the box "Assign lead field" with Field name
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
 - [ ] An older automation opens without loss, and a part this screen does not know is kept as it is. Until this task the present editor reads only `steps`: a draft with Setups that arrives by a move would look empty and be overwritten by "Save" (found in M16-08a1).
 - [ ] Contacts, bookings and tasks work in the same builder with the parts that fit them.
-- [ ] A copied Setup works on its own; changing it leaves the first one alone.
+- [ ] A copied Setup works on its own; changing it leaves the first one alone. A converted older automation keeps the Setup id `setup_1`; every new Setup or copy gets an id never used before in that automation.
+- [ ] Two marketing Setups that can run within an hour show a warning: the second message to the same chat is not sent (the cap of one an hour stays).
+- [ ] With this editor in place the publish gate for several Setups opens (part 3 of M16-08a2).
 - [ ] A mistake is shown at its row.
 - [ ] The JavaScript stays in its limit.
 Reviewers: ui-reviewer.

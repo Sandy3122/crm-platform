@@ -802,6 +802,12 @@ describe('list, read and the run history', () => {
     expect(Array.isArray(one.steps)).toBe(true);
     for (const s of one.steps)
       expect(Object.keys(s).sort()).toEqual(['created_at', 'outcome_code', 'step_id']);
+    // M16-08a2: the run says which Setup it is, by id only (an additive field of the contract; no new Problem code)
+    expect('setup_id' in one).toBe(true);
+    expect(typeof one.setup_id === 'string' || one.setup_id === null).toBe(true);
+    expect(Object.keys(spec.components.schemas.WorkflowRun?.properties as object)).toContain('setup_id');
+    for (const r of [...page.data, ...rest.data])
+      expect('setup_id' in r, 'every run of the list has it too').toBe(true);
 
     const states = new Set<string>(page.data.map((r: Json) => r.state));
     for (const s of states) {

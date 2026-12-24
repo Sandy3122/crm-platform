@@ -187,6 +187,8 @@ export interface EndedRun {
   /** the record the run is about: booking, contact, inquiry, task or deal */
   recordType: string;
   recordId: string;
+  /** M16-08a2: the Setup of the run, by its id; null = the first Setup (a run made before Setups, or an older export) */
+  setupId: string | null;
   /** the step it stood on (its id in the workflow); null when the export does not hold that version */
   stepId: string | null;
   /** when that step was due, as the export knew it; null when it was not worked out yet */
@@ -195,6 +197,8 @@ export interface EndedRun {
   alreadyDue: boolean;
   /** the record is not in this tenant, so the run itself was not written either */
   recordMissing: boolean;
+  /** M16-08a2: the run had still to start the Setups after it; they do not start either */
+  laterSetupsNotStarted: boolean;
 }
 
 /** The earliest due first; one without a due time before all others, because nobody can tell. */

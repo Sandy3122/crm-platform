@@ -101,8 +101,8 @@ export function checkLines(attention: Readonly<Record<string, RestoreAttention>>
           '  record, workflow, step, when that step was due (UTC); the earliest first',
           ...a.runs.map(
             (r) =>
-              `  ${r.recordType} ${r.recordId}  workflow ${r.workflowId}  step ${r.stepId ?? 'not known'}  ` +
-              `${r.dueAt ? r.dueAt.toISOString() : 'due time not known'}${r.alreadyDue ? '  ALREADY DUE' : ''}${r.recordMissing ? '  record not restored' : ''}`,
+              `  ${r.recordType} ${r.recordId}  workflow ${r.workflowId}${r.setupId ? `  setup ${r.setupId}` : ''}  step ${r.stepId ?? 'not known'}  ` +
+              `${r.dueAt ? r.dueAt.toISOString() : 'due time not known'}${r.alreadyDue ? '  ALREADY DUE' : ''}${r.recordMissing ? '  record not restored' : ''}${r.laterSetupsNotStarted ? '  LATER SETUPS NOT STARTED' : ''}`,
           ),
         ]
       : a.roles

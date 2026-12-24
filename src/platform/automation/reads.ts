@@ -62,6 +62,8 @@ export interface RunSummary {
   deadline: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  /** M16-08a2: the Setup this run belongs to, by its id; null = the first Setup (a run made before 000084) or none */
+  setupId: string | null;
 }
 
 export interface RunStepLine {
@@ -230,6 +232,7 @@ const runSelect = (tx: TenantTx) =>
       'deadline',
       'created_at',
       'updated_at',
+      'setup_id',
     ]);
 
 async function runsWhere(tx: TenantTx, shape: (q: RunQuery) => RunQuery): Promise<RunSummary[]> {
@@ -248,6 +251,7 @@ async function runsWhere(tx: TenantTx, shape: (q: RunQuery) => RunQuery): Promis
     deadline: r.deadline === null ? null : asDate(r.deadline as Date | string),
     createdAt: asDate(r.created_at as Date | string),
     updatedAt: asDate(r.updated_at as Date | string),
+    setupId: r.setup_id,
   }));
 }
 

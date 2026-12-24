@@ -1,5 +1,6 @@
 // Proof A1, M6 coverage (M6-03; claude/14 §2(a); PADR-003, 019). Every tenant table M6-03 adds
-// (platform.workflow_version, platform.workflow_run_step) has row level security enabled and forced with exactly
+// (platform.workflow_version, platform.workflow_run_step; M16-08a2 adds the changed platform.workflow_run: its three Setup
+// columns and the two unique indexes that count per Setup) has row level security enabled and forced with exactly
 // the standard policy, each tenant holds rows in it, tenant B cannot see, change or remove tenant A's rows, and a
 // row of tenant B cannot point at tenant A's workflow or run (the two-column foreign keys carry the tenant). The
 // read view platform.rv_workflow_run_fact is checked separately: it is security_invoker, so it inherits
@@ -25,9 +26,17 @@ import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { testKeys } from '../support/identity.ts';
 
 type Side = { tenantId: string; workflowId: string; runId: string };
-const EXPECTED = ['platform.workflow_version', 'platform.workflow_run_step', 'platform.usage_counter'];
+// M16-08a2: platform.workflow_run is changed (setup_id, next_setup_id, setup_checked_at; two unique indexes): its row security and
+// its isolation are proved again here, for the changed table
+const EXPECTED = [
+  'platform.workflow_version',
+  'platform.workflow_run_step',
+  'platform.usage_counter',
+  'platform.workflow_run',
+];
 // the retention pruner deletes these (PADR-084), so crm_app holds DELETE: isolation is row security alone
-const DELETABLE = ['platform.workflow_run_step'];
+// the pruner deletes old runs and their steps (so B's delete reaches none of A's rows by row security, not by a missing privilege)
+const DELETABLE = ['platform.workflow_run_step', 'platform.workflow_run'];
 const clock = new TestClock('2026-11-28T08:00:00Z');
 const catalogue = platformPermissions();
 const keys = testKeys();
@@ -128,6 +137,52 @@ async function seed(name: string): Promise<Side> {
   return { tenantId: tn.tenantId, workflowId, runId };
 }
 
+/**
+ * Inserts runs as the database owner (no tenant context), one transaction, and rolls it back: 'ok', or the SQL state of the first
+ * refusal (23505 a unique rule, 23514 a check). The runs are tenant A's, on its workflow; what a row does not say is filled in.
+ */
+async function tryRuns(
+  root: Awaited<ReturnType<TestDb['raw']>>,
+  rows: Record<string, unknown>[],
+): Promise<string> {
+  await root.query('begin');
+  try {
+    for (const r of rows) {
+      const v = {
+        state: 'waiting',
+        workflow_version: 1,
+        entity_id: uuidv7(),
+        trigger_event_id: uuidv7(),
+        setup_id: null,
+        next_setup_id: null,
+        ...r,
+      };
+      await root.query(
+        `insert into platform.workflow_run
+           (tenant_id, workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version,
+            origin, chain_depth, state, correlation_id, created_at, updated_at, setup_id, next_setup_id)
+         values ($1, $2, $3, 'a1m6_entity', $4, $5, 1, 'user', 0, $6, $7, now(), now(), $8, $9)`,
+        [
+          A.tenantId,
+          A.workflowId,
+          v.workflow_version,
+          v.entity_id,
+          v.trigger_event_id,
+          v.state,
+          uuidv7(),
+          v.setup_id,
+          v.next_setup_id,
+        ],
+      );
+    }
+    return 'ok';
+  } catch (e) {
+    return String((e as { code?: string }).code);
+  } finally {
+    await root.query('rollback');
+  }
+}
+
 beforeAll(async () => {
   t = await createTestDb();
   createWorkflowEngine({ clock, registry, bus, automation, executor });
@@ -215,6 +270,7 @@ describe('A1 M6 tables (M6-03)', () => {
     const n = await t.db.withPlatform((tx) =>
       sql<{ n: string }>`select (select count(*) from platform.workflow_version)
                             + (select count(*) from platform.workflow_run_step)
+                            + (select count(*) from platform.workflow_run)
                             + (select count(*) from platform.usage_counter) as n`.execute(tx.db),
     );
     expect(Number(n.rows[0]?.n)).toBe(0);
@@ -259,7 +315,154 @@ describe('A1 M6 tables (M6-03)', () => {
       'reason',
       'created_at',
       'updated_at',
+      'setup_id', // M16-08a2: which Setup the run is; the id of the Setup only, never its title or text
     ]);
+  });
+
+  // ---- M16-08a2: the changed table platform.workflow_run -----------------------------------------------------------------
+  it('workflow_run has the three Setup columns: nullable, no default, the right types; the id is 1 to 64 characters', async () => {
+    const root = await t.raw('postgres');
+    const cols = await root.query(
+      `select column_name, data_type, is_nullable, column_default from information_schema.columns
+        where table_schema = 'platform' and table_name = 'workflow_run'
+          and column_name in ('setup_id', 'next_setup_id', 'setup_checked_at') order by column_name`,
+    );
+    expect(cols.rows).toEqual([
+      { column_name: 'next_setup_id', data_type: 'text', is_nullable: 'YES', column_default: null },
+      {
+        column_name: 'setup_checked_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+      { column_name: 'setup_id', data_type: 'text', is_nullable: 'YES', column_default: null },
+    ]);
+    for (const [column, value, ok] of [
+      ['setup_id', '', false],
+      ['setup_id', 'x'.repeat(65), false],
+      ['setup_id', 'x'.repeat(64), true],
+      ['next_setup_id', '', false],
+      ['next_setup_id', 'x'.repeat(65), false],
+      ['next_setup_id', 'a', true],
+    ] as const) {
+      const outcome = await tryRuns(root, [{ [column]: value }]);
+      expect(outcome, `${column} = ${value.length} characters`).toBe(ok ? 'ok' : '23514');
+    }
+  });
+
+  it('the two unique indexes count per Setup, a missing Setup id counts as `setup_1`, and the old ones are gone', async () => {
+    const root = await t.raw('postgres');
+    const names = await root.query(
+      `select indexname from pg_indexes where schemaname = 'platform' and tablename = 'workflow_run' order by 1`,
+    );
+    const have = names.rows.map((r: { indexname: string }) => r.indexname);
+    expect(have).toContain('workflow_run_start_once');
+    expect(have).toContain('workflow_run_one_active_setup');
+    expect(have, 'the one-active rule that counted per record only is replaced').not.toContain(
+      'workflow_run_one_active',
+    );
+    const old = await root.query(
+      `select count(*)::int as n from pg_constraint
+        where conrelid = 'platform.workflow_run'::regclass
+          and conname = 'workflow_run_tenant_id_workflow_id_workflow_version_trigger_key'`,
+    );
+    expect(old.rows[0].n, 'the start-once rule that counted per event only is replaced').toBe(0);
+    const def = (name: string) =>
+      root
+        .query('select indexdef from pg_indexes where schemaname = $1 and indexname = $2', ['platform', name])
+        .then((r) => String(r.rows[0]?.indexdef));
+    expect(await def('workflow_run_start_once')).toMatch(
+      /UNIQUE.*tenant_id.*workflow_id.*workflow_version.*trigger_event_id.*COALESCE\(setup_id, 'setup_1'/s,
+    );
+    expect(await def('workflow_run_one_active_setup')).toMatch(
+      /UNIQUE.*tenant_id.*workflow_id.*entity_id.*COALESCE\(setup_id, 'setup_1'.*WHERE.*state = 'waiting'/s,
+    );
+
+    const event = uuidv7();
+    const record = uuidv7();
+    const done = { state: 'completed' };
+    // start once: the same event and Setup twice is refused (an empty id counts as `setup_1`); another Setup is not
+    expect(
+      await tryRuns(root, [
+        { ...done, trigger_event_id: event, setup_id: 's1' },
+        { ...done, trigger_event_id: event, setup_id: 's1' },
+      ]),
+    ).toBe('23505');
+    expect(
+      await tryRuns(root, [
+        { ...done, trigger_event_id: event, setup_id: 's1' },
+        { ...done, trigger_event_id: event, setup_id: 's2' },
+      ]),
+    ).toBe('ok');
+    expect(
+      await tryRuns(root, [
+        { ...done, trigger_event_id: event },
+        { ...done, trigger_event_id: event, setup_id: 'setup_1' },
+      ]),
+    ).toBe('23505');
+    expect(
+      await tryRuns(root, [
+        { ...done, trigger_event_id: event },
+        { ...done, trigger_event_id: event, setup_id: 's2' },
+      ]),
+    ).toBe('ok');
+    // one waiting run for each record AND Setup: a second one of the same Setup is refused (other event, other version too)
+    const waiting = { state: 'waiting', entity_id: record };
+    expect(
+      await tryRuns(root, [
+        { ...waiting, setup_id: 's1' },
+        { ...waiting, setup_id: 's1' },
+      ]),
+    ).toBe('23505');
+    expect(
+      await tryRuns(root, [
+        { ...waiting, setup_id: 's1', workflow_version: 1 },
+        { ...waiting, setup_id: 's1', workflow_version: 2 },
+      ]),
+    ).toBe('23505');
+    expect(await tryRuns(root, [{ ...waiting }, { ...waiting, setup_id: 'setup_1' }])).toBe('23505');
+    // ... and two different Setups of the same record may both wait (what the old rule refused)
+    expect(
+      await tryRuns(root, [
+        { ...waiting, setup_id: 's1' },
+        { ...waiting, setup_id: 's2' },
+      ]),
+    ).toBe('ok');
+    // a run that is not waiting does not hold its place
+    expect(
+      await tryRuns(root, [
+        { ...waiting, state: 'completed', setup_id: 's1' },
+        { ...waiting, setup_id: 's1' },
+      ]),
+    ).toBe('ok');
+  });
+
+  it("tenant B cannot create a workflow_run naming tenant A's workflow, with or without a Setup (two-column foreign key); each side keeps its own runs", async () => {
+    for (const setup_id of [null, 's1']) {
+      await expect(
+        t.db.withTenant(B.tenantId, (tx) =>
+          sql`insert into platform.workflow_run
+                (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
+                 chain_depth, correlation_id, created_at, updated_at, setup_id)
+              values (${A.workflowId}, 1, 'a1m6_entity', ${uuidv7()}, ${uuidv7()}, 1, 'user', 0, ${uuidv7()},
+                      ${clock.now()}, ${clock.now()}, ${setup_id})`.execute(tx.db),
+        ),
+      ).rejects.toThrow(/foreign key/);
+    }
+    // the run of tenant A answers tenant A only; B reads none of it, and still reads its own
+    const runIdsOf = (s: Side) =>
+      t.db.withTenant(s.tenantId, async ({ db }) =>
+        (await db.selectFrom('platform.workflow_run').select('id').execute()).map((r) => r.id),
+      );
+    const [a, b] = [await runIdsOf(A), await runIdsOf(B)];
+    expect(a).toContain(A.runId);
+    expect(b).toContain(B.runId);
+    expect(b).not.toContain(A.runId);
+    expect(a).not.toContain(B.runId);
+    const asB = await t.db.withTenant(B.tenantId, async ({ db }) =>
+      db.selectFrom('platform.workflow_run').select('id').where('id', '=', A.runId).execute(),
+    );
+    expect(asB).toEqual([]);
   });
 
   it('a member without workflows.manage or workflows.publish is refused, and nothing is written', async () => {
