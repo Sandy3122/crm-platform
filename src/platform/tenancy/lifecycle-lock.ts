@@ -48,6 +48,18 @@ export async function lifecycleLock(
   await limit(before.rows[0]?.v ?? '0');
 }
 
+/**
+ * M16-04: the lifecycle lock shared, without waiting; false when a lifecycle command holds it or waits for it. For a write that
+ * may simply be skipped (a website's `last_seen_at`): no page view ever waits behind a move.
+ */
+export async function tryLifecycleLockShared(tx: TenantTx, tenantId: string): Promise<boolean> {
+  const key = sql`hashtextextended(${`tenant-lifecycle:${tenantId}`}, 0)`;
+  const r = await sql<{ got: boolean }>`select pg_try_advisory_xact_lock_shared(${key}) as got`.execute(
+    tx.db,
+  );
+  return r.rows[0]?.got === true;
+}
+
 const loadKey = (tenantId: string) => sql`hashtextextended(${`tenant-load:${tenantId}`}, 0)`;
 
 /**

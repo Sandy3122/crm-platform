@@ -284,6 +284,8 @@ function RunRow({ workflowId, run }: { workflowId: string; run: WorkflowRun }) {
 function Runs({ id }: { id: string }) {
   const [state, setState] = useState<'all' | WorkflowRun['state']>('all');
   const list = useRuns(id, state === 'all' ? undefined : state);
+  // the answer leaves out runs this viewer may not see; it says so once (`some_hidden`), never how many
+  const someHidden = list.data?.pages.some((p) => (p as { some_hidden?: boolean }).some_hidden === true);
   return (
     <RecordSection
       title={t('automations.runs.title', 'What it has done')}
@@ -314,9 +316,13 @@ function Runs({ id }: { id: string }) {
         padded={false}
         empty={
           <p className={QUIET}>
-            {state === 'all'
-              ? t('automations.runs.empty', 'It has not run yet.')
-              : t('automations.runs.emptyFiltered', 'No run is in that state.')}
+            {someHidden
+              ? state === 'all'
+                ? t('automations.runs.emptyForYou', 'There is no run you can see.')
+                : t('automations.runs.emptyFilteredForYou', 'No run you can see is in that state.')
+              : state === 'all'
+                ? t('automations.runs.empty', 'It has not run yet.')
+                : t('automations.runs.emptyFiltered', 'No run is in that state.')}
           </p>
         }
       >
@@ -327,6 +333,14 @@ function Runs({ id }: { id: string }) {
         </ul>
         <LoadMoreFooter list={list} />
       </RecordList>
+      {someHidden ? (
+        <p className={`${QUIET} pt-3`}>
+          {t(
+            'automations.runs.someHidden',
+            'Some runs of this automation are not shown to you, because of what they check.',
+          )}
+        </p>
+      ) : null}
     </RecordSection>
   );
 }
