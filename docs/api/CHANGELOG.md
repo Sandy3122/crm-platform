@@ -4,6 +4,8 @@ What has changed for partners, newest first. A change of wording is not listed.
 
 ## 2026-12-24
 
+- New: `GET /v1/reports/campaigns` counts leads, qualified, booked, visited and customers of the leads created in a period, per option of one choice field the business maps URL values to (campaign, source, medium), with more rows: `not_mapped`, `no_value` and, for a caller who may not see Contacts on hold, `held`. `GET /v1/reports/campaigns/groups` lists the fields it accepts. Both need `reports.view`.
+- `POST /v1/inquiry-stages` and `PATCH /v1/inquiry-stages/{id}` take an optional `counts_as_qualified`: the stage counts as qualified in the campaign report. No stage is marked until the business marks one. `GET /v1/reports/campaigns/qualified-stages` lists the marked stages. Changing a mark also changes past numbers of the campaign report.
 - `GET /v1/bookings` with a `location_id` may send `new_bookings_held` (always `true` when it is there): new bookings from that Location's outside system may be missing here. Check that system before you offer a time.
 
 ## 2026-12-23
