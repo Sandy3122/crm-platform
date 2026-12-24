@@ -1172,13 +1172,19 @@ this role must not have; use a plain read. The lifecycle lock still makes "the c
 **No check where the WhatsApp webhook id is saved**, on purpose: that only updates a row, so it can leave nothing new in a deleted clinic. And a clinic closed by then needs the id written down, because its deletion finds the
 webhook at Gallabox by it if this worker dies before it takes the webhook back.
 **The claim is only read, not locked**, so it can be lost between the look and the commit. For WhatsApp the next worker therefore waits for that save before it looks (a lock on the work item); otherwise it would remove the keys of a
-connection that appears a moment later. For Meta the next worker finds the Page taken and finishes that connection.
-**Accepted limit:** a worker that dies right after it saved a new Page token leaves the old token in the clinic's own secret store. Nothing names it or uses it; it goes when the clinic is deleted (M12-06c).
+connection that appears a moment later. For Meta the next worker finds the Page taken and finishes that connection. The clean-up of work that was given up waits in the same way. The wait ends with the database's statement
+timeout (`CRM_DB_STATEMENT_TIMEOUT_MS`, 5 seconds unless set otherwise): then nothing is removed, and the step is tried again.
+**Known limits:**
+- A worker that dies right after it saved a new Page token leaves the old token in the clinic's own secret store. Nothing names it or uses it; it goes when the clinic is deleted (M12-06c).
+- After a crash and a fault at Meta, giving a Page a new token can say "failed" although the new token is in use. Trying again is harmless.
+- A WhatsApp connect whose worker died before it asked Gallabox for the webhook, and whose last try has no way to reach Gallabox: the request says "failed", but the number is listed as connected and receives nothing. No alert says so. Staff remove
+  the connection and connect again; until then the number cannot be connected a second time.
+- A worker that dies after Gallabox made the webhook and before its id was saved leaves that webhook at Gallabox. Its address leads nowhere once the connection is removed, so no message comes in through it. Somebody can delete it in Gallabox's own screen.
 
 **Repaired on the way: giving a Facebook Page a new token could leave it without any.** The worker saved the new token and died before it could tick off its request. The next worker did the work again; if Meta failed for a
 moment then, it deleted the token it had been given, although the Page was already using it. From then on nobody read the leads of that Page. Now a token the Page uses is never deleted. Two rarer faults of the
 same step are closed too: a worker that came back late could put its older, already deleted token over a newer one (now a token is replaced only if it is the one the reconnect started from); and a Page removed meanwhile was subscribed at Meta again without a word (now it is not, or an alert says so).
-- [x] A repeated reconnect keeps the token its Page uses; a late one changes nothing; a removed Page is not subscribed again, or it is said. (`test/leadads-page-connect-reconcile.test.ts`; each test was red before its repair.)
+- [x] A repeated reconnect keeps the token its Page uses; a late one changes nothing; a removed Page is not subscribed again, or it is said; in a suspended clinic nothing is saved, and Meta is not told if the clinic was suspended before. (`test/leadads-page-connect-reconcile.test.ts`; each test was red before its repair.)
 **The same on the WhatsApp side:** a worker connected the number and died before it could tick off its request. If the person who had asked was no longer allowed to manage integrations by then, or the next worker had no way to
 reach Gallabox on its last try, that worker deleted the keys although the connection was using them. Now it looks first: a connection that works keeps its keys.
 - [x] A WhatsApp connection that works keeps its keys in both cases. (`test/connection-request-kind.test.ts`; red before the repair.)
