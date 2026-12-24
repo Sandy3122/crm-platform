@@ -385,6 +385,8 @@ async function patchStage(b: Biz, cookie: string, key: string, body: Record<stri
 }
 
 interface LeadSpec {
+  /** the Location of the Contact when it is not the lead's; null: none */
+  contactLocation?: string | null;
   name: string;
   location?: string;
   option?: string;
@@ -397,7 +399,8 @@ async function lead(b: Biz, spec: LeadSpec) {
     const c = cx(tx);
     const p = await createContact(c as ContactCtx, {
       name: spec.name,
-      locationId: spec.location ?? b.l1,
+      // `contactLocation: null` is a Contact that belongs to no Location (the lead's own Location is then still `location`)
+      ...(spec.contactLocation === null ? {} : { locationId: spec.contactLocation ?? spec.location ?? b.l1 }),
     });
     const visit =
       spec.visit ??
@@ -1336,5 +1339,57 @@ describe('the validator (ETag) belongs to the scope of the viewer', () => {
         const res = await etagOf(cookie, tag);
         expect(res.status, `the tag of ${from} sent by ${to}`).toBe(200);
       }
+  });
+});
+
+// ====================================================================================================================
+describe("held leads when retention_hold.view is held at one Location only (the auditor's case)", () => {
+  const RANGE = 'from=2026-12-01&to=2026-12-01';
+  it('a lead of a Contact of that Location is under its option; one of another Location and one of no Location are in the held row; the audit counts the first', async () => {
+    const S = await biz('held-scope');
+    at('2026-12-08T10:00:00Z');
+    const heldAt1 = await lead(S, { name: 'Scope Held One', option: S.opt.Spring, contactLocation: S.l1 });
+    const heldAt2 = await lead(S, { name: 'Scope Held Two', option: S.opt.Spring, contactLocation: S.l2 });
+    const heldNone = await lead(S, { name: 'Scope Held None', option: S.opt.Spring, contactLocation: null });
+    await lead(S, { name: 'Scope Plain', option: S.opt.Spring }); // the control: not held
+    for (const h of [heldAt1, heldAt2, heldNone])
+      await run(S.tenant, (c) =>
+        placeContactHold(c as ContactCtx, h.contactId, { reason: 'dispute', reviewOn: '2027-06-01' }),
+      );
+    await drain();
+
+    // reports.view for the whole business, retention_hold.view at the first Location only
+    const partial = await member(S.tenant, ['reports.view']);
+    await grantPermissions(
+      t.db,
+      S.tenant.tenantId,
+      { kind: 'membership', id: membershipByCookie.get(partial) as string },
+      ['retention_hold.view'],
+      S.l1,
+    );
+    const r = await campaigns(partial, S.field.id, RANGE);
+    expect(five(r.total)).toEqual([4, 0, 0, 0, 0]);
+    expect(five(optionRow(S, r, 'Spring'))).toEqual([2, 0, 0, 0, 0]); // the plain lead and the one held at the first Location
+    const held = r.data.filter((d: Json) => d.kind === 'held');
+    expect(held).toHaveLength(1);
+    expect(five(held[0])).toEqual([2, 0, 0, 0, 0]); // the other Location's Contact and the Contact with no Location
+    expect(five(rowOf(r, 'no_value'))).toEqual([0, 0, 0, 0, 0]);
+    expect(five(rowOf(r, 'not_mapped'))).toEqual([0, 0, 0, 0, 0]);
+    // the audit row counts only the held lead this viewer was allowed to see
+    const audit = await q<{ data: Json }>(
+      S.tenant,
+      sql`select data from platform.audit_log
+           where actor_id = ${membershipByCookie.get(partial) as string} and action = 'inquiry.held_breakdown_read'`,
+    );
+    expect(audit.map((a) => a.data)).toEqual([{ field_id: S.field.id, held_count: 1 }]);
+
+    // the controls: a holder everywhere sees all three under the option; a viewer with no hold right sees all three in the held row
+    const holder = await member(S.tenant, ['reports.view', 'retention_hold.view']);
+    const all = await campaigns(holder, S.field.id, RANGE);
+    expect(five(optionRow(S, all, 'Spring'))).toEqual([4, 0, 0, 0, 0]);
+    expect(all.data.filter((d: Json) => d.kind === 'held' && d.leads > 0)).toEqual([]);
+    const none = await campaigns(await member(S.tenant, ['reports.view']), S.field.id, RANGE);
+    expect(five(optionRow(S, none, 'Spring'))).toEqual([1, 0, 0, 0, 0]);
+    expect(five(rowOf(none, 'held'))).toEqual([3, 0, 0, 0, 0]);
   });
 });
