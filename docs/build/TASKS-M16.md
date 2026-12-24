@@ -7,7 +7,7 @@ Status: **CREATED 2026-12-23 on the owner's word ("Yes, please create the milest
 ## What M16 is, in plain words
 
 - **Part A, tracking in.** When a link has UTM values, they are saved with the lead. When it has none, the lead comes in as before.
-  Each business decides in Settings which URL values are kept, what they mean, and uses them in automations and reports.
+  Each business decides on the Ads pages which URL values are kept, what they mean, and uses them in automations and reports.
 - **Automation builder (inside Part A).** One builder for leads, contacts, bookings and tasks: several Setups, each with its own conditions and actions.
 - **Part B, the sending engine.** One safe way to tell an ad platform "this lead became good". Off by default.
 - **Part C, Meta results.** For leads from Meta lead forms, from WhatsApp ads and from website clicks on Meta ads.
@@ -212,9 +212,11 @@ Google gets no name: the business picks one of its Google conversion actions for
 `transactionId`; it still counts as one conversion. Meta has no documented correction. **Erasure** stops every waiting event and removes the
 ids; what was already sent cannot be taken back, and the erasure screen says so.
 
-## Settings screens and their states
+## Screens and their states
 
-All under Settings, Integrations. Each screen has: loading, empty, error with "Try again", no right to view (403), and saved.
+**Where they are (owner, 2026-12-24: "We shouldn't put everything under the settings we should bring it to the side navbar properly visible"):** in the side menu,
+not under Settings; the menu is in M16-07a. Screens 1 to 3 and 6 to 8 are pages of **Ads**, screen 4 of **Integrations**, screen 5 of **Automations**, screen 9 of **Reports**.
+Each screen has: loading, empty, error with "Try again", no right to view (403), and saved.
 
 1. **Tracking: websites.** The list of websites, the script to copy, "start at once" (default) or "wait for cookie consent". States: never seen,
    working (last seen), paused.
@@ -363,8 +365,34 @@ joins that visit to the chat, once; (4) unused codes are deleted.
 Isolation cases: another tenant's code. Known limit: Gallabox's own ad data stays unproven until a real click.
 Reviewers: migration-reviewer, isolation-auditor.
 
-## M16-07 Settings screens for tracking and webhooks
-Status: todo · Depends on: M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
+## M16-07a Side menu: work areas come out of Settings
+Status: todo · Depends on: M16-01 · Migration: no · Decisions: PADR-070, 101
+Added on the owner's word of 2026-12-24: "We shouldn't put everything under the settings we should bring it to the side navbar properly visible."
+Comes before every new M16 screen, so that none is built in Settings and moved later. The grouping is the agent's proposal; the owner may change it.
+
+| Side menu | Pages under it | Today |
+|---|---|---|
+| Today, Inbox, Calendar, Contacts, Companies, Leads, Deals, Activities, Reports | as today | side menu |
+| **Automations** (new) | All automations, Standard messages | Settings, Automations |
+| **Ads** (new) | Websites, URL values, Meaning of values, Connections, What is sent, Log | new in M16 |
+| **Products** (new) | one page | Settings, Customisation |
+| **Team** (new) | People, Roles, Field visibility | Settings, Workspace |
+| Integrations | as today, and Incoming webhooks (new in M16) | side menu |
+| **Developers** (new) | Webhooks, API clients | Settings, Developers |
+| Settings | Workspace (Locations, Operator access, Usage and plan, Billing), Lead settings, Data, Customisation (Words, Custom fields), Account | Settings |
+
+What stays in Settings is set up once and rarely opened. Automations, Ads and Products are in the section "Main", the others in "Admin".
+Steps: the one menu config `apps/web/src/nav/config.ts` (it also makes the routes, breadcrumbs and page titles); an icon for each new entry; the old addresses lead to the
+new ones; links inside the app, their browser specs and the guides; the sidebar text and drawing in `docs/ui/DESIGN_SYSTEM.md` section 3. **Ads** appears with its first page (M16-07), never empty.
+- [ ] Automations, Products, Team and Developers open from the side menu, on a computer and in "More" on a phone; they are no longer listed in Settings.
+- [ ] An old address (bookmark, link in a message) opens the same page, also with the id of an open item in it.
+- [ ] No permission changes: a page asks for the same right as before, and a person without it sees "not permitted".
+- [ ] A long menu scrolls, and the collapsed menu shows an icon with its name for every entry.
+Rule from now on: a new page a business works with goes into the side menu; only a page that is set up once goes into Settings.
+Reviewers: ui-reviewer.
+
+## M16-07 Screens for tracking and webhooks
+Status: todo · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; raise the size limit in `apps/web/package.json` to 600 kB (decision 5) unless M12-25c has done it; the lead page shows source, medium, campaign, term and content.
 - [ ] A business manager sets up a website, a value, a mapping and a webhook with no developer.
 - [ ] A secret is shown once and never again.
@@ -439,7 +467,7 @@ Isolation cases: a target of another tenant is refused at publish and again at r
 Reviewers: isolation-auditor.
 
 ## M16-08d The builder screen
-Status: todo · Depends on: M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
+Status: todo · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
 - [ ] An older automation opens without loss, and a part this screen does not know is kept as it is.
@@ -518,7 +546,7 @@ business, so one business cannot use up the shared quota; (5) alerts: access exp
 Isolation cases: the connection of one tenant is never used for another.
 Reviewers: isolation-auditor, independent-reviewer.
 
-## M16-12b Settings and log screens
+## M16-12b Ad results: connection, rules and log screens
 Status: todo · Depends on: M16-12a, decision 5 · Migration: no · Decisions: PADR-070, 101
 Steps: screens 6 to 8 with their routes; permission `ad_results.manage` for connecting, rules, mode and "Send again", `ad_results.view` for the log; "Send again" only for refused results that are still young enough; remove a connection.
 - [ ] Everything is off for a new business; going live asks again.
