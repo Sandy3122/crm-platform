@@ -1161,7 +1161,7 @@ Done when: a connect that only waited for a configured worker is carried out by 
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-06d A late connection in a deleted clinic
-Status: todo · Depends on: M12-06c, M12-02f · Migration: yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
+Status: in progress since 2026-12-24 (Claude Code; branch `m12-06d-late-connections`); the migration and the check inside the save wait for 000081 · Depends on: M12-06c, M12-02f · Migration: yes, 000082, after 000081 of M12-02f · Decisions: PADR-031, 041
 Split off M12-06c on 2026-12-24, because it needs a migration that comes after the one of M12-02f.
 **M12-07-F1, a late connection row in a deleted clinic** (from M12-07): a worker process that dies right after it saved a WhatsApp or Meta
 connection, with the whole deletion finished between its two questions, leaves a connection row and its active route in a deleted clinic.
@@ -1169,6 +1169,14 @@ Steps: two read grants for `crm_connector`: `state, moved_out_at` of `platform.t
 `platform.work_item`; row level security limits both to the transaction's tenant. The check moves into the transactions that save
 (`src/platform/messaging/connection.ts`, `src/platform/leadads/connection.ts`). Careful: `stillClaimedIn` locks the row (`for update`), which needs a right
 this role must not have; use a plain read. The lifecycle lock still makes "the clinic is closed" exact, and a claim lost in between is found by the question asked after the save, as today.
+**No check where the WhatsApp webhook id is saved**, on purpose: that only updates a row, so it can leave nothing new in a deleted clinic. And a clinic closed by then needs the id written down, because its deletion finds the
+webhook at Gallabox by it if this worker dies before it takes the webhook back.
+**Limit:** the claim is only read, not locked. If it is lost right after the read and the process dies in that same moment, a connection stays in an open clinic, where staff can see and remove it.
+
+**Repaired on the way: giving a Facebook Page a new token could leave it without any.** The worker saved the new token and died before it could tick off its request. The next worker did the work again; if Meta failed for a
+moment then, it deleted the token it had been given, although the Page was already using it. From then on nobody read the leads of that Page. Now a token the Page uses is never deleted. Two rarer faults of the
+same step are closed too: a worker that came back late could put its older, already deleted token over a newer one; and a Page removed meanwhile was subscribed at Meta again without a word (now it is not, or an alert says so).
+- [x] A repeated reconnect keeps the token its Page uses; a late one changes nothing; a removed Page is not subscribed again, or it is said. (`test/leadads-page-connect-reconcile.test.ts`; each test was red before its repair.)
 - [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
   new grants show `crm_connector` nothing of another clinic.
 Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
