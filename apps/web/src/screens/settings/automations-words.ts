@@ -201,7 +201,10 @@ const REASONS: Record<string, () => string> = {
   setup_not_matched: () =>
     t('automations.reason.setup_not_matched', "this Setup's conditions were not met, so it was skipped"),
   blocked_needs_setups: () =>
-    t('automations.reason.blocked_needs_setups', 'this automation used several Setups, which could not run at that time'),
+    t(
+      'automations.reason.blocked_needs_setups',
+      'this automation used several Setups, which could not run at that time',
+    ),
 };
 
 /** One line for a run: its state, and why when the run says why. */
