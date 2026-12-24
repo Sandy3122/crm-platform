@@ -1,6 +1,6 @@
 # Tasks — M12 Public API docs, partner feed, sandbox
 
-Status: PLANNED 2026-12-22 under the owner's instruction of that day: do all of M12 without stopping for approvals, as
+Status: **CLOSED 2026-12-24, close note `docs/status/M12-CLOSE.md`.** `prod` and the tag `release/M12` follow the green last full run. Planned 2026-12-22 under the owner's instruction of that day: do all of M12 without stopping for approvals, as
 with M11. Every design choice below is taken as recommended and can be reversed. Not covered by that instruction: AWS,
 money, secrets, deployment, and changing an accepted decision silently. Those, and the changes to protected paths, are
 listed in "Needs the owner's yes". Revised the same day after the plan review of PR #249. One task = one branch from the latest `main` = one pull request.
@@ -130,12 +130,17 @@ of a real person who wrote on WhatsApp is not complete.
 | 13 | A visit first found in Unite after a restored clinic reopened: (a) when all its reminders wait, no item for staff; it stands only in the operator's list `unite-changes`; (b) an item for each such visit | M12-02c, part 2, **open**, blocks no task. Recommended: (a), built so | The patient gets the reminder but no confirmation message. (b) tells the clinic of each one, but after a restore that can be many items that need nothing |
 | 14 | The shell's **Lock** button does nothing yet (`apps/web/src/components/layout/sidebar.tsx`: an empty handler, waiting for the PIN decision). A visible button that does nothing can make staff think the screen is locked. Suggested: hide it until lock-and-switch exists | M12-25c (found in the UI review; not changed in that task) | Sign-out, tenant switch and an ended session do empty what a sheet holds (the pasted key included); only Lock does not exist |
 | 15 | PADR-100 (`05f` section 35): the export a move needs is made in maintenance, and maintenance holds all other work except a short named list; the move's copy counts in the daily export limit but is never refused because of it | M12-02d (yes, 2026-12-23) | Changes between the export and the freeze were lost in a move, in silence. The accepted text of maintenance held every job |
-| 16 | May a person who was erased be entered again on purpose with `POST /v1/contacts`? Recommended: staff yes, because the person may come back as a new customer, with a warning that somebody with this number was erased, which never blocks; a partner program is refused. A no means that staff are refused too, also when the person asks to come back | M12-02f review, **open**, blocks no task | Today anybody with the right to add a Contact, a program too, can enter the person again and is told nothing: the route has no erasure check, in every clinic. Unite, lead ads and forms are checked. Neither the warning nor the refusal is built: a refusal for programs changes what the API answers |
+| 16 | May a person who was erased be entered again on purpose with `POST /v1/contacts`? Recommended: staff yes, because the person may come back as a new customer, with a warning that somebody with this number was erased, which never blocks; a partner program is refused. A no means that staff are refused too, also when the person asks to come back | M12-02f review, **open**, blocks no task, but blocks a partner whose program may create Contacts (M12-02f-F4) | Today anybody with the right to add a Contact, a program too, can enter the person again and is told nothing: the route has no erasure check, in every clinic. Unite, lead ads and forms are checked. Neither the warning nor the refusal is built: a refusal for programs changes what the API answers |
 | 17 | Settings shows a warning before a new Unite connection is bound to a Location whose visits of the last 30 days would come a second time, and lets the business go on | M12-06b, **open**, blocks no task. Recommended: yes | Settings refuses today only while such a visit is still ahead (`live_bookings_exist`; new: also when it is linked to another connection). Later it says nothing: the past visits are then twice in the calendar and the reports. No patient gets a message by it, and the operator's own way (`connect-unite`) avoids it: only a visit that no load can tie to Unite (one of its people was erased, nobody is in it, or in a move it got its link after the export) can still come twice, and the operator gets these by id |
 | 19 | **Without the erasure key: hold instead of going on.** This changes owner decision 1 of `docs/build/TASKS-M9-HOTFIX.md` (without the key the Unite sync goes on without the check). (a) Hold: in a business that erased somebody, a new visit from Unite whose customer the CRM does not know is left out until the key is set; known customers go on. (b) Go back to the old way. Recommended: (a), **with a notice above the calendar** of a Location whose bookings come from Unite: "New bookings may be missing here. Check Unite before you say that a time is free." Both built, without a migration; the API marks it with the optional field `new_bookings_held`. The notice has two limits: it gives no number of visits, and it sees only whether the API has the key, not whether the worker has it (the go-live check covers that) | M12-02f review, **answered: (a), with the notice and the added field in the API** (owner, 2026-12-24, "Yes to all"). The question named new leads and new Unite patients. That WhatsApp messages from before the last erasure wait without the key too is **the coordinator's choice by the same rule**: the owner was told on 2026-12-24 and has not answered | The old reason was that the sync would stop for the whole clinic. It does not any more: only new visits of unknown customers wait, and the first load of a new connection. The cost: such a visit is missing in the CRM calendar until the key is set, so the time looks free to staff, and it gets no confirmation and no reminder. The notice tells staff. The CRM itself cannot give the time away: a booking at such a Location is refused here and is made in Unite, where the visit stands. Leads and older WhatsApp messages wait too, and Meta keeps a lead for 90 days. With (b) an erased person can come back without a word. Business that erased nobody: no difference. The owner's rule "show a warning, never block" (`AGENTS.md`) says itself that it does not loosen erasure, so (a) is no breach of it |
 | 20 | May the job that deletes the rest of an erased person's data also run while a clinic is in maintenance or being offboarded? Today it waits. Recommended: yes, as an addition to the short list of PADR-100. It only deletes, and nobody has to open the clinic again for it. The cost of a yes: a job that deletes could then run beside an export or a load of the same clinic. It must count as a change there (the export of a move is made again) and take its turn with a load. It needs an amendment to PADR-100 | M12-02f, **open**, does not block the merge | Today a move is refused until the clinic was opened once more and the job is done. In an offboarding without a move the number stays in the database until the clinic is deleted. No export holds it in either case |
 | 21 | `tools/checks/db-catalog.ts`: a list of what `crm_connector` may READ, as there is one of what it may write | M12-06d, **open**, blocks no task, not built. Recommended: yes | The gate looks only at this role's write rights, so a wider read right would pass unseen; until then a test pins the columns (M12-06d) |
 | 22 | A deletion on a host without a secret store: (a) refuse it, a dry run too; (b) delete, and say in the report and the record that the store was not looked at | M12-06c, **open**, blocks no task. Recommended: (a), built so (coordinator's choice) | With (a) no clinic can be deleted in production before the AWS store exists, but "deleted" always means that its keys are gone too. With (b) a clinic could be deleted earlier, but a key could stay behind that no row names, and somebody must remember to look later. Without a store no key can be saved in production either, so (a) costs little today |
+| 23 | The note to businesses with active "new lead" automations (`docs/runbooks/note-new-lead-automations.md`): send it before the first deployment that businesses use, not before the tag `release/M12`? Recommended: yes | M12-20, **open**, blocks no task | `PROJECT_STATUS.md` said "before the release". The release is only a mark in git; nothing runs yet, so there is nobody to tell |
+| 24 | `tools/ci/migrate-from-previous.sh` looks for the tags we really make: `git tag --list 'release/*' --no-contains HEAD --sort=-creatordate` | M12-20-F3, **open**, blocks no task, not built. Recommended: yes | The gate looks for `release-*`, our tags are `release/*`, so until now it has checked nothing and was green. Repaired, it still tests an empty database only |
+| 25 | Row 21 of the Stage 06 list (feed lag, webhook health and alarms on dashboards) moves from M12 to M15 | M12-17-F1, **open**, blocks no task. The coordinator's choice. Recommended: yes | The dashboards come with AWS in M15; nothing runs before. M12 closes with this row named as open |
+| 26 | `PATCH /v1/bookings/{id}/attendees/{attendeeId}` does not ask for the version (`If-Match`): close M12 with it? | M12-17, **open**, blocks no task. The coordinator's choice. Recommended: close with it, and repair it before the first partner who changes bookings | Two people can overwrite each other without a warning. Asking for the version later breaks a partner's program |
+| 27 | No test checks that the API text lists `removed_from_scope`: accept? | M12-11, **open**, blocks no task. The coordinator's choice. Recommended: yes | That the entries are sent is tested; only the line in the text is not |
 
 The lines of item 6 (with them the check passes, tried locally on 2026-12-23):
 
@@ -169,7 +174,7 @@ No change to `.github/`, `infra/` or `.claude/` is planned: the breaking-change 
 - Generated SDKs, streaming delivery, listings on named platforms: not needed at launch (PADR-013, PADR-043, Q-040).
 - Restore drill B11, the operations dashboards and alarms (feed lag, hot-record alert, PADR-059): M15. Fixed sending IP
   address: AWS, M15.
-- **Loading an export in a stream instead of holding it in memory** (found in M12-04): needed before the first restore or move of a clinic
+- **M12-04-F1. Loading an export in a stream instead of holding it in memory** (found in M12-04): needed before the first restore or move of a clinic
   with more than 500,000 rows or 400 MB in its export. Until then the command refuses such an export, and an operator can raise the limit on a
   host with more memory. Not part of M12.
 - Import tooling: M13. AI features: M14. Subdomains, custom domains, tenant-to-tenant configuration copy: later growth.
@@ -686,7 +691,7 @@ maintenance, which is pull request 2. Until that is merged, a change made betwee
   Closed for the request itself: every write request takes the lock before it reads the mode. The record of an erasure is written in that request; its later job
   only deletes. That is enough for the new clinic, which gets the record. It was not enough for the old one: a job the freeze held never ran after the move, and the number stayed in the export and in
   the old clinic (found in the audit of M12-02f, closed there). An erasure job claimed before the freeze is waited for by the export of part 2, as all held work.
-- **Follow-up, open** (found by the isolation audit, 2026-12-23): WhatsApp can report a failure of the old clinic's message only after `release-connections`. The old clinic does not get it any more, and the
+- **Follow-up M12-02d-F3, open; proposed date: before the first real move** (found by the isolation audit, 2026-12-23): WhatsApp can report a failure of the old clinic's message only after `release-connections`. The old clinic does not get it any more, and the
   new one cannot match it, because an export does not hold `provider_message_id`. So nobody is told. Choose: export that id, or match the notices of moved messages. Until then the runbook says it.
 
 G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull request 2** (PADR-100, no migration, no change of the API contract): the export for a move.
@@ -721,9 +726,9 @@ G = `test/move-export.test.ts`, R = `test/reminders-set-up.test.ts`. **Pull requ
   The move does not refuse such an export. Its dry run and the move itself print a `CHECK` line: which command wrote after the export was asked for, and when; no names. Each of these commands leaves an audit row, so none is missed (`tenancy/after-export.ts`; G "an operator command that wrote"). The runbook (1a) says that none of them runs in that time, and what to do when one had to.
 - Row 18 of the owner list (shall the move refuse, instead of only warn?) was withdrawn on the day it was written. The new clinic must read Unite itself before it opens, over the same range, and finds what `read-unite` corrected in the old one; a refusal would only keep the clinic closed longer. PADR-100 stays as accepted.
   Not repaired, named limits: a **past** visit that was 30 days old at the read in the old clinic and is older at the read in the new one (a midnight between the two) keeps its older state; a Location the new clinic cannot read, or that opens off Unite, is compared by hand (runbook 2b).
-- **Follow-up, open, due before the first real move:** measure how long the old clinic is closed with a clinic of real size (`tools/dev/measure-restore.ts`), and write it in the runbook. First number (5,000 threads and visits, about 110,000 rows, made-up data, Apple M4 Pro with 24 GB, on battery at 22 %): export 1.7 seconds, move 17.5 seconds, 0.6 GB at the peak.
+- **Follow-up M12-02d-F1, open, due before the first real move:** measure how long the old clinic is closed with a clinic of real size (`tools/dev/measure-restore.ts`), and write it in the runbook. First number (5,000 threads and visits, about 110,000 rows, made-up data, Apple M4 Pro with 24 GB, on battery at 22 %): export 1.7 seconds, move 17.5 seconds, 0.6 GB at the peak.
 - **Found by that measurement, repaired by M12-06a-F1:** the same move run a second time stopped with `waited_too_long` (57014). Its entry stands after M12-06a.
-- **Follow-up, open, due before the first real move (PADR-100, risk 2):** the check of every held item runs twice for each export and has no index of its own. Measure it with a large queue. First number: 100,000 held items, 0.07 seconds at the start and 0.56 at the end.
+- **Follow-up M12-02d-F2, open, due before the first real move (PADR-100, risk 2):** the check of every held item runs twice for each export and has no index of its own. Measure it with a large queue. First number: 100,000 held items, 0.07 seconds at the start and 0.56 at the end.
 - Reminders and opt-outs of the old clinic are still read live after a move (M12-02c). They should find nothing new now; they stay as the second guard.
 Reviewers: isolation-auditor, independent-reviewer.
 
@@ -808,6 +813,7 @@ How it works:
   - What our own number check does (measured): `+521...` is refused as not valid. The Brazilian number with and without the ninth digit, and the Argentine one with and without the 9, are valid and stay two different numbers.
   - To decide there: the pairs per country belong in the locale component, once. A Brazilian or Argentine number without the extra digit can also be a landline of somebody else, so a pair may not join two people without a further look.
 - **Follow-up M12-02f-F4, open, belongs to M13 (import tooling):** an import of people asks `isErasedValue`, as the lead intake does, with a test, before it is released.
+  `POST /v1/contacts` has the same gap (owner item 16), so this also blocks the first partner whose program may create Contacts: it could enter an erased person again and would be told nothing.
 - **`read-unite` looks at the old clinic before its write, not after it.** A look after the write would find an erasure but not undo it: the person made from Unite has a new id,
   which no ledger entry names. It is not needed: the list stands still (the point above).
 - **No erasure key configured** (found in the review): the Unite sync and the lead intake skipped the check without a word. Now a clinic that erased somebody holds: a lead, a website form
@@ -1174,11 +1180,11 @@ The whole move with `tools/dev/measure-restore.ts` (limit 5 seconds, no statisti
 The refresh after ONE visit (22,700 visits, median, old check against the new list): no erased people 4.0 and 4.1 ms, 5,000 erased 7.4 and 18.8 ms, 20,000 erased 19.1 and 65.2 ms. So that path keeps the old check: there are two texts, and a test compares their answers.
 
 Named limits and follow-ups, open:
-- **Before a clinic with more than a million visits is moved:** every batch reads all visits of the clinic, because a visit has no person column, so the total grows with batches times visits. Measure again and raise the batch or restructure if it takes minutes. Today's limit of 500,000 rows stops far below that.
-- **Before `RESTORE_MAX_ROWS` is raised:** the check of a doctor's slots for each 500 rows (`src/platform/restore/booking-sinks.ts`, `other_time`) took up to 1.7 seconds a statement at 22,700 visits; the 22 that passed 0.7 seconds took 31 seconds together, of 161 for both moves. It is below the limit of 5 seconds today.
-- **Search rebuild of contacts** (`src/modules/contact/search-rebuild.ts`, `staleContactIds`) still compares every contact with every erased person, and does not filter on entries of contacts. To do: 20,000 entries with long lists end within 5 seconds a statement. It runs in the queue after the opening and fails loudly there; it cannot stop a move.
-- **Reports rebuild:** one work item reads the whole clinic, with 30 seconds a statement and 120 in all. Never measured on a large clinic. To do: measure it at 500,000 rows before the first move of that size.
-- The rebuild says that it may only run in maintenance; it does not check. No shared check exists, and its one caller holds the maintenance itself (`src/platform/restore/run.ts`).
+- **M12-06a-F4, before a clinic with more than a million visits is moved:** every batch reads all visits of the clinic, because a visit has no person column, so the total grows with batches times visits. Measure again and raise the batch or restructure if it takes minutes. Today's limit of 500,000 rows stops far below that.
+- **M12-06a-F5, before `RESTORE_MAX_ROWS` is raised:** the check of a doctor's slots for each 500 rows (`src/platform/restore/booking-sinks.ts`, `other_time`) took up to 1.7 seconds a statement at 22,700 visits; the 22 that passed 0.7 seconds took 31 seconds together, of 161 for both moves. It is below the limit of 5 seconds today.
+- **M12-06a-F3, search rebuild of contacts; proposed date: before the first move of a clinic with 20,000 erased entries** (`src/modules/contact/search-rebuild.ts`, `staleContactIds`) still compares every contact with every erased person, and does not filter on entries of contacts. To do: 20,000 entries with long lists end within 5 seconds a statement. It runs in the queue after the opening and fails loudly there; it cannot stop a move.
+- **M12-06a-F2, reports rebuild:** one work item reads the whole clinic, with 30 seconds a statement and 120 in all. Never measured on a large clinic. To do: measure it at 500,000 rows before the first move of that size.
+- **M12-06a-F6:** `tools/orchestrate/run.ts` names no reviewer for `src/platform/relationship/index.ts`, although it decides whom a doctor may see. And the rebuild says that it may only run in maintenance; it does not check. No shared check exists, and its one caller holds the maintenance itself (`src/platform/restore/run.ts`).
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-06b Export and restore 5: connected systems and money
@@ -1236,9 +1242,9 @@ Different from the plan:
    (`test/move-connections-cli.test.ts`, which now runs a real move, tests `move_export_unknown` only; no command test makes `export_mismatch`). Before this task a move did not need the export here.
 
 Open follow-ups (found by the audit, not built here):
-- **The visit type text from Unite stays after an erasure.** `unite_visit_type_map.raw_value` is free text that Unite sends. If somebody at the clinic typed a
+- **M12-06b-F1 (privacy; due before the first deployment): the visit type text from Unite stays after an erasure.** `unite_visit_type_map.raw_value` is free text that Unite sends. If somebody at the clinic typed a
   person's name into a visit type there, that name stays here after the person was erased, and it is now also in the export file.
-- **Two clinics could find shared patients.** `message_attempts.recipient_hash` is made with one key for the whole platform, so the same phone number gives the
+- **M12-06b-F2 (privacy; due before the first deployment): two clinics could find shared patients.** `message_attempts.recipient_hash` is made with one key for the whole platform, so the same phone number gives the
   same code in every clinic's export. Two clinics that put their exports side by side could see which patients they share. A key per clinic, or a
   new code for each export, would end that. From before this task.
 
@@ -1271,6 +1277,7 @@ names it, as before, and one without a row stays. That can only be in a develope
 keeps the key pair and asks for a retry, so that a configured worker can take it (`src/platform/messaging/settings.ts`, `connection_deps_unavailable`). Every claim raises `attempt`, so that worker
 takes the request for a crashed one, removes the pair and ends it as `provider_failed`. It fails visibly and nothing is left behind, but staff must connect again.
 Done when: a connect that only waited for a configured worker is carried out by it, and one that really crashed is still reconciled and never connected twice.
+**Follow-up M12-06c-F2** (due before the first deletion of a clinic on AWS): the AWS secret store keeps the clinic beside each key and has `removeAllOf`, as the contract in `src/platform/secrets/index.ts` says.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-06d A late connection in a deleted clinic
@@ -1305,6 +1312,7 @@ reach Gallabox on its last try, that worker deleted the keys although the connec
 - [x] A WhatsApp connection that works keeps its keys in both cases. (`test/connection-request-kind.test.ts`; red before the repair.)
 - [x] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
   new grants show `crm_connector` nothing of another clinic. (`test/offboarding-outside.test.ts`, "a connect worker that comes back late"; `test/gallabox-connection.test.ts`, the exact columns)
+**Follow-up M12-06d-F1** (to do, no date): a WhatsApp number that is listed as connected but receives nothing, or a Page whose leads are not read (known limits above), raises an alert. Today nobody is told.
 Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
 
 ## M12-07 Offboarding removes the secrets of pending setup requests
@@ -1403,7 +1411,7 @@ Decided while building:
   the workers (`test/identity-remover-callers.test.ts`; isolation audit). What stays after a removal is in the runbook, step 5.
 - **Carry forward to M15 (infra):** `CRM_DB_IDENTITY_REMOVER_PASSWORD` must never be given to the API or worker tasks; only the operator
   tool gets it (and the role bootstrap, which sets it).
-- **Proposal for the owner** (not covered by the decision of 2026-12-22, not built): the caller rule (`repo-rules.ts`) and the foreign-key
+- **M12-09-F1, proposal for the owner** (not covered by the decision of 2026-12-22, not built): the caller rule (`repo-rules.ts`) and the foreign-key
   rule (`db-catalog.ts`: which keys to `iam.identity` cascade) as release gates in `tools/checks`. Today two normal tests hold them.
 - The link to the deleted clinic goes for everyone, so a person of two clinics is no longer offered the deleted one at sign-in.
 - An identity a refused sandbox run left behind (M12-19: a link, no Membership) is removed when that sandbox is deleted, so after the
@@ -1447,7 +1455,7 @@ Choices made while building:
   on from it. (F "the documented recovery after 410", with an open change and a purge during the full read)
 - The CHECK on `merged_into` is validated in the same migration because nothing is live yet. Rule for later: a CHECK on an existing,
   filled table is added NOT VALID and validated in the next migration.
-- Rule for later: once a feed client is live, a new cursor format takes two releases. The first accepts both formats and still gives the
+- M12-10-F1, rule for later: once a feed client is live, a new cursor format takes two releases. The first accepts both formats and still gives the
   old one; only the next gives the new one. Else an old copy of the app refuses a cursor a new copy gave.
 - A tenant without a feed row (provisioning always makes one) reads an empty page, and the log says `feed.missing` with the tenant id.
 - The feed of a tenant in offboarding, or of a moved-out one (it stays in maintenance), is not purged: its entries stay past 30 days,
@@ -1532,7 +1540,7 @@ arrived before the 15 s ran out or the connection broke in the body; `Retry-Afte
 After the reviews: test settings work only with NODE_ENV development or test; `post` takes a signal (`aborted`); the boundary
 rules cover http and net too, and `test/outbound-boundary.test.ts` the global `fetch`; the connection as production makes it
 is proven in `test/webhook-egress-production.test.ts`.
-Known limit: an address in public space that only our own network can reach (IPv6 of a cloud network) looks public. The
+Known limit (M12-12a-F1, before webhooks run on AWS): an address in public space that only our own network can reach (IPv6 of a cloud network) looks public. The
 network rules of the worker must cover it (go-live item 93 in `docs/status/STAGE17.md`).
 Reviewers: isolation-auditor, independent-reviewer.
 
@@ -1720,7 +1728,7 @@ Status: done 2026-12-23 (Claude Code; branch `m12-15-webhook-settings-screen-2`;
 Steps: run `modern-web-guidance` first. Settings, then Developers: endpoints with their state, add and edit, the key shown once,
 recent deliveries, replay, ping, and usage per client. Reuse the existing settings list, sheet and table. Make room in the
 bundle first.
-- [ ] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed. (Browser tests `settings-webhooks`, four: failing, paused, second factor, secret once; empty, no permission, error, cap reached, loading, sandbox, turned off and client disabled were looked at in screenshots only)
+- [x] Empty, loading, error, no permission, plan cap reached, failing and paused states are designed. (Closed 2026-12-24: the owner's rule of 2026-12-04 asks for no test of the states that were only looked at. Browser tests `settings-webhooks`, four: failing, paused, second factor, secret once; empty, no permission, error, cap reached, loading, sandbox, turned off and client disabled were looked at in screenshots only)
 - [x] The secret is only in component memory and gone after closing; no address in page titles or browser storage. (`settings-webhooks` "a shared-secret webhook shows its secret once; after Done it is nowhere"; written and run once on its own, the milestone close runs it again)
 - [x] All JS stays within 560 kB. Unit tests for the rules; at most 4 browser tests, run at the milestone close. (Unit tests: `webhooks-rules.test.ts`, `api-usage-rules.test.ts`. Size: 557.8 kB by `size-limit`, entry 91.4 kB; the price is in Bundle below.)
 Reviewers: ui-reviewer.
@@ -1798,7 +1806,7 @@ Choices made while building:
 - The counts are approximate, and the contract says so: a killed process loses about a minute; a connection that breaks at the commit
   can count twice. Each API process holds at most 10,000 client-days in memory; above that, or for counts older than yesterday that
   could not be written, they are dropped and the log says how many.
-- `Link` needs a public address for the docs, which only the owner has. It is needed with the first deprecated part; today there is none.
+- M12-16-F1: `Link` needs a public address for the docs, which only the owner has. It is needed with the first deprecated part; today there is none.
 - Counts are written in maintenance and suspension, never for an offboarding or deleted tenant. The purge runs in suspension and
   waits in maintenance. The counts are not exported (`not-exported.ts`, technical state); a deletion removes them.
 - A write that waited too long (statement or lock timeout) ends that round, so a locked table costs one wait and not one per tenant;
@@ -1811,8 +1819,8 @@ Status: done 2026-12-23 with criterion 1 open (Claude Code; branch `m12-17-stage
 Steps: a table in this task's entry with every item of `05d:683-685` and the test that proves it; write only the missing ones.
 Expected to need work: credentials in a query string refused, 410 then 404 after erasure, every error code in the contract
 raised by some test, unreadable fields left out and a filter on them refused.
-- [ ] Every item has a named green test, or is "Left out" with its reason. (open: row 16 closes
-  with M12-20, row 21 with M15; every other row is done)
+- [ ] Every item has a named green test, or is "Left out" with its reason. (open: only row 21, which closes
+  with the dashboards of M15, M12-17-F1: the coordinator's choice, owner item 25 not answered; row 19 is left out)
 - [x] A token or key in the query string answers 400 and the value is in no log. (P "a token or key in the query string")
 - [x] A token of tenant A reads nothing of tenant B on every list and detail route of the contract. (A1, 133 cases. A detail route: the same
   404 as an unknown id, or the 403 that A1's table of statuses names. An answer with ids: none of the other clinic, at any depth.
@@ -1841,7 +1849,7 @@ A5 = `test/proofs/a5-change-feed.test.ts`. "New" = written or tightened by this 
 | 13 | Feed: slow transaction, restore and migration entries, no personal data, old cursor 410 | A5 "a slow transaction", "restore- and migration-origin entries", "entries carry no personal data", "M1-17: an expired cursor" | covered |
 | 14 | Webhook signature against the published examples | `webhook-signature` "reproduces the published v2a example", "v1 example", "is verified by standardwebhooks, both schemes, both keys" | covered |
 | 15 | Webhook key rotation overlap on a real endpoint | `test/webhook-delivery.test.ts` "during a rotation with the old and the new key" (M12-13) | covered |
-| 16 | A repeated `webhook-id` is ignored by the reference receiver | M12-20 (the receiver does not exist yet) | open |
+| 16 | A repeated `webhook-id` is ignored by the reference receiver | `api-samples` "receiver.mjs takes a signed change once"; `m12-exit-partner` step 4 (M12-18, M12-20) | covered |
 | 17 | A token of tenant A never reads tenant B | A1 | new |
 | 18 | A disabled client is refused at its next request | `http-service-client-lifecycle` "a token minted before is refused at its next request" | covered |
 | 19 | A third-party grant never exceeds the approving admin | Left out: no third-party grants at launch (see "Left out") | left out |
@@ -1860,7 +1868,7 @@ Found and fixed here:
 - `PUT /v1/contacts/{id}/contact-time` answers 410 but the contract did not say so. Added.
 
 Where the list does not fit the code (left as it is):
-- `PATCH /v1/bookings/{id}/attendees/{attendeeId}` has no `If-Match`, so no 428 or 412: linking the new
+- (Owner item 26, open.) `PATCH /v1/bookings/{id}/attendees/{attendeeId}` has no `If-Match`, so no 428 or 412: linking the new
   seat replaces a reason `patient` or `clinic` that somebody else has just recorded, without a warning.
 - `GET /v1/reports/breakdown/inquiries` on an unreadable field answers 200 with `omitted: true`, not 403.
 
@@ -1958,30 +1966,44 @@ Found on `main` twice on 2026-12-23 (GitHub runs 51277635728 and 51296721241): t
 Reviewers: none required by the changed files (`tools/orchestrate/run.ts reviewers`); the coordinator session read the code and the test.
 
 ## M12-20 Exit: partner end to end, proofs, close and release
-Status: in progress 2026-12-23 (Claude Code; the first part, the end-to-end partner test, on branch `m12-20a-partner-end-to-end`; the rest is to do) · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25, M12-25b · Migration: no
+Status: done 2026-12-24 (Claude Code; the partner test on branch `m12-20a-partner-end-to-end`, the close on `m12-20-close`; independent review of the milestone, `1ed400fd`: first not ready, then ready to close, no high or medium finding open) · Depends on: M12-02d, M12-02e, M12-02f, M12-06b, M12-15, M12-18, M12-19, M12-21, M12-25, M12-25b · Migration: no
 Steps: one end-to-end test on the real API and worker with the reference partner client; proof re-runs; close note
 `docs/status/M12-CLOSE.md`; `PROOFS.md`, `STAGE17.md`, `PROJECT_STATUS.md`; independent milestone review; one full browser
 run (`gh workflow run ci.yml --ref main`); release `release/M12`. M12-08 and M12-09 do not hold the close if the owner's yes is
 still missing: they move to M13 by name.
-- [ ] In a sandbox: the partner gets a token, loads everything, follows the feed, misses webhooks for a while, catches up from
-  the feed, handles an update, a merge and an erasure, and ends with the same data as the API.
-- [ ] It verifies every webhook with the published example values and during a key rotation, and drops a repeat and an old one.
-- [ ] After an expired cursor it does a full resync and is equal again.
-- [ ] The same partner key gets nothing from a second tenant.
-- [ ] A3 and A5 re-run by proof-runner; labels say only what the tests prove. Restore, move and deletion re-run with reminders;
-  the move uses an export made after the source was frozen (M12-02d).
-- [ ] `npm run ci` green; independent review with no open high or medium finding; the browser run green or its failures named as
-  not touched by M12.
+- [x] In a sandbox: the partner gets a token, loads everything, follows the feed, misses webhooks for a while, catches up from
+  the feed, handles an update, a merge and an erasure, and ends with the same data as the API. (`test/m12-exit-partner.test.ts`, steps 2 and 3; four record types: the role opens no Deals and no tasks)
+- [x] It verifies every webhook with the published example values and during a key rotation, and drops a repeat and an old one. (Steps 2, 4 and 5; the example values in `test/api-samples.test.ts` and `test/webhook-signature.test.ts`)
+- [x] After an expired cursor it does a full resync and is equal again. (Step 7)
+- [x] The same partner key gets nothing from a second tenant. (Step 6; `test/sandbox-credentials.test.ts`)
+- [x] A3 and A5 re-run by proof-runner; labels say only what the tests prove. Restore, move and deletion re-run with reminders;
+  the move uses an export made after the source was frozen (M12-02d). (No red run on `1ed400fd`; `docs/status/PROOFS.md`, "M12 exit")
+- [x] The full run on GitHub green on the final code (was "`npm run ci` green"; owner, 2026-12-24: the full run is GitHub's); independent review with no open high or medium finding; the browser run green or its failures named as
+  not touched by M12. (Same code, #298: run 51505916166, every check green. Browser: 51497058135, four of four parts. The last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.)
 Note from M12-18: leave `shared` of phones and e-mails out of the comparison "the same data as the API": it can change through
 another Contact, and the feed has no entry for that.
 Note from M12-17: the reference receiver must ignore a repeated `webhook-id`, with a test (Stage 06 list, row 16).
-Built so far (2026-12-23, Claude Code, branch `m12-20a-partner-end-to-end`): **only the end-to-end partner test**, `test/m12-exit-partner.test.ts`,
+First part (2026-12-23, Claude Code, branch `m12-20a-partner-end-to-end`): **only the end-to-end partner test**, `test/m12-exit-partner.test.ts`,
 the first four boxes in one story; its header says what is moved by hand and what is proven elsewhere. The published example values are checked in
 `test/api-samples.test.ts`. It found that a copy could keep a
 patient's old name in a conversation: `sync.mjs` no longer saves `contact_display_name` and `referral_headline`, and the guide and the contract say why.
 **The coordinator chose this repair of the texts and the sample, not the owner.** Changing the product instead has two ways: a feed entry for
 the conversations of a Contact that gets another name, or no name for service clients. Both are open, item 9 of "Needs the owner's yes".
-The boxes stay open until the review of the milestone. Everything else of this task is still to do.
+**Second part (2026-12-24, branch `m12-20-close`, documents only).** The close note is `docs/status/M12-CLOSE.md`; its section 4 lists every follow-up with its date, because `run.ts milestone` does not see ids that end in `-F1`.
+- **The API of M12 against `release/M11`:** eleven changes the check calls breaking, all of them added answer fields or one added answer value, and exactly the eleven lines M12 added to `api/oasdiff-ignore.txt`. No route, field or value was taken away.
+- **Browser run:** all four parts green on `0dbc5d93` (GitHub run 51497058135). `apps/web`, `package.json`, `package-lock.json` and `.github/workflows/ci.yml` are the same in `main` `2a941e7d`.
+- **Upgrade from `release/M11`:** green in all eleven steps, to `35c10f55` (schema 82, the same code as `1ed400fd`), made-up data, 106 clinics, 1.65 million rows. All 144 tables equal; 61 of them were empty, so nothing is shown for them. The Mac was busy, so times are only a hint. Never tried on AWS.
+- **Repeated proof runs** on `1ed400fd`: no red run. A3 and A5 5 of 5, slow receiver and full pool 2 of 2, partner test 4 of 4, reminders with the export of a move 3 of 3; every restore, move and offboarding file with the reminders once (351 tests); A1, A4, A9 and A10 once (828 tests).
+- **Independent review:** first NOT READY because of one medium finding (M1, the erasure key is missing). Checked again and withdrawn: without the key an erasure of a person with an own number or e-mail is refused (`src/platform/retention/index.ts:675`, `test/retention.test.ts:164`). Last verdict for `1ed400fd`: ready to close once #298, the repeated proofs and the last full run are green. No high or medium finding open. #298 and the proofs are green.
+- **Secret scan:** a run started by hand reads every branch and found two false alarms, both in commits on old task branches only. They are named with a reason in `.gitleaksignore`.
+- **`prod` and the tag follow the green last run, not this merge.** Not proven by M12: a real partner, live Unite, Meta or WhatsApp, a receiver on the internet, anything on AWS.
+**Follow-up M12-20-F1** (to do; proposed date: before the first upgrade of a system in use): the operator is told when migrations of the release are missing, with a log line and an alarm and without a refusal, because old and new copies run side by side.
+M12 itself refuses to start below schema 82; a later release can accept an older schema again and would say nothing. Until then: step B7 of `docs/runbooks/deploy-release.md`.
+**Follow-up M12-20-F2** (to do, weight low; due before the first deployment): production starts neither the API nor the worker without `CRM_ERASURE_FINGERPRINT_KEY` (beside the identity keys in `assertApiProductionConfig`, and the same for the worker). Two small gaps close with it:
+(1) `src/app/message-erasure.ts:99` leaves out WhatsApp senders known only by a user id when the key is missing, so such a person can come back unseen: refuse there too, with one test. (2) A refused erasure answers a plain 500 without a reason: it should name `fingerprint_key_missing`.
+**Follow-up M12-20-F3** (owner item 24; due before the second release that is deployed): the upgrade gate looks for the right tags.
+**Follow-up M12-20-F4** (to do, privacy; due before the S3 files store): the files of an export get an end date. Today an export that is done keeps its files until the clinic is deleted, and an erasure does not touch them, so a file made before an erasure still holds the erased person and can still be downloaded (`src/platform/http/routes/exports.ts`).
+To build: the files go after a fixed number of days, at most the 35 days of the erasure lag (PADR-058 C), with a test that an old one answers 404; the export of a clinic that is being deleted stays until the deletion. Exports answer 503 in production until that store exists, so nothing is stored today.
 Reviewers: independent-reviewer, proof-runner.
 
 ## M12-25 A ready role for partner programs
@@ -2012,7 +2034,7 @@ not view. It now sees a delivery that was never sent only when it may view that 
 record. Staff see all. (P "nothing of Deals and tasks"; `test/webhook-history.test.ts` "a client is not shown a delivery dropped")
 **Known limits:**
 - The role is known by its NAME (`forPrograms` on the template in code). Renamed in the database by hand, it is not known any more; a clinic's own
-  role of that name counts as one. No route creates or renames a role today. **Whoever builds such a route needs a sure mark first: a column on
+  role of that name counts as one. No route creates or renames a role today. **M12-25-F1: whoever builds such a route needs a sure mark first: a column on
   `iam.role`, so a migration.**
 - A role that is refused for a person is refused also when the person already holds it and is given another role in the same change: take it away first.
 - A client that got a role with a field-visibility permission before this task keeps it until somebody takes the role away.
@@ -2021,7 +2043,7 @@ After the release: one operator run for older clinics (`docs/runbooks/partner-sa
 For the owner (recommended, NOT answered): (1) Deals and tasks for partners later: first give the amount, currency, product and lost reason of a Deal, and
 the title and note of a task, rights of their own, then add the two view rights to the role. (2) Put the three field-visibility permissions on the list of what a
 client may never hold (`CLIENT_FORBIDDEN_PERMISSIONS`); today roles.ts refuses them without that list. Recommended: yes.
-Proposal, not built: leave the three field-visibility permissions out of a service client's rights when they are read (`loadGrants` in
+M12-25-F2, two points. Proposal, not built: leave the three field-visibility permissions out of a service client's rights when they are read (`loadGrants` in
 `src/platform/policy/grants.ts`), so that a client with an older role loses them too, whatever way it got them.
 Follow-up, not built: a share per client of the plan's number of webhook endpoints, because one client can use them all.
 Reviewers: isolation-auditor.
@@ -2060,6 +2082,7 @@ Built: the register sheet from the branch `m12-25b-full-form` (name, purpose, th
 - [x] All JS stays within the bundle limit (the owner raised it to 570 kB on 2026-12-23; 566.64 kB).
 Fix round after the UI review (2026-12-23): B1 a pasted private key is found in every form (any `BEGIN ... PRIVATE KEY` label, OpenSSH, PuTTY, private members at any depth and in lists, text that is not valid JSON, a private key beside a public one), the field is cleared and only the public members of the key type are sent; a public key in PEM form gets its own text. S1 "Change roles" opens after a fresh read, reads again right before saving and sends nothing when the roles are not what the rows started from ("Someone changed this client's roles. These are the current ones."). **Small gap left on purpose:** between that last read and the save another administrator can still change the roles, because `PUT .../grants` replaces the complete set and has no version. **Backend follow-up (not done): an ETag and `If-Match` on the roles of a client.** S2 words for `admin_role`, `client_disabled`, `same_key` come through as field errors. S3 a client registered while roles could not be read says it has no role yet and can do nothing; only a 403 on the roles means "you cannot give a role", any other error shows a retry and registers nothing; after an answer that never came the fields are locked so a retry is the same request and the sheet says to look at the list first. S4 the disable text and `getting-started.md` no longer send people to the operator. Polish: same words for role and place in both sheets, no default place, "Register a key" for an active client without a key, the "not allowed to give rights" text only on a change of roles. Lock is a stub in the shell today (an empty handler: owner item 14, hide it until lock-and-switch exists); sign-out, tenant switch and an ended session empty the pasted key text. Round two of the review: more spellings of a private-key block (spaces, SSH2, an END line alone), only the required public members of a fixed size are sent (no `kid`, `alg`, `use`), no crash on absurd nesting, the "roles changed meanwhile" note is read out at once, the locked fields are read-only and say so, and a backend test shows that an active client without a key gets its first key from the API. Round three: the register fields are unlocked only by a clear answer (never at the start of a retry) and are read-only while a request is out; a private member name in single quotes or bare is private; an RSA key outside 2048 to 8192 bits has its own words, and a modulus written with a leading zero byte (1367 characters) is accepted; the backend test also checks the `forbidden` code and that the row and the audit rows stay unchanged.
 Tests: unit `clients-rules.test.ts` (27); `tests/settings-clients.spec.ts` (10 browser tests, the most the screen may have; run once alone for this file: 10 passed, the suite waits for the milestone close).
+**Follow-up M12-25c-F1** (to do, no date): the roles of a client get a version (`ETag` and `If-Match` on `PUT .../grants`). The screen reads them again right before it saves; a small gap stays until then.
 Reviewers: ui-reviewer.
 
 ## M12-21 Erasing a person also clears raw and queued WhatsApp messages
@@ -2120,7 +2143,7 @@ bring back a person known only by a number they gave a consent on, when somebody
 kept for it); one blocked recipient delays the whole workflow step, so the other attendees of that visit wait for the next try too.
 Not proven by a test: the hourly call in the worker that arms the daily clearing, the alert when the clearing gives up, and the 409
 when a number is added during an erasure.
-Notes for later: the direct Meta WhatsApp route (`webhooks.ts`, system `whatsapp`) is connected only in tests; it must take the sender
+Notes for later (M12-21-F1): the direct Meta WhatsApp route (`webhooks.ts`, system `whatsapp`) is connected only in tests; it must take the sender
 lock before it is ever enabled. The index was built in the migration because nothing is deployed; a later index change on a filled
 `inbound.inbox` is built concurrently, in its own migration.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
@@ -2162,13 +2185,13 @@ Choices made while building:
   the same work", "a merge never touches another tenant's") No kind of today can meet this: their keys name the record, and the export has none.
 - The alert needs no count: the claim shows that the attempt before was never saved. What to do: `docs/runbooks/work-queue.md`, with the
   log alarm to add on AWS (nothing in `infra/` was changed).
-Known limits: an item whose result can never be saved is tried again after each lease, without end; the alert says so. Two items with
+Known limits (M12-22-F1, M15): an item whose result can never be saved is tried again after each lease, without end; the alert says so. Two items with
 one key can still both RUN at the same time (the key holds for waiting items only; an ordering key prevents it). A merge keeps the older
 item's `correlation_id`; the newer one's stays only on its dropped row (counter `work_merged_total`). Work
 cancelled by key while an item of that key is RUNNING is left to its handler, as before (`dropWaiting` says so): the handler must check.
 Other loops and timers without a wait, read one by one: the hourly arming in `src/app/worker.ts`, the sampling timer in
 `runtime/index.ts`, the usage counts, the mails after a commit and the dead-letter hooks of `leadads/requests.ts` and
-`inbound/hosted-purge.ts` all catch their errors; none can end the process. Two are silent: a claim round that fails and the sampling timer log nothing (follow-up).
+`inbound/hosted-purge.ts` all catch their errors; none can end the process. Two are silent: a claim round that fails and the sampling timer log nothing (since M12-24 a failed claim round is logged; the sampling timer still is not: M12-24-F2).
 Later: M12-13 clears its own key when it starts (`webhooks/deliver.ts`, `#take`); that line is no longer needed for the clash.
 Reviewers: isolation-auditor, independent-reviewer.
 
@@ -2225,7 +2248,7 @@ Choices made while building:
   the plan of this statement, never of a copy.
 Known limit: A3 can still fail, above all on an overloaded Mac (table above). Its limits and tests are unchanged.
 
-**Follow-ups, not built:**
+**Follow-ups, not built (M12-24-F2, due in M15 or before it):**
 - The sampling timer in `runtime/index.ts` logs nothing when it fails, and the gauge of the oldest due item then keeps its last value. So in the same outage
   that stops the claims, the gauge looks healthy.
 - The database pools have no time limit for connecting (`src/platform/db/index.ts`): a host that does not answer leaves a claim round waiting, without a line.
@@ -2233,6 +2256,9 @@ Known limit: A3 can still fail, above all on an overloaded Mac (table above). It
   mention them. Test it with `show jit` before a proxy is put in between.
 - Older than this task (found in its isolation audit): when a claim meets a duplicate key (`23505`, two dispatchers on one ordering key) five times in a row,
   `claim` in `src/platform/work/index.ts` answers "nothing to do", without a line or a count. The next round asks again, so nothing is lost.
+
+**Follow-up M12-24-F1, a full pool claims again without the pause of one second** (to do; owner item 7, needs that yes): when all places are taken the round comes back empty and the pool sleeps a second (`src/platform/work/index.ts`).
+Seen on 2026-12-24 in the rehearsal of the upgrade: with 2,000 made-up clinics an export waited more than two minutes behind the small jobs of the start.
 
 **Proposal, needs the owner's yes (a change in `tools/checks/`): the isolation gate asks the database in fewer round trips.** Found on 2026-12-23 while
 looking for why proof A1 takes 404 s of a 410 s test run, and why some of its cases pass the 30 s limit when the Mac is busy (never with a
@@ -2329,6 +2355,8 @@ L4 came later: its check is in T "makes no new webhook once the clinic is closed
 `test/sandbox-outside.test.ts` had to change too (found by the full run of `d151d365`): it called the send handler with a made-up item that had no row in the queue, and since L3 no row counts as held. It now queues and claims a real one, as a worker does, and
 the sandbox's message is dropped as before: a real item of a sandbox is not held. No other test calls the send handler with an item that is not in the database.
 
+**Follow-up M12-28-F2** (a task of its own after M12): Gallabox now documents a signature for its webhooks (`x-gallabox-signature`, their page on webhook settings, read 2026-12-24). PADR-081 item 5 was decided because none was documented.
+Not known: whether their API accepts a secret from us. A change of that decision is the owner's.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-29 The database bootstrap refuses unsafe settings
@@ -2402,6 +2430,7 @@ The role passwords are set again at every run, as before.
 | `check:db` | yes, read only | the same as `db:migrate`; it looks at `crm_dev` unless `CATALOG_DATABASE_URL` is given |
 | every command in `tools/ops`, `start:api`, `start:worker` | no: none reads the file by itself, only when somebody writes `--env-file=.env.local` in the command | the same. Without `CRM_DB_HOST` and `CRM_DB_NAME` they try `localhost` and `crm_dev` (first row of the table above) |
 
+**Follow-up M12-29-F2** (to do; due before the first production bootstrap): the database roles on RDS, whose master user is no superuser ("Not solved, only known" above). Try the whole bootstrap on an empty test database on RDS first.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M12-27 `shared` on a phone or e-mail counts only the Contacts you may see

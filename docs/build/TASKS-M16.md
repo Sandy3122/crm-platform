@@ -1,6 +1,6 @@
 # Tasks — M16 Ads: UTM and click ids in, lead results out
 
-Status: **CREATED 2026-12-23 on the owner's word ("Yes, please create the milestone"). The plan, its 12 decisions and PADR-101 were APPROVED by the owner the same day.** Building starts when M12 is finished, with M16-01 and M16-01a. One task = one branch from the latest
+Status: **CREATED 2026-12-23 on the owner's word ("Yes, please create the milestone"). The plan, its 12 decisions and PADR-101 were APPROVED by the owner the same day.** **M12 is closed since 2026-12-24 (`docs/status/M12-CLOSE.md`), so building can start: M16-01a is done, M16-01 is next.** First free migration number: 000083. Next decision number: PADR-102. One task = one branch from the latest
 `main` = one pull request. Format follows `docs/build/TASKS-M12.md`. M16 is a new milestone; it is not in
 `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`. Decision record: **PADR-101 (accepted)**, `docs/decisions/05f_*.md` section 36.
 

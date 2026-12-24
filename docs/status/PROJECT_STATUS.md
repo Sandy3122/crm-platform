@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-24 (M11 released; M12 in progress, 39 of 39 build tasks done, the exit M12-20 is open).
+Last updated: 2026-12-24 (M12 closed; M16 is next).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -10,8 +10,8 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 
 ## Summary
 
-**11 of 15 milestones are built and released to `prod` (M1 to M11, plus the M10.1 follow-ups).**
-M12 is in progress: 39 of 39 build tasks done, and the exit M12-20 is open (M12-06d, M12-02f, M12-29, M12-28, M12-06c, M12-02d, M12-06b, M12-25c, M12-02c, M12-06a, M12-27, M12-26, M12-15, M12-09, M12-13, M12-12a, M12-12b, M12-21, M12-02a, M12-02b, M12-02e, M12-02g, M12-02h, M12-03, M12-04, M12-05, M12-10, M12-11, M12-14, M12-16, M12-17, M12-18, M12-19, M12-22, M12-24, M12-25, M12-25b, M12-07 and M12-08). Three milestones (M13 to M15) have not started.
+**12 of 15 milestones are built (M1 to M12, plus the M10.1 follow-ups).** M1 to M11 are released to `prod`; M12 is closed and is released with the tag `release/M12`, after one last green full run.
+Next comes M16 (ads), then M13 and M15; M14 when wanted. None of M13 to M15 has started. Of M16 one repair is done (M16-01a).
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -35,7 +35,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M9 Gaps, IP limits, catalogue | Workflow proof gaps (A4), IP address restrictions, product catalogue | Released | 2026-12-21 |
 | M10 Admin and access | Operator access, second factor (TOTP), service clients, field visibility, data classification; follow-ups as M10.1 | Released | 2026-12-21 |
 | M11 Signup, plans, lifecycle | Plans and limits, usage page, billing, suspension, maintenance, export, restore, offboarding, self-serve signup | Released | 2026-12-22 |
-| M12 Public API | Published API docs, partner change feed, sandbox tenant per partner; first the M11 follow-ups | In progress (planned) | — |
+| M12 Public API | Published API docs, partner change feed, signed webhooks, sandbox tenant per partner; safe restore, move and deletion of a business | Closed 2026-12-24. Released with the tag `release/M12` | see the tag |
 | M13 Import tooling | Bulk import, including the Ledsak data of the first clinic. An import must leave out people who were erased, with a test, before it is released (M12-02f-F4) | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
 | M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Not started | — |
@@ -45,76 +45,49 @@ Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after 
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
 Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are merged.
 
-## Current milestone: M12 Public API (planned 2026-12-22)
+## Current milestone: M16 Ads (plan approved 2026-12-23)
 
-M12 is the public API: published API docs, a change feed for partners with signed webhooks, and a sandbox clinic per
-partner. It starts with the patient-safety and data-loss follow-ups from M11. Task file: `docs/build/TASKS-M12.md`.
-Tasks of different lanes can be built at the same time; inside a lane they go in order.
+UTM values and click ids are saved with each lead, automations become one flexible builder, and later lead results can go back to Meta and Google. Task file: `docs/build/TASKS-M16.md`.
+The first free migration number is 000083.
 
-| Task | What it does | Lane | Status |
-|---|---|---|---|
-| M12-01 | Own-words check | — | Waived |
-| M12-02a | A moved clinic can only live in one place, so no double reminders | A | Done 2026-12-23 |
-| M12-02g | Two restores or moves into one clinic at the same moment take turns (found by GitHub) | A | Done 2026-12-23 |
-| M12-02b | Read Unite once before a restored clinic reopens | A | Done 2026-12-23 |
-| M12-02e | Free the old clinic's WhatsApp number and Meta Page in a move, and connect them in the new one | A | Done 2026-12-23 |
-| M12-02h | A restore or move that stopped is fully finished by the next run, and roles that lack a permission are listed by name | A | Done 2026-12-23 |
-| M12-02c | Set reminders up again after a restore or move (patient safety) | A | Done 2026-12-23 |
-| M12-02d | A move uses an export made after the old clinic was frozen, so no late change is lost | A | Done 2026-12-23: maintenance waits for open requests, a failed message told in that time is not lost, and the export for a move is made after the old clinic is closed |
-| M12-02f | People erased in the old clinic stay erased in the new one (privacy) | A | Done 2026-12-24 |
-| M12-03 | Export and restore: workflows, notification settings, templates (templates of a moved clinic come with M12-02e, its reminders with M12-02c) | A | Done 2026-12-23 |
-| M12-04 | Export and restore: messages and messaging choices | A | Done 2026-12-23 |
-| M12-05 | Export and restore: forms, lead history, record links; a damaged export stops a deletion and is made again | A | Done 2026-12-23 |
-| M12-06a | Export and restore: booking details, settings, access history | A | Done 2026-12-23 |
-| M12-06a-F1 | The second run of a move ends within the time limit (made-up data on a developer's Mac, up to 500,000 rows; production not measured) | A | Done 2026-12-23 |
-| M12-06b | Export and restore: connected systems and money | A | Done 2026-12-23 |
-| M12-06c | Deleting a clinic also removes keys that nothing points to any more | C | Done 2026-12-24 |
-| M12-06d | A late WhatsApp or Meta connection cannot be left in a deleted clinic (split off M12-06c). Also repaired here: giving a Facebook Page a new token could, after a crash and a short fault at Meta, leave the Page without a token, and its leads were not read; and a WhatsApp number that was just connected could, after a crash, lose its keys | C | Done 2026-12-24 |
-| M12-07 | Offboarding removes secrets of unfinished WhatsApp and Meta setups; old messages of a moved clinic are cleared | C | Done 2026-12-23 |
-| M12-08 | A new clinic can only be created in the first state | C | Done 2026-12-23 |
-| M12-09 | Remove sign-in identities nobody uses any more | C | Done 2026-12-23 |
-| M12-10 | Feed: merge target, a position to resume from, daily clean-up | B | Done 2026-12-23 |
-| M12-11 | Feed: a partner sees only what it may see (closes a gap of A5) | B | Done 2026-12-23 |
-| M12-12a | Webhooks: the address check and the signature | B | Done |
-| M12-12b | Webhook endpoints: tables, permission, keys, routes | B | Done 2026-12-23 |
-| M12-13 | Webhook delivery: send, retry, mark failing (closes a gap of A3) | B | Done 2026-12-23 (proof A3 re-run recorded) |
-| M12-14 | Webhook history, replay, test ping | B | Done 2026-12-23 |
-| M12-15 | Settings screen for webhooks and partner usage | B | Done 2026-12-23; the bundle fits (557.8 of 560 kB) but only 2 kB is left, and the start page loads about 7 kB more |
-| M12-16 | Usage per partner, deprecation notices | D | Done 2026-12-23 |
-| M12-17 | Partner API test list: map it and fill the gaps | D | Done 2026-12-23; two points wait for M12-20 and M15 |
-| M12-18 | API docs, style guide, partner guides, changelog | D | Done 2026-12-23 |
-| M12-19 | Sandbox clinic per partner | C | Done 2026-12-23 |
-| M12-21 | Erasing a person also clears raw and queued WhatsApp messages; raw messages are cleared after 30 days (privacy, built early) | C | Done |
-| M12-22 | The background worker keeps running when the database refuses one result (found in a review) | B | Done 2026-12-23 |
-| M12-24 | Background work starts on time again after a large backlog, and a worker that cannot take work says so | B | Done 2026-12-23 |
-| M12-25 | A ready role for partner programs, so a partner can use the change feed and webhooks | B | Done 2026-12-23 |
-| M12-25b | Settings: list of a partner's programs, stop an old key, disable | B | Done 2026-12-23 in a smaller cut; the registering form came with M12-25c |
-| M12-25c | Register a partner's program on the screen, give it a new key or other roles | B | Done 2026-12-23 (ui review: ready). The owner said "Yes, raise the JavaScript limit to 570 kB." on 2026-12-23 (566.64 kB used). Open: the roles of a client have no version yet (backend follow-up: ETag and If-Match on `PUT .../grants`), and the shell's Lock button does nothing (owner item 14 in the task file) |
-| M12-26 | Two runs of the sandbox command at once: the second address is refused (a chance failure on main) | C | Done 2026-12-23 |
-| M12-27 | "Shared" on a phone number counts only the contacts you may see (privacy, found in a review) | B | Done 2026-12-23 (isolation audit: safe to merge) |
-| M12-28 | A clinic that is closing or in maintenance sends nothing more, also not a message a worker had already taken; its export waits for such work (found by a close test) | C | Done 2026-12-24 |
-| M12-29 | The command that makes the database roles stops when a password is missing or stands in our code, so a real database never gets it | C | Done 2026-12-24 |
-| M12-20 | Exit: partner test end to end, proofs, review, release | — | In progress: the partner test is done (2026-12-23); the rest is to do |
+| Task | What it does | Status |
+|---|---|---|
+| M16-01 | Own-words check, and the facts about Google and Meta read again | To do |
+| M16-01a | Repair: a lead from outside starts automations and counts in reports | Done 2026-12-23 (#288) |
+| M16-02 | The visit of a lead is stored (UTM values, click ids, page) | To do |
+| M16-03a, 03b | URL values, what they mean, and rules for the source | To do |
+| M16-04 | The tracking script and our forms | To do |
+| M16-05 | One incoming webhook for any website or tool | To do |
+| M16-06 | WhatsApp: the ad click is joined to the lead | To do |
+| M16-07a, 07 | Side menu with the work areas; screens for tracking and webhooks | To do |
+| M16-08a1 to 08e | The automation builder: several Setups, conditions on every ordinary field, actions that change the lead, try it | To do |
+| M16-09 | Campaign report | To do |
+| M16-10 | Exit of Part A | To do |
+| M16-11a to 12b | Opt-out from sharing, the sending engine, its screens (off by default) | To do |
+| M16-13a to 13c | Results to Meta | To do |
+| M16-14a to 14c | Results to Google | To do |
+| M16-15 | Exit of M16 | To do |
 
-M11, the last released milestone: task file `docs/build/TASKS-M11.md`, close note `docs/status/M11-CLOSE.md`.
+M12, the last closed milestone: task file `docs/build/TASKS-M12.md`, close note `docs/status/M12-CLOSE.md` (what was built, what is not proven, every follow-up with its date).
+Before it: M11, `docs/build/TASKS-M11.md` and `docs/status/M11-CLOSE.md`.
 
 ## What is pending
 
-The code for M1 to M11 is finished, but the product is not live: going live needs AWS, live vendor tests and the
+The code for M1 to M12 is finished, but the product is not live: going live needs AWS, live vendor tests and the
 owner's settings.
 
 | Pending item | Why it matters | Who acts |
 |---|---|---|
-| Note to businesses with active "new lead" automations (M16-01a, repaired 2026-12-23) | After the release these automations also start for Meta and website leads, so staff get more tasks and notices. Text: `docs/runbooks/note-new-lead-automations.md` | Owner, before the release |
+| Note to businesses with active "new lead" automations (M16-01a, repaired 2026-12-23) | After the release these automations also start for Meta and website leads, so staff get more tasks and notices. Text: `docs/runbooks/note-new-lead-automations.md`. Until 2026-12-24 this page said "before the release". The release is only a mark in git and nothing runs yet, so we propose: before the first deployment. **Open question to the owner** (item 23 in the M12 task file) | Owner, before the first deployment (proposed) |
 | M16: Google sign-in verification, Meta business verification and app | Outside approval can take weeks; sending results stays off without it | Owner |
-| M11 deploy notes: signup cap 0 until no old copy runs; role bootstrap before migrate | A wrong order breaks signup or the migration | Owner, at deployment |
+| M11 deploy notes: signup cap 0 (`CRM_SIGNUP_DAILY_CAP=0`) until no old copy runs; role bootstrap before migrate. All steps in order: `docs/runbooks/deploy-release.md` (never tried on AWS) | A wrong order breaks signup or the migration | Owner, at deployment |
 | No move, restore or deletion of a real clinic yet | The clinic export is complete since M12-06b. A late change is no longer missed since M12-02d, and an erasure no longer since M12-02f. The second run of a move ends within the time limit since M12-06a-F1. How long a move takes in production is not measured | Operator, before the first move |
 | Erasing a person leaves their raw WhatsApp messages in the incoming store | Built (M12-21, done). After the deployment, when no old copy of the app runs, run `npm run ops:clear-erased-messages` once for people erased earlier | Operator, after the deployment |
 | A restore can put two visits at one time, without the overbooking permission (M12-06a; exception to proof A8) | It happens only when a lost visit comes back and its time was given away. Both visits are real, so it is kept, marked and listed. Recommended: accept | Owner |
 | Two acceptance criteria of M12-06a have other words than planned | The task file shows the old and the new words and why. Recommended: accept | Owner |
 | After a lost Unite connection, a new one made by hand can bring the visits of the last 30 days twice (M12-06b) | No patient gets a message by it, but the visit numbers are too high. The operator has a safe way. Recommended: Settings warns before such a connection is bound, and lets the business go on (item 17 in the task file) | Owner, then build |
 | The written note of an emergency access is not in the export | It can hold health information, so it is named as left out before a clinic is deleted. Recommended: accept | Owner |
-| May an erased person be entered again on purpose (item 16 in the task file; does not block) | Today anybody who may add a customer can do it and is told nothing. Recommended: staff yes, with a warning that does not block; partner programs no | Owner, then build |
+| May an erased person be entered again on purpose (item 16 in the task file; blocks only a partner whose program may add customers) | Today anybody who may add a customer can do it and is told nothing. Recommended: staff yes, with a warning that does not block; partner programs no | Owner, then build |
 | May the job that deletes the rest of an erased person's data also run in maintenance and while a business is being deleted (item 20 in the task file; does not block) | Today it waits, so a move can need one more opening of the old clinic. Recommended: yes; it changes PADR-100 | Owner, then build |
 | How long to keep raw Meta lead ads and website form entries | WhatsApp messages are cleared after 30 days (owner, 2026-12-22); these two are kept for good today. Recommended: 30 days | Owner |
 | First partner, public address for the API docs, production secret store | Webhooks cannot run in production without the secret store, and no clinic can be deleted there: the deletion is refused, because nobody could say whether a key stays behind (M12-06c; owner list, item 22). The operator's command must use the same store as the API and the worker: with another one it reports 0 and nobody notices | Owner |
@@ -133,7 +106,13 @@ owner's settings.
 | Live Meta lead ads and a real WhatsApp number | Built and tested on simulators only | Owner |
 | Revenue reports (Q-018) | Built but hidden until the Unite finance link is verified | Owner |
 | No move of a real clinic with partners' programs before M12-02f-F1 is merged | Nothing tells a partner of the last erasures but a step by hand in the runbook | Build, then operator |
-| Go-live settings: SMTP mail, identity keys, operator issuers | Set at deployment; production refuses to start without some of them | Owner |
+| Go-live settings: SMTP mail, identity keys, service token keys, operator issuers, number of proxies | Set at deployment; production refuses to start without them | Owner |
+| Settings nobody checks for us: the key for the list of erased people (`CRM_ERASURE_FINGERPRINT_KEY`, the same on the API, the workers and the operations host), `CRM_DB_HOST`, `CRM_DB_NAME`, `CRM_DB_IDENTITY_REMOVER_PASSWORD` (never on the API or the workers) | The program starts without them and says little (for the erasure key M12-20-F2 changes that, due before the first deployment). Without the erasure key no customer with an own number or e-mail can be erased: the request fails and nothing is changed. In a business that already erased somebody, new visits, leads and older messages of unknown people wait until the key is set. Set it before the first start and never change it later: with a wrong one an erased person could come back unseen. Without host and name a command works on `localhost` and `crm_dev`. An alarm on `fingerprint_key_missing` is needed too | Owner and operator, at deployment |
+| Backups on, one finished before the first business is made, and the keys kept outside them | The keys are in no database backup. Without them a backup cannot be used in full. Who keeps them is not decided | Owner, at deployment |
+| Two privacy repairs before the first deployment: M12-06b-F1 (a visit type text from Unite stays after an erasure) and M12-06b-F2 (two businesses could find shared customers in their exports) | The first deployment serves the first real business | Build |
+| Files of an export have no end date (M12-20-F4) | A file made before an erasure still holds the erased person. Production stores no export yet | Build, before the S3 files adapter |
+| Three choices to confirm (items 25 to 27 in the M12 task file; do not block) | Dashboards of webhooks and feed move to M15; two people can overwrite each other when they change a visitor of a booking; one line of the API text has no test. Recommended: yes to all three | Owner |
+| After a business was moved: never back to a build below schema 81 | Older code does not see the copied list of erased people | Operator |
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
 | Web bundle size | 566.77 of 570 kB after M12-02f (the owner raised the limit from 560 kB on 2026-12-23); only 4 kB is left | Build |
 
@@ -142,12 +121,11 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 ## What comes next
 
-1. Close M12 (M12-20): the proofs, the independent review of the milestone and the release.
-   Before the first deployment also the database roles on AWS (table above).
-2. Owner: no M12 task waits for an answer. Still open:
-   how long to keep raw Meta lead and website form entries, and the owner items in the table above.
-3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
-   held up.
+1. The release of M12: the last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.
+2. M16, first task M16-01 (`docs/build/TASKS-M16.md`).
+3. Before the first deployment: the database roles on AWS (M12-29-F2), no start without the erasure key (M12-20-F2) and the two privacy repairs M12-06b-F1 and -F2 (table above).
+4. Owner: M16-01 begins with the own-words check. Still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
+5. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.
 
 ## How to update this file
 
