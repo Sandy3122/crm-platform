@@ -408,6 +408,7 @@ joins that visit to the chat, once; (4) unused codes are deleted; (5) the chat's
 - [ ] A tapped button joins UTM values to the chat; without the code the chat works as before.
 - [ ] A used, expired, invented or other business's code joins nothing and is not told to the sender.
 - [ ] If the code cannot be made, the button still opens WhatsApp.
+Repair ahead of the task, 2026-12-24 (branch `m16-06-long-ad-address`, `test/inbound-processing-fixes.test.ts`): the first message after an ad click was not processed when the ad address, the click id or the headline was longer than 500 characters. Now only the value that is too long is left out.
 Isolation cases: another tenant's code. Known limit: Gallabox's own ad data stays unproven until a real click.
 Reviewers: migration-reviewer, isolation-auditor.
 
