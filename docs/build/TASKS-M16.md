@@ -395,6 +395,12 @@ chosen id field, else by a hash of the body within 24 hours; (7) test mode: the 
 - [ ] Restore and move bring the source back paused, without its secret.
 Isolation cases: a source of another tenant; a mapping to another tenant's Location or field.
 Reviewers: migration-reviewer, isolation-auditor.
+Note for part 05b (migration review of 000086): a content type with a TAB or another control character must be cleaned before the insert into `inbound.hosted_submission`, else the delivery fails with 23514 (check `hosted_submission_content_type`).
+Conditions from the privacy review of part 05a (2026-12-24):
+- [ ] 05b: nothing writes `test_values` before the work kind that deletes them after 24 hours exists; erasing a person clears the test values of every lead source of the business in the same transaction (the values name no Contact).
+- [ ] 05b: a test's field names that look like an e-mail address or a phone number are not kept in `test_fields`.
+- [ ] 05b: the router finds a source with `theOneThatTakesEntries`; a copy held by a business outside the move is answered as unknown (test).
+- [ ] 05c: the route binds only a key it made itself in the same request, never a key id from the body.
 
 ## M16-06 WhatsApp: join the click to the lead
 Status: todo · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
