@@ -8,7 +8,9 @@
    without it.
 3. The visitor's browser keeps a small record for your website only: a random number, the first and the latest visit, and the
    click numbers of your adverts. No cookie is set and nothing is sent to us before the visitor sends a form.
-4. If you chose "wait for cookie consent", nothing is kept in the browser until your page says the visitor agreed.
+4. If you chose "wait for cookie consent", nothing new is kept in the browser until your page says the visitor agreed.
+   A record made before you chose to wait stays there, unused, until the visitor agrees (it is then replaced) or refuses (it is
+   deleted).
 
 Everything below is **for your web developer**.
 
@@ -55,10 +57,12 @@ without query or fragment, referrer, kept values), the kept click ids and when t
 
 ## 3. Waiting for consent
 
-When the business chose "wait for cookie consent", the script keeps nothing in the browser until your page says the visitor agreed.
+When the business chose "wait for cookie consent", the script keeps nothing new in the browser until your page says the visitor agreed.
 Without consent it neither reads nor writes the browser storage on that page, and `getVisit()` gives `null` once the settings are
 known (before they arrive, see section 4). The choice counts for one page load: on every load where the visitor has already agreed,
-say so again. Outdated records, and records from before the business chose to wait, are cleaned up at that call.
+say so again. Outdated records are cleaned up at that call. A record
+made before the business chose to wait stays in the browser, unused, until the visitor agrees (it is then replaced) or your page
+calls `consent(false)` (it is deleted).
 
 ```js
 // The visitor has agreed (set it before the script loads), and again when they agree on this page.

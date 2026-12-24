@@ -6,8 +6,8 @@
  * limit, getVisit() answers from memory); its request goes to its own origin with no cookie, no Referer and no page address;
  * in "wait" mode nothing is stored before crmTracking.consent(true) on that page; settings missing: store nothing, give only
  * this page's utm_ values; only kept names, never an empty value, a click id never a value; addresses without query or
- * fragment; first visit kept, latest replaced, a new click id replaces all older ones; deleted 90 days after the last page
- * view, 13 months after the first visit, click ids 90 days after the click; sets no cookie.
+ * fragment; first visit kept, latest replaced, a new click id replaces all older ones; not used 90 days after the last page
+ * view or 13 months after the first visit, click ids 90 days after the click, and removed at the next visit; sets no cookie.
  */
 (function (win, doc) {
   'use strict';
