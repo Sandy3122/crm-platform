@@ -324,7 +324,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     secrets,
     hosts: config.unite,
     followBooking: runtime.workflow.followBooking,
-    remindNew: remindNew({ clock, registry: runtime.registry }),
+    remindNew: remindNew({ clock, registry: runtime.registry, handOn: runtime.workflow.handOn }),
     // an erased person is not brought back by an unmatched appointment (PADR-042); no root key: it is held
     ...(config.retention.fingerprintRootKey
       ? { keys: fingerprintKeys(config.retention.fingerprintRootKey) }

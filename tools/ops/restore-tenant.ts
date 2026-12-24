@@ -502,7 +502,7 @@ const NOT_RESTORED: Readonly<Record<NotRestoredReason, string>> = {
 };
 
 async function runSetUpReminders(): Promise<void> {
-  const r = await setUpReminders(setUpRemindersDeps(deps), {
+  const r = await setUpReminders(setUpRemindersDeps({ ...deps, handOn: runtime.workflow.handOn }), {
     ...actor,
     tenantId: args.tenant as string,
     leaveOut,

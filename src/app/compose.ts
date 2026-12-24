@@ -291,7 +291,7 @@ export function composeRuntime(
     clock,
     bus,
     followBooking: runtime.workflow.followBooking,
-    remindNew: remindNew({ clock, registry }),
+    remindNew: remindNew({ clock, registry, handOn: runtime.workflow.handOn }),
     ...unite,
   });
   // the hourly lead sweep (M5-03): the API enqueues it when a Page is connected (M5-04), the worker runs it
