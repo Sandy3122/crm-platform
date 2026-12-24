@@ -1179,7 +1179,9 @@ timeout (`CRM_DB_STATEMENT_TIMEOUT_MS`, 5 seconds unless set otherwise): then no
 - After a crash and a fault at Meta, giving a Page a new token can say "failed" although the new token is in use. Trying again is harmless.
 - A WhatsApp connect whose worker died before it asked Gallabox for the webhook, and whose last try has no way to reach Gallabox: the request says "failed", but the number is listed as connected and receives nothing. No alert says so. Staff remove
   the connection and connect again; until then the number cannot be connected a second time.
-- A worker that dies after Gallabox made the webhook and before its id was saved leaves that webhook at Gallabox. Its address leads nowhere once the connection is removed, so no message comes in through it. Somebody can delete it in Gallabox's own screen.
+- The same, but the worker died after Gallabox made the webhook and before its id was saved: messages do come in, but the webhook cannot be taken back by its id, so it stays at Gallabox. Once the connection is removed its address leads nowhere. Somebody
+  can delete it in Gallabox's own screen.
+- If the clean-up of a Page connect that was given up runs out of time itself, a half-made Page connection can stay: listed as connected, but no leads are read. Staff remove it and connect again.
 
 **Repaired on the way: giving a Facebook Page a new token could leave it without any.** The worker saved the new token and died before it could tick off its request. The next worker did the work again; if Meta failed for a
 moment then, it deleted the token it had been given, although the Page was already using it. From then on nobody read the leads of that Page. Now a token the Page uses is never deleted. Two rarer faults of the
