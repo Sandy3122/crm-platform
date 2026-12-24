@@ -19,7 +19,7 @@ const steps: [string, string][] = [
   ['dependency audit', 'npm run security:audit'],
   [
     'migrations + catalog (from empty: the test template)',
-    'node tools/db/bootstrap.ts && node tools/db/migrate.ts migrate && node tools/db/migrate.ts watch --once && node tools/checks/db-catalog.ts',
+    'NODE_ENV=development node tools/db/bootstrap.ts && node tools/db/migrate.ts migrate && node tools/db/migrate.ts watch --once && node tools/checks/db-catalog.ts',
   ],
   ['isolation suite, proofs, tests', 'npx vitest run'],
 ];
