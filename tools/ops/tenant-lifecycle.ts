@@ -28,6 +28,7 @@
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/tenant-lifecycle.ts ...
 import { parseArgs } from 'node:util';
 import { lifecycleImpactPorts, registerLifecycleNotices } from '../../src/app/lifecycle-notices.ts';
+import { buildToolRuntime, setupsNotStartedLines } from '../../src/app/tool-runtime.ts';
 import { existingInquiries, inquiriesOfLeads } from '../../src/modules/inquiry/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { loadConfig } from '../../src/platform/config/index.ts';
@@ -141,6 +142,8 @@ if (phoneCommand) {
 // the database settings come only from the environment it is given (the API's), never from a local file
 const db = new Database(loadConfig().db);
 const clock = systemClock;
+// the engine of this tool: an opening may start the later Setup of an automation (src/app/tool-runtime.ts)
+const tool = buildToolRuntime(clock, 'tenant-lifecycle-tool');
 const tenantId = args.tenant as string;
 const fates = leadFates({ db, leads: { inquiriesOfLeads, existingInquiries } });
 
@@ -234,6 +237,8 @@ try {
         leadFates: fates,
         acceptLeftBehind,
         acceptNotOnUnite,
+        // a reminder run that ends at the opening starts the later Setup of its automation (M16-08a2)
+        handOn: tool.runtime.workflow.handOn,
       };
       const r =
         cmd === 'suspend'
@@ -248,6 +253,7 @@ try {
       console.log(
         `Done: ${r.from} -> ${r.to}.${r.decisionDueOn ? ` Decision due on ${r.decisionDueOn}.` : ''}`,
       );
+      for (const line of setupsNotStartedLines(tool.setupsNotStarted)) console.log(line);
       if (r.remindersPassed && r.remindersPassed.length > 0) {
         console.log(
           `CALL NOW: ${r.remindersPassed.length} reminder(s) whose time passed since they were set up. They are not sent late. Booking id, visit time (UTC), reminder:`,

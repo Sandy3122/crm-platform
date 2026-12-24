@@ -81,6 +81,15 @@ export const SETUP_NOT_MATCHED = 'setup_not_matched';
 export const SETUPS_NOT_STARTED = 'automation.setups_not_started';
 export const SETUP_NOT_FOUND = 'setup_not_found';
 export const HAND_ON_FAILED = 'hand_on_failed';
+/**
+ * Step lines and end reasons of a reminder whose time passed while the business was closed (reminders.ts sets them). On a
+ * run of the pass they also mark a reminder of a LATER Setup that had not started yet: its run passes that step (M16-08a2).
+ */
+export const REMINDER_TIME_PASSED = 'reminder_time_passed';
+export const REMINDER_PASSED_AT_OPENING = 'reminder_passed_at_opening';
+const PASSED_CODES: readonly string[] = [REMINDER_TIME_PASSED, REMINDER_PASSED_AT_OPENING];
+/** The trigger the run's version starts from is not registered in this process (an operator tool built without it). */
+export const TRIGGER_NOT_KNOWN = 'trigger_not_known';
 /** How often the run of a Setup is tried again when the one in its way is gone by the time it is looked up. */
 const SETUP_START_TRIES = 3;
 /** Reason code of a run whose active definition cannot be read at all. */
@@ -1316,6 +1325,23 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       dedupeKey: `run:${runId}`,
     });
 
+  /**
+   * The steps an opening passed for this run's Setup before the run began (reminders.ts `passOverdueReminders` marks them
+   * on an earlier run of the same pass, by step id): step id -> the mark's code and time.
+   */
+  const passedInPass = async (tx: TenantTx, run: RunRow): Promise<Map<string, { code: string; at: Date }>> =>
+    new Map(
+      (
+        await sql<{ step_id: string; code: string; at: Date }>`
+          select distinct on (s.step_id) s.step_id, s.outcome_code as code, s.created_at as at
+            from platform.workflow_run_step s join platform.workflow_run r on r.id = s.run_id
+           where r.workflow_id = ${run.workflow_id} and r.entity_type = ${run.entity_type}
+             and r.entity_id = ${run.entity_id} and r.trigger_event_id = ${run.trigger_event_id} and r.id <> ${run.id}
+             and s.outcome_code = any(${[...PASSED_CODES]}::text[])
+           order by s.step_id, s.created_at`.execute(tx.db)
+      ).rows.map((x) => [x.step_id, { code: x.code, at: new Date(x.at) }]),
+    );
+
   /** The pass of this run goes no further: no later Setup is started by it. */
   const endPass = async (tx: TenantTx, runId: string): Promise<void> => {
     await sql`update platform.workflow_run set next_setup_id = null
@@ -1369,9 +1395,10 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     setup: Setup<Step>,
     now: Date,
   ): Promise<{ id: string; next: string | null } | null> {
-    const expiry =
-      automation.triggers().find((t) => t.eventType === p.triggerEvent)?.expiry.dropAfterMs ?? DAY;
-    const deadline = new Date(p.createdAt.getTime() + expiry + p.grace);
+    // never a guessed window: a run whose deadline is not the trigger's own would drop a later Setup's step in silence
+    const trigger = automation.triggers().find((t) => t.eventType === p.triggerEvent);
+    if (!trigger) throw new Error(TRIGGER_NOT_KNOWN);
+    const deadline = new Date(p.createdAt.getTime() + trigger.expiry.dropAfterMs + p.grace);
     let current: Setup<Step> | null = setup;
     let tries = 0;
     while (current !== null) {
@@ -1470,6 +1497,11 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     if (!pinned || !setup) {
       // the version the run is pinned to is gone, or has no such Setup: nothing is guessed, and it is not silent
       await setupsNotStarted(tx, run, taken, SETUP_NOT_FOUND, now);
+      return null;
+    }
+    if (!automation.triggers().some((t) => t.eventType === pinned.trigger_event)) {
+      // a process without the trigger (or a trigger retired since the run began): said, never started on a guessed deadline
+      await setupsNotStarted(tx, run, taken, TRIGGER_NOT_KNOWN, now);
       return null;
     }
     const grace = graceOf(pinned.definition, run.origin, pinned.trigger_event);
@@ -1609,6 +1641,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     if (setup === null) return { status: 'dead' as const, errorCode: 'definition_not_runnable' };
     const steps = setup.steps;
     let anchor = run.anchor_value ? new Date(run.anchor_value) : null;
+    // M16-08a2: reminders of this Setup passed at an opening before its run began (only a later Setup can have them)
+    const passed = setupsOf(wf.definition)[0]?.id === setup.id ? new Map() : await passedInPass(tx, run);
 
     if (run.grace_pending) {
       // PADR-046: the external system's cancel was held; a rebooking in the meantime means nobody cancelled
@@ -1703,6 +1737,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     }
     for (let i = run.step_index; i < steps.length; i++) {
       const step = steps[i] as Step;
+      const mark = passed.get(step.id);
+      // only for the time it was made for: the step became due (by the visit as it is now) before the mark was made. A visit
+      // moved later since then has a new time ahead, and its reminder goes then
+      if (mark && dueAt.getTime() <= mark.at.getTime()) {
+        // its time passed while the business was closed and it was named then: never sent late, the run goes on after it
+        await recordStep(tx, run.id, step.id, mark.code, mark.at);
+        await sql`update platform.workflow_run set step_index = ${i + 1}, anchor_value = null, updated_at = ${now}
+                  where id = ${run.id}`.execute(tx.db);
+        anchor = null;
+        continue;
+      }
       if (step.type === 'wait_anchor') {
         // an anchor with no value or one that cannot be read (a date field cleared, archived or unreadable; a
         // visit nobody attended) blocks the run with its reason: never counted from now, never fired early

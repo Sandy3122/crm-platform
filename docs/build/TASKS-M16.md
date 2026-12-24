@@ -474,7 +474,7 @@ Note for M16-08a2: every reader of `stepsOfOnlySetup` moves to "Setup and step";
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-08a2 Engine: one run per Setup
-Status: in progress 2026-12-24 (Claude Code; part 1 on branch `m16-08a2-setups-run`) · Depends on: M16-08a1, M12 has released the migration file · Migration: **yes** · Decisions: PADR-005, 034, 049, 051, 083, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 merged as #304, part 2 on branch `m16-08a2b-reminders-reports`) · Depends on: M16-08a1, M12 has released the migration file · Migration: **yes** · Decisions: PADR-005, 034, 049, 051, 083, 101
 Migration (000084): the **id** of the Setup on the run (`setup_id`, empty means the first Setup), the Setup still to start (`next_setup_id`) and the time its conditions were judged; both uniqueness rules count per Setup; new rules are added before the old ones go, with a lock time limit; old code that still runs writes nothing there. The run-facts view gets the column at its end.
 Steps: (1) the order above; (2) erasure, merge and pause stop all Setups of a record; the circuit breaker counts all Setups of an automation together and pauses the whole automation; the caps per conversation stay; (3) run reports count
 runs per Setup and say so.
@@ -490,6 +490,11 @@ that keeps failing does not stop the later ones; pause and the circuit breaker s
 Part 1 built 2026-12-24 (tests: `test/workflow-setups-run.test.ts`, `workflow-setups-run-visits.test.ts`, `workflow-setups-ends.test.ts`); the boxes above are proven in the engine, with definitions stored below the application, because the publish gate is closed.
 Also decided in part 1: a last attempt that fails or times out still starts the next Setup, once; staff get a notice when later Setups could not start; when a visit is given to a person to call, its reminders end in every Setup and any other Setup goes on.
 Not proven by a test: the item's details failing on the very last attempt. For part 2: name a later Setup that goes on in the restore check list; reports count runs per Setup. For M16-08d: staff words for the notice titles, which still show a code.
+Part 2 built 2026-12-24 (tests: `test/workflow-setups-reminders.test.ts`, `reminders-set-up-setups.test.ts`, `reports-workflows-setups-api.test.ts`): reminders of every Setup are set up again after a restore or a move, each once; a reminder whose time passed while the
+business was closed is never sent late at the opening, also when a later Setup starts there; the operator's check list names each later Setup that goes on and each one that will not start; the run list and the reports count runs per Setup.
+Follow-up, not part of this task: resuming a **paused** automation can still send an overdue reminder, up to the start of the visit (so with one Setup too). Recommended: do not send it late, show staff the missed ones.
+Known gaps, all low, accepted for part 2 (independent review, 2026-12-24), to close with part 3: for a visit that the first quiet poll finds after the opening, a Setup that is no reminder does not start and only the audit log says so (staff should get one Task per automation); the "call now" list can name
+a later Setup whose conditions would have been false; the operator tool can say "the administrators have a Task" after a first try that was undone; the mark of a passed reminder is safe only while a run always goes on from its wait step (`engine.ts`), so no code may leave a run on a send step; the log lines of the operator tools name the tenant `platform` instead of the business.
 Isolation cases: the changed table in the A1 catalogue test.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 

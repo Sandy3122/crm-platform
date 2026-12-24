@@ -16,7 +16,7 @@
 // answered `notified: false`, never undoing the operator's decision. Nothing here ever runs by itself: day 30 of a
 // suspension only puts the tenant on the decision-due list (src/platform/billing/renewal.ts).
 import { type AuditValue, audit } from '../audit/index.ts';
-import { WORKFLOW_TIMER_KIND } from '../automation/engine.ts';
+import { type HandOn, WORKFLOW_TIMER_KIND } from '../automation/engine.ts';
 import type { PassedReminder } from '../automation/reminders.ts';
 import { type Clock, systemClock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
@@ -185,6 +185,11 @@ export interface LifecycleInput {
   acceptEntriesLeft?: boolean;
   /** which of those leads the first sweep brings (src/platform/restore/leads-left.ts); absent: every one counts as not brought */
   leadFates?: LeadFates;
+  /**
+   * end maintenance: the workflow engine's hand-on (`Engine.handOn`, M16-08a2). A reminder run whose time passed and that
+   * ends at the opening starts the later Setup of its automation. Left out, such a run refuses the opening loudly.
+   */
+  handOn?: HandOn;
 }
 
 export interface LifecycleResult {
@@ -389,7 +394,7 @@ async function run(
       if (held) return held;
       const actor = { operator: input.operator, ticket: input.ticket, at: now, correlationId };
       const data = { not_on_unite: await openingWithoutUnite(tx, now, opening) };
-      remindersPassed = await passAtOpening(tx, now, opening);
+      remindersPassed = await passAtOpening(tx, now, opening, input.handOn);
       if (first) return startOpening(tx, actor, first.move, first.old, data);
       await startReopening(tx, actor, data); // any maintenance: a load may not begin between this look and the write below
       return null;

@@ -9,19 +9,24 @@ import { createHash } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { enqueue, type WorkRegistry } from '../work/index.ts';
-import { type HandOn, type Step, WORKFLOW_TIMER_KIND } from './engine.ts';
+import {
+  type HandOn,
+  REMINDER_PASSED_AT_OPENING,
+  REMINDER_TIME_PASSED,
+  type Step,
+  WORKFLOW_TIMER_KIND,
+} from './engine.ts';
 import { RUN_RESTORED } from './export-sources.ts';
 import { TENANT_MOVED } from './moved-out.ts';
 import { END_ROUNDS } from './records.ts';
 import { armHistoryPrune, STEP_RETENTION_DAYS } from './retention.ts';
-import { needsSetups, OLD_FORM_SETUP_ID, setupOfRun, setupsOf, stepsOfOnlySetup } from './setups.ts';
+import { needsSetups, OLD_FORM_SETUP_ID, setupOfRun, setupsOf } from './setups.ts';
 
 /** The end reason of a run whose visit is on the call list instead: a person tells the patient. */
 export const REMINDER_BY_HAND = 'reminder_by_hand';
-/** Step line and end reason: the reminder's time passed while the clinic was closed, so it is not sent late. */
-export const REMINDER_TIME_PASSED = 'reminder_time_passed';
-/** The same, found at the opening: after the call list was made. */
-export const REMINDER_PASSED_AT_OPENING = 'reminder_passed_at_opening';
+/** Step line and end reason: the reminder's time passed while the clinic was closed, so it is not sent late; and the
+ * same, found at the opening (after the call list was made). Defined in engine.ts, which reads them as marks. */
+export { REMINDER_PASSED_AT_OPENING, REMINDER_TIME_PASSED } from './engine.ts';
 /** Audit row per workflow: visits whose message the old clinic of a move handed over after its export; only that clinic has the proof. */
 export const SENT_IN_OLD_CLINIC = 'workflow.sent_in_old_clinic';
 
@@ -96,8 +101,13 @@ export interface BookingRun {
   /** the time its present wait counts from; null: it has not reached that wait yet */
   anchor: Date | null;
   triggerId: string;
-  /** a waiting run only: the steps of its own version; null when nothing says any more what they were */
+  /** a waiting run only: the steps of its own Setup in its own version; null when nothing says any more what they were */
   steps: Step[] | null;
+  /** M16-08a2: its Setup (null: the first one, a run made before Setups) and the Setup it must still start (null: none) */
+  setupId: string | null;
+  nextSetupId: string | null;
+  /** a waiting run only: the Setups it still owes, from `nextSetupId` to the last one, with their steps (none started yet) */
+  owed: { setupId: string; steps: Step[] }[];
 }
 
 /** Every run about these bookings. `lock`: the waiting ones are held to the end of the transaction. */
@@ -112,9 +122,10 @@ export async function runsOfBookings(
       select 1 from platform.workflow_run
        where state = 'waiting' and entity_type = 'booking' and entity_id = any(${[...bookingIds]}::uuid[])
        order by id for update`.execute(tx.db);
-  const r = await sql<Omit<BookingRun, 'steps'> & { definition: unknown }>`
+  const r = await sql<Omit<BookingRun, 'steps' | 'owed'> & { definition: unknown }>`
     select r.id, r.workflow_id as "workflowId", r.workflow_version as version, r.entity_id as "bookingId", r.state, r.reason,
            r.step_index as "stepIndex", r.anchor_value as anchor, r.trigger_event_id as "triggerId",
+           r.setup_id as "setupId", r.next_setup_id as "nextSetupId",
            case when r.state = 'waiting' then
              coalesce(v.definition, case when w.version = r.workflow_version then w.definition end) end as definition
       from platform.workflow_run r
@@ -122,13 +133,30 @@ export async function runsOfBookings(
       left join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version
      where r.entity_type = 'booking' and r.entity_id = any(${[...bookingIds]}::uuid[])
      order by r.id`.execute(tx.db);
-  // the steps of its own version through setups.ts (M16-08a1): null when nothing says what they were, or when the
-  // version needs Setups (no run of one is ever started before M16-08a2)
+  // the steps of its own Setup in its own version (M16-08a2): null when nothing says what they were
   return r.rows.map(({ definition, ...x }) => ({
     ...x,
     anchor: x.anchor && new Date(x.anchor),
-    steps: definition === null ? null : stepsOfOnlySetup<Step>(definition),
+    steps: definition === null ? null : stepsOfSetup(definition, x.setupId),
+    owed: definition === null ? [] : owedSetups(definition, x.nextSetupId),
   }));
+}
+
+/** The Setups from `nextSetupId` to the last one; none when the run owes nothing or that Setup is not in the version. */
+function owedSetups(definition: unknown, nextSetupId: string | null): BookingRun['owed'] {
+  if (nextSetupId === null) return [];
+  const setups = setupsOf<Step>(definition);
+  const at = setups.findIndex((x) => x.id === nextSetupId);
+  return at < 0 ? [] : setups.slice(at).map((x) => ({ setupId: x.id, steps: x.steps }));
+}
+
+/**
+ * The steps of a run's own Setup. Null when the definition has no such Setup, or when the run has no Setup id and the
+ * definition needs Setups: such a run was never started by a version that knew them, and the engine does not run it either.
+ */
+function stepsOfSetup(definition: unknown, setupId: string | null): Step[] | null {
+  if (setupId === null && needsSetups(definition)) return null;
+  return setupOfRun<Step>(definition, setupId)?.steps ?? null;
 }
 
 /** It sleeps until a time counted from another start than the visit has now: it would wake at the wrong time. */
@@ -166,6 +194,8 @@ export function reminderTriggerId(
 export interface NewReminderRun {
   workflowId: string;
   version: number;
+  /** M16-08a2: the Setup the reminder is in. The run owes no later Setup: a reminder set up without an event starts no pass */
+  setupId: string;
   bookingId: string;
   triggerId: string;
   waitIndex: number;
@@ -184,9 +214,9 @@ export async function startReminderRun(
   const ins = await sql<{ id: string }>`
     insert into platform.workflow_run
       (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
-       chain_depth, step_index, anchor_value, deadline, correlation_id, created_at, updated_at)
+       chain_depth, step_index, anchor_value, deadline, correlation_id, created_at, updated_at, setup_id)
     values (${r.workflowId}, ${r.version}, 'booking', ${r.bookingId}, ${r.triggerId}, 0, 'system',
-            0, ${r.waitIndex}, ${r.startsAt}, ${r.startsAt}, ${deps.correlationId}, ${now}, ${now})
+            0, ${r.waitIndex}, ${r.startsAt}, ${r.startsAt}, ${deps.correlationId}, ${now}, ${now}, ${r.setupId})
     on conflict do nothing
     returning id`.execute(tx.db);
   const id = ins.rows[0]?.id;
@@ -217,8 +247,8 @@ export const armReminderPrune = (
 
 /** Whether a run's own Setup reminds of the visit, by `reminderShape`. A Setup that cannot be found is not one. */
 function remindsOfVisit(definition: unknown, setupId: string | null): boolean {
-  const setup = setupId === null && needsSetups(definition) ? null : setupOfRun<Step>(definition, setupId);
-  return setup !== null && reminderShape(setup.steps).steps.length > 0;
+  const steps = stepsOfSetup(definition, setupId);
+  return steps !== null && reminderShape(steps).steps.length > 0;
 }
 /** The place of a Setup in the definition; an empty id is the first Setup's. */
 const setupAt = (definition: unknown, setupId: string | null): number =>
@@ -236,6 +266,9 @@ const setupAt = (definition: unknown, setupId: string | null): number =>
  * Rounds, as `endWaitingRuns` (records.ts): a run handed on while this end waited for a lock is seen by the next look; still
  * some after the last round: it throws, and the caller's transaction rolls back. An automation with one Setup: exactly
  * the given runs that still wait, as before. `handOn` may be left out only by a caller whose runs owe no Setup (one Setup).
+ * `laterReminders` false: only the given runs end (a reminder whose time passed, `passOverdueReminders`); a later Setup's
+ * reminder keeps its own run and its own time. A set: the later reminders end only when they are not in it, that is when a
+ * hand-on started them in this transaction (the restore's judgement, whose snapshot judged the others on their own).
  */
 export async function endReminderRuns(
   tx: TenantTx,
@@ -243,6 +276,7 @@ export async function endReminderRuns(
   runIds: readonly string[],
   reason: string,
   handOn?: HandOn,
+  laterReminders: boolean | ReadonlySet<string> = true,
 ): Promise<string[]> {
   if (runIds.length === 0) return [];
   const given = [...runIds];
@@ -294,7 +328,8 @@ export async function endReminderRuns(
     ).rows;
     const toEnd = waiting.filter((r) => {
       if (isGiven.has(r.id)) return true;
-      if (!remindsOfVisit(r.definition, r.setup_id)) return false;
+      if (laterReminders === false || !remindsOfVisit(r.definition, r.setup_id)) return false;
+      if (laterReminders !== true && laterReminders.has(r.id)) return false;
       // later than a given run of its pass
       const at = setupAt(r.definition, r.setup_id);
       return (givenSetups.get(passOf(r)) ?? []).some((g) => setupAt(r.definition, g) < at);
@@ -319,6 +354,38 @@ export async function endReminderRuns(
     }
   }
   throw new Error('waiting_runs_left');
+}
+
+/** A run of a later Setup that still waits in the pass of a run that was ended (M16-08a2). Ids only. */
+export interface SetupGoingOn {
+  bookingId: string;
+  workflowId: string;
+  setupId: string;
+}
+
+/**
+ * The runs still waiting in the passes (automation, visit and trigger) of these ended runs: the later Setups that go on after
+ * the reminders ended, for the operator's list. Empty for an automation with one Setup.
+ */
+export async function setupsGoingOn(tx: TenantTx, endedIds: readonly string[]): Promise<SetupGoingOn[]> {
+  if (endedIds.length === 0) return [];
+  const r = await sql<SetupGoingOn & { definition: unknown; raw: string | null }>`
+    select r.entity_id as "bookingId", r.workflow_id as "workflowId", coalesce(r.setup_id, ${OLD_FORM_SETUP_ID}) as "setupId",
+           r.setup_id as raw,
+           coalesce(v.definition, case when w.version = r.workflow_version then w.definition end) as definition
+      from platform.workflow_run r
+      join platform.workflow w on w.id = r.workflow_id
+      left join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version
+     where r.state = 'waiting' and r.entity_type = 'booking' and not (r.id = any(${[...endedIds]}::uuid[]))
+       and exists (select 1 from platform.workflow_run g
+                    where g.id = any(${[...endedIds]}::uuid[]) and g.workflow_id = r.workflow_id
+                      and g.entity_type = r.entity_type and g.entity_id = r.entity_id
+                      and g.trigger_event_id = r.trigger_event_id)
+     order by r.entity_id, r.workflow_id, r.id`.execute(tx.db);
+  // a reminder that still waits is on the reminder lines already (judged, or set up): only the other Setups are named here
+  return r.rows
+    .filter((x) => !remindsOfVisit(x.definition, x.raw))
+    .map(({ bookingId, workflowId, setupId }) => ({ bookingId, workflowId, setupId }));
 }
 
 // ---- was it sent? ------------------------------------------------------------------------------------------------------------
@@ -455,11 +522,17 @@ export interface PassedReminder {
 /**
  * Waiting runs whose reminder fell due while the tenant was in maintenance: the engine would send it late, until the visit starts.
  * The run goes on behind the reminder, or ends when nothing is left. Whatever the workflow's status: a paused one is resumed one day.
+ *
+ * M16-08a2: each run is judged by its own Setup's steps and times. Only the reminders that are due are passed: a later Setup's
+ * reminder that is not due yet keeps its run. A run that ends here and still owes a Setup hands it on (`handOn`), and the run
+ * so started is judged the same way in the next round, so its own overdue reminder is not sent late either. `handOn` may be left
+ * out only where no run owes a Setup; one that does then stops the caller loudly, it is never lost.
  */
 export async function passOverdueReminders(
   tx: TenantTx,
   now: Date,
   code: typeof REMINDER_TIME_PASSED | typeof REMINDER_PASSED_AT_OPENING,
+  handOn?: HandOn,
 ): Promise<PassedReminder[]> {
   const coming = await sql<{ id: string; startsAt: Date }>`
     select distinct b.id, b.starts_at as "startsAt"
@@ -469,17 +542,66 @@ export async function passOverdueReminders(
   );
   const startOf = new Map(coming.rows.map((b) => [b.id, new Date(b.startsAt)]));
   const passed: PassedReminder[] = [];
+  const judged = new Set<string>();
+  for (let round = 0; round < END_ROUNDS; round++) {
+    const runs = (await runsOfBookings(tx, [...startOf.keys()], true)).filter(
+      (r) => r.state === 'waiting' && !judged.has(r.id),
+    );
+    if (runs.length === 0) return passed;
+    for (const r of runs) judged.add(r.id);
+    const ended = await passOverdueOf(tx, now, code, runs, startOf, passed);
+    // only these end; the Setup each one owes starts now, and is judged in the next round
+    await endReminderRuns(tx, now, ended, code, handOn, false);
+  }
+  throw new Error('waiting_runs_left');
+}
+
+/** One round of `passOverdueReminders`: adds what it passes to `passed`, answers the runs that have nothing left. */
+async function passOverdueOf(
+  tx: TenantTx,
+  now: Date,
+  code: string,
+  runs: readonly BookingRun[],
+  startOf: ReadonlyMap<string, Date>,
+  passed: PassedReminder[],
+): Promise<string[]> {
   const ended: string[] = [];
-  const runs = (await runsOfBookings(tx, [...startOf.keys()], true)).filter((r) => r.state === 'waiting');
   // a run can stand on a wait whose message went out: a later step of it is held
   const done = await sql<{ k: string }>`
     select run_id || '|' || step_id as k from platform.workflow_action_log
      where run_id = any(${runs.map((r) => r.id)}::uuid[])`.execute(tx.db);
   const sent = new Set(done.rows.map((x) => x.k));
+  // reminders an earlier run of the same pass marked as passed for this run's Setup (below): named then, not again
+  const marks = await sql<{ k: string }>`
+    select distinct p.workflow_id || '|' || p.entity_id || '|' || p.trigger_event_id || '|' || x.step_id || '|' || p.id as k
+      from platform.workflow_run_step x join platform.workflow_run p on p.id = x.run_id
+     where p.entity_type = 'booking' and p.entity_id = any(${[...new Set(runs.map((r) => r.bookingId))]}::uuid[])
+       and x.outcome_code in (${REMINDER_TIME_PASSED}, ${REMINDER_PASSED_AT_OPENING})`.execute(tx.db);
+  const markedElsewhere = (run: BookingRun, stepId: string): boolean => {
+    const pass = `${run.workflowId}|${run.bookingId}|${run.triggerId}|${stepId}|`;
+    return marks.rows.some((m) => m.k.startsWith(pass) && m.k !== pass + run.id);
+  };
   for (const run of runs) {
     if (!run.steps) continue;
     const steps = run.steps;
     const startsAt = startOf.get(run.bookingId) as Date;
+    // the later Setups this run still owes have no run yet: their overdue reminders are named now and marked on this run,
+    // so the run each of them gets later passes that step (engine.ts `passedInPass`), however it starts
+    for (const later of run.owed)
+      for (const s of reminderShape(later.steps).steps.filter((x) => dueOf(startsAt, x.offsetMs) <= now)) {
+        const marked = await sql`
+          insert into platform.workflow_run_step (run_id, step_id, outcome_code, created_at)
+          select ${run.id}, ${s.stepId}, ${code}, ${now}
+           where not exists (
+             select 1 from platform.workflow_run_step x join platform.workflow_run p on p.id = x.run_id
+              where p.workflow_id = ${run.workflowId} and p.entity_type = 'booking' and p.entity_id = ${run.bookingId}
+                and p.trigger_event_id = ${run.triggerId} and x.step_id = ${s.stepId}
+                and x.outcome_code in (${REMINDER_TIME_PASSED}, ${REMINDER_PASSED_AT_OPENING}))`.execute(
+          tx.db,
+        );
+        if (Number(marked.numAffectedRows ?? 0) > 0)
+          passed.push({ bookingId: run.bookingId, workflowId: run.workflowId, stepId: s.stepId, startsAt });
+      }
     const over = reminderShape(steps).steps.filter(
       (s) =>
         s.waitIndex + 1 >= run.stepIndex &&
@@ -489,7 +611,8 @@ export async function passOverdueReminders(
     const last = over.at(-1);
     if (!last) continue;
     for (const s of over) {
-      passed.push({ bookingId: run.bookingId, workflowId: run.workflowId, stepId: s.stepId, startsAt });
+      if (!markedElsewhere(run, s.stepId))
+        passed.push({ bookingId: run.bookingId, workflowId: run.workflowId, stepId: s.stepId, startsAt });
       await sql`
         insert into platform.workflow_run_step (run_id, step_id, outcome_code, created_at)
         select ${run.id}, ${s.stepId}, ${code}, ${now}
@@ -514,19 +637,18 @@ export async function passOverdueReminders(
       update platform.work_item set not_before = ${reminder ? dueOf(startsAt, step.offsetMs) : now}
        where kind = ${WORKFLOW_TIMER_KIND} and ref_id = ${run.id} and state = 'ready'`.execute(tx.db);
   }
-  await endReminderRuns(tx, now, ended, code);
-  return passed;
+  return ended;
 }
 
 /** What openings of this tenant found since `since` (`passOverdueReminders`), so that a second try prints it again. */
 export async function passedAtOpening(tx: TenantTx, since: Date): Promise<PassedReminder[]> {
   const r = await sql<PassedReminder>`
-    select r.entity_id as "bookingId", r.workflow_id as "workflowId", s.step_id as "stepId", b.starts_at as "startsAt"
+    select distinct r.entity_id as "bookingId", r.workflow_id as "workflowId", s.step_id as "stepId", b.starts_at as "startsAt"
       from platform.workflow_run_step s
       join platform.workflow_run r on r.id = s.run_id
       join platform.booking b on b.id = r.entity_id
      where s.outcome_code = ${REMINDER_PASSED_AT_OPENING} and s.created_at >= ${since}
-     order by b.starts_at, b.id, s.step_id`.execute(tx.db);
+     order by "startsAt", "bookingId", "stepId"`.execute(tx.db);
   return r.rows.map((x) => ({ ...x, startsAt: new Date(x.startsAt) }));
 }
 

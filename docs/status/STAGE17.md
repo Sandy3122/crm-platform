@@ -792,6 +792,7 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 **M16-03a part 2 done 2026-12-24:** when a lead arrives, the business's URL names, mappings and source rules are used; a fault there never loses the lead. Nothing brings a visit yet (M16-04, M16-05). First free migration number: 000086.
 **M16-08a1 done 2026-12-24:** the engine reads automations with several Setups through one function and checks every one of them; publishing more than one Setup stays refused until M16-08a2.
 **M16-08a2 part 1 done 2026-12-24 (migration 000084):** the engine runs the Setups of an automation in order, one run per Setup, handed on in one transaction. Publishing more than one Setup stays refused until part 3, together with the editor of M16-08d.
+**M16-08a2 part 2 done 2026-12-24:** reminders, restore, move and reports work with several Setups; no reminder is sent late when a restored business opens. Part 3 (publishing) comes with the editor of M16-08d. Open follow-up: resuming a paused automation can send an overdue reminder.
 **M16-08b part 1 done 2026-12-24:** a condition can use the ordinary fields of a lead, customer and visit, custom fields included, with six more ways to compare and with typed values; runs that would tell a hidden field are left out of the run list. URL values and click ids are part 2.
 **M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.
 
