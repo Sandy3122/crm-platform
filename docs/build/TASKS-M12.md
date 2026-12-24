@@ -2327,8 +2327,7 @@ production: it used the development password that stands in this repository. It 
   Only a-z, 0-9 and _, at most 63 signs, and the two must differ. `setup:dev` also refuses when `DATABASE_URL` or `SHADOW_DATABASE_URL` names another one.
 - A database that is there is never replaced: "already exists" is the server's answer to the attempt to make it, not an earlier look (`ensureDatabase`).
 - A refusal is one line that names the setting, never a value or a host. The line `stopped` (the database said no, or no connection) shows the server's or the network's message, and that can hold a host name.
-  It says that some roles may already be changed and that the command can be run again. One exception: if it stopped between making a new database and setting it up (extensions, who may connect), the next run says
-  `kept` and does not finish the set-up. That was so before; on a new, empty database remove it by hand and run again. The roles get a password the server cannot read back (a SCRAM verifier made here), so it is not in the server's log either.
+  It says that some roles may already be changed and that the command can be run again. Since M12-29-F1 that also finishes a new database whose set-up (extensions, who may connect) was cut off. The roles get a password the server cannot read back (a SCRAM verifier made here), so it is not in the server's log either.
   For that a password may hold only ASCII letters, digits and signs, no space.
 
 - [x] Refused without a password, with the known one, for `crm_identity_remover` too, and for another host with nothing said; nothing is changed.
@@ -2349,9 +2348,20 @@ server's log with every statement logged; `crm_identity_remover` is refused with
 ([Understanding the rds_superuser role](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Roles.rds_superuser.html), 2026-12-24; read, not tried). Tried with a stand-in user on a container: the nine roles are made, then it stops with `must be able to SET ROLE "crm_owner"`; a second
 run stops with `permission denied to alter role`. Nobody has run it on AWS. It goes into the deployment runbook (with M12-20).
 
-**M12-29-F1 The bootstrap finishes a database it finds, and only a named development run reads `.env.local`.** Status: to do. **Due before the first production bootstrap.** From the isolation audit (low).
-1. A database that is there and does not belong to `crm_owner` (for example one RDS made itself) stops with a clear line. One that does belong to it gets the set-up again: every statement in it is safe to repeat. That closes the exception above.
-2. `tools/env.ts` reads `.env.local` only when `NODE_ENV` is unset, `development` or `test`. Today only the exact word `production` stops it.
+**M12-29-F1 The bootstrap finishes a database it finds, and only a named development run reads `.env.local`.** Status: done 2026-12-24 (Claude Code; branch `m12-29-f1-bootstrap-finishes`; no migration).
+Isolation audit of `0fadffcb`: safe to merge, no finding. Full run: GitHub's checks on the pull request; it is merged only when they are green. It came from the isolation audit of M12-29 (low).
+1. A database that is there and does not belong to `crm_owner` (for example one RDS made itself) is refused with one line that says what to do, before any role is touched. One that does belong to it gets the
+   set-up again (`prepareDatabase`), so a run that stopped half-way is finished by the next. The output still says `kept`.
+2. `tools/env.ts` reads `.env.local` only when `NODE_ENV` is unset, `development` or `test`. With `production` it is not read; any other word (`staging`) is refused. `db:bootstrap`, `db:migrate` and `setup:dev` say it in one line;
+   `check:db` stops too, but with the program's error text, because its file stands in `tools/checks`.
+
+- [x] A half-made database is finished by the next run; one with another owner is refused and nothing is changed; `NODE_ENV=staging` does not read the file. (`test/bootstrap-settings.test.ts`; each repair was taken out once and its test turned red.)
+  If that refusal itself ever breaks, its test changes the roles of the shared test server: start a fresh test server before trusting other results.
+
+**Is the set-up safe on a database in use?** Looked at on 2026-12-24 on PostgreSQL 18 with all 80 migrations: every right on databases, schemas, tables, columns and functions, and every extension, is the same before and after a second
+bootstrap. It did not wait for a transaction that had `platform.tenant` locked, nor for an old open read. An extension that is there is left alone; the rights change only the row of the database and of the schema `public`.
+**A rule follows from it:** no migration grants anything to PUBLIC on the database or on the schema `public` (none does today): the next bootstrap would take it away. It stands beside the code.
+The role passwords are set again at every run, as before.
 
 **The same kind of default elsewhere, looked at and not changed:**
 
