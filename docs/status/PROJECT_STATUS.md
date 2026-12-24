@@ -52,15 +52,17 @@ The first free migration number is 000083.
 
 | Task | What it does | Status |
 |---|---|---|
-| M16-01 | Own-words check, and the facts about Google and Meta read again | To do |
+| M16-01 | Own-words check, and the facts about Google and Meta read again | Done 2026-12-24 (#300) |
 | M16-01a | Repair: a lead from outside starts automations and counts in reports | Done 2026-12-23 (#288) |
 | M16-02 | The visit of a lead is stored (UTM values, click ids, page) | To do |
 | M16-03a, 03b | URL values, what they mean, and rules for the source | To do |
 | M16-04 | The tracking script and our forms | To do |
 | M16-05 | One incoming webhook for any website or tool | To do |
 | M16-06 | WhatsApp: the ad click is joined to the lead | To do |
-| M16-07a, 07 | Side menu with the work areas; screens for tracking and webhooks | To do |
-| M16-08a1 to 08e | The automation builder: several Setups, conditions on every ordinary field, actions that change the lead, try it | To do |
+| M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
+| M16-07 | Screens for tracking and webhooks | To do |
+| M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 |
+| M16-08a2 to 08e | The automation builder: runs several Setups, conditions on every ordinary field, actions that change the lead, try it | To do |
 | M16-09 | Campaign report | To do |
 | M16-10 | Exit of Part A | To do |
 | M16-11a to 12b | Opt-out from sharing, the sending engine, its screens (off by default) | To do |

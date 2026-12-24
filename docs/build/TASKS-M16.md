@@ -432,13 +432,15 @@ Reviewers: ui-reviewer, isolation-auditor.
 - **Source.** The first source is never changed. "Working source" is a ready-made choice field of the business, not a core column, and is not used in funnel, revenue or ad reports.
 
 ## M16-08a1 Engine: the new format and its checks
-Status: todo · Depends on: M16-01 · Migration: no · Decisions: PADR-051, 101
+Status: done 2026-12-24 (Claude Code; branch `m16-08a1-setups-format`; isolation-auditor, independent-reviewer) · Depends on: M16-01 · Migration: no · Decisions: PADR-051, 101
 Steps: (1) format with at most 10 Setups, 20 steps each and 50 in all; (2) one function gives every step of every Setup, and **every** reader uses it: publish rights, consent guard, anchors, fields, tags, loop check, export, retention; (3) export and
 restore of the new format; (4) publishing more than one Setup stays refused until M16-08a2.
-- [ ] A message, field or anchor that is only in Setup 2 gets the same refusals as in a straight automation: rights, consent, anchor, loop.
-- [ ] No code reads a definition's steps past the one function (a test looks for it).
-- [ ] Every automation test that exists today passes unchanged.
+- [x] A message, field or anchor that is only in Setup 2 gets the same refusals as in a straight automation: rights, consent, anchor, loop. (`test/workflow-setups.test.ts`)
+- [x] No code reads a definition's steps past the one function (a test looks for it). (`src/platform/automation/setups.ts`, `test/workflow-steps-reader.test.ts`; server only: the editor screen reads the new form from M16-08d)
+- [x] Every automation test that exists today passes unchanged.
 Isolation cases: a definition of another tenant answers 404.
+Added after the reviews: an active definition that needs Setups, or that cannot be read, starts nothing: a `blocked` run with a reason code and one staff notice; resume and publish refuse a definition that cannot be read.
+Note for M16-08a2: every reader of `stepsOfOnlySetup` moves to "Setup and step"; the two reason codes `blocked_needs_setups` and `blocked_unreadable` stay for old workers.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-08a2 Engine: one run per Setup
@@ -489,7 +491,7 @@ Reviewers: isolation-auditor.
 Status: todo · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
-- [ ] An older automation opens without loss, and a part this screen does not know is kept as it is.
+- [ ] An older automation opens without loss, and a part this screen does not know is kept as it is. Until this task the present editor reads only `steps`: a draft with Setups that arrives by a move would look empty and be overwritten by "Save" (found in M16-08a1).
 - [ ] Contacts, bookings and tasks work in the same builder with the parts that fit them.
 - [ ] A copied Setup works on its own; changing it leaves the first one alone.
 - [ ] A mistake is shown at its row.
