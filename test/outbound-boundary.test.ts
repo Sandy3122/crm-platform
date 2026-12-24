@@ -10,6 +10,7 @@ import { expect, it } from 'vitest';
 /** Each calls one fixed vendor host from our own configuration, never an address a customer typed. */
 const ALLOWED = [
   'src/modules/integration/unite-kinds.ts', // Unite
+  'src/platform/adresults/google-oauth.ts', // Google sign-in (accounts.google.com, oauth2.googleapis.com)
   'src/platform/leadads/graph.ts', // Meta
   'src/platform/messaging/gallabox.ts', // Gallabox
 ];
