@@ -1171,11 +1171,13 @@ Steps: two read grants for `crm_connector`: `state, moved_out_at` of `platform.t
 this role must not have; use a plain read. The lifecycle lock still makes "the clinic is closed" exact, and a claim lost in between is found by the question asked after the save, as today.
 **No check where the WhatsApp webhook id is saved**, on purpose: that only updates a row, so it can leave nothing new in a deleted clinic. And a clinic closed by then needs the id written down, because its deletion finds the
 webhook at Gallabox by it if this worker dies before it takes the webhook back.
-**Limit:** the claim is only read, not locked. If it is lost right after the read and the process dies in that same moment, a connection stays in an open clinic, where staff can see and remove it.
+**The claim is only read, not locked**, so it can be lost between the look and the commit. For WhatsApp the next worker therefore waits for that save before it looks (a lock on the work item); otherwise it would remove the keys of a
+connection that appears a moment later. For Meta the next worker finds the Page taken and finishes that connection.
+**Accepted limit:** a worker that dies right after it saved a new Page token leaves the old token in the clinic's own secret store. Nothing names it or uses it; it goes when the clinic is deleted (M12-06c).
 
 **Repaired on the way: giving a Facebook Page a new token could leave it without any.** The worker saved the new token and died before it could tick off its request. The next worker did the work again; if Meta failed for a
 moment then, it deleted the token it had been given, although the Page was already using it. From then on nobody read the leads of that Page. Now a token the Page uses is never deleted. Two rarer faults of the
-same step are closed too: a worker that came back late could put its older, already deleted token over a newer one; and a Page removed meanwhile was subscribed at Meta again without a word (now it is not, or an alert says so).
+same step are closed too: a worker that came back late could put its older, already deleted token over a newer one (now a token is replaced only if it is the one the reconnect started from); and a Page removed meanwhile was subscribed at Meta again without a word (now it is not, or an alert says so).
 - [x] A repeated reconnect keeps the token its Page uses; a late one changes nothing; a removed Page is not subscribed again, or it is said. (`test/leadads-page-connect-reconcile.test.ts`; each test was red before its repair.)
 - [ ] A connect whose clinic is closed or whose claim is lost is refused inside the saving transaction, for WhatsApp and Meta, and the
   new grants show `crm_connector` nothing of another clinic.
