@@ -22,9 +22,13 @@
 //  - TOP-UPS (M10-20, owner decision 2026-12-21): a permission added to a template after tenants already got it reaches
 //    those tenants ONLY through the operator backfill below (dry run first, operator and ticket, audited), never by
 //    itself: provisioning and the worker stay create-only, so a role a person narrowed is never widened behind them.
-//    And only a role that still has the template's earlier shape (hasEarlierTemplateShape) is topped up; a role a
+//    And only a role that still has the template's earlier shape (earlierTemplateWave) is topped up; a role a
 //    person made with that name, or one that differs, is reported and left alone. Remove an entry once every tenant
 //    has been topped up.
+//    WAVES (M16-07 P0): an entry lists its additions in the order they shipped. A role matches when it is the template
+//    without the last wave, or without the last two, and so on, so a role that got an earlier wave still gets a later
+//    one. Only the missing rights of the matched waves are added; one of them that someone switched off by hand (an
+//    audited `role_permission.changed` row) keeps the whole role untouched and reported.
 //  - Only permissions present in the live catalogue are written, so a smaller build never errors (the matrix test
 //    asserts every key exists in the full catalogue, so a rename fails loudly in CI instead).
 //  - One `withTenant` per tenant; the backfill loops over tenants, never one transaction spanning tenants.
@@ -139,6 +143,8 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'integrations.view',
       'custom_fields.manage',
       'sensitive_data.view',
+      // M16-07: websites, URL values, their meanings and the source rules
+      'tracking.manage',
     ],
   },
   {
@@ -157,6 +163,8 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'workflows.view',
       'workflows.manage',
       'workflows.publish',
+      // M16-07: websites, URL values, their meanings and the source rules
+      'tracking.manage',
     ],
   },
   {
@@ -188,35 +196,54 @@ export const PROGRAM_ROLE_NAMES: readonly string[] = ROLE_TEMPLATES.filter((t) =
   (t) => t.name,
 );
 
+export interface TemplateTopUp {
+  name: string;
+  /** the additions in the order they shipped, one array per wave (the earliest first) */
+  waves: readonly (readonly string[])[];
+  /** every addition of every wave (`waves.flat()`) */
+  permissions: readonly string[];
+}
+
+const topUp = (name: string, ...waves: string[][]): TemplateTopUp => ({
+  name,
+  waves,
+  permissions: waves.flat(),
+});
+
 /**
- * Permissions added to a template after it first shipped (M10-20). The operator backfill adds exactly these, and only
- * these, to an existing NON-system role of that name; it never re-adds anything else a person took away.
+ * Permissions added to a template after it first shipped (M10-20), in waves (M16-07 P0). The operator backfill adds
+ * exactly these, and only these, to an existing NON-system role of that name; it never re-adds anything else a person
+ * took away. A new addition is a new last wave of its entry, never a change to an earlier wave.
  */
-export const TEMPLATE_TOP_UPS: readonly RoleTemplate[] = [
-  { name: 'Clinic admin', permissions: ['roles.assign', 'forms.submit'] },
-  { name: 'Doctor', permissions: ['break_glass.use'] },
+export const TEMPLATE_TOP_UPS: readonly TemplateTopUp[] = [
+  topUp('Clinic admin', ['roles.assign', 'forms.submit'], ['tracking.manage']),
+  topUp('Doctor', ['break_glass.use']),
+  topUp('Marketing', ['tracking.manage']),
 ];
 
 /**
- * Whether an existing role still has EXACTLY its template's earlier shape, so the operator top-up may widen it (M10-20
- * review M2; M10-21 review M1): leaving aside the permissions a tenant admin may switch per role (the three
- * field-visibility tiers and break_glass.use, ROLE_SWITCH_PERMISSIONS), it holds the permissions the template held
- * before the additions, no fewer and no more, and none of the additions. A role a person made with the same name (more
- * or other permissions), or one a clinic narrowed, does not match and is reported as differing instead. A role whose
- * addition a tenant admin switched off on purpose is caught by the audit check in `pendingTopUps`. Exported for the
- * test.
+ * From which wave on an existing role still lacks its template's additions, when it has EXACTLY one of the template's
+ * earlier shapes (M10-20 review M2; M10-21 review M1; M16-07 P0): the index of the first missing wave, or undefined.
+ * Leaving aside the permissions a tenant admin may switch per role (the three field-visibility tiers and
+ * break_glass.use, ROLE_SWITCH_PERMISSIONS), the role holds the template without the last wave, or without the last
+ * two, and so on: no fewer and no more, and none of the missing waves' additions. The latest shape is tried first, so a
+ * role gets as little as it can. A role a person made with the same name (more or other permissions), or one a clinic
+ * narrowed, matches no shape and is reported as differing instead. A role whose addition a tenant admin switched off on
+ * purpose is caught by the audit check in `pendingTopUps`. Exported for the test.
  */
-export function hasEarlierTemplateShape(templateName: string, held: ReadonlySet<string>): boolean {
+export function earlierTemplateWave(templateName: string, held: ReadonlySet<string>): number | undefined {
   const tpl = ROLE_TEMPLATES.find((t) => t.name === templateName);
   const extra = TEMPLATE_TOP_UPS.find((t) => t.name === templateName);
-  if (!tpl || !extra) return false;
-  if (extra.permissions.some((p) => held.has(p))) return false;
+  if (!tpl || !extra) return undefined;
   const switchable = new Set<string>(ROLE_SWITCH_PERMISSIONS);
-  const earlier = new Set(
-    tpl.permissions.filter((p) => !extra.permissions.includes(p) && !switchable.has(p)),
-  );
   const rest = [...held].filter((p) => !switchable.has(p));
-  return rest.length === earlier.size && rest.every((p) => earlier.has(p));
+  for (let from = extra.waves.length - 1; from >= 0; from--) {
+    const missing = extra.waves.slice(from).flat();
+    if (missing.some((p) => held.has(p))) continue;
+    const earlier = new Set(tpl.permissions.filter((p) => !missing.includes(p) && !switchable.has(p)));
+    if (rest.length === earlier.size && rest.every((p) => earlier.has(p))) return from;
+  }
+  return undefined;
 }
 
 /**
@@ -257,7 +284,7 @@ export interface TopUp {
 
 export interface BackfillResult extends RoleTemplatesResult {
   tenantId: string;
-  /** existing template roles that gained (or in a dry run would gain) their TEMPLATE_TOP_UPS permissions */
+  /** existing template roles that gained (or in a dry run would gain) their missing TEMPLATE_TOP_UPS permissions */
   toppedUp: TopUp[];
   /**
    * Untouched roles for a person to look at: one of a TEMPLATE_TOP_UPS name that lacks an addition but does not have the
@@ -317,9 +344,14 @@ async function pendingTopUps(
           .execute()
       ).map((r) => r.permission),
     );
-    const added = tpl.permissions.filter((p) => !held.has(p) && (!live || live.has(p)));
-    if (added.length === 0) continue;
-    if (!hasEarlierTemplateShape(tpl.name, held) || (await switchedByHand(tx, role.id, tpl.permissions))) {
+    const missing = tpl.permissions.filter((p) => !held.has(p) && (!live || live.has(p)));
+    if (missing.length === 0) continue;
+    const from = earlierTemplateWave(tpl.name, held);
+    // only the missing waves' rights, and only those are checked for a hand switch: an earlier wave this backfill
+    // gave has its own `role_permission.changed` row, which is not a person's choice
+    const later = from === undefined ? [] : tpl.waves.slice(from).flat();
+    const added = missing.filter((p) => later.includes(p));
+    if (added.length === 0 || (await switchedByHand(tx, role.id, added))) {
       await differing(tpl.name, role.id);
       continue;
     }
