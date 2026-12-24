@@ -201,6 +201,20 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
       'inquiry.first_touch_identifier.result_seed',
     ],
   },
+  {
+    // M16-03a: new tables (the format number moves with EXPORT_FORMAT_VERSION if M16-08a2 is merged first)
+    since: 8,
+    code: 'tracking_setup',
+    what: "websites for the tracking script, the URL values kept and their mappings, source rules, URL names seen, and other platforms' click ids of each lead",
+    tables: [
+      'inbound.website',
+      'inquiry.url_value',
+      'inquiry.url_name_seen',
+      'inquiry.url_value_map',
+      'inquiry.source_rule',
+      'inquiry.touch_click_id',
+    ],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
