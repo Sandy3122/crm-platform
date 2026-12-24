@@ -152,6 +152,7 @@ export async function processMetaLead(
       correlationId: ctx.item.id,
       intake,
       sourceCategory: lead.isOrganic === true ? 'organic_social' : 'meta_ads',
+      channel: 'meta_form',
       attribution: {
         formId: lead.formId,
         adId: lead.adId,

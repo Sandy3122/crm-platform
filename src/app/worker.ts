@@ -272,6 +272,11 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
       clock,
       bus: runtime.bus,
       permissions: buildPermissionCatalogue(),
+      // M16-03a: a visit that could not be used: the lead is made without it; ids and codes only
+      onVisitFault: (f) =>
+        rootLogger
+          .with({ tenantId: f.tenantId, correlationId: f.correlationId })
+          .warn('inquiry.visit_fault', { reason_code: f.step, error_code: f.errorCode }),
       ...(config.retention.fingerprintRootKey
         ? { keys: fingerprintKeys(config.retention.fingerprintRootKey) }
         : {}),
