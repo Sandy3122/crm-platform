@@ -507,6 +507,8 @@ export async function hiddenConditionIds(
 export interface VisibleRuns {
   versions: number[];
   setupIds: (string | null)[];
+  /** a Setup or version was left out: only then can there be hidden runs */
+  leftOut: boolean;
 }
 
 export async function visibleRunsOf(
@@ -521,15 +523,20 @@ export async function visibleRunsOf(
     .where('workflow_id', '=', workflowId)
     .orderBy('version')
     .execute();
-  const out: VisibleRuns = { versions: [], setupIds: [] };
+  const out: VisibleRuns = { versions: [], setupIds: [], leftOut: false };
   const catalogues = new Map<string, FieldCatalogue>();
   for (const r of rows) {
     const hidden = await hiddenConditionIds(tx, access, automation, r.definition, catalogues);
-    setupsOf(r.definition).forEach((setup, k) => {
+    const setups = setupsOf(r.definition);
+    if (setups.length === 0) out.leftOut = true;
+    setups.forEach((setup, k) => {
       const ids = [...setup.conditions, ...setup.steps]
         .filter((x) => x.type === 'condition')
         .map((x) => x.id);
-      if (ids.some((id) => id === undefined || hidden.has(id))) return;
+      if (ids.some((id) => id === undefined || hidden.has(id))) {
+        out.leftOut = true;
+        return;
+      }
       out.versions.push(r.version);
       out.setupIds.push(setup.id);
       if (k === 0) {
@@ -549,6 +556,7 @@ const isVisibleRun = (v: VisibleRuns) => sql<boolean>`exists (
 
 /** Whether the automation has runs this viewer may not see (the list says so, without a number). */
 export async function hasHiddenRuns(tx: TenantTx, workflowId: string, v: VisibleRuns): Promise<boolean> {
+  if (!v.leftOut) return false;
   const r = await tx.db
     .selectFrom('platform.workflow_run')
     .select('id')

@@ -22,10 +22,11 @@ const DIGIT_CHAIN = new RegExp(`\\d(?:${SEP}*\\d){8,}`, 'g');
 /**
  * A calendar date written with separators (2026-12-24, 2026/12/24, 24/12/2026, 12.24.2026): taken out before the digit
  * chain is looked for, so a date range (2026-12-01/2026-12-31) or a date beside a number is not read as one long phone
- * number. Day and month must be real (month 1-12, day 1-31, in either order for the short forms).
+ * number. Day and month must be real (month 1-12, day 1-31, in either order for the short forms) and the year 19xx or
+ * 20xx, so the groups of a phone number (05-01-2345-6789) are not taken for a date.
  */
 const DATE_LIKE = new RegExp(
-  `(?<!\\d)(?:(\\d{4})${SEP}(\\d{1,2})${SEP}(\\d{1,2})|(\\d{1,2})${SEP}(\\d{1,2})${SEP}(\\d{4}))(?!\\d)`,
+  `(?<!\\d)(?:((?:19|20)\\d{2})${SEP}(\\d{1,2})${SEP}(\\d{1,2})|(\\d{1,2})${SEP}(\\d{1,2})${SEP}((?:19|20)\\d{2}))(?!\\d)`,
   'g',
 );
 /** `+` or `00` in front of 7 or more digits: an international number written without separators */
