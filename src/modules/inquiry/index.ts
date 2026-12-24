@@ -65,6 +65,8 @@ export {
   updateInquiry,
   visibleInquiryIds,
 } from './commands.ts';
+// M16-08b: the facts of a lead an automation condition may ask
+export { inquiryConditionFacts } from './condition-facts.ts';
 // M11-11: this module's entity types in the tenant export (the composition root hands them to the export kind)
 export { inquiryExportSources, inquiryRestoreSinks } from './export-sources.ts';
 export { inquiryFeedRules } from './feed-rules.ts';
@@ -114,6 +116,6 @@ export {
   inquirySearchRebuildKind,
   rebuildInquirySearchBatch,
 } from './search-rebuild.ts';
-export { listLostReasons, listSources, listStages } from './settings.ts';
+export { listLostReasons, listSources, listStages, updateStage } from './settings.ts';
 // M16-02: the visit a Lead is created with
 export { VISIT_CLICK_IDS, type VisitClickId, type VisitInput, type VisitTouchInput } from './visit.ts';
