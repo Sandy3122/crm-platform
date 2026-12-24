@@ -391,7 +391,7 @@ async function runConnect(
           pageName: req.page_name,
           defaultLocationId: req.default_location_id,
         },
-        { signal: ctx.signal, stillClaimed: (tx) => ctx.stillClaimedIn(tx) },
+        { signal: ctx.signal, claim: ctx },
       );
       return { status: 'done', connectionId: view.id };
     } catch (e) {
@@ -403,7 +403,7 @@ async function runConnect(
   try {
     await finishMetaPageConnect(deps, tenantId, held, {
       signal: ctx.signal,
-      stillClaimed: (tx) => ctx.stillClaimedIn(tx),
+      claim: ctx,
     });
     return { status: 'done', connectionId: held };
   } catch (e) {
@@ -437,9 +437,7 @@ async function run(
       case 'reconnect':
         if (req.connection_id === null) return failed('not_found');
         if (req.secret_ref === null) return failed('invalid_input');
-        await reconnectMetaPage(deps, tenantId, req.connection_id, req.secret_ref, {
-          stillClaimed: (tx) => ctx.stillClaimedIn(tx),
-        });
+        await reconnectMetaPage(deps, tenantId, req.connection_id, req.secret_ref, { claim: ctx });
         return { status: 'done' };
       case 'pause':
       case 'resume':

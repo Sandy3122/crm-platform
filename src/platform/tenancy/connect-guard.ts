@@ -11,6 +11,11 @@ import { lifecycleLock } from './lifecycle-lock.ts';
 import { clearingStandingIn } from './suspension.ts';
 
 export type StillClaimed = (tx: TenantTx) => Promise<boolean>;
+/** The claim of the work item a connect runs for; the work context is one. */
+export interface ConnectClaim {
+  readonly stillClaimedIn: StillClaimed;
+  readonly claimSeenIn: StillClaimed;
+}
 /** `tenant_closed` wins: such a connect is undone, while a lost claim may be finished by the worker that took it */
 export type ConnectStanding = 'ok' | 'claim_lost' | 'tenant_closed';
 
