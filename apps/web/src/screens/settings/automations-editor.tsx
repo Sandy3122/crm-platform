@@ -810,7 +810,7 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
                 {t('automations.steps.edit', 'Change what it does')}
               </Button>
             )}
-            {workflow.has_draft || workflow.version === 0 ? (
+            {!inSetups && (workflow.has_draft || workflow.version === 0) ? (
               <Button onPress={() => setPublishing(true)}>{t('automations.steps.publish', 'Publish')}</Button>
             ) : null}
           </div>
@@ -846,7 +846,7 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
         <p className={QUIET}>
           {t(
             'automations.steps.setups',
-            'This automation is made of several parts that this screen cannot show yet. It is kept exactly as it is; it cannot be changed here.',
+            'This automation is made of Setups, which this screen cannot show yet. It is kept exactly as it is; it cannot be changed here.',
           )}
         </p>
       ) : shown.length === 0 ? (
