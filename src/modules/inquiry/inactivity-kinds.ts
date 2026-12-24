@@ -20,6 +20,7 @@ import {
   type WorkRegistry,
 } from '../../platform/work/index.ts';
 import { bulkStageKind } from './bulk-kinds.ts';
+import { type ClickIdPurgeAlert, clickIdPurgeKind } from './click-id-purge.ts';
 import {
   backlogBatch,
   deleteExpiredPreviews,
@@ -51,6 +52,8 @@ export interface InactivityKindDeps {
   inactivity?: InactivityConfig;
   /** the permission catalogue the bulk work reads the starter's grants with (default: platform + this module) */
   permissions?: PermissionCatalogue;
+  /** M16-02: the worker's alert for the 90-day deletion of click ids (the API only arms nothing and runs nothing) */
+  clickIdAlert?: ClickIdPurgeAlert;
 }
 
 /** The daily forward-rule sweep (origin system; emits inquiry.stage_changed) and the expired-preview cleanup. */
@@ -198,6 +201,9 @@ export function registerInquiryKinds(
   registry.register(inactivityBacklogKind(full));
   registry.register(bulkStageKind(full));
   registry.register(inquirySearchRebuildKind());
+  registry.register(
+    clickIdPurgeKind({ clock: deps.clock, registry: () => registry, alert: deps.clickIdAlert }),
+  );
 }
 
 /**

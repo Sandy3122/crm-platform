@@ -45,6 +45,7 @@ import {
   inactivityConfig,
 } from './inactivity.ts';
 import { INQUIRY_ENTITY, indexInquiry } from './search-index.ts';
+import { newResultSeed, type ParsedVisit, parseVisit, storeTouches, type VisitInput } from './visit.ts';
 
 /**
  * The Contact module's context plus the two platform services the Inquiry commands reach: the event bus (reporting
@@ -451,6 +452,8 @@ export interface CreateInquiryInput {
   assigneeMembershipId?: string;
   custom?: InquiryCustomWrite;
   firstTouchAt?: Date;
+  /** M16-02: the website visit that made the Lead; what breaks a limit is dropped and counted, never refused */
+  visit?: VisitInput;
 }
 
 async function assertLocation(c: InquiryCtx, locationId: string): Promise<void> {
@@ -584,23 +587,45 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
       captured_at: now,
     })
     .execute();
-  const ids = input.identifiers ?? {};
-  if (Object.values(ids).some((v) => v !== undefined && v !== null && v !== ''))
-    await c.tx.db
-      .insertInto('inquiry.first_touch_identifier')
-      .values({
-        inquiry_id: id,
-        ctwa_clid: ids.ctwaClid ?? null,
-        meta_lead_id: ids.metaLeadId ?? null,
-        wa_source_url: ids.waSourceUrl ?? null,
-        wa_headline: ids.waHeadline ?? null,
-        raw_source_value: ids.rawSourceValue ?? null,
-      })
-      .execute();
+  const visit = parseVisit(input.visit, now);
+  await writeIdentifiers(c, id, input.identifiers ?? {}, visit);
+  await storeTouches(c.tx, id, visit, now);
   await indexInquiry(c.tx, c.clock, id);
   await log(c, 'inquiry.created', id, 1, 'created');
   await emit(c, 'inquiry.created', id, 1);
+  // only how many: never which name or value (they are typed by a visitor)
+  if (visit.dropped > 0) input.visit?.onDropped?.(visit.dropped);
   return (await getInquiry(c.tx, id)) as InquiryRecord;
+}
+
+/**
+ * The identifier row of a new Lead: every Lead has one now, for its result seed (M16-02). The click ids of a visit and the
+ * click time are written only here; afterwards they can only be emptied. With a click id (also the WhatsApp one) the click
+ * time is the one told, else the moment the Lead is stored; without any click id none is kept.
+ */
+async function writeIdentifiers(
+  c: InquiryCtx,
+  id: string,
+  ids: NonNullable<CreateInquiryInput['identifiers']>,
+  visit: ParsedVisit,
+): Promise<void> {
+  const anyClick = Object.values(visit.clickIds).some((v) => v !== null) || !!ids.ctwaClid;
+  await c.tx.db
+    .insertInto('inquiry.first_touch_identifier')
+    .values({
+      inquiry_id: id,
+      // an empty text is none (before M16-02 a Lead with only empty identifiers had no row)
+      ctwa_clid: ids.ctwaClid || null,
+      meta_lead_id: ids.metaLeadId || null,
+      wa_source_url: ids.waSourceUrl || null,
+      wa_headline: ids.waHeadline || null,
+      raw_source_value: ids.rawSourceValue || null,
+      ...visit.clickIds,
+      // with a click id there is always a click time, so its deletion finds it by the index (migration 000083)
+      clicked_at: anyClick ? (visit.clickedAt ?? c.clock.now()) : null,
+      result_seed: newResultSeed(),
+    })
+    .execute();
 }
 
 /** Whether an Inquiry of this tenant came from this Meta lead (M12-05). An erasure deletes the id with its row. */
@@ -1245,12 +1270,14 @@ export const inquiryMergeMover: MergeMover = (ctx, m) => mergeInquiries(ctx as I
 
 /**
  * The Inquiry module's part of an erasure (runs inside eraseContact, which holds the Contacts locked): the erased
- * Contacts' Inquiries lose their identifiers (click ids, lead ids, raw values) and every custom value that is not
- * "keep for counts". Source, campaign, ad, stage, outcome and dates stay for the numbers.
+ * Contacts' Inquiries lose their identifiers (click ids, lead ids, raw values, the result seed), their visit (touches and
+ * URL values) and every custom value that is not "keep for counts". Source, campaign, ad, stage, outcome and dates stay
+ * for the numbers.
  */
 export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
   const c = ctx as InquiryCtx;
-  if (e.erasedIds.length === 0) return { inquiries: 0, inquiry_identifiers: 0, referrers_retired: 0 };
+  const none = { inquiries: 0, inquiry_identifiers: 0, inquiry_touches: 0, inquiry_touch_values: 0 };
+  if (e.erasedIds.length === 0) return { ...none, referrers_retired: 0 };
   // an erased person refers nobody any more: their Referrer row is retired (past credit stays as a count)
   const retired = await c.tx.db
     .updateTable('inquiry.referrer')
@@ -1266,8 +1293,19 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
     .orderBy('id')
     .forUpdate()
     .execute();
-  if (rows.length === 0) return { inquiries: 0, inquiry_identifiers: 0, referrers_retired: retired.length };
+  if (rows.length === 0) return { ...none, referrers_retired: retired.length };
   const ids = rows.map((r) => r.id);
+  // M16-02: the visit first (a value names its touch), then the identifiers with the click ids and the result seed
+  const values = await c.tx.db
+    .deleteFrom('inquiry.touch_value')
+    .where('inquiry_id', 'in', ids)
+    .returning('inquiry_id')
+    .execute();
+  const touches = await c.tx.db
+    .deleteFrom('inquiry.touch')
+    .where('inquiry_id', 'in', ids)
+    .returning('inquiry_id')
+    .execute();
   const gone = await c.tx.db
     .deleteFrom('inquiry.first_touch_identifier')
     .where('inquiry_id', 'in', ids)
@@ -1300,7 +1338,13 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
       correlationId: c.actor.correlationId,
     });
   }
-  return { inquiries: rows.length, inquiry_identifiers: gone.length, referrers_retired: retired.length };
+  return {
+    inquiries: rows.length,
+    inquiry_identifiers: gone.length,
+    inquiry_touches: touches.length,
+    inquiry_touch_values: values.length,
+    referrers_retired: retired.length,
+  };
 };
 
 /**

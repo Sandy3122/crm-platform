@@ -13,9 +13,11 @@ import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboa
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 const RAW_PURGE = 'inbound.raw_message_purge_arm_failed';
+const CLICK_PURGE = 'inquiry.click_id_purge_arm_failed';
 /** one code for each check of a clinic: a check added to the worker is added here */
 const CHECKS = [
   'access.admin_role_topup_failed',
+  CLICK_PURGE,
   'inquiry.inactivity_arm_failed',
   'task.overdue_arm_failed',
   'usage.daily_notice_arm_failed',
@@ -113,7 +115,7 @@ it('each check runs at the start and an hour later, and goes on after an error: 
     expect(new Set(lines.filter((l) => l.tenant_id === broken).map((l) => l.error_code))).toEqual(
       new Set(['synthetic']),
     );
-    expect(failed(leaving)).toEqual([RAW_PURGE]);
+    expect(failed(leaving)).toEqual([RAW_PURGE, CLICK_PURGE]);
     expect(failed(fine)).toEqual([]);
     expect(await overdueOfFine()).toBe(1);
     // one more than the codes: the operator's list of overdue bundles, once a day

@@ -243,6 +243,9 @@ Reasons a result was not sent: `no_click_id`, `opted_out`, `switched_off`, `too_
 
 ## Rules for every task
 
+- **No stops for approvals (owner, 2026-12-24):** "use orchestrator and complete the milestone as soon as possible with out-most quality. And you no need to ask for any kind of approvals you have all rights work with
+  sub-agents. Never stop for any kind of approvals". So the agent takes the recommended option, writes it here and goes on, `db:commit` included. Reviews and green GitHub checks still decide every merge, and no gate is
+  weakened. Deployment, money, secrets and messages to businesses are not part of this milestone. Independent tasks run side by side, each in its own worktree and branch from `main`; only one migration task at a time.
 - New tables: ENABLE and FORCE row level security with the standard policy, `tenant_id` in every unique constraint.
 - UTM values, visitor ids, click ids and pages are treated as personal data: erased with the person; never in logs, metrics, audit, the change feed, webhooks or
   addresses of our own API. Click ids are also never in reports or API answers.
@@ -302,17 +305,25 @@ Known and accepted:
 - An erased person can come back as a lead after a move until M12-02f is done; no real business is moved before that.
 
 ## M16-02 Store the visit of a lead
-Status: todo · Depends on: M16-01, M12 has released the migration file · Migration: **yes** · Decisions: PADR-018, 029, 052, 101
+Status: done 2026-12-24 (Claude Code; branch `m16-02-visit-storage`; migration-reviewer, isolation-auditor) · Depends on: M16-01, M12 has released the migration file · Migration: **yes** (000083) · Decisions: PADR-018, 029, 052, 101
 Steps: (1) table `inquiry.touch`: lead, `first` or `latest`, visitor id, landing page and referring site without their query, time; (2) table
 `inquiry.touch_value`: name and value of each kept URL value; (3) new columns `gclid`, `gbraid`, `wbraid`, `fbclid`, `fbc`, `fbp` and the click time in
 `inquiry.first_touch_identifier`; (4) `createInquiry` takes an optional visit; (5) erasure and merge; (6) export and restore; (7) the 90-day deletion
 of click ids as a work kind with all declarations; (8) a random "result seed" per lead, erased with it and carried by export (used in M16-11b); the application role gets the right to blank click ids, nothing more.
-- [ ] A lead with UTM values keeps them; a lead without any is created exactly as before.
-- [ ] Too long or malformed values are dropped, counted by name, and never stop the lead.
-- [ ] Erasing the person removes every touch, value and click id; a merge keeps them with the lead.
-- [ ] Export and restore carry them; the restore starts no automation and no send.
-- [ ] Click ids are gone 90 days after the click; the Meta lead id stays.
-- [ ] No click id is in any API answer, log line or feed entry (privacy scan with planted values).
+- [x] A lead with UTM values keeps them; a lead without any is created exactly as before.
+- [x] Too long or malformed values are dropped and counted, and never stop the lead (a count only; the list of unknown names comes with M16-03a).
+- [x] Erasing the person removes every touch, value and click id; a merge keeps them with the lead.
+- [x] Export and restore carry them; the restore starts no automation and no send.
+- [x] Click ids are gone 90 days after the click; the Meta lead id stays.
+- [x] No click id is in any API answer, log line or feed entry (privacy scan with planted values).
+Build choices (the agent's, inside the approved plan): the lead's WhatsApp click id is deleted after 90 days too; without a click time the days count from the moment it was stored; the application may only empty a click id,
+never change or fill one (filling an empty place comes with M16-06); no route takes or shows a visit yet (M16-03a, M16-04).
+Only the names a business keeps are stored (`visit.keep`; until M16-03a the nine standard UTM names). Impossible dates are dropped, the lead comes in. In a page address, a part with an e-mail address, a phone number or a secret code is
+replaced by `-`. A business that moved out empties its click ids too.
+Known and accepted: click ids of an old export loaded later, or of a move, are emptied up to about a day after maintenance ends; an export file keeps them as long as the file is kept.
+From the migration review: 000083 holds locks on the lead tables for some seconds with millions of leads. Nothing is deployed, so it stays one step; a later migration on `inquiry.first_touch_identifier` builds its index
+concurrently and validates its checks in the next release. Code older than schema 83 does not erase touches: the first release that stores a visit (M16-03a, M16-04) never runs beside code on schema 82.
+Evidence: `test/inquiry-visit.test.ts`, `test/click-id-purge.test.ts`, `test/proofs/a1-m16-visit.test.ts`, `test/restore-forms-history.test.ts`, `test/offboarding.test.ts`.
 Isolation cases: the new tables in the A1 catalogue test; another tenant's lead.
 Reviewers: migration-reviewer, isolation-auditor.
 
@@ -326,6 +337,8 @@ Meta form leads.
 - [ ] A tenant made before M16 keeps UTM values from its first lead after the release.
 - [ ] An unknown URL name is listed, and its content is nowhere in the database.
 - [ ] A rule makes a lead with `gclid` count as Google Ads; it stores no Meta lead id and is never taken for a repeated Meta lead.
+- [ ] Click ids of other platforms that a business keeps (msclkid, ttclid, twclid, li_fat_id, dclid, yclid, srsltid, epik, sccid, irclickid, rdt_cid) are deleted after 90 days as well; one list for the code and the database check. For them the rules of our seven hold: an automation may copy one by its path, reports and API answers never show one.
+- [ ] A business that keeps a name like `email` or `phone` sees a warning and may go on; the value is erased with the person.
 - [ ] A mapping is refused unless its field is an active, filterable choice field without a special right, not unique and not owned by another system.
 Isolation cases: another tenant's website, value, field or option answers 404; the new tables in the A1 catalogue test.
 Reviewers: migration-reviewer, isolation-auditor.
@@ -352,6 +365,7 @@ before a consent call from the page; (4) it adds the visit to our form and offer
 - [ ] In consent mode nothing is stored in the browser before the consent call.
 - [ ] A blocked, broken or missing script never stops the form.
 - [ ] The server drops every URL name the business does not keep, also when the browser sends it.
+- [ ] A visit never travels as form answers: no click id and no raw address in the stored answers a form's map does not use (the 90-day deletion does not reach them).
 - [ ] Nothing about a visitor reaches our server before a form is sent, except a tap on the WhatsApp button (M16-06); the script's own requests carry no page address.
 Isolation cases: a website key of another tenant, a wrong origin and a disabled website answer the same 404.
 Reviewers: isolation-auditor, ui-reviewer.
@@ -376,7 +390,7 @@ Reviewers: migration-reviewer, isolation-auditor.
 Status: todo · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
 Steps: (1) linking a chat to a lead copies the chat's ad data and click id to the lead only into empty places, and never changes the first source; (2) the script's WhatsApp button asks us for a
 short code when it is tapped and puts it in the message; only then is the visit stored, for 7 days; (3) an incoming message with a valid code
-joins that visit to the chat, once; (4) unused codes are deleted.
+joins that visit to the chat, once; (4) unused codes are deleted; (5) the chat's own copy of the WhatsApp click id is deleted 90 days after the click as well (found in M16-02; PADR-101 point 9).
 - [ ] A lead linked to an ad chat has its click id; a lead with its own first touch keeps it.
 - [ ] A tapped button joins UTM values to the chat; without the code the chat works as before.
 - [ ] A used, expired, invented or other business's code joins nothing and is not told to the sender.

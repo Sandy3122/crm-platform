@@ -8,6 +8,8 @@ import {
   registerContactKinds,
 } from '../modules/contact/index.ts';
 import {
+  clickIdPurgeAlert,
+  ensureClickIdPurge,
   ensureInactivitySweep,
   ensureInquirySearchCurrent,
   registerInquiryKinds,
@@ -336,6 +338,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     reporting: runtime.reporting,
     bus: runtime.bus,
     inactivity,
+    // M16-02: the 90-day deletion of click ids says what it did (counts and ids only)
+    clickIdAlert: clickIdPurgeAlert(rootLogger, new MetricsRegistry()),
   });
   return runtime;
 }
@@ -398,6 +402,25 @@ async function armRawMessagePurge(
   } catch (e) {
     const c = (e as { code?: unknown }).code;
     log.with({ tenantId, correlationId }).warn('inbound.raw_message_purge_arm_failed', {
+      error_code: typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown',
+    });
+  }
+}
+
+/** M16-02: a tenant with a click id 90 days past its click gets the deletion, once a day. Never throws. */
+async function armClickIdPurge(
+  db: Database,
+  registry: WorkRegistry,
+  clock: Clock,
+  tenantId: string,
+  correlationId: string,
+  log: Logger,
+): Promise<void> {
+  try {
+    await db.withTenant(tenantId, (tx) => ensureClickIdPurge(tx, registry, clock, correlationId));
+  } catch (e) {
+    const c = (e as { code?: unknown }).code;
+    log.with({ tenantId, correlationId }).warn('inquiry.click_id_purge_arm_failed', {
       error_code: typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown',
     });
   }
@@ -474,6 +497,8 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
           .with({ tenantId: t.id, correlationId })
           .warn('feed.purge_arm_failed', { error_code: errorCode(e) });
       }
+      // M16-02: a tenant with a click id 90 days past its click gets the deletion, once a day
+      await armClickIdPurge(db, registry, clock, t.id, correlationId, baseLog);
       // M12-16: a tenant with usage counts older than 90 days gets their purge
       try {
         await db.withTenant(t.id, (tx) => ensureClientUsagePurge(tx, registry, clock, correlationId));
@@ -550,8 +575,11 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       }
     }
     // M12-07: a clinic that was moved out still owes the 30-day clearing while it is being offboarded
-    for (const id of await offboardingTenantIds(db))
+    for (const id of await offboardingTenantIds(db)) {
       await armRawMessagePurge(db, registry, id, uuidv7(), baseLog);
+      // M16-02: and the 90-day deletion of click ids
+      await armClickIdPurge(db, registry, clock, id, uuidv7(), baseLog);
+    }
     // M11-06 (PADR-097 point 6): once a day, the operator alert for the decision-due list: a count only (the ids come
     // from `npm run ops:decision-due`). Nothing changes any tenant's state; suspension stays the operator command.
     const today = clock.now().toISOString().slice(0, 10);

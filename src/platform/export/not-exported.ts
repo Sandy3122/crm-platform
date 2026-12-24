@@ -185,6 +185,23 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     tables: ['platform.invoice', 'platform.referral_close', 'platform.referral_adjustment'],
   },
   {
+    // M16-02: new tables, and new columns in a table of format 4
+    since: 7,
+    code: 'lead_visits',
+    what: 'the website visit of each lead (pages, referring sites and URL values), its ad click ids and click time',
+    tables: ['inquiry.touch', 'inquiry.touch_value'],
+    columns: [
+      'inquiry.first_touch_identifier.gclid',
+      'inquiry.first_touch_identifier.gbraid',
+      'inquiry.first_touch_identifier.wbraid',
+      'inquiry.first_touch_identifier.fbclid',
+      'inquiry.first_touch_identifier.fbc',
+      'inquiry.first_touch_identifier.fbp',
+      'inquiry.first_touch_identifier.clicked_at',
+      'inquiry.first_touch_identifier.result_seed',
+    ],
+  },
+  {
     since: 8,
     code: 'automation_setups',
     what: 'which Setup of an automation each run belonged to, and which Setups after it had still to start',
