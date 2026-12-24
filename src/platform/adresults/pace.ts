@@ -1,0 +1,111 @@
+// The pace of sending ad results (M16-12a; plan sections 5.4 and 5.5): how long to wait after no answer, how to slow
+// down when the platform is busy, when a send without an answer may be repeated, and the per-business limits.
+// Pure functions of the times they are given: the sender passes the platform clock's `now` (PADR-051).
+//
+// The per-process limit of 240 a minute per platform is not here: it is wired with the sender (M16-12a part 2).
+
+import type { RepeatRule, SenderLimits } from './types.ts';
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+/** Per business and platform: at most 20 requests a minute, so one business cannot use up the shared quota. */
+export const PER_BUSINESS_PER_MINUTE = 20;
+/** Per business and platform: at most 10 requests in one run of the sender. */
+export const MAX_SENDS_PER_RUN = 10;
+/** Per worker process and platform, below Google's 300 a minute. */
+export const PER_PROCESS_PER_MINUTE = 240;
+/** At most this many rules per business and platform, against runaway creation. */
+export const MAX_RULES_PER_PLATFORM = 200;
+/** After this many `no_answer` in a row, only one probe at a time. */
+export const PROBE_AFTER_NO_ANSWERS = 5;
+/** A `within` repeat stops this long before the platform's window ends (Meta: 48 hours, so 47). */
+export const REPEAT_MARGIN_MS = HOUR;
+
+/** Waits after no answer: 1 min, 5 min, 30 min, 2 h, 5 h, 10 h, then every 12 h. */
+export const NO_ANSWER_WAITS_MS: readonly number[] = [
+  MINUTE,
+  5 * MINUTE,
+  30 * MINUTE,
+  2 * HOUR,
+  5 * HOUR,
+  10 * HOUR,
+];
+export const NO_ANSWER_LAST_WAIT_MS = 12 * HOUR;
+/** Each wait is moved up to this share earlier or later, so many rows do not come back at the same second. */
+export const WAIT_SPREAD = 0.2;
+
+/** Busy without Retry-After: 1 minute, doubling, at most 1 hour. */
+export const BUSY_FIRST_MS = MINUTE;
+export const BUSY_MAX_MS = HOUR;
+
+/** The earliest moment of the next request of this business and platform after one at `sentAt`. */
+export function nextSendAt(sentAt: Date, perMinute: number = PER_BUSINESS_PER_MINUTE): Date {
+  return new Date(sentAt.getTime() + Math.ceil(MINUTE / perMinute));
+}
+
+/**
+ * The wait after the `attempt`-th try had no answer (attempt 1 is the first try). `random` gives a number in [0, 1);
+ * tests pass a fixed one.
+ */
+export function noAnswerWaitMs(attempt: number, random: () => number = Math.random): number {
+  const i = Math.max(1, Math.floor(attempt)) - 1;
+  const base = NO_ANSWER_WAITS_MS[i] ?? NO_ANSWER_LAST_WAIT_MS;
+  const r = Math.min(Math.max(random(), 0), 1);
+  return Math.round(base * (1 - WAIT_SPREAD + 2 * WAIT_SPREAD * r));
+}
+
+/**
+ * How long to slow down after `busy`. Retry-After wins when the platform gave a time in the future; otherwise 1 minute
+ * after the first busy and twice the last slow-down after that, at most 1 hour.
+ */
+export function busySlowdown(o: { now: Date; retryAt: Date | null; lastSlowMs: number | null }): {
+  readonly slowUntil: Date;
+  readonly slowMs: number;
+} {
+  const now = o.now.getTime();
+  if (o.retryAt && o.retryAt.getTime() > now) {
+    const slowMs = o.retryAt.getTime() - now;
+    return { slowUntil: new Date(now + slowMs), slowMs };
+  }
+  const slowMs =
+    o.lastSlowMs === null ? BUSY_FIRST_MS : Math.min(Math.max(o.lastSlowMs, BUSY_FIRST_MS) * 2, BUSY_MAX_MS);
+  return { slowUntil: new Date(now + slowMs), slowMs };
+}
+
+/**
+ * After no answer: may the same event be sent again, or does the row end `unknown` (reason `no_answer`)?
+ * - `always`: again (the age check before each send ends it when it is too old);
+ * - `within`: again only while less than the window minus one hour passed since the first try (Meta: 47 hours);
+ * - `never`: `unknown` at once, never a second request.
+ */
+export function afterNoAnswer(o: {
+  repeat: RepeatRule;
+  firstAttemptAt: Date;
+  now: Date;
+}): 'again' | 'unknown' {
+  switch (o.repeat.kind) {
+    case 'always':
+      return 'again';
+    case 'within':
+      return o.now.getTime() - o.firstAttemptAt.getTime() < o.repeat.ms - REPEAT_MARGIN_MS
+        ? 'again'
+        : 'unknown';
+    case 'never':
+      return 'unknown';
+  }
+}
+
+/** Is the event (or the click it came from) too old for the platform at `now`? */
+export function isTooOld(o: {
+  limits: SenderLimits;
+  eventTime: Date;
+  clickTime?: Date | null;
+  now: Date;
+}): boolean {
+  const now = o.now.getTime();
+  if (now - o.eventTime.getTime() > o.limits.eventMaxAgeMs) return true;
+  if (o.limits.clickMaxAgeMs !== null && o.clickTime && now - o.clickTime.getTime() > o.limits.clickMaxAgeMs)
+    return true;
+  return false;
+}
