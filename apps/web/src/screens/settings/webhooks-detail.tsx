@@ -80,7 +80,7 @@ import {
   when,
 } from './webhooks-words';
 
-export const LIST_PATH = '/settings/developers/webhooks';
+export const LIST_PATH = '/developers/webhooks';
 
 export function EndpointView({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadingElement> }) {
   // true from the confirmation of a delete until it is refused or the page has left: the reads of this webhook stop,
