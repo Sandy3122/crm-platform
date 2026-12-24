@@ -102,6 +102,7 @@ const request = (
   tx,
   registry: runtime.registry,
   correlationId: uuidv7(),
+  channel: 'website',
   intake: {
     contact: { fullName: 'Synthetic Required Person', firstName: null, lastName: null, phone, email: null },
     identified: true,
