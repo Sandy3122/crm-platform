@@ -33,6 +33,7 @@ import {
   slotTakenAmong,
   startReminderRun,
 } from '../automation/reminders.ts';
+import { singleSetupSteps } from '../automation/setups.ts';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
@@ -881,7 +882,7 @@ export async function armBackfill(
       .select(['version', 'definition'])
       .where('id', '=', state.workflowId)
       .executeTakeFirstOrThrow();
-    const reminder = reminderShape((workflow.definition as { steps: Step[] }).steps).steps[0];
+    const reminder = reminderShape(singleSetupSteps<Step>(workflow.definition)).steps[0];
     if (!reminder) throw new Error('a system reminder without its wait');
     const found = await armable(c.tx, state.workflowId, rows);
     leftOut = found.leftOut;
