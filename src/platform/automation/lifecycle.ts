@@ -19,7 +19,7 @@ import {
   validateDefinition,
   WORKFLOW_TIMER_KIND,
 } from './engine.ts';
-import { assertNotOperator, assertPublisherMayPublish } from './publish-check.ts';
+import { assertNotOperator, assertPublisherMayPublish, assertTypedTextAllowed } from './publish-check.ts';
 import { endWaitingRuns } from './records.ts';
 import type { AutomationRegistry } from './registry.ts';
 import { assertDefinitionReadable, assertSetupsPublishable, stepCountOf } from './setups.ts';
@@ -81,6 +81,8 @@ export async function createDraft(
   // tenant data under RLS, but 000008's rule — step parameters are catalogue codes, never free text or
   // personal data — must hold for every definition this table stores, draft or published.
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
+  // M16-08b: a typed value only where it is allowed (ordinary text), already in a draft
+  await assertTypedTextAllowed(tx, input.definition, deps.automation);
   try {
     const now = clock.now();
     const r = await tx.db
@@ -122,6 +124,7 @@ export async function editDraft(
   await deps.access.require('workflows.manage');
   await assertNotSystem(tx, workflowId);
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
+  await assertTypedTextAllowed(tx, input.definition, deps.automation);
   const row = await tx.db
     .selectFrom('platform.workflow')
     .select('status')
