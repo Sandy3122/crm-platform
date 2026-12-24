@@ -116,4 +116,20 @@ export {
 } from './search-rebuild.ts';
 export { listLostReasons, listSources, listStages } from './settings.ts';
 // M16-02: the visit a Lead is created with
-export { VISIT_CLICK_IDS, type VisitClickId, type VisitInput, type VisitTouchInput } from './visit.ts';
+export {
+  ensureTrackingRows,
+  ensureTrackingSetup,
+  STANDARD_SOURCE_RULES,
+  STANDARD_TRACKING_NAMES,
+  TRACKING_SETUP_KIND,
+  type TrackingSetupActor,
+} from './tracking-setup.ts';
+export {
+  OTHER_CLICK_IDS,
+  type OtherClickId,
+  STANDARD_CLICK_NAMES,
+  VISIT_CLICK_IDS,
+  type VisitClickId,
+  type VisitInput,
+  type VisitTouchInput,
+} from './visit.ts';
