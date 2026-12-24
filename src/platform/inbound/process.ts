@@ -369,6 +369,8 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
               registry: registryOf(),
               intake: leadWiring.intake,
               correlationId: details.correlationId,
+              // M16-04: from the third attempt the lead is made without its visit
+              attempt: ctx.item.attempt,
             },
             entry,
           );

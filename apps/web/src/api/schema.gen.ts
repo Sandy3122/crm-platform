@@ -232,6 +232,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workflow-condition-fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The fields and facts a condition may name, for this viewer
+         * @description Needs `workflows.view`. Tenant data, never cached: for the record types the triggers are about, the facts the platform declares (for a lead: stage, lost reason, Location, assigned person, source, source type, new or existing customer, repeated lead) and the tenant's custom fields that are active, filterable or unique and of the normal class, each only when this viewer can read it. Sensitive and health fields are never listed; the conditions possible on them before stay possible. `operators` are the ones the field offers; `options_from` says where a choice's choices come from. `condition_limits` are the rules of a typed value.
+         */
+        get: operations["listWorkflowConditionFields"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workflows": {
         parameters: {
             query?: never;
@@ -247,7 +267,7 @@ export interface paths {
         put?: never;
         /**
          * Create a workflow as a draft
-         * @description Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never free text and never personal data. A name already used in the tenant is 400 (`errors[].code` `duplicate`). Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard message is named - and are refused with 400 `errors[].code` `name_reserved`.
+         * @description Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never free text and never personal data. The one exception is a value typed into a condition on ordinary text (up to 200 characters, a list up to 50): one that looks like an e-mail address or a phone number is 400 `value_personal`, one on a field that does not take it (missing, sensitive, health, not text) is 400 `value_not_allowed`. A name already used in the tenant is 400 (`errors[].code` `duplicate`). Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard message is named - and are refused with 400 `errors[].code` `name_reserved`.
          */
         post: operations["createWorkflowDraft"];
         delete?: never;
@@ -445,7 +465,7 @@ export interface paths {
         };
         /**
          * One run, with its step history
-         * @description Needs `workflows.view`. `steps` is one line per step and outcome, oldest first, ids and codes only. A run of another workflow answers 404.
+         * @description Needs `workflows.view`. `steps` is one line per step and outcome, oldest first, ids and codes only. A run of another workflow answers 404, and so does a run whose Setup holds a condition on a field or fact this viewer may not read.
          */
         get: operations["getWorkflowRun"];
         put?: never;
@@ -4206,7 +4226,7 @@ export interface paths {
         };
         /**
          * Workflow runs by workflow, version, state and origin
-         * @description Needs `reports.view` and `workflows.view`, both for the whole tenant (a workflow has no Location). `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Runs counted per UTC month of their start, by workflow and version, state, reason code, who started them (`origin`: `user`, `integration`, `automation`) and chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first month kept, and earlier months are pruned.
+         * @description Needs `reports.view` and `workflows.view`, both for the whole tenant (a workflow has no Location). `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Runs counted per UTC month of their start, by workflow and version, state, reason code, who started them (`origin`: `user`, `integration`, `automation`) and chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first month kept, and earlier months are pruned. Runs are counted per Setup: an automation with several Setups has one run for each Setup that started, so one event can count more than once.
          */
         get: operations["getWorkflowRunReport"];
         put?: never;
@@ -5280,7 +5300,7 @@ export interface paths {
         put?: never;
         /**
          * Send a website form entry (server-side client)
-         * @description Only a service client (bearer token) holding `forms.submit`; any other caller answers 403. The form is found by its key inside the token's tenant: another tenant's key, an unknown key and a disabled form answer the same 404. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. The same Idempotency-Key with another body answers 422 `idempotency_key_reused`. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an Inquiry (source `website`) asynchronously.
+         * @description Only a service client (bearer token) holding `forms.submit`; any other caller answers 403. The form is found by its key inside the token's tenant: another tenant's key, an unknown key and a disabled form answer the same 404. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. The same Idempotency-Key with another body answers 422 `idempotency_key_reused`. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an Inquiry (source `website`) asynchronously. An optional `visit` (what the tracking script's `getVisit()` gave the page) is an extra: a broken or too large visit is left out, never a 400, and the body may be 16 KiB larger for it (without the visit it keeps its 48 KiB). Only the URL names and click ids the business keeps are stored with the lead; an answer named like a click id (for example a hidden `gclid` field) goes into the visit, and stays among the answers only when the business has mapped that field.
          */
         post: operations["submitForm"];
         delete?: never;
@@ -5303,7 +5323,7 @@ export interface paths {
         put?: never;
         /**
          * Send a hosted form entry from a clinic's own page (public, no token)
-         * @description Called by the embed snippet in the visitor's browser; no token and no session. The key and the page's `Origin` are the only credentials, and the tenant comes from the key's form. An unknown key, a disabled form, a key that matches forms in more than one tenant, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`, on 202, 400 and 429 alike. Limits: per source address before the key is read, then the form's own per-form and per-source limits (429 with Retry-After; nothing stored). The body is capped at 64 KiB. A filled honeypot (`website`) or a fill time under 3 seconds is accepted and dropped: it answers exactly like an accepted submission. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an Inquiry (source `website`) asynchronously.
+         * @description Called by the embed snippet in the visitor's browser; no token and no session. The key and the page's `Origin` are the only credentials, and the tenant comes from the key's form. An unknown key, a disabled form, a key that matches forms in more than one tenant, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`, on 202, 400 and 429 alike. Limits: per source address before the key is read, then the form's own per-form and per-source limits (429 with Retry-After; nothing stored). The body is capped at 64 KiB. A filled honeypot (`website`) or a fill time under 3 seconds is accepted and dropped: it answers exactly like an accepted submission. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an Inquiry (source `website`) asynchronously. An optional `visit` (the tracking script's record) is an extra: a broken or too large visit is left out, never a 400, and the body may be 16 KiB larger for it (without the visit it keeps its 64 KiB).
          */
         post: operations["submitPublicForm"];
         delete?: never;
@@ -5312,6 +5332,29 @@ export interface paths {
          * @description Answers 204 with `Access-Control-Allow-Origin` equal to the origin, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type` and `Vary: Origin` only for an active form whose allowed origins include the `Origin`; anything else answers the same 404 as an unknown key, with no CORS headers.
          */
         options: operations["preflightPublicForm"];
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/websites/{key}/tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The website's public key (from the code for every page of the website). */
+                key: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The tracking script's settings for a website (public, no token)
+         * @description Called by the tracking script in the visitor's browser; no token, no session and no cookie. The key and the page's `Origin` are the only credentials, and the business comes from the key's website. An unknown key, a paused website, another business's key, a key held by more than one business, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`. The answer may be kept by the browser for 10 minutes (`Cache-Control: private, max-age=600`). Limits: per source address before the key is read, then per website and per source and website (429 with Retry-After). The request carries nothing about the visitor, and nothing about one is stored.
+         */
+        get: operations["getWebsiteTracking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
         head?: never;
         patch?: never;
         trace?: never;
@@ -8454,7 +8497,7 @@ export interface components {
             /** @description How many runs this call armed; 0 when it had already run. */
             armed?: number;
         };
-        /** @description The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a wait, a wait on an anchor, or a condition. No free text and no personal data ever enters a definition. */
+        /** @description The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a wait, a wait on an anchor, or a condition. No personal data ever enters a definition. The only text a person types is the value of a condition on an ordinary text field or fact (1 to 200 characters, never an e-mail address or a phone number look-alike; a list holds 1 to 50); sensitive and health fields never take one. */
         WorkflowDefinition: {
             steps: {
                 [key: string]: unknown;
@@ -8582,6 +8625,25 @@ export interface components {
         WorkflowRunPage: {
             data: components["schemas"]["WorkflowRun"][];
             next_cursor: string | null;
+            /** @description Present and true when runs of this automation were left out because their Setup holds a condition on a field or fact this viewer may not read. A yes only, never a number; such a run's own read answers 404. */
+            some_hidden?: boolean;
+        };
+        WorkflowConditionFields: {
+            condition_fields: {
+                /** @description What a condition names - `field` for a custom field (`<entity>.cf_<32 hex>`), `fact` otherwise. */
+                id: string;
+                entity_type: string;
+                /** @enum {string} */
+                type: "text" | "number" | "boolean" | "date" | "datetime" | "choice" | "reference";
+                label: string;
+                operators: ("eq" | "neq" | "gte" | "lte" | "gt" | "lt" | "contains" | "not_contains" | "in" | "not_in" | "is_set" | "is_empty")[];
+                /** @description For a choice, where its choices come from: a list (`field_definition`, `inquiry_stages`, `inquiry_lost_reasons`, `inquiry_sources`, `locations`, `memberships`) or a fixed set of codes (`source_categories`, `customer_kinds`). Null otherwise. */
+                options_from: string | null;
+            }[];
+            condition_limits: {
+                value_max_length: number;
+                values_max: number;
+            };
         };
         WorkflowCatalogue: {
             triggers: {
@@ -8785,6 +8847,7 @@ export interface components {
             consents?: {
                 [key: string]: boolean;
             };
+            visit?: components["schemas"]["FormVisit"];
         };
         PublicFormSubmission: {
             /** @description The page's own id for this entry. */
@@ -8801,6 +8864,41 @@ export interface components {
             consents?: {
                 [key: string]: boolean;
             };
+            visit?: components["schemas"]["FormVisit"];
+        };
+        /** @description One visit of the website. Addresses are kept without query, fragment, user and password. */
+        FormVisitTouch: {
+            /** Format: date-time */
+            at?: string;
+            page?: string;
+            referrer?: string;
+            /** @description URL value name (lower case) to its value; at most 50, 500 characters each. */
+            values?: {
+                [key: string]: string;
+            };
+        };
+        /** @description Optional. The visit that led to the form, as the tracking script's `getVisit()` gives it. An extra: what breaks a rule is left out, never refused, and a visit over 8 KiB is left out whole. Only the names the business keeps are stored with the lead. Public input that anybody can invent: it may change a marketing label, never access. */
+        FormVisit: {
+            visitor_id?: string;
+            first?: components["schemas"]["FormVisitTouch"];
+            latest?: components["schemas"]["FormVisitTouch"];
+            /** @description Click id name to its value, exactly as it came; at most 20. */
+            click_ids?: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            clicked_at?: string;
+        };
+        WebsiteTracking: {
+            /**
+             * @description `wait`: the script stores nothing before the page says the visitor consented.
+             * @enum {string}
+             */
+            consent: "immediate" | "wait";
+            /** @description The URL value names the business keeps. */
+            values: string[];
+            /** @description The click id names the business keeps. */
+            clicks: string[];
         };
         PublicFormAccepted: {
             /** @enum {string} */
@@ -9281,6 +9379,33 @@ export interface operations {
                     "application/json": components["schemas"]["WorkflowCatalogue"];
                 };
             };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listWorkflowConditionFields: {
+        parameters: {
+            query?: {
+                entity_type?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The condition fields */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowConditionFields"];
+                };
+            };
+            400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
@@ -19920,6 +20045,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getWebsiteTracking: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The page's origin; must equal one of the website's allowed origins exactly. */
+                Origin: string;
+            };
+            path: {
+                /** @description The website's public key (from the code for every page of the website). */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The names to keep and whether to wait for the visitor's consent. */
+            200: {
+                headers: {
+                    "Access-Control-Allow-Origin"?: string;
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebsiteTracking"];
+                };
             };
             404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];

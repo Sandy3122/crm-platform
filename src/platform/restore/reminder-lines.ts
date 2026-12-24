@@ -60,6 +60,18 @@ export function reminderLines(r: SetUpRemindersReport, now: Date): string[] {
   );
   for (const [k, n] of [...reasons].sort()) out.push(`  ${k}: ${n}`);
   if (r.ended > 0) out.push(`waiting reminders ended, because their visit is judged anew: ${r.ended}`);
+  if (r.goesOn.length > 0) {
+    out.push(
+      `GOES ON: ${r.goesOn.length} later Setup(s) of those automations are not reminders and still run (for example a task after the visit). Booking id, automation, Setup:`,
+    );
+    for (const g of r.goesOn) out.push(`  ${g.bookingId}  ${g.workflowId}  ${g.setupId}`);
+  }
+  if (r.notStarted.length > 0) {
+    out.push(
+      `NOT STARTED: ${r.notStarted.length} Setup(s) of these automations are not reminders, had not started for the visit and will NOT start (for example a review request after the visit). Do it by hand if it is still wanted. Booking id, automation, Setup:`,
+    );
+    for (const g of r.notStarted) out.push(`  ${g.bookingId}  ${g.workflowId}  ${g.setupId}`);
+  }
   if (r.optOuts.copied > 0) out.push(`opt-outs (STOP) of the old clinic taken over: ${r.optOuts.copied}`);
   if (r.optOuts.unmatched.length > 0) {
     out.push(

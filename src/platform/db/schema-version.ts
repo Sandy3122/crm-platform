@@ -75,9 +75,10 @@
 // platform.workflow_run.setup_id, next_setup_id and setup_checked_at on every run, which schema 83 does not have (42703 on 83).
 // M16-03a: both move to 85. The hourly sweep arms the tracking set-up (inquiry.url_value) and deletes from
 // inquiry.touch_click_id, which schema 84 does not have, so it would fail (42P01) on 84.
-// M16-09: both move to 89 (000089 sits on top of 000086 to 000088). Every stage list and stage write reads or writes
-// inquiry.stage.counts_as_qualified and the campaign report reads platform.rv_inquiry_qualified, which schema 88 does not have,
-// so the stage settings and the report would fail (42703, 42P01) on 88.
+// M16-05a: both move to 86. The export reads inbound.lead_source and the lead_source_id of the field maps and unmapped answers,
+// which schema 85 does not have, so every export would fail (42P01) on 85.
+// M16-09: both move to 89. Every write of a stage uses inquiry.stage.counts_as_qualified and the campaign report reads
+// platform.rv_inquiry_qualified, which schema 88 does not have, so both would fail (42703, 42P01) on 88.
 export const SUPPORTED_SCHEMA = { min: 89, latest: 89 } as const;
 
 export function schemaInRange(version: number | null): boolean {

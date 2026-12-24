@@ -1204,8 +1204,10 @@ export interface WebhookSubscriptionTable {
 export interface WebhookKeyTable {
   tenant_id: TenantId;
   id: string;
-  /** null: reserved, its endpoint is not saved yet */
+  /** null: reserved (its owner is not saved yet), or the key of a lead source */
   endpoint_id: string | null;
+  /** M16-05a: the lead source that proves its deliveries with this key; at most one of endpoint_id and lead_source_id */
+  lead_source_id: string | null;
   signature_scheme: ColumnType<'v2a' | 'v1', 'v2a' | 'v1', never>;
   secret_ref: ColumnType<string, string, never>;
   public_key: ColumnType<string | null, string | null, never>;
@@ -1452,14 +1454,21 @@ export interface ParkedNotificationTable {
 export interface InboxTable {
   tenant_id: TenantId;
   id: Generated<string>;
-  /** Exactly one of route_id and hosted_form_id is set. */
+  /** Exactly one of route_id, hosted_form_id and lead_source_id is set. */
   route_id: string | null;
   hosted_form_id: string | null;
-  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form';
+  /** M16-05a: the lead source of an incoming webhook (system `lead_webhook`) */
+  lead_source_id: Generated<string | null>;
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form' | 'lead_webhook';
   vendor_event_id: string;
   event_type: string;
-  /** M5-06: what a processed lead made (`created`, `erased`); null for other entries */
-  lead_outcome: Generated<'created' | 'erased' | null>;
+  /**
+   * M5-06: what a processed lead made (`created`, `erased`), or `dismissed` by staff (M16-05); null for other entries. A
+   * `lead_webhook` entry is never processed without one (CHECK).
+   */
+  lead_outcome: Generated<'created' | 'erased' | 'dismissed' | null>;
+  /** M16-05a: SHA-256 of a webhook delivery's body, for the duplicate rule; cleared after 24 hours */
+  body_hash: Generated<Buffer | null>;
   payload: Generated<unknown>;
   received_at: Generated<Date>;
   processed: Generated<boolean>;
@@ -1552,12 +1561,13 @@ export interface WhatsAppConsentTable {
 export interface FormFieldMapTable {
   tenant_id: TenantId;
   id: Generated<string>;
-  /** exactly one of route_id (a Meta Page) and hosted_form_id */
+  /** exactly one of route_id (a Meta Page), hosted_form_id and lead_source_id (M16-05a; then form_id is its id) */
   route_id: string | null;
   hosted_form_id: string | null;
+  lead_source_id: Generated<string | null>;
   form_id: string;
   field_key: string;
-  kind: 'contact' | 'inquiry_field' | 'location' | 'ignore' | 'consent';
+  kind: 'contact' | 'inquiry_field' | 'location' | 'ignore' | 'consent' | 'visit';
   /** the kind's details (checked by src/platform/inbound/form-map-store.ts) */
   target: unknown;
   created_at: Generated<Date>;
@@ -1568,7 +1578,11 @@ export interface FormFieldMapTable {
 export interface HostedSubmissionTable {
   tenant_id: TenantId;
   inbox_id: string;
+  /** a website form's answers; null for a webhook delivery (M16-05a), which has `raw_body` */
   answers: unknown;
+  /** M16-05a: the exact bytes of a webhook delivery, at most 64 KiB, and the content type it came with */
+  raw_body: Generated<Buffer | null>;
+  content_type: Generated<string | null>;
   created_at: Generated<Date>;
 }
 
@@ -1591,6 +1605,8 @@ export interface UnmappedAnswerTable {
   id: Generated<string>;
   route_id: string | null;
   hosted_form_id: string | null;
+  /** M16-05a: the lead source; then form_id is its id */
+  lead_source_id: Generated<string | null>;
   form_id: string;
   field_key: string;
   reason:
@@ -1821,6 +1837,42 @@ export interface InboundWebsiteTable {
   created_at: ColumnType<Date, Date, never>;
   updated_at: Date;
 }
+
+// M16-05a: a business's incoming webhook; the router reads four columns of it by the public id
+export interface LeadSourceTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  name: string;
+  public_id: ColumnType<string, string, never>;
+  location_id: string;
+  source_category: Generated<LeadSourceCategory>;
+  status: Generated<LeadSourceStatus>;
+  id_path: string | null;
+  /** never exported or shown; set by the database */
+  id_salt: ColumnType<Buffer, never, never>;
+  rate_limit_per_minute: Generated<number>;
+  test_fields: unknown | null;
+  test_values: unknown | null;
+  test_at: Date | null;
+  tests_received: Generated<number>;
+  last_received_at: Date | null;
+  last_refused_at: Date | null;
+  last_refused_code: string | null;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | undefined, never>;
+  updated_at: Generated<Date>;
+}
+export type LeadSourceStatus = 'testing' | 'active' | 'paused' | 'removed';
+export type LeadSourceCategory =
+  | 'meta_ads'
+  | 'whatsapp_ad'
+  | 'google_ads'
+  | 'website'
+  | 'referral'
+  | 'walk_in'
+  | 'phone'
+  | 'organic_social'
+  | 'other';
 
 export interface HostedFormTable {
   tenant_id: TenantId;
@@ -2483,6 +2535,7 @@ export interface DB {
   'inbound.contact_time_preference': ContactTimePreferenceTable;
   'inbound.hosted_form': HostedFormTable;
   'inbound.website': InboundWebsiteTable;
+  'inbound.lead_source': LeadSourceTable;
   'inbound.form_field_map': FormFieldMapTable;
   'inbound.unmapped_answer': UnmappedAnswerTable;
   'inbound.form_question': FormQuestionTable;
