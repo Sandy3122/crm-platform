@@ -134,6 +134,7 @@ function ctxFor(
       await deliver();
     },
     stillClaimedIn: async () => true,
+    claimSeenIn: async () => true,
     stopping: new AbortController().signal,
     heartbeat: async () => true,
   };
@@ -419,7 +420,7 @@ describe('low items', () => {
         await reconnectMetaPage(rig.deps, A.tenantId, view.id, newer.ref);
       }),
     ).handler;
-    await handler({ ...ctxFor(A, id, 1), stillClaimedIn: async () => mine });
+    await handler({ ...ctxFor(A, id, 1), stillClaimedIn: async () => mine, claimSeenIn: async () => mine });
     expect((await connection(A, view.id)).secret_ref).toBe(newer.ref);
     expect(await alive(newer.ref)).toBe(true);
     expect(await alive(next.ref)).toBe(true); // the worker that has the request now decides about it

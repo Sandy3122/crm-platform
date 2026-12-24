@@ -82,6 +82,11 @@ export interface WorkContext {
    * last-attempt effect cannot race the pool recording another outcome; false if the claim was lost.
    */
   stillClaimedIn(tx: TenantTx): Promise<boolean>;
+  /**
+   * The same question without the lock, so for a role that may read a claim but not lock it (`crm_connector`, M12-06d). A true
+   * answer can be old a moment later: ask `stillClaimedIn` again before anything that cannot be undone.
+   */
+  claimSeenIn(tx: TenantTx): Promise<boolean>;
   /** Extend the lease for long work; false if the claim was lost. */
   heartbeat(): Promise<boolean>;
 }

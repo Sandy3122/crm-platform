@@ -263,6 +263,7 @@ describe('the code, with connection rows forced in as if the database had not re
       ...ctx(sandbox, inTenant),
       item: claimed as NonNullable<typeof claimed>,
       stillClaimedIn: async () => true,
+      claimSeenIn: async () => true,
       details: async () => ({
         refType: 'message_attempt',
         refId: attempt,

@@ -94,6 +94,7 @@ function ctx(tenant: Tenant, requestId: string, attempt: number, itemId: string 
       await deliver();
     },
     stillClaimedIn: async () => true,
+    claimSeenIn: async () => true,
     heartbeat: async () => true,
   };
 }
