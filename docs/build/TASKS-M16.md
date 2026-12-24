@@ -355,13 +355,16 @@ Isolation cases: another tenant's website, value or field answers 404, and its o
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-03b URL values: routes, new values and older leads
-Status: todo · Depends on: M16-03a · Migration: no · Decisions: PADR-034, 038, 052, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the settings routes and the visit of a lead, on branch `m16-03b1-tracking-routes`) · Depends on: M16-03a · Migration: no · Decisions: PADR-034, 038, 052, 101
 Steps: (1) routes with permission `tracking.manage`; (2) the list of values without a mapping is read from the leads at that moment, never copied; (3) "fill older leads": preview, then only empty fields, origin `parameter_change`, then
 the affected reports are rebuilt.
 - [ ] Erasing the only lead with a value removes the value from the list.
 - [ ] Filling older leads changes only empty fields and starts no automation, and the report agrees afterwards.
-- [ ] A name reserved for a click id cannot be added as an ordinary value.
-- [ ] No API answer shows a click id, ours or another platform's; a mapping to a field the caller may not see is left out of the list.
+- [x] A name reserved for a click id cannot be added as an ordinary value.
+- [x] No API answer shows a click id, ours or another platform's; a mapping to a field the caller may not see is left out of the list.
+Two parts, each its own pull request: (1) the settings routes under `/v1/tracking` and `GET /v1/inquiries/{id}/visit`; (2) the values without a mapping and "fill older leads".
+Part 1 built 2026-12-24 (tests: `test/tracking-routes.test.ts`, `test/inquiry-visit-route.test.ts`). A mapping is hidden only when its field carries a right the person lacks; one whose field or option is archived stays in the list with a warning and can be deleted. The visit of a lead leaves out a value
+that is mapped to a field the reader may not see, and does not say so. Opening the settings writes the starting rules only in normal operation, never in maintenance. **No role has `tracking.manage` before M16-07, so no business can open these settings yet.**
 Isolation cases: every route with another tenant's id answers 404.
 Reviewers: isolation-auditor.
 
