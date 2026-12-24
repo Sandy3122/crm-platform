@@ -388,7 +388,7 @@ Isolation cases: a website key of another tenant, a wrong origin and a disabled 
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-05 Incoming webhook for any website or tool
-Status: todo · Depends on: M16-03a · Migration: **yes** · Decisions: PADR-037, 041, 045, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 of 3, the storage, on branch `m16-05a-lead-source-storage`) · Depends on: M16-03a · Migration: **yes** · Decisions: PADR-037, 041, 045, 101
 Steps: (1) a lead source with a public id in the address and a secret in the secret store; (2) `POST /v1/public/lead-sources/{id}`: JSON or form data, at most 64 KiB, limits per source
 and address; (3) proof of the sender: an HMAC signature, or the secret in a header for simple tools; never the secret in the address; (4) the body goes to the
 existing inbox and is answered 202 at once; (5) fields are mapped by path, UTM values included, through the same mapper as the forms; (6) duplicates by a
@@ -399,9 +399,17 @@ chosen id field, else by a hash of the body within 24 hours; (7) test mode: the 
 - [ ] A wrong secret, an unknown source and a paused source are refused and store nothing.
 - [ ] A lead that cannot be read or has no phone and no e-mail is listed for staff, never lost silently.
 - [ ] A new secret works at once and the old one for 24 hours more.
-- [ ] Restore and move bring the source back paused, without its secret.
+- [x] Restore and move bring the source back paused, without its secret.
 Isolation cases: a source of another tenant; a mapping to another tenant's Location or field.
 Reviewers: migration-reviewer, isolation-auditor.
+Three parts, each its own pull request: (05a) the storage, export, restore and deletion; (05b) the public route and the processing; (05c) the settings routes.
+Part 05a built 2026-12-24 (migrations 000086, 000087, 000088; export format 10; tests: `test/lead-source-rules.test.ts`, `lead-source-keys.test.ts`, `lead-source-life-cycle.test.ts`, `proofs/a1-m16-lead-source.test.ts`). Nothing receives a delivery yet. For a later release with much data: a foreign key on `unmapped_answer` was checked at once.
+Note for part 05b (migration review of 000086): a content type with a TAB or another control character must be cleaned before the insert into `inbound.hosted_submission`, else the delivery fails with 23514 (check `hosted_submission_content_type`).
+Conditions from the privacy review of part 05a (2026-12-24):
+- [ ] 05b: nothing writes `test_values` before the work kind that deletes them after 24 hours exists; erasing a person clears the test values of every lead source of the business in the same transaction (the values name no Contact).
+- [ ] 05b: a test's field names that look like an e-mail address or a phone number are not kept in `test_fields`.
+- [ ] 05b: the router finds a source with `theOneThatTakesEntries`; a copy held by a business outside the move is answered as unknown (test).
+- [ ] 05c: the route binds only a key it made itself in the same request, never a key id from the body.
 
 ## M16-06 WhatsApp: join the click to the lead
 Status: todo · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
