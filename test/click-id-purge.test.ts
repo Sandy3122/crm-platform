@@ -19,6 +19,7 @@ import {
   hasLeadOfMetaLead,
   type InquiryCtx,
 } from '../src/modules/inquiry/index.ts';
+import { OTHER_CLICK_IDS, STANDARD_URL_VALUES } from '../src/modules/inquiry/visit.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -376,5 +377,177 @@ describe('a business that moved out', () => {
     expect(await items(a.tenantId)).toBe(0);
     await drain();
     expect(await intact(inA.id)).toBe(true);
+  });
+});
+
+// M16-03a: the click ids of the eleven other platforms (msclkid, ttclid, ...) are kept in inquiry.touch_click_id with their click time and
+// deleted 90 days after the click, as the seven of M16-02 are. One list of the eleven names for the code and for both database checks.
+describe('the click ids of other platforms', () => {
+  const OTHER = 'inquiry.touch_click_id';
+  /** a lead whose visit carries a kept `msclkid` (and a UTM value), clicked `ageMs` ago; `google` adds a gclid too */
+  async function plantOther(tn: Tenant, ageMs: number, o: { google?: boolean; name?: string } = {}) {
+    const n = ++seq;
+    const name = o.name ?? 'msclkid';
+    return t.db.withTenant(tn.tenantId, async (tx) => {
+      const p = await createContact(ctx(tx) as ContactCtx, {
+        name: `Other Click ${n}`,
+        locationId: tn.locationIds[0] as string,
+      });
+      const i = await createInquiry(ctx(tx), {
+        contactId: p.id,
+        locationId: tn.locationIds[0] as string,
+        visit: {
+          visitorId: `v_other_${n}`,
+          first: {
+            at: clock.now(),
+            page: 'https://shop.example.com/other',
+            values: { utm_source: 'bing', [name]: `OtherClick${n}` },
+          },
+          keep: new Set([...STANDARD_URL_VALUES, ...OTHER_CLICK_IDS]),
+          ...(o.google ? { clickIds: { gclid: `GclidOther${n}` } } : {}),
+          clickedAt: new Date(clock.now().getTime() - ageMs),
+        },
+      } as never);
+      return { id: i.id, value: `OtherClick${n}` };
+    });
+  }
+  const others = async (id: string) =>
+    (await pg.query(`select name, value, clicked_at from ${OTHER} where inquiry_id = $1 order by name`, [id]))
+      .rows as {
+      name: string;
+      value: string;
+      clicked_at: Date;
+    }[];
+  const utm = async (id: string) =>
+    (
+      await pg.query(`select value from inquiry.touch_value where inquiry_id = $1 and name = 'utm_source'`, [
+        id,
+      ])
+    ).rows;
+  const left = async (tenantId: string) =>
+    (await pg.query(`select count(*)::int as n from ${OTHER} where tenant_id = $1`, [tenantId])).rows[0]
+      .n as number;
+
+  it('a click id of another platform goes at exactly 90 days from its click, a millisecond short stays, and the UTM values of the visit stay', async () => {
+    const a = await tenant('other ids');
+    const old = await plantOther(a, 91 * DAY);
+    const edge = await plantOther(a, 90 * DAY);
+    const nearly = await plantOther(a, 90 * DAY - 1);
+    const young = await plantOther(a, 10 * DAY);
+    for (const x of [old, edge, nearly, young]) {
+      expect(await others(x.id), `planted ${x.id}`).toHaveLength(1); // the control: it is there before the run
+      expect((await others(x.id))[0]?.name).toBe('msclkid');
+    }
+    // no google click id on any of these leads: the run must still be armed, because of the other platform's id alone
+    expect(await arm(a.tenantId)).toBe(true);
+    await drain();
+    expect([await others(old.id), await others(edge.id)]).toEqual([[], []]);
+    expect([(await others(nearly.id)).length, (await others(young.id)).length]).toEqual([1, 1]);
+    expect((await others(nearly.id))[0]?.value).toBe(nearly.value);
+    for (const x of [old, edge, nearly, young])
+      expect(await utm(x.id), `UTM value of ${x.id}`).toEqual([{ value: 'bing' }]);
+    // the visit itself stays, as for the seven
+    for (const x of [old, edge]) expect(await touchRows(x.id)).toBeGreaterThanOrEqual(1);
+  });
+
+  it('every one of the eleven names is deleted, each at its own click time; a Google lead with an old msclkid loses both kinds in one run', async () => {
+    const a = await tenant('all eleven');
+    const planted = [];
+    for (const name of OTHER_CLICK_IDS) planted.push(await plantOther(a, 100 * DAY, { name }));
+    const both = await plantOther(a, 100 * DAY, { google: true });
+    expect(await left(a.tenantId)).toBe(OTHER_CLICK_IDS.length + 1);
+    await arm(a.tenantId);
+    await drain();
+    expect(await left(a.tenantId)).toBe(0);
+    expect(await cleared(both.id)).toBe(true);
+  });
+
+  it('works in batches with the other kinds, and a full batch comes back in minutes', async () => {
+    const a = await tenant('other batches');
+    const lead = await plantOther(a, 1 * DAY);
+    await pg.query('set session_replication_role = replica'); // the leads behind the rows are not what is tested here
+    await pg.query(
+      `insert into ${OTHER} (tenant_id, inquiry_id, name, value, clicked_at)
+       select $1, gen_random_uuid(), 'ttclid', 'bulk-' || g, $2 from generate_series(1, $3::int) g`,
+      [a.tenantId, new Date(clock.now().getTime() - 100 * DAY), CLICK_ID_PURGE_BATCH + 3],
+    );
+    await pg.query('set session_replication_role = default');
+    await arm(a.tenantId);
+    await drain();
+    expect(await left(a.tenantId)).toBe(3 + 1); // a full batch went; 3 old ones and the young one are left
+    clock.advance(CLICK_ID_PURGE_SOON_MS + 1000);
+    await drain();
+    expect(await left(a.tenantId)).toBe(1);
+    expect((await others(lead.id))[0]?.name).toBe('msclkid');
+  });
+
+  it("one business's run leaves another business's old ones alone", async () => {
+    const a = await tenant('other mine');
+    const b = await tenant('other theirs');
+    const mine = await plantOther(a, 100 * DAY);
+    const theirs = await plantOther(b, 100 * DAY);
+    await arm(a.tenantId);
+    await drain();
+    expect(await others(mine.id)).toEqual([]);
+    expect(await others(theirs.id), 'B was not armed: its id is still there').toHaveLength(1);
+    await arm(b.tenantId);
+    await drain();
+    expect(await others(theirs.id)).toEqual([]);
+  });
+
+  it('is cleared for a business that moved out, and not for an ordinary one held in maintenance', async () => {
+    const moved = await tenant('other moved');
+    const held = await tenant('other held');
+    const inMoved = await plantOther(moved, 100 * DAY);
+    const inHeld = await plantOther(held, 100 * DAY);
+    await arm(moved.tenantId);
+    await arm(held.tenantId);
+    const MAINT = "mode = 'maintenance', maintenance_since = now()";
+    await pg.query(`update platform.tenant set ${MAINT}, moved_out_at = now(), moved_to = $2 where id = $1`, [
+      moved.tenantId,
+      uuidv7(),
+    ]);
+    await pg.query(`update platform.tenant set ${MAINT} where id = $1`, [held.tenantId]);
+    await arm(moved.tenantId);
+    await drain();
+    expect(await others(inMoved.id)).toEqual([]);
+    expect(await others(inHeld.id)).toHaveLength(1);
+  });
+
+  it('one list of the eleven names: the code, the touch_click_id check and the touch_value check all hold exactly it', async () => {
+    expect([...OTHER_CLICK_IDS].sort()).toEqual(
+      [
+        'msclkid',
+        'ttclid',
+        'twclid',
+        'li_fat_id',
+        'dclid',
+        'yclid',
+        'srsltid',
+        'epik',
+        'sccid',
+        'irclickid',
+        'rdt_cid',
+      ].sort(),
+    );
+    const namesIn = async (table: string, constraint?: string) => {
+      const defs = (
+        await pg.query(
+          `select conname, pg_get_constraintdef(oid) as def from pg_constraint
+            where conrelid = $1::regclass and contype = 'c' and ($2::text is null or conname = $2)`,
+          [table, constraint ?? null],
+        )
+      ).rows as { conname: string; def: string }[];
+      const holding = defs.filter((d) => d.def.includes('msclkid'));
+      expect(holding, `${table}: exactly one check holds the list`).toHaveLength(1);
+      return [...(holding[0]?.def.matchAll(/'([a-z_]+)'::text/g) ?? [])].map((m) => m[1] as string).sort();
+    };
+    expect(await namesIn(OTHER)).toEqual([...OTHER_CLICK_IDS].sort());
+    expect(await namesIn('inquiry.touch_value', 'touch_value_no_other_click_id')).toEqual(
+      [...OTHER_CLICK_IDS].sort(),
+    );
+    // none of the four standard click names or the seven of M16-02 is in the list: they have their own place
+    for (const n of ['gclid', 'gbraid', 'wbraid', 'fbclid', 'fbc', 'fbp', 'ctwa_clid'])
+      expect(OTHER_CLICK_IDS).not.toContain(n);
   });
 });
