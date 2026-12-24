@@ -74,7 +74,7 @@ test.describe('usage and plan', () => {
     await expect(page.locator('[data-limit="ui_per_minute"]')).toHaveCount(0);
 
     await expect(page.locator('[data-category="transactional"]')).toContainText('412');
-    await expect(page.getByRole('link', { name: 'Open automations' })).toHaveAttribute('href', '/settings/automations/workflows');
+    await expect(page.getByRole('link', { name: 'Open automations' })).toHaveAttribute('href', '/automations/workflows');
   });
 
   test('a failed read says so and offers a retry that loads the page', async ({ page }) => {
