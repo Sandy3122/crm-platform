@@ -63,7 +63,7 @@ The first free migration number is 000086.
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
 | M16-07 | Screens for tracking and webhooks | To do |
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
-| M16-08a2 | The engine runs the Setups of an automation in order, each once | Part 1 of 3 (the engine) done 2026-12-24; part 2 (reminders, reports) and part 3 (publishing) to do |
+| M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing) comes with M16-08d |
 | M16-08b to 08e | The automation builder: conditions on every ordinary field, actions that change the lead, the new screen, try it | To do |
 | M16-09 | Campaign report | To do |
 | M16-10 | Exit of Part A | To do |
