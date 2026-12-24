@@ -130,8 +130,11 @@ export type MembershipRemovedNotice = (
 /** What `inbound.bookingReply` holds: the parts of the reply rule that come from outside the platform. */
 export type BookingReplyWiring = Omit<BookingReplyDeps, 'clock' | 'registry' | 'bus'>;
 
-/** Registers every platform work kind. Feature modules add theirs here when they arrive. */
-export function buildRuntime(clock: Clock): Runtime {
+/**
+ * Registers every platform work kind. Feature modules add theirs here when they arrive. `log`: the workflow engine's
+ * log lines (an operator tool passes its own, src/app/tool-runtime.ts).
+ */
+export function buildRuntime(clock: Clock, log?: BoundLogger): Runtime {
   const registry = new WorkRegistry();
   const bus = new EventBus(registry, clock);
   registry.register(idempotencyExpireKind(clock, () => registry));
@@ -176,6 +179,7 @@ export function buildRuntime(clock: Clock): Runtime {
     registry,
     bus,
     automation,
+    ...(log ? { log } : {}),
     // the tenant's plan from platform.tenant_plan (PADR-097, M11-02), read inside the run's own transaction
     planFor: limitsIn,
     notify: async (tx, notice) => {
