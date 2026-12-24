@@ -856,8 +856,10 @@ proof A5. On 1f5de45f 13 of 13 deliberate breaks of the code were caught; one of
 round: 30 files green on 4753f32f and 150577fb (`retention`, `unite-sync`, `unite-poll`, `lead-processing`, `form-submissions-api`, `erasure-raw-messages`, `move-erasures`, eight `restore*` files, the inbox and
 move commands), and 22 of 22 breaks caught. The new no-key tests and the test of a visit of two people failed on the code before them. With M12-02d (a trial merge, same code): `move-erasures` 15, `freeze-lock` 13.
 Last round, 2026-12-24, on 6940a466 (with #289 and #290 in it): 41 files, 607 tests, all green: every `restore*`, `erasure*`, `offboarding*` and move file, `export`, `moved-out`, `retention`, `freeze-lock`, `lifecycle`,
-`unite-sync`, `leadads-sweep`, the contact files and the operator commands. The three tests of the deletion job in 9ba5efb0 failed on the code before it; the tests of a job in a worker's hands and of a dead job (df151f0f) cover code that existed already, so they were never red on an older version. Not in this round: proof A5 and the whole suite (they come with the full run), and
-`unite-poll`, `lead-processing`, `form-submissions-api` and the hosted-form files, last green on 0c758bc4.
+`unite-sync`, `leadads-sweep`, the contact files and the operator commands. The three tests of the deletion job in 9ba5efb0 failed on the code before it; the tests of a job in a worker's hands and of a dead job (df151f0f) cover code that existed already, so they were never red on an older version. Not in this round: proof A5, the whole suite,
+`unite-poll`, `lead-processing`, `form-submissions-api` and the hosted-form files.
+An early full run on the Mac by the coordinator, on 15cc8a9b (with #291 in it): 7,011 of 7,011 tests, every gate, A5 16 of 16. On fb2b09a1 (with #292 and #293 in it): the 28 files both sides touch, 490 tests, green, and the static checks.
+The full run that counts for the merge is the one on GitHub, on the pull request's last commit, after the migration is committed.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M12-03 Export and restore 1: workflows, notification settings, templates
