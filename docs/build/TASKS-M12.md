@@ -747,7 +747,7 @@ Tests: E = `test/move-erasures.test.ts` (real export, move, erasure and commands
 - [x] After a move, a person erased in the old clinic is not made again by a later Unite poll or a lead sweep, and starts no automation; each does what it does for a person erased in the
   same clinic. (Unite: U "a move: not done until the new tenant is connected"; leads: E "a lead, a message and an address of theirs are recognised": no Contact, no
   Lead, no business event, no job and no workflow run; and through a real sweep, inbox and processing: E "somebody who was not loaded was erased after the move".)
-- [ ] The same for an **import**: not proven. No import of people exists; one that is built must ask `isErasedValue`, as the lead intake does.
+- The same for an **import**: not proven, there is no import yet. The coordinator's choice of 2026-12-24: it is no longer a criterion of this task but follow-up M12-02f-F4 below.
   **Open, in every clinic, not caused by moves:** `POST /v1/contacts` (staff and partner programs) has no erasure check, so an erased person can be entered again. Not
   built here; item 16 of "Needs the owner's yes".
 - [x] A person who writes on **WhatsApp** after their erasure is a new person, in the old and in the new clinic alike: the inbox is told the same date of erasure in
@@ -807,6 +807,7 @@ How it works:
   - The digits, from providers' help pages and not from Meta: Mexico, a 1 after 52; Brazil, the ninth digit (a 9 after the area code) missing in some ids. Argentina (a 9 after 54) is named by one provider only as a country to check: not confirmed.
   - What our own number check does (measured): `+521...` is refused as not valid. The Brazilian number with and without the ninth digit, and the Argentine one with and without the 9, are valid and stay two different numbers.
   - To decide there: the pairs per country belong in the locale component, once. A Brazilian or Argentine number without the extra digit can also be a landline of somebody else, so a pair may not join two people without a further look.
+- **Follow-up M12-02f-F4, open, belongs to M13 (import tooling):** an import of people asks `isErasedValue`, as the lead intake does, with a test, before it is released.
 - **`read-unite` looks at the old clinic before its write, not after it.** A look after the write would find an erasure but not undo it: the person made from Unite has a new id,
   which no ledger entry names. It is not needed: the list stands still (the point above).
 - **No erasure key configured** (found in the review): the Unite sync and the lead intake skipped the check without a word. Now a clinic that erased somebody holds: a lead, a website form

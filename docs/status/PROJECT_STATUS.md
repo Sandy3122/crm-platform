@@ -36,7 +36,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M10 Admin and access | Operator access, second factor (TOTP), service clients, field visibility, data classification; follow-ups as M10.1 | Released | 2026-12-21 |
 | M11 Signup, plans, lifecycle | Plans and limits, usage page, billing, suspension, maintenance, export, restore, offboarding, self-serve signup | Released | 2026-12-22 |
 | M12 Public API | Published API docs, partner change feed, sandbox tenant per partner; first the M11 follow-ups | In progress (planned) | — |
-| M13 Import tooling | Bulk import, including the Ledsak data of the first clinic | Not started | — |
+| M13 Import tooling | Bulk import, including the Ledsak data of the first clinic. An import must leave out people who were erased, with a test, before it is released (M12-02f-F4) | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
 | M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Not started | — |
 | M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | Plan approved 2026-12-23, built right after M12 (`docs/build/TASKS-M16.md`) | — |
