@@ -83,7 +83,7 @@ for (const [name, kind] of [
     module: 'tests',
     kind,
     guards: ['m16o_ok'],
-    expiry: { dropAfterMs: DAY },
+    expiry: { dropAfterMs: 30 * DAY }, // a visit moved days later must not make its reminder "late" (case B)
     idempotencyKey: 'run_step_anchor',
     writesVia: 'tests',
     pool: 'b',
@@ -95,7 +95,10 @@ for (const [name, kind] of [
   });
 
 const acted: { workflowId: string; entityId: string; stepId: string }[] = [];
+/** steps that always fail: `<workflow id>|<step id>` */
+const failing = new Set<string>();
 const executor: ActionExecutor = async (_tx, req) => {
+  if (failing.has(`${req.run.workflowId}|${req.stepId}`)) throw new Error('the step always fails');
   acted.push({ workflowId: req.run.workflowId, entityId: req.run.entityId, stepId: req.stepId });
 };
 
@@ -505,5 +508,163 @@ describe('runsOfBookings reads each run by its own Setup', () => {
     // another tenant's record is not here (row level security): the same call for a tenant with no run is empty
     const other = await fixture('reads-other');
     expect(await t.db.withTenant(other.tenant.tenantId, (tx) => runsOfBookings(tx, [rec]))).toEqual([]);
+  });
+});
+
+// ====================================================================================================================
+// Review of part 2, 2026-12-24: a later Setup whose reminder fell due while the business was closed, when the pass had not
+// looked yet (the run of Setup 1 is the only one: Setup 2 does not exist yet and is owed).
+//   A1 Setup 1 is an action                                -> Setup 2's reminder named once, sent 0 times, its other steps once
+//   A2 Setup 1 is a reminder not yet due                   -> the same, and Setup 1's reminder goes once at its time
+//   A3 a second opening                                    -> names nothing, changes nothing
+//   A4 Setup 1 fails to its last attempt, which hands on   -> the same
+//   B1 the visit moves 2 days later while Setup 1 waits    -> Setup 2's reminder is sent once, at its new time, never before
+//   B2 the visit moves 1 hour earlier                      -> sent 0 times
+// (With ONE Setup a passed reminder stays unsent after a move, as today: not tested as wrong.)
+const moveVisit = (rec: string, byMs: number) =>
+  root.query(
+    `update platform.booking
+        set starts_at = starts_at + $2::double precision * interval '1 millisecond',
+            ends_at = ends_at + $2::double precision * interval '1 millisecond'
+      where id = $1`,
+    [rec, byMs],
+  );
+const startOf = async (rec: string) =>
+  new Date(
+    (await root.query('select starts_at from platform.booking where id = $1', [rec])).rows[0].starts_at,
+  );
+/** Setup 2: a reminder 3 hours before the visit, then one more step */
+const LATER = (): Json => setup('s2', [...remind('r2', 3 * HOUR), act('after')]);
+/** the pass has handled the event and nothing else: Setup 1's run exists and owes Setup 2 */
+async function owedPass(label: string, first: Json[]) {
+  const fx = await fixture(label);
+  const rec = await visit(fx, 4 * HOUR); // Setup 2's reminder is due in 1 hour
+  const wf = await activate(fx, { setups: [setup('s1', first), LATER()] });
+  await handleEventOnly(fx, rec);
+  const [run1] = await runsOf(wf, rec);
+  expect(run1, 'Setup 1 has not looked yet and owes Setup 2').toMatchObject({
+    setup_id: 's1',
+    state: 'waiting',
+    next_setup_id: 's2',
+    step_index: 0,
+  });
+  return { fx, rec, wf, run1 };
+}
+
+describe('Setup 2 is overdue at the opening and has not started', () => {
+  const noReminderSent = async (wf: string) =>
+    expect(await done(wf, 'r2'), 'its reminder is never sent late').toBe(0);
+
+  it("A1 Setup 1 is an action: Setup 2's reminder is named once and not sent, its other step runs once, Setup 1 acts once; a second opening names nothing", async () => {
+    const { fx, rec, wf } = await owedPass('a1', [act('task')]);
+    clock.advance(2 * HOUR); // Setup 2's reminder (+1 h) is over
+    const openedAt = clock.now();
+    const passed = await passAtOpening(fx);
+    expect(
+      passed.map((p) => [p.bookingId, p.workflowId, p.stepId]),
+      'named once',
+    ).toEqual([[rec, wf, 'r2']]);
+    await drain();
+    await noReminderSent(wf);
+    expect([await done(wf, 'task'), await done(wf, 'after')], 'the other steps run once').toEqual([1, 1]);
+    expect((await runsOf(wf, rec)).map((r) => `${r.setup_id}:${r.state}`)).toEqual([
+      's1:completed',
+      's2:completed',
+    ]);
+    // A3 a second opening of the same stay
+    expect(await passAtOpening(fx), 'a second opening names nothing').toEqual([]);
+    await drain();
+    clock.advance(DAY);
+    await drain();
+    await noReminderSent(wf);
+    expect([await done(wf, 'task'), await done(wf, 'after')], 'and changes nothing').toEqual([1, 1]);
+    const named = await t.db.withTenant(fx.tenant.tenantId, (tx) => passedAtOpening(tx, openedAt));
+    expect(
+      named.map((x) => [x.bookingId, x.stepId]),
+      'the list that is printed again names it once',
+    ).toEqual([[rec, 'r2']]);
+  });
+
+  it("A2 Setup 1 is a reminder that is not yet due: Setup 2's overdue reminder is named once and not sent; Setup 1's goes once at its own time", async () => {
+    const { fx, rec, wf } = await owedPass('a2', remind('r1', HOUR)); // due in 3 hours
+    clock.advance(2 * HOUR);
+    const passed = await passAtOpening(fx);
+    expect(passed.map((p) => [p.bookingId, p.stepId])).toEqual([[rec, 'r2']]);
+    await drain();
+    await noReminderSent(wf);
+    expect(await done(wf, 'after'), 'Setup 2 goes on after its passed reminder, once').toBe(1);
+    expect(await done(wf, 'r1'), 'Setup 1 is not due yet').toBe(0);
+    expect((await runsOf(wf, rec)).filter((r) => r.state === 'waiting').map((r) => r.setup_id)).toEqual([
+      's1',
+    ]);
+    expect(await passAtOpening(fx), 'a second opening names nothing').toEqual([]);
+    clock.advance(HOUR + MIN);
+    await drain();
+    expect(await done(wf, 'r1'), 'Setup 1 went once').toBe(1);
+    await noReminderSent(wf);
+    expect(await done(wf, 'after')).toBe(1);
+  });
+
+  it('A4 Setup 1 fails on its last attempt, which hands on: Setup 2 starts once, its reminder is not sent, its other step runs once, the failure stays loud', async () => {
+    const { fx, rec, wf, run1 } = await owedPass('a4', [act('boom')]);
+    failing.add(`${wf}|boom`);
+    try {
+      clock.advance(2 * HOUR);
+      const passed = await passAtOpening(fx);
+      expect(
+        passed.map((p) => [p.bookingId, p.stepId]),
+        'named once',
+      ).toEqual([[rec, 'r2']]);
+      await root.query('update platform.work_item set failures = 9 where kind = $1 and ref_id = $2', [
+        WORKFLOW_TIMER_KIND,
+        run1?.id,
+      ]);
+      await drain();
+      expect((await timerOf(run1?.id))?.state, 'Setup 1 is a dead letter').toBe('dead');
+      const runs = await runsOf(wf, rec);
+      expect(
+        runs.filter((r) => r.setup_id === 's2'),
+        'Setup 2 started once',
+      ).toHaveLength(1);
+      await noReminderSent(wf);
+      expect(await done(wf, 'after'), 'its other step ran once').toBe(1);
+      expect(await passAtOpening(fx), 'a second opening names nothing').toEqual([]);
+      expect(await done(wf, 'after')).toBe(1);
+    } finally {
+      failing.delete(`${wf}|boom`);
+    }
+  });
+});
+
+describe('the visit moves after the opening, while Setup 1 still waits', () => {
+  it("B1 two days later: Setup 2's reminder is sent once, at its new time, never before", async () => {
+    const { fx, rec, wf } = await owedPass('b1', remind('r1', HOUR));
+    clock.advance(2 * HOUR);
+    expect((await passAtOpening(fx)).map((p) => p.stepId)).toEqual(['r2']);
+    await moveVisit(rec, 2 * DAY);
+    const start = await startOf(rec);
+    await drain();
+    expect(await done(wf, 'r2'), 'not at the old time').toBe(0);
+    clock.advance(start.getTime() - 3 * HOUR - MIN - clock.now().getTime()); // one minute before its new time
+    await drain();
+    expect(await done(wf, 'r2'), 'never before its new time').toBe(0);
+    clock.advance(2 * MIN);
+    await drain();
+    expect(await done(wf, 'r2'), 'sent at its new time').toBe(1);
+    clock.advance(DAY);
+    await drain();
+    expect(await done(wf, 'r2'), 'once').toBe(1);
+  });
+
+  it('B2 one hour earlier: its time is over all the same, and it is sent 0 times', async () => {
+    const { fx, rec, wf } = await owedPass('b2', remind('r1', HOUR));
+    clock.advance(2 * HOUR);
+    expect((await passAtOpening(fx)).map((p) => p.stepId)).toEqual(['r2']);
+    await moveVisit(rec, -HOUR);
+    await drain();
+    clock.advance(DAY);
+    await drain();
+    expect(await done(wf, 'r2')).toBe(0);
+    expect(await done(wf, 'after'), 'Setup 2 went on after the passed reminder').toBe(1);
   });
 });

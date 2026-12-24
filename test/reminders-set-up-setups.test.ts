@@ -20,9 +20,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { setUpRemindersDeps } from '../src/app/restore-reminders.ts';
+import { remindNew, setUpRemindersDeps } from '../src/app/restore-reminders.ts';
 import { createSendDeps } from '../src/app/send-ports.ts';
 import { registerRestoreRebuildKinds, registerTenantExport } from '../src/app/tenant-export.ts';
+import { buildToolRuntime, setupsNotStartedLines } from '../src/app/tool-runtime.ts';
 import { registerWorkflowMessaging } from '../src/app/workflow-messaging.ts';
 import { registerWorkflowVisits } from '../src/app/workflow-visits.ts';
 import {
@@ -32,6 +33,7 @@ import {
   registerContactGuards,
 } from '../src/modules/contact/index.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
+import { engineNoticeTasks } from '../src/modules/task/index.ts';
 import { publishWorkflow, type Step } from '../src/platform/automation/engine.ts';
 import { createBooking } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
@@ -653,7 +655,7 @@ describe('a visit given to a person to call, with several Setups', () => {
     const c = await clinic('given');
     // stay 1: the business was restored once, so the step has run for it and may run again in a later stay
     const first = await patient(c);
-    await book(c, 100, first);
+    const earlier = await book(c, 100, first);
     await loseAndRestore(c);
     await setUp(c.tenantId);
     await open(c.tenantId);
@@ -687,8 +689,9 @@ describe('a visit given to a person to call, with several Setups', () => {
     expect(printed, 'the check list names the visit, the automation and the Setup that goes on').toHaveLength(
       1,
     );
-    // nothing else is named as going on
-    expect(reminderLines(r, clock.now()).filter((l) => l.includes('s3'))).toHaveLength(1);
+    // nothing else is named as going on; the earlier visit, from before the automation had this Setup, is named as not started
+    expect(r.goesOn).toEqual([{ bookingId: b, workflowId: c.workflowId, setupId: 's3' }]);
+    expect(r.notStarted).toEqual([{ bookingId: earlier, workflowId: c.workflowId, setupId: 's3' }]);
 
     await open(c.tenantId);
     clock.advance(DAY * 6);
@@ -725,4 +728,270 @@ describe('the opening of a restored business, with several Setups', () => {
     await live(10);
     expect(sentTo(c, p), 'and only once').toBe(1);
   }, 180_000);
+});
+
+// ====================================================================================================================================
+// Review of part 2, 2026-12-24 (the databases were down when these were written: they have not been run).
+//   C  a visit moved while closed, Setup 2 already handed on (but without its first look): r2 goes once, its line agrees, `ended` is true
+//   D1 NOT STARTED names a non-reminder Setup that never started for an ACTIVE automation, never one of a paused automation
+//   D2 `remindNewVisits`: the visit stays in the answer, no attention item, one audit row per automation per poll, none for a paused one
+//   E  the runtime of an operator tool: bare (no triggers) -> `trigger_not_known`, one admin Task, the opening goes through;
+//      `buildToolRuntime` -> the trigger's own deadline and the later Setup's action once; a dry run says "would" and makes no Task
+describe('a visit moved while the business was closed, with Setup 2 handed on', () => {
+  it('C r2 is sent exactly once, its line says what happened, and `ended` is the number of runs really ended', async () => {
+    const c = await clinic('moved-closed');
+    // stay 1: the step has run for this business, so it may run again in a later stay
+    const first = await patient(c);
+    await book(c, 100, first);
+    await loseAndRestore(c);
+    await setUp(c.tenantId);
+    await open(c.tenantId);
+    await storeBelow(c.workflowId, {
+      setups: [setup('s1', reminder('r1', 24)), setup('s2', reminder('r2', 2))],
+    });
+    const q = await patient(c);
+    const b = await book(c, 100, q);
+    // Setup 2 was handed on just before the closing: its first look did not happen
+    await root.query(
+      `update platform.workflow_run set anchor_value = null, step_index = 0
+        where tenant_id = $1 and entity_id = $2 and setup_id = 's2'`,
+      [c.tenantId, b],
+    );
+    await enter(c.tenantId);
+    // the visit is one hour later while closed (as a read of the outside system can do)
+    await root.query(
+      `update platform.booking set starts_at = starts_at + interval '1 hour', ends_at = ends_at + interval '1 hour'
+        where id = $1`,
+      [b],
+    );
+    const endedBefore = await count(
+      'platform.workflow_run',
+      c.tenantId,
+      "state = 'exited' and reason = 'reminder_by_hand'",
+    );
+    const r = await setUp(c.tenantId);
+    const endedReally =
+      (await count('platform.workflow_run', c.tenantId, "state = 'exited' and reason = 'reminder_by_hand'")) -
+      endedBefore;
+    expect(r.ended, 'the number the step reports is the number of runs it ended').toBe(endedReally);
+    const line = r.lines.find((l) => l.bookingId === b && l.stepId === 'r2');
+    expect(line, 'r2 has a line').toBeDefined();
+    expect(line?.group, 'r2 is not given to a person').not.toBe('call');
+    const waiting = (await runsOfVisit(c, b)).filter((x) => x.state === 'waiting').map((x) => x.setup_id);
+    expect(
+      waiting.filter((id) => id === 's2'),
+      'exactly one run waits for r2',
+    ).toHaveLength(1);
+
+    await open(c.tenantId);
+    await live(80); // past r1 (77 hours before the visit moved to 101 hours)
+    const sentOf = (step: string) =>
+      count(
+        'platform.workflow_action_log',
+        c.tenantId,
+        `step_id = '${step}' and run_id in (select id from platform.workflow_run where entity_id = '${b}')`,
+      );
+    expect(await sentOf('r1')).toBe(1);
+    expect(await sentOf('r2'), 'not before its time').toBe(0);
+    await live(24);
+    expect(await sentOf('r2'), 'r2 went exactly once').toBe(1);
+    expect(sentTo(c, q), 'one message for each reminder').toBe(2);
+  }, 300_000);
+});
+
+describe('Setups that are no reminder and never started, said by the step', () => {
+  it('D1 NOT STARTED names the Setup of an active automation, and none of a paused one', async () => {
+    for (const status of ['active', 'paused'] as const) {
+      const c = await clinic(`not-started-${status}`);
+      await storeBelow(c.workflowId, {
+        setups: [setup('s1', reminder('r1', 24)), setup('s2', afterTheVisit('review'))],
+      });
+      // no event reaches the engine for this visit: the automation is paused while it is booked, so it has no run
+      await root.query("update platform.workflow set status = 'paused' where id = $1", [c.workflowId]);
+      const p = await patient(c);
+      const b = await book(c, 72, p);
+      expect(await runsOfVisit(c, b), 'the visit has no run').toEqual([]);
+      await loseAndRestore(c);
+      if (status === 'active')
+        await root.query("update platform.workflow set status = 'active' where id = $1", [c.workflowId]);
+      const out = reminderLines(await setUp(c.tenantId), clock.now());
+      const named = out.filter((l) => l.includes(b) && l.includes(c.workflowId) && l.includes('s2'));
+      if (status === 'active') {
+        expect(
+          out.some((l) => l.includes('NOT STARTED')),
+          'the check list has the heading',
+        ).toBe(true);
+        expect(named, 'and names the visit, the automation and the Setup').toHaveLength(1);
+      } else {
+        expect(
+          out.some((l) => l.includes('NOT STARTED')),
+          'a paused automation says nothing',
+        ).toBe(false);
+        expect(named).toEqual([]);
+      }
+    }
+  }, 300_000);
+
+  it('D2 a quiet poll: the visit stays in the answer, no attention item is opened, one audit row says how many visits and which Setups; a paused automation gives no row', async () => {
+    const c = await clinic('polled');
+    await storeBelow(c.workflowId, {
+      setups: [setup('s1', reminder('r1', 24)), setup('s2', afterTheVisit('review'))],
+    });
+    await root.query("update platform.workflow set status = 'paused' where id = $1", [c.workflowId]);
+    const [p1, p2, p3] = [await patient(c), await patient(c), await patient(c)];
+    const [v1, v2] = [await book(c, 100, p1), await book(c, 100, p2)];
+    const v3 = await book(c, 100, p3);
+    await root.query("update platform.workflow set status = 'active' where id = $1", [c.workflowId]);
+    const poll = (ids: string[]) =>
+      t.db.withTenant(c.tenantId, (tx) =>
+        remindNew({ clock, registry, handOn: runtime.workflow.handOn })(tx, ids, uuidv7()),
+      );
+    const rows = () =>
+      root
+        .query(
+          `select entity_id, data from platform.audit_log
+            where tenant_id = $1 and action = 'workflow.setups_not_started_for_new_visits'`,
+          [c.tenantId],
+        )
+        .then((r) => r.rows as { entity_id: string; data: { setups: string[]; visits: number } }[]);
+    expect(await rows()).toEqual([]);
+    const answer = await poll([v1, v2]);
+    expect([...answer].sort(), 'both visits are reminded: they stay in the answer').toEqual([v1, v2].sort());
+    expect(
+      await count(
+        'platform.sync_attention_item',
+        c.tenantId,
+        `booking_id = any(array['${v1}', '${v2}']::uuid[])`,
+      ),
+      'no attention item for them',
+    ).toBe(0);
+    const row = await rows();
+    expect(row, 'one row for the automation in this poll').toHaveLength(1);
+    expect(row[0]?.entity_id).toBe(c.workflowId);
+    expect(row[0]?.data, 'the Setup ids and how many visits, nothing else').toEqual({
+      setups: ['s2'],
+      visits: 2,
+    });
+    expect(JSON.stringify(row)).not.toContain(v1);
+
+    // a paused automation gives no row
+    await root.query("update platform.workflow set status = 'paused' where id = $1", [c.workflowId]);
+    await poll([v3]);
+    expect(await rows(), 'still the one row of the first poll').toHaveLength(1);
+  }, 300_000);
+});
+
+describe('the runtime of an operator tool, at an opening that starts a later Setup', () => {
+  /**
+   * A closed business whose reminder run owes Setup 2 (a message at once, no reminder): the restore's step set up Setup 1, and
+   * the run is made to look as a pass that was cut in the middle. Its reminder (6 hours ahead) is over when the clinic opens.
+   */
+  async function closedWithOwedSetup(label: string) {
+    const c = await clinic(label);
+    const p = await patient(c);
+    const b = await book(c, 30, p);
+    await loseAndRestore(c);
+    await storeBelow(c.workflowId, {
+      setups: [setup('s1', reminder('r1', 24)), setup('s2', [message('conf')])],
+    });
+    await setUp(c.tenantId);
+    await root.query(
+      `update platform.workflow_run set next_setup_id = 's2'
+        where tenant_id = $1 and entity_id = $2 and setup_id = 's1' and state = 'waiting'`,
+      [c.tenantId, b],
+    );
+    clock.advance(8 * HOUR);
+    return { c, p, b };
+  }
+  const noticeTasks = (tenantId: string) =>
+    count('task.task', tenantId, "execution_key like 'wf_setups_not_started:%:trigger_not_known:%'");
+
+  it('E1 a bare runtime (no triggers): `trigger_not_known`, one admin Task, the opening goes through, nothing is sent', async () => {
+    const { c, p } = await closedWithOwedSetup('tool-bare');
+    const bare = buildRuntime(clock);
+    bare.notices.notify = engineNoticeTasks({ clock, registry: bare.registry });
+    const opened = await endMaintenance(t.db, {
+      ...command(c.tenantId),
+      acceptNotOnUnite: [],
+      handOn: bare.workflow.handOn,
+    });
+    expect(
+      opened.remindersPassed?.map((x) => x.stepId),
+      'the clinic opens',
+    ).toEqual(['r1']);
+    expect(await count('platform.workflow_run', c.tenantId, "setup_id = 's2'"), 'Setup 2 did not start').toBe(
+      0,
+    );
+    expect(
+      await count(
+        'platform.workflow_run_step',
+        c.tenantId,
+        "step_id = 's2' and outcome_code = 'trigger_not_known'",
+      ),
+      'a line on the run says why',
+    ).toBe(1);
+    expect(await noticeTasks(c.tenantId), 'one Task for the administrators').toBe(1);
+    await drain();
+    expect(sentTo(c, p)).toBe(0);
+  }, 300_000);
+
+  it("E2 buildToolRuntime: the later Setup starts with the trigger's own deadline, and its action runs once", async () => {
+    const { c, p } = await closedWithOwedSetup('tool-real');
+    const tool = buildToolRuntime(clock, 'test-tool');
+    const opened = await endMaintenance(t.db, {
+      ...command(c.tenantId),
+      acceptNotOnUnite: [],
+      handOn: tool.runtime.workflow.handOn,
+    });
+    expect(opened.remindersPassed?.map((x) => x.stepId)).toEqual(['r1']);
+    expect(tool.setupsNotStarted, 'every later Setup started').toEqual([]);
+    const later = (
+      await root.query(
+        `select created_at, deadline from platform.workflow_run where tenant_id = $1 and setup_id = 's2'`,
+        [c.tenantId],
+      )
+    ).rows;
+    expect(later, 'Setup 2 has its run').toHaveLength(1);
+    const trigger = tool.runtime.automation.triggers().find((x) => x.eventType === 'booking.created');
+    expect(trigger, 'the tool knows the real trigger').toBeDefined();
+    expect(
+      new Date(later[0].deadline).getTime() - new Date(later[0].created_at).getTime(),
+      "the deadline is the trigger's own window, not a guess of one day",
+    ).toBe(trigger?.expiry.dropAfterMs);
+    expect(trigger?.expiry.dropAfterMs ?? 0).toBeGreaterThan(DAY);
+    await drain();
+    expect(sentTo(c, p), 'its message went out once (the passed reminder did not)').toBe(1);
+    await live(3);
+    expect(sentTo(c, p)).toBe(1);
+  }, 300_000);
+
+  it('E3 a dry run says "would" and mentions no Task, and it made none; the real run makes one', async () => {
+    // the words
+    expect(setupsNotStartedLines([])).toEqual([]);
+    const list = [{ workflowId: uuidv7(), runId: uuidv7(), reason: 'trigger_not_known' }];
+    const dry = setupsNotStartedLines(list, true).join('\n');
+    expect(dry).toMatch(/would/i);
+    expect(dry).not.toMatch(/task/i);
+    const real = setupsNotStartedLines(list, false).join('\n');
+    expect(real).toMatch(/Task/);
+    expect(real).not.toMatch(/would/i);
+    // the step itself: the visit is given to a person, so the run that owes Setup 2 ends and hands on; the engine here cannot start it
+    const { c, b } = await closedWithOwedSetup('tool-dry');
+    const bare = buildRuntime(clock);
+    bare.notices.notify = engineNoticeTasks({ clock, registry: bare.registry });
+    const step = (confirm: boolean) =>
+      setUpReminders(setUpRemindersDeps({ db: t.db, clock, registry, handOn: bare.workflow.handOn }), {
+        tenantId: c.tenantId,
+        confirm,
+        ...OPS,
+        leaveOut: [b],
+      });
+    const before = await runsOfVisit(c, b);
+    const dryRun = await step(false);
+    expect(dryRun.dryRun).toBe(true);
+    expect(await noticeTasks(c.tenantId), 'a dry run made no Task').toBe(0);
+    expect(await runsOfVisit(c, b), 'and changed no run').toEqual(before);
+    await step(true);
+    expect(await noticeTasks(c.tenantId), 'the real run made one').toBe(1);
+  }, 300_000);
 });
