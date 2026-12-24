@@ -1917,6 +1917,36 @@ export interface InquiryFirstTouchIdentifierTable {
   wa_source_url: ColumnType<string | null, string | null, never>;
   wa_headline: ColumnType<string | null, string | null, never>;
   raw_source_value: ColumnType<string | null, string | null, never>;
+  // M16-02: click ids and the click time may only be emptied (a trigger refuses any other value); the seed never changes
+  gclid: ColumnType<string | null, string | null | undefined, null>;
+  gbraid: ColumnType<string | null, string | null | undefined, null>;
+  wbraid: ColumnType<string | null, string | null | undefined, null>;
+  fbclid: ColumnType<string | null, string | null | undefined, null>;
+  fbc: ColumnType<string | null, string | null | undefined, null>;
+  fbp: ColumnType<string | null, string | null | undefined, null>;
+  clicked_at: ColumnType<Date | null, Date | null | undefined, null>;
+  result_seed: ColumnType<string | null, string | null | undefined, never>;
+}
+
+/** M16-02: the first or the latest touch of the visit that made a Lead; insert only */
+export interface InquiryTouchTable {
+  tenant_id: TenantId;
+  inquiry_id: ColumnType<string, string, never>;
+  kind: ColumnType<'first' | 'latest', 'first' | 'latest', never>;
+  visitor_id: ColumnType<string | null, string | null, never>;
+  page: ColumnType<string | null, string | null, never>;
+  referrer: ColumnType<string | null, string | null, never>;
+  touched_at: ColumnType<Date, Date, never>;
+  captured_at: ColumnType<Date, Date, never>;
+}
+
+/** M16-02: a URL value kept with a touch; insert only */
+export interface InquiryTouchValueTable {
+  tenant_id: TenantId;
+  inquiry_id: ColumnType<string, string, never>;
+  kind: ColumnType<'first' | 'latest', 'first' | 'latest', never>;
+  name: ColumnType<string, string, never>;
+  value: ColumnType<string, string, never>;
 }
 
 export interface InquiryStageChangeTable {
@@ -2277,6 +2307,8 @@ export interface DB {
   'inquiry.inquiry': InquiryInquiryTable;
   'inquiry.first_touch': InquiryFirstTouchTable;
   'inquiry.first_touch_identifier': InquiryFirstTouchIdentifierTable;
+  'inquiry.touch': InquiryTouchTable;
+  'inquiry.touch_value': InquiryTouchValueTable;
   'inquiry.stage_change': InquiryStageChangeTable;
   'inquiry.referrer_change': InquiryReferrerChangeTable;
   'inquiry.attendee_link': InquiryAttendeeLinkTable;
