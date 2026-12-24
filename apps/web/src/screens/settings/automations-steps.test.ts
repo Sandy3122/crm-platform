@@ -8,6 +8,7 @@ import {
   definitionErrorWords,
   durationWords,
   guardWords,
+  hasSetups,
   moveStep,
   newStep,
   noticeWords,
@@ -19,6 +20,7 @@ import {
   stepLine,
   taskTypeWords,
   waitWords,
+  withSteps,
   writeSteps,
 } from './automations-steps';
 import { outcomeWord, readable, runLine, statusLine, statusWord, triggerWord } from './automations-words';
@@ -81,6 +83,18 @@ describe('reading and writing a definition', () => {
     const read = readSteps(definition(today));
     expect(read.map((s) => s.type)).toEqual(today.map(() => 'condition'));
     expect(writeSteps(read)).toEqual(today);
+  });
+
+  it('saving keeps what is stored next to the steps, and a definition made of Setups is known as one', () => {
+    const stored = { steps: [WAIT], triggerFilter: { field: 'stage' }, syncGraceMs: 5 };
+    expect(withSteps(stored, readSteps(definition([WAIT, TASK])))).toEqual({
+      triggerFilter: { field: 'stage' },
+      syncGraceMs: 5,
+      steps: [WAIT, TASK],
+    });
+    expect(withSteps(null, [])).toEqual({ steps: [] });
+    expect(hasSetups({ setups: [{ id: 's1', steps: [WAIT] }] })).toBe(true);
+    expect([hasSetups(stored), hasSetups(null), hasSetups(undefined)]).toEqual([false, false, false]);
   });
 
   it('an empty or broken definition reads as no steps, never as a crash', () => {

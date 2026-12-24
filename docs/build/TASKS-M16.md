@@ -511,6 +511,7 @@ URL names like `email` or `phone` offer only "is filled in" and "is empty"; a te
 Part 1 built 2026-12-24 (tests: `test/workflow-fact-conditions.test.ts`). The boxes that stay open need the URL values of part 2. E-mail addresses and phone numbers in other scripts (Arabic,
 Persian, Hindi, full-width digits) are recognised; a name typed as a value cannot be. A run whose person or record is gone is blocked; a missing record no longer reads as "empty". The worker now logs blocked runs, with codes and ids only.
 Accepted (low, review): the counts per state and the monthly run report still count hidden runs, as totals without a record.
+UI review 2026-12-24: saving in the present editor keeps everything stored next to the steps, and an automation made of Setups cannot be changed there (before, saving would have thrown the Setups away).
 Contract: one more approved line in `api/oasdiff-ignore.txt` for the optional `some_hidden`, used under the owner's "never stop for any kind of approvals" (2026-12-24).
 Isolation cases: a field, stage, person, source or Location of another tenant is refused at publish.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -523,6 +524,7 @@ person, beside today's "by role"; (6) a start "lead stage changed"; (7) every ch
 - [ ] Each action writes once when its step is repeated, and the lead's history says "automation".
 - [ ] `{{lead.utm_params.gclid}}` puts the click id of that lead in the chosen text field; a lead without one leaves the field as it was, and the run history says "no value".
 - [ ] An unknown path shows a warning at its row; publishing stays possible.
+- [ ] The present editor keeps an action step whole when it has a key or a value it does not know (a number, a yes/no); today it drops them on saving (found in the UI review of M16-08b).
 - [ ] The same path works for the click ids of other platforms (`msclkid`, `ttclid` and the nine others).
 - [ ] A copied click id is erased with the person, and is not in logs, run history, change feed, webhooks or reports.
 - [ ] The first source is the same before and after; reports by first source do not change.
