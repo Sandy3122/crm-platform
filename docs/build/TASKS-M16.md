@@ -487,16 +487,19 @@ person had a lead before); (3) custom fields; (4) operators by type: equals, doe
 capital letters and outer spaces; (5) typed values: at most 200 characters, only on allowed fields; (6) a value that looks like a phone number or e-mail address is refused; (7) office hours for leads too.
 - [ ] "UTM Source equals google and UTM Campaign contains implants" matches the right leads and no other.
 - [ ] A lead without UTM values matches "is empty" and never "contains".
-- [ ] Name, phone, e-mail, note and message are not offered, and the API refuses them. Sensitive and health fields are not offered either; the API refuses typed values and new operators on them, and the conditions of today keep running with the right they need today (amendment 3 to PADR-101).
+- [x] Name, phone, e-mail, note and message are not offered, and the API refuses them. Sensitive and health fields are not offered either; the API refuses typed values and new operators on them, and the conditions of today keep running with the right they need today (amendment 3 to PADR-101).
 - [ ] Click ids can only be asked "is there one"; their value is never compared or shown.
-- [ ] No typed value and no field value is in run history, logs or audit.
-- [ ] The run history shows `condition_hidden` instead of true or false for a condition on a field the viewer may not read (a gap that exists today).
-- [ ] After an erasure no condition of any kind reads "empty": the Setup is blocked.
+- [x] No typed value and no field value is in run history, logs or audit.
+- [x] A viewer who may not read a field never learns the result of a condition on it: such runs are left out of the run list, a single one answers 404, and the list says that some are not shown (a gap that existed before; first planned as a code `condition_hidden`, but a run's id and time still led to the person).
+- [x] After an erasure no condition of any kind reads "empty": the Setup is blocked. In a booking with several people it goes on for the others, and no step acts for the erased one.
 Two parts, each its own pull request: (1) operators, typed values, custom fields, lead facts, office hours for leads, a list of condition fields for the editor; (2) URL values and click ids, after M16-03a part 1.
 Build choices (plan checked by plan-approver, 2026-12-24): "existing customer" is the fact stored when the lead was created, as in the reports; first visit means first, with no fallback to the latest; an empty click id is only "empty" while none can have been deleted yet, else the Setup is blocked;
 URL names like `email` or `phone` offer only "is filled in" and "is empty"; a text field must be filterable. Two tests of `test/workflow-conditions.test.ts` that say "text takes no value" change, because typed values on ordinary text fields are the point of this task.
+Part 1 built 2026-12-24 (tests: `test/workflow-fact-conditions.test.ts`). The boxes that stay open need the URL values of part 2. E-mail addresses and phone numbers in other scripts (Arabic,
+Persian, Hindi, full-width digits) are recognised; a name typed as a value cannot be. A run whose person or record is gone is blocked; a missing record no longer reads as "empty". The worker now logs blocked runs, with codes and ids only.
+Contract: one more approved line in `api/oasdiff-ignore.txt` for the optional `some_hidden`, used under the owner's "never stop for any kind of approvals" (2026-12-24).
 Isolation cases: a field, stage, person, source or Location of another tenant is refused at publish.
-Reviewers: isolation-auditor.
+Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-08c Actions that change the lead
 Status: todo · Depends on: M16-08a2 · Migration: no · Decisions: PADR-018, 040, 051, 101
