@@ -74,6 +74,13 @@ const MERGE_BLOCKED = 'blocked_merge_pending';
 export const NEEDS_SETUPS = 'blocked_needs_setups';
 /** M16-08a2: a Setup whose conditions are not true ends with this reason, and the pass goes on to the next Setup. */
 export const SETUP_NOT_MATCHED = 'setup_not_matched';
+/**
+ * M16-08a2: the notice (and log line) when the later Setups of a pass cannot start, and its reasons: the Setup to start is
+ * not in the version the run is pinned to; the last attempt of a run's timer failed and the hand-on failed with it.
+ */
+export const SETUPS_NOT_STARTED = 'automation.setups_not_started';
+export const SETUP_NOT_FOUND = 'setup_not_found';
+export const HAND_ON_FAILED = 'hand_on_failed';
 /** How often the run of a Setup is tried again when the one in its way is gone by the time it is looked up. */
 const SETUP_START_TRIES = 3;
 /** Reason code of a run whose active definition cannot be read at all. */
@@ -714,7 +721,16 @@ export interface Engine {
    * the old time, which is too late.
    */
   followBooking(tx: TenantTx, bookingId: string, correlationId: string): Promise<void>;
+  /**
+   * M16-08a2: the run hands its pass on now, in the caller's transaction, as it would after its own tick: the Setup it
+   * still owes is started (with its timer), once. For a caller that ends a run from outside and must not lose the Setups
+   * after it (the restore's reminder step, reminders.ts `endReminderRuns`). Answers the run started, or null when the run
+   * owes nothing, or the Setup could not start (then the reason is on the run and staff are told).
+   */
+  handOn: HandOn;
 }
+/** See `Engine.handOn`. */
+export type HandOn = (tx: TenantTx, runId: string, now: Date) => Promise<string | null>;
 
 export function createWorkflowEngine(deps: EngineDeps): Engine {
   const { clock, registry, bus, automation } = deps;
@@ -1172,7 +1188,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   async function startRuns(tx: TenantTx, ev: EventRow, now: Date): Promise<void> {
     const wfs = await sql<WorkflowRow>`
       select id, trigger_event, definition, allow_chained, status, version, created_at from platform.workflow
-      where trigger_event = ${ev.type} and status = 'active'`.execute(tx.db);
+      where trigger_event = ${ev.type} and status = 'active'
+      order by id`.execute(tx.db);
     const trigger = automation.triggers().find((t) => t.eventType === ev.type);
     // A late event of a transition trigger starts nothing (PADR-051 `05d` 88, M6-05). "Late" = another event for the
     // same record already reports a higher record version. That is a lower bound of the record's real version (a write
@@ -1410,11 +1427,35 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     ).rows[0] ?? null;
 
   /**
+   * The later Setups of a run's pass do not start (M16-08a2): written on the run's history (the Setup's id and a code),
+   * logged, and staff are told the way a run blocked at its start is (`startBlocked`): once a day per automation and
+   * reason. Codes and ids only: never a Setup's title.
+   */
+  async function setupsNotStarted(
+    tx: TenantTx,
+    run: Pick<RunRow, 'id' | 'workflow_id' | 'correlation_id'>,
+    setupId: string,
+    reason: string,
+    now: Date,
+  ): Promise<void> {
+    await recordStep(tx, run.id, setupId, reason, now);
+    deps.log?.warn(SETUPS_NOT_STARTED, { reason_code: reason, ref_id: run.workflow_id });
+    await deps.notify?.(tx, {
+      code: SETUPS_NOT_STARTED,
+      workflowId: run.workflow_id,
+      runId: run.id,
+      correlationId: run.correlation_id,
+      key: `wf_setups_not_started:${run.workflow_id}:${reason}:${DAY_KEY(now)}`,
+      data: { reason },
+    });
+  }
+
+  /**
    * The run hands its pass on (M16-08a2): it takes the Setup it must still start (once: the update answers it to one
    * caller only) and starts that Setup's run in the same transaction, so a crash keeps both or neither. Called after a tick
    * that reached a wait, a hold or an end, and on a last failed attempt (the timer handler).
    */
-  async function handOn(tx: TenantTx, run: RunRow, now: Date): Promise<void> {
+  async function handOn(tx: TenantTx, run: RunRow, now: Date): Promise<string | null> {
     const taken = (
       await sql<{ next: string }>`
         update platform.workflow_run r set next_setup_id = null
@@ -1423,13 +1464,13 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
          where r.id = prev.id
         returning prev.next_setup_id as next`.execute(tx.db)
     ).rows[0]?.next;
-    if (taken === undefined) return;
+    if (taken === undefined) return null;
     const pinned = await pinnedOf(tx, run.id);
     const setup = pinned ? setupOfRun<Step>(pinned.definition, taken) : null;
     if (!pinned || !setup) {
       // the version the run is pinned to is gone, or has no such Setup: nothing is guessed, and it is not silent
-      deps.log?.warn('automation.hand_on_lost', { reason_code: 'setup_not_found', ref_id: run.workflow_id });
-      return;
+      await setupsNotStarted(tx, run, taken, SETUP_NOT_FOUND, now);
+      return null;
     }
     const grace = graceOf(pinned.definition, run.origin, pinned.trigger_event);
     const createdAt = new Date(run.created_at);
@@ -1453,9 +1494,10 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       setup,
       now,
     );
-    if (!started) return;
+    if (!started) return null;
     const holdEnds = new Date(createdAt.getTime() + grace);
     await queueRun(tx, started.id, run.correlation_id, holdEnds > now ? holdEnds : now);
+    return started.id;
   }
 
   const eventKind: WorkKind = {
@@ -2098,10 +2140,10 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     timeoutMs: 20_000,
     deadLetterOwner: 'clinic_needs_attention',
     handler: async (ctx) => {
-      const d = await ctx.details();
-      if (d.refType !== 'workflow_run' || !d.refId) return { status: 'dead', errorCode: 'bad_work_item' };
-      const runId = d.refId;
       try {
+        const d = await ctx.details();
+        if (d.refType !== 'workflow_run' || !d.refId) return { status: 'dead', errorCode: 'bad_work_item' };
+        const runId = d.refId;
         return await ctx.inTenant(async (tx) => {
           const now = clock.now();
           const rr =
@@ -2132,34 +2174,64 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           return outcome;
         });
       } catch (e) {
-        // M16-08a2: a Setup that fails on every attempt must not lose the Setups after it. On the LAST attempt (not after a
-        // timeout: the pool may already have given the item up) the next Setup is started in a transaction of its own, and
-        // the error goes on to the dead letters as before. A tick that returns `dead` hands nothing on: staff retry it.
-        if (!ctx.signal.aborted) await handOnAtLastAttempt(ctx, runId);
+        // M16-08a2: a Setup that fails on every attempt must not lose the Setups after it. On the LAST attempt the next
+        // Setup is started in a transaction of its own, and the error goes on to the dead letters as before. Also after a
+        // timeout and a failure before the tick (see `handOnAtLastAttempt`). A tick that returns `dead` hands nothing on:
+        // its item stays with staff, who retry it, and the retry hands on.
+        await handOnAtLastAttempt(ctx);
         throw e;
       }
     },
   };
 
-  /** The last-attempt hand-on of the timer (see its handler). Never throws: the handler's own error is what counts. */
-  async function handOnAtLastAttempt(ctx: WorkContext, runId: string): Promise<void> {
+  /**
+   * The last-attempt hand-on of the timer (see its handler). It runs only once the tick's own transaction is over (the
+   * handler is in its `catch`), and it is fenced by the item's row, locked here:
+   *   - still claimed by this attempt, with this failure its last (the pool will record it dead), or
+   *   - already recorded dead by the pool for this attempt: after a timeout the pool does not wait for the handler. No
+   *     other attempt of this item runs then; a staff retry is a new attempt, and the hand-on itself is taken once (`handOn`).
+   * The run is found from the item, so a failure before the tick (reading the item's details) is covered too. Never
+   * throws: the handler's own error is what counts. When the hand-on fails as well, staff are told in a second try.
+   */
+  async function handOnAtLastAttempt(ctx: WorkContext): Promise<void> {
+    let run: RunRow | undefined;
     try {
       await ctx.inTenant(async (tx) => {
-        if (!(await ctx.stillClaimedIn(tx))) return;
-        const failures = (
+        const item = (
           await sql<{
+            state: string;
+            attempt: number;
             failures: number;
-          }>`select failures from platform.work_item where id = ${ctx.item.id}`.execute(tx.db)
-        ).rows[0]?.failures;
-        if (failures === undefined || failures + 1 < timerKind.retry.maxAttempts) return;
-        const run = (
-          await sql<RunRow>`select * from platform.workflow_run where id = ${runId} for update`.execute(tx.db)
+            ref_type: string | null;
+            ref_id: string | null;
+          }>`
+            select state, attempt, failures, ref_type, ref_id from platform.work_item
+             where id = ${ctx.item.id} for update`.execute(tx.db)
+        ).rows[0];
+        if (!item || item.attempt !== ctx.item.attempt || item.ref_type !== 'workflow_run' || !item.ref_id)
+          return;
+        const last =
+          (item.state === 'claimed' && item.failures + 1 >= timerKind.retry.maxAttempts) ||
+          item.state === 'dead';
+        if (!last) return;
+        run = (
+          await sql<RunRow>`select * from platform.workflow_run where id = ${item.ref_id} for update`.execute(
+            tx.db,
+          )
         ).rows[0];
         if (!run || run.state !== 'waiting' || run.next_setup_id === null) return;
         await handOn(tx, run, clock.now());
       });
     } catch {
-      deps.log?.warn('automation.hand_on_failed', { reason_code: 'last_attempt', ref_id: runId });
+      const stuck = run;
+      if (!stuck?.next_setup_id) return;
+      try {
+        await ctx.inTenant((tx) =>
+          setupsNotStarted(tx, stuck, stuck.next_setup_id as string, HAND_ON_FAILED, clock.now()),
+        );
+      } catch {
+        deps.log?.warn(SETUPS_NOT_STARTED, { reason_code: HAND_ON_FAILED, ref_id: stuck.workflow_id });
+      }
     }
   }
 
@@ -2311,5 +2383,12 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   automation.onTriggerRegistered((t) => {
     if (!eventTypes.includes(t.eventType)) eventTypes.push(t.eventType);
   });
-  return { eventKind, timerKind, stepStillValid, followBooking };
+  const handOnRun: HandOn = async (tx, runId, now) => {
+    const run = (
+      await sql<RunRow>`select * from platform.workflow_run where id = ${runId} for update`.execute(tx.db)
+    ).rows[0];
+    return run && run.next_setup_id !== null ? handOn(tx, run, now) : null;
+  };
+
+  return { eventKind, timerKind, stepStillValid, followBooking, handOn: handOnRun };
 }

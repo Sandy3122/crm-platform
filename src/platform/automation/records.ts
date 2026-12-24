@@ -24,7 +24,7 @@ export interface WaitingRuns {
  * One round more than an automation has Setups (10): each round ends what is waiting now; a run being looked at by a
  * worker in that moment is ended when its lock is free, and the run it started for the next Setup in the next round.
  */
-const ROUNDS = 11;
+export const END_ROUNDS = 11;
 
 /**
  * Ends every waiting run that matches, with `reason`, and the pass of each (`next_setup_id` emptied, so no later Setup
@@ -48,7 +48,7 @@ export async function endWaitingRuns(
     sql` and `,
   );
   let ended = 0;
-  for (let round = 0; round < ROUNDS; round++) {
+  for (let round = 0; round < END_ROUNDS; round++) {
     const r = await sql`
       update platform.workflow_run set state = 'exited', reason = ${reason}, updated_at = ${now}, next_setup_id = null
        where ${where}`.execute(tx.db);
