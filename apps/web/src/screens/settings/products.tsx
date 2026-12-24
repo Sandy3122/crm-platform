@@ -1,4 +1,4 @@
-// Settings > Customisation > Products (M9-12). API: GET/POST /v1/products, PATCH /v1/products/{id}; needs `deals.view`
+// Products (M9-12). API: GET/POST /v1/products, PATCH /v1/products/{id}; needs `deals.view`
 // to read and `deals.manage` to change (the client has no permissions source, so a refusal is drawn in words: a 403
 // on the list shows the not-permitted state and no way to add).
 // - The catalogue is a lookup list a Deal can name: a name, an optional SKU, a price and its currency. No pricing
