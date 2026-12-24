@@ -20,7 +20,7 @@ import { connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { enqueueInboxProcessing } from '../inbound/process.ts';
 import type { Logger } from '../log/index.ts';
 import { SecretError, type SecretStore } from '../secrets/index.ts';
-import { connectStandingIn, goneForGoodIn, type StillClaimed } from '../tenancy/connect-guard.ts';
+import { type ConnectClaim, connectStandingIn, goneForGoodIn } from '../tenancy/connect-guard.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
@@ -167,7 +167,7 @@ export async function connectGallaboxStored(
   deps: ConnectDeps,
   tenantId: string,
   req: StoredConnectRequest,
-  opts: { stillClaimed?: StillClaimed } = {},
+  opts: { claim?: ConnectClaim } = {},
 ): Promise<ConnectionView> {
   const removeSecret = () =>
     deps.secrets.remove(req.secretRef as Parameters<SecretStore['remove']>[0]).catch(() => undefined);
@@ -196,7 +196,7 @@ export async function connectGallaboxStored(
     channel,
     req.secretRef,
     { accountId: req.accountId, channelId: req.channelId, displayPhone: req.displayPhone },
-    opts.stillClaimed,
+    opts.claim,
   );
 }
 
@@ -207,13 +207,14 @@ async function claimAndRegister(
   channel: MessagingChannel,
   secretRef: string,
   req: { accountId: string; channelId: string; displayPhone: string },
-  stillClaimed?: StillClaimed,
+  work?: ConnectClaim,
 ): Promise<ConnectionView> {
   const token = newWebhookToken();
   const digest = webhookTokenDigest(token);
   const mayGoOn = () =>
     deps.db.withTenant(tenantId, async (tx) => {
-      if ((await connectStandingIn(tx, stillClaimed)) !== 'ok') throw new ConnectionError('provider_failed');
+      if ((await connectStandingIn(tx, work?.stillClaimedIn)) !== 'ok')
+        throw new ConnectionError('provider_failed');
     });
 
   // 3. the claim
@@ -271,7 +272,7 @@ async function claimAndRegister(
     await deps.db.withTenant(tenantId, async (tx) => {
       // a claim lost only now changes nothing: the worker that took it finds a finished connection (reconcileConnect),
       // or has removed it, and then this worker removes its webhook below
-      if ((await connectStandingIn(tx, stillClaimed)) === 'tenant_closed')
+      if ((await connectStandingIn(tx, work?.stillClaimedIn)) === 'tenant_closed')
         throw new ConnectionError('provider_failed');
       if (!(await loadStored(tx, claim.connectionId))) throw new ConnectionError('not_found');
       const correlationId = uuidv7();

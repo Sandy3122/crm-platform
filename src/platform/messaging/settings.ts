@@ -25,6 +25,7 @@ import type { ChecklistItem, ConnectionRequestTable } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import type { Logger } from '../log/index.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
+import type { ConnectClaim } from '../tenancy/connect-guard.ts';
 import { outsideKind } from '../tenancy/outside.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import {
@@ -691,7 +692,7 @@ export function connectionRequestKind(deps: ConnectionRequestDeps): WorkKind {
         result = await reconcileConnect(deps, ctx, tenantId, req.secret_ref);
       } else {
         try {
-          result = await run(deps, tenantId, req, (tx) => ctx.stillClaimedIn(tx));
+          result = await run(deps, tenantId, req, ctx);
         } catch {
           // an unexpected error (a database or secret store failure): a connect is never run again; the others are
           // safe to repeat, until the last attempt
@@ -818,7 +819,7 @@ async function run(
     provider_account_id: string | null;
     provider_channel_id: string | null;
   },
-  stillClaimed: (tx: TenantTx) => Promise<boolean>,
+  claim: ConnectClaim,
 ): Promise<Result> {
   const c = deps.connectDeps;
   try {
@@ -841,7 +842,7 @@ async function run(
             channelId: req.provider_channel_id,
             displayPhone: displayPhone ?? '',
           },
-          { stillClaimed },
+          { claim },
         );
         return { status: 'done', connectionId: view.id };
       }
