@@ -2,6 +2,10 @@
 
 What has changed for partners, newest first. A change of wording is not listed.
 
+## 2026-12-25
+
+- New: `POST /v1/public/lead-sources/{id}` takes a lead from any website or tool, as JSON or form data of at most 64 KiB. The sender proves itself with the secret of the incoming webhook (`X-Webhook-Secret` or `Authorization: Bearer`) or with a signature. Send again after a 503, waiting as `Retry-After` says; the same delivery makes one lead.
+
 ## 2026-12-24
 
 - New: `GET /v1/inquiries/{id}/visit` reads the website visit that came with an Inquiry: the first and the latest touch, each with its page, its referring site and the URL values the business keeps (the schema `InquiryVisit`). It never shows a click id or a visitor id.
