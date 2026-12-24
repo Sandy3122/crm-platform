@@ -328,7 +328,7 @@ Isolation cases: the new tables in the A1 catalogue test; another tenant's lead.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-03a URL values, mapping and source rules: tables and intake
-Status: todo · Depends on: M16-01a, M16-02 · Migration: **yes** · Decisions: PADR-017, 018, 037, 051, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 on branch `m16-03a-url-values-storage`) · Depends on: M16-01a, M16-02 · Migration: **yes** · Decisions: PADR-017, 018, 037, 051, 101
 Steps: (1) tenant tables for websites, kept URL values, value mappings and source rules; (2) the standard names as starting rows, editable: new tenants get them at set-up, existing tenants from a one-time job per tenant (origin `parameter_change`, safe to run twice); (3) optional: map a value to an option of a
 **choice** field, to group campaigns (many values to one option; exact or "starts with"; first match by position), through the one existing mapper; (4) the field is set in the lead's own transaction;
 (5) unknown URL names are recorded without content; (6) the intake is told the **channel** (Meta form, website, webhook) apart from the category, and a source rule changes only the category, at creation only, never for
@@ -340,7 +340,13 @@ Meta form leads.
 - [ ] Click ids of other platforms that a business keeps (msclkid, ttclid, twclid, li_fat_id, dclid, yclid, srsltid, epik, sccid, irclickid, rdt_cid) are deleted after 90 days as well; one list for the code and the database check. For them the rules of our seven hold: an automation may copy one by its path, reports and API answers never show one.
 - [ ] A business that keeps a name like `email` or `phone` sees a warning and may go on; the value is erased with the person.
 - [ ] A mapping is refused unless its field is an active, filterable choice field without a special right, not unique and not owned by another system.
-Isolation cases: another tenant's website, value, field or option answers 404; the new tables in the A1 catalogue test.
+- [ ] A required lead field that is empty never stops a lead from outside (Meta form, website form, form API); staff still must fill it. (Defect found while planning: such a lead was refused, tried again and given up.)
+Two parts, each its own pull request: (1) storage and life cycle: migration 000085, set-up job, other platforms' click ids, erasure, export, restore, move, and the defect above; (2) meaning at intake: mapping, source rules, unknown names, commands.
+Build choices: names are the key of a URL value, so mappings survive a move; other platforms' click ids have a table of their own, which reports and answers never read; starting source rules only for `gclid`, `gbraid`, `wbraid` (Google Ads), none for
+`fbclid`, because unpaid Facebook links carry it too; a form answer wins over a URL mapping for the same field; a mapping reads the first visit, and the latest only when the first has no such value.
+Used under the owner's "never stop for any kind of approvals" (2026-12-24): one more approved entry in `tools/checks/db-catalog.ts`. The router role may read five columns of `inbound.website` (id, tenant, public key, status, allowed origins),
+as it does for `inbound.hosted_form`, because a visitor's request names no tenant.
+Isolation cases: another tenant's website, value or field answers 404, and its option the same as an option that does not exist; the new tables in the A1 catalogue test.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-03b URL values: routes, new values and older leads
