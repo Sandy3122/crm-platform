@@ -82,7 +82,7 @@ The pipeline is built so that a model is paid for only where judgement is needed
 | Reviewers by files | `isolation-auditor` only for migrations, `src/platform/(db\|tenancy\|work\|search\|feed\|cache\|files\|authz\|events)`, `routes.ts`, `tools/db`; `migration-reviewer` only for migrations; `ui-reviewer` only for `apps/web/src`; `independent-reviewer` only for a proof PASS, milestone or stage. |
 | Short, file-based handoffs | Stage files of at most 60 lines; agents get paths, not pasted text; every report is capped at 30-40 lines. The main session keeps conclusions only. |
 | Continue, don't restart | Fix rounds go to the same agent with `SendMessage`, so its loaded context is reused instead of rebuilt. |
-| Parallel where safe | CI runs in the background while the read-only reviewers work; CI is re-run only if their fixes changed code. |
+| Parallel where safe | The read-only reviewers work at the same time as the local checks. Push when their points are closed: every new commit starts GitHub's full run again. |
 | Targeted first, full once | Builders run only the task's test files; the full run on GitHub, on the pull request; concurrency proofs five times once. |
 | Usage guard | If plan usage is 80% or more, the orchestrator offers: cheaper path, pause, or stop after the plan. |
 
