@@ -34,6 +34,7 @@ import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { leadFates, openUntilAtOpening } from '../../src/platform/restore/leads-left.ts';
+import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { entriesLeftAtOpening, openingLines } from '../../src/platform/tenancy/entries-left.ts';
 import {
   acceptedLeftBehind,
@@ -234,6 +235,8 @@ try {
         leadFates: fates,
         acceptLeftBehind,
         acceptNotOnUnite,
+        // a reminder run that ends at the opening starts the later Setup of its automation (M16-08a2)
+        handOn: buildRuntime(clock).workflow.handOn,
       };
       const r =
         cmd === 'suspend'
