@@ -59,6 +59,7 @@ import {
   registerIntegrationRoutes,
   registerMetaPageRoutes,
   registerPublicFormRoutes,
+  registerPublicLeadSourceRoutes,
   registerPublicWebsiteRoutes,
   registerUniteKinds,
   registerWhatsAppSettingsRoutes,
@@ -92,6 +93,10 @@ import { createInviteService } from '../platform/identity/invite.ts';
 import type { SignupService } from '../platform/identity/signup.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
+import {
+  clearLeadSourceTestValues,
+  registerLeadSourceTestValuesKind,
+} from '../platform/inbound/lead-source-test-kind.ts';
 import { registerRawMessagePurge } from '../platform/inbound/raw-purge.ts';
 import {
   createSweepStart,
@@ -225,6 +230,13 @@ export const contactTimeMergeMover: MergeMover = async (c, m) => ({
 export const unmappedAnswerErasureHook: ErasureHook = async (c, e) => ({
   unmapped_form_answers: await deleteUnmappedOfContacts(c.tx, e.erasedIds),
 });
+/**
+ * M16-05 (privacy review of 05a): the values of a lead source's last test name no Contact, so an erasure cannot tell whose they
+ * are: every source's test values of the business go with any erasure, in its transaction (the field names stay).
+ */
+export const leadSourceTestErasureHook: ErasureHook = async (c) => ({
+  lead_source_test_values: await clearLeadSourceTestValues(c.tx),
+});
 export const unmappedAnswerMergeMover: MergeMover = async (c, m) => ({
   unmapped_form_answers: await moveUnmappedToSurvivor(c.tx, m.loserId, m.survivorId),
 });
@@ -317,6 +329,8 @@ export function composeRuntime(
   // M5 gap 6: the answers purge of website submissions that never became a Contact; the API only arms it when it
   // stores answers (no alert here), the worker runs it with the real alert
   registerHostedAnswersPurge(registry, { clock, db });
+  // M16-05: the values of a lead source's last test go after 24 hours; the API arms it with a test, the worker runs it
+  registerLeadSourceTestValuesKind(registry, { clock });
   // M12-21: the 30-day clearing of raw WhatsApp messages; the worker arms and runs it, with the real alert
   registerRawMessagePurge(registry, { clock });
   // M12-10: the feed keeps entries for 30 days; the worker arms and runs the purge, with the real alert
@@ -655,6 +669,17 @@ export function composeApi(deps: {
   });
   // the tracking script's settings (M16-04): no token, the website key and the Origin; the tenant from the key's website.
   // Its own rate limiter: a flood of page views cannot evict the forms', sign-in or pipeline buckets.
+  // the incoming webhook (M16-05): no token, the public id selects the source and its secret proves the sender; the tenant
+  // from the source (router read). Its own rate limiter: strangers and busy tools cannot evict other buckets.
+  registerPublicLeadSourceRoutes(server.app, {
+    db,
+    log,
+    clock,
+    registry,
+    limiter: new RateLimiter(clock, config.http.rateLimit),
+    metrics,
+    secrets: deps.secrets,
+  });
   registerPublicWebsiteRoutes(server.app, {
     db,
     log,
@@ -706,6 +731,7 @@ export function composeApi(deps: {
       serviceRelationshipErasureHook,
       contactTimeErasureHook,
       unmappedAnswerErasureHook,
+      leadSourceTestErasureHook,
     ],
     messages: createMessageErasure(keys),
   });

@@ -45,6 +45,7 @@ import { uuidv7 } from '../platform/ids.ts';
 import { purgeAlert, registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import { inboxDeadLetterAlert } from '../platform/inbound/lead-attention.ts';
 import { leadAlreadyHereNote } from '../platform/inbound/lead-processing.ts';
+import { registerLeadSourceTestValuesKind } from '../platform/inbound/lead-source-test-kind.ts';
 import {
   ensureRawMessagePurge,
   rawPurgeAlert,
@@ -209,6 +210,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     // the root logger: each line is written with the purged tenant's id
     alert: purgeAlert(rootLogger, new MetricsRegistry()),
   });
+  // M16-05: the values of a lead source's last test are deleted 24 hours after it came (the API registers it to arm it)
+  registerLeadSourceTestValuesKind(runtime.registry, { clock });
   // M12-21: raw WhatsApp messages are cleared 30 days after they arrived; one never processed stays and is said
   registerRawMessagePurge(runtime.registry, {
     clock,
