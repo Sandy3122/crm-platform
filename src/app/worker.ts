@@ -102,7 +102,9 @@ import { registerTenantExport } from './tenant-export.ts';
 import { registerUsageNotices } from './usage-notices.ts';
 import { registerWebhookDelivery } from './webhook-delivery.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
+import { registerWorkflowFacts } from './workflow-facts.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
+import { registerWorkflowPeople } from './workflow-people.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
 import { registerWorkflowTriggers } from './workflow-triggers.ts';
 import { registerWorkflowVisits } from './workflow-visits.ts';
@@ -175,6 +177,12 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerWorkflowTags(runtime.automation, { clock, registry: runtime.registry });
   // the workflow `visit` condition (M6-04b): the same port as the API process, so a run's condition can be judged
   registerWorkflowVisits(runtime.automation);
+  // the workflow `fact` condition (M16-08b): the same port as the API process, so a lead's condition can be judged
+  registerWorkflowFacts(runtime.automation);
+  // M16-08b: the same erasure check before every condition as the API process
+  registerWorkflowPeople(runtime.automation);
+  // M16-08b: a blocked automation run is logged by the worker, not only audited (codes and ids only)
+  runtime.notices.log = log;
   registerWorkflowMessaging(runtime.automation, {
     clock,
     registry: runtime.registry,

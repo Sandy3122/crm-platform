@@ -113,6 +113,11 @@ export interface Runtime {
     publisherRemoved?: MembershipRemovedNotice;
     /** M11-04: the composition root queues the usage e-mail notice here (src/platform/limits/notices.ts) */
     usageCrossed?: UsageCrossed;
+    /**
+     * M16-08b: where the engine logs a blocked run or a tripped breaker (codes and ids only); the worker sets it with
+     * its logger. Unset, the run is still audited and the notice still raised.
+     */
+    log?: BoundLogger;
   };
 }
 
@@ -183,6 +188,13 @@ export function buildRuntime(clock: Clock): Runtime {
     },
     usageCrossed: async (tx, crossing) => {
       await notices.usageCrossed?.(tx, crossing);
+    },
+    // late-bound like the notices: the engine is built before the worker has its logger
+    log: {
+      debug: (code, fields) => notices.log?.debug(code, fields),
+      info: (code, fields) => notices.log?.info(code, fields),
+      warn: (code, fields) => notices.log?.warn(code, fields),
+      error: (code, fields) => notices.log?.error(code, fields),
     },
     // No action is implemented yet (tasks, messages and the rest arrive with their modules). A step that
     // reaches this fails loudly and goes to the dead letters; nothing is silently skipped.
