@@ -176,6 +176,46 @@ test.describe('calendar day view', () => {
     await expect(page.getByText('Anything scheduled here')).toHaveCount(0);
   });
 
+  // staff could offer a time that is taken in Unite: the line is there on a full and on an empty day, and only when the API says so
+  test('new bookings may be missing: the line stands above the calendar, on an empty day too, and only then', async ({ browser }) => {
+    const LINE = 'New bookings may be missing here. Check Unite before you say that a time is free.';
+    const held =
+      (rows: NonNullable<CalendarData['bookings']>): Answer =>
+      (route) =>
+        json({ data: rows, next_cursor: null, new_bookings_held: true })(route);
+    const line = (page: Page) => page.locator('[data-state="new-held"]');
+    const rows = (DATA.bookings ?? []).slice(0, 4);
+    for (const [name, opts] of [
+      ['light', {}],
+      ['dark', { scheme: 'dark' }],
+      ['light-rtl', { rtl: true }],
+    ] as const) {
+      const page = await open(browser, opts);
+      await mockCalendar(page, DATA, { '/v1/bookings': held(rows) });
+      await goto(page);
+      await expect(line(page)).toHaveText(LINE);
+      await expect(page.locator('[data-booking-id]')).toHaveCount(4);
+      await page.screenshot({ path: `${SHOTS}/calendar-new-held-${name}.png` });
+      if (name === 'light') {
+        const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
+        expect(results.violations).toEqual([]);
+      }
+      await page.context().close();
+    }
+    const empty = await open(browser);
+    await mockCalendar(empty, DATA, { '/v1/bookings': held([]) });
+    await goto(empty);
+    await expect(line(empty)).toHaveText(LINE);
+    await expect(empty.locator('[data-state="empty"]')).toBeVisible();
+    await empty.context().close();
+
+    const usual = await open(browser);
+    await mockCalendar(usual, DATA);
+    await goto(usual);
+    await expect(usual.locator('[data-booking-id]')).toHaveCount(4);
+    await expect(line(usual)).toHaveCount(0);
+  });
+
   test('Previous, Next and Today move the day', async ({ browser }) => {
     const page = await open(browser);
     await mockCalendar(page, DATA);
