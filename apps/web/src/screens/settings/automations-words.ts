@@ -200,6 +200,11 @@ const REASONS: Record<string, () => string> = {
     t('automations.reason.blocked_unreadable', 'the saved automation is damaged and cannot be read'),
   setup_not_matched: () =>
     t('automations.reason.setup_not_matched', "this Setup's conditions were not met, so it was skipped"),
+  blocked_value_expired: () =>
+    t(
+      'automations.reason.blocked_value_expired',
+      'the click id was already deleted, so nobody can say whether there was one',
+    ),
   blocked_needs_setups: () =>
     t(
       'automations.reason.blocked_needs_setups',

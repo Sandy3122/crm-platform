@@ -6,7 +6,11 @@
 // Row level security does the tenant filter: another tenant's id simply finds nothing, which the routes turn into the
 // same 404 as an id that never existed.
 import { sql, type TenantTx } from '../db/index.ts';
+import { catalogueFor, catalogueId, listFieldDefinitions } from '../fields/index.ts';
+import type { Access, FieldCatalogue } from '../policy/index.ts';
+import { type ConditionStep, type FieldOperator, operatorsFor, parseFieldRef } from './conditions.ts';
 import type { ActionDef, AutomationRegistry, TriggerDef } from './registry.ts';
+import { allStepsOf, setupsOf } from './setups.ts';
 
 export type WorkflowStatus = 'draft' | 'active' | 'paused' | 'archived';
 export type RunState = 'waiting' | 'completed' | 'exited' | 'dropped' | 'blocked';
@@ -264,10 +268,13 @@ export async function listRuns(
     entityType?: string;
     entityId?: string;
     state?: RunState;
+    /** only the runs this viewer may see (`visibleRunsOf`), filtered in the query so a page stays full */
+    visible?: VisibleRuns;
   },
 ): Promise<RunSummary[]> {
   return runsWhere(tx, (base) => {
     let query = base.orderBy('id', 'desc').limit(q.limit);
+    if (q.visible) query = query.where(isVisibleRun(q.visible));
     if (q.after) query = query.where('id', '<', q.after);
     if (q.workflowId) query = query.where('workflow_id', '=', q.workflowId);
     if (q.entityType) query = query.where('entity_type', '=', q.entityType);
@@ -277,8 +284,15 @@ export async function listRuns(
   });
 }
 
-export async function getRun(tx: TenantTx, id: string): Promise<RunSummary | undefined> {
-  const [run] = await runsWhere(tx, (q) => q.where('id', '=', id).limit(1));
+export async function getRun(
+  tx: TenantTx,
+  id: string,
+  visible?: VisibleRuns,
+): Promise<RunSummary | undefined> {
+  const [run] = await runsWhere(tx, (q) => {
+    const one = q.where('id', '=', id).limit(1);
+    return visible ? one.where(isVisibleRun(visible)) : one;
+  });
   return run;
 }
 
@@ -361,4 +375,194 @@ export async function liveWorkflowsPublishedBy(tx: TenantTx, membershipId: strin
        and w.status in ('active', 'paused')
      order by w.id`.execute(tx.db);
   return r.rows.map((x) => x.id);
+}
+
+/** One field or fact a condition may name, as the editor lists it (M16-08b). */
+export interface ConditionField {
+  /** what a condition names: `<entity>.cf_<32 hex>` for a custom field, `<entity>.<name>` for a fact */
+  id: string;
+  entityType: string;
+  type: string;
+  /** the custom field's own label (the tenant's), or the fact's label */
+  label: string;
+  operators: readonly FieldOperator[];
+  /**
+   * for a choice: where its choices come from - a list route (`field_definition`, `inquiry_stages`, `memberships` ...)
+   * or a fixed set of codes the editor words itself (`source_categories`, `customer_kinds`); else null
+   */
+  optionsFrom: string | null;
+}
+
+/**
+ * The fields and facts a condition may name, for THIS viewer (M16-08b): of the record types the triggers are about,
+ * the custom fields that are active, indexed and of the normal class (a sensitive or health field is never offered,
+ * though today's conditions on one keep running), and the facts the modules' ports declare; each only when the viewer
+ * can read it tenant-wide, through the one field-visibility point (`catalogueFor` / `canRead`). Tenant data: no-store.
+ */
+export async function conditionFieldsFor(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  entityType?: string,
+): Promise<ConditionField[]> {
+  const grants = await access.grants();
+  const entities = [...new Set(automation.triggers().map((t) => t.entityType))]
+    .filter((e) => entityType === undefined || e === entityType)
+    .sort();
+  const out: ConditionField[] = [];
+  for (const entity of entities) {
+    const port = automation.recordFacts(entity);
+    const facts = port ? await port.facts(tx) : [];
+    const catalogue = await catalogueFor(
+      tx,
+      access.catalogue,
+      entity,
+      facts.map((f) => f.field),
+    );
+    for (const f of facts) {
+      if (!catalogue.canRead(grants, f.field.id)) continue;
+      out.push({
+        id: f.field.id,
+        entityType: entity,
+        type: f.field.type,
+        label: f.field.label,
+        operators: operatorsFor(f.field.type, f.field.classification, f.presenceOnly === true),
+        optionsFrom: f.optionsFrom ?? null,
+      });
+    }
+    for (const d of await listFieldDefinitions(tx, entity)) {
+      if (d.status !== 'active' || d.classification !== 'normal' || (!d.filterable && !d.unique)) continue;
+      const id = catalogueId(d);
+      if (!catalogue.canRead(grants, id)) continue;
+      out.push({
+        id,
+        entityType: entity,
+        type: d.type,
+        label: d.label,
+        operators: operatorsFor(d.type, d.classification),
+        optionsFrom: d.type === 'choice' ? 'field_definition' : null,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * The ids of the conditions of a definition that name a field or fact THIS viewer cannot read (M16-08b): the Setups
+ * holding one have their runs left out for that viewer (`visibleRunsOf`), because a true or false on a field the viewer may not
+ * see tells them its value. Read through the one field-visibility point; a field that is gone or archived counts as
+ * not readable.
+ */
+export async function hiddenConditionIds(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  definition: unknown,
+  /** catalogues already built, by record type, so several definitions cost one catalogue each */
+  catalogues: Map<string, FieldCatalogue> = new Map(),
+): Promise<Set<string>> {
+  const hidden = new Set<string>();
+  const grants = await access.grants();
+  for (const raw of allStepsOf(definition)) {
+    const c = raw as Partial<ConditionStep> & { fact?: unknown; field?: unknown };
+    if (c.type !== 'condition' || typeof c.id !== 'string') continue;
+    let ref: string | undefined;
+    let entity: string | undefined;
+    if (c.kind === 'field' && typeof c.field === 'string') {
+      ref = c.field;
+      entity = parseFieldRef(c.field)?.entityType;
+    } else if (c.kind === 'fact' && typeof c.fact === 'string') {
+      ref = c.fact;
+      entity = c.fact.split('.')[0];
+    } else continue;
+    if (!entity) {
+      hidden.add(c.id);
+      continue;
+    }
+    let catalogue = catalogues.get(entity);
+    if (!catalogue) {
+      const port = automation.recordFacts(entity);
+      const facts = port ? await port.facts(tx) : [];
+      catalogue = await catalogueFor(
+        tx,
+        access.catalogue,
+        entity,
+        facts.map((f) => f.field),
+      );
+      catalogues.set(entity, catalogue);
+    }
+    if (!catalogue.canRead(grants, ref)) hidden.add(c.id);
+  }
+  return hidden;
+}
+
+/**
+ * The runs of one automation THIS viewer may see (M16-08b, isolation review): the (version, Setup) pairs whose Setup
+ * holds no condition on a field or fact the viewer cannot read. A run of any other pair is left out of the list and its
+ * single read is 404, whatever its state: its state, steps, times and even its id (a uuidv7 carries the time) would tie
+ * the condition's answer to one record. A version that cannot be read gives no pair, so its runs are left out too.
+ * `setupIds[k]` null is a run made before Setups existed: it belongs to the first Setup.
+ * Fixed cost: one query for the automation's versions and one field catalogue per record type.
+ */
+export interface VisibleRuns {
+  versions: number[];
+  setupIds: (string | null)[];
+  /** a Setup or version was left out: only then can there be hidden runs */
+  leftOut: boolean;
+}
+
+export async function visibleRunsOf(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  workflowId: string,
+): Promise<VisibleRuns> {
+  const rows = await tx.db
+    .selectFrom('platform.workflow_version')
+    .select(['version', 'definition'])
+    .where('workflow_id', '=', workflowId)
+    .orderBy('version')
+    .execute();
+  const out: VisibleRuns = { versions: [], setupIds: [], leftOut: false };
+  const catalogues = new Map<string, FieldCatalogue>();
+  for (const r of rows) {
+    const hidden = await hiddenConditionIds(tx, access, automation, r.definition, catalogues);
+    const setups = setupsOf(r.definition);
+    if (setups.length === 0) out.leftOut = true;
+    setups.forEach((setup, k) => {
+      const ids = [...setup.conditions, ...setup.steps]
+        .filter((x) => x.type === 'condition')
+        .map((x) => x.id);
+      if (ids.some((id) => id === undefined || hidden.has(id))) {
+        out.leftOut = true;
+        return;
+      }
+      out.versions.push(r.version);
+      out.setupIds.push(setup.id);
+      if (k === 0) {
+        out.versions.push(r.version);
+        out.setupIds.push(null);
+      }
+    });
+  }
+  return out;
+}
+
+/** The SQL test "this run is one the viewer may see" (`visibleRunsOf`), on `platform.workflow_run`. */
+const isVisibleRun = (v: VisibleRuns) => sql<boolean>`exists (
+  select 1 from unnest(${v.versions}::int[], ${v.setupIds}::text[]) as v(version, setup_id)
+   where v.version = platform.workflow_run.workflow_version
+     and v.setup_id is not distinct from platform.workflow_run.setup_id)`;
+
+/** Whether the automation has runs this viewer may not see (the list says so, without a number). */
+export async function hasHiddenRuns(tx: TenantTx, workflowId: string, v: VisibleRuns): Promise<boolean> {
+  if (!v.leftOut) return false;
+  const r = await tx.db
+    .selectFrom('platform.workflow_run')
+    .select('id')
+    .where('workflow_id', '=', workflowId)
+    .where((eb) => eb.not(isVisibleRun(v)))
+    .limit(1)
+    .executeTakeFirst();
+  return r !== undefined;
 }
