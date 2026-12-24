@@ -448,10 +448,21 @@ export async function addUrlValue(
       .returning(['name', 'label', 'state', 'standard', 'version'])
       .executeTakeFirstOrThrow(),
   );
-  // chosen now: no longer a name seen
-  await c.tx.db.deleteFrom('inquiry.url_name_seen').where('name', '=', name).execute();
+  await forgetNameSeen(c.tx, name);
   await audit(c.tx, { ...c.actor, action: 'tracking.url_value_added', data: { name, state } });
   return saved(r, state === 'kept' && isPersonalUrlName(name) ? ['personal_name'] : []);
+}
+
+/**
+ * A name the business has chosen now is no longer a name seen. Takes the lock a lead only TRIES to take
+ * (`noteUnknownUrlNames`), so a lead that comes in meanwhile leaves its names out instead of waiting for this change.
+ */
+async function forgetNameSeen(tx: TenantTx, name: string): Promise<void> {
+  await sql`
+    select pg_advisory_xact_lock(hashtextextended(platform.current_tenant_id()::text, ${SEEN_LOCK_SEED}))`.execute(
+    tx.db,
+  );
+  await tx.db.deleteFrom('inquiry.url_name_seen').where('name', '=', name).execute();
 }
 
 /** Changes a name's label or state ("start saving" or "ignore"). A URL name is never deleted. */
@@ -472,7 +483,7 @@ export async function setUrlValue(
     .where('name', '=', cur.name)
     .returning(['name', 'label', 'state', 'standard', 'version'])
     .executeTakeFirstOrThrow();
-  await c.tx.db.deleteFrom('inquiry.url_name_seen').where('name', '=', cur.name).execute();
+  await forgetNameSeen(c.tx, cur.name);
   await audit(c.tx, {
     ...c.actor,
     action: 'tracking.url_value_changed',
