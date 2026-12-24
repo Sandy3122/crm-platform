@@ -4,6 +4,7 @@ What has changed for partners, newest first. A change of wording is not listed.
 
 ## 2026-12-24
 
+- New: `GET /v1/inquiries/{id}/visit` reads the website visit that came with an Inquiry: the first and the latest touch, each with its page, its referring site and the URL values the business keeps (the schema `InquiryVisit`). It never shows a click id or a visitor id.
 - `GET /v1/bookings` with a `location_id` may send `new_bookings_held` (always `true` when it is there): new bookings from that Location's outside system may be missing here. Check that system before you offer a time.
 
 ## 2026-12-23
