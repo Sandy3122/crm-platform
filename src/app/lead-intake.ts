@@ -194,6 +194,8 @@ export function createLeadIntake(deps: {
                 // an integration holds no field permission: only fields with none are written (checked above)
                 grants: new Grants([]),
                 catalogue: await catalogueFor(tx, deps.permissions, 'inquiry'),
+                // M16-03a: an empty required field never stops a lead from outside (nobody can fill it here); staff must
+                skipRequired: true,
               },
             }
           : {}),
