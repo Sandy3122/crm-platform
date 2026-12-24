@@ -1,7 +1,14 @@
 // The route table, built from the one navigation config (config.ts). Every path, title and redirect comes from
 // there, so the sidebar, the breadcrumbs and the router cannot disagree. A screen that is built registers itself
 // in SCREENS by its path pattern; any other route in the config shows ComingSoon, never a blank page.
-import { type IndexRouteObject, Outlet, type RouteObject, redirect } from 'react-router';
+import {
+  type IndexRouteObject,
+  Navigate,
+  Outlet,
+  type RouteObject,
+  redirect,
+  useLocation,
+} from 'react-router';
 import { routes as activityRoutes } from '../screens/activity/routes';
 import { routes as calendarRoutes } from '../screens/calendar/routes';
 import { routes as companyRoutes } from '../screens/company/routes';
@@ -10,10 +17,11 @@ import { routes as conversationRoutes } from '../screens/conversation/routes';
 import { routes as dealRoutes } from '../screens/deal/routes';
 import { routes as leadRoutes } from '../screens/lead/routes';
 import { routes as reportRoutes } from '../screens/reports/routes';
-import { integrationRoutes, routes as settingsRoutes } from '../screens/settings/routes';
+import { integrationRoutes, movedRoutes, routes as settingsRoutes } from '../screens/settings/routes';
 import { NAV, type NavItem, type NavRoute, navRoutes } from './config';
 import type { Msg } from './entities';
 import { ComingSoon, NotFoundPage, ScreenFrame } from './frame';
+import { LEGACY_PATHS, legacyTarget } from './legacy';
 
 /**
  * Every route names its title as a fixed message; document.title is built only from these, never from data
@@ -42,6 +50,7 @@ export const SCREENS: Record<string, Lazy> = {
   ...conversationRoutes,
   ...reportRoutes,
   ...settingsRoutes,
+  ...movedRoutes,
   ...integrationRoutes,
 };
 
@@ -94,6 +103,16 @@ function screenRoute(route: NavRoute, item: NavItem): RouteObject {
   return framed(item, route.title, screen, route.path);
 }
 
+/**
+ * A page that moved out of Settings: the old address opens the new one and keeps the search parameters and the hash
+ * (the id of an open item). `replace`, so Back does not return to the address that only redirects.
+ */
+function MovedPage() {
+  const { pathname, search, hash } = useLocation();
+  const to = legacyTarget(pathname, search, hash);
+  return to ? <Navigate to={to} replace /> : <NotFoundPage />;
+}
+
 /** The staff screens inside the signed-in shell: "/" shows Today, every config route, then the catch-all. */
 export function appRoutes(): RouteObject[] {
   const routes = navRoutes(NAV).flatMap((route) => {
@@ -109,5 +128,12 @@ export function appRoutes(): RouteObject[] {
     element: <NotFoundPage />,
     handle: { title: NOT_FOUND_TITLE } satisfies RouteHandle,
   };
-  return [...home, ...routes, notFound];
+  const moved = Object.keys(LEGACY_PATHS).map(
+    (path): RouteObject => ({
+      path,
+      element: <MovedPage />,
+      handle: { title: NOT_FOUND_TITLE } satisfies RouteHandle,
+    }),
+  );
+  return [...home, ...routes, ...moved, notFound];
 }
