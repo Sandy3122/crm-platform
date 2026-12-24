@@ -1910,6 +1910,8 @@ export interface InquiryStageTable {
   position: Generated<number>;
   is_initial: Generated<boolean>;
   is_inactivity_target: Generated<boolean>;
+  /** M16-09: the stage counts as qualified in the campaign report (a lead that is or ever was in it) */
+  counts_as_qualified: Generated<boolean>;
   retired_at: Timestamp | null;
   version: Generated<number>;
   created_at: ColumnType<Date, Date | string, never>;

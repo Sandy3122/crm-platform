@@ -202,6 +202,7 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
         'revenue-by-source',
         'lifetime-value',
         'breakdown/inquiries',
+        'campaigns',
       ].map((r) => [`/v1/reports/${r}`, [M7, `path: '/v1/reports/${r}'`]]),
     ),
     // M16-03b: URL names have no id; the case compares the lists of two businesses

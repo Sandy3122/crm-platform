@@ -579,13 +579,15 @@ Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-09 Campaign report
-Status: todo · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-09-campaign-report`; the screen comes with M16-07) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
 Steps: (1) a stage can be marked "counts as qualified"; (2) leads, qualified, booked, visited and customers per mapped campaign, source or medium, for the leads
 created in the period; (3) people see only their Locations; (4) unmapped and absent are two separate rows; (5) read as a breakdown at the time of asking, not a new rollup kind; (6) the screen says that changing the "qualified" mark also changes past numbers.
-- [ ] The five numbers of a made-up month are right, with one lead counted once however often it changed stage.
-- [ ] The total equals the leads of the funnel report for the same filter.
-- [ ] Erasing a person keeps the count and removes the values.
-- [ ] No click id, visitor id, page or raw UTM text is in the report.
+- [x] The five numbers of a made-up month are right, with one lead counted once however often it changed stage.
+- [x] The total equals the leads of the funnel report for the same filter.
+- [x] Erasing a person keeps the count and removes the values.
+- [x] No click id, visitor id, page or raw UTM text is in the report.
+- [ ] The screen says that changing the "qualified" mark also changes past numbers.
+Part 1 built 2026-12-24 (migration 000089, amendment 4 to PADR-101; tests: `test/reports-campaigns-api.test.ts`, `campaign-stage-mark-export.test.ts`, proof A1). Measured: 100,000 leads over 36 months in 1.8 seconds.
 Isolation cases: another tenant's leads; a Location the person may not see.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 

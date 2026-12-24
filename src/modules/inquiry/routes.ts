@@ -7,12 +7,9 @@
 // Inquiry is unknown without `retention_hold.view`; a holder's read is audited `inquiry.held_read`). Another tenant's
 // id, an unknown id, a malformed id and an Inquiry outside the caller's scope answer the same 404. Attribution and
 // patient kind are never writable; click ids, lead ids and raw source values are never returned or filtered on.
-import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
-import { cacheKey } from '../../platform/cache/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
-import { sql } from '../../platform/db/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import {
   assertIndexReady,
@@ -30,7 +27,7 @@ import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/
 import { parseMonthRange } from '../../platform/http/routes/reports.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { PermissionCatalogue } from '../../platform/policy/index.ts';
-import { drillDownFunnel, type Reporting, reportEtag, STEPS } from '../../platform/reporting/index.ts';
+import { drillDownFunnel, type Reporting, STEPS } from '../../platform/reporting/index.ts';
 import { activeHold } from '../../platform/retention/index.ts';
 import { assertFilterShape, assertListFilterable, parseFilterValue } from '../../platform/views/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
@@ -44,6 +41,7 @@ import {
 } from '../contact/index.ts';
 import { bothLocations, createdWindow } from './breakdown.ts';
 import { getBulkJob, listBulkItems, parseBulkStage, previewBulkStage, startBulkStage } from './bulk.ts';
+import { registerCampaignReportRoutes } from './campaign-routes.ts';
 import {
   createInquiry,
   createReferrer,
@@ -69,6 +67,7 @@ import {
   inactivityConfig,
   previewInactivity,
 } from './inactivity.ts';
+import { liveAnswer, liveReadTimeout, NOT_MODIFIED, startLiveRead, stoppedAs503 } from './live-read.ts';
 import {
   createLostReason,
   createSource,
@@ -299,9 +298,6 @@ const visitSchema = {
 const presentTouch = (t: VisitTouch | null) =>
   t && { at: t.at.toISOString(), page: t.page, referrer: t.referrer, values: t.values };
 
-/** a conditional read whose validator still matches: 304, no body */
-const NOT_MODIFIED = Symbol('not-modified');
-
 export interface InquiryRouteDeps {
   clock: Clock;
   registry: WorkRegistry;
@@ -325,7 +321,7 @@ export function registerInquiryRoutes(
   // checked now: a template range outside the platform bounds stops the start
   const inactivity = deps.inactivity ?? inactivityConfig();
   // capped at 10 s: the option can only ever lower the limit, never raise or remove it
-  const breakdownTimeout = `${Math.min(10_000, Math.max(1, Math.floor(deps.breakdownTimeoutMs ?? 10_000)))}ms`;
+  const breakdownTimeout = liveReadTimeout(deps.breakdownTimeoutMs);
 
   const actorOf = (req: FastifyRequest, p: PipelineContext) => ({
     actorType: p.principal.kind === 'membership' ? ('membership' as const) : ('service_client' as const),
@@ -796,35 +792,27 @@ export function registerInquiryRoutes(
     },
     async (req, reply) => {
       reply.header('cache-control', 'private, no-store');
-      let out: unknown;
-      try {
-        out = await pipeline.run(req, async (p) => {
+      const out = await stoppedAs503(() =>
+        pipeline.run(req, async (p) => {
           const grants = await p.access.grants();
           if (!grants.hasAny('reports.view')) throw new ProblemError('forbidden');
           const range = parseMonthRange(req.query);
           const asOf = clock.now().toISOString();
-          // The validator (PADR-052 cache key through the one helper): tenant, the viewer's effective scope (permissions and
-          // Locations), the field, the months and, as the data watermark, a hash of the answer itself (everything but
-          // `data_as_of`). This is a live read with no rollup to watermark, so the counts are computed every time; a repeat
-          // saves the transfer, not the read. Nothing personal is in it: the parts are hashed, the ETag is a hash of the key.
-          const answer = (body: Record<string, unknown>) => {
-            const { data_as_of: _asOf, ...rest } = body;
-            const tag = reportEtag(
-              cacheKey({
-                tenantId: p.principal.tenantId,
-                namespace: 'reporting.breakdown',
-                scope: grants,
-                parts: {
-                  field: req.query.field_id,
-                  from: range.from,
-                  to: range.to,
-                  watermark: createHash('sha256').update(JSON.stringify(rest)).digest('base64url'),
-                },
-              }),
+          // the validator: the field and the months, with the shared live-read watermark (live-read.ts)
+          const answer = <B extends { data_as_of: string }>(body: B) =>
+            liveAnswer(
+              req,
+              reply,
+              p,
+              grants,
+              'reporting.breakdown',
+              {
+                field: req.query.field_id,
+                from: range.from,
+                to: range.to,
+              },
+              body,
             );
-            reply.header('etag', tag);
-            return req.headers['if-none-match'] === tag ? NOT_MODIFIED : body;
-          };
           const none = {
             data_as_of: asOf,
             omitted: true,
@@ -834,18 +822,8 @@ export function registerInquiryRoutes(
             not_set: 0,
             data: [],
           };
-          // one breakdown per user at a time (05e 277): a second one asked while the first runs is refused, never queued. The lock
-          // is held to the end of this transaction, keyed by tenant and user ids only.
-          const key = `breakdown:${p.principal.tenantId}:${p.principal.id}`;
-          const lock = await sql<{ ok: boolean }>`
-          select pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended(${key}, 0)) as ok`.execute(
-            p.tx.db,
-          );
-          if (!lock.rows[0]?.ok) throw new ProblemError('rate_limited', undefined, 2);
-          // 10 s per statement (local to this transaction; PostgreSQL applies it to each statement, PADR-085), the candidate query included
-          await sql`select pg_catalog.set_config('statement_timeout', ${breakdownTimeout}, true)`.execute(
-            p.tx.db,
-          );
+          // one live report per user at a time (05e 277), 10 s per statement, the candidate query included (live-read.ts)
+          await startLiveRead(p, breakdownTimeout);
           // the leads the viewer may open, created in the months asked for
           const reportScope = grants.locations('reports.view');
           const scope = bothLocations(
@@ -899,16 +877,14 @@ export function registerInquiryRoutes(
               };
             }),
           });
-        });
-      } catch (e) {
-        // a read stopped at the statement limit (57014) is the retryable "Service not ready", never a 500 (no new code)
-        if ((e as { code?: unknown } | null)?.code === '57014')
-          throw new ProblemError('database_unavailable', undefined, 5);
-        throw e;
-      }
+        }),
+      );
       return out === NOT_MODIFIED ? reply.code(304).send() : out;
     },
   );
+
+  // M16-09: the campaign report and the fields it can group by (campaign-routes.ts), under the same live-read guards
+  registerCampaignReportRoutes(app, pipeline, { clock, timeout: breakdownTimeout, settingsReader });
 
   interface CreateBody {
     contact_id: string;
@@ -1304,6 +1280,7 @@ export function registerInquiryRoutes(
       position?: number;
       is_initial?: boolean;
       is_inactivity_target?: boolean;
+      counts_as_qualified?: boolean;
     };
   }>(
     '/v1/inquiry-stages',
@@ -1320,6 +1297,7 @@ export function registerInquiryRoutes(
             position: { type: 'integer', minimum: 0, maximum: 10000 },
             is_initial: { type: 'boolean' },
             is_inactivity_target: { type: 'boolean' },
+            counts_as_qualified: { type: 'boolean' },
           },
         },
         response: { 201: writtenSchema },
@@ -1337,6 +1315,7 @@ export function registerInquiryRoutes(
           ...(b.position !== undefined ? { position: b.position } : {}),
           ...(b.is_initial !== undefined ? { isInitial: b.is_initial } : {}),
           ...(b.is_inactivity_target !== undefined ? { isInactivityTarget: b.is_inactivity_target } : {}),
+          ...(b.counts_as_qualified !== undefined ? { countsAsQualified: b.counts_as_qualified } : {}),
         });
         return { status: 201, body: made };
       });
@@ -1352,6 +1331,7 @@ export function registerInquiryRoutes(
       position?: number;
       is_initial?: boolean;
       is_inactivity_target?: boolean;
+      counts_as_qualified?: boolean;
       retired?: boolean;
       category?: string;
     };
@@ -1368,6 +1348,7 @@ export function registerInquiryRoutes(
             position: { type: 'integer', minimum: 0, maximum: 10000 },
             is_initial: { type: 'boolean' },
             is_inactivity_target: { type: 'boolean' },
+            counts_as_qualified: { type: 'boolean' },
             retired: { type: 'boolean' },
             // accepted only to answer 422 stage_category_immutable (never changed)
             category: { type: 'string', maxLength: 20 },
@@ -1390,6 +1371,7 @@ export function registerInquiryRoutes(
             ...(b.position !== undefined ? { position: b.position } : {}),
             ...(b.is_initial !== undefined ? { isInitial: b.is_initial } : {}),
             ...(b.is_inactivity_target !== undefined ? { isInactivityTarget: b.is_inactivity_target } : {}),
+            ...(b.counts_as_qualified !== undefined ? { countsAsQualified: b.counts_as_qualified } : {}),
             ...(b.retired !== undefined ? { retired: b.retired } : {}),
             ...(b.category !== undefined ? { category: b.category } : {}),
             expectedVersion,
