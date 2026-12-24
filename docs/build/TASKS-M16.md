@@ -373,6 +373,7 @@ before a consent call from the page; (4) it adds the visit to our form and offer
 - [ ] The server drops every URL name the business does not keep, also when the browser sends it.
 - [ ] A visit never travels as form answers: no click id and no raw address in the stored answers a form's map does not use (the 90-day deletion does not reach them).
 - [ ] Nothing about a visitor reaches our server before a form is sent, except a tap on the WhatsApp button (M16-06); the script's own requests carry no page address.
+- [ ] After the move of a business two businesses hold the same website key until the old one is deleted: the look-up takes only the one that takes entries (`theOneThatTakesEntries` in `src/platform/inbound/hosted-form-public.ts`, shared with our forms), never the first row; with a test for a moved business.
 Isolation cases: a website key of another tenant, a wrong origin and a disabled website answer the same 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
