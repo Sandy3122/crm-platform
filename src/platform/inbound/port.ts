@@ -139,11 +139,45 @@ export interface BookingReplyPort {
 // modules, joined at the composition root (src/app/lead-intake.ts). Called inside the processing transaction.
 // ---------------------------------------------------------------------------------------------------------------------
 
+/** One touch of a lead's website visit (M16-03a): the shape of the inquiry module's `VisitTouchInput`. */
+export interface LeadVisitTouch {
+  readonly at?: Date;
+  readonly page?: string;
+  readonly referrer?: string;
+  /** URL values by name, as the page had them; public input, never logged */
+  readonly values?: Readonly<Record<string, string>>;
+}
+
+/**
+ * The website visit that came with a lead (M16-03a; supplied by M16-04): the shape of the inquiry module's `VisitInput`,
+ * declared here because the platform never imports a module. Public input that can be faked: it may change a marketing
+ * label, never access, and nothing in it may stop or delay the lead. Never logged.
+ */
+export interface LeadVisit {
+  readonly visitorId?: string;
+  readonly first?: LeadVisitTouch;
+  readonly latest?: LeadVisitTouch;
+  readonly clickIds?: Readonly<Record<string, string>>;
+  readonly clickedAt?: Date;
+  /** told how many items were dropped (a count only) */
+  readonly onDropped?: (count: number) => void;
+}
+
+/** How a lead came in (M16-03a), apart from its source category: only a Meta form lead has a Meta lead id. */
+export type LeadChannel = 'meta_form' | 'website' | 'webhook';
+
 export interface LeadIntakeRequest extends InboundCall {
   /** the tenant's map applied to the answers (form-mapping.ts); personal data, never logged */
   readonly intake: FormIntake;
   /** first-touch source (PADR-052): an ad, an organic Meta form, a website form */
   readonly sourceCategory: 'meta_ads' | 'organic_social' | 'website';
+  /**
+   * M16-03a: the way the lead came. A Meta form lead keeps its lead id and is recognised when it comes again; a source rule
+   * never touches it. Every other lead may carry a visit, and the business's source rules may change its category.
+   */
+  readonly channel: LeadChannel;
+  /** M16-03a: the website visit of a website or webhook lead (ignored for a Meta form lead) */
+  readonly visit?: LeadVisit;
   readonly attribution: {
     readonly formId: string | null;
     readonly adId: string | null;

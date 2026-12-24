@@ -9,7 +9,7 @@
 //    work item (`inquiry.tracking_setup`), armed by the worker's hourly check while a standard name is missing. Until it ran,
 //    the intake uses the same names and rules from this file (M16-03a part 2), so the first lead keeps its UTM values.
 //  * Origin `parameter_change`: an audit entry with a count, no business event and no change-feed entry.
-import { audit } from '../../platform/audit/index.ts';
+import { type ActorType, audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { SourceRuleCategory } from '../../platform/db/schema.ts';
@@ -40,7 +40,8 @@ export const STANDARD_SOURCE_RULES: readonly {
 ];
 
 export interface TrackingSetupActor {
-  actorType: 'system' | 'operator';
+  /** the set-up job, an operator, or (M16-03a part 2) the person whose settings change needs the rows first */
+  actorType: ActorType;
   actorId: string | null;
   correlationId: string;
 }

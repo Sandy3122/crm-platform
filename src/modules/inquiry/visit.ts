@@ -67,7 +67,8 @@ export interface VisitInput {
 const TEXT_MAX = 500;
 /** an address longer than this is not even parsed */
 const RAW_ADDRESS_MAX = 8192;
-const VALUES_PER_TOUCH = 50;
+/** at most this many URL values a touch keeps, so at most this many names a business keeps (M16-03a) */
+export const VALUES_PER_TOUCH = 50;
 const VISITOR = /^[A-Za-z0-9_-]{1,64}$/;
 const NAME = /^[a-z][a-z0-9_]{0,63}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
@@ -155,6 +156,9 @@ function decodeSegment(part: string): string | undefined {
     return undefined;
   }
 }
+
+/** M16-03a: a text that holds an e-mail address or a long number (a phone, order or account number): a warning, never a refusal. */
+export const looksLikePersonalText = (v: string): boolean => AT.test(v) || NUMBER.test(v);
 
 const hasBothCases = (v: string): boolean => /[a-z]/.test(v) && /[A-Z]/.test(v);
 

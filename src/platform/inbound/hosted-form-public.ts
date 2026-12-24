@@ -15,7 +15,7 @@
 // Nothing here logs: the key is a credential.
 import type { Database, TenantTx } from '../db/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
-import { NEW_IN_MAINTENANCE } from '../tenancy/moved-out.ts';
+import { MAX_COPIES, standingOf, theOneThatTakesEntries } from './public-key.ts';
 
 export interface PublicHostedForm {
   readonly tenantId: string;
@@ -74,33 +74,6 @@ export async function lookupHostedFormByKey(
   };
 }
 
-const MAX_COPIES = 5;
-
-interface Standing {
-  /** false: what this tenant accepts now may never be processed */
-  takesEntries: boolean;
-  /** the other tenant of its move, as its source or its target */
-  others: (string | null)[];
-}
-
-/** The caller's own tenant row, inside its transaction (row level security shows no other). */
-async function standingOf(tx: TenantTx): Promise<Standing> {
-  const t = await tx.db
-    .selectFrom('platform.tenant')
-    .select(['moved_to', 'move_source', 'mode_changes'])
-    .where('id', '=', tx.tenantId)
-    .executeTakeFirst();
-  return {
-    // marked: it never opens again, unless the move is cancelled. The target of a move: only once it was opened, because until
-    // then the move can be cancelled and the target deleted. Ordinary maintenance changes nothing: the entry waits for the reopening
-    takesEntries:
-      t !== undefined &&
-      t.moved_to === null &&
-      (t.move_source === null || t.mode_changes > NEW_IN_MAINTENANCE),
-    others: [t?.moved_to ?? null, t?.move_source ?? null],
-  };
-}
-
 /**
  * For the transaction that stores an entry: whether this tenant still takes entries. The shared lifecycle lock is held to its
  * end, so a move that begins meanwhile either is seen here or waits until the entry is stored.
@@ -108,21 +81,4 @@ async function standingOf(tx: TenantTx): Promise<Standing> {
 export async function takesFormEntries(tx: TenantTx): Promise<boolean> {
   await lifecycleLock(tx, tx.tenantId, 'shared');
   return (await standingOf(tx)).takesEntries;
-}
-
-/** Of the copies of one form in the tenants of a move, the one whose tenant takes entries; undefined unless exactly one. */
-async function theOneThatTakesEntries<T extends { id: string; tenant_id: string }>(
-  db: Database,
-  rows: readonly T[],
-): Promise<T | undefined> {
-  if (rows.length > MAX_COPIES || new Set(rows.map((r) => r.id)).size !== 1) return undefined;
-  const copies: { row: T; s: Standing }[] = [];
-  // each tenant's own row, read as that tenant
-  for (const row of rows) copies.push({ row, s: await db.withTenant(row.tenant_id, standingOf) });
-  // a copy in a tenant that belongs to no move with another copy's tenant: a stranger's, so nobody is picked
-  const names = (a: (typeof copies)[number], b: (typeof copies)[number]) =>
-    a !== b && a.s.others.includes(b.row.tenant_id);
-  if (!copies.every((a) => copies.some((b) => names(a, b) || names(b, a)))) return undefined;
-  const left = copies.filter((c) => c.s.takesEntries);
-  return left.length === 1 ? left[0]?.row : undefined;
 }
