@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-24 (M12 closed; M16 is next).
+Last updated: 2026-12-24 (M12 closed; M16 is being built).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
