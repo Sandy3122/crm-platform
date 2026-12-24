@@ -5,11 +5,12 @@ import { cpSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import pg from 'pg';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ensureDatabase } from '../tools/db/bootstrap.ts';
 import { bootstrapSettings } from '../tools/db/settings.ts';
+import { loadLocalEnv } from '../tools/env.ts';
 import { createTestDb } from './support/db.ts';
-import { ROOT_DATABASE_URL, TEMPLATE_DB, urlFor } from './support/env.ts';
+import { DB_PASSWORD, ROOT_DATABASE_URL, TEMPLATE_DB, urlFor } from './support/env.ts';
 
 const ROOT_PW = 'RootPw-Quillon-77';
 const PW = 'AppPw-Quillon-78';
@@ -97,6 +98,77 @@ describe('the bootstrap', () => {
       expectRefused({ ROOT_DATABASE_URL: remote }, /NODE_ENV is production in \.env\.local/, program);
     } finally {
       rmSync(checkout, { recursive: true, force: true });
+    }
+  });
+
+  it('does not read the file under another word, such as staging', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'crm-env-'));
+    try {
+      const file = join(dir, 'env');
+      writeFileSync(file, 'CRM_M1229_PROBE=1\n');
+      vi.stubEnv('NODE_ENV', 'staging');
+      expect(() => loadLocalEnv(file)).toThrow(/^NODE_ENV must be production, development or test$/);
+      expect(process.env.CRM_M1229_PROBE).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const run = spawnSync(process.execPath, ['tools/db/migrate.ts', 'status'], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', NODE_ENV: 'staging' },
+    });
+    expect(`${run.stdout}${run.stderr}`).toMatch(
+      /^migrate: refused, nothing was changed: NODE_ENV must be .+\n$/,
+    );
+    expect(run.status).toBe(1);
+  });
+
+  it('finishes a database that an earlier run left half-made', async () => {
+    const t = await createTestDb();
+    try {
+      const root = await t.raw('postgres');
+      // as a new database is before its set-up: everybody may connect, our roles have no right of their own, an extension is missing
+      await root.query(`grant connect, temporary on database ${t.name} to public`);
+      await root.query(`revoke connect on database ${t.name} from crm_app`);
+      await root.query('grant usage on schema public to public');
+      await root.query('drop extension btree_gin');
+      expect(await ensureDatabase(ROOT_DATABASE_URL, t.name)).toBe(false);
+      const after = await root.query(
+        `select (select count(*)::int from pg_database d, aclexplode(d.datacl) a where d.datname = $1 and a.grantee = 0)
+              + (select count(*)::int from pg_namespace n, aclexplode(n.nspacl) a where n.nspname = 'public' and a.grantee = 0) as everybody,
+                has_database_privilege('crm_app', $1, 'connect') as app,
+                (select count(*)::int from pg_extension where extname = 'btree_gin') as extension`,
+        [t.name],
+      );
+      expect(after.rows).toEqual([{ everybody: 0, app: true, extension: 1 }]);
+    } finally {
+      await t.dispose();
+    }
+  });
+
+  it('refuses a database that belongs to somebody else, and changes nothing', async () => {
+    const t = await createTestDb();
+    try {
+      const root = await t.raw('postgres');
+      await root.query(`alter database ${t.name} owner to postgres`);
+      const state = async () =>
+        (
+          await root.query(
+            `select (select datacl::text from pg_database where datname = $1) as rights,
+                    (select rolpassword from pg_authid where rolname = 'crm_app') as password`,
+            [t.name],
+          )
+        ).rows;
+      const before = await state();
+      expectRefused(
+        { NODE_ENV: 'development', ROOT_DATABASE_URL, CRM_DB_PASSWORD: DB_PASSWORD, CRM_DB_NAME: t.name },
+        /does not belong to crm_owner; .* and run this again/,
+      );
+      expect(await state()).toEqual(before);
+      await expect(ensureDatabase(ROOT_DATABASE_URL, t.name)).rejects.toThrow(/does not belong to crm_owner/);
+      expect(await state()).toEqual(before);
+    } finally {
+      await t.dispose();
     }
   });
 
