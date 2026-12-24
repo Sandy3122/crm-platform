@@ -13,7 +13,7 @@
 import type { TenantTx } from '../db/index.ts';
 import { catalogueFor, catalogueId, type FieldDefinition, getFieldDefinition } from '../fields/index.ts';
 import { ProblemError } from '../http/problems.ts';
-import type { Access, Actor } from '../policy/index.ts';
+import type { Access, Actor, FieldCatalogue } from '../policy/index.ts';
 import {
   type ConditionStep,
   isPlainOperand,
@@ -196,7 +196,7 @@ export async function assertConditionsPublishable(
     throw new ProblemError('bad_request', { errors: [{ field: 'steps.condition', code }] });
   };
   // what a definition may hold at all (typed values only on ordinary text), with the draft's one answer, first
-  await assertTypedTextAllowed(tx, definition, automation);
+  await assertTypedTextAllowed(tx, access, definition, automation);
   const trigger = automation.triggers().find((t) => t.eventType === triggerEvent);
   // the conditions of every Setup and the condition steps alike (M16-08a1): the same field, tag and rights rules
   for (const raw of allStepsOf<CheckedStep>(definition)) {
@@ -316,11 +316,29 @@ async function factOperandError(
  */
 export async function assertTypedTextAllowed(
   tx: TenantTx,
+  access: Access,
   definition: unknown,
   automation: AutomationRegistry,
 ): Promise<void> {
   const bad = (code: string): never => {
     throw new ProblemError('bad_request', { errors: [{ field: 'steps.condition', code }] });
+  };
+  // a field or fact the author may not read answers like a missing one: the draft never says it is there
+  const catalogues = new Map<string, FieldCatalogue>();
+  const readable = async (entity: string, id: string): Promise<boolean> => {
+    let catalogue = catalogues.get(entity);
+    if (!catalogue) {
+      const port = automation.recordFacts(entity);
+      const facts = port ? await port.facts(tx) : [];
+      catalogue = await catalogueFor(
+        tx,
+        access.catalogue,
+        entity,
+        facts.map((f) => f.field),
+      );
+      catalogues.set(entity, catalogue);
+    }
+    return catalogue.canRead(await access.grants(), id);
   };
   for (const raw of allStepsOf<CheckedStep>(definition)) {
     if (raw.type !== 'condition') continue;
@@ -341,7 +359,7 @@ export async function assertTypedTextAllowed(
         !fact.presenceOnly &&
         (fact.field.type === 'text' ||
           (fact.field.type === 'choice' && typed.every((v) => fact.options?.includes(v) === true)));
-      if (!ok) bad('value_not_allowed');
+      if (!ok || !(await readable(entity, step.fact))) bad('value_not_allowed');
       plainNumbers = fact?.plainNumbers === true;
     } else {
       const ref = parseFieldRef(step.field);
@@ -352,7 +370,8 @@ export async function assertTypedTextAllowed(
         def.entityType !== ref.entityType ||
         def.status !== 'active' ||
         def.type !== 'text' ||
-        def.classification !== 'normal'
+        def.classification !== 'normal' ||
+        !(await readable(ref.entityType, step.field))
       )
         bad('value_not_allowed');
     }

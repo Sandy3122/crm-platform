@@ -14,6 +14,36 @@ const DIGIT_CHAIN = /\d(?:[ \-.()+]*\d){8,}/g;
 /** `+` or `00` in front of 7 or more digits: an international number written without separators */
 const INTERNATIONAL = /(?<!\d)(?:\+|00)\d{7,}/;
 
+/** invisible characters (zero-width, direction marks, BOM and the other format characters): never a separator */
+const INVISIBLE = /\p{Cf}/gu;
+/** a decimal digit of any script (Arabic-Indic, Persian, Devanagari ...) */
+const ANY_DIGIT = /\p{Nd}/gu;
+const ONE_DIGIT = /^\p{Nd}$/u;
+/** what NFKC leaves of the look-alikes of `@` (full-width and small `@` already become `@`) */
+const AT_LIKE = /[\uFF20\uFE6B]/g;
+
+/** The ASCII digit of a decimal digit of any script: digits of one script are ten code points in a row. */
+function asciiDigit(d: string): string {
+  const cp = d.codePointAt(0) as number;
+  let zero = cp;
+  // walk back to the first digit of the run; runs of several scripts that touch keep their tens apart (`% 10`)
+  while (zero > 0 && cp - zero < 9 && ONE_DIGIT.test(String.fromCodePoint(zero - 1))) zero -= 1;
+  return String((cp - zero) % 10);
+}
+
+/**
+ * The text as the patterns read it: NFKC (full-width forms become plain), invisible characters taken out, every
+ * decimal digit of any script made 0-9, and the look-alikes of `@` made `@`. So `０５０`, `٠٥٠`, `۰۵۰`, `०५०` and a
+ * number split by zero-width spaces are all read as the digits they are.
+ */
+export function lookAlikeForm(text: string): string {
+  return text
+    .normalize('NFKC')
+    .replace(INVISIBLE, '')
+    .replace(AT_LIKE, '@')
+    .replace(ANY_DIGIT, (d) => (d >= '0' && d <= '9' ? d : asciiDigit(d)));
+}
+
 export interface LookAlikeRules {
   /**
    * A plain run of digits (no `+`, no leading `00`, no separators) is allowed. Only where such numbers are normally
@@ -24,10 +54,11 @@ export interface LookAlikeRules {
 }
 
 /** Whether the text holds something that looks like an e-mail address. */
-export const looksLikeEmail = (text: string): boolean => AT.test(text);
+export const looksLikeEmail = (text: string): boolean => AT.test(lookAlikeForm(text));
 
 /** Whether the text holds something that looks like a phone number (see `LookAlikeRules` for plain digits). */
-export function looksLikePhone(text: string, rules: LookAlikeRules = {}): boolean {
+export function looksLikePhone(raw: string, rules: LookAlikeRules = {}): boolean {
+  const text = lookAlikeForm(raw);
   if (INTERNATIONAL.test(text)) return true;
   if (!rules.plainNumbers) return PLAIN_RUN.test(text) || new RegExp(DIGIT_CHAIN.source).test(text);
   // plain digits allowed: only a chain WITH a separator between its digits is a phone number

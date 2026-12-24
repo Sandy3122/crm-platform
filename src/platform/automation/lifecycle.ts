@@ -82,7 +82,7 @@ export async function createDraft(
   // personal data — must hold for every definition this table stores, draft or published.
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
   // M16-08b: a typed value only where it is allowed (ordinary text), already in a draft
-  await assertTypedTextAllowed(tx, input.definition, deps.automation);
+  await assertTypedTextAllowed(tx, deps.access, input.definition, deps.automation);
   try {
     const now = clock.now();
     const r = await tx.db
@@ -124,7 +124,7 @@ export async function editDraft(
   await deps.access.require('workflows.manage');
   await assertNotSystem(tx, workflowId);
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
-  await assertTypedTextAllowed(tx, input.definition, deps.automation);
+  await assertTypedTextAllowed(tx, deps.access, input.definition, deps.automation);
   const row = await tx.db
     .selectFrom('platform.workflow')
     .select('status')
