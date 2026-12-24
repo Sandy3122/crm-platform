@@ -1,6 +1,6 @@
 // Cluster bootstrap for local development and CI (PADR-003, PADR-019, PADR-021, PADR-045).
-// Runs as a superuser. On RDS the same statements run once from infrastructure code as the master
-// user; the application never connects as a superuser, the owner or an rds_superuser member.
+// Runs as a superuser. The master user of RDS is none and is expected to be stopped half-way: open, see "Not solved" in
+// docs/build/TASKS-M12.md, M12-29. The application never connects as a superuser, the owner or an rds_superuser member.
 //
 //   NODE_ENV=development node tools/db/bootstrap.ts    the roles, crm_dev and crm_shadow (`npm run setup:dev` does more)
 //   NODE_ENV=production  node tools/db/bootstrap.ts    the roles and the database CRM_DB_NAME; every setting must be given
@@ -8,7 +8,7 @@
 //   ROOT_DATABASE_URL=postgres://postgres@/postgres?host=/tmp&port=54318
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import pg from 'pg';
-import { loadLocalEnv } from '../env.ts';
+import { EnvFileRefused, loadLocalEnv } from '../env.ts';
 import { BootstrapRefused, type BootstrapSettings, bootstrapSettings } from './settings.ts';
 
 const ROLES = [
@@ -87,7 +87,7 @@ export async function createDatabase(rootUrl: string, name: string, template?: s
 // Extensions are created by the superuser (on RDS: rds_superuser); only the PADR-055 C list.
 export async function prepareDatabase(rootUrl: string, name: string): Promise<void> {
   const url = new URL(rootUrl);
-  url.pathname = `/${name}`;
+  url.pathname = `/${encodeURIComponent(name)}`;
   const c = new pg.Client({ connectionString: url.toString() });
   await c.connect();
   try {
@@ -109,17 +109,19 @@ export async function prepareDatabase(rootUrl: string, name: string): Promise<vo
   }
 }
 
-/** Create the database only if it does not exist (never drops). */
+/** Create the database only if it does not exist. Never drops: "already exists" is the server's answer, not an earlier look. */
 export async function ensureDatabase(rootUrl: string, name: string): Promise<boolean> {
   const c = new pg.Client({ connectionString: rootUrl });
   await c.connect();
   try {
-    const exists = (await c.query('select 1 from pg_database where datname = $1', [name])).rowCount;
-    if (exists) return false;
+    await c.query(`create database ${pg.escapeIdentifier(name)} owner crm_owner`);
+  } catch (e) {
+    if ((e as { code?: string }).code === '42P04') return false;
+    throw e;
   } finally {
     await c.end();
   }
-  await createDatabase(rootUrl, name);
+  await prepareDatabase(rootUrl, name);
   return true;
 }
 
@@ -129,8 +131,8 @@ function reason(e: unknown): string {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  loadLocalEnv();
   try {
+    loadLocalEnv();
     const s = bootstrapSettings();
     await bootstrapRoles(s);
     for (const name of [s.database, s.shadowDatabase]) {
@@ -140,8 +142,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
     console.log('bootstrap: roles ready');
   } catch (e) {
-    const refused = e instanceof BootstrapRefused ? 'refused, nothing was changed' : 'stopped';
-    console.error(`bootstrap: ${refused}: ${reason(e)}`);
+    console.error(
+      e instanceof BootstrapRefused || e instanceof EnvFileRefused
+        ? `bootstrap: refused, nothing was changed: ${e.message}`
+        : `bootstrap: stopped: ${reason(e)} (some roles may already be changed; the command can be run again)`,
+    );
     process.exitCode = 1;
   }
 }
