@@ -79,6 +79,13 @@ export interface Config {
     | { appSecret: string; verifyToken: string; appId: string | undefined; graphVersion: string }
     | undefined;
   /**
+   * M16-14a (PADR-101, 041): the platform's own Google OAuth web client, for signing in to the Data Manager API:
+   * CRM_GOOGLE_OAUTH_CLIENT_ID and CRM_GOOGLE_OAUTH_CLIENT_SECRET, together or not at all. Absent = Google sign-in is "not
+   * available on this system yet". The secret is a function, so a printed or serialised Config never holds its value; an
+   * error names the setting, never a value. Putting both into the secret store is the owner's go-live action.
+   */
+  googleOAuth?: { clientId: string; clientSecret: () => string } | undefined;
+  /**
    * M11-10 (PADR-030, 058): the one files helper (src/platform/files). FILES_ROOT is the absolute folder of the local-disk
    * adapter (development and tests); FILES_ENCRYPTION_KEY the 32-byte AES-256-GCM key (base64) that encrypts every stored
    * file. Both together or neither. No default anywhere: absent = no files helper (an export cannot be written).
@@ -480,6 +487,26 @@ function metaApp(env: NodeJS.ProcessEnv): Config['meta'] {
   return { appSecret, verifyToken, appId, graphVersion };
 }
 
+/** Google's web client ids end in this domain (Cloud Console, "Clients" page). */
+export const GOOGLE_CLIENT_ID = /^[0-9A-Za-z][0-9A-Za-z._-]{0,199}\.apps\.googleusercontent\.com$/;
+
+function googleOAuthClient(env: NodeJS.ProcessEnv): Config['googleOAuth'] {
+  const clientId = env.CRM_GOOGLE_OAUTH_CLIENT_ID || undefined;
+  const secret = env.CRM_GOOGLE_OAUTH_CLIENT_SECRET || undefined;
+  if (clientId === undefined && secret === undefined) return undefined;
+  if (clientId === undefined || secret === undefined)
+    throw new Error(
+      'CRM_GOOGLE_OAUTH_CLIENT_ID and CRM_GOOGLE_OAUTH_CLIENT_SECRET are given together or not at all',
+    );
+  if (!GOOGLE_CLIENT_ID.test(clientId))
+    throw new Error(
+      'CRM_GOOGLE_OAUTH_CLIENT_ID must be a Google web client id (*.apps.googleusercontent.com)',
+    );
+  if (secret.length < 16 || secret.length > 512 || /\s/.test(secret))
+    throw new Error('CRM_GOOGLE_OAUTH_CLIENT_SECRET must be 16 to 512 characters without spaces');
+  return { clientId, clientSecret: () => secret };
+}
+
 function webhookParkKey(value: string | undefined): string | undefined {
   if (value === undefined || value === '') return undefined;
   if (value.length < 32) throw new Error('CRM_WEBHOOK_PARK_KEY must be at least 32 characters');
@@ -633,6 +660,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       productionUrl: env.UNITE_PRODUCTION_URL || undefined,
     },
     meta: metaApp(env),
+    googleOAuth: googleOAuthClient(env),
     files: filesStore(env),
     signup: signupSettings(env),
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },
