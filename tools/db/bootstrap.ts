@@ -85,6 +85,8 @@ export async function createDatabase(rootUrl: string, name: string, template?: s
 }
 
 // Extensions are created by the superuser (on RDS: rds_superuser); only the PADR-055 C list.
+// Safe to repeat on a database in use: an extension that is there is left alone, and the rights change only the database's and the
+// schema's own row. No migration may grant anything to PUBLIC on either: the next bootstrap takes it away.
 export async function prepareDatabase(rootUrl: string, name: string): Promise<void> {
   const url = new URL(rootUrl);
   url.pathname = `/${encodeURIComponent(name)}`;
@@ -109,20 +111,48 @@ export async function prepareDatabase(rootUrl: string, name: string): Promise<vo
   }
 }
 
-/** Create the database only if it does not exist. Never drops: "already exists" is the server's answer, not an earlier look. */
+const FOREIGN_OWNER =
+  'CRM_DB_NAME or CRM_SHADOW_DB_NAME names a database that does not belong to crm_owner; give another name, or, if it is the right one and still empty, make crm_owner its owner (ALTER DATABASE ... OWNER TO crm_owner) and run this again';
+
+async function hasForeignOwner(c: pg.Client, names: string[]): Promise<boolean> {
+  const r = await c.query(
+    "select 1 from pg_database where datname = any($1) and pg_get_userbyid(datdba) <> 'crm_owner'",
+    [names],
+  );
+  return r.rows.length > 0;
+}
+
+/** Before the roles are touched (M12-29-F1): a database somebody else made is not ours to set up. */
+export async function refuseForeignDatabases(s: BootstrapSettings): Promise<void> {
+  const c = new pg.Client({ connectionString: s.rootUrl });
+  await c.connect();
+  try {
+    const names = [s.database, s.shadowDatabase].filter((n) => n !== undefined);
+    if (await hasForeignOwner(c, names)) throw new BootstrapRefused(FOREIGN_OWNER);
+  } finally {
+    await c.end();
+  }
+}
+
+/**
+ * Creates the database if it does not exist, and sets it up in both cases, so a run that stopped half-way is finished by the next.
+ * Never drops: "already exists" is the server's answer, not an earlier look. True when it was created.
+ */
 export async function ensureDatabase(rootUrl: string, name: string): Promise<boolean> {
+  let created = true;
   const c = new pg.Client({ connectionString: rootUrl });
   await c.connect();
   try {
     await c.query(`create database ${pg.escapeIdentifier(name)} owner crm_owner`);
   } catch (e) {
-    if ((e as { code?: string }).code === '42P04') return false;
-    throw e;
+    if ((e as { code?: string }).code !== '42P04') throw e;
+    created = false;
+    if (await hasForeignOwner(c, [name])) throw new Error(FOREIGN_OWNER);
   } finally {
     await c.end();
   }
   await prepareDatabase(rootUrl, name);
-  return true;
+  return created;
 }
 
 /** Never the error object itself: it can carry the address, with its password. A refused connection has no message, only a code. */
@@ -134,6 +164,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   try {
     loadLocalEnv();
     const s = bootstrapSettings();
+    await refuseForeignDatabases(s);
     await bootstrapRoles(s);
     for (const name of [s.database, s.shadowDatabase]) {
       if (name === undefined) continue;
