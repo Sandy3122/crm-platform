@@ -34,7 +34,7 @@ import {
 } from '../src/platform/policy/role-templates.ts';
 import { runnableTenantIds } from '../src/platform/tenancy/index.ts';
 import { createTestDb, makeSandbox, makeTenant, type TestDb } from './support/db.ts';
-import { registerClient } from './support/service-client.ts';
+import { disableDirectly, registerClient } from './support/service-client.ts';
 
 const catalogue = buildPermissionCatalogue();
 let t: TestDb;
@@ -792,7 +792,7 @@ describe('top-ups in waves (M16-07 P0)', () => {
       tenantIds: [once.tenantId],
       catalogue: before,
     });
-    expect(m1020[0]?.toppedUp).toEqual([{ name: 'Clinic admin', added: WAVE_1, holders: 0 }]);
+    expect(m1020[0]?.toppedUp).toEqual([{ name: 'Clinic admin', added: WAVE_1, holders: 0, clients: 0 }]);
     // (c) changed by a person: Marketing narrowed, Clinic admin given one right more
     const changed = await prepare('changed', {
       'Clinic admin': ['tracking.manage'],
@@ -825,12 +825,12 @@ describe('top-ups in waves (M16-07 P0)', () => {
     const expected = {
       toppedUp: [
         [
-          { name: 'Clinic admin', added: [...WAVE_1, 'tracking.manage'], holders: 0 },
-          { name: 'Marketing', added: ['tracking.manage'], holders: 0 },
+          { name: 'Clinic admin', added: [...WAVE_1, 'tracking.manage'], holders: 0, clients: 0 },
+          { name: 'Marketing', added: ['tracking.manage'], holders: 0, clients: 0 },
         ],
         [
-          { name: 'Clinic admin', added: ['tracking.manage'], holders: 0 },
-          { name: 'Marketing', added: ['tracking.manage'], holders: 0 },
+          { name: 'Clinic admin', added: ['tracking.manage'], holders: 0, clients: 0 },
+          { name: 'Marketing', added: ['tracking.manage'], holders: 0, clients: 0 },
         ],
         [],
         [],
@@ -868,5 +868,46 @@ describe('top-ups in waves (M16-07 P0)', () => {
     expect(again.map((r) => r.toppedUp)).toEqual([[], [], [], []]);
     expect(again.map((r) => r.differs)).toEqual(expected.differs);
     expect(await shapes()).toEqual(after);
+  });
+
+  // audit of P0 (MEDIUM): an API key that holds the role gains the right as well, so the operator must see it counted
+  it('counts the active API keys that hold a topped-up role apart from the people, and still tops the role up', async () => {
+    const tn = await makeTenant(t.db, `Tpl waves keys ${++seq}`);
+    await ensureRoleTemplates(t.db, { tenantId: tn.tenantId, catalogue });
+    const live = await registerClient(t.db, tn);
+    const gone = await registerClient(t.db, tn);
+    await disableDirectly(t.db, tn, gone.id, new Date('2026-12-24T00:00:00Z'));
+    await t.db.withTenant(tn.tenantId, async (tx) => {
+      const marketing = (await roleIdOf(tx, 'Marketing').executeTakeFirstOrThrow()).id;
+      await tx.db
+        .deleteFrom('iam.role_permission')
+        .where('role_id', '=', marketing)
+        .where('permission', '=', 'tracking.manage')
+        .execute();
+      await tx.db
+        .insertInto('iam.role_assignment')
+        .values([
+          {
+            role_id: marketing,
+            membership_id: tn.adminMembershipId as string,
+            scope_type: 'tenant',
+            location_id: null,
+          },
+          { role_id: marketing, service_client_id: live.id, scope_type: 'tenant', location_id: null },
+          { role_id: marketing, service_client_id: gone.id, scope_type: 'tenant', location_id: null },
+        ])
+        .execute();
+    });
+    const want = [{ name: 'Marketing', added: ['tracking.manage'], holders: 1, clients: 1 }];
+    const dry = await backfillRoleTemplates(t.db, {
+      ...op,
+      tenantIds: [tn.tenantId],
+      catalogue,
+      dryRun: true,
+    });
+    expect(dry[0]?.toppedUp).toEqual(want);
+    const run = await backfillRoleTemplates(t.db, { ...op, tenantIds: [tn.tenantId], catalogue });
+    expect(run[0]?.toppedUp).toEqual(want);
+    expect((await rolesOf(tn.tenantId)).get('Marketing')?.permissions).toContain('tracking.manage');
   });
 });

@@ -325,7 +325,12 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
       dryRun: true,
     });
     expect(dry[0]?.toppedUp).toEqual([
-      { name: 'Clinic admin', added: ['roles.assign', 'forms.submit', 'tracking.manage'], holders: 0 },
+      {
+        name: 'Clinic admin',
+        added: ['roles.assign', 'forms.submit', 'tracking.manage'],
+        holders: 0,
+        clients: 0,
+      },
     ]);
     expect(await permissionsOf(A.tenantId, A.clinicAdmin)).toEqual(before);
     expect(await audits(A.tenantId)).toHaveLength(0);
@@ -339,7 +344,12 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     expect(run[0]?.error).toBeUndefined();
     expect(run[0]?.created).toEqual([]);
     expect(run[0]?.toppedUp).toEqual([
-      { name: 'Clinic admin', added: ['roles.assign', 'forms.submit', 'tracking.manage'], holders: 0 },
+      {
+        name: 'Clinic admin',
+        added: ['roles.assign', 'forms.submit', 'tracking.manage'],
+        holders: 0,
+        clients: 0,
+      },
     ]);
     const after = await permissionsOf(A.tenantId, A.clinicAdmin);
     expect(after).toEqual([...before, 'forms.submit', 'roles.assign', 'tracking.manage'].sort());

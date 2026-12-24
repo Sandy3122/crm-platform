@@ -179,7 +179,7 @@ describe('tools/ops/backfill-role-templates.ts', () => {
     expect(dry.code, dry.out).toBe(0);
     for (const name of ['Clinic admin', 'Marketing'])
       expect(dry.out).toContain(
-        `tenant ${tn.tenantId}: role "${name}" (0 holder(s)) would gain tracking.manage`,
+        `tenant ${tn.tenantId}: role "${name}": 0 people, 0 API keys would gain tracking.manage`,
       );
     expect(dry.out).not.toContain('second factor');
     expect(await holding()).toEqual([]);
@@ -187,7 +187,7 @@ describe('tools/ops/backfill-role-templates.ts', () => {
     const real = runTool([...base, '--yes']);
     expect(real.code, real.out).toBe(0);
     expect(real.out).toContain(
-      `tenant ${tn.tenantId}: role "Clinic admin" (0 holder(s)) gained tracking.manage`,
+      `tenant ${tn.tenantId}: role "Clinic admin": 0 people, 0 API keys gained tracking.manage`,
     );
     expect(await holding()).toEqual(['Clinic admin', 'Marketing']);
   });
