@@ -186,6 +186,11 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
     '/v1/custom-field-settings': ['test/field-settings-api.test.ts', "nor shows in B's GET"],
     '/v1/sign-in-policy': ['test/http-sign-in-second-factor.test.ts', "isolation: tenant A's policy"],
     '/v1/usage': ['test/usage.test.ts', "isolation: another tenant's counter"],
+    // M16-08b: the list names fields by `inquiry.cf_<hex>` (no uuid), so its isolation case is compared in its own file
+    '/v1/workflow-condition-fields': [
+      'test/workflow-fact-conditions.test.ts',
+      "isolation: tenant A's fields never reach the list of tenant B, and each sees its own",
+    ],
     ...Object.fromEntries(
       [
         'funnel',
