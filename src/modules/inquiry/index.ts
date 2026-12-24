@@ -121,6 +121,7 @@ export {
   addSourceRule,
   addUrlValue,
   addUrlValueMap,
+  isClickName,
   isPersonalUrlName,
   keptTrackingNames,
   listSourceRules,
@@ -155,7 +156,10 @@ export {
   type UrlValueRecord,
   updateSourceRule,
   updateUrlValueMap,
+  warningsOf,
 } from './tracking.ts';
+// M16-03b: the tracking settings routes
+export { registerTrackingRoutes, type TrackingRouteDeps } from './tracking-routes.ts';
 export {
   ensureTrackingRows,
   ensureTrackingSetup,
@@ -173,3 +177,12 @@ export {
   type VisitInput,
   type VisitTouchInput,
 } from './visit.ts';
+// M16-03b: the visit of one Lead (shared with M16-08b and M16-08c)
+export {
+  latestOrOnly,
+  readVisit,
+  type Visit,
+  type VisitTouch,
+  type VisitValue,
+  visitShownTo,
+} from './visit-read.ts';
