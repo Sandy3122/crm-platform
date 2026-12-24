@@ -36,15 +36,14 @@ import {
   getRun,
   getWorkflow,
   getWorkflowVersion,
-  type HiddenRunFacts,
-  hiddenConditionIds,
-  hiddenRunFacts,
+  hasHiddenRuns,
   listRunSteps,
   listRuns,
   listWorkflows,
   listWorkflowVersions,
   type RunState,
   runCountsOfWorkflow,
+  visibleRunsOf,
   type WorkflowStatus,
 } from './reads.ts';
 import type { AutomationRegistry } from './registry.ts';
@@ -142,7 +141,7 @@ const runSchema = {
     workflow_id: { type: 'string' },
     workflow_version: { type: 'integer' },
     entity_type: { type: 'string' },
-    entity_id: { type: ['string', 'null'] },
+    entity_id: { type: 'string' },
     state: { type: 'string' },
     reason: { type: ['string', 'null'] },
     step_index: { type: 'integer' },
@@ -172,7 +171,12 @@ const pageOf = (item: unknown) =>
   ({
     type: 'object',
     required: ['data', 'next_cursor'],
-    properties: { data: { type: 'array', items: item }, next_cursor: { type: ['string', 'null'] } },
+    properties: {
+      data: { type: 'array', items: item },
+      next_cursor: { type: ['string', 'null'] },
+      // the run list only (M16-08b): true when runs this viewer may not see were left out
+      some_hidden: { type: 'boolean' },
+    },
   }) as const;
 
 export interface WorkflowRouteDeps {
@@ -202,18 +206,14 @@ const presentSummary = (w: Awaited<ReturnType<typeof listWorkflows>>[number]) =>
   system_type: w.systemType,
 });
 
-/**
- * `hide` (`hiddenRunFacts`): a run with a condition this viewer may not read is not tied to a record for them
- * (`entity_id: null`), and a reason that is that condition's result reads `condition_hidden`.
- */
-const presentRun = (r: Awaited<ReturnType<typeof listRuns>>[number], hide: HiddenRunFacts) => ({
+const presentRun = (r: Awaited<ReturnType<typeof listRuns>>[number]) => ({
   id: r.id,
   workflow_id: r.workflowId,
   workflow_version: r.workflowVersion,
   entity_type: r.entityType,
-  entity_id: hide.entity.has(r.id) ? null : r.entityId,
+  entity_id: r.entityId,
   state: r.state,
-  reason: hide.reason.has(r.id) ? 'condition_hidden' : r.reason,
+  reason: r.reason,
   step_index: r.stepIndex,
   origin: r.origin,
   chain_depth: r.chainDepth,
@@ -582,19 +582,22 @@ export function registerWorkflowRoutes(
       const body = await pipeline.run(req, async (p) => {
         await readable(p);
         const w = await workflowOr404(p, req.params.id);
+        // M16-08b: a run whose Setup holds a condition on a field this viewer may not read is left out, in the query
+        const visible = await visibleRunsOf(p.tx, p.access, automation, w.id);
         const rows = await listRuns(p.tx, {
           workflowId: w.id,
           limit: limit + 1,
+          visible,
           ...(req.query.cursor ? { after: decode(req.query.cursor) } : {}),
           ...(req.query.state ? { state: req.query.state } : {}),
         });
         const page = rows.slice(0, limit);
         const last = page.at(-1);
-        // M16-08b: a reason that is the result of a condition on a field this viewer may not read is hidden
-        const hide = await hiddenRunFacts(p.tx, p.access, automation, page);
         return {
-          data: page.map((r) => presentRun(r, hide)),
+          data: page.map(presentRun),
           next_cursor: rows.length > limit && last ? encode(last.id) : null,
+          // a yes, never a number: the screen says that some runs are not shown
+          ...((await hasHiddenRuns(p.tx, w.id, visible)) ? { some_hidden: true } : {}),
         };
       });
       return reply.header('cache-control', 'no-store').send(body);
@@ -608,26 +611,17 @@ export function registerWorkflowRoutes(
       const body = await pipeline.run(req, async (p) => {
         await readable(p);
         const w = await workflowOr404(p, req.params.id);
-        const run = isUuid(req.params.run_id) ? await getRun(p.tx, req.params.run_id) : undefined;
+        // M16-08b: a run this viewer may not see answers like an unknown one
+        const visible = await visibleRunsOf(p.tx, p.access, automation, w.id);
+        const run = isUuid(req.params.run_id) ? await getRun(p.tx, req.params.run_id, visible) : undefined;
         // a run of another workflow answers like an unknown one: the path says which workflow it belongs to
         if (!run || run.workflowId !== w.id) throw new ProblemError('not_found');
         const steps = await listRunSteps(p.tx, run.id);
-        // M16-08b: a condition on a field this viewer may not read says neither true nor false (that would tell its
-        // value); judged on the version the run was pinned to, through the one field-visibility point
-        const pinned = await getWorkflowVersion(p.tx, w.id, run.workflowVersion);
-        const hidden = pinned
-          ? await hiddenConditionIds(p.tx, p.access, automation, pinned.definition)
-          : undefined;
-        const RESULTS = ['condition_true', 'condition_false'];
-        const hide = await hiddenRunFacts(p.tx, p.access, automation, [run]);
         return {
-          ...presentRun(run, hide),
+          ...presentRun(run),
           steps: steps.map((s) => ({
             step_id: s.stepId,
-            outcome_code:
-              RESULTS.includes(s.outcomeCode) && (hidden === undefined || hidden.has(s.stepId))
-                ? 'condition_hidden'
-                : s.outcomeCode,
+            outcome_code: s.outcomeCode,
             created_at: s.createdAt.toISOString(),
           })),
         };

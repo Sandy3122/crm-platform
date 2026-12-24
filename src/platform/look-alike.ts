@@ -9,8 +9,25 @@
 const AT = /[\s\S]@[\s\S]/;
 /** 7 digits in a row: a phone, order or account number */
 const PLAIN_RUN = /\d{7}/;
-/** 9 or more digits with only spaces, `-`, `.`, `(`, `)` or `+` between them (or nothing between them) */
-const DIGIT_CHAIN = /\d(?:[ \-.()+]*\d){8,}/g;
+/**
+ * What may stand between the digit groups of a written phone number: space, `-` and the other dashes (U+2010 to U+2015,
+ * minus U+2212), `.`, `/`, `_`, `(`, `)` and `+`.
+ */
+const SEP = '[ \\-.()+/_\\u2010-\\u2015\\u2212]';
+/**
+ * 9 or more digits with only separators between them (or nothing). Nine, because a date has eight (2026-12-24,
+ * 24/12/2026) and a campaign name holds fewer (summer_2026_12), while a phone number has at least nine.
+ */
+const DIGIT_CHAIN = new RegExp(`\\d(?:${SEP}*\\d){8,}`, 'g');
+/**
+ * A calendar date written with separators (2026-12-24, 2026/12/24, 24/12/2026, 12.24.2026): taken out before the digit
+ * chain is looked for, so a date range (2026-12-01/2026-12-31) or a date beside a number is not read as one long phone
+ * number. Day and month must be real (month 1-12, day 1-31, in either order for the short forms).
+ */
+const DATE_LIKE = new RegExp(
+  `(?<!\\d)(?:(\\d{4})${SEP}(\\d{1,2})${SEP}(\\d{1,2})|(\\d{1,2})${SEP}(\\d{1,2})${SEP}(\\d{4}))(?!\\d)`,
+  'g',
+);
 /** `+` or `00` in front of 7 or more digits: an international number written without separators */
 const INTERNATIONAL = /(?<!\d)(?:\+|00)\d{7,}/;
 
@@ -56,10 +73,22 @@ export interface LookAlikeRules {
 /** Whether the text holds something that looks like an e-mail address. */
 export const looksLikeEmail = (text: string): boolean => AT.test(lookAlikeForm(text));
 
+const isMonthDay = (a: number, b: number): boolean =>
+  a >= 1 && b >= 1 && ((a <= 12 && b <= 31) || (b <= 12 && a <= 31));
+
+/** The text with every real calendar date replaced by a word, so its digits are not counted. */
+function withoutDates(text: string): string {
+  return text.replace(DATE_LIKE, (whole, y, m, d, a, b) => {
+    const ok = y !== undefined ? isMonthDay(Number(m), Number(d)) : isMonthDay(Number(a), Number(b));
+    return ok ? ' date ' : whole;
+  });
+}
+
 /** Whether the text holds something that looks like a phone number (see `LookAlikeRules` for plain digits). */
 export function looksLikePhone(raw: string, rules: LookAlikeRules = {}): boolean {
-  const text = lookAlikeForm(raw);
-  if (INTERNATIONAL.test(text)) return true;
+  const normal = lookAlikeForm(raw);
+  if (INTERNATIONAL.test(normal)) return true;
+  const text = withoutDates(normal);
   if (!rules.plainNumbers) return PLAIN_RUN.test(text) || new RegExp(DIGIT_CHAIN.source).test(text);
   // plain digits allowed: only a chain WITH a separator between its digits is a phone number
   for (const m of text.matchAll(DIGIT_CHAIN)) if (/\D/.test(m[0])) return true;

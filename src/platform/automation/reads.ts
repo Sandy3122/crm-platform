@@ -10,7 +10,7 @@ import { catalogueFor, catalogueId, listFieldDefinitions } from '../fields/index
 import type { Access, FieldCatalogue } from '../policy/index.ts';
 import { type ConditionStep, type FieldOperator, operatorsFor, parseFieldRef } from './conditions.ts';
 import type { ActionDef, AutomationRegistry, TriggerDef } from './registry.ts';
-import { allStepsOf, setupOfRun } from './setups.ts';
+import { allStepsOf, setupsOf } from './setups.ts';
 
 export type WorkflowStatus = 'draft' | 'active' | 'paused' | 'archived';
 export type RunState = 'waiting' | 'completed' | 'exited' | 'dropped' | 'blocked';
@@ -268,10 +268,13 @@ export async function listRuns(
     entityType?: string;
     entityId?: string;
     state?: RunState;
+    /** only the runs this viewer may see (`visibleRunsOf`), filtered in the query so a page stays full */
+    visible?: VisibleRuns;
   },
 ): Promise<RunSummary[]> {
   return runsWhere(tx, (base) => {
     let query = base.orderBy('id', 'desc').limit(q.limit);
+    if (q.visible) query = query.where(isVisibleRun(q.visible));
     if (q.after) query = query.where('id', '<', q.after);
     if (q.workflowId) query = query.where('workflow_id', '=', q.workflowId);
     if (q.entityType) query = query.where('entity_type', '=', q.entityType);
@@ -281,8 +284,15 @@ export async function listRuns(
   });
 }
 
-export async function getRun(tx: TenantTx, id: string): Promise<RunSummary | undefined> {
-  const [run] = await runsWhere(tx, (q) => q.where('id', '=', id).limit(1));
+export async function getRun(
+  tx: TenantTx,
+  id: string,
+  visible?: VisibleRuns,
+): Promise<RunSummary | undefined> {
+  const [run] = await runsWhere(tx, (q) => {
+    const one = q.where('id', '=', id).limit(1);
+    return visible ? one.where(isVisibleRun(visible)) : one;
+  });
   return run;
 }
 
@@ -438,8 +448,8 @@ export async function conditionFieldsFor(
 }
 
 /**
- * The ids of the conditions of a definition that name a field or fact THIS viewer cannot read (M16-08b): their run
- * history line says `condition_hidden` instead of true or false, because a true or false on a field the viewer may not
+ * The ids of the conditions of a definition that name a field or fact THIS viewer cannot read (M16-08b): the Setups
+ * holding one have their runs left out for that viewer (`visibleRunsOf`), because a true or false on a field the viewer may not
  * see tells them its value. Read through the one field-visibility point; a field that is gone or archived counts as
  * not readable.
  */
@@ -486,59 +496,65 @@ export async function hiddenConditionIds(
   return hidden;
 }
 
-/** The run reasons that are a condition's result: they tell whether the record matched. */
-const DECIDED_BY_CONDITION: readonly string[] = ['condition_false', 'setup_not_matched'];
-
-/** What a viewer may not learn about each run of a page (`hiddenRunFacts`). */
-export interface HiddenRunFacts {
-  /** runs whose Setup holds a condition on a field or fact this viewer may not read: no record id (`entity_id: null`) */
-  entity: Set<string>;
-  /** of those, the ones whose reason is that condition's result: `reason` reads `condition_hidden` */
-  reason: Set<string>;
+/**
+ * The runs of one automation THIS viewer may see (M16-08b, isolation review): the (version, Setup) pairs whose Setup
+ * holds no condition on a field or fact the viewer cannot read. A run of any other pair is left out of the list and its
+ * single read is 404, whatever its state: its state, steps, times and even its id (a uuidv7 carries the time) would tie
+ * the condition's answer to one record. A version that cannot be read gives no pair, so its runs are left out too.
+ * `setupIds[k]` null is a run made before Setups existed: it belongs to the first Setup.
+ * Fixed cost: one query for the automation's versions and one field catalogue per record type.
+ */
+export interface VisibleRuns {
+  versions: number[];
+  setupIds: (string | null)[];
 }
 
-/**
- * What THIS viewer may not learn about each run (M16-08b, point A and the isolation review). A run whose own Setup
- * (its Setup conditions and its condition steps, on the version the run was pinned to) names a field or fact the viewer
- * may not read is not tied to a record for them: state, step and time tell whether the condition was true, so the
- * record id goes, whatever the state or the reason. Its reason is also hidden when it is the condition's result
- * (`condition_false`, `setup_not_matched`). A run whose version or Setup cannot be read is treated as hidden. Fixed
- * cost: one query for all the versions of the page and one field catalogue per record type, never a query per run.
- */
-export async function hiddenRunFacts(
+export async function visibleRunsOf(
   tx: TenantTx,
   access: Access,
   automation: AutomationRegistry,
-  runs: readonly Pick<RunSummary, 'id' | 'workflowId' | 'workflowVersion' | 'setupId' | 'reason'>[],
-): Promise<HiddenRunFacts> {
-  const out: HiddenRunFacts = { entity: new Set(), reason: new Set() };
-  if (runs.length === 0) return out;
-  const key = (workflowId: string, version: number) => `${workflowId}:${version}`;
-  const pairs = [...new Map(runs.map((r) => [key(r.workflowId, r.workflowVersion), r])).values()];
-  const rows = await sql<{ workflow_id: string; version: number; definition: unknown }>`
-    select v.workflow_id, v.version, v.definition
-      from platform.workflow_version v
-      join unnest(${pairs.map((r) => r.workflowId)}::uuid[], ${pairs.map((r) => r.workflowVersion)}::int[])
-           as p(workflow_id, version)
-        on p.workflow_id = v.workflow_id and p.version = v.version`.execute(tx.db);
-  const definitions = new Map(rows.rows.map((r) => [key(r.workflow_id, r.version), r.definition]));
+  workflowId: string,
+): Promise<VisibleRuns> {
+  const rows = await tx.db
+    .selectFrom('platform.workflow_version')
+    .select(['version', 'definition'])
+    .where('workflow_id', '=', workflowId)
+    .orderBy('version')
+    .execute();
+  const out: VisibleRuns = { versions: [], setupIds: [] };
   const catalogues = new Map<string, FieldCatalogue>();
-  const hiddenOf = new Map<string, Set<string>>();
-  for (const [k, definition] of definitions)
-    hiddenOf.set(k, await hiddenConditionIds(tx, access, automation, definition, catalogues));
-  for (const r of runs) {
-    const k = key(r.workflowId, r.workflowVersion);
-    const definition = definitions.get(k);
-    const hidden = hiddenOf.get(k);
-    const setup = definition === undefined ? null : setupOfRun(definition, r.setupId);
-    const ids = setup
-      ? [...setup.conditions, ...setup.steps].filter((x) => x.type === 'condition').map((x) => x.id)
-      : [];
-    // cannot tell which conditions the run holds: hide (fail closed)
-    if (!hidden || !setup || ids.some((id) => id !== undefined && hidden.has(id))) {
-      out.entity.add(r.id);
-      if (r.reason !== null && DECIDED_BY_CONDITION.includes(r.reason)) out.reason.add(r.id);
-    }
+  for (const r of rows) {
+    const hidden = await hiddenConditionIds(tx, access, automation, r.definition, catalogues);
+    setupsOf(r.definition).forEach((setup, k) => {
+      const ids = [...setup.conditions, ...setup.steps]
+        .filter((x) => x.type === 'condition')
+        .map((x) => x.id);
+      if (ids.some((id) => id === undefined || hidden.has(id))) return;
+      out.versions.push(r.version);
+      out.setupIds.push(setup.id);
+      if (k === 0) {
+        out.versions.push(r.version);
+        out.setupIds.push(null);
+      }
+    });
   }
   return out;
+}
+
+/** The SQL test "this run is one the viewer may see" (`visibleRunsOf`), on `platform.workflow_run`. */
+const isVisibleRun = (v: VisibleRuns) => sql<boolean>`exists (
+  select 1 from unnest(${v.versions}::int[], ${v.setupIds}::text[]) as v(version, setup_id)
+   where v.version = platform.workflow_run.workflow_version
+     and v.setup_id is not distinct from platform.workflow_run.setup_id)`;
+
+/** Whether the automation has runs this viewer may not see (the list says so, without a number). */
+export async function hasHiddenRuns(tx: TenantTx, workflowId: string, v: VisibleRuns): Promise<boolean> {
+  const r = await tx.db
+    .selectFrom('platform.workflow_run')
+    .select('id')
+    .where('workflow_id', '=', workflowId)
+    .where((eb) => eb.not(isVisibleRun(v)))
+    .limit(1)
+    .executeTakeFirst();
+  return r !== undefined;
 }
