@@ -472,6 +472,7 @@ const leadWith = (tenantId: string, phone: string) =>
       tx,
       registry,
       correlationId: uuidv7(),
+      channel: 'website',
       intake: {
         contact: { fullName: 'Synthetic Lead', firstName: null, lastName: null, phone, email: null },
         identified: true,

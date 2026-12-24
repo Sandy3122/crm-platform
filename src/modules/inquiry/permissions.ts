@@ -20,5 +20,11 @@ export function registerInquiryPermissions(catalogue: PermissionCatalogue): Perm
     module: 'inquiries',
     description: 'Change the Inquiry stages, lost reasons, sources and Referrers',
   });
+  // M16-03a: what the business keeps of a website visit (websites, URL values, mappings, source rules); routes in M16-03b
+  catalogue.register({
+    key: 'tracking.manage',
+    module: 'inquiries',
+    description: 'Change the websites, the URL values kept with a lead, their mappings and the source rules',
+  });
   return catalogue;
 }
