@@ -3160,6 +3160,7 @@ at the clinic is watching; bounded by the transactional category and the templat
 
 Status: AMENDMENT, recorded 2026-12-23 under the owner's M12 instruction of 2026-12-22 (recommended option taken; not a
 separate owner answer). On the owner-decision list (`docs/status/STAGE17.md`, entry 95). Built in M12-21. The rest of PADR-042 stands.
+Amendment 2 (section 37, accepted 2026-12-24) says what a move does with these rows.
 
 ### Decision
 1. `platform.erasure_fingerprint` keeps one row for the first erasure of a value, and one further row each time the same value is
@@ -3607,3 +3608,56 @@ Facebook login after App Review; real payments as value once revenue is switched
 https://support.google.com/adspolicy/answer/9472930 , https://support.google.com/adspolicy/answer/7475709 , https://developers.google.com/google-ads/api/docs/conversions/upload-offline ,
 https://developers.google.com/data-manager/api/devguides/events/google-ads/conversion-adjustments . Meta: https://www.facebook.com/business/help/1402913027039332 , https://www.facebook.com/business/help/361948878201809 ,
 https://developers.facebook.com/documentation/ads-commerce/conversions-api . The full table with dates is in `docs/build/TASKS-M16.md`, "Outside rules".
+
+## 37. Amendment 2 to PADR-042: a moved clinic holds the erasure records of its old tenant, each fingerprint with whose key made it (AMENDMENT, ACCEPTED by the owner 2026-12-24)
+
+Status: AMENDMENT, **ACCEPTED** by the owner on 2026-12-24: "Yes to all", to three questions asked together; this one was: a move copies the protected
+records of erased people, alongside the old ones until the old clinic is deleted. Drafted 2026-12-23 in M12-02f (`docs/status/STAGE17.md`, entry 127).
+The rest of PADR-042 and amendment 1 stand.
+**The accepted text it changes:** `05e` section 12 (`docs/knowledge/claude/05e_CRM_DECISIONS_STAGE15-16.md:318`, PADR-067 with PADR-042 and 029), which says of the
+fingerprints: made with a tenant-scoped secret, never used for export, erased with the tenant at offboarding, and existing only in the live ledger. After this
+amendment: the secret stays scoped to the tenant that made the row, but a second tenant, the new one of a move, looks values up with it; they are still in no export file, but a
+move copies them from one live ledger to another; and they end with each tenant that holds them, so the rows of the old clinic live on in the new one.
+
+### Decision
+1. A move copies the old tenant's `platform.erasure_ledger` entries and `platform.erasure_fingerprint` rows into the new tenant: same ids and dates, without who
+   erased (a person of the other tenant).
+2. `erasure_fingerprint.key_owner` names the tenant whose key made a copied row. Empty means the tenant's own key. A clinic moved twice holds more than one.
+3. Every look-up of a number or address asks under the tenant's own key and under the key of each owner it holds rows of. A key is proven for each of them.
+
+### Problem/Context
+The key of a fingerprint is derived from the root key and the tenant id (PADR-042, M1-08). The new tenant of a move has another id, so it recognised nobody the old
+clinic had erased, and a Unite poll or a lead made that person a patient again.
+
+### Alternatives
+- Make the fingerprints again with the new tenant's key: impossible, nobody has the number any more.
+- Ask the old tenant at each look-up: reads across tenants for ever, and the old tenant is deleted later.
+- One key for all tenants: a number erased in one clinic could be matched in another.
+- Keep the old tenant's id for the new one: a move is into a new tenant (PADR-021).
+
+### Reason
+It keeps one key per tenant (`05e` section 12: a tenant-scoped secret; PADR-042 itself does not speak of keys) and needs one empty column. The old tenant can be deleted, because its key comes from its id.
+
+### Trade-offs
+- A look-up costs one more index step and one more hash for each owner and key version: one or two in practice.
+- The same erasure records stand in two clinics until the old one is deleted, and along a chain of moves in each clinic of the chain. The last one keeps them all.
+- A late erasure refuses the opening (choice 1 in `docs/build/TASKS-M12.md`, M12-02f). For somebody whose records were already loaded the way out is long: cancel the move,
+  make a new tenant, connect everything again, move again. The clinic stays closed for that time.
+
+### Risks
+An erasure in the old clinic after the copy is not known in the new one. The first opening checks it and is refused (`erasures_not_copied`). After the opening nobody
+asks the old clinic again: a person erased only there from then on is not erased in the new clinic.
+
+### Operational Impact
+The move needs the erasure key of the API whenever either clinic erased somebody. Two refusals with their way out are in `docs/runbooks/restore-tenant.md`.
+
+### Security/Scalability Impact
+No new personal data: ids, dates and keyed hashes. Row level security, grants and append-only stay; the new tenant holds the id of the old one. Each tenant is
+read in its own transaction, the old one only while its own mark names the new tenant.
+
+### Future Migration Path
+A root key is not dropped while rows of its version exist, copied ones included. The column can stay empty for ever in a clinic that never moved.
+
+### Sources (read 2026-12-23)
+05c:192-215; 05e:318 (section 12, the accepted text changed here); section 33; `migrations/committed/000081-*.sql` (committed 2026-12-24); `src/platform/retention/index.ts`, `copied.ts`; `src/platform/restore/carry-erasures.ts`;
+`test/move-erasures.test.ts`, `test/retention.test.ts`.

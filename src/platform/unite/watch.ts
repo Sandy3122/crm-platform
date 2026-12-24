@@ -102,6 +102,7 @@ export function createUniteAlerts(o: { logger: Logger; metrics: MetricsRegistry 
     code: string;
     failures: number;
   }) => void;
+  erasureUnchecked: (i: { tenantId: string; connectionId: string; count: number }) => void;
 } {
   const counter = o.metrics.counter('unite_alerts_total', ['kind']);
   const log = (tenantId: string): BoundLogger => o.logger.with({ tenantId, correlationId: uuidv7() });
@@ -121,6 +122,15 @@ export function createUniteAlerts(o: { logger: Logger; metrics: MetricsRegistry 
         ref_id: i.connectionId,
         reason_code: i.code,
         count: i.failures,
+      });
+    },
+    erasureUnchecked: (i) => {
+      counter.inc({ kind: 'erasure_unchecked' });
+      log(i.tenantId).error('unite.held_without_erasure_key', {
+        ref_type: 'unite_connection',
+        ref_id: i.connectionId,
+        reason_code: 'fingerprint_key_missing',
+        count: i.count,
       });
     },
     absenceOfSuccess: (i) => {

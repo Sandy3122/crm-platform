@@ -22,6 +22,7 @@ import {
   LeadAdsError,
   notConnectedResolver,
 } from '../src/platform/leadads/index.ts';
+import { createLogger } from '../src/platform/log/index.ts';
 import { fingerprintKeys, recordErasure } from '../src/platform/retention/index.ts';
 import type { Runtime } from '../src/platform/runtime/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
@@ -627,5 +628,74 @@ describe('the sweep and processing together (milestone review M2)', () => {
     expect(contactId).toBeDefined();
     const [inq] = await t.db.withTenant(A.tenantId, (tx) => listInquiriesOfContact(tx, contactId as string));
     expect(inq?.firstTouch).toMatchObject({ sourceCategory: 'meta_ads', formId: '2410070' });
+  });
+});
+
+describe('no erasure key configured', () => {
+  it('no erasure key: a clinic that erased somebody keeps the lead waiting, longer than its retries last, and says so every time; with the key it is one lead; another clinic goes on', async () => {
+    sim.controls.addForm({ pageId: '1410090', formId: '2410090' });
+    sim.controls.addForm({ pageId: '1410091', formId: '2410091' });
+    const routeA = await connect(A, '1410090');
+    const routeB = await connect(B, '1410091');
+    await t.db.withTenant(A.tenantId, (tx) =>
+      recordErasure(
+        { tx, clock, actor: { actorType: 'system', actorId: null, correlationId: uuidv7() } },
+        keys,
+        { entityType: 'contact', recordId: uuidv7(), phones: ['+971500000530'] },
+      ),
+    );
+    const [phoneA, phoneB] = ['+971500000531', '+919800000531'];
+    sim.controls.addLead(
+      lead('9410090', '2410090', { answers: [{ key: 'phone_number', values: [phoneA] }] }),
+    );
+    sim.controls.addLead(
+      lead('9410091', '2410091', { answers: [{ key: 'phone_number', values: [phoneB] }] }),
+    );
+    const saved = runtime.inbound.leads as LeadWiring;
+    const logs: string[] = [];
+    runtime.inbound.leads = { ...saved, intake: createLeadIntake({ clock }) };
+    runtime.inbound.logger = createLogger({
+      clock,
+      destination: { write: (l: string) => logs.push(l) > 0 } as never,
+    });
+    let id: string;
+    try {
+      id = await arrive(A, routeA, '9410090');
+      await arrive(B, routeB, '9410091');
+      await drain();
+      // more rounds than the 10 failures that end an item
+      for (let i = 0; i < 12; i++) {
+        clock.advance(NOT_CONNECTED_WAIT_MS);
+        await drain();
+      }
+      expect((await entry(A, id))?.processed).toBe(false);
+      expect(await contactsByPhone(A, phoneA)).toEqual([]);
+      expect(await contactsByPhone(B, phoneB)).toHaveLength(1);
+      const [item] = await t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .selectFrom('platform.work_item')
+          .select(['state', 'not_before', 'failures', 'attempt'])
+          .where('ref_id', '=', id)
+          .execute(),
+      );
+      expect(item).toMatchObject({ state: 'ready', failures: 0, attempt: 13 });
+      expect(item?.not_before?.getTime()).toBe(clock.now().getTime() + NOT_CONNECTED_WAIT_MS);
+      const said = logs.filter((l) => l.includes('inbound.held_without_erasure_key'));
+      expect(said).toHaveLength(13);
+      for (const l of said) expect(JSON.parse(l)).toMatchObject({ reason_code: 'fingerprint_key_missing' });
+      expect(logs.join()).not.toContain(phoneA.slice(1));
+    } finally {
+      runtime.inbound.leads = saved;
+      runtime.inbound.logger = undefined;
+    }
+    clock.advance(NOT_CONNECTED_WAIT_MS);
+    await drain();
+    expect((await entry(A, id))?.processed).toBe(true);
+    const made = await contactsByPhone(A, phoneA);
+    expect(made).toHaveLength(1);
+    clock.advance(NOT_CONNECTED_WAIT_MS);
+    await drain();
+    const leads = await t.db.withTenant(A.tenantId, (tx) => listInquiriesOfContact(tx, made[0] as string));
+    expect(leads).toHaveLength(1);
   });
 });

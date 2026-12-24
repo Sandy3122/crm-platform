@@ -80,8 +80,15 @@ export type RestoreRefusal =
   | 'erasure_key_missing'
   /** M12-02b: the tenant was reopened, or something was restored, while Unite was being read */
   | 'changed_meanwhile'
-  /** a move loaded a row of a record the source erased while the move ran: the marker is not set (PADR-029) */
+  /**
+   * A move, and the target holds a row of a record (or of a WhatsApp sender) the source erased after it was loaded: the marker is not
+   * set (PADR-029), and every later run refuses too (M12-02f). The way out is to cancel and move into a new tenant
+   */
   | 'source_erased_during_move'
+  /** M12-02f: the old clinic of a move holds an erasure this tenant does not know: run the move again, which copies it */
+  | 'erasures_not_copied'
+  /** M12-02f: a deletion of the old clinic has not run to its end; in maintenance it waits, and after a move it would never run */
+  | 'erasure_unfinished'
   /** M12-02h: a wait for another command's lock, or a slow statement, reached the limit: nothing of that step was written */
   | 'waited_too_long'
   /** M12-02d: a worker writes an export of the tenant to load into: it would hold a part of what is being loaded */
@@ -293,6 +300,11 @@ export interface RestoreSink {
    * there calls `stillAllowed` right before, and `lock` first inside the writing transaction.
    */
   before?(db: Database, c: BeforeCtx): Promise<void>;
+  /**
+   * M12-02f, a move only: whether the target holds one of these rows. Asked for the rows a batch leaves out because of an erasure: one
+   * that is there was loaded before the old clinic erased the person. Every sink that checks erasures must answer it.
+   */
+  holds?(tx: TenantTx, rows: readonly Record<string, unknown>[]): Promise<boolean>;
   /** M12-06a: `load` is called once also when the export has no row, because a setting that is missing then must be named */
   evenWithoutRows?: boolean;
   /**
@@ -533,6 +545,12 @@ export function tableSink(
     ...(opts.erasedVia ? { erasedVia: opts.erasedVia } : {}),
     ...(into ? { into, loadInto: writerFor(into.column) } : {}),
     columns,
+    holds: async (tx, rows) =>
+      (
+        await sql`
+          select 1 from jsonb_populate_recordset(null::${sql.table(table)}, ${pick(rows, false)}::jsonb) ok
+           where ${isHere} limit 1`.execute(tx.db)
+      ).rows.length > 0,
     async load(tx, rows, ctx) {
       if (rows.length === 0) return { eligible: 0, inserted: 0, present: 0, changed: [] };
       return into ? count(tx, rows, ctx, into) : write(tx, rows, ctx);
@@ -563,6 +581,10 @@ export function checkSinks(sinks: readonly RestoreSink[]): RestoreSink[] {
   for (const s of sinks) {
     if (seen.has(s.entity)) throw new Error(`restore entity ${s.entity} declared twice`);
     seen.add(s.entity);
+    if ((s.erasedRefs.length > 0 || s.erasedVia || s.owners) && !s.holds)
+      throw new Error(
+        `restore entity ${s.entity}: it leaves out erased people, so it must say what is there`,
+      );
   }
   for (const s of sinks) {
     if (!s.into) continue;

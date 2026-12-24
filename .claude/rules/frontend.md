@@ -21,6 +21,6 @@ paths:
 - Permissions: render what the API returns; omitted fields and revenue columns are not shown at all (no blank, no 0,
   no "hidden"); externally owned fields are read-only with the reason.
 - Every screen has loading, empty, error and permission states (DESIGN_SYSTEM.md §5), keyboard support and visible focus.
-- Before finishing UI work: `npm run ci` (includes the UI gates once UI0-10 lands), then `/ui-check` and the
+- Before finishing UI work: the static checks, the web build with its size limit and the touched tests, then `/ui-check` and the
   `ui-reviewer` subagent. Look at the screenshots yourself; compare light, dark and right-to-left.
 - Never put real patient data in fixtures, screenshots, prompts or the 21st MCP; use the synthetic fixtures.

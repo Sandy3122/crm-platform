@@ -65,7 +65,9 @@
 // sign-ins fails (its role has no rights there).
 // M12-05: only latest moves to 80. On 79 only one operator command is refused as before: a new export in place of a damaged one
 // the clinic had already confirmed.
-export const SUPPORTED_SCHEMA = { min: 78, latest: 80 } as const;
+// M12-02f: both move to 81. Every look-up of an erased number or address reads platform.erasure_fingerprint.key_owner, which schema
+// 80 does not have, so leads, WhatsApp messages and the Unite poll would fail (42703) on 80.
+export const SUPPORTED_SCHEMA = { min: 81, latest: 81 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

@@ -1333,6 +1333,8 @@ describe('an erased patient stays erased through the Unite sync (no PIN match)',
     ].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
   );
 
+  let unchecked: { tenantId: string; connectionId: string; count: number }[] = [];
+
   /** The applier as the running API wires it when the tenant has fingerprint keys (`keys` set) or not (undefined). */
   async function applyWithKeys(
     side: Side,
@@ -1348,6 +1350,7 @@ describe('an erased patient stays erased through the Unite sync (no PIN match)',
       bus,
       keys: withKeys,
       onAttention: async (_tx, item) => void attention.push(item),
+      unchecked: (i) => void unchecked.push(i),
     });
     await t.db.withTenant(tenantOf(side).tenantId, (tx) =>
       a.apply(tx, {
@@ -1468,14 +1471,45 @@ describe('an erased patient stays erased through the Unite sync (no PIN match)',
     );
   });
 
-  it("no fingerprint keys configured: the sync fails open and does not throw (today's behaviour: the Contact is created)", async () => {
+  it('no erasure key: a clinic that erased somebody gets no new patient, and it is said; known visits go on; the next poll with the key takes them in', async () => {
+    await applyWithKeys('A', keys, { added: [appt('Nk-0', '2026-06-05 08:00', { PatientPIN: 'P-Nk-0' })] });
     await arriveAndErase('A', 'Er-5', ERASED_PHONE);
-    await expect(
-      applyWithKeys('A', undefined, { added: [returning('Fo-1', ERASED_PHONE)] }),
-    ).resolves.toBeUndefined();
-    expect(attention.map((x) => x.kind)).not.toContain('erased_patient');
-    expect(await count('A', 'contact.contact', sql`name = 'Returning Fo-1' and status = 'active'`)).toBe(1);
-    expect(await count('A', 'platform.booking_external_link', sql`appointment_id = 'Fo-1'`)).toBe(1);
+    const added = [returning('Nk-1', ERASED_PHONE), returning('Nk-2', OTHER_PHONE)];
+    const names = sql`name in ('Returning Nk-1', 'Returning Nk-2')`;
+    const known = await link('A', 'Nk-0');
+    const moved = appt('Nk-0', '2026-06-05 10:00', { PatientPIN: 'P-Nk-0' });
+    const refs = await count('A', 'contact.external_ref');
+    unchecked = [];
+    await applyWithKeys('A', undefined, { added, changed: [{ link: known, current: moved }] });
+    expect(await count('A', 'contact.contact', names)).toBe(0);
+    expect(await count('A', 'contact.external_ref')).toBe(refs);
+    expect(await count('A', 'platform.booking_external_link', sql`appointment_id in ('Nk-1', 'Nk-2')`)).toBe(
+      0,
+    );
+    expect(unchecked).toEqual([
+      { tenantId: tenantOf('A').tenantId, connectionId: seeds.A.connection, count: 2 },
+    ]);
+    expect((await link('A', 'Nk-0')).fingerprint).not.toBe(known.fingerprint);
+    // a first load is refused as a whole: later its old visits would come as news
+    await expect(applyWithKeys('A', undefined, { added }, { firstLoad: true })).rejects.toMatchObject({
+      code: 'fingerprint_key_missing',
+    });
+
+    await applyWithKeys('A', keys, { added });
+    expect(attention.map((x) => [x.kind, x.appointmentId])).toEqual([['erased_patient', 'Nk-1']]);
+    expect(await count('A', 'contact.contact', names)).toBe(1);
+  });
+
+  it('no erasure key, and nobody was ever erased in the clinic: new patients arrive as before', async () => {
+    unchecked = [];
+    const { tenantId } = tenantOf('B');
+    const erased = await t.db.withTenant(tenantId, (tx) =>
+      tx.db.selectFrom('platform.erasure_ledger').select('id').execute(),
+    );
+    expect(erased).toEqual([]);
+    await applyWithKeys('B', undefined, { added: [returning('Fo-1', ERASED_PHONE)] });
+    expect(await count('B', 'contact.contact', sql`name = 'Returning Fo-1' and status = 'active'`)).toBe(1);
+    expect(unchecked).toEqual([]);
   });
 
   it('isolation: tenant A erased the phone; the same phone on an unmatched appointment of tenant B still creates its Contact, and A is still held', async () => {

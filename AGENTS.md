@@ -120,7 +120,9 @@ requests; the service worker never caches API responses; caches cleared on lock-
 Task flow. When a task is finished, the agent commits, pushes the task branch, raises the pull request, waits for the
 GitHub checks and merges it into `main` (`gh pr merge --merge`, so the merge commit stays: no-ff) **without asking**, but
 only when ALL of these hold:
-1. `npm run ci` is green (or only known reds named in `docs/status/STAGE17.md`) and every GitHub check on the PR passed.
+1. The full run is the one on GitHub, not on the developer's Mac (owner, 2026-12-24): every GitHub check on the PR passed on its
+   last commit, and the branch is 0 behind `main`. Before the push, locally: the static checks (lint, typecheck, boundaries, `check:repo`), the
+   test files the change touches, and gitleaks. `npm run ci` stays as a command that may be used; it is not required.
 2. Every reviewer the changed files need has run, with no open high or medium finding
    (`node tools/orchestrate/run.ts reviewers <ID>`), and `node tools/orchestrate/run.ts done <ID>` has no FAIL.
 3. The task file, `docs/status/STAGE17.md`, `docs/status/PROOFS.md` and `docs/status/PROJECT_STATUS.md` match the
@@ -150,14 +152,15 @@ npm run db:watch                     # apply committed migrations + current.sql 
 npm run db:commit -- --message "…"   # commit current.sql (after migration-reviewer; asks first)
 npm run lint | typecheck | boundaries | check:repo
 npm test                             # every test and proof on real PostgreSQL 18
-npm run ci                           # all local release gates, in CI order (known reds: docs/status/STAGE17.md)
+npm run ci                           # optional: all release gates locally; the run that decides is GitHub's
 npm run ci -- --browser              # the same plus the Playwright browser gate: ONLY at a milestone close
 node tools/knowledge/build-index.ts  # regenerate PADR_LOCATOR and DOC_MAP after refreshing docs/knowledge
 ```
 
 ## Definition of done (every task)
 
-1. `npm run ci` passes. Nothing is marked done on a red gate.
+1. Every GitHub check on the pull request is green on its last commit (owner, 2026-12-24); before the push, the static checks and the
+   touched test files are green locally. Nothing is marked done on a red gate.
 2. New tables, routes, work kinds, exports, rollups, search paths and feed consumers add isolation tests.
    Everything else follows "What we test, and what we do not" below: test what can hurt, not every small thing.
 3. Migrations are expand/contract in `migrations/current.sql`; committed migrations are never edited.

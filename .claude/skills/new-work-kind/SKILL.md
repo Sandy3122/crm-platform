@@ -20,4 +20,4 @@ Add work kind $kind in pool $pool: $purpose.
 3. Register it once where the module registers its kinds; enqueue only inside the business transaction.
 4. Tests on real PostgreSQL: success, retry then dead, drop after expiry, pause behaviour, crash and reclaim if it
    calls anything external, and an isolation case.
-5. `npm run ci`; ask `isolation-auditor` to review.
+5. Static checks and the touched test files; ask `isolation-auditor` to review.

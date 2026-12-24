@@ -7,8 +7,16 @@ step of their own, `set-up-reminders` (3), and why the clinic does not open befo
 
 ## 1. Before you start
 
-- **No real clinic is moved before M12-02f is done.** Until then the new tenant does not know whom the old clinic erased, and a later Unite
-  poll, lead or import can bring such a person back.
+- **People the old clinic erased stay erased in the new one** (M12-02f). The move copies the record of them; the first opening checks it once more
+  (`erasures_not_copied`, step 2). **Somebody asks to be erased while the move is under way:** neither clinic can
+  do it, because both are in maintenance and the API refuses. Note the request in the ticket and erase the person in the **new** clinic right after its opening. Are they
+  not there (known only in Unite)? Then the clinic's person who decides about erasures
+  (`retention.manage`) keeps the request open and looks for the number once a day in the first week: Unite can bring them as a new patient, and that person erases them then.
+- **A move, `read-unite` after it and the first opening: only when every running copy of the API and the workers has the build that needs database schema 81.** An
+  older copy looks for erased people under the clinic's own key only, and misses the ones a move brought, without any error.
+  Clinics moved and opened before schema 81 are not filled in later. There are none but test clinics in development.
+- **Once a move was opened on that build, never roll the code back below it.** Old code does not see the copied rows, and erased people could come back without a word. If you
+  must: first put every clinic that was moved in maintenance, and leave it there until the new build runs again.
 - For a restore: a finished export of the clinic (its id). For a move the export is made in step 3 of the list below, not before. The tenant id, your operator handle and the ticket (`OPS-1234`). Run on an
   operations host with the API's `CRM_DB_*` and file storage settings.
 - Stop what caused the damage first. Then put the clinic in maintenance (for a move: both the old and the new tenant). A
@@ -22,7 +30,8 @@ npm run ops:tenant-lifecycle -- start-maintenance --tenant <id> --reason <code> 
 `start-maintenance` lets the requests that are open finish first, so whatever staff saved before it is really there. A request that stays open for more than a few seconds makes it
 give up: `waited_too_long`, nothing changed. Run it again. It is safe to repeat, and staff can go on working meanwhile.
 
-**Move no real clinic yet.** One repair must be merged first: M12-02f (erased people stay erased).
+**Move no real clinic yet.** The two repairs it waited for are done: M12-06a-F1 (the second `move` of step 5 ends within the time limit) and M12-02f (erased people stay erased). Before the first real move: measure it in production (1a, the last points),
+and for a clinic with partners' programs M12-02f-F1 must be merged first (until then section 4 has a step by hand).
 
 **A move, in this order.** Each step names its section. Every command is first run without `--confirm`.
 
@@ -42,7 +51,8 @@ give up: `waited_too_long`, nothing changed. Run it again. It is safe to repeat,
 11. After the opening: wait one hour for the first lead sweep, then run `check-leads` (2, "Entries left behind"). It names the leads marked `COMES BY ITSELF`
    that did not come. Enter those and the ones marked `BY HAND`. Run
    `unite-changes` (2b). The clinic confirms its WhatsApp settings checklist again.
-12. When the clinic has confirmed its records: the offboarding of the old clinic (4).
+12. Tell the partners' programs (4, "Partners' programs after a move").
+13. When the clinic has confirmed its records: the offboarding of the old clinic (4).
 
 ## 1a. The export for a move
 
@@ -59,6 +69,24 @@ changed after it would be lost without a word, for example a visit that was move
   Another person is refused (`not_export_admin`). When a right is taken away while the export is written, nothing is handed over (`permission_revoked`): run it again with another person.
 - Without `--confirm` nothing is asked for: it prints what waits unprocessed and whether a worker still holds work. With `--confirm` the worker writes the export.
 - **Run the same command again to see how far it is.** It never makes a second export while the first one is good. It asks for another one, with `--confirm`, only when the last one failed or a file of it is damaged.
+- Refused with `erasure_unfinished`? Somebody was erased shortly before the clinic was closed, and the job that deletes the rest of their data has not run. It waits in maintenance and would never run after the move. The `move` refuses for the same reason. Look at the job,
+  as the database administrator (it only reads, and shows no person):
+
+  ```
+  select state, attempt, last_error_code, not_before from platform.work_item
+   where tenant_id = '<old id>' and kind = 'contact.erasure' and state <> 'done';
+  ```
+
+  - `dead` (or anything but `ready` and `claimed`): the job failed for good. Ask a developer; opening the clinic does not help.
+  - `claimed`: a worker is on it. Wait, look again, and run this command again when the query shows no row. Still `claimed` after half an hour: that worker died; do as for `ready`.
+  - `ready`: open the old clinic (the command stands below), wait until the query shows no row, start maintenance again, and run this command again. With `attempt` above 0 it has failed before and is tried again
+    by itself after 30 seconds up to 1 hour, 10 times in all: wait for the next try (`not_before`).
+  - To open the old clinic (without `--confirm` it only shows what would happen):
+
+    ```
+    npm run ops:tenant-lifecycle -- end-maintenance --tenant <old id> --reason <code> --operator <you> --ticket <OPS-1234> --confirm
+    ```
+  - **Opening the old clinic lets everything go that waited:** messages, reminders and partners' webhooks are sent. Agree the time with the clinic, and not at night.
 - `Ready` prints the id for `--export`. Do not open the old clinic before the move: an export of an earlier maintenance is refused.
 - **From `export-for-move` until the move says "Done", run no other operator command on the old clinic.** The move is not refused when `read-unite`, `set-up-reminders`, `clear-ip-allowlist`, `request-operator-access`,
   `clear-erased-messages`, `reset-second-factor`, `set-plan`, `record-bundle`, `renew-feed` or `tenant-lifecycle clinic-phone` wrote there, and leaves it behind. Its dry run and the move itself print a `CHECK` line with the command and its time. The line says when a new export is not needed. The plan, a bundle and the
@@ -75,7 +103,7 @@ changed after it would be lost without a word, for example a visit that was move
   | 499,400 rows (22,700 visits), near the limit of 500,000 | 7 seconds | about 2 minutes | about 1 minute |
 
   A real move has the steps between them too, and production was not measured. Measure it there before the first real move, and tell the clinic a time only after that.
-- `work_in_flight`: a worker still held a message or a reminder when the clinic was closed. The export waits for it and looks again every minute; after a worker died, for about 20 minutes.
+- `work_in_flight`: a worker still held a message or a reminder when the clinic was closed. The export waits for it and looks again every minute; after a worker died, usually for about 20 minutes, at most for about half an hour.
   When it was an ordinary export of the clinic, up to 45 minutes.
 - `changed_meanwhile`, `restored_meanwhile`: the clinic changed, or something was restored into it, while the export was waiting or being written. It is not used. Run the command again.
 - The plan's daily number of exports counts this one, but never stops it.
@@ -102,7 +130,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
 - The command prints the ids of the coming visits whose reminder or message it ended. Give this list to the clinic together with
   the call list of step 3. To see it again, run the same move or, after a cancel, the same `cancel-move` again.
 - `work_in_flight`: a worker still held a message or reminder of the old clinic. Run the same command again after a few
-  minutes; when a worker died, after about 20 minutes. The clock of the machine you work on must be right.
+  minutes; when a worker died, usually after about 20 minutes, at most after about half an hour. The clock of the machine you work on must be right.
 - `Refused (<code>)`: the code says what to fix. Records may already be loaded; run the same command again.
 - `waited_too_long`: another command was working on this clinic, or the database was slow. Nothing of the step that waited was
   written; earlier steps may already be done (for a move: the old clinic may already be closed). Run the same command again. If it happens twice and nobody else is working on this clinic, ask a developer.
@@ -222,7 +250,8 @@ Without `--confirm` it checks everything and prints how many records it would lo
        nothing can recognise it. The first sweep looks back 48 hours from the opening, also when it runs late or has to try again. An hour after the opening, check:
        `npm run ops:restore-tenant -- check-leads --tenant <new id> --operator <you> --ticket <OPS-1234>`. It names each of these leads that is not there, for example one
        that Meta no longer gives: enter it by hand. `NOT YET` means that the sweep of that Page has not succeeded: type nothing in, and run it again an hour later;
-     - `maybe a person who was erased`: the first sweep can bring that person back until M12-02f is built. Check the new Leads after the opening and erase that person again;
+     - `maybe a person who was erased`: the first sweep leaves out a person whose number or e-mail is on record as erased, and brings every other lead. An erasure from
+       before fingerprints existed is on record by its id only, so that person would come. The list cannot tell them apart: check the new Leads after the opening;
      - `BY HAND`: nothing brings it. The opening is refused until you add `--accept-entries-left-behind`. It is entered after the opening, because nobody can work in the
        new clinic before. A lead that comes by itself today can be `BY HAND` tomorrow: the 48 hours count from the opening.
   3. `cancel-move`: what the new tenant holds and never processed. Add `--accept-waiting-left-behind`. When the old clinic is open and its Page is connected again, the
@@ -259,6 +288,12 @@ Without `--confirm` it checks everything and prints how many records it would lo
   **Never add a check row by hand**, in any environment: it would say that a key was proven when nobody proved it, and erased people would come back.
 - People erased before fingerprints existed are known only by their contact id, not by their number: a thread without a contact can come back. Check by hand
   when the clinic had such erasures.
+- `source_erased_during_move` (a move): somebody was erased in the old clinic **after** their records were loaded here. Running the move again cannot take the
+  records out and is refused every time. The only way: `cancel-move`, make a new tenant, put it in maintenance, and move into that one with the same export. The
+  erased person stays out of it. Never open the first tenant.
+- `erasures_not_copied` (the end of a `move`, `read-unite`, or the first `end-maintenance` of a new clinic): the old clinic erased somebody whom this tenant does not know.
+  Nobody can skip this. `end-maintenance` prints the whole next command; `move` and `read-unite` only say what to do. Run the **same move again**, then `read-unite` and `set-up-reminders` again, then
+  `end-maintenance`. If that move answers `source_erased_during_move`, that person's records are here: see the point above.
 - `this export does not hold`: the export was made before the system exported these. Nothing of them was loaded.
 
 ## 2b. Read Unite once (patient safety: do not skip)
@@ -296,8 +331,8 @@ For a move `<id>` is the new tenant. Run it where the API's Unite host, secret s
   The first load of a **move** cannot be given up: run the move again, or cancel it.
 - It covers visits from 30 days ago to 365 days ahead. Visits later than that stay on the call list only.
 - `fingerprint_key_missing` and `fingerprint_key_wrong`: as for the load (step 2), for this clinic or, after a move, the old one. Unite was not asked.
-- After a move it recognises people who were erased in the old clinic only when this read sees their mobile. Until M12-02f is built, a
-  later appointment, lead sweep or import can bring an erased person back in the new clinic: **no move of a real clinic before that.**
+- After a move it recognises everybody whose phone number the old clinic has on record as erased; so do the later polls and the lead sweep. Somebody erased before fingerprints existed is
+  known by the id only. `erasures_not_copied`: see step 2.
 
 **Reopened without a complete read.** The first sync of such a Location corrects its visits, but **no message goes out about anything
 it finds**, so no patient hears about a cancellation twice. That includes a real change made in Unite between the reopening and that
@@ -429,7 +464,7 @@ What the step does by itself:
 - A reminder whose time is over is not sent late (`time_passed`). A later reminder of the same visit still goes out.
 - After a move it takes over the opt-outs the old clinic recorded after the export. One whose number is not in the new clinic is printed by id: enter it by hand.
 - After a move it compares each person with the old clinic, because a number can belong to somebody else by now. **Read these three before anybody calls:**
-  - `person_erased_in_old_clinic`: do **not** contact that person, and have them erased in the new clinic too, after the opening.
+  - `person_erased_in_old_clinic`: do **not** contact that person. The new clinic cannot open like this: run the move again and do what it says (`source_erased_during_move`, step 2).
   - `number_changed_in_old_clinic`: do not use the number that is in the new clinic. Look the new one up in the old clinic (it can still be read).
   - `person_changed_in_old_clinic`: merged with another record, or put on hold or off hold. Look there first.
 - **Known limit:** a first name that was corrected in the old clinic after the export is not compared. The reminder goes to the right number and greets with the old name.
@@ -476,6 +511,30 @@ If the opening stopped half way, or says `waited_too_long` with "The opening has
 stop it: they are printed as `CHECK NOW`. **Known limit:** a message that arrives in the very moment of the opening can miss that list. Look at the old clinic's messages once more after it.
 
 Search, custom field filters and reports are rebuilt by the worker after maintenance ends.
+
+**Partners' programs after a move.** Nothing tells a partner about the move, and **the last erasures may not have reached them**: webhooks wait while the old clinic is in
+maintenance, and once it is marked as moved they are never sent (after a cancel and a reopening they are). The new clinic does not send them either: programs and webhook addresses do not come over, and its feed holds no entry of
+an earlier erasure. A partner who is not told keeps the data of a person who was erased. So, for every clinic with programs, before the offboarding of the old one:
+
+1. List the programs, as the database administrator. This only reads and shows ids and counts, no person:
+
+   ```
+   select sc.id as program, sc.status, e.id as endpoint,
+            count(c.id) filter (where d.state <> 'delivered') as erasures_not_delivered
+       from iam.service_client sc
+       left join platform.webhook_endpoint e on e.tenant_id = sc.tenant_id and e.service_client_id = sc.id and e.deleted_at is null
+       left join platform.webhook_delivery d on d.tenant_id = e.tenant_id and d.endpoint_id = e.id and d.kind = 'change'
+       left join platform.change_entry c on c.tenant_id = d.tenant_id and c.id = d.change_entry_id and c.op = 'erased'
+      where sc.tenant_id = '<old id>'
+      group by sc.id, sc.status, e.id;
+   ```
+
+   A number above 0 is an erasure that partner's webhook did not get. A program without an endpoint, or with 0, can be behind too, when it reads the feed only now and then. So every program on the list is told.
+   One with status `disabled` cannot read the feed any more but can still hold copies: the clinic asks that partner to delete all of them.
+2. The clinic asks each partner to read the feed of the **old** clinic to its end (`GET /v1/changes`, with the program's old client; reading works until the offboarding freezes the old clinic, also after 30 days: the clean-up of the feed waits in maintenance) and to delete what it calls
+   `erased`, `merged` or `removed_from_scope`. Do not send ids of people by e-mail.
+3. The clinic registers the program again in the new clinic. The partner does the first load again and deletes every record that is in no list any more (`docs/api/syncing.md`). Ids are the same in both clinics.
+4. Write in the ticket, per program id, that the partner confirmed both. Do not begin the offboarding of the old clinic before that, or the clinic decides otherwise in writing: afterwards the old feed cannot be read any more.
 
 After a move, start the offboarding of the old clinic (`docs/runbooks/offboard-tenant.md`) only when the new one is open
 and the clinic has confirmed its records. It starts from maintenance; do not try to reopen the old clinic first.

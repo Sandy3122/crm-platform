@@ -27,7 +27,7 @@ Stage 17 foundation and proofs.
 
 1. Check the setup: Node.js version, `docker compose ps`, and `npm run setup:dev` (safe to repeat). Fix any setup
    problem you find, explaining each fix in one line.
-2. Run /gates. Compare the result with "Known red gates" in docs/status/STAGE17.md. Tell me in plain words what is
+2. Read GitHub's last run on main. Compare the result with "Known red gates" in docs/status/STAGE17.md. Tell me in plain words what is
    green, what is red, and whether any red is NEW (not on that list). A new red comes first.
 3. Explain in five lines how a normal working day goes in this repository (/next-task, plan approval, commit approval,
    /clear), and which decisions on the owner-decision list in docs/status/STAGE17.md are waiting for me.
@@ -61,7 +61,7 @@ Ground rules:
   and silent-failure risks.
 - Keep real patient data out of every development and test environment.
 - Work one task at a time from the active task file (/next-task): context, own-words gate if listed, plan for my
-  approval, code with tests, `npm run ci`, subagent review, evidence in the task file, commit with my approval.
+  approval, code with tests, static checks and touched tests, subagent review, full run on GitHub, evidence in the task file, commit with my approval.
 - Do not mark development READY while any list (a) proof fails or a critical gap is open.
 - End the stage with /stage-close: readiness, gaps, decisions, documents to update, ONE owner-decision list and the
   exact prompt for the next stage.
@@ -77,13 +77,13 @@ system is technically defensible.
 ```text
 Continue Stage 17 — Foundation and Proofs (build mode). I explicitly request code for the foundation and proofs.
 
-Read docs/status/STAGE17.md and docs/build/TASKS-S17.md. Run /gates first and report anything red.
+Read docs/status/STAGE17.md and docs/build/TASKS-S17.md. Read GitHub's last run on main first and report anything red.
 Then work through the task file with /next-task, one task at a time, in order (S17-01 run A5 and commit the
 migration; S17-02 Observability check; S17-03/04 telemetry and A11; S17-05 liveness check; S17-06 to S17-09 HTTP
 layer, A1 API part, idempotency, identity and A2; S17-10 locale packs; S17-11 shared components; S17-12 to S17-17
 proofs A8, A4, A6, A7, A9, A10; S17-18 GitHub when I have created the repository; S17-19 stage close).
 For each task: context-scout brief, the own-words gate when the task has one (ask, then wait for my answer), a plan
-for my approval, code with tests, npm run ci, the reviewers, evidence in the task file, commit with my approval, and
+for my approval, code with tests, static checks and touched tests, the reviewers, the full run on GitHub, evidence in the task file, commit with my approval, and
 a three-line summary. Record proofs in docs/status/PROOFS.md only with test evidence and independent-reviewer's
 agreement. Ask me one question at a time. Keep real patient data out of every environment.
 Finish with /stage-close 17: readiness evaluation, gaps, decisions recorded, documents to update (prepared with
@@ -105,7 +105,7 @@ spike between Base UI and React Aria: run it, record the result with /record-dec
 UI0-06 shows me three real screens (Today, Inbox, Patient record) with synthetic data, in light, dark and
 right-to-left, desktop and phone: wait for my approval of the direction before UI0-07.
 For every component: /add-ui-component (reuse → shadcn → vetted 21st.dev; licence, dependencies, no network calls,
-accessibility, RTL, tokens; recorded in apps/web/COMPONENTS.md). For every UI task: npm run ci, /ui-check, and the
+accessibility, RTL, tokens; recorded in apps/web/COMPONENTS.md). For every UI task: static checks, touched tests, /ui-check, and the
 ui-reviewer subagent; look at the screenshots yourself. Never put real patient data in fixtures, screenshots or
 prompts, including the 21st MCP. Do not touch backend code; UI0-09 waits for S17-07 and S17-09.
 Finish with UI0-11: reviews, PADR-070 updated with the base choice, and ONE owner-decision list.
@@ -445,6 +445,6 @@ privacy or the acceptance criteria, with file and line. Do not edit files.
 Parallel independent task in another tool:
 ```text
 Read AGENTS.md and docs/build/WORKFLOW.md. Claim task <task id> in its task file (status: in progress (<tool name>)),
-work only on that task on branch task/<task id>, follow its acceptance criteria, run `npm run ci` until green, write
+work only on that task on branch task/<task id>, follow its acceptance criteria, run the static checks and the touched tests until green (the full run is GitHub's, on the pull request), write
 the evidence under the task, and stop. Do not touch migrations/current.sql unless the task is a migration task.
 ```

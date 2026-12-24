@@ -12,6 +12,7 @@ import { exportIsWhole } from '../export/verify.ts';
 import type { Files } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import type { PermissionCatalogue } from '../policy/index.ts';
+import { erasureUnfinished } from '../retention/index.ts';
 import { mayReceiveExport } from '../tenancy/export-admin.ts';
 import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
 import { newestMoveExport, recordMoveExport } from '../tenancy/move-export-mark.ts';
@@ -65,6 +66,9 @@ export async function exportForMove(
 
   const refuseUnfit = async (tx: TenantTx): Promise<void> => {
     if (await restoreUnfinished(tx)) throw new RestoreRefused('restore_unfinished');
+    // in a worker's hands it ends by itself: the export waits for it, as for all held work
+    if (!(await heldWorkInHands(tx, clock.now())) && (await erasureUnfinished(tx)))
+      throw new RestoreRefused('erasure_unfinished');
     if (!(await mayReceiveExport(tx, { membershipId: i.membershipId, permissions, clock })))
       throw new RestoreRefused('not_export_admin');
   };

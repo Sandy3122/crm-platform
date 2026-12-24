@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Clock, TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { ErasureKeyMissing } from '../src/platform/retention/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
 import {
   type ApplyInput,
@@ -302,6 +303,30 @@ describe('a complete snapshot', () => {
     await enqueueNow('near');
     await runDue();
     expect(applied[0]?.change.added.map((x) => x.AppointmentId)).toEqual(['A-1']);
+  });
+});
+
+describe('no erasure key for a first load', () => {
+  it('it waits an hour, is said and counted; it is no dead letter, and the window stays a first load', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    const saved = pollDeps.applier;
+    pollDeps.applier = { apply: () => Promise.reject(new ErasureKeyMissing(clock.now())) };
+    try {
+      await enqueueNow('near');
+      await runDue();
+      clock.advance(60 * 60_000);
+      await runDue();
+    } finally {
+      pollDeps.applier = saved;
+    }
+    expect(alerts.map((a) => [a.kind, a.info.code, a.info.failures])).toEqual([
+      ['window_failed', 'fingerprint_key_missing', 1],
+      ['window_failed', 'fingerprint_key_missing', 2],
+    ]);
+    expect((await windowRow('near'))?.first_load_completed_at).toBeNull();
+    const [item] = await queuedFor('near');
+    expect(item?.state).toBe('ready');
+    expect(item?.not_before.getTime()).toBe(clock.now().getTime() + 60 * 60_000);
   });
 });
 

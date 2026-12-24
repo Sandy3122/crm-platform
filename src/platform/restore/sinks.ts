@@ -67,18 +67,23 @@ function auditSink(): RestoreSink {
   const columns = source.columns as readonly string[];
   const list = sql.join(columns.map((c) => sql.ref(c)));
   const rest = sql.join(columns.filter((c) => c !== 'id').map((c) => sql.ref(`r.${c}`)));
+  const movedId = sql`md5(platform.current_tenant_id()::text || ':' || r.id::text)::uuid`;
   return {
     entity: source.entity,
     stage: 9,
     // an audit row about a record erased since the export (its entity) is not written back (PADR-029: erasure wins)
     erasedRefs: ['entity_id'],
     columns,
+    holds: async (tx, rows) =>
+      (
+        await sql`
+          select 1 from unnest(${rows.map((r) => r.id)}::uuid[]) r(id)
+           where exists (select 1 from platform.audit_log h where h.id = ${movedId}) limit 1`.execute(tx.db)
+      ).rows.length > 0,
     async load(tx, rows, ctx) {
       if (rows.length === 0) return { eligible: 0, inserted: 0, present: 0, changed: [] };
       const picked = rows.map((row) => Object.fromEntries(columns.map((c) => [c, row[c] ?? null])));
-      const id = ctx.move
-        ? sql`md5(platform.current_tenant_id()::text || ':' || r.id::text)::uuid`
-        : sql`r.id`;
+      const id = ctx.move ? movedId : sql`r.id`;
       const r = await sql<{ eligible: number; present: number; inserted: number }>`
         with r as (
           select * from jsonb_populate_recordset(null::platform.audit_log, ${JSON.stringify(picked)}::jsonb)

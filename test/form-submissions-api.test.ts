@@ -13,6 +13,7 @@
 // Synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildPermissionCatalogue, composeRuntime } from '../src/app/compose.ts';
+import { createLeadIntake } from '../src/app/lead-intake.ts';
 import { findContactsByPoint, listContactPoints } from '../src/modules/contact/index.ts';
 import { listInquiriesOfContact } from '../src/modules/inquiry/index.ts';
 import { registerFormSubmissionRoute } from '../src/modules/integration/index.ts';
@@ -21,8 +22,12 @@ import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { HOSTED_FORM_ID, setFieldMapping } from '../src/platform/inbound/form-map-store.ts';
 import { hostedPayload, hostedVendorEventId } from '../src/platform/inbound/hosted-processing.ts';
+import { HOSTED_ANSWERS_PURGE_KIND } from '../src/platform/inbound/hosted-purge.ts';
 import { createHostedForm, storeInboxEntry } from '../src/platform/inbound/index.ts';
+import type { LeadWiring } from '../src/platform/inbound/lead-processing.ts';
 import { enqueueInboxProcessing } from '../src/platform/inbound/process.ts';
+import { createLogger } from '../src/platform/log/index.ts';
+import { fingerprintKeys, recordErasure } from '../src/platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../src/platform/runtime/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import {
@@ -418,5 +423,83 @@ describe('without the lead wiring', () => {
     const row = (await entries(B)).find((e) => e.id === id);
     expect(row?.processed).toBe(true);
     expect(await contactsByPhone(B, '+919800000830')).toEqual([]);
+  });
+});
+
+// last: it moves the clock past the tokens of the tests above
+describe('no erasure key configured, in a clinic that erased somebody', () => {
+  it('the website is told 202; the answers wait longer than the retries and the 30 days of their deletion; with the key it is one lead', async () => {
+    const keys = fingerprintKeys(Buffer.alloc(32, 7));
+    const saved = runtime.inbound.leads as LeadWiring;
+    const logs: string[] = [];
+    runtime.inbound.leads = { ...saved, intake: createLeadIntake({ clock }) };
+    runtime.inbound.logger = createLogger({
+      clock,
+      destination: { write: (l: string) => logs.push(l) > 0 } as never,
+    });
+    const phone = '+971500000890';
+    await t.db.withTenant(A.tenantId, (tx) =>
+      recordErasure(
+        { tx, clock, actor: { actorType: 'system', actorId: null, correlationId: uuidv7() } },
+        keys,
+        { entityType: 'contact', recordId: uuidv7(), phones: ['+971500000891'] },
+      ),
+    );
+    const r = await submit(tokenA, body('sub-0000090', phone));
+    expect(r.status, r.body).toBe(202);
+    const id = (await entries(A)).find((e) => e.vendor_event_id === hostedVendorEventId(formA, 'sub-0000090'))
+      ?.id as string;
+    const held = () =>
+      t.db.withTenant(A.tenantId, async (tx) => ({
+        item: await tx.db
+          .selectFrom('platform.work_item')
+          .select(['state', 'failures'])
+          .where('ref_id', '=', id)
+          .executeTakeFirst(),
+        answers: (
+          await tx.db
+            .selectFrom('inbound.hosted_submission')
+            .select('inbox_id')
+            .where('inbox_id', '=', id)
+            .execute()
+        ).length,
+        purges: (
+          await tx.db
+            .selectFrom('platform.work_item')
+            .select('id')
+            .where('kind', '=', HOSTED_ANSWERS_PURGE_KIND)
+            .where('state', '=', 'done')
+            .execute()
+        ).length,
+      }));
+    try {
+      await drain();
+      const before = (await held()).purges;
+      for (let i = 0; i < 12; i++) {
+        clock.advance(3 * 86_400_000);
+        await drain();
+      }
+      const now = await held();
+      expect(now).toMatchObject({ item: { state: 'ready', failures: 0 }, answers: 1 });
+      expect(now.purges).toBeGreaterThan(before); // the deletion ran, and left them
+      expect(await contactsByPhone(A, phone)).toEqual([]);
+      const said = logs.filter((l) => l.includes('inbound.held_without_erasure_key'));
+      expect(said).toHaveLength(13);
+      for (const l of said) expect(JSON.parse(l)).toMatchObject({ reason_code: 'fingerprint_key_missing' });
+      expect(logs.join()).not.toMatch(/971500000890|Synthetic Website Person/);
+
+      runtime.inbound.leads = { ...saved, intake: createLeadIntake({ clock, keys }) };
+      clock.advance(3 * 86_400_000);
+      await drain();
+    } finally {
+      runtime.inbound.leads = saved;
+      runtime.inbound.logger = undefined;
+    }
+    clock.advance(86_400_000);
+    await drain();
+    const made = await contactsByPhone(A, phone);
+    expect(made).toHaveLength(1);
+    expect(await inquiriesOf(A, made[0] as string)).toHaveLength(1);
+    expect((await held()).answers).toBe(0);
   });
 });

@@ -56,7 +56,7 @@ import {
 import { FEED_SEQUENCE_KIND, recordChanges } from '../feed/index.ts';
 import { type Files, FilesError } from '../files/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { erasedRootsAmong } from '../retention/index.ts';
+import { erasedRootsAmong, erasureUnfinished } from '../retention/index.ts';
 import { type CommandAfterExport, commandsAfterExport } from '../tenancy/after-export.ts';
 import { openingBegun } from '../tenancy/connection-gap.ts';
 import { type EntryLeft, entriesSinceExport } from '../tenancy/entries-left.ts';
@@ -72,6 +72,7 @@ import {
 } from '../tenancy/restore-marker.ts';
 import { recordVisitsLoaded } from '../unite/after-restore.ts';
 import { type WorkRegistry, workInProgress } from '../work/index.ts';
+import { copyErasures, erasuresOfSource, refuseErasuresLeft } from './carry-erasures.ts';
 import {
   byDue,
   checkSinks,
@@ -85,7 +86,15 @@ import {
 } from './core.ts';
 import { applyStep, checkStepOrder, type DataMigrationStep, dataMigrationsFor } from './migrate.ts';
 import { closeMoveSource, type DiscardOutbox, refuseWorkInFlight, type SourceEnded } from './moved-source.ts';
-import { refuseUnfitSenderKey, rowsOfErasedSenders, sendersErasedIn } from './owners.ts';
+import {
+  erasedSinceLoaded,
+  erasureKeys,
+  type LoadedSenders,
+  noteLoadedSenders,
+  refuseUnfitSenderKey,
+  rowsOfErasedSenders,
+  sendersErasedIn,
+} from './owners.ts';
 import { loading, namingWaits } from './waited.ts';
 
 export const RESTORE_BATCH_SIZE = 500;
@@ -308,6 +317,8 @@ async function checkTenants(
   } else await refuseUsedTarget(db, r, to, sinks);
   await db.withTenant(r.source, async (tx) => {
     await refuseWorkInFlight(tx, clock);
+    // M12-02f: asked before the mark only. After it the way out (open the clinic) is closed, and no erasure can be added
+    if (!from.movedTo && (await erasureUnfinished(tx))) throw new RestoreRefused('erasure_unfinished');
     // M12-02d (PADR-100 point 9): only what was exported after the freeze holds every change of the clinic. An id that is no export of
     // the source is refused as unknown (checkExport)
     if (isUuid(r.exportId) && (await readExport(tx, r.exportId)) && !(await madeForThisStay(tx, r.exportId)))
@@ -582,7 +593,8 @@ async function refuseKnownLater(
     const ownersOf = s.owners?.(rows);
     return ownersOf && (rows.get(s.entity) ?? []).some((row) => ownersOf(row).senders.length > 0);
   });
-  if (hasSenders)
+  // a move copies every erasure of the source, so its key must fit whatever is loaded (M12-02f)
+  if (hasSenders || r.mode === 'move')
     for (const id of new Set([r.source, r.target])) await db.withTenant(id, refuseUnfitSenderKey);
   await db.withTenant(r.target, async (tx) => {
     // a value the column cannot hold is refused by its code only, as in a batch
@@ -668,6 +680,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const erasedRecords = new Set<string>();
   /** every id a loaded row names in an erasure-checked column (a move re-checks them against the source at the end) */
   const loadedRefs = new Set<string>();
+  const loadedSenders: LoadedSenders = new Map();
   const perEntity: Record<string, number> = {};
   const alreadyPresent: Record<string, number> = {};
   const leftOut: Record<string, number> = {};
@@ -760,7 +773,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         for (const [id, root] of sourceErased) if (!erased.has(id)) erased.set(id, root);
         const ofErasedSender = await rowsOfErasedSenders(tx, owned, sendersInSource);
         const keep: Record<string, unknown>[] = [];
-        const ofErased: Record<string, unknown>[] = [];
+        const outErased: Record<string, unknown>[] = [];
         for (const [at, row] of batch.entries()) {
           const own = owned[at];
           let hit = own !== undefined && ofErasedSender.has(own);
@@ -790,9 +803,12 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
               for (const root of roots) erasedRecords.add(root);
             }
           }
-          (hit ? ofErased : keep).push(row);
+          (hit ? outErased : keep).push(row);
         }
-        erasedRows += batch.length - keep.length;
+        erasedRows += outErased.length;
+        // M12-02f: loaded by an earlier run, and erased in the old clinic since. This run cannot take it out again
+        if (move && outErased.length > 0 && (await sink.holds?.(tx, outErased)))
+          throw new RestoreRefused('source_erased_during_move');
         if (!r.confirm) {
           written += keep.length;
           return;
@@ -805,15 +821,22 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
           now: deps.clock.now(),
           correlationId,
           registry: deps.registry,
-          erasedRows: ofErased,
+          erasedRows: outErased,
           ...(sourceChanges ? { sourceChanges } : {}),
         };
         // a refusal of the database: the SQLSTATE and the entity code only, never its message, detail or row
         const loaded = await loading(sink.entity, () => sink.load(tx, keep, ctx));
-        if (move)
+        if (move) {
+          const owners = ownersOf ? keep.map(ownersOf) : [];
           // a visit of several people is kept for the others: one who was erased before is not loaded, so is no late erasure
-          for (const id of [...idsIn(keep, sink.erasedRefs), ...keep.flatMap(peopleOf)])
+          for (const id of [
+            ...idsIn(keep, sink.erasedRefs),
+            ...keep.flatMap(peopleOf),
+            ...owners.flatMap((o) => o.people),
+          ])
             if (!erased.has(id)) loadedRefs.add(id);
+          noteLoadedSenders(loadedSenders, owners, sendersInSource);
+        }
         written += loaded.inserted;
         if (loaded.inserted > 0 && runMark) {
           runMark = await stillRunning(tx, runMark, deps.clock);
@@ -886,6 +909,7 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   const rebuilt: string[] = [];
   let callList: BookingToCall[] | null = null;
   let marked = false;
+  let carried: { entries: number; prints: number } | null = null;
   // counted again now: the old clinic's Page can bring a lead while the load runs
   const leftBehind = move ? await entriesLeft(db, r) : null;
   // M12-02d: read at the end, behind the mark, so a command that ran between the first look and the mark is named too
@@ -893,13 +917,20 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
   if (runMark) {
     // a move: the source's ledger is read once more after the last batch (the source's ledger cannot be read inside the
     // target's transaction). An id erased in the source while the move ran, already loaded: refused, no marker.
+    // M12-02f: the erasures are read before that look and copied after it, so an erasure is known here only when nothing of its
+    // person was loaded. Copied before, a refused second run would leave a clinic that opens with the person inside.
     if (move) {
+      const erasures = await erasuresOfSource(db, r, erasureKeys());
       const all = [...loadedRefs];
       for (let i = 0; i < all.length; i += 5000) {
         const chunk = all.slice(i, i + 5000);
         const late = await db.withTenant(r.source, (tx) => erasedRootsAmong(tx, chunk));
         if (late.size > 0) throw new RestoreRefused('source_erased_during_move');
       }
+      if (await db.withTenant(r.source, (tx) => erasedSinceLoaded(tx, loadedSenders)))
+        throw new RestoreRefused('source_erased_during_move');
+      carried = await copyErasures(db, r, erasureKeys(), erasures, (tx) => holdMaintenance(tx, r.target));
+      await refuseErasuresLeft(db, r);
     }
     // the derived data, once, after the last batch: in one target transaction under the maintenance check
     if (rebuilds.length > 0)
@@ -928,6 +959,10 @@ async function run(deps: RestoreDeps, r: Run): Promise<RestoreReport> {
         ...perEntity,
         erased_records_skipped: erasedRecords.size,
         bookings_to_call: callList.length,
+        // rows, never people (PADR-042 amendment 1)
+        ...(carried
+          ? { erasure_entries_copied: carried.entries, erasure_fingerprint_rows_copied: carried.prints }
+          : {}),
         // M12-04: what stayed behind unprocessed, and whether the operator accepted it (1) in a move
         ...(waiting
           ? Object.fromEntries(WAITING_CHANNELS.map((c) => [`waiting_${c}`, Number(waiting[c])]))

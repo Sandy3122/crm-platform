@@ -3802,7 +3802,7 @@ export interface paths {
         };
         /**
          * List bookings in a time range
-         * @description Needs `bookings.view`; with it for some Locations only, the list holds those Locations’ bookings. Bookings that overlap `from` to `to` (date-times with an offset, at most 62 days), by start time. `location_id`, `resource_id` and `status` narrow the list. A Location the caller cannot see answers the same 404 as an unknown one; `resource_id` only narrows.
+         * @description Needs `bookings.view`; with it for some Locations only, the list holds those Locations’ bookings. Bookings that overlap `from` to `to` (date-times with an offset, at most 62 days), by start time. `location_id`, `resource_id` and `status` narrow the list. A Location the caller cannot see answers the same 404 as an unknown one; `resource_id` only narrows. With `location_id`, `new_bookings_held` says when new bookings from the Location’s outside system may be missing here.
          */
         get: operations["listBookings"];
         put?: never;
@@ -7514,6 +7514,8 @@ export interface components {
         BookingPage: {
             data: components["schemas"]["Booking"][];
             next_cursor: string | null;
+            /** @description Sent, and `true`, only when `location_id` is given and new bookings from that Location’s outside system may be missing here. Check that system before you offer a time. */
+            new_bookings_held?: boolean;
         };
         BookingCreate: {
             location_id: string;
