@@ -190,6 +190,13 @@ tags:
       system and the Scheduling and Bookings routes refuse changes there with 422 `field_owned_by_external_system`.
       Another tenant's connection, Location, visit type or service, an unknown id and a malformed id answer the same
       404.
+  - name: Tracking
+    description: >
+      What the business keeps of a website visit: its websites (each with a public key for the script on its pages),
+      the URL values kept with a lead, the names leads brought that the business has not chosen, the mappings of a URL
+      value to an option of a choice field and the source rules. Every route needs `tracking.manage` tenant-wide
+      (reading the websites also `integrations.view`). Another tenant's record, an unknown id and a malformed id answer
+      the same 404. A warning is returned with the saved record and never stops a save. A click id is never shown.
   - name: Workflows
     description: >
       Tenant automations: a draft is written and edited freely, a publish makes an immutable version the
@@ -2417,6 +2424,35 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/{id}/visit:
+    get:
+      operationId: getInquiryVisit
+      tags: [Inquiries]
+      summary: The website visit of an Inquiry
+      description: >
+        Needs `inquiries.view` in the Inquiry's Location; another tenant's id, an unknown id, a malformed id, an
+        Inquiry outside the caller's Locations and a held Contact's Inquiry (without `retention_hold.view`) answer the
+        same 404, and a holder's read is audited. The first and the latest touch of the visit that came with the
+        Inquiry, each `null` when there was none: when it was, the page and the referring site (cleaned: no query,
+        no fragment) and the URL values the business keeps, with their labels. A value is left out when a mapping of
+        its URL name points to a field the caller may not read at the Inquiry's Location (also an archived or purged
+        one, by its right). Never a click id, a visitor id or a lead id of another platform. Not cached (`no-store`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The visit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryVisit' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/contacts/{id}/inquiries:
@@ -11140,6 +11176,516 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/websites:
+    get:
+      operationId: listTrackingWebsites
+      tags: [Tracking]
+      summary: The websites
+      description: >
+        Needs `tracking.manage` or `integrations.view`, tenant-wide (the person who copies the form code needs the
+        public key). Every website of the business, oldest first.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWebsiteList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createTrackingWebsite
+      tags: [Tracking]
+      summary: Add a website
+      description: >
+        Needs `tracking.manage` tenant-wide (403 before the body is read). The server makes the public key. Each
+        allowed origin is `https://host[:port]` exactly (http only for localhost), at most 20; a refused setting answers
+        400 with an errors[] entry naming the field.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingWebsiteCreate' }
+      responses:
+        '201':
+          description: Created. Read the website for its key.
+          headers:
+            Location:
+              description: The website's address.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/websites/{id}:
+    get:
+      operationId: getTrackingWebsite
+      tags: [Tracking]
+      summary: One website
+      description: >
+        Needs `tracking.manage` or `integrations.view`, tenant-wide. The version is the strong ETag. Another tenant's
+        website, an unknown id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWebsite' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateTrackingWebsite
+      tags: [Tracking]
+      summary: Change a website (JSON Merge Patch)
+      description: >
+        Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). What is not sent stays as it
+        is. The key never changes (a new key is a new website). Another tenant's website, an unknown id and a malformed
+        id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingWebsitePatch' }
+      responses:
+        '200':
+          description: The website's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/url-values:
+    get:
+      operationId: listTrackingUrlValues
+      tags: [Tracking]
+      summary: The URL values kept with a lead
+      description: >
+        Needs `tracking.manage` tenant-wide. Every URL name of the business, kept and ignored, by name; a standard name
+        the business never changed shows as kept. `click_id: true` marks a click id: its value is private and never
+        shown anywhere. `warnings` are codes only and never stop anything.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingUrlValueList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createTrackingUrlValue
+      tags: [Tracking]
+      summary: Keep or ignore a URL name
+      description: >
+        Needs `tracking.manage` tenant-wide. `fbc`, `fbp` and `ctwa_clid` are refused (400, code `reserved_click_id`);
+        a name the business already has answers 400 with the code `taken`. The click ids of other platforms (such as
+        `msclkid`) may be kept: they are stored apart and never shown. A name that usually carries a person is saved
+        with the warning `personal_name`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingUrlValueCreate' }
+      responses:
+        '201':
+          description: Saved, with its warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingUrlValueWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/url-values/{name}:
+    patch:
+      operationId: updateTrackingUrlValue
+      tags: [Tracking]
+      summary: Start saving or ignore a URL name, or change its label (JSON Merge Patch)
+      description: >
+        Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). A URL name is never deleted.
+        A name the business does not have answers 404.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingUrlValuePatch' }
+      responses:
+        '200':
+          description: Saved, with its warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingUrlValueWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/names-seen:
+    get:
+      operationId: listTrackingNamesSeen
+      tags: [Tracking]
+      summary: URL names leads brought that the business has not chosen
+      description: >
+        Needs `tracking.manage` tenant-wide. The latest first, at most 100: the name and when it was first and last
+        seen. Never a value.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingNameSeenList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/value-maps:
+    get:
+      operationId: listTrackingValueMaps
+      tags: [Tracking]
+      summary: The mappings of a URL value to an option of a choice field
+      description: >
+        Needs `tracking.manage` tenant-wide. By position: the first match per field wins; `position` is the rank among
+        the mappings the caller sees. A mapping whose field carries a right the caller lacks (also an archived or purged
+        field, by the right it had) is left out. A mapping whose field is archived or purged, or whose option is retired,
+        is listed with the warning `field_archived` or `option_archived`, so it can be changed or deleted.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingValueMapList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createTrackingValueMap
+      tags: [Tracking]
+      summary: Map a URL value to an option
+      description: >
+        Needs `tracking.manage` tenant-wide. The field is an active, filterable choice field of the Inquiry with no
+        special right. It goes last. An ignored URL name or a pattern that looks personal is saved with a warning.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingValueMapCreate' }
+      responses:
+        '201':
+          description: Saved, with its warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/value-maps/order:
+    put:
+      operationId: orderTrackingValueMaps
+      tags: [Tracking]
+      summary: Put the mappings in order
+      description: >
+        Needs `tracking.manage` tenant-wide. `ids` are every mapping the caller sees, in the new order; a mapping the
+        caller may not see keeps its place. An id that is not one of them answers 404.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingOrder' }
+      responses:
+        '200':
+          description: The new positions and versions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingOrdered' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/value-maps/{id}:
+    patch:
+      operationId: updateTrackingValueMap
+      tags: [Tracking]
+      summary: Change a mapping (JSON Merge Patch)
+      description: >
+        Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). A new `url_name` makes a new
+        mapping at the same place, with a new id: the answer gives it. A mapping whose field is archived can be moved to
+        another field. Another tenant's mapping, a mapping whose field carries a right the caller lacks, an unknown id
+        and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingValueMapPatch' }
+      responses:
+        '200':
+          description: The mapping's id (new when the URL name changed), version and warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteTrackingValueMap
+      tags: [Tracking]
+      summary: Delete a mapping
+      description: >
+        Needs `tracking.manage` tenant-wide. Leads already stored keep their values; a mapping whose field is archived
+        can be deleted too. Another tenant's mapping, a mapping whose field carries a right the caller lacks, an unknown
+        id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/source-rules:
+    get:
+      operationId: listTrackingSourceRules
+      tags: [Tracking]
+      summary: The source rules
+      description: >
+        Needs `tracking.manage` tenant-wide. By position: the first matching rule gives a website lead its source
+        category when it is created (never a Meta form lead's, never an older lead's); `position` is the rank. The
+        starting rules are there from the first read, with the ids they keep.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingSourceRuleList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createTrackingSourceRule
+      tags: [Tracking]
+      summary: Add a source rule
+      description: >
+        Needs `tracking.manage` tenant-wide. It goes last. `pattern` is `null` exactly when `match` is `present`; a rule
+        on a click id may only ask whether it is there (`present`). An ignored URL name or a pattern that looks
+        personal is saved with a warning.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingSourceRuleCreate' }
+      responses:
+        '201':
+          description: Saved, with its warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/source-rules/order:
+    put:
+      operationId: orderTrackingSourceRules
+      tags: [Tracking]
+      summary: Put the source rules in order
+      description: >
+        Needs `tracking.manage` tenant-wide. `ids` are every rule of the business, in the new order; an id that is not
+        one of them answers 404.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingOrder' }
+      responses:
+        '200':
+          description: The new positions and versions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingOrdered' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/source-rules/{id}:
+    patch:
+      operationId: updateTrackingSourceRule
+      tags: [Tracking]
+      summary: Change a source rule (JSON Merge Patch)
+      description: >
+        Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). A new `url_name` makes a new
+        rule at the same place, with a new id: the answer gives it. Another tenant's rule, an unknown id and a
+        malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingSourceRulePatch' }
+      responses:
+        '200':
+          description: The rule's id (new when the URL name changed), version and warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteTrackingSourceRule
+      tags: [Tracking]
+      summary: Delete a source rule
+      description: >
+        Needs `tracking.manage` tenant-wide. A starting rule may be deleted too; it never comes back by itself. Another
+        tenant's rule, an unknown id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -11208,6 +11754,265 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    InquiryVisit:
+      type: object
+      required: [first, latest]
+      additionalProperties: false
+      description: >
+        The visit that came with an Inquiry. Never a click id, a visitor id or a lead id of another platform.
+      properties:
+        first:
+          oneOf:
+            - $ref: '#/components/schemas/InquiryVisitTouch'
+            - type: 'null'
+        latest:
+          oneOf:
+            - $ref: '#/components/schemas/InquiryVisitTouch'
+            - type: 'null'
+    InquiryVisitTouch:
+      type: object
+      required: [at, page, referrer, values]
+      additionalProperties: false
+      properties:
+        at: { type: string, format: date-time }
+        page: { type: [string, 'null'], description: 'The page, without its query and fragment.' }
+        referrer: { type: [string, 'null'], description: 'The referring site, without its query and fragment.' }
+        values:
+          type: array
+          items:
+            type: object
+            required: [name, label, value]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              label: { type: [string, 'null'] }
+              value: { type: string }
+    TrackingWarning:
+      type: string
+      description: >
+        A warning never stops a save. `personal_name`: the URL name usually carries a person. `looks_personal`: the
+        pattern looks like an e-mail address or a long number. `value_ignored`: the URL name is ignored, so the rule
+        or mapping does nothing until it is kept again. Only in the list of mappings: `field_archived`, the field is
+        archived or purged, and `option_archived`, the option is retired or gone; the mapping does nothing until it is
+        changed to another field or option, or deleted.
+      enum: [personal_name, looks_personal, value_ignored, field_archived, option_archived]
+    TrackingWritten:
+      type: object
+      required: [id, version, warnings]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+    TrackingWebsite:
+      type: object
+      required: [id, name, public_key, allowed_origins, consent_mode, status, last_seen_at, version, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        public_key: { type: string, description: 'Made by the server; public: the script on the pages names it.' }
+        allowed_origins: { type: array, items: { type: string } }
+        consent_mode: { type: string, enum: [immediate, wait] }
+        status: { type: string, enum: [active, paused] }
+        last_seen_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TrackingWebsiteList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingWebsite' } }
+    TrackingWebsiteCreate:
+      type: object
+      required: [name, allowed_origins]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, examples: ['Main website'] }
+        allowed_origins:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, minLength: 1, maxLength: 200, examples: ['https://www.example.com'] }
+        consent_mode: { type: string, enum: [immediate, wait], default: immediate }
+    TrackingWebsitePatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, examples: ['Main website'] }
+        allowed_origins:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, minLength: 1, maxLength: 200, examples: ['https://www.example.com'] }
+        consent_mode: { type: string, enum: [immediate, wait] }
+        status: { type: string, enum: [active, paused] }
+    TrackingUrlValue:
+      type: object
+      required: [name, label, state, standard, click_id, version, warnings]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        label: { type: [string, 'null'] }
+        state: { type: string, enum: [kept, ignored] }
+        standard: { type: boolean }
+        click_id: { type: boolean, description: 'A click id: its value is private and never shown.' }
+        version: { type: integer }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+    TrackingUrlValueList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingUrlValue' } }
+    TrackingUrlValueCreate:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', examples: ['utm_audience'] }
+        label: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        state: { type: string, enum: [kept, ignored], default: kept }
+    TrackingUrlValuePatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        label: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        state: { type: string, enum: [kept, ignored] }
+    TrackingUrlValueWritten:
+      type: object
+      required: [name, version, warnings]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        version: { type: integer }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+    TrackingNameSeen:
+      type: object
+      required: [name, first_seen_at, last_seen_at]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+    TrackingNameSeenList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingNameSeen' } }
+    TrackingValueMap:
+      type: object
+      required: [id, url_name, field_id, option_id, match, pattern, case_sensitive, position, version, warnings]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        url_name: { type: string }
+        field_id: { type: string, format: uuid }
+        option_id: { type: string }
+        match: { type: string, enum: [exact, starts_with] }
+        pattern: { type: string }
+        case_sensitive: { type: boolean }
+        position: { type: integer }
+        version: { type: integer }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+    TrackingValueMapList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingValueMap' } }
+    TrackingValueMapCreate:
+      type: object
+      required: [url_name, field_id, option_id, match, pattern]
+      additionalProperties: false
+      properties:
+        url_name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', examples: ['utm_campaign'] }
+        field_id: { type: string, maxLength: 200 }
+        option_id: { type: string, maxLength: 200 }
+        match: { type: string, enum: [exact, starts_with] }
+        pattern: { type: string, minLength: 1, maxLength: 500, examples: ['spring_offer'] }
+        case_sensitive: { type: boolean, default: false }
+    TrackingValueMapPatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        url_name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', examples: ['utm_campaign'] }
+        field_id: { type: string, maxLength: 200 }
+        option_id: { type: string, maxLength: 200 }
+        match: { type: string, enum: [exact, starts_with] }
+        pattern: { type: string, minLength: 1, maxLength: 500, examples: ['spring_offer'] }
+        case_sensitive: { type: boolean }
+    TrackingSourceRule:
+      type: object
+      required: [id, url_name, match, pattern, case_sensitive, category, position, standard, version, warnings]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        url_name: { type: string }
+        match: { type: string, enum: [present, exact, starts_with] }
+        pattern: { type: [string, 'null'] }
+        case_sensitive: { type: boolean }
+        category: { $ref: '#/components/schemas/TrackingSourceCategory' }
+        position: { type: integer }
+        standard: { type: boolean, description: 'A starting rule the business got with its account.' }
+        version: { type: integer }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+    TrackingSourceCategory:
+      type: string
+      enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other]
+    TrackingSourceRuleList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingSourceRule' } }
+    TrackingSourceRuleCreate:
+      type: object
+      required: [url_name, match, category]
+      additionalProperties: false
+      properties:
+        url_name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', examples: ['utm_source'] }
+        match: { type: string, enum: [present, exact, starts_with] }
+        pattern: { type: [string, 'null'], minLength: 1, maxLength: 500 }
+        case_sensitive: { type: boolean, default: false }
+        category: { $ref: '#/components/schemas/TrackingSourceCategory' }
+    TrackingSourceRulePatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        url_name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', examples: ['utm_source'] }
+        match: { type: string, enum: [present, exact, starts_with] }
+        pattern: { type: [string, 'null'], minLength: 1, maxLength: 500 }
+        case_sensitive: { type: boolean }
+        category: { $ref: '#/components/schemas/TrackingSourceCategory' }
+    TrackingOrder:
+      type: object
+      required: [ids]
+      additionalProperties: false
+      properties:
+        ids: { type: array, maxItems: 500, items: { type: string, maxLength: 200 } }
+    TrackingOrdered:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [id, position, version]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              position: { type: integer }
+              version: { type: integer }
     SignInCodeRequest:
       type: object
       required: [email]

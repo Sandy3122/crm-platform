@@ -1,0 +1,694 @@
+// Tracking settings API (M16-03b part 1; PADR-013, 018, 036, 101): the business's websites, the URL values kept with a lead,
+// the names leads brought that the business has not chosen, the mappings of a URL value to an option, and the source rules.
+// The commands are in tracking.ts and websites.ts; this file only checks who asks and shapes the answer.
+//
+// Who may do what: `tracking.manage` tenant-wide for everything; reading the websites also `integrations.view` (the person who
+// copies the form code needs the public key, which is public anyway). The permission is checked before the body (403 either
+// way). Another tenant's record, an unknown id and a malformed id answer the same 404 (RLS hides the rows; a malformed id never
+// reaches SQL). A mapping whose field carries a right the caller lacks (the one field catalogue) is left out of the list and
+// answers 404 to a change, like an unknown one; when the mappings are put in order it keeps its place. A mapping whose field
+// is archived or gone, or whose option is retired, stays listed with the warning `field_archived` or `option_archived`.
+// A write answers ids, the version and the warnings, never the record: a typed pattern is never kept in a stored idempotent
+// answer. Warnings never refuse. Nothing here logs, and every answer is `no-store`. Audit rows are written by the commands.
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Clock } from '../../platform/clock/index.ts';
+import { catalogueId, catalogueWithPurgedFor, listFieldDefinitions } from '../../platform/fields/index.ts';
+import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
+import { ProblemError } from '../../platform/http/problems.ts';
+import {
+  addWebsite,
+  CONSENT_MODES,
+  type ConsentMode,
+  getWebsite,
+  listWebsites,
+  updateWebsite,
+  WEBSITE_STATUSES,
+  type WebsiteStatus,
+  type WebsiteView,
+} from '../../platform/inbound/websites.ts';
+import { ifMatch } from './routes.ts';
+import {
+  addSourceRule,
+  addUrlValue,
+  addUrlValueMap,
+  isClickName,
+  isPersonalUrlName,
+  listSourceRules,
+  listUnknownUrlNames,
+  listUrlValueMaps,
+  listUrlValues,
+  orderSourceRules,
+  orderUrlValueMaps,
+  type RuleMatch,
+  removeSourceRule,
+  removeUrlValueMap,
+  SOURCE_RULE_CATEGORIES,
+  type SourceRuleRecord,
+  setUrlValue,
+  type TrackingCtx,
+  type TrackingWarning,
+  type UrlMatch,
+  type UrlValueMapRecord,
+  updateSourceRule,
+  updateUrlValueMap,
+  warningsOf,
+} from './tracking.ts';
+import { ensureTrackingRowsFromRead } from './tracking-setup.ts';
+
+const MANAGE = 'tracking.manage';
+/** the Integration module's read permission (its own constant is behind that module's interface) */
+const INTEGRATIONS_VIEW = 'integrations.view';
+const BASE = '/v1/tracking';
+
+// ---- schemas (the contract is api/openapi.yaml) ------------------------------------------------------------------------
+
+const NOTHING = { not: {} } as const;
+const S = { type: 'string' } as const;
+const INT = { type: 'integer' } as const;
+const BOOL = { type: 'boolean' } as const;
+const NULL_S = { type: ['string', 'null'] } as const;
+const obj = (properties: Record<string, object>) =>
+  ({ type: 'object', required: Object.keys(properties), properties }) as const;
+const list = (item: object) => obj({ data: { type: 'array', items: item } });
+const WARNINGS = { type: 'array', items: S } as const;
+const URL_NAME = { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$' } as const;
+const PATTERN = { type: 'string', minLength: 1, maxLength: 500 } as const;
+const LABEL = { type: ['string', 'null'], minLength: 1, maxLength: 120 } as const;
+const ID = { type: 'string', maxLength: 200 } as const;
+const ORIGINS = {
+  type: 'array',
+  minItems: 1,
+  maxItems: 20,
+  items: { type: 'string', minLength: 1, maxLength: 200 },
+} as const;
+const WEBSITE_NAME = { type: 'string', minLength: 1, maxLength: 120 } as const;
+const MAP_MATCH = { type: 'string', enum: ['exact', 'starts_with'] } as const;
+const RULE_MATCH = { type: 'string', enum: ['present', 'exact', 'starts_with'] } as const;
+const CATEGORY = { type: 'string', enum: [...SOURCE_RULE_CATEGORIES] } as const;
+
+const websiteSchema = obj({
+  id: S,
+  name: S,
+  public_key: S,
+  allowed_origins: { type: 'array', items: S },
+  consent_mode: S,
+  status: S,
+  last_seen_at: NULL_S,
+  version: INT,
+  created_at: S,
+  updated_at: S,
+});
+const writtenSchema = obj({ id: S, version: INT, warnings: WARNINGS });
+const valueWrittenSchema = obj({ name: S, version: INT, warnings: WARNINGS });
+const urlValueSchema = obj({
+  name: S,
+  label: NULL_S,
+  state: S,
+  standard: BOOL,
+  click_id: BOOL,
+  version: INT,
+  warnings: WARNINGS,
+});
+const nameSeenSchema = obj({ name: S, first_seen_at: S, last_seen_at: S });
+const mapSchema = obj({
+  id: S,
+  url_name: S,
+  field_id: S,
+  option_id: S,
+  match: S,
+  pattern: S,
+  case_sensitive: BOOL,
+  position: INT,
+  version: INT,
+  warnings: WARNINGS,
+});
+const ruleSchema = obj({
+  id: S,
+  url_name: S,
+  match: S,
+  pattern: NULL_S,
+  case_sensitive: BOOL,
+  category: S,
+  position: INT,
+  standard: BOOL,
+  version: INT,
+  warnings: WARNINGS,
+});
+const orderedSchema = list(obj({ id: S, position: INT, version: INT }));
+const orderBody = {
+  type: 'object',
+  required: ['ids'],
+  additionalProperties: NOTHING,
+  properties: { ids: { type: 'array', maxItems: 500, items: ID } },
+} as const;
+const idParams = { type: 'object', required: ['id'], properties: { id: S } } as const;
+const patchBody = (properties: Record<string, object>) =>
+  ({ type: 'object', minProperties: 1, additionalProperties: NOTHING, properties }) as const;
+
+// ---- presenters ----------------------------------------------------------------------------------------------------------
+
+const presentWebsite = (w: WebsiteView) => ({
+  id: w.id,
+  name: w.name,
+  public_key: w.publicKey,
+  allowed_origins: [...w.allowedOrigins],
+  consent_mode: w.consentMode,
+  status: w.status,
+  last_seen_at: w.lastSeenAt ? w.lastSeenAt.toISOString() : null,
+  version: w.version,
+  created_at: w.createdAt.toISOString(),
+  updated_at: w.updatedAt.toISOString(),
+});
+/** `position` is the rank among the records the caller sees (0, 1, 2 ...): a hidden one leaves no gap */
+const presentMap = (m: UrlValueMapRecord, position: number, warnings: TrackingWarning[]) => ({
+  id: m.id,
+  url_name: m.urlName,
+  field_id: m.fieldId,
+  option_id: m.optionId,
+  match: m.match,
+  pattern: m.pattern,
+  case_sensitive: m.caseSensitive,
+  position,
+  version: m.version,
+  warnings,
+});
+const presentRule = (r: SourceRuleRecord, position: number, warnings: TrackingWarning[]) => ({
+  id: r.id,
+  url_name: r.urlName,
+  match: r.match,
+  pattern: r.pattern,
+  case_sensitive: r.caseSensitive,
+  category: r.category,
+  position,
+  standard: r.standard,
+  version: r.version,
+  warnings,
+});
+const ordered = (rows: { id: string; position: number; version: number }[]) => ({
+  data: rows.map((r, position) => ({ id: r.id, position, version: r.version })),
+});
+
+function invalid(err: Error & { validation?: { instancePath: string; keyword: string }[] }): ProblemError {
+  return new ProblemError('bad_request', {
+    errors: (err.validation ?? []).map((v) => ({
+      field: v.instancePath.replace(/^\//, '') || 'request',
+      code: v.keyword,
+    })),
+  });
+}
+
+export interface TrackingRouteDeps {
+  clock: Clock;
+}
+
+type WebsiteBody = {
+  name?: string;
+  allowed_origins?: string[];
+  consent_mode?: ConsentMode;
+  status?: WebsiteStatus;
+};
+type MapBody = {
+  url_name?: string;
+  field_id?: string;
+  option_id?: string;
+  match?: UrlMatch;
+  pattern?: string;
+  case_sensitive?: boolean;
+};
+type RuleBody = {
+  url_name?: string;
+  match?: RuleMatch;
+  pattern?: string | null;
+  case_sensitive?: boolean;
+  category?: (typeof SOURCE_RULE_CATEGORIES)[number];
+};
+
+export function registerTrackingRoutes(
+  app: FastifyInstance,
+  pipeline: Pipeline,
+  deps: TrackingRouteDeps,
+): void {
+  const { clock } = deps;
+  const notFound = (): never => {
+    throw new ProblemError('not_found');
+  };
+  const actorOf = (req: FastifyRequest, p: PipelineContext) => ({
+    actorType: p.principal.kind === 'membership' ? ('membership' as const) : ('service_client' as const),
+    actorId: p.principal.id,
+    correlationId: String(req.id),
+  });
+  const ctxOf = (req: FastifyRequest, p: PipelineContext): TrackingCtx => ({
+    tx: p.tx,
+    clock,
+    actor: actorOf(req, p),
+  });
+  /** Permission (403) first, then the body (400). */
+  async function manager(req: FastifyRequest, p: PipelineContext): Promise<void> {
+    await p.access.require(MANAGE);
+    if (req.validationError) throw invalid(req.validationError);
+  }
+  /** The websites: `tracking.manage` or `integrations.view`, tenant-wide. */
+  async function websiteReader(p: PipelineContext): Promise<void> {
+    const grants = await p.access.grants();
+    if (!grants.has(MANAGE) && !grants.has(INTEGRATIONS_VIEW)) throw new ProblemError('forbidden');
+  }
+  const read = <T>(req: FastifyRequest, reply: FastifyReply, fn: (p: PipelineContext) => Promise<T>) =>
+    pipeline.run(req, fn).then((body) => reply.header('cache-control', 'no-store').send(body));
+  const send = (reply: FastifyReply, r: { status: number; body: unknown; replayed?: boolean }) => {
+    if (r.replayed) reply.header('idempotent-replayed', 'true');
+    reply.code(r.status).header('cache-control', 'no-store');
+    return r.status === 204 ? reply.send() : reply.send(r.body);
+  };
+  /**
+   * How the caller sees the mappings, through the one field catalogue (purged definitions included, with the right they
+   * had). Hidden when the field carries a right the caller lacks, archived and purged ones too, and when the definition is
+   * gone altogether. An archived or purged field, or a retired or missing option, stays listed with a warning, so a dead
+   * mapping can be seen, moved to another field and deleted by whoever may see it.
+   */
+  async function mapLens(p: PipelineContext) {
+    const grants = await p.access.grants();
+    const catalogue = await catalogueWithPurgedFor(p.tx, p.access.catalogue, 'inquiry');
+    const defs = new Map((await listFieldDefinitions(p.tx, 'inquiry')).map((d) => [d.id, d]));
+    return {
+      seen: (m: UrlValueMapRecord) =>
+        catalogue.permits(grants, catalogueId({ entityType: 'inquiry', id: m.fieldId })),
+      stale: (m: UrlValueMapRecord): TrackingWarning[] => {
+        const d = defs.get(m.fieldId);
+        if (d?.status !== 'active') return ['field_archived'];
+        const o = d.options.find((x) => x.id === m.optionId);
+        return !o || o.retired ? ['option_archived'] : [];
+      },
+    };
+  }
+  /** A mapping the caller may see, or 404 (another tenant's, unknown, malformed and hidden alike). */
+  async function seenMap(p: PipelineContext, id: string): Promise<UrlValueMapRecord> {
+    const lens = await mapLens(p);
+    const m = (await listUrlValueMaps(p.tx)).find((x) => x.id === id);
+    return m && lens.seen(m) ? m : notFound();
+  }
+  const stateByName = async (p: PipelineContext) =>
+    new Map((await listUrlValues(p.tx)).map((v) => [v.name, v.state] as const));
+
+  // ---- websites ---------------------------------------------------------------------------------------------------------
+
+  app.get(`${BASE}/websites`, { schema: { response: { 200: list(websiteSchema) } } }, async (req, reply) =>
+    read(req, reply, async (p) => {
+      await websiteReader(p);
+      return { data: (await listWebsites(p.tx)).map(presentWebsite) };
+    }),
+  );
+
+  app.get<{ Params: { id: string } }>(
+    `${BASE}/websites/:id`,
+    { schema: { params: idParams, response: { 200: websiteSchema } } },
+    async (req, reply) =>
+      read(req, reply, async (p) => {
+        await websiteReader(p);
+        const w = (await getWebsite(p.tx, req.params.id)) ?? notFound();
+        reply.header('etag', `"${w.version}"`);
+        return presentWebsite(w);
+      }),
+  );
+
+  app.post<{ Body: WebsiteBody }>(
+    `${BASE}/websites`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['name', 'allowed_origins'],
+          additionalProperties: NOTHING,
+          properties: {
+            name: WEBSITE_NAME,
+            allowed_origins: ORIGINS,
+            consent_mode: { type: 'string', enum: [...CONSENT_MODES] },
+          },
+        },
+        response: { 201: writtenSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await manager(req, p);
+        const b = req.body;
+        const w = await addWebsite(ctxOf(req, p), {
+          name: b.name as string,
+          allowedOrigins: b.allowed_origins as string[],
+          ...(b.consent_mode ? { consentMode: b.consent_mode } : {}),
+        });
+        return { status: 201, body: { id: w.id, version: w.version, warnings: [] } };
+      });
+      reply.header('location', `${BASE}/websites/${r.body.id}`);
+      return send(reply, r);
+    },
+  );
+
+  app.patch<{ Params: { id: string }; Body: WebsiteBody }>(
+    `${BASE}/websites/:id`,
+    {
+      attachValidation: true,
+      schema: {
+        params: idParams,
+        body: patchBody({
+          name: WEBSITE_NAME,
+          allowed_origins: ORIGINS,
+          consent_mode: { type: 'string', enum: [...CONSENT_MODES] },
+          status: { type: 'string', enum: [...WEBSITE_STATUSES] },
+        }),
+        response: { 200: writtenSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await manager(req, p);
+        const expectedVersion = ifMatch(req);
+        // updateWebsite replaces every setting: what the caller did not send is taken from the stored website
+        const cur = (await getWebsite(p.tx, req.params.id, { lock: true })) ?? notFound();
+        const b = req.body;
+        const w = await updateWebsite(ctxOf(req, p), cur.id, {
+          name: b.name ?? cur.name,
+          allowedOrigins: b.allowed_origins ?? cur.allowedOrigins,
+          consentMode: b.consent_mode ?? cur.consentMode,
+          status: b.status ?? cur.status,
+          expectedVersion,
+        });
+        return { status: 200, body: { id: w.id, version: w.version, warnings: [] } };
+      });
+      return send(reply, r);
+    },
+  );
+
+  // ---- URL values and names seen ------------------------------------------------------------------------------------------
+
+  app.get(`${BASE}/url-values`, { schema: { response: { 200: list(urlValueSchema) } } }, async (req, reply) =>
+    read(req, reply, async (p) => {
+      await p.access.require(MANAGE);
+      return {
+        data: (await listUrlValues(p.tx)).map((v) => ({
+          name: v.name,
+          label: v.label,
+          state: v.state,
+          standard: v.standard,
+          click_id: isClickName(v.name),
+          version: v.version,
+          warnings: v.state === 'kept' && isPersonalUrlName(v.name) ? ['personal_name'] : [],
+        })),
+      };
+    }),
+  );
+
+  app.post<{ Body: { name: string; label?: string | null; state?: 'kept' | 'ignored' } }>(
+    `${BASE}/url-values`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['name'],
+          additionalProperties: NOTHING,
+          properties: { name: URL_NAME, label: LABEL, state: { type: 'string', enum: ['kept', 'ignored'] } },
+        },
+        response: { 201: valueWrittenSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await manager(req, p);
+        const v = await addUrlValue(ctxOf(req, p), req.body);
+        return { status: 201, body: { name: v.name, version: v.version, warnings: v.warnings } };
+      });
+      return send(reply, r);
+    },
+  );
+
+  app.patch<{ Params: { name: string }; Body: { label?: string | null; state?: 'kept' | 'ignored' } }>(
+    `${BASE}/url-values/:name`,
+    {
+      attachValidation: true,
+      schema: {
+        params: { type: 'object', required: ['name'], properties: { name: S } },
+        body: patchBody({ label: LABEL, state: { type: 'string', enum: ['kept', 'ignored'] } }),
+        response: { 200: valueWrittenSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await manager(req, p);
+        const expectedVersion = ifMatch(req);
+        const b = req.body;
+        const v = await setUrlValue(ctxOf(req, p), req.params.name, {
+          ...(b.label !== undefined ? { label: b.label } : {}),
+          ...(b.state !== undefined ? { state: b.state } : {}),
+          expectedVersion,
+        });
+        return { status: 200, body: { name: v.name, version: v.version, warnings: v.warnings } };
+      });
+      return send(reply, r);
+    },
+  );
+
+  app.get(`${BASE}/names-seen`, { schema: { response: { 200: list(nameSeenSchema) } } }, async (req, reply) =>
+    read(req, reply, async (p) => {
+      await p.access.require(MANAGE);
+      return {
+        data: (await listUnknownUrlNames(p.tx)).map((n) => ({
+          name: n.name,
+          first_seen_at: n.firstSeenAt.toISOString(),
+          last_seen_at: n.lastSeenAt.toISOString(),
+        })),
+      };
+    }),
+  );
+
+  // ---- mappings of a value to an option -----------------------------------------------------------------------------------
+
+  app.get(`${BASE}/value-maps`, { schema: { response: { 200: list(mapSchema) } } }, async (req, reply) =>
+    read(req, reply, async (p) => {
+      await p.access.require(MANAGE);
+      const lens = await mapLens(p);
+      const states = await stateByName(p);
+      return {
+        data: (await listUrlValueMaps(p.tx))
+          .filter(lens.seen)
+          .map((m, rank) =>
+            presentMap(m, rank, [
+              ...warningsOf(states.get(m.urlName) ?? 'kept', m.pattern),
+              ...lens.stale(m),
+            ]),
+          ),
+      };
+    }),
+  );
+
+  const mapFields = {
+    url_name: URL_NAME,
+    field_id: ID,
+    option_id: ID,
+    match: MAP_MATCH,
+    pattern: PATTERN,
+    case_sensitive: BOOL,
+  };
+
+  app.post<{ Body: MapBody }>(
+    `${BASE}/value-maps`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['url_name', 'field_id', 'option_id', 'match', 'pattern'],
+          additionalProperties: NOTHING,
+          properties: mapFields,
+        },
+        response: { 201: writtenSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await manager(req, p);
+        const b = req.body;
+        const m = await addUrlValueMap(ctxOf(req, p), {
+          urlName: b.url_name as string,
+          fieldId: b.field_id as string,
+          optionId: b.option_id as string,
+          match: b.match as UrlMatch,
+          pattern: b.pattern as string,
+          ...(b.case_sensitive !== undefined ? { caseSensitive: b.case_sensitive } : {}),
+        });
+        return { status: 201, body: { id: m.id, version: m.version, warnings: m.warnings } };
+      });
+      return send(reply, r);
+    },
+  );
+
+  app.put<{ Body: { ids: string[] } }>(
+    `${BASE}/value-maps/order`,
+    { attachValidation: true, schema: { body: orderBody, response: { 200: orderedSchema } } },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await manager(req, p);
+        const lens = await mapLens(p);
+        const all = await listUrlValueMaps(p.tx);
+        const seen = new Set(all.filter(lens.seen).map((m) => m.id));
+        const ids = req.body.ids;
+        for (const id of ids) if (!seen.has(id)) notFound();
+        if (new Set(ids).size !== ids.length || ids.length !== seen.size)
+          throw new ProblemError('bad_request', { errors: [{ field: 'ids', code: 'invalid' }] });
+        // a mapping the caller may not see keeps its place; the others take the free places in the given order
+        const next = [...ids];
+        const full = all.map((m) => (seen.has(m.id) ? (next.shift() as string) : m.id));
+        const after = await orderUrlValueMaps(ctxOf(req, p), full);
+        return { status: 200, body: ordered(after.filter((m) => seen.has(m.id))) };
+      });
+      return send(reply, r);
+    },
+  );
+
+  app.patch<{ Params: { id: string }; Body: MapBody }>(
+    `${BASE}/value-maps/:id`,
+    {
+      attachValidation: true,
+      schema: { params: idParams, body: patchBody(mapFields), response: { 200: writtenSchema } },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await manager(req, p);
+        const expectedVersion = ifMatch(req);
+        const cur = await seenMap(p, req.params.id);
+        const b = req.body;
+        const m = await updateUrlValueMap(ctxOf(req, p), cur.id, {
+          ...(b.url_name !== undefined ? { urlName: b.url_name } : {}),
+          ...(b.field_id !== undefined ? { fieldId: b.field_id } : {}),
+          ...(b.option_id !== undefined ? { optionId: b.option_id } : {}),
+          ...(b.match !== undefined ? { match: b.match } : {}),
+          ...(b.pattern !== undefined ? { pattern: b.pattern } : {}),
+          ...(b.case_sensitive !== undefined ? { caseSensitive: b.case_sensitive } : {}),
+          expectedVersion,
+        });
+        return { status: 200, body: { id: m.id, version: m.version, warnings: m.warnings } };
+      });
+      return send(reply, r);
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    `${BASE}/value-maps/:id`,
+    { schema: { params: idParams } },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await p.access.require(MANAGE);
+        const cur = await seenMap(p, req.params.id);
+        await removeUrlValueMap(ctxOf(req, p), cur.id);
+        return { status: 204, body: null };
+      });
+      return send(reply, r);
+    },
+  );
+
+  // ---- source rules -------------------------------------------------------------------------------------------------------
+
+  app.get(`${BASE}/source-rules`, { schema: { response: { 200: list(ruleSchema) } } }, async (req, reply) =>
+    read(req, reply, async (p) => {
+      await p.access.require(MANAGE);
+      // the intake applies the starting rules before the set-up job ran: written here when that is safe without waiting,
+      // otherwise listed from the code with the ids the write will give them
+      await ensureTrackingRowsFromRead(p.tx, clock, actorOf(req, p));
+      const states = await stateByName(p);
+      return {
+        data: (await listSourceRules(p.tx)).map((r, rank) =>
+          presentRule(r, rank, warningsOf(states.get(r.urlName) ?? 'kept', r.pattern)),
+        ),
+      };
+    }),
+  );
+
+  const ruleFields = {
+    url_name: URL_NAME,
+    match: RULE_MATCH,
+    pattern: { type: ['string', 'null'], minLength: 1, maxLength: 500 },
+    case_sensitive: BOOL,
+    category: CATEGORY,
+  };
+
+  app.post<{ Body: RuleBody }>(
+    `${BASE}/source-rules`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['url_name', 'match', 'category'],
+          additionalProperties: NOTHING,
+          properties: ruleFields,
+        },
+        response: { 201: writtenSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await manager(req, p);
+        const b = req.body;
+        const rule = await addSourceRule(ctxOf(req, p), {
+          urlName: b.url_name as string,
+          match: b.match as RuleMatch,
+          ...(b.pattern !== undefined ? { pattern: b.pattern } : {}),
+          ...(b.case_sensitive !== undefined ? { caseSensitive: b.case_sensitive } : {}),
+          category: b.category as (typeof SOURCE_RULE_CATEGORIES)[number],
+        });
+        return { status: 201, body: { id: rule.id, version: rule.version, warnings: rule.warnings } };
+      });
+      return send(reply, r);
+    },
+  );
+
+  app.put<{ Body: { ids: string[] } }>(
+    `${BASE}/source-rules/order`,
+    { attachValidation: true, schema: { body: orderBody, response: { 200: orderedSchema } } },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await manager(req, p);
+        return { status: 200, body: ordered(await orderSourceRules(ctxOf(req, p), req.body.ids)) };
+      });
+      return send(reply, r);
+    },
+  );
+
+  app.patch<{ Params: { id: string }; Body: RuleBody }>(
+    `${BASE}/source-rules/:id`,
+    {
+      attachValidation: true,
+      schema: { params: idParams, body: patchBody(ruleFields), response: { 200: writtenSchema } },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await manager(req, p);
+        const expectedVersion = ifMatch(req);
+        const b = req.body;
+        const rule = await updateSourceRule(ctxOf(req, p), req.params.id, {
+          ...(b.url_name !== undefined ? { urlName: b.url_name } : {}),
+          ...(b.match !== undefined ? { match: b.match } : {}),
+          ...(b.pattern !== undefined ? { pattern: b.pattern } : {}),
+          ...(b.case_sensitive !== undefined ? { caseSensitive: b.case_sensitive } : {}),
+          ...(b.category !== undefined ? { category: b.category } : {}),
+          expectedVersion,
+        });
+        return { status: 200, body: { id: rule.id, version: rule.version, warnings: rule.warnings } };
+      });
+      return send(reply, r);
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    `${BASE}/source-rules/:id`,
+    { schema: { params: idParams } },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await p.access.require(MANAGE);
+        await removeSourceRule(ctxOf(req, p), req.params.id);
+        return { status: 204, body: null };
+      });
+      return send(reply, r);
+    },
+  );
+}
