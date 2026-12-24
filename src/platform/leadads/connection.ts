@@ -517,7 +517,8 @@ export async function finishMetaPageConnect(
 /**
  * A new Page token for a live connection: the same route and the same connection keep working. The new token is
  * checked (lead access on this connection's Page) and the Page subscribed with it before anything changes; then the
- * secret reference is swapped and the old secret deleted. On any failure the new secret is deleted and nothing changed.
+ * secret reference is swapped and the old secret deleted. On any failure the new secret is deleted and nothing changed,
+ * unless the connection already holds it: an earlier attempt saved it and stopped before its request ended.
  */
 export async function reconnectMetaPage(
   deps: PageDeps,
@@ -526,7 +527,7 @@ export async function reconnectMetaPage(
   secretRef: string,
 ): Promise<PageView> {
   const fail = async (e: MetaPageError): Promise<never> => {
-    await dropSecret(deps, secretRef);
+    await dropUnlessHeld(deps, tenantId, secretRef);
     throw e;
   };
   if (typeof secretRef !== 'string' || secretRef.length === 0 || secretRef.length > 200)
@@ -552,7 +553,7 @@ export async function reconnectMetaPage(
     });
   } catch (e) {
     if (e instanceof MetaPageError) return fail(e);
-    await dropSecret(deps, secretRef);
+    await dropUnlessHeld(deps, tenantId, secretRef);
     throw e;
   }
   if (stored.secretRef !== secretRef) await dropSecret(deps, stored.secretRef);

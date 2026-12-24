@@ -361,4 +361,38 @@ describe('low items', () => {
       (await items(A, INBOUND_SWEEP_KIND, view.routeId)).filter((i) => i.state === 'ready'),
     ).toHaveLength(1);
   });
+
+  it('a reconnect that saved its token and died, then meets a short fault at Meta: the connection keeps that token', async () => {
+    const pageId = nextPage();
+    const sim = metaFor(pageId);
+    const { ref } = await rig.token(sim);
+    const view = await connectMetaPage(rig.deps, A.tenantId, {
+      secretRef: ref,
+      pageId,
+      pageName: 'Synthetic',
+    });
+    const next = await rig.token(sim);
+    const id = await t.db.withTenant(
+      A.tenantId,
+      async (tx) =>
+        (
+          await createPageRequest(tx, rig.registry, rig.clock, {
+            kind: 'reconnect',
+            idempotencyKey: uuidv7(),
+            correlationId: uuidv7(),
+            secretRef: next.ref,
+            connectionId: view.id,
+          })
+        ).id,
+    );
+    // the first attempt did all its work; the process died before it could end the request
+    await reconnectMetaPage(rig.deps, A.tenantId, view.id, next.ref);
+    expect((await connection(A, view.id)).secret_ref).toBe(next.ref);
+    expect(await request(A, id)).toMatchObject({ status: 'pending' });
+
+    sim.controls.failNext('unavailable');
+    await pageRequestKind(rig.deps).handler(ctxFor(A, id, 2));
+    expect((await connection(A, view.id)).secret_ref).toBe(next.ref);
+    expect(await alive(next.ref)).toBe(true); // without it nobody reads the leads of this Page
+  });
 });
