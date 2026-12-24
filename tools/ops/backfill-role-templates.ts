@@ -82,7 +82,7 @@ try {
     );
     for (const u of r.toppedUp)
       console.log(
-        `tenant ${r.tenantId}: role "${u.name}" (${u.holders} holder(s)) ${args.yes ? 'gained' : 'would gain'} ${u.added.join(', ')}`,
+        `tenant ${r.tenantId}: role "${u.name}": ${u.holders} people, ${u.clients} API keys ${args.yes ? 'gained' : 'would gain'} ${u.added.join(', ')}`,
       );
     for (const name of r.differs)
       console.log(
@@ -96,6 +96,10 @@ try {
     );
   const failed = results.filter((r) => r.error);
   for (const r of failed) console.error(`NOT DONE: tenant ${r.tenantId} (${r.error})`);
+  if (results.some((r) => r.toppedUp.some((u) => u.clients > 0)))
+    console.log(
+      'Note: the API keys counted above gain these rights too. A key that should not have them gets another role first.',
+    );
   if (results.some((r) => r.toppedUp.some((u) => u.added.includes('roles.assign'))))
     console.log(
       'Note: roles.assign makes its holders workspace admins, so a stricter sign-in policy then asks them for a second factor.',

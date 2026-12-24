@@ -280,6 +280,11 @@ export interface TopUp {
   added: string[];
   /** how many Memberships hold the role (any scope): the people whose access the top-up changes */
   holders: number;
+  /**
+   * how many active service clients (API keys) hold the role: their access changes too, without a person seeing it, so
+   * the operator is shown the number before `--yes` (M16-07 P0 audit). Such a role is still topped up.
+   */
+  clients: number;
 }
 
 export interface BackfillResult extends RoleTemplatesResult {
@@ -347,15 +352,22 @@ async function pendingTopUps(
     const missing = tpl.permissions.filter((p) => !held.has(p) && (!live || live.has(p)));
     if (missing.length === 0) continue;
     const from = earlierTemplateWave(tpl.name, held);
-    // only the missing waves' rights, and only those are checked for a hand switch: an earlier wave this backfill
-    // gave has its own `role_permission.changed` row, which is not a person's choice
+    // only the missing waves' rights are added, and only those are checked for a hand switch. The rows an earlier
+    // backfill wrote for the waves it gave are not told apart from a person's: they are left out because those rights
+    // are held now, so they are not in `added`
     const later = from === undefined ? [] : tpl.waves.slice(from).flat();
     const added = missing.filter((p) => later.includes(p));
     if (added.length === 0 || (await switchedByHand(tx, role.id, added))) {
       await differing(tpl.name, role.id);
       continue;
     }
-    out.push({ roleId: role.id, name: tpl.name, added, holders: await peopleWith(tx, role.id) });
+    out.push({
+      roleId: role.id,
+      name: tpl.name,
+      added,
+      holders: await peopleWith(tx, role.id),
+      clients: await clientsWith(tx, role.id),
+    });
   }
   const own = await differingPartnerRole(tx, live);
   if (own) await differing(PARTNER_PROGRAM_ROLE, own);
@@ -370,6 +382,20 @@ async function peopleWith(tx: TenantTx, roleId: string): Promise<number> {
     .where('role_id', '=', roleId)
     .executeTakeFirstOrThrow();
   return Number(holders.n);
+}
+
+/** How many active service clients (API keys) hold the role, in any scope; a disabled one can never act again. */
+async function clientsWith(tx: TenantTx, roleId: string): Promise<number> {
+  const held = await tx.db
+    .selectFrom('iam.role_assignment as a')
+    .innerJoin('iam.service_client as c', (j) =>
+      j.onRef('c.id', '=', 'a.service_client_id').onRef('c.tenant_id', '=', 'a.tenant_id'),
+    )
+    .select((eb) => eb.fn.count<string>('a.service_client_id').distinct().as('n'))
+    .where('a.role_id', '=', roleId)
+    .where('c.status', '=', 'active')
+    .executeTakeFirstOrThrow();
+  return Number(held.n);
 }
 
 /** The id of the tenant's role named "Partner program" when it does not hold exactly the template's permissions. Reads only. */
@@ -446,7 +472,12 @@ async function ensureFor(
           .returning('permission')
           .execute();
         if (rows.length === 0) continue;
-        toppedUp.push({ name: p.name, added: rows.map((r) => r.permission), holders: p.holders });
+        toppedUp.push({
+          name: p.name,
+          added: rows.map((r) => r.permission),
+          holders: p.holders,
+          clients: p.clients,
+        });
         // the role's own history shows the change too (M10-21 review L4), the same row the role switch writes
         for (const r of rows)
           await audit(tx, {
@@ -550,7 +581,12 @@ export async function backfillRoleTemplates(
           tenantId,
           created: names.filter((n) => !taken.has(n)),
           skippedNameTaken: names.filter((n) => taken.has(n)),
-          toppedUp: pending.topUps.map(({ name, added, holders }) => ({ name, added, holders })),
+          toppedUp: pending.topUps.map(({ name, added, holders, clients }) => ({
+            name,
+            added,
+            holders,
+            clients,
+          })),
           differs: pending.differs,
           differsHeldBy: pending.differsHeldBy,
         });
