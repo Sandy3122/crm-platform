@@ -21,16 +21,36 @@
 //     operators: a recall never goes to a person who never came.
 //   "Now" is the platform clock. No port, no Contact, an erased Contact, or a group whose people disagree BLOCKS the run.
 //
-// Free text never enters a definition (000008): a `text` field can only be asked whether it is set, because comparing
-// it to a typed-in word would put tenant text, possibly a person's name, into the definition.
+// - `fact` (M16-08b): a fact about the run's own record that a module declares through an injected port
+//   (`RecordFactsPort`, one per record type): for a lead its stage, lost reason, Location, assigned person, source, new
+//   or existing customer, a repeated lead. Only what a port declares exists, so name, phone, e-mail, note and message
+//   can never be asked. No port, a fact that is not declared, or a record (or its Contact) that is gone BLOCKS the run.
+//
+// Typed values (M16-08b; PADR-101 section 36, amendment 3 in section 40): ordinary (normal class) text can be compared
+// with a word the author typed, held to `typed-value.ts` (200 characters, never an e-mail or phone look-alike). A
+// sensitive or health field keeps exactly the operators it had before M16-08b and never takes a typed value.
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { type FieldDefinition, getFieldDefinition } from '../fields/index.ts';
 import { getLocationLocale, isOpenAt } from '../locale/index.ts';
-import type { FieldDef } from '../policy/index.ts';
+import type { Classification, FieldDef } from '../policy/index.ts';
+import { erasedAmong } from '../retention/index.ts';
 import { allStepsOf } from './setups.ts';
+import { normalizeText, typedValueError, valuesListError } from './typed-value.ts';
 
-export type FieldOperator = 'eq' | 'neq' | 'gte' | 'lte' | 'is_set' | 'is_empty';
+export type FieldOperator =
+  | 'eq'
+  | 'neq'
+  | 'gte'
+  | 'lte'
+  | 'gt'
+  | 'lt'
+  | 'contains'
+  | 'not_contains'
+  | 'in'
+  | 'not_in'
+  | 'is_set'
+  | 'is_empty';
 export type FieldType = FieldDef['type'];
 
 export type ConditionStep =
@@ -42,6 +62,18 @@ export type ConditionStep =
       field: string;
       op: FieldOperator;
       value?: string | number | boolean;
+      /** `in` / `not_in` only: 1 to 50 option ids or typed values */
+      values?: string[];
+    }
+  | {
+      id: string;
+      type: 'condition';
+      kind: 'fact';
+      /** a fact a module declared for the record type, `<entity>.<name>` (`RecordFactsPort`) */
+      fact: string;
+      op: FieldOperator;
+      value?: string | number | boolean;
+      values?: string[];
     }
   | { id: string; type: 'condition'; kind: 'business_hours'; when: 'open' | 'closed' }
   | {
@@ -115,6 +147,68 @@ export interface ContactTagPort {
   ) => Promise<boolean | undefined>;
 }
 
+/** A fact's value as a port reads it: text (an id or a code for a choice), a number, a yes/no, or an instant. */
+export type FactValue = string | number | boolean | Date;
+
+/** One fact a module declares for conditions on its record type (M16-08b). */
+export interface RecordFact {
+  /**
+   * id `<entity>.<name>`, type, label, the permission that makes it readable (tenant-wide, as for any field a condition
+   * names) and classification `normal`. Checked with the same field catalogue as custom fields (`catalogueFor`).
+   */
+  field: FieldDef;
+  /** only "is there one" may be asked (`is_set`, `is_empty`); the value is never compared or shown (click ids) */
+  presenceOnly?: boolean;
+  /** a typed value may be a plain run of digits (a URL value: campaign ids; amendment 3 to PADR-101) */
+  plainNumbers?: boolean;
+  /** a choice fact: a code naming where the editor finds its choices (`inquiry_stages`, `memberships`, `customer_kinds`) */
+  optionsFrom?: string;
+  /** a choice fact with a fixed set of codes (`new`, `existing`): checked here instead of `liveOptions` */
+  options?: readonly string[];
+}
+
+/**
+ * How the engine asks a module about the facts of its record type, without importing it (M16-08b). The composition
+ * root registers it in the API AND the worker (src/app/workflow-facts.ts); left out, every `fact` condition blocks.
+ * Its shape takes URL values and click ids (part 2) without a change: they are more facts.
+ */
+export interface RecordFactsPort {
+  /** the record type the facts are about (`inquiry`) */
+  entityType: string;
+  /** the facts this tenant may name now (inside the tenant transaction: kept URL names are per tenant) */
+  facts: (tx: TenantTx) => Promise<readonly RecordFact[]>;
+  /** the fact that names the record's Location, so office hours can be asked for this record type */
+  locationFact?: string;
+  /** which of these choice ids may be chosen now: in this tenant, not retired, not removed */
+  liveOptions: (tx: TenantTx, factId: string, ids: readonly string[]) => Promise<ReadonlySet<string>>;
+  /** the fact's value now: a value, null (empty), or why it cannot be read (never "empty" when in doubt) */
+  read: (
+    tx: TenantTx,
+    run: { entityType: string; entityId: string },
+    factId: string,
+  ) => Promise<FactValue | null | { blocked: string }>;
+}
+
+/**
+ * Which Contacts a run is about (M16-08b, point B), for the ONE check made before every condition of every kind: a run
+ * whose record or whose person is erased is `blocked_record_gone`, never judged on what erasure left ("empty" would make
+ * `is_empty`, `neq` and `not_contains` true). Registered by the composition root in the API and the worker
+ * (src/app/workflow-people.ts), the same list the `visit` condition uses.
+ */
+export interface RecordPeoplePort {
+  /** the record types it answers for (`contact`, `inquiry`, `booking`, `task`); any other goes on as before */
+  entityTypes: readonly string[];
+  /**
+   * The Contacts the run is about: `[]` when the record has none by design (a task without a Contact, a booking with no
+   * seat in the trigger's states), `undefined` when the record itself is not there.
+   */
+  contactsOf: (
+    tx: TenantTx,
+    run: { entityType: string; entityId: string },
+    q: { seatStates: readonly string[] },
+  ) => Promise<string[] | undefined>;
+}
+
 /** The operators each field type offers (PADR-036's "type-aware operators"). `text` and `reference` only test presence. */
 export const OPERATORS_BY_TYPE: Record<FieldType, readonly FieldOperator[]> = {
   text: ['is_set', 'is_empty'],
@@ -126,7 +220,58 @@ export const OPERATORS_BY_TYPE: Record<FieldType, readonly FieldOperator[]> = {
   datetime: ['gte', 'lte', 'is_set', 'is_empty'],
 };
 
-const ALL_OPERATORS: readonly string[] = ['eq', 'neq', 'gte', 'lte', 'is_set', 'is_empty'];
+/**
+ * The operators M16-08b adds for an ORDINARY (normal class) field or fact. A sensitive or health field keeps exactly
+ * `OPERATORS_BY_TYPE` (amendment 3 to PADR-101), so the conditions possible on it before stay possible, and nothing more.
+ */
+const ADDED_BY_TYPE: Record<FieldType, readonly FieldOperator[]> = {
+  text: ['eq', 'neq', 'contains', 'not_contains', 'in', 'not_in'],
+  reference: [],
+  choice: ['in', 'not_in'],
+  number: ['gt', 'lt'],
+  boolean: [],
+  date: ['gt', 'lt'],
+  datetime: ['gt', 'lt'],
+};
+
+const PRESENCE: readonly FieldOperator[] = ['is_set', 'is_empty'];
+
+/**
+ * The one answer to "which operators may this field or fact be asked with", for the publish check, the run and the
+ * list of condition fields alike. `presenceOnly`: only whether there is a value (click ids).
+ */
+export function operatorsFor(
+  type: FieldType,
+  classification: Classification,
+  presenceOnly = false,
+): readonly FieldOperator[] {
+  if (presenceOnly) return PRESENCE;
+  if (classification !== 'normal') return OPERATORS_BY_TYPE[type];
+  const added = ADDED_BY_TYPE[type];
+  const base = OPERATORS_BY_TYPE[type];
+  return [...base.filter((o) => !PRESENCE.includes(o)), ...added, ...PRESENCE];
+}
+
+/** Operators that take a list (`values`) instead of one `value`. */
+export const takesList = (op: string): boolean => op === 'in' || op === 'not_in';
+
+const ALL_OPERATORS: readonly string[] = [
+  'eq',
+  'neq',
+  'gte',
+  'lte',
+  'gt',
+  'lt',
+  'contains',
+  'not_contains',
+  'in',
+  'not_in',
+  'is_set',
+  'is_empty',
+];
+const ORDER_OPERATORS: readonly string[] = ['gte', 'lte', 'gt', 'lt'];
+const FACT_REF = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}$/;
+const FACT_REF_MAX = 160;
 const FIELD_REF = /^([a-z][a-z0-9_]*)\.cf_([0-9a-f]{32})$/;
 
 /** `<entity>.cf_<32 hex>` to the entity type and the definition's uuid, or null if it is not that shape. */
@@ -146,6 +291,16 @@ export function referencedFields(definition: unknown): string[] {
   for (const s of allStepsOf(definition)) {
     const c = s as Partial<ConditionStep>;
     if (c.type === 'condition' && c.kind === 'field' && typeof c.field === 'string') out.add(c.field);
+  }
+  return [...out].sort();
+}
+
+/** Every fact a definition's conditions name. */
+export function referencedFacts(definition: unknown): string[] {
+  const out = new Set<string>();
+  for (const s of allStepsOf(definition)) {
+    const c = s as Partial<ConditionStep> & { fact?: unknown };
+    if (c.type === 'condition' && c.kind === 'fact' && typeof c.fact === 'string') out.add(c.fact);
   }
   return [...out].sort();
 }
@@ -186,16 +341,18 @@ export const needsOperand = (op: string) => op !== 'is_set' && op !== 'is_empty'
 export function conditionShapeError(s: Record<string, unknown>): string | null {
   const allowed =
     s.kind === 'field'
-      ? ['id', 'type', 'kind', 'field', 'op', 'value']
-      : s.kind === 'business_hours'
-        ? ['id', 'type', 'kind', 'when']
-        : s.kind === 'contact_tag'
-          ? ['id', 'type', 'kind', 'tag', 'has']
-          : s.kind === 'visit'
-            ? s.test === 'upcoming_booking'
-              ? ['id', 'type', 'kind', 'test', 'is']
-              : ['id', 'type', 'kind', 'test', 'op', 'days']
-            : null;
+      ? ['id', 'type', 'kind', 'field', 'op', 'value', 'values']
+      : s.kind === 'fact'
+        ? ['id', 'type', 'kind', 'fact', 'op', 'value', 'values']
+        : s.kind === 'business_hours'
+          ? ['id', 'type', 'kind', 'when']
+          : s.kind === 'contact_tag'
+            ? ['id', 'type', 'kind', 'tag', 'has']
+            : s.kind === 'visit'
+              ? s.test === 'upcoming_booking'
+                ? ['id', 'type', 'kind', 'test', 'is']
+                : ['id', 'type', 'kind', 'test', 'op', 'days']
+              : null;
   if (!allowed) return 'unknown_kind';
   if (Object.keys(s).some((k) => !allowed.includes(k))) return 'unknown_key';
   if (s.kind === 'visit') {
@@ -212,20 +369,47 @@ export function conditionShapeError(s: Record<string, unknown>): string | null {
     if (typeof s.tag !== 'string' || !UUID_RE.test(s.tag)) return 'invalid_tag';
     return typeof s.has === 'boolean' ? null : 'invalid';
   }
-  if (typeof s.field !== 'string' || !parseFieldRef(s.field)) return 'invalid_field';
+  if (s.kind === 'fact') {
+    if (typeof s.fact !== 'string' || s.fact.length > FACT_REF_MAX || !FACT_REF.test(s.fact))
+      return 'invalid_fact';
+  } else if (typeof s.field !== 'string' || !parseFieldRef(s.field)) return 'invalid_field';
   if (typeof s.op !== 'string' || !ALL_OPERATORS.includes(s.op)) return 'unknown_operator';
+  if (takesList(s.op)) {
+    if (s.value !== undefined) return 'value_unexpected';
+    const listError = valuesListError(s.values);
+    if (listError) return listError;
+    for (const v of s.values as string[]) {
+      const why = stringOperandError(v);
+      if (why) return why;
+    }
+    return null;
+  }
+  if (s.values !== undefined) return 'value_unexpected';
   if (needsOperand(s.op)) {
     if (!['string', 'number', 'boolean'].includes(typeof s.value)) return 'value_missing';
     if (typeof s.value === 'number' && !Number.isFinite(s.value)) return 'value_invalid';
-    // A string operand is a date, an ISO instant or a choice option id (a uuid) and NOTHING else: a definition never holds
-    // free text, and a typed-in name must not get in through a field type the author did not mean.
-    if (
-      typeof s.value === 'string' &&
-      !(isCalendarDate(s.value) || isIsoDateTime(s.value) || UUID_RE.test(s.value))
-    )
-      return 'value_invalid';
+    if (typeof s.value === 'string') {
+      // an order (greater, less) is asked of a date or an instant, never of typed text: only `eq`, `neq` and
+      // `contains` / `not_contains` can carry a typed value
+      if (ORDER_OPERATORS.includes(s.op) && !isPlainOperand(s.value)) return 'value_invalid';
+      return stringOperandError(s.value);
+    }
   } else if (s.value !== undefined) return 'value_unexpected';
   return null;
+}
+
+/** A string that is a date, an ISO instant or an id (a choice option): not a typed value. */
+export const isPlainOperand = (v: string): boolean =>
+  isCalendarDate(v) || isIsoDateTime(v) || UUID_RE.test(v);
+
+/**
+ * A string operand without knowing its field: a date, an instant or an id; anything else is a TYPED value and held to
+ * `typed-value.ts`. The plain-digit rule needs the target (a URL value may hold a campaign id), so the draft and publish
+ * checks apply it; here only what is refused everywhere is refused.
+ */
+function stringOperandError(v: string): string | null {
+  if (isPlainOperand(v)) return null;
+  return typedValueError(v, { plainNumbers: true });
 }
 
 /** Whether `value` is a legal operand for this field type (the publish check; options are checked against the definition). */
@@ -249,8 +433,11 @@ export function operandError(
         options.some((o) => o.id === value && !o.retired)
         ? null
         : 'value_invalid';
+    case 'text':
+      // a typed value (M16-08b), with the strict digit rule of a custom field; the class is checked by the caller
+      return typeof value === 'string' ? typedValueError(value) : 'value_invalid';
     default:
-      return 'value_invalid'; // text and reference take no operand
+      return 'value_invalid'; // a reference takes no operand
   }
 }
 
@@ -265,37 +452,70 @@ interface IndexRow {
   value_ts: Date | string | null;
 }
 
-function compare(type: FieldType, row: IndexRow | undefined, op: FieldOperator, operand: unknown): boolean {
-  const empty =
-    !row ||
-    (row.value_text === null &&
-      row.value_number === null &&
-      row.value_bool === null &&
-      row.value_date === null &&
-      row.value_ts === null);
+/** The index row as one value (null: no value), so a custom field and a fact are compared by the same rules. */
+function valueOfRow(type: FieldType, row: IndexRow | undefined): FactValue | null {
+  if (!row) return null;
+  switch (type) {
+    case 'number':
+      return row.value_number === null ? null : Number(row.value_number);
+    case 'boolean':
+      return row.value_bool;
+    case 'date':
+      if (row.value_date === null) return null;
+      return row.value_date instanceof Date
+        ? row.value_date.toISOString().slice(0, 10)
+        : String(row.value_date);
+    case 'datetime':
+      return row.value_ts === null ? null : new Date(row.value_ts as Date | string);
+    default:
+      return row.value_text; // text, choice (the option id), reference
+  }
+}
+
+/**
+ * One comparison, for custom fields and facts alike. Old operators keep their old meaning: a value that is not there
+ * equals nothing and is "not equal" to everything; it is below and above nothing. The new ones follow the same rule:
+ * an empty value does not contain the word and is in no list, so `not_contains` and `not_in` are true for it.
+ * Text is compared without capital letters and outer spaces, on both sides; a choice (an id or a code) exactly.
+ */
+function compareValue(
+  type: FieldType,
+  actual: FactValue | null,
+  op: FieldOperator,
+  operand: unknown,
+  values: readonly string[] | undefined,
+): boolean {
+  const empty = actual === null; // as before M16-08b: a stored empty text is a value
   if (op === 'is_set') return !empty;
   if (op === 'is_empty') return empty;
-  // a value that is not there equals nothing and is "not equal" to everything; it is below and above nothing
-  if (empty || !row) return op === 'neq';
+  if (empty) return op === 'neq' || op === 'not_contains' || op === 'not_in';
+  const text = (v: unknown) => (type === 'text' ? normalizeText(String(v)) : String(v));
+  if (op === 'in' || op === 'not_in') {
+    const hit = (values ?? []).some((v) => text(v) === text(actual));
+    return op === 'in' ? hit : !hit;
+  }
+  if (op === 'contains' || op === 'not_contains') {
+    const hit = text(actual).includes(text(operand));
+    return op === 'contains' ? hit : !hit;
+  }
   let cmp: number;
   switch (type) {
     case 'number':
-      cmp = Number(row.value_number) - Number(operand);
+      cmp = Number(actual) - Number(operand);
       break;
     case 'boolean':
-      cmp = row.value_bool === operand ? 0 : 1;
+      cmp = actual === operand ? 0 : 1;
       break;
     case 'date': {
-      const v =
-        row.value_date instanceof Date ? row.value_date.toISOString().slice(0, 10) : String(row.value_date);
+      const v = String(actual);
       cmp = v < String(operand) ? -1 : v > String(operand) ? 1 : 0;
       break;
     }
     case 'datetime':
-      cmp = new Date(row.value_ts as Date | string).getTime() - new Date(String(operand)).getTime();
+      cmp = new Date(actual as Date | string).getTime() - new Date(String(operand)).getTime();
       break;
     default:
-      cmp = row.value_text === operand ? 0 : 1; // choice
+      cmp = text(actual) === text(operand) ? 0 : 1; // choice (exact id or code) and text (normalised)
   }
   switch (op) {
     case 'eq':
@@ -304,6 +524,10 @@ function compare(type: FieldType, row: IndexRow | undefined, op: FieldOperator, 
       return cmp !== 0;
     case 'gte':
       return cmp >= 0;
+    case 'gt':
+      return cmp > 0;
+    case 'lt':
+      return cmp < 0;
     default:
       return cmp <= 0; // lte
   }
@@ -334,11 +558,20 @@ export async function evaluateCondition(
     locationId: () => Promise<string | null>;
     contactTags?: ContactTagPort;
     visits?: VisitPort;
+    /** the facts port of the run's own record type (M16-08b), when one is registered */
+    facts?: RecordFactsPort;
+    /** which Contacts the run is about (M16-08b): checked for erasure before every condition */
+    people?: RecordPeoplePort;
     /** for a booking run: the seat states the run's trigger is about (default: booked, confirmed) */
     seatStates?: readonly string[];
   },
 ): Promise<ConditionResult> {
+  // M16-08b (point B): before ANY condition, the record and the people it is about must still be there and not erased.
+  // Erasure takes a lead's visit and a person's values, which would otherwise read as "empty" and could send a message.
+  const gone = await recordGone(tx, run, ctx);
+  if (gone) return gone;
   if (step.kind === 'visit') return evaluateVisit(tx, step, run, ctx);
+  if (step.kind === 'fact') return evaluateFact(tx, step, run, ctx.facts);
   if (step.kind === 'business_hours') {
     const locationId = await ctx.locationId();
     if (!locationId) return { blocked: 'blocked_no_location' };
@@ -366,10 +599,51 @@ export async function evaluateCondition(
   }
   const def = await indexedFieldOf(tx, step.field, run);
   if ('blocked' in def) return def;
-  if (!OPERATORS_BY_TYPE[def.type].includes(step.op)) return { blocked: 'blocked_unknown_operator' };
+  if (!operatorsFor(def.type, def.classification).includes(step.op))
+    return { blocked: 'blocked_unknown_operator' };
   const found = await indexRowOf(tx, def, run);
   if (found && 'blocked' in found) return found;
-  return compare(def.type, found, step.op, step.value) ? 'true' : 'false';
+  return compareValue(def.type, valueOfRow(def.type, found), step.op, step.value, step.values)
+    ? 'true'
+    : 'false';
+}
+
+/**
+ * The one erasure check before every condition (M16-08b, point B). A record type the people port does not answer for
+ * (or no port: a test, a process without it) goes on as before, where each kind keeps its own check.
+ */
+async function recordGone(
+  tx: TenantTx,
+  run: { entityType: string; entityId: string },
+  ctx: { people?: RecordPeoplePort; seatStates?: readonly string[] },
+): Promise<{ blocked: 'blocked_record_gone' } | null> {
+  const port = ctx.people;
+  if (!port?.entityTypes.includes(run.entityType)) return null;
+  const people = await port.contactsOf(tx, run, { seatStates: ctx.seatStates ?? SEATS_COMING });
+  if (people === undefined) return { blocked: 'blocked_record_gone' };
+  const erased = await erasedAmong(tx, [run.entityId, ...people]);
+  return erased.size > 0 ? { blocked: 'blocked_record_gone' } : null;
+}
+
+/**
+ * A `fact` condition (M16-08b). Fails closed: no port, a fact the port does not declare (any more), one of another
+ * record type, an operator it does not offer, or a value the port cannot read is `blocked`, never "empty".
+ */
+async function evaluateFact(
+  tx: TenantTx,
+  step: Extract<ConditionStep, { kind: 'fact' }>,
+  run: { entityType: string; entityId: string },
+  port: RecordFactsPort | undefined,
+): Promise<ConditionResult> {
+  if (!step.fact.startsWith(`${run.entityType}.`)) return { blocked: 'blocked_wrong_entity' };
+  if (!port || port.entityType !== run.entityType) return { blocked: 'blocked_unknown_field' };
+  const fact = (await port.facts(tx)).find((f) => f.field.id === step.fact);
+  if (!fact || fact.field.archived) return { blocked: 'blocked_unknown_field' };
+  const ops = operatorsFor(fact.field.type, fact.field.classification, fact.presenceOnly === true);
+  if (!ops.includes(step.op)) return { blocked: 'blocked_unknown_operator' };
+  const value = await port.read(tx, run, step.fact);
+  if (value !== null && typeof value === 'object' && !(value instanceof Date)) return value;
+  return compareValue(fact.field.type, value, step.op, step.value, step.values) ? 'true' : 'false';
 }
 
 /**
