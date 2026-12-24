@@ -114,6 +114,16 @@ const APPROVED_POLICIES: Approved[] = [
     check: null,
   },
   {
+    // M16-03a (PADR-101; the owner's M16 instruction of 2026-12-24): the tracking script's request names no tenant, so the
+    // router reads a website by its public key, as it reads a hosted form: identifiers and origins only (ROUTER_COLUMNS)
+    table: 'inbound.website',
+    policy: 'router_read',
+    cmd: 'r',
+    roles: ['crm_router'],
+    qual: 'true',
+    check: null,
+  },
+  {
     table: 'inbound.parked_notification',
     policy: 'router_write',
     cmd: 'a',
@@ -210,6 +220,11 @@ const ROUTER_COLUMNS: Record<string, { select: string[]; insert: string[]; updat
       'rate_limit_per_minute',
       'rate_limit_per_source_per_minute',
     ],
+    insert: [],
+    update: [],
+  },
+  'inbound.website': {
+    select: ['id', 'tenant_id', 'public_key', 'status', 'allowed_origins'],
     insert: [],
     update: [],
   },
