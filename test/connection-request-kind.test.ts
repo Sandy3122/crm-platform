@@ -20,6 +20,7 @@ import {
   connectionRequestSweepKind,
   consentMirrorKind,
   createSimulatedChannel,
+  getConnection,
   registerMessagingKinds,
 } from '../src/platform/messaging/index.ts';
 import { InMemorySecretStore, type SecretRef } from '../src/platform/secrets/index.ts';
@@ -50,22 +51,22 @@ const connectDeps = (): ConnectDeps => ({
     return sim.channel;
   },
 });
-const kind = () =>
-  connectionRequestKind({
-    db: pauseThrows
-      ? (new Proxy(t.db, {
-          get: (target, p) =>
-            p === 'withConnector'
-              ? () => Promise.reject(new Error('synthetic database failure'))
-              : Reflect.get(target, p, target),
-        }) as typeof t.db)
-      : t.db,
-    registry,
-    clock,
-    logger: createLogger({ clock, destination: { write: () => true } as never }),
-    connectDeps: connectDeps(),
-    displayPhoneOf: async () => '+971 4 555 0111',
-  });
+const kindDeps = () => ({
+  db: pauseThrows
+    ? (new Proxy(t.db, {
+        get: (target, p) =>
+          p === 'withConnector'
+            ? () => Promise.reject(new Error('synthetic database failure'))
+            : Reflect.get(target, p, target),
+      }) as typeof t.db)
+    : t.db,
+  registry,
+  clock,
+  logger: createLogger({ clock, destination: { write: () => true } as never }),
+  connectDeps: connectDeps(),
+  displayPhoneOf: async () => '+971 4 555 0111',
+});
+const kind = () => connectionRequestKind(kindDeps());
 
 /** A context for one claimed attempt; the effects are real (tenant transactions on the test database). */
 function ctx(tenant: Tenant, requestId: string, attempt: number, itemId: string = uuidv7()): WorkContext {
@@ -138,6 +139,28 @@ const alive = async (ref: string) =>
     () => false,
   );
 
+/** The item of a last try: the pool counts tries in the item's `failures` (two failed tries before this one). */
+async function lastTry(tenant: Tenant, id: string): Promise<string> {
+  const itemId = await t.db.withTenant(tenant.tenantId, async (tx) => {
+    const r = new WorkRegistry();
+    r.register(kind());
+    return (await enqueue(tx, r, clock, {
+      kind: CONNECTION_REQUEST_KIND,
+      correlationId: uuidv7(),
+      refType: 'connection_request',
+      refId: id,
+      orderingKey: `messaging_connection:last-${id}`,
+    })) as string;
+  });
+  const root = await t.raw('postgres');
+  try {
+    await root.query("update platform.work_item set failures = 2, state = 'dropped' where id = $1", [itemId]);
+  } finally {
+    await root.end();
+  }
+  return itemId;
+}
+
 beforeAll(async () => {
   t = await createTestDb();
   registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
@@ -203,6 +226,51 @@ describe('messaging.connection_request', () => {
     expect(await alive(ref.secret_ref as string)).toBe(true);
   });
 
+  // the first run connected the number and died before its request ended; the next run may do nothing more itself
+  it.each([
+    ['the requester lost the right to manage integrations', 'not_found'],
+    ['this worker cannot reach the provider, on the last attempt', null],
+  ] as const)('a connection that works keeps its keys when %s', async (why, code) => {
+    const view = await connectGallabox(connectDeps(), A.tenantId, {
+      accountId: 'acct-rk-3',
+      channelId: `chan-rk-keep-${code ?? 'last'}`,
+      apiKey: 'rk-key-synthetic',
+      apiSecret: 'rk-secret-synthetic',
+      displayPhone: '+971 4 555 0113',
+    });
+    const { secret_ref } = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('inbound.whatsapp_connection')
+        .select('secret_ref')
+        .where('id', '=', view.id)
+        .executeTakeFirstOrThrow(),
+    );
+    const ref = secret_ref as string;
+    const id = await request(A, { kind: 'connect', secretRef: ref });
+    if (code === 'not_found') {
+      const raw = await t.raw('postgres');
+      await raw.query(
+        `with m as (update iam.membership set status = 'removed' where tenant_id = $1 returning id)
+         update inbound.connection_request set requested_by_membership = (select id from m limit 1) where id = $2`,
+        [A.tenantId, id],
+      );
+      await raw.end();
+      await kind().handler(ctx(A, id, 2));
+    } else {
+      const k = connectionRequestKind({
+        ...kindDeps(),
+        connectDeps: undefined,
+        removeSecret: (r) => secrets.remove(r as SecretRef),
+      });
+      await k.handler(ctx(A, id, 2, await lastTry(A, id)));
+    }
+    expect(await alive(ref), why).toBe(true);
+    expect((await getConnection(t.db, A.tenantId, view.id))?.status).toBe('active');
+    expect(await row(A, id)).toMatchObject(
+      code === null ? { status: 'done', connection_id: view.id } : { status: 'failed', error_code: code },
+    );
+  });
+
   it('a connect claimed again whose earlier run claimed but never registered the webhook: the claim is released, failed', async () => {
     const view = await connectGallabox(connectDeps(), A.tenantId, {
       accountId: 'acct-rk-5',
@@ -253,23 +321,7 @@ describe('messaging.connection_request', () => {
       const first = await kind().handler(ctx(A, id, 1));
       expect(first).toMatchObject({ status: 'retry' });
       expect((await row(A, id)).status).toBe('pending');
-      // the last try: the pool counts tries in the item's `failures` (two failed tries before this one)
-      const itemId = await t.db.withTenant(A.tenantId, async (tx) => {
-        const r = new WorkRegistry();
-        r.register(kind());
-        return (await enqueue(tx, r, clock, {
-          kind: CONNECTION_REQUEST_KIND,
-          correlationId: uuidv7(),
-          refType: 'connection_request',
-          refId: id,
-          orderingKey: `messaging_connection:last-${id}`,
-        })) as string;
-      });
-      const root = await t.raw('postgres');
-      await root.query("update platform.work_item set failures = 2, state = 'dropped' where id = $1", [
-        itemId,
-      ]);
-      const last = await kind().handler(ctx(A, id, 1, itemId));
+      const last = await kind().handler(ctx(A, id, 1, await lastTry(A, id)));
       expect(last).toEqual({ status: 'done' });
       expect(await row(A, id)).toMatchObject({ status: 'failed', error_code: 'provider_failed' });
     } finally {

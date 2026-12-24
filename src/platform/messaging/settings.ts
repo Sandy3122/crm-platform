@@ -672,13 +672,14 @@ export function connectionRequestKind(deps: ConnectionRequestDeps): WorkKind {
       let result: Result;
       if (!loaded.permitted) {
         // the requester lost integrations.manage since asking: nothing is done; the answer is the one for a
-        // connection they cannot reach, and a connect's pair goes
+        // connection they cannot reach, and a connect's pair goes, unless an earlier run made a connection that uses it
+        if (req.secret_ref !== null) await reconcileConnect(deps, ctx, tenantId, req.secret_ref);
         result = failed('not_found');
-        if (req.secret_ref !== null) await dropSecret(deps, req.secret_ref);
       } else if (req.kind !== 'pause' && req.kind !== 'resume' && deps.connectDeps === undefined) {
         // this worker cannot reach the provider for a connection (no public base URL or no secret store): a
         // configuration fault, not the request's. Loud, and the key pair is kept while attempts remain (a worker
-        // started with the configuration takes the retry); only the last attempt ends it and removes the pair.
+        // started with the configuration takes the retry); only the last attempt ends it and removes the pair, unless an
+        // earlier run made a connection that uses it.
         const last = await isLastTry(ctx);
         log(tenantId, correlationId).warn('messaging.connection_deps_unavailable', {
           ref_type: 'connection_request',
@@ -686,8 +687,7 @@ export function connectionRequestKind(deps: ConnectionRequestDeps): WorkKind {
           reason_code: last ? 'request_failed' : 'retry_later',
         });
         if (!last) return { status: 'retry', errorCode: 'connection_deps_unavailable' };
-        if (req.secret_ref !== null) await dropSecret(deps, req.secret_ref);
-        result = failed('provider_failed');
+        result = await reconcileConnect(deps, ctx, tenantId, req.secret_ref);
       } else if (req.kind === 'connect' && ctx.item.attempt > 1) {
         result = await reconcileConnect(deps, ctx, tenantId, req.secret_ref);
       } else {
@@ -796,9 +796,10 @@ async function reconcileConnect(
       .executeTakeFirst(),
   );
   if (held && held.provider_webhook_id !== null) return { status: 'done', connectionId: held.id };
-  if (held && deps.connectDeps) {
+  if (held) {
     try {
-      await removeConnection(deps.connectDeps, tenantId, held.id); // also deletes the secret
+      // also deletes the secret; without a way to the provider the keys stay, because removing its webhook needs them
+      if (deps.connectDeps) await removeConnection(deps.connectDeps, tenantId, held.id);
     } catch {
       // left for the operator: the claim stays, the request still fails (logged by the caller's done line)
     }
