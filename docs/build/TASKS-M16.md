@@ -471,7 +471,7 @@ Note for M16-08a2: every reader of `stepsOfOnlySetup` moves to "Setup and step";
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-08a2 Engine: one run per Setup
-Status: in progress 2026-12-24 (Claude Code; part 1 on branch `m16-08a2-setups-run`) · Depends on: M16-08a1, M12 has released the migration file · Migration: **yes** · Decisions: PADR-005, 034, 049, 051, 083, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 merged as #304, part 2 on branch `m16-08a2b-reminders-reports`) · Depends on: M16-08a1, M12 has released the migration file · Migration: **yes** · Decisions: PADR-005, 034, 049, 051, 083, 101
 Migration (000084): the **id** of the Setup on the run (`setup_id`, empty means the first Setup), the Setup still to start (`next_setup_id`) and the time its conditions were judged; both uniqueness rules count per Setup; new rules are added before the old ones go, with a lock time limit; old code that still runs writes nothing there. The run-facts view gets the column at its end.
 Steps: (1) the order above; (2) erasure, merge and pause stop all Setups of a record; the circuit breaker counts all Setups of an automation together and pauses the whole automation; the caps per conversation stay; (3) run reports count
 runs per Setup and say so.
