@@ -16,38 +16,9 @@
 import { contactReadableForTags } from '../modules/contact/index.ts';
 import type { VisitFacts, VisitPort } from '../platform/automation/conditions.ts';
 import type { AutomationRegistry } from '../platform/automation/registry.ts';
-import { sql, type TenantTx } from '../platform/db/index.ts';
-import { isUuid } from '../platform/ids.ts';
+import { sql } from '../platform/db/index.ts';
 import { erasedAmong } from '../platform/retention/index.ts';
-
-/** The Contacts the run is about, or undefined when its record has none (or is not there). */
-async function contactsOfRun(
-  tx: TenantTx,
-  run: { entityType: string; entityId: string },
-  seatStates: readonly string[],
-): Promise<string[] | undefined> {
-  if (!isUuid(run.entityId)) return undefined;
-  if (run.entityType === 'contact') return [run.entityId];
-  if (run.entityType === 'inquiry') {
-    const r = await tx.db
-      .selectFrom('inquiry.inquiry')
-      .select('contact_id')
-      .where('id', '=', run.entityId)
-      .executeTakeFirst();
-    return r ? [r.contact_id] : undefined;
-  }
-  if (run.entityType === 'booking') {
-    if (seatStates.length === 0) return undefined;
-    const rows = await tx.db
-      .selectFrom('platform.rv_contact_visit')
-      .select('contact_id')
-      .where('booking_id', '=', run.entityId)
-      .where('attendee_status', 'in', [...seatStates])
-      .execute();
-    return [...new Set(rows.map((x) => x.contact_id))].sort();
-  }
-  return undefined;
-}
+import { contactsOfRun } from './workflow-people.ts';
 
 export const visitPort: VisitPort = {
   entityTypes: ['contact', 'inquiry', 'booking'],

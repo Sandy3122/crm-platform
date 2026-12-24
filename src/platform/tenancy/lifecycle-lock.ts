@@ -49,8 +49,9 @@ export async function lifecycleLock(
 }
 
 /**
- * The lifecycle lock shared, without waiting (M16-03b): for a page view that would write only to fill in rows the code can
- * also show without them. False: a lifecycle command holds or waits for it, so the caller writes nothing now.
+ * The lifecycle lock shared, without waiting; false when a lifecycle command holds it or waits for it. For a write that may
+ * simply be skipped (M16-04: a website's `last_seen_at`; M16-03b: rows the code can also show without them), so that no page
+ * view ever waits behind a move.
  */
 export async function tryLifecycleLockShared(tx: TenantTx, tenantId: string): Promise<boolean> {
   const key = sql`hashtextextended(${`tenant-lifecycle:${tenantId}`}, 0)`;

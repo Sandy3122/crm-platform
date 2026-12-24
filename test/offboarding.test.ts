@@ -1300,6 +1300,7 @@ describe('what the export does not carry is named (M11-18)', () => {
       'lead_visits', // M16-02 (the code is the test writer's choice; the builder may rename it here)
       'automation_setups', // M16-08a2, format 8
       'tracking_setup', // M16-03a (the code the plan names)
+      'incoming_webhooks', // M16-05a, format 10
     ]);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
@@ -1363,7 +1364,19 @@ describe('what the export does not carry is named (M11-18)', () => {
     // ids, the click time and the result seed)
     // 8: the three Setup columns of workflow_run (M16-08a2)
     // 9: M16-03a, six tables: websites, URL values, names seen, maps, source rules and the click ids of other platforms
-    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17, 5: 19, 6: 11, 7: 10, 8: 3, 9: 6 });
+    // 10: M16-05a, one table (lead sources) and the new owner column of the field map and of the unmapped answers
+    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17, 5: 19, 6: 11, 7: 10, 8: 3, 9: 6, 10: 3 });
+    expect(
+      EXPORTED_SINCE.filter((c) => c.since === 10)
+        .flatMap((c) => [...c.tables, ...(c.columns ?? [])])
+        .sort(),
+    ).toEqual(
+      [
+        'inbound.lead_source',
+        'inbound.form_field_map.lead_source_id',
+        'inbound.unmapped_answer.lead_source_id',
+      ].sort(),
+    );
     expect(
       EXPORTED_SINCE.filter((c) => c.since === 9)
         .flatMap((c) => [...c.tables, ...(c.columns ?? [])])

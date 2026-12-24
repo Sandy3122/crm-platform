@@ -32,18 +32,22 @@ import {
 import { AUTOMATION_CAPS } from './limits.ts';
 import {
   catalogueOf,
+  conditionFieldsFor,
   getRun,
   getWorkflow,
   getWorkflowVersion,
+  hasHiddenRuns,
   listRunSteps,
   listRuns,
   listWorkflows,
   listWorkflowVersions,
   type RunState,
   runCountsOfWorkflow,
+  visibleRunsOf,
   type WorkflowStatus,
 } from './reads.ts';
 import type { AutomationRegistry } from './registry.ts';
+import { TYPED_VALUE_MAX, VALUES_MAX } from './typed-value.ts';
 
 const DEFAULT_LIMIT = 50;
 const STATUSES = ['draft', 'active', 'paused', 'archived'] as const;
@@ -167,7 +171,12 @@ const pageOf = (item: unknown) =>
   ({
     type: 'object',
     required: ['data', 'next_cursor'],
-    properties: { data: { type: 'array', items: item }, next_cursor: { type: ['string', 'null'] } },
+    properties: {
+      data: { type: 'array', items: item },
+      next_cursor: { type: ['string', 'null'] },
+      // the run list only (M16-08b): true when runs this viewer may not see were left out
+      some_hidden: { type: 'boolean' },
+    },
   }) as const;
 
 export interface WorkflowRouteDeps {
@@ -573,9 +582,12 @@ export function registerWorkflowRoutes(
       const body = await pipeline.run(req, async (p) => {
         await readable(p);
         const w = await workflowOr404(p, req.params.id);
+        // M16-08b: a run whose Setup holds a condition on a field this viewer may not read is left out, in the query
+        const visible = await visibleRunsOf(p.tx, p.access, automation, w.id);
         const rows = await listRuns(p.tx, {
           workflowId: w.id,
           limit: limit + 1,
+          visible,
           ...(req.query.cursor ? { after: decode(req.query.cursor) } : {}),
           ...(req.query.state ? { state: req.query.state } : {}),
         });
@@ -584,6 +596,8 @@ export function registerWorkflowRoutes(
         return {
           data: page.map(presentRun),
           next_cursor: rows.length > limit && last ? encode(last.id) : null,
+          // a yes, never a number: the screen says that some runs are not shown
+          ...((await hasHiddenRuns(p.tx, w.id, visible)) ? { some_hidden: true } : {}),
         };
       });
       return reply.header('cache-control', 'no-store').send(body);
@@ -597,7 +611,9 @@ export function registerWorkflowRoutes(
       const body = await pipeline.run(req, async (p) => {
         await readable(p);
         const w = await workflowOr404(p, req.params.id);
-        const run = isUuid(req.params.run_id) ? await getRun(p.tx, req.params.run_id) : undefined;
+        // M16-08b: a run this viewer may not see answers like an unknown one
+        const visible = await visibleRunsOf(p.tx, p.access, automation, w.id);
+        const run = isUuid(req.params.run_id) ? await getRun(p.tx, req.params.run_id, visible) : undefined;
         // a run of another workflow answers like an unknown one: the path says which workflow it belongs to
         if (!run || run.workflowId !== w.id) throw new ProblemError('not_found');
         const steps = await listRunSteps(p.tx, run.id);
@@ -608,6 +624,70 @@ export function registerWorkflowRoutes(
             outcome_code: s.outcomeCode,
             created_at: s.createdAt.toISOString(),
           })),
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  // M16-08b: the fields and facts a condition may name, for THIS viewer. Tenant data (the tenant's own field labels and
+  // what this person may read), so it is its own route and never cached; `/v1/workflow-catalogue` stays the platform's.
+  app.get<{ Querystring: { entity_type?: string } }>(
+    '/v1/workflow-condition-fields',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { entity_type: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$' } },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['condition_fields', 'condition_limits'],
+            properties: {
+              condition_fields: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['id', 'entity_type', 'type', 'label', 'operators', 'options_from'],
+                  properties: {
+                    id: { type: 'string' },
+                    entity_type: { type: 'string' },
+                    type: { type: 'string' },
+                    label: { type: 'string' },
+                    operators: { type: 'array', items: { type: 'string' } },
+                    options_from: { type: ['string', 'null'] },
+                  },
+                },
+              },
+              condition_limits: {
+                type: 'object',
+                required: ['value_max_length', 'values_max'],
+                properties: {
+                  value_max_length: { type: 'integer' },
+                  values_max: { type: 'integer' },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const fields = await conditionFieldsFor(p.tx, p.access, automation, req.query.entity_type);
+        return {
+          condition_fields: fields.map((f) => ({
+            id: f.id,
+            entity_type: f.entityType,
+            type: f.type,
+            label: f.label,
+            operators: [...f.operators],
+            options_from: f.optionsFrom,
+          })),
+          condition_limits: { value_max_length: TYPED_VALUE_MAX, values_max: VALUES_MAX },
         };
       });
       return reply.header('cache-control', 'no-store').send(body);

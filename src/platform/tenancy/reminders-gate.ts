@@ -9,6 +9,7 @@
 //
 // Any other maintenance is not concerned.
 import { type AuditValue, audit } from '../audit/index.ts';
+import type { HandOn } from '../automation/engine.ts';
 import {
   type PassedReminder,
   passedAtOpening,
@@ -181,15 +182,17 @@ export async function remindersRefusal(
 /**
  * In the opening's own transaction, once nothing refuses it: a reminder that fell due since the step is not sent late, the visit is
  * printed instead. The answer holds what an earlier, stopped try found too. Null: this maintenance is not concerned.
+ * `handOn` (M16-08a2): a run that ends here starts the later Setup it owes; without it such a run stops the opening loudly.
  */
 export async function passAtOpening(
   tx: TenantTx,
   now: Date,
   o: OpeningReminders,
+  handOn?: HandOn,
 ): Promise<PassedReminder[] | null> {
   const basis = await reminderBasis(tx);
   if (!o.moveTarget && !(await remindersConcerned(tx, basis))) return null;
   const since = await remindersSetUpAt(tx, basis);
-  await passOverdueReminders(tx, now, REMINDER_PASSED_AT_OPENING);
+  await passOverdueReminders(tx, now, REMINDER_PASSED_AT_OPENING, handOn);
   return passedAtOpening(tx, since ?? now);
 }

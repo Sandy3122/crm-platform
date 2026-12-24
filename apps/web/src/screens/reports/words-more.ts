@@ -132,6 +132,8 @@ export function runReasonWord(reason: string | null): string {
       return t('reports.workflows.reason.breaker', 'Stopped by the safety limit');
     case 'allowance_exhausted':
       return t('reports.workflows.reason.allowance', 'The allowance was used up');
+    case 'setup_not_matched':
+      return t('reports.workflows.reason.setupNotMatched', 'A Setup did not apply');
     default:
       return t('reports.workflows.reason.other', 'Other reason');
   }

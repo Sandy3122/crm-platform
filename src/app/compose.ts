@@ -44,6 +44,8 @@ import {
   inquiryContactChangeHook,
   inquiryErasureHook,
   inquirySearchEntity,
+  keptTrackingNames,
+  loadTracking,
   makeInquiryMergeMover,
   readableReferrerNames,
   registerInquiryKinds,
@@ -58,6 +60,7 @@ import {
   registerIntegrationRoutes,
   registerMetaPageRoutes,
   registerPublicFormRoutes,
+  registerPublicWebsiteRoutes,
   registerUniteKinds,
   registerWhatsAppSettingsRoutes,
   type UniteKindOptions,
@@ -141,7 +144,9 @@ import { registerTenantExport } from './tenant-export.ts';
 import { registerUsageNotices } from './usage-notices.ts';
 import { registerWebhookDelivery } from './webhook-delivery.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
+import { registerWorkflowFacts } from './workflow-facts.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
+import { registerWorkflowPeople } from './workflow-people.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
 import { registerWorkflowTriggers } from './workflow-triggers.ts';
 import { registerWorkflowVisits } from './workflow-visits.ts';
@@ -355,6 +360,10 @@ export function composeRuntime(
   registerWorkflowTags(automation, { clock, registry });
   // the workflow `visit` condition (M6-04b): a person's visits, read from platform.rv_contact_visit; the worker the same
   registerWorkflowVisits(automation);
+  // the workflow `fact` condition (M16-08b): what a lead's facts say; the worker the same
+  registerWorkflowFacts(automation);
+  // M16-08b: which Contacts a run is about, for the erasure check before every condition; the worker the same
+  registerWorkflowPeople(automation);
   // A4 (g): every external action names a registered work kind of pool a, or the process does not start
   assertActionPools(automation, registry);
   return runtime;
@@ -634,7 +643,8 @@ export function composeApi(deps: {
     secrets: deps.secrets,
     metaReady: pages.metaReady,
   });
-  registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry });
+  // M16-04: a visit that comes with a form and is left out (broken, too large, no room) is counted, by a code only
+  registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry, metrics });
   // the public hosted form (M5-07): no token, the key and the Origin; the tenant from the key's form (router read).
   // Its own rate limiter (as the webhook receivers): rotating sources there cannot evict sign-in or pipeline buckets.
   // The platform's metrics count drops per form id and reason.
@@ -645,6 +655,15 @@ export function composeApi(deps: {
     registry,
     limiter: new RateLimiter(clock, config.http.rateLimit),
     metrics,
+  });
+  // the tracking script's settings (M16-04): no token, the website key and the Origin; the tenant from the key's website.
+  // Its own rate limiter: a flood of page views cannot evict the forms', sign-in or pipeline buckets.
+  registerPublicWebsiteRoutes(server.app, {
+    db,
+    log,
+    clock,
+    limiter: new RateLimiter(clock, config.http.rateLimit),
+    trackingNames: async (tx) => keptTrackingNames(await loadTracking(tx)),
   });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,

@@ -113,6 +113,11 @@ export interface Runtime {
     publisherRemoved?: MembershipRemovedNotice;
     /** M11-04: the composition root queues the usage e-mail notice here (src/platform/limits/notices.ts) */
     usageCrossed?: UsageCrossed;
+    /**
+     * M16-08b: where the engine logs a blocked run or a tripped breaker (codes and ids only); the worker sets it with
+     * its logger. Unset, the run is still audited and the notice still raised.
+     */
+    log?: BoundLogger;
   };
 }
 
@@ -130,8 +135,11 @@ export type MembershipRemovedNotice = (
 /** What `inbound.bookingReply` holds: the parts of the reply rule that come from outside the platform. */
 export type BookingReplyWiring = Omit<BookingReplyDeps, 'clock' | 'registry' | 'bus'>;
 
-/** Registers every platform work kind. Feature modules add theirs here when they arrive. */
-export function buildRuntime(clock: Clock): Runtime {
+/**
+ * Registers every platform work kind. Feature modules add theirs here when they arrive. `log`: the workflow engine's
+ * log lines (an operator tool passes its own, src/app/tool-runtime.ts).
+ */
+export function buildRuntime(clock: Clock, log?: BoundLogger): Runtime {
   const registry = new WorkRegistry();
   const bus = new EventBus(registry, clock);
   registry.register(idempotencyExpireKind(clock, () => registry));
@@ -176,6 +184,7 @@ export function buildRuntime(clock: Clock): Runtime {
     registry,
     bus,
     automation,
+    ...(log ? { log } : {}),
     // the tenant's plan from platform.tenant_plan (PADR-097, M11-02), read inside the run's own transaction
     planFor: limitsIn,
     notify: async (tx, notice) => {
@@ -183,6 +192,13 @@ export function buildRuntime(clock: Clock): Runtime {
     },
     usageCrossed: async (tx, crossing) => {
       await notices.usageCrossed?.(tx, crossing);
+    },
+    // late-bound like the notices: the engine is built before the worker has its logger
+    log: {
+      debug: (code, fields) => notices.log?.debug(code, fields),
+      info: (code, fields) => notices.log?.info(code, fields),
+      warn: (code, fields) => notices.log?.warn(code, fields),
+      error: (code, fields) => notices.log?.error(code, fields),
     },
     // No action is implemented yet (tasks, messages and the rest arrive with their modules). A step that
     // reaches this fails loudly and goes to the dead letters; nothing is silently skipped.

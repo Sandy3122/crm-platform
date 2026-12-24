@@ -13,16 +13,21 @@
 import type { TenantTx } from '../db/index.ts';
 import { catalogueFor, catalogueId, type FieldDefinition, getFieldDefinition } from '../fields/index.ts';
 import { ProblemError } from '../http/problems.ts';
-import type { Access, Actor } from '../policy/index.ts';
+import type { Access, Actor, FieldCatalogue } from '../policy/index.ts';
 import {
   type ConditionStep,
+  isPlainOperand,
   needsOperand,
-  OPERATORS_BY_TYPE,
   operandError,
+  operatorsFor,
   parseFieldRef,
+  type RecordFact,
+  type RecordFactsPort,
+  takesList,
 } from './conditions.ts';
 import type { AutomationRegistry } from './registry.ts';
 import { allStepsOf } from './setups.ts';
+import { typedValueError } from './typed-value.ts';
 
 /** A stored step as these checks read it; every step and condition of every Setup comes through `allStepsOf`. */
 type CheckedStep = { type: string; action?: string; params?: Record<string, string> };
@@ -173,9 +178,12 @@ export async function assertActionParamsPublishable(
 /**
  * Every condition must be one the publisher may set (PADR-051 `05d` 135, 90). For a field condition: it is a field of the
  * trigger's own record type, it exists and is active, it has an index to read (filterable or unique), THE PUBLISHER CAN
- * READ IT (tenant-wide, the same strict reading as the action permissions), the operator is one its type offers, and the
- * operand fits. A field the publisher cannot read, and one that does not exist, get the SAME answer (`unknown_field`):
- * the error never confirms that a field the person may not see is there. Checked again at every publish and resume.
+ * READ IT (tenant-wide, the same strict reading as the action permissions), the operator is one its type and class
+ * offer (`operatorsFor`), and the operand fits. A field the publisher cannot read, and one that does not exist, get the
+ * SAME answer (`unknown_field`): the error never confirms that a field the person may not see is there. A `fact`
+ * condition (M16-08b) is checked by the same rules against the facts its record type's port declares; a chosen stage,
+ * person, source or Location that is retired, removed, another tenant's or missing answers `unknown_option` alike.
+ * Checked again at every publish and resume.
  */
 export async function assertConditionsPublishable(
   tx: TenantTx,
@@ -187,13 +195,17 @@ export async function assertConditionsPublishable(
   const bad = (code: string): never => {
     throw new ProblemError('bad_request', { errors: [{ field: 'steps.condition', code }] });
   };
+  // what a definition may hold at all (typed values only on ordinary text), with the draft's one answer, first
+  await assertTypedTextAllowed(tx, access, definition, automation);
   const trigger = automation.triggers().find((t) => t.eventType === triggerEvent);
   // the conditions of every Setup and the condition steps alike (M16-08a1): the same field, tag and rights rules
   for (const raw of allStepsOf<CheckedStep>(definition)) {
     if (raw.type !== 'condition') continue;
     const step = raw as ConditionStep;
     if (step.kind === 'business_hours') {
-      if (trigger?.entityType !== 'booking') bad('not_available'); // only a booking has a Location here
+      // a booking has a Location; so does a record type whose facts port names one (a lead, M16-08b)
+      const facts = trigger ? automation.recordFacts(trigger.entityType) : undefined;
+      if (trigger?.entityType !== 'booking' && !facts?.locationFact) bad('not_available');
       continue;
     }
     if (step.kind === 'contact_tag') {
@@ -213,10 +225,159 @@ export async function assertConditionsPublishable(
       if (!port || !trigger || !port.entityTypes.includes(trigger.entityType)) bad('not_available');
       continue;
     }
+    if (step.kind === 'fact') {
+      const fact = await publishableFact(tx, access, automation, step.fact, trigger?.entityType);
+      if (typeof fact === 'string') return bad(fact);
+      const f = fact.fact.field;
+      const ops = operatorsFor(f.type, f.classification, fact.fact.presenceOnly === true);
+      if (!ops.includes(step.op)) bad('operator_not_allowed');
+      const why = await factOperandError(tx, fact.port, fact.fact, step);
+      if (why) bad(why);
+      continue;
+    }
     const def = await publishableField(tx, access, step.field, trigger?.entityType);
     if (typeof def === 'string') return bad(def);
-    if (!OPERATORS_BY_TYPE[def.type].includes(step.op)) bad('operator_not_allowed');
-    if (needsOperand(step.op) && operandError(def.type, step.value, def.options) !== null)
-      bad('value_invalid');
+    if (!operatorsFor(def.type, def.classification).includes(step.op)) bad('operator_not_allowed');
+    if (takesList(step.op)) {
+      for (const v of step.values ?? [])
+        if (operandError(def.type, v, def.options) !== null) bad('value_invalid');
+    } else if (needsOperand(step.op)) {
+      const why = operandError(def.type, step.value, def.options);
+      // a typed value on a text field keeps its own code (a look-alike, too long), anything else is `value_invalid`
+      if (why) bad(def.type === 'text' && why !== 'value_invalid' ? why : 'value_invalid');
+    }
+  }
+}
+
+/**
+ * The one publish-time rule for a fact a condition names (M16-08b): the port of the trigger's own record type declares
+ * it, and THE PUBLISHER CAN READ IT, through the same field catalogue as custom fields. A fact that is not declared, one
+ * of a record type without a port and one the publisher cannot read all answer `unknown_field`.
+ */
+async function publishableFact(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  factId: string,
+  triggerEntity: string | undefined,
+): Promise<{ port: RecordFactsPort; fact: RecordFact } | 'wrong_entity' | 'unknown_field'> {
+  if (triggerEntity === undefined || !factId.startsWith(`${triggerEntity}.`)) return 'wrong_entity';
+  const port = automation.recordFacts(triggerEntity);
+  if (!port) return 'unknown_field';
+  const facts = await port.facts(tx);
+  const fact = facts.find((f) => f.field.id === factId);
+  if (!fact || fact.field.archived) return 'unknown_field';
+  const catalogue = await catalogueFor(
+    tx,
+    access.catalogue,
+    triggerEntity,
+    facts.map((f) => f.field),
+  );
+  if (!catalogue.canRead(await access.grants(), factId)) return 'unknown_field';
+  return { port, fact };
+}
+
+/** What is wrong with a fact condition's value or list at publish, or null. */
+async function factOperandError(
+  tx: TenantTx,
+  port: RecordFactsPort,
+  fact: RecordFact,
+  step: Extract<ConditionStep, { kind: 'fact' }>,
+): Promise<string | null> {
+  if (!needsOperand(step.op)) return null;
+  const operands: unknown[] = takesList(step.op) ? [...(step.values ?? [])] : [step.value];
+  const type = fact.field.type;
+  if (type === 'choice') {
+    if (operands.some((v) => typeof v !== 'string')) return 'value_invalid';
+    const ids = operands as string[];
+    if (fact.options) return ids.every((v) => fact.options?.includes(v)) ? null : 'unknown_option';
+    const live = await port.liveOptions(tx, fact.field.id, ids);
+    return ids.every((v) => live.has(v)) ? null : 'unknown_option';
+  }
+  if (type === 'text') {
+    for (const v of operands) {
+      if (typeof v !== 'string') return 'value_invalid';
+      const why = typedValueError(v, { plainNumbers: fact.plainNumbers === true });
+      if (why) return why;
+    }
+    return null;
+  }
+  for (const v of operands) if (operandError(type, v, []) !== null) return 'value_invalid';
+  return null;
+}
+
+/**
+ * At draft time too (M16-08b): a TYPED value (a string that is not a date, an instant or an id) is allowed only on an
+ * ordinary text custom field or on a declared text or choice fact. Everything else - a field that is missing, archived,
+ * of another tenant, sensitive or health, or of another type, and a fact that is not declared - gets ONE answer,
+ * `value_not_allowed`, so a draft can never hold a person's details typed against a field that does not take them.
+ * The plain-digit rule is applied here with the target known: refused for a custom field, allowed where the fact says.
+ * Rights are not checked here (that is the publish check's job); this only decides what a definition may hold.
+ */
+export async function assertTypedTextAllowed(
+  tx: TenantTx,
+  access: Access,
+  definition: unknown,
+  automation: AutomationRegistry,
+): Promise<void> {
+  const bad = (code: string): never => {
+    throw new ProblemError('bad_request', { errors: [{ field: 'steps.condition', code }] });
+  };
+  // a field or fact the author may not read answers like a missing one: the draft never says it is there
+  const catalogues = new Map<string, FieldCatalogue>();
+  const readable = async (entity: string, id: string): Promise<boolean> => {
+    let catalogue = catalogues.get(entity);
+    if (!catalogue) {
+      const port = automation.recordFacts(entity);
+      const facts = port ? await port.facts(tx) : [];
+      catalogue = await catalogueFor(
+        tx,
+        access.catalogue,
+        entity,
+        facts.map((f) => f.field),
+      );
+      catalogues.set(entity, catalogue);
+    }
+    return catalogue.canRead(await access.grants(), id);
+  };
+  for (const raw of allStepsOf<CheckedStep>(definition)) {
+    if (raw.type !== 'condition') continue;
+    const step = raw as ConditionStep;
+    if (step.kind !== 'field' && step.kind !== 'fact') continue;
+    const typed = [step.value, ...(step.values ?? [])].filter(
+      (v): v is string => typeof v === 'string' && !isPlainOperand(v),
+    );
+    if (typed.length === 0) continue;
+    let plainNumbers = false;
+    if (step.kind === 'fact') {
+      const entity = step.fact.split('.')[0] as string;
+      const port = automation.recordFacts(entity);
+      const fact = port ? (await port.facts(tx)).find((f) => f.field.id === step.fact) : undefined;
+      // text takes a typed value; a choice only one of its fixed codes (a choice of ids takes ids, never text)
+      const ok =
+        fact !== undefined &&
+        !fact.presenceOnly &&
+        (fact.field.type === 'text' ||
+          (fact.field.type === 'choice' && typed.every((v) => fact.options?.includes(v) === true)));
+      if (!ok || !(await readable(entity, step.fact))) bad('value_not_allowed');
+      plainNumbers = fact?.plainNumbers === true;
+    } else {
+      const ref = parseFieldRef(step.field);
+      const def = ref ? await getFieldDefinition(tx, ref.definitionId) : undefined;
+      if (
+        !ref ||
+        !def ||
+        def.entityType !== ref.entityType ||
+        def.status !== 'active' ||
+        def.type !== 'text' ||
+        def.classification !== 'normal' ||
+        !(await readable(ref.entityType, step.field))
+      )
+        bad('value_not_allowed');
+    }
+    for (const v of typed) {
+      const why = typedValueError(v, { plainNumbers });
+      if (why) bad(why);
+    }
   }
 }

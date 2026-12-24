@@ -17,20 +17,13 @@ import type { WebhookEndpointTable } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { checkCap, enforce } from '../limits/index.ts';
 import { limitsIn } from '../limits/resolver.ts';
-import type { SecretRef } from '../secrets/index.ts';
-import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
-import { enqueue, type WorkRegistry } from '../work/index.ts';
+import type { WorkRegistry } from '../work/index.ts';
 import { auditedHost } from './address.ts';
 import { wakeSenders } from './fan-out.ts';
-import { WEBHOOK_KEY_OVERLAP_MS, type WebhookScheme } from './keys.ts';
+import { bindKey, endKeysOf, endOverlapOf, rotateKeyOf, sweepKeysAt } from './key-rows.ts';
+import type { WebhookScheme } from './keys.ts';
 import type { WebhookSubscription } from './subscriptions.ts';
-import { WEBHOOK_KEY_SWEEP_KIND } from './sweep.ts';
 import { nextTurnAt, startAgain } from './turn.ts';
-
-/** How long a key that was made may wait for its endpoint to be saved. */
-export const WEBHOOK_KEY_RESERVED_MS = 3_600_000;
-/** A reservation this close to its end is not bound any more, so a slow write and the sweep never meet. */
-export const WEBHOOK_KEY_BIND_MARGIN_MS = 600_000;
 
 export interface WebhookActor {
   kind: 'membership' | 'service_client';
@@ -194,65 +187,7 @@ const asCodes = (s: readonly WebhookSubscription[]) =>
 
 // ---------- keys ----------
 
-/**
- * The first step of making a key: a row that names where its secret WILL be. Commit it, then store the secret. Not bound to
- * an endpoint within the hour: the sweep removes both.
- */
-export async function reserveKey(
-  tx: TenantTx,
-  deps: WebhookDeps,
-  key: { scheme: WebhookScheme; ref: SecretRef; publicKey: string | null },
-  correlationId: string,
-): Promise<string> {
-  const now = deps.clock.now();
-  const id = uuidv7();
-  const retireAt = new Date(now.getTime() + WEBHOOK_KEY_RESERVED_MS);
-  await tx.db
-    .insertInto('platform.webhook_key')
-    .values({
-      id,
-      endpoint_id: null,
-      signature_scheme: key.scheme,
-      secret_ref: key.ref,
-      public_key: key.publicKey,
-      created_at: now,
-      retire_at: retireAt,
-    })
-    .execute();
-  await sweepAt(tx, deps, retireAt, correlationId);
-  return id;
-}
-
-/**
- * After the secret was stored, or may have been: does its reservation still stand? The sweep or the deletion of the tenant can
- * have removed the row while the store was slow, and then nothing names the secret any more: the caller removes it. The shared
- * lifecycle lock is the one the freeze and the deletion take alone, so the answer holds until this transaction ends.
- */
-export async function reservationStands(tx: TenantTx, keyId: string): Promise<boolean> {
-  await lifecycleLock(tx, tx.tenantId, 'shared');
-  const row = await tx.db
-    .selectFrom('platform.webhook_key')
-    .select('id')
-    .where('id', '=', keyId)
-    .executeTakeFirst();
-  return row !== undefined;
-}
-
-const sweepAt = (tx: TenantTx, deps: WebhookDeps, at: Date, correlationId: string) =>
-  enqueue(tx, deps.registry, deps.clock, { kind: WEBHOOK_KEY_SWEEP_KIND, correlationId, notBefore: at });
-
-/** The reserved key becomes the endpoint's current one. One within ten minutes of its end is not taken. */
-async function bindKey(tx: TenantTx, keyId: string, endpointId: string, scheme: WebhookScheme, now: Date) {
-  const r = await tx.db
-    .updateTable('platform.webhook_key')
-    .set({ endpoint_id: endpointId, retire_at: null })
-    .where('id', '=', keyId)
-    .where('endpoint_id', 'is', null)
-    .where('signature_scheme', '=', scheme)
-    .where('retire_at', '>=', new Date(now.getTime() + WEBHOOK_KEY_BIND_MARGIN_MS))
-    .executeTakeFirst();
-  if (r.numUpdatedRows !== 1n) throw new Error('webhook key: the reservation is gone');
-}
+// reserve, bind, rotate, stop and end: key-rows.ts, one path for every owner of a key
 
 // ---------- create ----------
 
@@ -323,7 +258,7 @@ export async function insertEndpoint(
     })
     .execute();
   await insertSubscriptions(tx, id, input.subscriptions);
-  await bindKey(tx, keyId, id, input.scheme, now);
+  await bindKey(tx, keyId, { endpointId: id }, input.scheme, now);
   await auditAs(tx, actor, 'created', id, {
     service_client_id: input.serviceClientId,
     signature_scheme: input.scheme,
@@ -464,16 +399,8 @@ export async function rotateKey(
   keyId: string,
 ): Promise<WebhookEndpointView> {
   const now = deps.clock.now();
-  const until = new Date(now.getTime() + WEBHOOK_KEY_OVERLAP_MS);
-  await tx.db
-    .updateTable('platform.webhook_key')
-    .set({ retire_at: until })
-    .where('endpoint_id', '=', cur.id)
-    .where('retire_at', 'is', null)
-    .execute();
-  await bindKey(tx, keyId, cur.id, cur.signature_scheme, now);
+  await rotateKeyOf(tx, deps, { endpointId: cur.id }, keyId, cur.signature_scheme, actor.correlationId);
   await touch(tx, cur.id, now, {});
-  await sweepAt(tx, deps, until, actor.correlationId);
   await auditAs(tx, actor, 'key_rotated', cur.id, {
     key_id: keyId,
     previous_key_id: cur.keys[0]?.id ?? null,
@@ -489,17 +416,10 @@ export async function endOverlap(
   cur: WebhookEndpointView,
 ): Promise<WebhookEndpointView> {
   const now = deps.clock.now();
-  const ended = await tx.db
-    .updateTable('platform.webhook_key')
-    .set({ retire_at: now })
-    .where('endpoint_id', '=', cur.id)
-    .where('retire_at', '>', now)
-    .returning('id')
-    .execute();
+  const ended = await endOverlapOf(tx, deps, { endpointId: cur.id }, actor.correlationId);
   if (ended.length === 0) return cur;
   await touch(tx, cur.id, now, {});
-  await sweepAt(tx, deps, now, actor.correlationId);
-  await auditAs(tx, actor, 'overlap_ended', cur.id, { previous_key_id: ended[0]?.id ?? null });
+  await auditAs(tx, actor, 'overlap_ended', cur.id, { previous_key_id: ended[0] ?? null });
   return written(tx, actor, cur.id, now);
 }
 
@@ -538,13 +458,7 @@ export async function deleteEndpoint(
     .where('id', '=', cur.id)
     .execute();
   await tx.db.deleteFrom('platform.webhook_subscription').where('endpoint_id', '=', cur.id).execute();
-  await tx.db
-    .updateTable('platform.webhook_key')
-    .set({ retire_at: now })
-    .where('endpoint_id', '=', cur.id)
-    .where((eb) => eb.or([eb('retire_at', 'is', null), eb('retire_at', '>', now)]))
-    .execute();
-  await sweepAt(tx, deps, now, actor.correlationId);
+  await endKeysOf(tx, deps, { endpointId: cur.id }, actor.correlationId);
   await auditAs(tx, actor, 'deleted', cur.id, { service_client_id: cur.service_client_id });
 }
 
@@ -588,7 +502,7 @@ export async function endKeysOfClient(
     .execute();
   // without a work queue in this process the worker's hourly pass finds the due keys
   if (deps.registry)
-    await sweepAt(tx, { clock: deps.clock, registry: deps.registry }, now, actor.correlationId);
+    await sweepKeysAt(tx, { clock: deps.clock, registry: deps.registry }, now, actor.correlationId);
   for (const { id } of endpoints)
     await auditAs(tx, actor, 'keys_ended', id, {
       service_client_id: serviceClientId,
