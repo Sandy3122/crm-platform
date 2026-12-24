@@ -9,6 +9,7 @@ import type { Clock } from '../clock/index.ts';
 import { AdResultsError, safeRefusalCode } from './errors.ts';
 import { isTooOld } from './pace.ts';
 import {
+  type AccessProblem,
   type AdPlatform,
   type AdResultAnswer,
   type AdResultMessage,
@@ -49,10 +50,19 @@ export type SimBehaviour =
   | { readonly kind: 'take' }
   | { readonly kind: 'refuse'; readonly code: string }
   | { readonly kind: 'busy'; readonly retryAt?: Date | null }
+  /** too new (a conversion action just made): not counted; send again at `retryAt` with the same event id */
+  | { readonly kind: 'later'; readonly retryAt: Date }
   /** received and counted, but the answer is lost on the way back: `no_answer` */
   | { readonly kind: 'lose' }
   /** received and counted; the answer waits for `release` (then `accepted`) or for the signal (then `no_answer`) */
   | { readonly kind: 'hang' };
+
+/** How the simulated platform answers the next `check` of a taken request (instead of `taken` or `accepted`). */
+export type SimCheckBehaviour =
+  /** the click is too new: the event was not kept (no longer counted); send again at `retryAt`, same event id */
+  | { readonly kind: 'later'; readonly retryAt: Date }
+  /** the event was refused after all (an expired or unknown click): no longer counted */
+  | { readonly kind: 'refuse'; readonly code: string };
 
 export interface ReceivedMessage {
   readonly message: AdResultMessage;
@@ -74,8 +84,8 @@ export interface AdResultsSimulatorControls {
   will(...behaviours: SimBehaviour[]): void;
   /** Every request without a queued behaviour is answered this way (null: accept). */
   willAlways(behaviour: SimBehaviour | null): void;
-  /** The token or access ends: every request answers `access_expired` until `reconnect`. */
-  expireAccess(): void;
+  /** The token or access ends: every request answers `access_expired` with this code until `reconnect`. */
+  expireAccess(code?: AccessProblem): void;
   reconnect(): void;
   /** The platform blocks the account or dataset: every request answers `blocked` until called with false. */
   block(on: boolean): void;
@@ -87,6 +97,8 @@ export interface AdResultsSimulatorControls {
   hanging(): number;
   /** Every `taken` request is done: `check` answers `accepted`. */
   settleTaken(): void;
+  /** The next checks of taken requests are answered this way, one each, in order. */
+  checkWill(...behaviours: SimCheckBehaviour[]): void;
   /** How many times the platform counts this event (live by default; test events are counted apart). */
   counted(target: string, eventId: string, mode?: SendMode): number;
   /** How many requests reached the simulator (send and check). */
@@ -113,13 +125,14 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
   const limits = opts.limits ?? SIMULATED_LIMITS[opts.platform];
   const queue: SimBehaviour[] = [];
   let always: SimBehaviour | null = null;
-  let expired = false;
+  let expired: AccessProblem | null = null;
   let blocked = false;
   const clicks = new Map<string, Date>();
   const counts = new Map<string, Count>();
   const received: ReceivedMessage[] = [];
   const hangers = new Set<(a: AdResultAnswer) => void>();
-  const taken = new Map<string, 'pending' | 'done'>();
+  const taken = new Map<string, { state: 'pending' | 'done'; key: string }>();
+  const checkQueue: SimCheckBehaviour[] = [];
   let requestCount = 0;
   let takenSeq = 0;
 
@@ -165,7 +178,7 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
       requestCount += 1;
       const now = opts.clock.now();
       received.push({ message: copyMessage(m), mode: o.mode, at: now });
-      if (expired) return { kind: 'access_expired' };
+      if (expired) return { kind: 'access_expired', code: expired };
       if (blocked) return { kind: 'blocked' };
       if (isTooOld({ limits: rule, eventTime: m.eventTime, now }))
         return { kind: 'refused', code: 'event_too_old' };
@@ -178,6 +191,8 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
           return { kind: 'refused', code: safeRefusalCode(b.code) };
         case 'busy':
           return { kind: 'busy', retryAt: b.retryAt ?? null };
+        case 'later':
+          return { kind: 'later', retryAt: new Date(b.retryAt.getTime()) };
         case 'accept':
           arrive(m, o.mode, rule);
           return { kind: 'accepted' };
@@ -185,7 +200,7 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
           arrive(m, o.mode, rule);
           takenSeq += 1;
           const requestId = `sim-request-${takenSeq}`;
-          taken.set(requestId, 'pending');
+          taken.set(requestId, { state: 'pending', key: key(o.mode, m.target, m.eventId) });
           return { kind: 'taken', requestId };
         }
         case 'lose':
@@ -199,10 +214,20 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
     async check(requestId: string, o: SendOptions) {
       if (o.signal.aborted) return { kind: 'no_answer' };
       requestCount += 1;
-      if (expired) return { kind: 'access_expired' };
-      const state = taken.get(requestId);
-      if (!state) return { kind: 'refused', code: 'unknown_request' };
-      return state === 'done' ? { kind: 'accepted' } : { kind: 'taken', requestId };
+      if (expired) return { kind: 'access_expired', code: expired };
+      const t = taken.get(requestId);
+      if (!t) return { kind: 'refused', code: 'unknown_request' };
+      if (t.state === 'done') return { kind: 'accepted' };
+      const b = checkQueue.shift();
+      if (!b) return { kind: 'taken', requestId }; // still working: ask later
+      // the platform did not keep the event after all
+      taken.delete(requestId);
+      const c = counts.get(t.key);
+      if (c && c.n > 1) c.n -= 1;
+      else counts.delete(t.key);
+      return b.kind === 'later'
+        ? { kind: 'later', retryAt: new Date(b.retryAt.getTime()) }
+        : { kind: 'refused', code: safeRefusalCode(b.code) };
     },
   };
 
@@ -213,11 +238,11 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
     willAlways: (behaviour) => {
       always = behaviour;
     },
-    expireAccess: () => {
-      expired = true;
+    expireAccess: (code = 'expired') => {
+      expired = code;
     },
     reconnect: () => {
-      expired = false;
+      expired = null;
     },
     block: (on) => {
       blocked = on;
@@ -230,7 +255,10 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
     },
     hanging: () => hangers.size,
     settleTaken: () => {
-      for (const id of taken.keys()) taken.set(id, 'done');
+      for (const t of taken.values()) t.state = 'done';
+    },
+    checkWill: (...behaviours) => {
+      checkQueue.push(...behaviours);
     },
     counted: (target, eventId, mode = 'live') => counts.get(key(mode, target, eventId))?.n ?? 0,
     requests: () => requestCount,

@@ -10,12 +10,18 @@ import {
   afterNoAnswer,
   BUSY_MAX_MS,
   busySlowdown,
+  CHECK_END_MS,
+  CHECK_MAX_QUESTIONS,
+  channelOf,
   checkAdResultMessage,
   createSimulatedAdResults,
   isTooOld,
   NO_ANSWER_LAST_WAIT_MS,
+  nextCheckAt,
   nextSendAt,
   noAnswerWaitMs,
+  PLATFORM_ID_KINDS,
+  platformIdOf,
   SIMULATED_LIMITS,
 } from '../src/platform/adresults/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
@@ -51,6 +57,11 @@ function simHarness(platform: AdPlatform, wrap?: (s: AdResultSender) => AdResult
     release: sim.controls.release,
     hanging: sim.controls.hanging,
     settleTaken: sim.controls.settleTaken,
+    checkWill: sim.controls.checkWill,
+    lastId: () => {
+      const last = sim.controls.received().at(-1);
+      return last ? platformIdOf(last.message).value : null;
+    },
     counted: sim.controls.counted,
     requests: sim.controls.requests,
   };
@@ -161,6 +172,21 @@ describe('the closed message type', () => {
   });
 });
 
+describe('the channel of a message', () => {
+  it('is derived from the id kind: a WhatsApp click id is whatsapp, every other id main', () => {
+    expect(PLATFORM_ID_KINDS.map((k) => [k, channelOf(k)])).toEqual([
+      ['metaLeadId', 'main'],
+      ['gclid', 'main'],
+      ['wbraid', 'main'],
+      ['gbraid', 'main'],
+      ['ctwaClid', 'whatsapp'],
+      ['fbc', 'main'],
+    ]);
+    // never a field of the message
+    expect(AD_RESULT_MESSAGE_KEYS).not.toContain('channel');
+  });
+});
+
 describe('the simulator', () => {
   it('keeps each whole message, with only allowed keys and none of the planted values', async () => {
     const { h, sim } = simHarness('meta');
@@ -251,6 +277,25 @@ describe('the pace of sending', () => {
       seen.push(last);
     }
     expect(seen).toEqual([60_000, 120_000, 240_000, 480_000, 960_000, 1_920_000, BUSY_MAX_MS, BUSY_MAX_MS]);
+  });
+
+  it('asks for a taken result after 30 min, then 1, 2, 4, 8, 16 and 24 h; at most 7 questions, never past 24 h', () => {
+    const offsets = (r: number) =>
+      Array.from({ length: CHECK_MAX_QUESTIONS + 1 }, (_, asked) => {
+        const at = nextCheckAt({ takenAt: t0, asked }, () => r);
+        return at === null ? null : at.getTime() - t0.getTime();
+      });
+    expect(offsets(0.5)).toEqual([...[0.5, 1, 2, 4, 8, 16, 24].map((h) => h * HOUR), null]);
+    expect(CHECK_MAX_QUESTIONS).toBe(7);
+    // each moved a little, in order, and the last never after the end
+    for (const r of [0, 0.999_999]) {
+      const o = offsets(r);
+      expect(o.at(-1)).toBeNull();
+      const times = o.slice(0, -1) as number[];
+      for (let i = 1; i < times.length; i += 1) expect(times[i]).toBeGreaterThan(times[i - 1] ?? 0);
+      expect(Math.max(...times)).toBeLessThanOrEqual(CHECK_END_MS);
+    }
+    expect(offsets(0)[0]).toBe(27 * 60_000);
   });
 
   it('20 requests a minute per business: the next one 3 seconds later', () => {

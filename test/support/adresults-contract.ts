@@ -2,6 +2,8 @@
 // over a local fake later (M16-13a, M16-14b). Synthetic data only: every id, hash and value here is made up.
 import { expect } from 'vitest';
 import {
+  ACCESS_PROBLEMS,
+  type AccessProblem,
   type AdResultAnswer,
   type AdResultMessage,
   type AdResultSender,
@@ -12,6 +14,7 @@ import {
   type SenderLimits,
   type SendMode,
   type SimBehaviour,
+  type SimCheckBehaviour,
 } from '../../src/platform/adresults/index.ts';
 import type { TestClock } from '../../src/platform/clock/index.ts';
 
@@ -22,7 +25,8 @@ export interface AdResultsHarness {
   target: string;
   /** the next requests are answered this way, one each */
   will(...behaviours: SimBehaviour[]): void;
-  expireAccess(): void;
+  /** access ends with this code (the fake answers the platform's matching error) until reconnect */
+  expireAccess(code?: AccessProblem): void;
   reconnect(): void;
   block(on: boolean): void;
   /** answers every hanging request */
@@ -30,6 +34,10 @@ export interface AdResultsHarness {
   hanging(): number;
   /** every taken request is done (only for a sender with `check`) */
   settleTaken(): void;
+  /** the next checks of taken requests answer this way (only for a sender with `check`) */
+  checkWill(...behaviours: SimCheckBehaviour[]): void;
+  /** the platform id of the last request exactly as the platform received it, as text; null before any */
+  lastId(): string | null;
   counted(target: string, eventId: string, mode?: SendMode): number;
   requests(): number;
 }
@@ -236,14 +244,15 @@ export const adResultsContract: AdResultsCase[] = [
     },
   },
   {
-    name: 'expired access answers access_expired and counts nothing until reconnect',
+    name: 'expired access answers access_expired with its closed code and counts nothing until reconnect',
     async run(h) {
       const [kind] = kindsOf(h.sender);
       if (!kind) throw new Error('no kind');
-      h.expireAccess();
-      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'access_expired' });
-      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'access_expired' });
-      expect(h.counted(h.target, EVENT_ID)).toBe(0);
+      for (const code of ACCESS_PROBLEMS) {
+        h.expireAccess(code);
+        expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'access_expired', code });
+        expect(h.counted(h.target, EVENT_ID)).toBe(0);
+      }
       h.reconnect();
       expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'accepted' });
       expect(h.counted(h.target, EVENT_ID)).toBe(1);
@@ -370,6 +379,66 @@ export const adResultsContract: AdResultsCase[] = [
       h.settleTaken();
       expect(await check(answer.requestId, live())).toEqual({ kind: 'accepted' });
       expect(h.counted(h.target, EVENT_ID)).toBe(1);
+    },
+  },
+  {
+    name: 'a check that answers taken again means ask later; too new means later with the same event id',
+    async run(h) {
+      const check = h.sender.check?.bind(h.sender);
+      if (!check) return;
+      const [kind] = kindsOf(h.sender);
+      if (!kind) throw new Error('no kind');
+      const retryAt = new Date(h.clock.now().getTime() + 6 * 3_600_000);
+      h.will({ kind: 'take' }, { kind: 'take' });
+      h.checkWill({ kind: 'later', retryAt });
+      const first = await h.sender.send(message(h, kind), live());
+      if (first.kind !== 'taken') throw new Error(`expected taken, got ${first.kind}`);
+      // the platform did not keep it: nothing counted, and the same event id is sent again later
+      expect(await check(first.requestId, live())).toEqual({ kind: 'later', retryAt });
+      expect(h.counted(h.target, EVENT_ID)).toBe(0);
+      const again = await h.sender.send(message(h, kind), live());
+      if (again.kind !== 'taken') throw new Error(`expected taken, got ${again.kind}`);
+      expect(await check(again.requestId, live())).toEqual(again);
+      h.expireAccess('no_permission');
+      expect(await check(again.requestId, live())).toEqual({ kind: 'access_expired', code: 'no_permission' });
+      h.reconnect();
+      h.settleTaken();
+      expect(await check(again.requestId, live())).toEqual({ kind: 'accepted' });
+      expect(h.counted(h.target, EVENT_ID)).toBe(1);
+    },
+  },
+  {
+    name: 'too new when sending: later with the time to send again, nothing counted; the same id is accepted after',
+    async run(h) {
+      const [kind] = kindsOf(h.sender);
+      if (!kind) throw new Error('no kind');
+      const retryAt = new Date(h.clock.now().getTime() + 6 * 3_600_000);
+      h.will({ kind: 'later', retryAt });
+      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'later', retryAt });
+      expect(h.counted(h.target, EVENT_ID)).toBe(0);
+      h.clock.set(retryAt);
+      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'accepted' });
+      expect(h.counted(h.target, EVENT_ID)).toBe(1);
+    },
+  },
+  {
+    name: 'a Meta lead id of 17 digits and more stays text, digit for digit (a sender that carries metaLeadId only)',
+    async run(h) {
+      if (!h.sender.limits.metaLeadId) return;
+      const longIds = ['12345678901234567', '9007199254740993', '1234567890123456789012'];
+      for (const [i, id] of longIds.entries()) {
+        const eventId = `ev_long_lead_id_${i}_0000`;
+        expect(await h.sender.send(message(h, 'metaLeadId', { eventId, metaLeadId: id }), live())).toEqual({
+          kind: 'accepted',
+        });
+        expect(h.lastId()).toBe(id);
+        expect(h.counted(h.target, eventId)).toBe(1);
+      }
+      // a number in its place is refused: it would already have lost digits
+      const before = h.requests();
+      const asNumber = message(h, 'metaLeadId', { metaLeadId: Number('12345678901234567') });
+      expect(await errorCode(h.sender.send(asNumber, live()))).toBe('invalid_message');
+      expect(h.requests()).toBe(before);
     },
   },
 ];
