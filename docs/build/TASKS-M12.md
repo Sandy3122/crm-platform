@@ -2197,6 +2197,42 @@ the sandbox's message is dropped as before: a real item of a sandbox is not held
 
 Reviewers: isolation-auditor, independent-reviewer.
 
+## M12-29 The database bootstrap refuses unsafe settings
+Status: ready for review 2026-12-24 (Claude Code; branch `m12-29-bootstrap-refuses`; no migration)
+Found while writing the runbook for a deployment: `npm run db:bootstrap` gives every database role its password. Without `CRM_DB_PASSWORD` it did not stop, also not in
+production: it used the development password that stands in this repository. It also always made two databases called `crm_dev` and `crm_shadow`.
+
+**Now one helper decides before a connection is opened** (`bootstrapSettings`, `tools/db/settings.ts`; used by the command, `npm run setup:dev` and the test setup):
+- "Development" is what the app calls it (`isDevelopmentEnv`: `NODE_ENV` is `development` or `test`). Unset is not development. A word it does not know (`prod`) is refused.
+- Outside development `CRM_DB_PASSWORD` must be given, and neither password may be the known development one. In production both must be given, differ, and not be the one of CI.
+- A database on another host needs `NODE_ENV=development` or `production` in words. `setup:dev` counts as saying it only for a database on this machine; it refuses `production`. `test` never opens another host.
+- `CRM_DB_NAME` is the name (default `crm_dev`), `CRM_SHADOW_DB_NAME` the shadow (default `crm_shadow`). In production the name must be given and no shadow database is made.
+- A refusal is one line that names the setting, never a value or a host. The roles get a password the server cannot read back (a SCRAM verifier made here), so it is not in the server's log either.
+  For that a password may hold only ASCII letters, digits and signs, no space.
+
+- [x] Refused without a password, with the known one, for `crm_identity_remover` too, and for another host with nothing said; nothing is changed.
+- [x] Production gets its own database name and no shadow database.
+- [x] Development and CI go on as before.
+
+**Tests:** `test/bootstrap-settings.test.ts`: the real program refuses nine settings; the settings of development, CI and production; a role signs in with its password.
+**Tried by hand on empty PostgreSQL 18 containers (2026-12-24):** the step of `ci.yml` with its own settings and no `NODE_ENV`, then `migrate`; `setup:dev` twice; production, then `migrate`: no password in the
+server's log with every statement logged; `crm_identity_remover` is refused with the password of the others.
+**What changes for a developer:** `npm run db:bootstrap` alone now stops when the password is the development one; use `npm run setup:dev`, or put `NODE_ENV=development` in front. `tools/ci-local.ts` does so.
+
+**Not solved, only known: a master user without superuser** (as on RDS). Tried on a container with such a user: the nine roles are made, then it stops with `must be able to SET ROLE "crm_owner"`; a second
+run stops with `permission denied to alter role`. Nobody has run it on AWS. It goes into the deployment runbook (with M12-20).
+
+**The same kind of default elsewhere, looked at and not changed:**
+
+| Where | What | Danger |
+|---|---|---|
+| API, worker, operator commands (`src/platform/config/index.ts`) | in production the known development password is accepted, and without `CRM_DB_NAME` the name is `crm_dev`; a missing password is not named | low once the bootstrap refuses to set that password; the wrong name shows at the first connection |
+| `crm_identity_remover` in the same file | refuses a missing or an equal password, not the known one | low, same reason |
+| `compose.yaml` | PostgreSQL and Keycloak with the known password, on every network address of the developer's machine | made-up data only; publishing on `127.0.0.1` would close it |
+| `tools/db/migrate.ts`, `tools/dev-seed.ts` | no password of their own; the seed already refuses another host | none |
+
+Reviewers: isolation-auditor, independent-reviewer.
+
 ## M12-27 `shared` on a phone or e-mail counts only the Contacts you may see
 Status: done 2026-12-23 (isolation audit: safe to merge; Claude Code; branch `m12-27-shared-only-what-you-see`) · Depends on: M12-18 (found there) · Migration: no · Decisions: PADR-028, 029, 040, 053
 Why: `shared: true` also counted Contacts on hold and Contacts outside the caller's Locations. So a caller learned that somebody they may not see has this
