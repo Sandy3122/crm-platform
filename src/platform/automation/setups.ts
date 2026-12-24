@@ -7,8 +7,9 @@
 //     Setup without steps;
 //   - the new form `{ setups: [{ id, title, mode, conditions, steps }] }`: up to 10 Setups, each with a mode (`all`, `any`,
 //     or `none`: no conditions, always runs), its conditions and its steps.
-// Until M16-08a2 runs one Setup after another, a definition with more than one Setup, or with conditions on a Setup, is
-// refused at the end of every publish and resume (`assertSetupsPublishable`) and starts no run (`needsSetups`).
+// M16-08a2 (PADR-101 amendment 2): the engine runs a definition Setup by Setup, one run per Setup, named by the Setup's
+// id (`setupOfRun`, `setupAfter`), and judges a Setup's conditions once as it starts (`judgeSetup`). Publishing more than
+// one Setup, or conditions on a Setup, stays refused (`assertSetupsPublishable`) until the editor reads Setups (M16-08d).
 //
 // A Setup's title is text the business typed: it never goes into a log, an audit row, a metric, the run history or an
 // error text. Nothing in this file writes one anywhere.
@@ -129,6 +130,44 @@ export function stepsOfOnlySetup<S = StoredStep>(definition: unknown): S[] | nul
   const setups = setupsOf<S>(definition);
   if (setups.length !== 1 || needsSetups(definition)) return null;
   return (setups[0] as Setup<S>).steps;
+}
+
+/**
+ * The Setup a run belongs to (M16-08a2): its id, or the first Setup when the run has none (a run made before migration
+ * 000084, when every automation was one Setup). Null when the definition cannot be read or has no Setup of that id (a
+ * re-publish removed it): such a run takes no step.
+ */
+export function setupOfRun<S = StoredStep>(definition: unknown, setupId: string | null): Setup<S> | null {
+  const setups = setupsOf<S>(definition);
+  if (setupId === null) return setups[0] ?? null;
+  return setups.find((s) => s.id === setupId) ?? null;
+}
+
+/** The Setup after this one (null: the first Setup), or null when it is the last or cannot be found. */
+export function setupAfter<S = StoredStep>(definition: unknown, setupId: string | null): Setup<S> | null {
+  const setups = setupsOf<S>(definition);
+  const at = setupId === null ? 0 : setups.findIndex((s) => s.id === setupId);
+  if (at < 0) return null;
+  return setups[at + 1] ?? null;
+}
+
+/** The verdict of one condition, as conditions.ts gives it. */
+export type ConditionVerdict = 'true' | 'false' | { blocked: string };
+
+/**
+ * Whether a Setup runs, from the verdicts of ALL its conditions (each one is judged): one that cannot be read blocks the
+ * Setup with its own code, also with `any`; else `all` needs every one true, `any` one true, `none` always runs.
+ */
+export function judgeSetup(
+  mode: SetupMode,
+  verdicts: readonly ConditionVerdict[],
+): 'match' | 'no_match' | { blocked: string } {
+  const blocked = verdicts.find((v): v is { blocked: string } => typeof v === 'object');
+  if (blocked) return { blocked: blocked.blocked };
+  if (mode === 'none') return 'match';
+  if (mode === 'all')
+    return verdicts.length > 0 && verdicts.every((v) => v === 'true') ? 'match' : 'no_match';
+  return verdicts.some((v) => v === 'true') ? 'match' : 'no_match';
 }
 
 /** As `stepsOfOnlySetup`, and it throws loudly where that answers null. */
