@@ -214,6 +214,37 @@ test.describe('calendar day view', () => {
     await goto(usual);
     await expect(usual.locator('[data-booking-id]')).toHaveCount(4);
     await expect(line(usual)).toHaveCount(0);
+    await usual.context().close();
+
+    // on one page it goes away again: at a Location without the field, and when the API stops sending it
+    const page = await open(browser);
+    let on = true;
+    const second = { ...location1(), id: id('location', 2), name: 'Test Location Bandra' };
+    await mockCalendar(page, DATA, {
+      '/v1/locations': page1c([location1(), second]),
+      '/v1/bookings': (route) => {
+        const here = new URL(route.request().url()).searchParams.get('location_id') === id('location', 1);
+        return (on && here ? held(rows) : bookingsAnswer(rows))(route);
+      },
+    });
+    await goto(page);
+    const said = page.locator('p.sr-only[role="status"]').filter({ hasText: LINE });
+    const choose = async (from: string, to: string) => {
+      await page.getByRole('button', { name: /Location/ }).filter({ hasText: from }).last().click();
+      await page.getByRole('option', { name: to }).click();
+      await expect(page.locator('[data-booking-id]')).toHaveCount(4);
+    };
+    await expect(line(page)).toHaveText(LINE);
+    await expect(said).toHaveCount(1);
+    await choose('Test Location Marina', 'Test Location Bandra');
+    await expect(line(page)).toHaveCount(0);
+    await expect(said).toHaveCount(0);
+    await choose('Test Location Bandra', 'Test Location Marina');
+    await expect(line(page)).toHaveText(LINE);
+    on = false;
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(line(page)).toHaveCount(0);
+    await expect(said).toHaveCount(0);
   });
 
   test('Previous, Next and Today move the day', async ({ browser }) => {
