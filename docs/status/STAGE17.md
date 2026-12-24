@@ -788,6 +788,7 @@ PADR-051 (results of single leads to Meta and Google, off until the business swi
 For the owner before the release: send the note in `docs/runbooks/note-new-lead-automations.md`.
 **M16-01 done 2026-12-24:** own-words check answered right (not scored, no reason written); the outside rules of Part A read again, with small additions to the plan (three more UTM names, upper and lower case, 63 days for hashed data).
 Next: M16-02, migration 000083.
+**M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.
 
 ## Environment notes
 
