@@ -7,7 +7,7 @@ import { copyFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { checkCatalog } from './checks/db-catalog.ts';
-import { bootstrapRoles, ensureDatabase } from './db/bootstrap.ts';
+import { bootstrapRoles, ensureDatabase, refuseForeignDatabases } from './db/bootstrap.ts';
 import { BootstrapRefused, type BootstrapSettings, bootstrapSettings } from './db/settings.ts';
 import {
   ENV_FILE,
@@ -92,6 +92,12 @@ try {
   await probe.end().catch(() => undefined);
 }
 
+try {
+  await refuseForeignDatabases(settings);
+} catch (e) {
+  if (!(e instanceof BootstrapRefused)) throw e;
+  fail(e.message, 'nothing was changed in the database');
+}
 await bootstrapRoles(settings);
 ok(
   'database roles (crm_owner, crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser, crm_connector, crm_deleter, crm_identity_remover)',

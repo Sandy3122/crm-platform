@@ -4,17 +4,20 @@
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { isDevelopmentEnv, isProductionEnv } from '../src/platform/config/index.ts';
 
 export const ENV_FILE = fileURLToPath(new URL('../.env.local', import.meta.url));
 
 export class EnvFileRefused extends Error {}
 
 /**
- * NODE_ENV comes from the real environment only (M12-29): with `production` there the file is not read, and the file cannot say
- * "development" for a command that was started without it.
+ * NODE_ENV comes from the real environment only (M12-29): with `production` there the file is not read, any other word than
+ * `development` or `test` is refused, and the file cannot say "development" for a command that was started without it.
  */
 export function loadLocalEnv(path: string = ENV_FILE): boolean {
-  if (process.env.NODE_ENV === 'production' || !existsSync(path)) return false;
+  if (process.env.NODE_ENV && !isProductionEnv() && !isDevelopmentEnv())
+    throw new EnvFileRefused('NODE_ENV must be production, development or test');
+  if (isProductionEnv() || !existsSync(path)) return false;
   for (const raw of readFileSync(path, 'utf8').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
