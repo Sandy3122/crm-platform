@@ -66,7 +66,14 @@ import { MoveDialog, type MovedTo } from './move-dialog';
 import { noSuchTimeWord, useReschedule } from './reschedule';
 import { syncKind, syncLabel } from './sync-state';
 import { clockText, clockTextOf, dateText, rangeTitle, timeRangeText } from './time-text';
-import { bookingWord, closedLabel, emptyDayWord, emptyWeekWord, unknownServiceWord } from './words';
+import {
+  bookingWord,
+  closedLabel,
+  emptyDayWord,
+  emptyWeekWord,
+  newHeldWord,
+  unknownServiceWord,
+} from './words';
 
 type View = 'day' | 'week';
 
@@ -738,6 +745,16 @@ export function Component() {
     <RecordPage>
       <ListHeader title={label({ id: 'nav.calendar', message: 'Calendar' })} />
       {toolbar}
+      {loaded && bookingsQ.data?.newHeld ? (
+        <p
+          role="status"
+          data-state="new-held"
+          className="flex items-start gap-2 text-[length:var(--text-sm)] text-[color:var(--color-warning)]"
+        >
+          <Icon icon={TriangleAlert} name="TriangleAlert" className="mt-0.5 size-4 shrink-0" />
+          {newHeldWord()}
+        </p>
+      ) : null}
       {body}
       <BookingSheet
         open={sheetOpen && !!sheetBooking}
