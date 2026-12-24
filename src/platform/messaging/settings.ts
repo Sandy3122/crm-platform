@@ -25,7 +25,7 @@ import type { ChecklistItem, ConnectionRequestTable } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import type { Logger } from '../log/index.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
-import type { ConnectClaim } from '../tenancy/connect-guard.ts';
+import { type ConnectClaim, savesDoneIn } from '../tenancy/connect-guard.ts';
 import { outsideKind } from '../tenancy/outside.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import {
@@ -787,14 +787,16 @@ async function reconcileConnect(
   secretRef: string | null,
 ): Promise<Result> {
   if (secretRef === null) return failed('provider_failed');
-  const held = await ctx.inTenant((tx) =>
-    tx.db
+  const held = await ctx.inTenant(async (tx) => {
+    // the earlier worker may be saving right now: its connection must be seen before its keys are removed below
+    await savesDoneIn(tx, ctx.item.id);
+    return tx.db
       .selectFrom('inbound.whatsapp_connection')
       .select(['id', 'provider_webhook_id'])
       .where('secret_ref', '=', secretRef)
       .where('status', '<>', 'removed')
-      .executeTakeFirst(),
-  );
+      .executeTakeFirst();
+  });
   if (held && held.provider_webhook_id !== null) return { status: 'done', connectionId: held.id };
   if (held) {
     try {
@@ -901,8 +903,8 @@ export function connectionRequestSweepKind(deps: ConnectionRequestDeps): WorkKin
       let ended = 0;
       await ctx.inTenant(async (tx): Promise<void> => {
         if (!(await ctx.stillClaimedIn(tx))) return; // the pool records "fenced"
-        const rows = await sql<{ id: string; secret_ref: string | null }>`
-          select r.id, r.secret_ref
+        const rows = await sql<{ id: string; secret_ref: string | null; work_item_id: string | null }>`
+          select r.id, r.secret_ref, r.work_item_id
             from inbound.connection_request r
             left join platform.work_item w on w.id = r.work_item_id
            where r.status = 'pending'
@@ -915,6 +917,7 @@ export function connectionRequestSweepKind(deps: ConnectionRequestDeps): WorkKin
           if (await endRequest(tx, deps.clock, r.id, failed('provider_failed'))) {
             ended++;
             if (r.secret_ref !== null) endedRefs.push(r.secret_ref);
+            if (r.work_item_id !== null) await savesDoneIn(tx, r.work_item_id); // its worker may be saving right now
           }
         }
         // a secret a live connection holds is that connection's (an earlier run got as far as the claim): never

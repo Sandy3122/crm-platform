@@ -24,7 +24,12 @@ import { connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { endSweep, ensureSweep } from '../inbound/sweep.ts';
 import type { Logger } from '../log/index.ts';
 import type { SecretStore } from '../secrets/index.ts';
-import { type ConnectClaim, type ConnectStanding, connectStandingIn } from '../tenancy/connect-guard.ts';
+import {
+  type ConnectClaim,
+  type ConnectStanding,
+  connectStandingIn,
+  savingStandingIn,
+} from '../tenancy/connect-guard.ts';
 import { requireOutside, tenantKindIn } from '../tenancy/outside.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { LeadAdsError } from './errors.ts';
@@ -360,16 +365,15 @@ export async function connectMetaPage(
   }
 
   // 3. the claim (not after the work item's time ran out: a later attempt may already be running; not for a worker that
-  // lost its claim, whose successor finishes the connect; not in a tenant that was closed meanwhile)
+  // lost its claim, whose successor finishes the connect; not in a tenant that was closed meanwhile: both are asked in the
+  // transaction that saves)
   stopIfAborted();
   const standing = () =>
     deps.db.withTenant(tenantId, (tx) => connectStandingIn(tx, opts.claim?.stillClaimedIn));
-  const before = await standing();
-  if (before === 'claim_lost') throw new MetaPageAborted();
-  if (before === 'tenant_closed') return fail(new MetaPageError('provider_failed'));
   let claim: { connectionId: string; routeId: string };
   try {
     claim = await deps.db.withConnector(tenantId, async (tx) => {
+      goOn(await savingStandingIn(tx, opts.claim));
       // a Page routed to any tenant (this one included) clashes here, and only here
       const routeId = await connectRoute(tx, 'meta_leadgen', req.pageId);
       // condition (iv) of the 000040 review: the connection's Page id is its route's external id
@@ -395,6 +399,7 @@ export async function connectMetaPage(
       return { connectionId: row.id, routeId };
     });
   } catch (e) {
+    if (e instanceof MetaPageAborted) throw e; // the token is left to the worker that took the claim
     if (e instanceof MetaPageError) return fail(e);
     if (isUniqueViolation(e)) return fail(new MetaPageError('page_unavailable'));
     // a value the database refuses: one fixed code, never the database's own message, which can quote a row
@@ -408,16 +413,14 @@ export async function connectMetaPage(
   // 4. the subscription, the sweep, the question read and the copy of earlier maps. A failure undoes everything.
   let subscribed = false;
   try {
-    const after = await standing();
-    if (after === 'claim_lost') throw new MetaPageAborted();
-    if (after === 'tenant_closed') throw new MetaPageError('provider_failed');
+    // asked again: the claim can be lost right after it was read in the transaction above
+    goOn(await standing());
     await channel.subscribePage(req.pageId);
     subscribed = true;
     await deps.db.withTenant(tenantId, async (tx) => {
       const now = await connectStandingIn(tx, opts.claim?.stillClaimedIn);
       if ((await liveIn(tx, claim.connectionId)) === undefined) throw new PageGone();
-      if (now === 'claim_lost') throw new MetaPageAborted();
-      if (now === 'tenant_closed') throw new MetaPageError('provider_failed');
+      goOn(now);
       const correlationId = uuidv7();
       await ensureSweep(tx, deps.registry, deps.clock, claim.routeId, correlationId);
       await enqueueQuestionRead(tx, deps.registry, deps.clock, claim.routeId, correlationId);
@@ -443,6 +446,12 @@ export async function connectMetaPage(
   }
 
   return viewOrNotFound(deps.db, tenantId, claim.connectionId);
+}
+
+/** Stops a connect: a lost claim is left to the worker that took it, a closed clinic is a failure and undone. */
+function goOn(standing: ConnectStanding): void {
+  if (standing === 'claim_lost') throw new MetaPageAborted();
+  if (standing === 'tenant_closed') throw new MetaPageError('provider_failed');
 }
 
 /** The connection of this very connect was removed while Meta was being told. */
@@ -481,10 +490,6 @@ export async function finishMetaPageConnect(
   opts: { signal?: AbortSignal; claim?: ConnectClaim } = {},
 ): Promise<PageView> {
   if (opts.signal?.aborted) throw new MetaPageAborted();
-  const goOn = (standing: ConnectStanding) => {
-    if (standing === 'claim_lost') throw new MetaPageAborted();
-    if (standing === 'tenant_closed') throw new MetaPageError('provider_failed');
-  };
   goOn(await deps.db.withTenant(tenantId, (tx) => connectStandingIn(tx, opts.claim?.stillClaimedIn)));
   const stored = await loadLive(deps.db, tenantId, connectionId);
   if (!stored) throw new MetaPageError('not_found');
@@ -535,36 +540,28 @@ export async function reconnectMetaPage(
   };
   if (typeof secretRef !== 'string' || secretRef.length === 0 || secretRef.length > 200)
     return fail(new MetaPageError('invalid_input'));
-  const leftSubscribed = () =>
-    deps.alert?.({ event: 'leadads.unsubscribe_unconfirmed', connectionId }, tenantId);
   const stored = await loadLive(deps.db, tenantId, connectionId);
   if (!stored) return fail(new MetaPageError('not_found'));
-  // asked before Meta is told and before the token is saved: the worker may have stood still at Meta
-  const mayGoOn = () =>
-    deps.db.withTenant(tenantId, async (tx) => {
-      const standing = await connectStandingIn(tx, opts.claim?.stillClaimedIn);
-      if ((await liveIn(tx, connectionId)) === undefined) throw new MetaPageError('not_found');
-      if (standing === 'claim_lost') throw new MetaPageAborted(); // the token is left to the worker that took the claim
-      if (standing === 'tenant_closed') throw new MetaPageError('provider_failed');
-    });
-  let subscribed = false;
   try {
     const channel = deps.openChannel(secretRef);
     await checkAccess(channel, stored.pageId);
-    await mayGoOn();
+    // asked before Meta is told, and again in the transaction that saves the token
+    await deps.db.withTenant(tenantId, async (tx) => {
+      const standing = await connectStandingIn(tx, opts.claim?.stillClaimedIn);
+      if ((await liveIn(tx, connectionId)) === undefined) throw new MetaPageError('not_found');
+      goOn(standing);
+    });
     await channel.subscribePage(stored.pageId); // repeating it is harmless
-    subscribed = true;
-    await mayGoOn();
   } catch (e) {
-    if (e instanceof MetaPageAborted) throw e;
-    // removed while Meta was being told (see PageGone): said, never unsubscribed from here
-    if (subscribed && e instanceof MetaPageError && e.code === 'not_found') leftSubscribed();
+    if (e instanceof MetaPageAborted) throw e; // the token is left to the worker that took the claim
     return fail(fromMeta(e));
   }
   let replaced: string;
   try {
     replaced = await deps.db.withConnector(tenantId, async (tx) => {
+      const standing = await savingStandingIn(tx, opts.claim);
       const held = await lockLive(tx, connectionId, stored.routeId);
+      goOn(standing);
       const updated = await tx.db
         .updateTable('inbound.meta_page_connection')
         // the new token passed the lead access check above: the Page is healthy again (the sweep stamps the next read)
@@ -577,8 +574,11 @@ export async function reconnectMetaPage(
       return held.secretRef;
     });
   } catch (e) {
+    if (e instanceof MetaPageAborted) throw e;
     if (e instanceof MetaPageError) {
-      if (e.code === 'not_found') leftSubscribed();
+      // removed while Meta was being told (see PageGone): said, never unsubscribed from here
+      if (e.code === 'not_found')
+        deps.alert?.({ event: 'leadads.unsubscribe_unconfirmed', connectionId }, tenantId);
       return fail(e);
     }
     await dropUnlessHeld(deps, tenantId, secretRef);
