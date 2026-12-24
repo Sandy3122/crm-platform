@@ -1297,6 +1297,7 @@ describe('what the export does not carry is named (M11-18)', () => {
       'access_history',
       'connected_system_setup',
       'money_and_referrals',
+      'lead_visits', // M16-02 (the code is the test writer's choice; the builder may rename it here)
     ]);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
@@ -1356,17 +1357,39 @@ describe('what the export does not carry is named (M11-18)', () => {
         ),
       ]),
     );
-    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17, 5: 19, 6: 11 });
+    // M16-02: format 7 = the two tables of a lead's visit and the eight new columns of inquiry.first_touch_identifier (six click
+    // ids, the click time and the result seed)
+    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17, 5: 19, 6: 11, 7: 10 });
+    expect(
+      EXPORTED_SINCE.filter((c) => c.since === 7)
+        .flatMap((c) => [...c.tables, ...(c.columns ?? [])])
+        .sort(),
+    ).toEqual(
+      [
+        'inquiry.touch',
+        'inquiry.touch_value',
+        ...['gclid', 'gbraid', 'wbraid', 'fbclid', 'fbc', 'fbp', 'clicked_at', 'result_seed'].map(
+          (c) => `inquiry.first_touch_identifier.${c}`,
+        ),
+      ].sort(),
+    );
     expect(Math.max(...EXPORTED_SINCE.map((c) => c.since))).toBe(EXPORT_FORMAT_VERSION);
     const carried = EXPORT_SOURCES.flatMap((s) => (s.columns ?? []).map((c) => `${s.table}.${c}`));
     for (const c of EXPORTED_SINCE.flatMap((x) => [...(x.columns ?? [])])) expect(carried).toContain(c);
     // columns of format 1 tables that joined later must be named as well
+    // (M16-02: only the columns of tables that are in format 1 count here; the new columns of a table that joined later are
+    // named in EXPORTED_SINCE and checked against what the sources carry above)
+    const tableOf = (column: string) => column.split('.').slice(0, 2).join('.');
     expect(
       EXPORT_SOURCES.filter((s) => s.table && FORMAT_ONE.includes(s.table)).reduce(
         (n, s) => n + (s.columns?.length ?? 0),
         0,
       ),
-    ).toBe(FORMAT_ONE_COLUMNS + EXPORTED_SINCE.reduce((n, c) => n + (c.columns?.length ?? 0), 0));
+    ).toBe(
+      FORMAT_ONE_COLUMNS +
+        EXPORTED_SINCE.flatMap((c) => [...(c.columns ?? [])]).filter((c) => FORMAT_ONE.includes(tableOf(c)))
+          .length,
+    );
     expect(notExportedIn(Number.NaN).length).toBe(NOT_EXPORTED.length + EXPORTED_SINCE.length);
   });
 

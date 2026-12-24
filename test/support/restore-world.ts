@@ -510,10 +510,45 @@ export function restoreWorlds(
       `insert into inquiry.first_touch (tenant_id, inquiry_id, provenance, source_category, source_id, captured_at) select $1, id, 'captured', 'website', $2, $3 from inquiry.inquiry where tenant_id = $1`,
       [source, at],
     );
+    // M16-02: click ids, the click time and the result seed on the identifier row; the visit (two touches and their values)
     await q(
-      `insert into inquiry.first_touch_identifier (tenant_id, inquiry_id, meta_lead_id) values ($1, $2, $3)`,
-      [lead, `lead-${s.tag}-1`],
+      `insert into inquiry.first_touch_identifier (tenant_id, inquiry_id, meta_lead_id, gclid, gbraid, wbraid, fbclid, fbc, fbp, clicked_at, result_seed)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        lead,
+        `lead-${s.tag}-1`,
+        `gclid_${s.tag}`,
+        `gbraid_${s.tag}`,
+        `wbraid_${s.tag}`,
+        `fbclid_${s.tag}`,
+        `fb.1.${at.getTime()}.fbclid_${s.tag}`,
+        `fb.1.${at.getTime()}.${s.tag}`,
+        at,
+        s.tag.repeat(8), // 64 lower-case hex characters
+      ],
     );
+    // two Leads x two touches: more than one batch of each (restore-stopped.test.ts stops inside a second batch)
+    const leads = (await q('select id from inquiry.inquiry where tenant_id = $1 order by id', [])).rows.map(
+      (r) => r.id as string,
+    );
+    for (const l of leads)
+      for (const kind of ['first', 'latest']) {
+        await q(
+          `insert into inquiry.touch (tenant_id, inquiry_id, kind, visitor_id, page, referrer, touched_at, captured_at) values ($1, $2, $3, $4, $5, $6, $7, $7)`,
+          [
+            l,
+            kind,
+            `visitor_${s.tag}`,
+            'https://site.example.com/landing',
+            'https://ref.example.com/search',
+            at,
+          ],
+        );
+        await q(
+          `insert into inquiry.touch_value (tenant_id, inquiry_id, kind, name, value) values ($1, $2, $3, 'utm_source', 'google'), ($1, $2, $3, 'utm_campaign', $4)`,
+          [l, kind, `campaign_${s.tag}`],
+        );
+      }
     await q(
       `insert into inquiry.attendee_link (tenant_id, id, inquiry_id, booking_attendee_id, method, linked_at) values ($1, $2, $3, $4, 'exact', $5)`,
       [uuidv7(), lead, attendee, at],
