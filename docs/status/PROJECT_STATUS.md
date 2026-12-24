@@ -113,8 +113,6 @@ owner's settings.
 | Two acceptance criteria of M12-06a have other words than planned | The task file shows the old and the new words and why. Recommended: accept | Owner |
 | After a lost Unite connection, a new one made by hand can bring the visits of the last 30 days twice (M12-06b) | No patient gets a message by it, but the visit numbers are too high. The operator has a safe way. Recommended: Settings warns before such a connection is bound, and lets the business go on (item 17 in the task file) | Owner, then build |
 | The written note of an emergency access is not in the export | It can hold health information, so it is named as left out before a clinic is deleted. Recommended: accept | Owner |
-| **Blocks the merge of M12-02f:** may a moved clinic keep the list of people erased in its old clinic (amendment 2 to PADR-042, `05f` section 37) | The list holds ids, dates and coded values, no numbers. Without it a person erased in the old clinic can come back in the new one through Unite or a lead. Recommended: yes | Owner |
-| **Blocks the merge of M12-02f:** when the erasure key is missing, hold new visits of unknown customers, leads and older messages instead of going on (item 19 in the task file) | Going on could bring an erased person back. Holding means that a new visit can be missing in the calendar until the key is set. Recommended: hold, with a notice above the calendar, which is built after a yes | Owner, then build |
 | May an erased person be entered again on purpose (item 16 in the task file; does not block) | Today anybody who may add a customer can do it and is told nothing. Recommended: staff yes, with a warning that does not block; partner programs no | Owner, then build |
 | May the job that deletes the rest of an erased person's data also run in maintenance and while a business is being deleted (item 20 in the task file; does not block) | Today it waits, so a move can need one more opening of the old clinic. Recommended: yes; it changes PADR-100 | Owner, then build |
 | How long to keep raw Meta lead ads and website form entries | WhatsApp messages are cleared after 30 days (owner, 2026-12-22); these two are kept for good today. Recommended: 30 days | Owner |
@@ -143,7 +141,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 ## What comes next
 
 1. Build M12, going on with M12-02f (a safe move: erased people stay erased), then a small gap when a clinic is deleted (M12-06d).
-2. Owner: the merge of M12-02f waits for two answers (amendment 2 to PADR-042 and item 19, both in the table above). Still open besides:
+2. Owner: the two answers M12-02f waited for were given on 2026-12-24 (both yes). Still open:
    how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 3. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not
    held up.

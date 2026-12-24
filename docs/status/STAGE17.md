@@ -528,8 +528,8 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     closed by M9-09 (2026-12-11):** the API now refuses to start in production if this is left unset; it does not
     yet refuse an explicit but wrong value (e.g. `0` behind a real load balancer) — still a go-live checklist item.
     (d) `CRM_ERASURE_FINGERPRINT_KEY` must be set for the worker (`src/platform/config/index.ts:194`; `docs/build/TASKS-M9-HOTFIX.md` owner decision 1). Without it, the Unite sync skips the erasure check (fail open) and cannot catch an erased patient returning on an unmatched appointment; the worker logs `unite.erasure_check_disabled` at start. Still open — no startup refusal built for this one, by the hotfix's own owner-approved trade-off (failing closed here would make the worker throw on every unmatched appointment for a tenant with no key).
-    **M12-02f proposes to change this** (open for the owner, item 19 in `docs/build/TASKS-M12.md`): with it a business that erased somebody holds new visits of unknown patients, leads and older messages, and says
-    `fingerprint_key_missing`.
+    **Replaced by M12-02f** (owner's yes of 2026-12-24 to item 19 in `docs/build/TASKS-M12.md`): without the key a business that erased somebody holds new visits of unknown patients, leads and older messages, and says
+    `fingerprint_key_missing`; the calendar of a Location kept in Unite then says that new bookings may be missing. The key must still be set before go-live.
     (e) Added 2026-12-23 (M12-02f): the erasure key must be the RIGHT one, and the same, in every process: the API, every worker and the operator's commands. A wrong key answers "not erased" without a word. Check it on a
     test business in the same environment: enter a person with a test number, erase them on the screen (the API's key), send a website form with that number, and see that it ends as `erased` in the inbox and makes nobody (the
     worker's key). For the commands: a `move` without `--confirm` out of a business that erased somebody is refused with `fingerprint_key_wrong`. Repeat after every change of the key or of where it is kept.
@@ -1315,11 +1315,11 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
     Exports of format 1 to 4 hold none of this; the runbook says what to do. For the owner: the note of an emergency access stays out of the export (items 10 to 12 in the task file).
 127. **M12-02f in review 2026-12-23 (branch `m12-02f-late-erasures`, migration 000081 not committed).** A move now copies the record of erased people (ids, dates and
     keyed hashes, no number) into the new clinic, so a Unite poll or a lead does not make them a patient again. Found on the way and closed: when somebody was erased in the old clinic after they were
-    loaded, the move was refused, but the second run went through with that person inside. **For the owner (proposals, not answered):** a late erasure refuses the
-    opening, and the way out for somebody who was loaded is a new tenant; forms and Meta leads of an erased person stay refused, also when the person came back by WhatsApp; amendment 2
-    to PADR-042 (`05f` section 37), which changes an accepted decision: the merge waits for the owner's answer. **Also open** (`docs/build/TASKS-M12.md`, "Needs the owner's yes"): item 16, may an
-    erased person be entered again on purpose; item 19, without the erasure key a business that erased somebody holds new visits of unknown patients instead of going on, which changes owner decision 1 of the
-    hotfix before M9 (entry 44 (d)). The merge waits for item 19 too.
+    loaded, the move was refused, but the second run went through with that person inside. **Answered by the owner on 2026-12-24 ("Yes to all"):** amendment 2 to PADR-042 (`05f` section 37) is accepted, and item 19
+    of `docs/build/TASKS-M12.md`: without the erasure key a business that erased somebody holds new leads and new visits of unknown patients instead of going on (this replaces owner decision 1 of the hotfix before
+    M9, entry 44 (d)), with a line above the calendar and the field `new_bookings_held` in the API, both built. **Still open, not blocking** (item 16: may an erased person be entered again on purpose; item 20: may the
+    deletion job run in maintenance). **Proposals, not answered:** a late erasure refuses the
+    opening, and the way out for somebody who was loaded is a new tenant; forms and Meta leads of an erased person stay refused, also when the person came back by WhatsApp.
 128. **M12-02d done 2026-12-23 (no migration). Pull request 1 of 2, a complete freeze: merged 2026-12-23 (#287).** Maintenance and the freeze of an offboarding begin before or after a request of the staff, never during it. A command waits for such a request twice for
     2 seconds and is then refused by name (`waited_too_long`). A load does not run beside an export of the same clinic (`export_running`); checked from the side of the load, the side of the export comes with pull request 2. A clinic whose offboarding was requested is refused for a move by that name, before the new tenant is taken (`offboarding_started`, criterion 7).
     What WhatsApp says in maintenance about a message we sent is kept and applied once afterwards; in a move a failed one puts its visit on the call list. The backfill of role templates skips and names a clinic in maintenance.
