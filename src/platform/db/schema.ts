@@ -1796,6 +1796,21 @@ export interface ContactTimePreferenceTable {
   updated_at: Timestamp;
 }
 
+// M16-03a: a business's website for the tracking script; the router reads five columns of it by the public key
+export interface InboundWebsiteTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  name: string;
+  public_key: ColumnType<string, string, never>;
+  allowed_origins: string[];
+  consent_mode: Generated<'immediate' | 'wait'>;
+  status: Generated<'active' | 'paused'>;
+  last_seen_at: Date | null;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date, never>;
+  updated_at: Date;
+}
+
 export interface HostedFormTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -1947,6 +1962,74 @@ export interface InquiryTouchValueTable {
   kind: ColumnType<'first' | 'latest', 'first' | 'latest', never>;
   name: ColumnType<string, string, never>;
   value: ColumnType<string, string, never>;
+}
+
+// M16-03a: what a business keeps of a visit, and the other platforms' click ids (insert and delete only)
+export type SourceRuleCategory =
+  | 'meta_ads'
+  | 'whatsapp_ad'
+  | 'google_ads'
+  | 'website'
+  | 'referral'
+  | 'walk_in'
+  | 'phone'
+  | 'organic_social'
+  | 'other';
+
+export interface InquiryUrlValueTable {
+  tenant_id: TenantId;
+  name: ColumnType<string, string, never>;
+  label: string | null;
+  state: 'kept' | 'ignored';
+  standard: ColumnType<boolean, boolean | undefined, never>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date, never>;
+  updated_at: Date;
+}
+
+export interface InquiryUrlNameSeenTable {
+  tenant_id: TenantId;
+  name: ColumnType<string, string, never>;
+  first_seen_at: ColumnType<Date, Date, never>;
+  last_seen_at: Date;
+}
+
+export interface InquiryUrlValueMapTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  url_name: ColumnType<string, string, never>;
+  field_id: string;
+  option_id: string;
+  match: 'exact' | 'starts_with';
+  pattern: string;
+  case_sensitive: Generated<boolean>;
+  position: number;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date, never>;
+  updated_at: Date;
+}
+
+export interface InquirySourceRuleTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  url_name: ColumnType<string, string, never>;
+  match: 'present' | 'exact' | 'starts_with';
+  pattern: string | null;
+  case_sensitive: Generated<boolean>;
+  category: SourceRuleCategory;
+  position: number;
+  standard: ColumnType<boolean, boolean | undefined, never>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date, never>;
+  updated_at: Date;
+}
+
+export interface InquiryTouchClickIdTable {
+  tenant_id: TenantId;
+  inquiry_id: ColumnType<string, string, never>;
+  name: ColumnType<string, string, never>;
+  value: ColumnType<string, string, never>;
+  clicked_at: ColumnType<Date, Date, never>;
 }
 
 export interface InquiryStageChangeTable {
@@ -2309,6 +2392,11 @@ export interface DB {
   'inquiry.first_touch_identifier': InquiryFirstTouchIdentifierTable;
   'inquiry.touch': InquiryTouchTable;
   'inquiry.touch_value': InquiryTouchValueTable;
+  'inquiry.touch_click_id': InquiryTouchClickIdTable;
+  'inquiry.url_value': InquiryUrlValueTable;
+  'inquiry.url_name_seen': InquiryUrlNameSeenTable;
+  'inquiry.url_value_map': InquiryUrlValueMapTable;
+  'inquiry.source_rule': InquirySourceRuleTable;
   'inquiry.stage_change': InquiryStageChangeTable;
   'inquiry.referrer_change': InquiryReferrerChangeTable;
   'inquiry.attendee_link': InquiryAttendeeLinkTable;
@@ -2381,6 +2469,7 @@ export interface DB {
   'inbound.contact_time_window': ContactTimeWindowTable;
   'inbound.contact_time_preference': ContactTimePreferenceTable;
   'inbound.hosted_form': HostedFormTable;
+  'inbound.website': InboundWebsiteTable;
   'inbound.form_field_map': FormFieldMapTable;
   'inbound.unmapped_answer': UnmappedAnswerTable;
   'inbound.form_question': FormQuestionTable;
