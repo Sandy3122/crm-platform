@@ -27,7 +27,7 @@ export interface SmtpMailerOptions {
 }
 
 /** The product name in every mail (the web app's title). Never a tenant's name. */
-const PRODUCT = 'Clinic CRM';
+const PRODUCT = 'CRM Platform';
 
 /** A failed send: the message and fields hold an event code only, never an address, a user name or a password. */
 export class SmtpSendError extends Error {
