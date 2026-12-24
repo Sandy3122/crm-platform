@@ -57,7 +57,7 @@ The first free migration number is 000086.
 | M16-02 | The visit of a lead is stored (UTM values, click ids, page) | Done 2026-12-24 (#303) |
 | M16-03a | URL values, what they mean, and rules for the source | Done 2026-12-24 (#305 and part 2). Used from M16-04 and M16-05 on, which bring the visit |
 | M16-03b | The settings for URL values and source rules | To do |
-| M16-04 | The tracking script and our forms | Part 1 of 2 (the server: forms take the visit) done 2026-12-24; part 2 (the script for the website) to do |
+| M16-04 | The tracking script and our forms | Done 2026-12-24 (#309 and part 2). The website list, where a business copies its script line, comes with M16-07 |
 | M16-05 | One incoming webhook for any website or tool | To do |
 | M16-06 | WhatsApp: the ad click is joined to the lead | To do |
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
