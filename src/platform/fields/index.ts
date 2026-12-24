@@ -493,19 +493,43 @@ export async function catalogueFor(
 ): Promise<FieldCatalogue> {
   const cat = new FieldCatalogue(permissions);
   for (const f of base ?? []) cat.register(f);
-  for (const d of await listFieldDefinitions(tx, entityType)) {
-    cat.register({
-      id: catalogueId(d),
-      module: 'platform',
-      entity: d.entityType,
-      type: d.type,
-      label: d.label,
-      permission: d.permission,
-      classification: d.classification,
-      archived: d.status !== 'active',
-    });
-  }
+  for (const d of await listFieldDefinitions(tx, entityType)) cat.register(catalogueEntry(d));
   return cat;
+}
+
+const catalogueEntry = (d: FieldDefinition): FieldDef => ({
+  id: catalogueId(d),
+  module: 'platform',
+  entity: d.entityType,
+  type: d.type,
+  label: d.label,
+  permission: d.permission,
+  classification: d.classification,
+  archived: d.status !== 'active',
+});
+
+/**
+ * The catalogue with the purged definitions too (as archived, with the right they had), for settings that still point at a
+ * field after it was purged (M16-03b mappings): `permits` then answers by that stored right. It decides about settings and which derived values to
+ * hide; it never reads a field's value.
+ */
+export async function catalogueWithPurgedFor(
+  tx: TenantTx,
+  permissions: PermissionCatalogue,
+  entityType: string,
+): Promise<FieldCatalogue> {
+  const purged = await tx.db
+    .selectFrom('platform.field_definition')
+    .selectAll()
+    .where('entity_type', '=', entityType)
+    .where('status', '=', 'purged')
+    .execute();
+  return catalogueFor(
+    tx,
+    permissions,
+    entityType,
+    purged.map((r) => catalogueEntry(toDef(r as Row))),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------
