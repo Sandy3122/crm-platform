@@ -83,6 +83,7 @@ import {
   updateSource,
   updateStage,
 } from './settings.ts';
+import { readVisit, type VisitTouch, visitShownTo } from './visit-read.ts';
 
 const DEFAULT_LIMIT = 50;
 const SOURCE_ENUM = [
@@ -242,8 +243,8 @@ function decodeCursor(cursor: string): string {
 }
 const encodeCursor = (id: string) => Buffer.from(id).toString('base64url');
 
-/** PADR-013: the version is a strong ETag and If-Match is required (428 when missing). */
-function ifMatch(req: FastifyRequest): number {
+/** PADR-013: the version is a strong ETag and If-Match is required (428 when missing). Also the tracking routes'. */
+export function ifMatch(req: FastifyRequest): number {
   if (!req.headers['if-match']) throw new ProblemError('precondition_required');
   const m = /^"(\d{1,9})"$/.exec(String(req.headers['if-match']));
   if (!m) return bad('if-match', 'invalid');
@@ -267,6 +268,35 @@ async function staleAs412<T>(reply: FastifyReply, fn: () => Promise<T>): Promise
 }
 
 const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
+
+const touchSchema = {
+  type: ['object', 'null'],
+  required: ['at', 'page', 'referrer', 'values'],
+  properties: {
+    at: { type: 'string' },
+    page: { type: ['string', 'null'] },
+    referrer: { type: ['string', 'null'] },
+    values: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['name', 'label', 'value'],
+        properties: {
+          name: { type: 'string' },
+          label: { type: ['string', 'null'] },
+          value: { type: 'string' },
+        },
+      },
+    },
+  },
+} as const;
+const visitSchema = {
+  type: 'object',
+  required: ['first', 'latest'],
+  properties: { first: touchSchema, latest: touchSchema },
+} as const;
+const presentTouch = (t: VisitTouch | null) =>
+  t && { at: t.at.toISOString(), page: t.page, referrer: t.referrer, values: t.values };
 
 export interface InquiryRouteDeps {
   clock: Clock;
@@ -947,6 +977,25 @@ export function registerInquiryRoutes(
         reply.header('etag', `"${rec.version}"`);
         return presentOne(p, rec);
       }),
+  );
+
+  // M16-03b: the website visit of one Inquiry, a route of its own so lists and stored answers never carry it
+  app.get<{ Params: { id: string } }>(
+    '/v1/inquiries/:id/visit',
+    { schema: { response: { 200: visitSchema } } },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        const rec = await visible(p, req, req.params.id);
+        // the values behind a field the reader may not read are left out (visitShownTo, the one rule)
+        const v = await visitShownTo(p.tx, await readVisit(p.tx, rec.id), {
+          grants: await p.access.grants(),
+          permissions,
+          locationId: rec.locationId,
+        });
+        return { first: presentTouch(v.first), latest: presentTouch(v.latest) };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
   );
 
   app.patch<{

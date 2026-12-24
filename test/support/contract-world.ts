@@ -412,6 +412,44 @@ async function fill(
     created_at: now,
     updated_at: now,
   });
+  // M16-03b: the settings of what a business keeps of a visit: a website, a URL name with a mapping and a rule, a name seen
+  const website = await insert('inbound.website', {
+    name: `Synthetic website ${country}`,
+    public_key: `${country}${'k'.repeat(30)}`,
+    allowed_origins: [`https://synthetic-${country.toLowerCase()}.example.com`],
+  });
+  await insert('inquiry.url_value', {
+    name: 'synthetic_theme',
+    label: `Synthetic theme ${country}`,
+    state: 'kept',
+  });
+  await insert('inquiry.url_name_seen', { name: 'synthetic_seen', first_seen_at: now, last_seen_at: now });
+  const choiceField = await insert('platform.field_definition', {
+    entity_type: 'inquiry',
+    key: 'synthetic_group',
+    label: `Synthetic group ${country}`,
+    field_type: 'choice',
+    options: JSON.stringify([{ id: 'synthetic_option', label: 'Spring', retired: false }]),
+    filterable: true,
+    permission: 'record_access',
+    created_at: now,
+    updated_at: now,
+  });
+  const valueMap = await insert('inquiry.url_value_map', {
+    url_name: 'synthetic_theme',
+    field_id: choiceField,
+    option_id: 'synthetic_option',
+    match: 'starts_with',
+    pattern: 'spring',
+    position: 0,
+  });
+  const sourceRule = await insert('inquiry.source_rule', {
+    url_name: 'synthetic_theme',
+    match: 'starts_with',
+    pattern: 'insta',
+    category: 'organic_social',
+    position: 0,
+  });
   await insert('iam.break_glass_grant', {
     membership_id: adminMembershipId,
     contact_id: contact,
@@ -643,6 +681,10 @@ async function fill(
       ['/v1/referrers/', { id: referrer }],
       ['/v1/members/', { id: adminMembershipId }],
       ['/v1/custom-field-definitions/', { id: field }],
+      ['/v1/tracking/websites/', { id: website }],
+      ['/v1/tracking/url-values/', { name: 'synthetic_theme' }],
+      ['/v1/tracking/value-maps/', { id: valueMap }],
+      ['/v1/tracking/source-rules/', { id: sourceRule }],
       ['/v1/tasks/', { id: task }],
       ['/v1/conversations/', { id: conversation }],
       ['/v1/deals/', { id: deal }],
