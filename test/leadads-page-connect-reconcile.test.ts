@@ -12,6 +12,7 @@ import {
   connectMetaPage,
   type MetaPageError,
   reconnectMetaPage,
+  removeMetaPage,
 } from '../src/platform/leadads/connection.ts';
 import { READ_FORM_QUESTIONS_KIND } from '../src/platform/leadads/index.ts';
 import { createPageRequest, PAGE_REQUEST_KIND, pageRequestKind } from '../src/platform/leadads/requests.ts';
@@ -135,6 +136,39 @@ function ctxFor(
     stillClaimedIn: async () => true,
     stopping: new AbortController().signal,
     heartbeat: async () => true,
+  };
+}
+
+/** A connected Page and a request to give it a new token. */
+async function reconnecting() {
+  const pageId = nextPage();
+  const sim = metaFor(pageId);
+  const { ref } = await rig.token(sim);
+  const view = await connectMetaPage(rig.deps, A.tenantId, { secretRef: ref, pageId, pageName: 'Synthetic' });
+  const next = await rig.token(sim);
+  const { id } = await t.db.withTenant(A.tenantId, (tx) =>
+    createPageRequest(tx, rig.registry, rig.clock, {
+      kind: 'reconnect',
+      idempotencyKey: uuidv7(),
+      correlationId: uuidv7(),
+      secretRef: next.ref,
+      connectionId: view.id,
+    }),
+  );
+  return { pageId, sim, view, next, id };
+}
+/** A worker that stands still at this call to Meta while `then` happens. */
+function during(call: 'checkLeadAccess' | 'subscribePage', then: () => Promise<void>): PageRig['deps'] {
+  return {
+    ...rig.deps,
+    openChannel: (ref) => {
+      const c = rig.deps.openChannel(ref);
+      const late = async (pageId: string) => {
+        await then();
+        return c[call](pageId);
+      };
+      return { ...c, [call]: late };
+    },
   };
 }
 
@@ -363,28 +397,7 @@ describe('low items', () => {
   });
 
   it('a reconnect that saved its token and died, then meets a short fault at Meta: the connection keeps that token', async () => {
-    const pageId = nextPage();
-    const sim = metaFor(pageId);
-    const { ref } = await rig.token(sim);
-    const view = await connectMetaPage(rig.deps, A.tenantId, {
-      secretRef: ref,
-      pageId,
-      pageName: 'Synthetic',
-    });
-    const next = await rig.token(sim);
-    const id = await t.db.withTenant(
-      A.tenantId,
-      async (tx) =>
-        (
-          await createPageRequest(tx, rig.registry, rig.clock, {
-            kind: 'reconnect',
-            idempotencyKey: uuidv7(),
-            correlationId: uuidv7(),
-            secretRef: next.ref,
-            connectionId: view.id,
-          })
-        ).id,
-    );
+    const { sim, view, next, id } = await reconnecting();
     // the first attempt did all its work; the process died before it could end the request
     await reconnectMetaPage(rig.deps, A.tenantId, view.id, next.ref);
     expect((await connection(A, view.id)).secret_ref).toBe(next.ref);
@@ -395,4 +408,39 @@ describe('low items', () => {
     expect((await connection(A, view.id)).secret_ref).toBe(next.ref);
     expect(await alive(next.ref)).toBe(true); // without it nobody reads the leads of this Page
   });
+
+  it('a reconnect that lost its work while it was at Meta never puts its older token over a newer one', async () => {
+    const { sim, view, next, id } = await reconnecting();
+    const newer = await rig.token(sim);
+    let mine = true;
+    const handler = pageRequestKind(
+      during('subscribePage', async () => {
+        mine = false; // it stood still too long: other workers ended its request and ran the next reconnect
+        await reconnectMetaPage(rig.deps, A.tenantId, view.id, newer.ref);
+      }),
+    ).handler;
+    await handler({ ...ctxFor(A, id, 1), stillClaimedIn: async () => mine });
+    expect((await connection(A, view.id)).secret_ref).toBe(newer.ref);
+    expect(await alive(newer.ref)).toBe(true);
+    expect(await alive(next.ref)).toBe(true); // the worker that has the request now decides about it
+  });
+
+  it.each(['checkLeadAccess', 'subscribePage'] as const)(
+    'a Page removed during %s of a reconnect: not subscribed again, or it is said that it is',
+    async (at) => {
+      const { sim, pageId, view, next, id } = await reconnecting();
+      const before = rig.alerts.length;
+      await pageRequestKind(
+        during(at, async () => {
+          await removeMetaPage(rig.deps, A.tenantId, view.id);
+        }),
+      ).handler(ctxFor(A, id, 1));
+      expect(await request(A, id)).toMatchObject({ status: 'failed', error_code: 'not_found' });
+      expect(await alive(next.ref)).toBe(false);
+      expect(sim.controls.isSubscribed(pageId)).toBe(at === 'subscribePage');
+      expect(rig.alerts.slice(before)).toEqual(
+        at === 'subscribePage' ? [{ event: 'leadads.unsubscribe_unconfirmed', connectionId: view.id }] : [],
+      );
+    },
+  );
 });

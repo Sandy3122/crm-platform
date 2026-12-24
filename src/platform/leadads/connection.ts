@@ -525,6 +525,7 @@ export async function reconnectMetaPage(
   tenantId: string,
   connectionId: string,
   secretRef: string,
+  opts: { stillClaimed?: StillClaimed } = {},
 ): Promise<PageView> {
   const fail = async (e: MetaPageError): Promise<never> => {
     await dropUnlessHeld(deps, tenantId, secretRef);
@@ -532,13 +533,30 @@ export async function reconnectMetaPage(
   };
   if (typeof secretRef !== 'string' || secretRef.length === 0 || secretRef.length > 200)
     return fail(new MetaPageError('invalid_input'));
+  const leftSubscribed = () =>
+    deps.alert?.({ event: 'leadads.unsubscribe_unconfirmed', connectionId }, tenantId);
   const stored = await loadLive(deps.db, tenantId, connectionId);
   if (!stored) return fail(new MetaPageError('not_found'));
+  // asked before Meta is told and before the token is saved: the worker may have stood still at Meta
+  const mayGoOn = () =>
+    deps.db.withTenant(tenantId, async (tx) => {
+      const standing = await connectStandingIn(tx, opts.stillClaimed);
+      if ((await liveIn(tx, connectionId)) === undefined) throw new MetaPageError('not_found');
+      if (standing === 'claim_lost') throw new MetaPageAborted(); // the token is left to the worker that took the claim
+      if (standing === 'tenant_closed') throw new MetaPageError('provider_failed');
+    });
+  let subscribed = false;
   try {
     const channel = deps.openChannel(secretRef);
     await checkAccess(channel, stored.pageId);
+    await mayGoOn();
     await channel.subscribePage(stored.pageId); // repeating it is harmless
+    subscribed = true;
+    await mayGoOn();
   } catch (e) {
+    if (e instanceof MetaPageAborted) throw e;
+    // removed while Meta was being told (see PageGone): said, never unsubscribed from here
+    if (subscribed && e instanceof MetaPageError && e.code === 'not_found') leftSubscribed();
     return fail(fromMeta(e));
   }
   try {
@@ -552,7 +570,10 @@ export async function reconnectMetaPage(
         .execute();
     });
   } catch (e) {
-    if (e instanceof MetaPageError) return fail(e);
+    if (e instanceof MetaPageError) {
+      if (e.code === 'not_found') leftSubscribed();
+      return fail(e);
+    }
     await dropUnlessHeld(deps, tenantId, secretRef);
     throw e;
   }

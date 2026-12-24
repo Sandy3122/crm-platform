@@ -287,7 +287,7 @@ export function pageRequestKind(deps: PageRequestDeps): WorkKind {
         } else if (req.kind === 'connect') {
           result = await runConnect(deps, ctx, tenantId, req);
         } else {
-          result = await run(deps, tenantId, req);
+          result = await run(deps, ctx, tenantId, req);
         }
       } catch (e) {
         // the item's time ran out: the pool has already recorded the attempt; the next one finishes or runs again
@@ -419,6 +419,7 @@ async function runConnect(
 /** One request through the Page commands, outside any transaction. A MetaPageError is a result, not an error. */
 async function run(
   deps: PageDeps,
+  ctx: WorkContext,
   tenantId: string,
   req: {
     kind: PageRequestKind;
@@ -436,7 +437,9 @@ async function run(
       case 'reconnect':
         if (req.connection_id === null) return failed('not_found');
         if (req.secret_ref === null) return failed('invalid_input');
-        await reconnectMetaPage(deps, tenantId, req.connection_id, req.secret_ref);
+        await reconnectMetaPage(deps, tenantId, req.connection_id, req.secret_ref, {
+          stillClaimed: (tx) => ctx.stillClaimedIn(tx),
+        });
         return { status: 'done' };
       case 'pause':
       case 'resume':
