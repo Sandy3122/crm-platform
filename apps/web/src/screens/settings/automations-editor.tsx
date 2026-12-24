@@ -46,6 +46,7 @@ import {
   type EditorStep,
   guardWords,
   HOUR_MS,
+  hasSetups,
   MESSAGE_CATEGORIES,
   moveStep,
   type NewStepKind,
@@ -63,6 +64,7 @@ import {
   TASK_TYPES,
   taskTypeWords,
   variableWords,
+  withSteps,
   writeSteps,
 } from './automations-steps';
 import { actionWord } from './automations-words';
@@ -488,7 +490,7 @@ function StepCard({
         <p className={QUIET}>
           {t(
             'automations.edit.rawStep',
-            'This step was made with a newer version of the product. It is kept exactly as it is and still runs; it cannot be changed here.',
+            'This screen cannot show this step yet. It is kept exactly as it is and still runs; it cannot be changed here.',
           )}
         </p>
       ) : step.type === 'wait_anchor' ? (
@@ -681,11 +683,9 @@ function PublishDialog({
 export function StepsSection({ workflow }: { workflow: Workflow }) {
   const catalogue = useCatalogue();
   const names = useSummaryNames();
+  const stored = workflow.draft?.definition ?? workflow.definition;
   const live = useMemo(() => readSteps(workflow.definition), [workflow.definition]);
-  const draft = useMemo(
-    () => readSteps(workflow.draft?.definition ?? workflow.definition),
-    [workflow.draft, workflow.definition],
-  );
+  const draft = useMemo(() => readSteps(stored), [stored]);
   const [editing, setEditing] = useState(false);
   const [steps, setSteps] = useState<EditorStep[]>(draft);
   const [said, setSaid] = useState('');
@@ -702,6 +702,8 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
 
   const system = workflow.system_type !== null;
   const archived = workflow.status === 'archived';
+  /** Made of Setups: `steps` is empty here, and saving from this screen would throw the Setups away. */
+  const inSetups = hasSetups(stored);
   const shown = editing ? steps : draft;
   const max = catalogue.data?.caps?.max_steps ?? 20;
   const firstAction = catalogue.data?.actions[0]?.kind ?? 'create_task';
@@ -788,7 +790,7 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
                   .submit({
                     trigger_event: workflow.draft?.trigger_event ?? workflow.trigger_event,
                     allow_chained: workflow.draft?.allow_chained ?? workflow.allow_chained,
-                    definition: { steps: writeSteps(steps) },
+                    definition: withSteps(stored, steps),
                   })
                   .then((done) => {
                     if (done) {
@@ -803,9 +805,11 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" onPress={start}>
-              {t('automations.steps.edit', 'Change what it does')}
-            </Button>
+            {inSetups ? null : (
+              <Button variant="outline" onPress={start}>
+                {t('automations.steps.edit', 'Change what it does')}
+              </Button>
+            )}
             {workflow.has_draft || workflow.version === 0 ? (
               <Button onPress={() => setPublishing(true)}>{t('automations.steps.publish', 'Publish')}</Button>
             ) : null}
@@ -838,7 +842,14 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
       <p aria-live="polite" role="status" className="sr-only">
         {said}
       </p>
-      {shown.length === 0 ? (
+      {inSetups ? (
+        <p className={QUIET}>
+          {t(
+            'automations.steps.setups',
+            'This automation is made of several parts that this screen cannot show yet. It is kept exactly as it is; it cannot be changed here.',
+          )}
+        </p>
+      ) : shown.length === 0 ? (
         <p className={QUIET}>{t('automations.steps.none', 'It has no steps yet.')}</p>
       ) : (
         <ol id={listId} ref={container} className="flex flex-col gap-3">

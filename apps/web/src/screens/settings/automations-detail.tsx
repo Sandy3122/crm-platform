@@ -315,15 +315,15 @@ function Runs({ id }: { id: string }) {
         isEmpty={list.rows.length === 0}
         padded={false}
         empty={
-          someHidden ? (
-            <></>
-          ) : (
-            <p className={QUIET}>
-              {state === 'all'
+          <p className={QUIET}>
+            {someHidden
+              ? state === 'all'
+                ? t('automations.runs.emptyForYou', 'There is no run you can see.')
+                : t('automations.runs.emptyFilteredForYou', 'No run you can see is in that state.')
+              : state === 'all'
                 ? t('automations.runs.empty', 'It has not run yet.')
                 : t('automations.runs.emptyFiltered', 'No run is in that state.')}
-            </p>
-          )
+          </p>
         }
       >
         <ul className="flex flex-col">
@@ -334,10 +334,10 @@ function Runs({ id }: { id: string }) {
         <LoadMoreFooter list={list} />
       </RecordList>
       {someHidden ? (
-        <p className={`${QUIET} px-4 py-3`}>
+        <p className={`${QUIET} pt-3`}>
           {t(
             'automations.runs.someHidden',
-            'Some runs are not shown, because this automation checks a field you cannot see.',
+            'Some runs of this automation are not shown to you, because of what they check.',
           )}
         </p>
       ) : null}

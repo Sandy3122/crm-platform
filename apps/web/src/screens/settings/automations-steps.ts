@@ -76,7 +76,7 @@ export type EditorStep = WaitStep | ActionStep | ConditionStep | RawStep;
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
-/** The comparisons this screen can hold (src/platform/automation/conditions.ts FieldOperator). Any other one stays `raw`. */
+/** The comparisons this screen can hold: those from before M16-08b. The server knows more; any other one stays `raw`. */
 const KNOWN_OPERATORS: readonly string[] = ['eq', 'neq', 'gte', 'lte', 'is_set', 'is_empty'];
 /** The keys each condition kind carries today. A condition with any other key is kept as it came (`raw`). */
 const CONDITION_KEYS: Record<string, readonly string[]> = {
@@ -145,6 +145,19 @@ export function readSteps(definition: { steps: Record<string, unknown>[] } | nul
   const steps = definition?.steps;
   // a server that answered something other than a list must not empty the screen or throw
   return Array.isArray(steps) ? steps.map((s, i) => readStep(s, i)) : [];
+}
+
+/** A definition made of Setups (M16-08a1): this screen reads only `steps`, so it must not offer to change it (M16-08d will). */
+export function hasSetups(definition: object | null | undefined): boolean {
+  return definition != null && 'setups' in definition;
+}
+
+/** The stored definition with its steps replaced: every other part of it (a filter on the start, for example) stays. */
+export function withSteps(
+  stored: object | null | undefined,
+  steps: EditorStep[],
+): { steps: Record<string, unknown>[] } {
+  return { ...stored, steps: writeSteps(steps) };
 }
 
 /** Back to what the API stores. A `raw` step goes back byte for byte; nothing is added to any step. */
@@ -464,8 +477,12 @@ export function definitionErrorWords(field: string, code: string): string {
       t('automations.invalid.valueNotAllowed', 'This field cannot be compared with a typed value.'),
     'steps.condition:unknown_option': () =>
       t('automations.invalid.unknownOption', 'A condition uses a choice that does not exist any more.'),
-    'steps.condition:field_unknown': () =>
+    'steps.condition:unknown_field': () =>
       t('automations.invalid.conditionField', 'A condition names a field that cannot be used.'),
+    'steps.condition:operator_not_allowed': () =>
+      t('automations.invalid.operator', 'A condition compares a field in a way that field does not offer.'),
+    'steps.condition:value_invalid': () =>
+      t('automations.invalid.value', 'A condition has a value that does not fit its field.'),
     'trigger_event:unknown': () =>
       t('automations.invalid.trigger', 'What starts this automation is not something the system knows.'),
   };
