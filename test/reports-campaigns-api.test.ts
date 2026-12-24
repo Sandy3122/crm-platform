@@ -26,13 +26,14 @@
 //     data[] } and each of `total` and `data[]` carries leads, qualified, booked, visited, customers; a row of data[] has
 //     `kind` ('option' | 'not_mapped' | 'no_value'), `option_id`, `label`, `retired`;
 //   * GET /v1/reports/campaigns/groups answers { data: [{ field_id, label, url_names[] }] };
-//   * the stage routes take and answer `counts_as_qualified`; POST/PATCH of it need inquiry_settings.manage.
+//   * POST and PATCH of a stage take `counts_as_qualified` (needs inquiry_settings.manage); /qualified-stages lists the marks.
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsModule from 'ajv-formats';
 import yaml from 'js-yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { registerFieldIndexBackfill } from '../src/app/field-index.ts';
 import { companyErasureHook } from '../src/modules/company/index.ts';
 import {
   type ContactCtx,
@@ -54,7 +55,6 @@ import {
   registerInquiryPermissions,
   registerInquiryRoutes,
 } from '../src/modules/inquiry/index.ts';
-import { registerFieldIndexBackfill } from '../src/app/field-index.ts';
 import { addUrlValue, addUrlValueMap } from '../src/modules/inquiry/tracking.ts';
 import { ensureTrackingRows } from '../src/modules/inquiry/tracking-setup.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
